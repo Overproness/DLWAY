@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { Card } from "@/components/ui/card";
+import { useState, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -8,28 +7,15 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Slider } from "@/components/ui/slider";
 import {
   Plus, ZoomIn, ZoomOut, Maximize, GripVertical,
-  Layers, ArrowRight, Settings2
+  Settings2, Trash2
 } from "lucide-react";
 
 interface ModelNode {
   id: string;
   type: string;
   label: string;
-  x: number;
-  y: number;
   config: Record<string, string | number>;
 }
-
-const initialNodes: ModelNode[] = [
-  { id: "1", type: "input", label: "Input Layer", x: 400, y: 60, config: { shape: "28x28x1", batch_size: 64 } },
-  { id: "2", type: "conv2d", label: "Conv2D", x: 400, y: 160, config: { filters: 32, kernel_size: 3, activation: "relu" } },
-  { id: "3", type: "pool", label: "MaxPooling2D", x: 400, y: 260, config: { pool_size: 2 } },
-  { id: "4", type: "conv2d", label: "Conv2D", x: 400, y: 360, config: { filters: 64, kernel_size: 3, activation: "relu" } },
-  { id: "5", type: "flatten", label: "Flatten", x: 400, y: 460, config: {} },
-  { id: "6", type: "dense", label: "Dense", x: 400, y: 560, config: { units: 128, activation: "relu" } },
-  { id: "7", type: "dropout", label: "Dropout", x: 400, y: 660, config: { rate: 0.5 } },
-  { id: "8", type: "output", label: "Output", x: 400, y: 760, config: { units: 10, activation: "softmax" } },
-];
 
 const layerPalette = [
   { type: "input", label: "Input Layer", color: "bg-blue-500/20 border-blue-500/40 text-blue-400" },
@@ -42,15 +28,82 @@ const layerPalette = [
   { type: "batchnorm", label: "BatchNorm", color: "bg-pink-500/20 border-pink-500/40 text-pink-400" },
 ];
 
+const defaultConfigs: Record<string, Record<string, string | number>> = {
+  input: { shape: "28x28x1", batch_size: 64 },
+  conv2d: { filters: 32, kernel_size: 3, activation: "relu" },
+  dense: { units: 128, activation: "relu" },
+  flatten: {},
+  output: { units: 10, activation: "softmax" },
+  pool: { pool_size: 2 },
+  dropout: { rate: 0.5 },
+  batchnorm: { momentum: 0.99 },
+};
+
 const getNodeColor = (type: string) => {
   const palette = layerPalette.find(l => l.type === type);
   return palette?.color || "bg-muted border-border text-foreground";
 };
 
+let idCounter = 9;
+
+const initialNodes: ModelNode[] = [
+  { id: "1", type: "input", label: "Input Layer", config: { shape: "28x28x1", batch_size: 64 } },
+  { id: "2", type: "conv2d", label: "Conv2D", config: { filters: 32, kernel_size: 3, activation: "relu" } },
+  { id: "3", type: "pool", label: "MaxPooling2D", config: { pool_size: 2 } },
+  { id: "4", type: "conv2d", label: "Conv2D", config: { filters: 64, kernel_size: 3, activation: "relu" } },
+  { id: "5", type: "flatten", label: "Flatten", config: {} },
+  { id: "6", type: "dense", label: "Dense", config: { units: 128, activation: "relu" } },
+  { id: "7", type: "dropout", label: "Dropout", config: { rate: 0.5 } },
+  { id: "8", type: "output", label: "Output", config: { units: 10, activation: "softmax" } },
+];
+
 export function ModelBuilderView() {
-  const [nodes] = useState(initialNodes);
-  const [selectedNode, setSelectedNode] = useState<ModelNode | null>(nodes[1]);
+  const [nodes, setNodes] = useState<ModelNode[]>(initialNodes);
+  const [selectedId, setSelectedId] = useState<string>("2");
   const [zoom, setZoom] = useState(100);
+
+  const selectedNode = nodes.find(n => n.id === selectedId) || null;
+
+  const addLayer = useCallback((type: string) => {
+    const palette = layerPalette.find(l => l.type === type);
+    if (!palette) return;
+    const newNode: ModelNode = {
+      id: String(idCounter++),
+      type,
+      label: palette.label,
+      config: { ...defaultConfigs[type] },
+    };
+    // Insert before output if there is one, otherwise append
+    setNodes(prev => {
+      let outputIdx = -1;
+      for (let i = prev.length - 1; i >= 0; i--) {
+        if (prev[i].type === "output") { outputIdx = i; break; }
+      }
+      if (outputIdx >= 0) {
+        const copy = [...prev];
+        copy.splice(outputIdx, 0, newNode);
+        return copy;
+      }
+      return [...prev, newNode];
+    });
+    setSelectedId(newNode.id);
+  }, []);
+
+  const removeNode = useCallback((id: string) => {
+    setNodes(prev => prev.filter(n => n.id !== id));
+    setSelectedId(prev => prev === id ? "" : prev);
+  }, []);
+
+  const updateConfig = useCallback((id: string, key: string, value: string | number) => {
+    setNodes(prev => prev.map(n =>
+      n.id === id ? { ...n, config: { ...n.config, [key]: value } } : n
+    ));
+  }, []);
+
+  const nodeWidth = 180;
+  const nodeHeight = 50;
+  const gapY = 24;
+  const centerX = 400;
 
   return (
     <div className="flex-1 flex overflow-hidden">
@@ -62,13 +115,15 @@ export function ModelBuilderView() {
         <ScrollArea className="flex-1 p-2">
           <div className="space-y-1.5">
             {layerPalette.map((layer) => (
-              <div
+              <button
                 key={layer.type}
-                className={`flex items-center gap-2 px-3 py-2 rounded-md border cursor-grab text-xs font-medium ${layer.color}`}
+                onClick={() => addLayer(layer.type)}
+                className={`w-full flex items-center gap-2 px-3 py-2 rounded-md border text-xs font-medium transition-colors hover:opacity-80 ${layer.color}`}
               >
                 <GripVertical className="h-3 w-3 opacity-50" />
                 {layer.label}
-              </div>
+                <Plus className="h-3 w-3 ml-auto opacity-50" />
+              </button>
             ))}
           </div>
         </ScrollArea>
@@ -79,10 +134,6 @@ export function ModelBuilderView() {
         {/* Toolbar */}
         <div className="h-10 border-b border-studio-border bg-studio-panel flex items-center justify-between px-3">
           <div className="flex items-center gap-2">
-            <Button variant="ghost" size="icon" className="h-7 w-7">
-              <Plus className="h-4 w-4" />
-            </Button>
-            <div className="h-4 w-px bg-border" />
             <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setZoom(Math.max(50, zoom - 10))}>
               <ZoomOut className="h-4 w-4" />
             </Button>
@@ -102,21 +153,31 @@ export function ModelBuilderView() {
         {/* Canvas Area */}
         <div className="flex-1 relative overflow-auto bg-studio-bg">
           <div
-            className="relative min-h-full"
-            style={{ transform: `scale(${zoom / 100})`, transformOrigin: "top center" }}
+            className="relative"
+            style={{
+              transform: `scale(${zoom / 100})`,
+              transformOrigin: "top center",
+              minHeight: `${nodes.length * (nodeHeight + gapY) + 80}px`,
+              minWidth: `${centerX + nodeWidth + 100}px`,
+            }}
           >
             {/* Connection lines */}
-            <svg className="absolute inset-0 w-full h-full pointer-events-none" style={{ minHeight: "900px" }}>
+            <svg
+              className="absolute inset-0 pointer-events-none"
+              width="100%"
+              height={nodes.length * (nodeHeight + gapY) + 80}
+              style={{ overflow: "visible" }}
+            >
               {nodes.slice(0, -1).map((node, i) => {
-                const next = nodes[i + 1];
+                const y1 = 40 + i * (nodeHeight + gapY) + nodeHeight;
+                const y2 = 40 + (i + 1) * (nodeHeight + gapY);
+                const cx = centerX + nodeWidth / 2;
                 return (
                   <line
-                    key={`${node.id}-${next.id}`}
-                    x1={node.x + 80}
-                    y1={node.y + 40}
-                    x2={next.x + 80}
-                    y2={next.y}
-                    stroke="hsl(163 100% 42% / 0.3)"
+                    key={`line-${node.id}`}
+                    x1={cx} y1={y1}
+                    x2={cx} y2={y2}
+                    stroke="hsl(var(--primary) / 0.3)"
                     strokeWidth="2"
                     strokeDasharray="6 4"
                   />
@@ -125,35 +186,40 @@ export function ModelBuilderView() {
             </svg>
 
             {/* Nodes */}
-            {nodes.map((node) => (
-              <div
-                key={node.id}
-                className={`absolute cursor-pointer transition-all ${
-                  selectedNode?.id === node.id ? "ring-2 ring-primary ring-offset-2 ring-offset-studio-bg" : ""
-                }`}
-                style={{ left: `${node.x}px`, top: `${node.y}px`, width: "160px" }}
-                onClick={() => setSelectedNode(node)}
-              >
-                <div className={`rounded-lg border px-4 py-3 text-center ${getNodeColor(node.type)}`}>
-                  <div className="text-xs font-semibold">{node.label}</div>
-                  <div className="text-[10px] opacity-60 mt-0.5">
-                    {Object.entries(node.config).slice(0, 2).map(([k, v]) => `${k}: ${v}`).join(", ")}
+            {nodes.map((node, i) => {
+              const x = centerX;
+              const y = 40 + i * (nodeHeight + gapY);
+              return (
+                <div
+                  key={node.id}
+                  className={`absolute cursor-pointer transition-all ${
+                    selectedId === node.id ? "ring-2 ring-primary ring-offset-2 ring-offset-studio-bg" : ""
+                  }`}
+                  style={{ left: `${x}px`, top: `${y}px`, width: `${nodeWidth}px` }}
+                  onClick={() => setSelectedId(node.id)}
+                >
+                  <div className={`rounded-lg border px-4 py-3 text-center ${getNodeColor(node.type)}`}>
+                    <div className="text-xs font-semibold">{node.label}</div>
+                    <div className="text-[10px] opacity-60 mt-0.5 truncate">
+                      {Object.entries(node.config).slice(0, 2).map(([k, v]) => `${k}: ${v}`).join(", ")}
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           {/* Mini-map */}
           <div className="absolute bottom-4 right-4 w-32 h-24 rounded border border-studio-border bg-studio-panel/80 backdrop-blur-sm overflow-hidden">
-            <div className="relative w-full h-full">
-              {nodes.map((node) => (
+            <div className="relative w-full h-full p-1">
+              {nodes.map((_, i) => (
                 <div
-                  key={node.id}
+                  key={i}
                   className="absolute w-4 h-1.5 rounded-sm bg-primary/40"
                   style={{
-                    left: `${(node.x / 800) * 100}%`,
-                    top: `${(node.y / 900) * 100}%`,
+                    left: "50%",
+                    transform: "translateX(-50%)",
+                    top: `${(i / Math.max(nodes.length - 1, 1)) * 80 + 5}%`,
                   }}
                 />
               ))}
@@ -183,7 +249,10 @@ export function ModelBuilderView() {
                     {key.replace(/_/g, " ")}
                   </label>
                   {key === "activation" ? (
-                    <Select defaultValue={String(value)}>
+                    <Select
+                      value={String(value)}
+                      onValueChange={(v) => updateConfig(selectedNode.id, key, v)}
+                    >
                       <SelectTrigger className="h-8 text-xs">
                         <SelectValue />
                       </SelectTrigger>
@@ -196,17 +265,34 @@ export function ModelBuilderView() {
                     </Select>
                   ) : key === "rate" ? (
                     <div className="space-y-2">
-                      <Slider defaultValue={[Number(value) * 100]} max={100} step={5} />
+                      <Slider
+                        value={[Number(value) * 100]}
+                        max={100}
+                        step={5}
+                        onValueChange={([v]) => updateConfig(selectedNode.id, key, v / 100)}
+                      />
                       <span className="text-[10px] text-muted-foreground">{value}</span>
                     </div>
                   ) : (
                     <Input
-                      defaultValue={String(value)}
+                      value={String(value)}
+                      onChange={(e) => updateConfig(selectedNode.id, key, e.target.value)}
                       className="h-8 text-xs bg-studio-bg border-studio-border"
                     />
                   )}
                 </div>
               ))}
+
+              <div className="pt-4 border-t border-studio-border">
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  className="w-full text-xs gap-1.5"
+                  onClick={() => removeNode(selectedNode.id)}
+                >
+                  <Trash2 className="h-3 w-3" /> Remove Layer
+                </Button>
+              </div>
             </div>
           </ScrollArea>
         </aside>
