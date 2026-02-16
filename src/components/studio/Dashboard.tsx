@@ -7,10 +7,10 @@ import { Slider } from "@/components/ui/slider";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip,
-  ResponsiveContainer, ScatterChart, Scatter, Cell
+  ResponsiveContainer, Legend
 } from "recharts";
 import {
-  GripVertical, Filter, SortAsc, Sparkles, ChevronDown, Upload
+  GripVertical, Filter, SortAsc, Sparkles, Upload
 } from "lucide-react";
 
 const barData = [
@@ -19,19 +19,21 @@ const barData = [
   { category: "Technology", sales: 836154, profit: 145455 },
 ];
 
-const scatterData = [
-  { x: 10, y: 50, size: 20 }, { x: 20, y: 80, size: 35 },
-  { x: 30, y: 45, size: 15 }, { x: 40, y: 120, size: 50 },
-  { x: 50, y: 90, size: 28 }, { x: 60, y: 150, size: 42 },
-  { x: 70, y: 110, size: 33 }, { x: 80, y: 180, size: 55 },
-  { x: 90, y: 140, size: 38 }, { x: 100, y: 200, size: 60 },
-];
-
 const dimensions = ["Order Date", "Region", "Category", "Sub-Category", "Ship Mode", "Segment", "State", "City"];
 const measures = ["Sales", "Profit", "Discount", "Quantity", "Shipping Cost"];
 
+const formatValue = (val: number) => {
+  if (val >= 1000000) return `${(val / 1000000).toFixed(1)}M`;
+  if (val >= 1000) return `${(val / 1000).toFixed(0)}K`;
+  return String(val);
+};
+
 export function DashboardView() {
-  const [chartType, setChartType] = useState("bar");
+  const [filters, setFilters] = useState({
+    Consumer: true,
+    Corporate: true,
+    "Home Office": true,
+  });
 
   return (
     <div className="flex-1 flex overflow-hidden">
@@ -102,23 +104,35 @@ export function DashboardView() {
         </div>
 
         {/* Chart */}
-        <div className="flex-1 p-6 bg-studio-bg">
+        <div className="flex-1 p-6 bg-studio-bg min-h-0">
           <div className="h-full bg-studio-panel rounded-lg border border-studio-border p-4">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={barData} margin={{ top: 20, right: 30, left: 20, bottom: 5 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="hsl(217 33% 17% / 0.5)" />
-                <XAxis dataKey="category" tick={{ fontSize: 12 }} stroke="hsl(215 20% 65%)" />
-                <YAxis tick={{ fontSize: 12 }} stroke="hsl(215 20% 65%)" />
+                <CartesianGrid strokeDasharray="3 3" className="opacity-20" stroke="currentColor" />
+                <XAxis
+                  dataKey="category"
+                  tick={{ fontSize: 12, fill: "hsl(var(--muted-foreground))" }}
+                  stroke="hsl(var(--muted-foreground))"
+                />
+                <YAxis
+                  tick={{ fontSize: 12, fill: "hsl(var(--muted-foreground))" }}
+                  stroke="hsl(var(--muted-foreground))"
+                  tickFormatter={formatValue}
+                />
                 <RechartsTooltip
+                  formatter={(value: number) => formatValue(value)}
                   contentStyle={{
-                    backgroundColor: "hsl(222 47% 10%)",
-                    border: "1px solid hsl(217 33% 17%)",
+                    backgroundColor: "hsl(var(--card))",
+                    border: "1px solid hsl(var(--border))",
                     borderRadius: "8px",
                     fontSize: "12px",
+                    color: "hsl(var(--foreground))",
                   }}
+                  labelStyle={{ color: "hsl(var(--foreground))" }}
                 />
-                <Bar dataKey="sales" fill="hsl(163 100% 42%)" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="profit" fill="hsl(199 89% 48%)" radius={[4, 4, 0, 0]} />
+                <Legend wrapperStyle={{ fontSize: "12px" }} />
+                <Bar dataKey="sales" name="Sales" fill="hsl(var(--primary))" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="profit" name="Profit" fill="hsl(var(--accent))" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -174,14 +188,18 @@ export function DashboardView() {
 
             <div className="border-t border-studio-border pt-4">
               <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">Label</label>
-              <Checkbox />
-              <span className="text-xs ml-2">Show values</span>
+              <div className="flex items-center">
+                <Checkbox />
+                <span className="text-xs ml-2">Show values</span>
+              </div>
             </div>
 
             <div className="border-t border-studio-border pt-4">
               <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">Tooltip</label>
-              <Checkbox defaultChecked />
-              <span className="text-xs ml-2">Enabled</span>
+              <div className="flex items-center">
+                <Checkbox defaultChecked />
+                <span className="text-xs ml-2">Enabled</span>
+              </div>
             </div>
 
             <div className="border-t border-studio-border pt-4">
@@ -192,9 +210,12 @@ export function DashboardView() {
                   <Slider defaultValue={[20, 80]} max={100} className="mt-1.5" />
                 </div>
                 <div className="space-y-1">
-                  {["Consumer", "Corporate", "Home Office"].map(s => (
+                  {(["Consumer", "Corporate", "Home Office"] as const).map(s => (
                     <div key={s} className="flex items-center gap-2">
-                      <Checkbox defaultChecked />
+                      <Checkbox
+                        checked={filters[s]}
+                        onCheckedChange={(checked) => setFilters(prev => ({ ...prev, [s]: !!checked }))}
+                      />
                       <span className="text-xs">{s}</span>
                     </div>
                   ))}
