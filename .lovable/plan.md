@@ -1,136 +1,184 @@
 
 
-# AI Studio — Browser-based AI/ML Studio
+# Fix All Non-Functional Studio Components
 
 ## Overview
-A massive, production-grade browser-based AI/ML development environment with a professional VS Code-like aesthetic. Features both light and dark modes (following system preference), with a cyan/teal accent color palette matching the reference designs. All data is mocked — no backend required.
+This plan addresses all 10 reported issues across the Studio IDE. Every hardcoded value will become dynamic, every button will do something, and every panel will have real content.
 
 ---
 
-## Phase 1: Foundation & Theme System
+## Issue 1: Code Editor is not editable + hardcoded status bar
 
-### Global Design System
-- **Color palette**: Cyan/teal accent (`#00D4AA` / `#0EA5E9` range), dark navy backgrounds for dark mode, clean whites/grays for light mode — exactly matching the reference images
-- **Typography**: Mono font for code, clean sans-serif for UI (Inter or similar)
-- **Theme toggle**: Respects system preference by default, with manual override
-- **Glassmorphism**: Subtle backdrop-blur effects on modals and floating panels
+**Current problem**: The code area is read-only `<span>` elements. The status bar shows hardcoded "Ln 24, Col 1".
 
-### Global Layout Shell
-- Top navigation bar with AI Studio branding, navigation links, and user avatar
-- Responsive design across all pages
+**Fix**:
+- Replace the code display with a `<textarea>` (styled as a code editor) that tracks content per file via a `Record<string, string>` state
+- Store cursor position (line/col) dynamically using `onSelect` / `onKeyUp` events on the textarea
+- Update `StatusBar` to accept props (`line`, `col`, `language`, `encoding`) passed from the active editor state
+- The status bar language will change based on the active file extension (`.py` = Python, `.json` = JSON, `.csv` = CSV, etc.)
 
----
-
-## Phase 2: Public Pages
-
-### Landing Page
-- Top navbar: Logo, Features, Pricing, Documentation, Enterprise links, "Sign In" CTA button
-- Hero section: "Develop AI at Depth." headline with animated code editor preview showing Python/PyTorch code
-- Version badge ("v2.0 Now Available"), GPU status indicator
-- Two CTAs: "Start Coding Free" (filled teal) and "View Demo" (outlined)
-- Social proof: Avatar stack + "Used by 10,000+ developers"
-- Tech logos bar: PyTorch, TensorFlow, JAX, Scikit, Keras, NVIDIA
-- Features grid: "Zero-Config Environments," "Instant GPU Acceleration," "Real-time Collaboration" with icon cards
-- Stats section: 99.9% Uptime, 50ms Latency, 10k+ Models Deployed, 24/7 Support
-- CTA section: "Ready to dive deep?" with email input + "Get Early Access" button
-- Footer: 4-column layout (Platform, Resources, Company) with system status indicator
-
-### About Page
-- Mission statement and team section
-- Consistent with landing page styling
-
-### Documentation Site
-- Left sidebar navigation: Getting Started (Introduction, Quick Start, Installation), Core Concepts (Architecture, Training LLMs with sub-pages, Deployment), API Reference (REST API, Python SDK)
-- Main content area with markdown-styled documentation
-- Right sidebar: "On This Page" table of contents
-- Code blocks with syntax highlighting and copy buttons
-- Breadcrumb navigation, reading time, last updated date
-- Previous/Next navigation at bottom
-- Search bar in sidebar
-- User profile badge (Jane Doe, Pro Plan)
+**Files changed**: `CodeEditor.tsx`, `StatusBar.tsx`, `Studio.tsx`
 
 ---
 
-## Phase 3: Authentication (Mocked)
+## Issue 2: RUN button does nothing + terminal tabs don't work
 
-### Login Page
-- Split layout: Form on left, neural network visualization graphic on right
-- "Access your neural workspace" heading
-- Email and password fields with icons
-- "Sign In →" teal button
-- "Or continue with" divider + Google/GitHub OAuth buttons
-- "Don't have an account? Sign up now" link
-- System status card in bottom right ("OPERATIONAL")
-- Technical metadata in top right (ID, Latency, Encryption, Zone)
+**Current problem**: RUN button has no onClick. Terminal tabs switch state but all show the same content.
 
-### Sign Up Page
-- Similar layout to login with additional fields
-- Simulated auth state: clicking Sign In navigates directly to the Studio
+**Fix**:
+- RUN button triggers a simulated training run: clears terminal, then appends lines with `setInterval` (epoch logs appearing one by one with realistic delays)
+- Each terminal tab gets its own content:
+  - **Terminal**: Shows the running training output
+  - **Output**: Shows model summary / print output
+  - **Debug Console**: Shows debug-level messages
+  - **Problems**: Shows lint-style warnings/errors (e.g., "Unused import on line 3")
+  - **GitLens**: Shows simulated git blame info
 
----
-
-## Phase 4: The Studio (Core IDE)
-
-### Studio Shell
-- VS Code-style layout with icon sidebar on the far left for switching views
-- Icons for: Explorer/Code, Search, Model Builder, Data Hub, Dashboard, Deployment, User, Settings
-- Command palette search bar at top
-- Version badge and user avatar in top bar
-- Resizable panes throughout using react-resizable-panels
-- Status bar at bottom (git branch, errors/warnings, line/col, encoding, language)
-
-### View 1: Code Editor
-- **File Explorer sidebar**: Tree view with folders (src, data) and files (train_model.py, config.json, layers.py, utils.py, etc.)
-- **Open Editors section** at top of explorer
-- **Editor tabs**: Multiple file tabs with colored file-type icons
-- **Breadcrumb path**: project > folder > file > class > method
-- **Code area**: Syntax-highlighted code display (styled like Monaco) showing Python ML code with line numbers, active line highlighting
-- **Action buttons**: Save icon, "▶ RUN" teal button
-- **Bottom terminal pane**: Collapsible with tabs (Terminal, Output, Debug Console, Problems, GitLens)
-- **Terminal content**: Simulated training output with epoch progress, loss curves, accuracy metrics
-- **Language toggle**: Switch between Python and JavaScript contexts
-- **Outline and Timeline** collapsible sections in sidebar
-
-### View 2: Visual Model Builder
-- Large canvas area for drag-and-drop neural network building
-- Draggable layer blocks: Input Layer, Conv2D, Dense, Flatten, Output, MaxPooling, Dropout, BatchNorm
-- Visual connections/edges between nodes
-- Right-side properties panel for editing selected block settings (filters, kernel size, activation function, etc.)
-- Toolbar for zoom, fit, add node
-- Mini-map for navigation
-
-### View 3: Data Hub & Preprocessing
-- File explorer sidebar showing dataset folder structures
-- Data grid/spreadsheet view to preview CSV/JSON data with column headers and row data
-- Preprocessing controls panel: Normalize, Fill Missing Values, Tokenize, One-Hot Encode
-- Dataset info panel showing shape, dtypes, memory usage
-- Skeleton loaders for dataset previews
-
-### View 4: Visualization Dashboard
-- Tableau/PowerBI-style interface matching the reference image
-- Left sidebar: Dimensions list (Order Date, Region, Category, etc.) and Measures list (Sales, Profit, Discount, etc.)
-- Top shelf: COLUMNS and ROWS drop zones with pill-style field tags
-- Main chart area: Bar charts, scatter plots with interactive data points
-- Right panel: Marks card (Automatic, Size, Opacity sliders), Color/Label/Tooltip options
-- Filters panel: Date range slider, categorical checkboxes
-- AI Insight card: Smart suggestions like "Adding Segment to Color might reveal profit patterns"
-- Chart title with filter/sort icons
-- Publish button in top nav
-
-### View 5: Deployment & Playground
-- Export section: Options to export model as static website, ONNX, TensorFlow.js format
-- Transformers.js playground: Text input area and image upload zone
-- Live inference demo: Type text or upload image → see model results
-- Deployment status indicators and configuration options
-- Loading states with skeleton loaders during "inference"
+**Files changed**: `CodeEditor.tsx`
 
 ---
 
-## Key Interactions & Polish
-- **Resizable panes** between sidebar, editor, terminal, and property panels
-- **Glassmorphism** on modals, command palette, and floating panels
-- **Skeleton loaders** for dataset previews, model training states, and chart loading
-- **Smooth transitions** between Studio views
-- **Hover states** and focus indicators throughout
-- **Responsive behavior**: Sidebar collapses on smaller screens
+## Issue 3: Cannot close open editor tabs
+
+**Current problem**: The X button on tabs has `opacity-0` and never becomes visible because there's no `group` class on the parent.
+
+**Fix**:
+- Add `group` class to the tab button wrapper
+- Change the X icon to always be visible (with hover highlight) so users can clearly close tabs
+
+**Files changed**: `CodeEditor.tsx`
+
+---
+
+## Issue 4: Search files doesn't work
+
+**Current problem**: The search input in the sidebar (when `showSearch=true`) is just a static input that does nothing.
+
+**Fix**:
+- Add search state and filter the file tree based on the query
+- Show matching files with highlighted match text
+- Clicking a search result opens the file in the editor
+- Show "No results" when nothing matches
+
+**Files changed**: `CodeEditor.tsx`
+
+---
+
+## Issue 5: Model Builder allows absurd values (e.g., 131283819313901890389013 units)
+
+**Current problem**: Input fields for layer config have no validation.
+
+**Fix**:
+- Add min/max constraints per config key:
+  - `units`: 1-10000
+  - `filters`: 1-2048
+  - `kernel_size`: 1-11
+  - `pool_size`: 1-5
+  - `batch_size`: 1-1024
+  - `rate`: 0.0-1.0 (already a slider)
+  - `momentum`: 0.0-1.0
+- Use `type="number"` with `min`/`max` attributes
+- Clamp values on blur to prevent out-of-range entries
+- Show a small validation hint below fields that are out of range
+
+**Files changed**: `ModelBuilder.tsx`
+
+---
+
+## Issue 6: Model Builder is click-only, not true drag-and-drop
+
+**Current problem**: Layers are added via "+" buttons only. Nodes cannot be repositioned on the canvas.
+
+**Fix**:
+- Make layer palette items draggable with `draggable` attribute and `onDragStart`
+- Make the canvas a drop target with `onDragOver`/`onDrop` that calculates drop position and inserts the layer at that index
+- Make existing nodes on the canvas draggable to reorder them (drag a node up/down to change its position in the sequence)
+- Visual feedback: show a drop indicator line between nodes when dragging over the canvas
+- Keep the "+" buttons as an alternative method
+
+**Files changed**: `ModelBuilder.tsx`
+
+---
+
+## Issue 7: Preprocessing doesn't work (nothing happens)
+
+**Current problem**: Checking preprocessing ops and clicking "Apply" does nothing visible.
+
+**Fix**:
+- Add processing state (loading spinner on the Apply button)
+- After a simulated delay, visually transform the data grid:
+  - **Normalize**: Scale numeric columns to [0, 1] range and update the displayed values
+  - **Fill Missing Values**: Insert some NaN values into the sample data, then replace them with column means on apply
+  - **Tokenize**: Add a text column to sample data, show tokenized output
+  - **One-Hot Encode**: Show expanded binary columns for the "label" column
+- Show a success toast after preprocessing completes
+- Show a "Preprocessed" badge on the toolbar after operations are applied
+
+**Files changed**: `DataHub.tsx`
+
+---
+
+## Issue 8: Account panel is empty
+
+**Fix**: Build a real Account panel with:
+- Profile card: Avatar (JD initials), name "Jane Doe", email, "Pro Plan" badge
+- Usage stats: API calls, storage used, models trained (with progress bars)
+- Recent activity list (last 5 actions with timestamps)
+- Connected services section (GitHub, Google linked status)
+- "Sign Out" button
+
+**Files changed**: `Studio.tsx` (new component rendered inline or a new `AccountPanel.tsx`)
+
+---
+
+## Issue 9: Model isn't exported (Deployment export buttons do nothing)
+
+**Current problem**: Export buttons are static.
+
+**Fix**:
+- Each export button triggers a simulated export flow:
+  1. Button changes to "Exporting..." with a spinner
+  2. After 2-3 seconds, shows a success state with a download link
+  3. Actually generates and downloads a small JSON file containing the model architecture (from the Model Builder's node state, or a mock if none configured)
+- The Static Website option generates a simple HTML string with embedded mock TF.js code and triggers a `.html` file download
+- Show toast notification on export completion
+
+**Files changed**: `Deployment.tsx`
+
+---
+
+## Issue 10: Settings panel is empty
+
+**Fix**: Build a Settings panel with:
+- **Editor Settings**: Font size slider (12-24px), tab size toggle (2/4 spaces), word wrap toggle, minimap toggle, line numbers toggle
+- **Theme**: Theme selector (System/Dark/Light) using the existing `useTheme` hook
+- **AI Settings**: Auto-complete toggle, suggestion delay slider
+- **Keyboard Shortcuts**: Table showing key bindings (Cmd+S Save, Cmd+R Run, Cmd+K Command Palette, etc.)
+- All settings stored in state (no persistence needed)
+
+**Files changed**: `Studio.tsx` (new component rendered inline or a new `SettingsPanel.tsx`)
+
+---
+
+## Technical Details
+
+### New files to create:
+- `src/components/studio/AccountPanel.tsx`
+- `src/components/studio/SettingsPanel.tsx`
+
+### Files to modify:
+- `src/components/studio/CodeEditor.tsx` (editable code, RUN simulation, tab close fix, search)
+- `src/components/studio/StatusBar.tsx` (dynamic props)
+- `src/components/studio/ModelBuilder.tsx` (validation, drag-and-drop reorder)
+- `src/components/studio/DataHub.tsx` (preprocessing simulation)
+- `src/components/studio/Deployment.tsx` (export simulation + file download)
+- `src/pages/Studio.tsx` (wire up StatusBar props, render Account/Settings panels)
+
+### Implementation order:
+1. StatusBar dynamic props + Studio wiring
+2. CodeEditor fixes (editable, tabs, search, RUN, terminal tabs)
+3. ModelBuilder (validation + drag-and-drop)
+4. DataHub preprocessing
+5. Deployment exports
+6. Account and Settings panels
 
