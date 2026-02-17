@@ -1,13 +1,11 @@
-import { useState } from "react";
+import { useState, useRef, useCallback, useEffect } from "react";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import {
   ChevronRight, ChevronDown, FileText, Folder, FolderOpen,
-  Play, Save, X, Search, Terminal, Bug, AlertCircle, GitBranch,
-  Clock
+  Play, Save, X, Loader2
 } from "lucide-react";
 
 interface FileItem {
@@ -36,7 +34,7 @@ const fileTree: FileItem[] = [
   { name: "README.md", type: "file", language: "markdown" },
 ];
 
-const fileContents: Record<string, string> = {
+const defaultFileContents: Record<string, string> = {
   "train_model.py": `import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
@@ -134,6 +132,22 @@ class ConvBlock(nn.Module):
 
     def forward(self, x):
         return self.relu(self.bn(self.conv(x)))`,
+  "utils.py": `import numpy as np
+import matplotlib.pyplot as plt
+
+def plot_training_history(losses, accuracies):
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4))
+    ax1.plot(losses, label='Loss')
+    ax1.set_xlabel('Epoch')
+    ax1.set_ylabel('Loss')
+    ax1.legend()
+    ax2.plot(accuracies, label='Accuracy')
+    ax2.set_xlabel('Epoch')
+    ax2.set_ylabel('Accuracy (%)')
+    ax2.legend()
+    plt.tight_layout()
+    plt.savefig('training_history.png')
+    print("Saved training_history.png")`,
   "config.json": `{
   "model_name": "mnist-classifier",
   "version": "1.0.0",
@@ -151,21 +165,34 @@ class ConvBlock(nn.Module):
     "activation": "relu"
   }
 }`,
+  "mnist_train.csv": `pixel_0,pixel_1,pixel_2,...,pixel_783,label
+0,0,0,...,0,5
+0,0,0,...,0,0
+0,0,0,...,0,4`,
+  "mnist_test.csv": `pixel_0,pixel_1,pixel_2,...,pixel_783,label
+0,0,0,...,0,7
+0,0,0,...,0,2`,
+  "requirements.txt": `torch>=2.0.0
+torchvision>=0.15.0
+numpy>=1.24.0
+matplotlib>=3.7.0
+tqdm>=4.65.0`,
+  "README.md": `# MNIST Classifier
+
+A PyTorch neural network for handwritten digit classification.
+
+## Setup
+\`\`\`bash
+pip install -r requirements.txt
+python src/train_model.py
+\`\`\`
+
+## Architecture
+- Input: 28x28 grayscale images
+- Dense layers: 784 → 512 → 256 → 10
+- Dropout: 0.2
+- Optimizer: Adam (lr=0.001)`,
 };
-
-const terminalOutput = `$ python train_model.py
-Using device: cuda
-[INFO] Loading MNIST dataset...
-[INFO] Dataset loaded: 60,000 training samples
-[INFO] Model parameters: 669,706
-
-Epoch [1/10]   Loss: 0.4231   Accuracy: 87.42%
-Epoch [2/10]   Loss: 0.1847   Accuracy: 94.51%
-Epoch [3/10]   Loss: 0.1329   Accuracy: 96.02%
-Epoch [4/10]   Loss: 0.1052   Accuracy: 96.81%
-Epoch [5/10]   Loss: 0.0891   Accuracy: 97.23%
-Epoch [6/10]   Loss: 0.0756   Accuracy: 97.62%  ▓▓▓▓▓▓▓▓▓▓▓▓░░░░ 60%
-█ Training in progress...`;
 
 const langColors: Record<string, string> = {
   python: "text-yellow-400",
@@ -175,13 +202,94 @@ const langColors: Record<string, string> = {
   markdown: "text-blue-400",
 };
 
-export function CodeEditorView({ showSearch = false }: { showSearch?: boolean }) {
+// Terminal content per tab
+const staticTerminalContent: Record<string, string> = {
+  Output: `Model Summary:
+─────────────────────────────────
+Layer (type)        Output Shape   Params
+═════════════════════════════════
+Flatten             [64, 784]      0
+Linear-1            [64, 512]      401,920
+ReLU-1              [64, 512]      0
+Dropout-1           [64, 512]      0
+Linear-2            [64, 256]      131,328
+ReLU-2              [64, 256]      0
+Dropout-2           [64, 256]      0
+Linear-3            [64, 10]       2,570
+─────────────────────────────────
+Total params: 535,818
+Trainable params: 535,818`,
+  "Debug Console": `[DEBUG] torch.cuda.is_available() = True
+[DEBUG] CUDA device: NVIDIA RTX 4090
+[DEBUG] CUDA memory: 24,564 MB total, 22,104 MB free
+[DEBUG] Model loaded to cuda:0
+[DEBUG] DataLoader workers: 4
+[DEBUG] Pin memory: True`,
+  Problems: `⚠ Line 3: 'DataLoader' imported but unused (F401)
+⚠ Line 4: 'datasets' imported but unused (F401)
+ℹ Line 47: Consider using torch.inference_mode() instead of torch.no_grad()
+✓ No errors found`,
+  GitLens: `blame train_model.py:
+a3f2c1d  Jane Doe  2 days ago  — import torch
+a3f2c1d  Jane Doe  2 days ago  — import torch.nn as nn
+b7e4a9c  John Smith  5 days ago — from torch.utils.data import DataLoader
+c1d8f3e  Jane Doe  1 day ago   — # Device configuration
+c1d8f3e  Jane Doe  1 day ago   — device = torch.device(...)
+f9a2b4c  Jane Doe  3 hours ago — # Hyperparameters
+f9a2b4c  Jane Doe  3 hours ago — num_epochs = 10`,
+};
+
+interface CodeEditorExports {
+  line: number;
+  col: number;
+  language: string;
+}
+
+export function CodeEditorView({
+  showSearch = false,
+  onCursorChange,
+}: {
+  showSearch?: boolean;
+  onCursorChange?: (info: CodeEditorExports) => void;
+}) {
   const [expandedFolders, setExpandedFolders] = useState<string[]>(["src", "data"]);
   const [activeFile, setActiveFile] = useState("train_model.py");
   const [openTabs, setOpenTabs] = useState(["train_model.py", "layers.py", "config.json"]);
   const [terminalOpen, setTerminalOpen] = useState(true);
   const [activeTermTab, setActiveTermTab] = useState("Terminal");
-  const [activeLine, setActiveLine] = useState(24);
+  const [fileContents, setFileContents] = useState<Record<string, string>>(defaultFileContents);
+  const [cursorLine, setCursorLine] = useState(1);
+  const [cursorCol, setCursorCol] = useState(1);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [isRunning, setIsRunning] = useState(false);
+  const [terminalLines, setTerminalLines] = useState<string[]>(["$ _"]);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const runIntervalRef = useRef<number | null>(null);
+
+  const code = fileContents[activeFile] || "// No content";
+  const lines = code.split("\n");
+
+  const extToLang: Record<string, string> = {
+    py: "Python", json: "JSON", csv: "CSV", txt: "Plain Text", md: "Markdown",
+  };
+  const currentLang = extToLang[activeFile.split(".").pop() || ""] || "Plain Text";
+
+  // Report cursor changes
+  useEffect(() => {
+    onCursorChange?.({ line: cursorLine, col: cursorCol, language: currentLang });
+  }, [cursorLine, cursorCol, currentLang, onCursorChange]);
+
+  const updateCursorPos = useCallback(() => {
+    const ta = textareaRef.current;
+    if (!ta) return;
+    const pos = ta.selectionStart;
+    const textBefore = ta.value.substring(0, pos);
+    const ln = textBefore.split("\n").length;
+    const lastNewline = textBefore.lastIndexOf("\n");
+    const cl = pos - lastNewline;
+    setCursorLine(ln);
+    setCursorCol(cl);
+  }, []);
 
   const toggleFolder = (name: string) => {
     setExpandedFolders(prev =>
@@ -201,18 +309,55 @@ export function CodeEditorView({ showSearch = false }: { showSearch?: boolean })
     if (activeFile === name) setActiveFile(newTabs[newTabs.length - 1] || "");
   };
 
-  const code = fileContents[activeFile] || "// No content";
-  const lines = code.split("\n");
-
-  const colorize = (line: string) => {
-    if (activeFile.endsWith(".json")) return "text-foreground";
-    if (line.trimStart().startsWith("#")) return "text-muted-foreground";
-    if (line.trimStart().startsWith("import") || line.trimStart().startsWith("from")) return "text-accent";
-    if (/\b(class|def|return|for|if|else|in|print|super)\b/.test(line)) return "text-primary";
-    if (/\b(self|True|False|None)\b/.test(line)) return "text-orange-400";
-    if (/"[^"]*"|'[^']*'/.test(line)) return "text-primary/80";
-    return "text-foreground";
+  const handleCodeChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    setFileContents(prev => ({ ...prev, [activeFile]: e.target.value }));
   };
+
+  // RUN simulation
+  const runCode = useCallback(() => {
+    if (isRunning) return;
+    setIsRunning(true);
+    setActiveTermTab("Terminal");
+    setTerminalOpen(true);
+    setTerminalLines(["$ python train_model.py", "Using device: cuda", "[INFO] Loading MNIST dataset...", "[INFO] Dataset loaded: 60,000 training samples", "[INFO] Model parameters: 669,706", ""]);
+
+    let epoch = 0;
+    const totalEpochs = 10;
+    const losses = [0.4231, 0.1847, 0.1329, 0.1052, 0.0891, 0.0756, 0.0648, 0.0562, 0.0491, 0.0423];
+    const accs = [87.42, 94.51, 96.02, 96.81, 97.23, 97.62, 97.89, 98.12, 98.31, 98.47];
+
+    runIntervalRef.current = window.setInterval(() => {
+      if (epoch < totalEpochs) {
+        setTerminalLines(prev => [
+          ...prev,
+          `Epoch [${epoch + 1}/${totalEpochs}]   Loss: ${losses[epoch].toFixed(4)}   Accuracy: ${accs[epoch].toFixed(2)}%`
+        ]);
+        epoch++;
+      } else {
+        setTerminalLines(prev => [...prev, "", "Training complete!", `Model saved to model.pth`, `$ _`]);
+        setIsRunning(false);
+        if (runIntervalRef.current) clearInterval(runIntervalRef.current);
+      }
+    }, 600);
+  }, [isRunning]);
+
+  useEffect(() => {
+    return () => { if (runIntervalRef.current) clearInterval(runIntervalRef.current); };
+  }, []);
+
+  // Search
+  const flattenFiles = (items: FileItem[]): string[] => {
+    const result: string[] = [];
+    for (const item of items) {
+      if (item.type === "file") result.push(item.name);
+      if (item.children) result.push(...flattenFiles(item.children));
+    }
+    return result;
+  };
+  const allFiles = flattenFiles(fileTree);
+  const filteredFiles = searchQuery.trim()
+    ? allFiles.filter(f => f.toLowerCase().includes(searchQuery.toLowerCase()))
+    : [];
 
   const renderTree = (items: FileItem[], depth = 0) =>
     items.map((item) => (
@@ -245,6 +390,26 @@ export function CodeEditorView({ showSearch = false }: { showSearch?: boolean })
 
   const termTabs = ["Terminal", "Output", "Debug Console", "Problems", "GitLens"];
 
+  const getTerminalContent = () => {
+    if (activeTermTab === "Terminal") {
+      return terminalLines.join("\n");
+    }
+    return staticTerminalContent[activeTermTab] || "";
+  };
+
+  const termColorize = (line: string) => {
+    if (line.includes("Accuracy")) return "text-primary";
+    if (line.includes("Loss")) return "text-foreground";
+    if (line.includes("[INFO]")) return "text-accent";
+    if (line.includes("[DEBUG]")) return "text-blue-400";
+    if (line.includes("⚠")) return "text-yellow-400";
+    if (line.includes("✓")) return "text-green-400";
+    if (line.includes("ℹ")) return "text-blue-400";
+    if (line.includes("Training complete")) return "text-green-400 font-semibold";
+    if (line.includes("█") || line.includes("$ _")) return "text-primary animate-pulse";
+    return "";
+  };
+
   return (
     <ResizablePanelGroup direction="horizontal" className="flex-1">
       {/* File Explorer */}
@@ -255,8 +420,44 @@ export function CodeEditorView({ showSearch = false }: { showSearch?: boolean })
           </div>
 
           {showSearch ? (
-            <div className="p-2">
-              <Input placeholder="Search files..." className="h-7 text-xs bg-studio-bg border-studio-border" />
+            <div className="flex flex-col h-full">
+              <div className="p-2">
+                <Input
+                  placeholder="Search files..."
+                  className="h-7 text-xs bg-studio-bg border-studio-border"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  autoFocus
+                />
+              </div>
+              <ScrollArea className="flex-1 px-1">
+                {searchQuery.trim() ? (
+                  filteredFiles.length > 0 ? (
+                    filteredFiles.map(f => (
+                      <button
+                        key={f}
+                        onClick={() => openFile(f)}
+                        className="flex items-center gap-1.5 w-full text-left py-1.5 px-3 text-xs text-muted-foreground hover:bg-muted/50 rounded-sm"
+                      >
+                        <FileText className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">
+                          {f.split("").map((char, i) => {
+                            const qi = f.toLowerCase().indexOf(searchQuery.toLowerCase());
+                            if (i >= qi && i < qi + searchQuery.length) {
+                              return <span key={i} className="text-primary font-bold">{char}</span>;
+                            }
+                            return char;
+                          })}
+                        </span>
+                      </button>
+                    ))
+                  ) : (
+                    <div className="p-4 text-xs text-muted-foreground text-center">No results found</div>
+                  )
+                ) : (
+                  <div className="p-4 text-xs text-muted-foreground text-center">Type to search files...</div>
+                )}
+              </ScrollArea>
             </div>
           ) : (
             <>
@@ -312,16 +513,16 @@ export function CodeEditorView({ showSearch = false }: { showSearch?: boolean })
                     <button
                       key={tab}
                       onClick={() => setActiveFile(tab)}
-                      className={`flex items-center gap-2 px-4 py-2 text-xs border-r border-studio-border whitespace-nowrap transition-colors ${
+                      className={`group flex items-center gap-2 px-4 py-2 text-xs border-r border-studio-border whitespace-nowrap transition-colors ${
                         activeFile === tab
                           ? "bg-studio-tab-active text-foreground border-t-2 border-t-primary"
                           : "text-muted-foreground hover:text-foreground"
                       }`}
                     >
-                      <FileText className={`h-3 w-3 ${langColors[activeFile.split(".").pop() || "text"]}`} />
+                      <FileText className={`h-3 w-3 ${langColors[tab.split(".").pop() || "text"]}`} />
                       {tab}
                       <X
-                        className="h-3 w-3 opacity-0 hover:opacity-100 group-hover:opacity-50"
+                        className="h-3 w-3 opacity-50 hover:opacity-100 hover:text-destructive transition-opacity"
                         onClick={(e) => closeTab(tab, e)}
                       />
                     </button>
@@ -331,8 +532,14 @@ export function CodeEditorView({ showSearch = false }: { showSearch?: boolean })
                   <Button variant="ghost" size="icon" className="h-7 w-7">
                     <Save className="h-3.5 w-3.5" />
                   </Button>
-                  <Button size="sm" className="h-7 gap-1.5 bg-primary text-primary-foreground hover:bg-primary/90 text-xs px-3">
-                    <Play className="h-3 w-3" /> RUN
+                  <Button
+                    size="sm"
+                    className="h-7 gap-1.5 bg-primary text-primary-foreground hover:bg-primary/90 text-xs px-3"
+                    onClick={runCode}
+                    disabled={isRunning}
+                  >
+                    {isRunning ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
+                    {isRunning ? "Running..." : "RUN"}
                   </Button>
                 </div>
               </div>
@@ -344,37 +551,45 @@ export function CodeEditorView({ showSearch = false }: { showSearch?: boolean })
                 <span>src</span>
                 <ChevronRight className="h-3 w-3" />
                 <span className="text-foreground">{activeFile}</span>
-                {activeFile === "train_model.py" && (
-                  <>
-                    <ChevronRight className="h-3 w-3" />
-                    <span className="text-primary">NeuralNet</span>
-                    <ChevronRight className="h-3 w-3" />
-                    <span>forward</span>
-                  </>
-                )}
               </div>
 
-              {/* Code */}
-              <ScrollArea className="flex-1">
-                <div className="font-mono text-sm leading-6 p-0">
-                  {lines.map((line, i) => (
-                    <div
-                      key={i}
-                      className={`flex hover:bg-studio-line-highlight/50 ${
-                        i === activeLine ? "bg-studio-line-highlight" : ""
-                      }`}
-                      onClick={() => setActiveLine(i)}
-                    >
-                      <span className="w-12 text-right pr-4 text-studio-line-number text-xs select-none shrink-0 leading-6">
-                        {i + 1}
-                      </span>
-                      <span className={`flex-1 pr-4 ${colorize(line)}`}>
-                        {line || "\u00A0"}
-                      </span>
+              {/* Code Area - Editable textarea with line numbers */}
+              <div className="flex-1 flex overflow-hidden">
+                {activeFile ? (
+                  <div className="flex-1 flex overflow-auto font-mono text-sm leading-6">
+                    {/* Line numbers */}
+                    <div className="shrink-0 bg-studio-panel select-none pt-2 pb-2">
+                      {lines.map((_, i) => (
+                        <div
+                          key={i}
+                          className={`px-3 text-right text-xs leading-6 ${
+                            i + 1 === cursorLine ? "text-foreground" : "text-studio-line-number"
+                          }`}
+                          style={{ minWidth: "3rem" }}
+                        >
+                          {i + 1}
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
-              </ScrollArea>
+                    {/* Textarea */}
+                    <textarea
+                      ref={textareaRef}
+                      value={code}
+                      onChange={handleCodeChange}
+                      onKeyUp={updateCursorPos}
+                      onClick={updateCursorPos}
+                      onSelect={updateCursorPos}
+                      className="flex-1 bg-transparent resize-none outline-none p-2 text-foreground leading-6 whitespace-pre overflow-auto"
+                      spellCheck={false}
+                      style={{ tabSize: 4 }}
+                    />
+                  </div>
+                ) : (
+                  <div className="flex-1 flex items-center justify-center text-muted-foreground text-sm">
+                    No file open
+                  </div>
+                )}
+              </div>
             </div>
           </ResizablePanel>
 
@@ -406,14 +621,8 @@ export function CodeEditorView({ showSearch = false }: { showSearch?: boolean })
                   </div>
                   <ScrollArea className="flex-1 p-3">
                     <pre className="font-mono text-xs leading-5 text-muted-foreground whitespace-pre-wrap">
-                      {terminalOutput.split("\n").map((line, i) => (
-                        <div key={i} className={
-                          line.includes("Accuracy") ? "text-primary" :
-                          line.includes("Loss") ? "text-foreground" :
-                          line.includes("[INFO]") ? "text-accent" :
-                          line.includes("█") ? "text-primary animate-pulse-glow" :
-                          ""
-                        }>
+                      {getTerminalContent().split("\n").map((line, i) => (
+                        <div key={i} className={termColorize(line)}>
                           {line}
                         </div>
                       ))}
