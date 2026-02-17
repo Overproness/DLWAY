@@ -4,9 +4,14 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
-  ChevronRight, ChevronDown, FileText, Folder, FolderOpen,
-  Play, Save, X, Loader2
+  ChevronRight, ChevronDown, Folder, FolderOpen,
+  Play, Save, X, Loader2, Columns2, FileCode, FileJson, FileText,
+  FileSpreadsheet, FileType
 } from "lucide-react";
+import { SyntaxHighlighter } from "./editor/SyntaxHighlighter";
+import { Minimap } from "./editor/Minimap";
+import { CommandPalette, type Command } from "./editor/CommandPalette";
+import { toast } from "sonner";
 
 interface FileItem {
   name: string;
@@ -194,15 +199,17 @@ python src/train_model.py
 - Optimizer: Adam (lr=0.001)`,
 };
 
-const langColors: Record<string, string> = {
-  python: "text-yellow-400",
-  json: "text-yellow-600",
-  csv: "text-green-500",
-  text: "text-muted-foreground",
-  markdown: "text-blue-400",
-};
+// File icon component
+function FileIcon({ language }: { language?: string }) {
+  switch (language) {
+    case "python": return <FileCode className="h-3.5 w-3.5 text-yellow-400 shrink-0" />;
+    case "json": return <FileJson className="h-3.5 w-3.5 text-amber-500 shrink-0" />;
+    case "csv": return <FileSpreadsheet className="h-3.5 w-3.5 text-green-500 shrink-0" />;
+    case "markdown": return <FileType className="h-3.5 w-3.5 text-blue-400 shrink-0" />;
+    default: return <FileText className="h-3.5 w-3.5 text-muted-foreground shrink-0" />;
+  }
+}
 
-// Terminal content per tab
 const staticTerminalContent: Record<string, string> = {
   Output: `Model Summary:
 ─────────────────────────────────
@@ -239,6 +246,19 @@ f9a2b4c  Jane Doe  3 hours ago — # Hyperparameters
 f9a2b4c  Jane Doe  3 hours ago — num_epochs = 10`,
 };
 
+const extToLang: Record<string, string> = {
+  py: "Python", json: "JSON", csv: "CSV", txt: "Plain Text", md: "Markdown",
+};
+
+const fileLanguageMap: Record<string, string> = {};
+function flatFiles(items: FileItem[]) {
+  for (const item of items) {
+    if (item.type === "file") fileLanguageMap[item.name] = item.language || "text";
+    if (item.children) flatFiles(item.children);
+  }
+}
+flatFiles(fileTree);
+
 interface CodeEditorExports {
   line: number;
   col: number;
@@ -248,9 +268,11 @@ interface CodeEditorExports {
 export function CodeEditorView({
   showSearch = false,
   onCursorChange,
+  generatedCode,
 }: {
   showSearch?: boolean;
   onCursorChange?: (info: CodeEditorExports) => void;
+  generatedCode?: string | null;
 }) {
   const [expandedFolders, setExpandedFolders] = useState<string[]>(["src", "data"]);
   const [activeFile, setActiveFile] = useState("train_model.py");
@@ -258,23 +280,38 @@ export function CodeEditorView({
   const [terminalOpen, setTerminalOpen] = useState(true);
   const [activeTermTab, setActiveTermTab] = useState("Terminal");
   const [fileContents, setFileContents] = useState<Record<string, string>>(defaultFileContents);
+  const [originalContents] = useState<Record<string, string>>(defaultFileContents);
   const [cursorLine, setCursorLine] = useState(1);
   const [cursorCol, setCursorCol] = useState(1);
   const [searchQuery, setSearchQuery] = useState("");
   const [isRunning, setIsRunning] = useState(false);
   const [terminalLines, setTerminalLines] = useState<string[]>(["$ _"]);
+  const [terminalInput, setTerminalInput] = useState("");
+  const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false);
+  const [splitMode, setSplitMode] = useState(false);
+  const [splitFile, setSplitFile] = useState<string | null>(null);
+  const [scrollState, setScrollState] = useState({ top: 0, viewH: 0, totalH: 0 });
+  const [savedFlash, setSavedFlash] = useState(false);
+
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const editorScrollRef = useRef<HTMLDivElement>(null);
   const runIntervalRef = useRef<number | null>(null);
 
+  // Handle generated code from Model Builder
+  useEffect(() => {
+    if (generatedCode) {
+      const filename = "generated_model.py";
+      setFileContents(prev => ({ ...prev, [filename]: generatedCode }));
+      if (!openTabs.includes(filename)) setOpenTabs(prev => [...prev, filename]);
+      setActiveFile(filename);
+    }
+  }, [generatedCode]);
+
   const code = fileContents[activeFile] || "// No content";
-  const lines = code.split("\n");
-
-  const extToLang: Record<string, string> = {
-    py: "Python", json: "JSON", csv: "CSV", txt: "Plain Text", md: "Markdown",
-  };
+  const _lines = code.split("\n");
   const currentLang = extToLang[activeFile.split(".").pop() || ""] || "Plain Text";
+  const isModified = (name: string) => fileContents[name] !== originalContents[name];
 
-  // Report cursor changes
   useEffect(() => {
     onCursorChange?.({ line: cursorLine, col: cursorCol, language: currentLang });
   }, [cursorLine, cursorCol, currentLang, onCursorChange]);
@@ -286,9 +323,8 @@ export function CodeEditorView({
     const textBefore = ta.value.substring(0, pos);
     const ln = textBefore.split("\n").length;
     const lastNewline = textBefore.lastIndexOf("\n");
-    const cl = pos - lastNewline;
     setCursorLine(ln);
-    setCursorCol(cl);
+    setCursorCol(pos - lastNewline);
   }, []);
 
   const toggleFolder = (name: string) => {
@@ -313,6 +349,26 @@ export function CodeEditorView({
     setFileContents(prev => ({ ...prev, [activeFile]: e.target.value }));
   };
 
+  // Sync scroll between textarea and syntax overlay
+  const handleEditorScroll = useCallback(() => {
+    const el = editorScrollRef.current;
+    if (!el) return;
+    setScrollState({ top: el.scrollTop, viewH: el.clientHeight, totalH: el.scrollHeight });
+  }, []);
+
+  const handleMinimapJump = useCallback((fraction: number) => {
+    const el = editorScrollRef.current;
+    if (!el) return;
+    el.scrollTop = fraction * el.scrollHeight - el.clientHeight / 2;
+  }, []);
+
+  // Save
+  const saveFile = useCallback(() => {
+    setSavedFlash(true);
+    toast.success(`Saved ${activeFile}`);
+    setTimeout(() => setSavedFlash(false), 1500);
+  }, [activeFile]);
+
   // RUN simulation
   const runCode = useCallback(() => {
     if (isRunning) return;
@@ -320,21 +376,16 @@ export function CodeEditorView({
     setActiveTermTab("Terminal");
     setTerminalOpen(true);
     setTerminalLines(["$ python train_model.py", "Using device: cuda", "[INFO] Loading MNIST dataset...", "[INFO] Dataset loaded: 60,000 training samples", "[INFO] Model parameters: 669,706", ""]);
-
     let epoch = 0;
     const totalEpochs = 10;
     const losses = [0.4231, 0.1847, 0.1329, 0.1052, 0.0891, 0.0756, 0.0648, 0.0562, 0.0491, 0.0423];
     const accs = [87.42, 94.51, 96.02, 96.81, 97.23, 97.62, 97.89, 98.12, 98.31, 98.47];
-
     runIntervalRef.current = window.setInterval(() => {
       if (epoch < totalEpochs) {
-        setTerminalLines(prev => [
-          ...prev,
-          `Epoch [${epoch + 1}/${totalEpochs}]   Loss: ${losses[epoch].toFixed(4)}   Accuracy: ${accs[epoch].toFixed(2)}%`
-        ]);
+        setTerminalLines(prev => [...prev, `Epoch [${epoch + 1}/${totalEpochs}]   Loss: ${losses[epoch].toFixed(4)}   Accuracy: ${accs[epoch].toFixed(2)}%`]);
         epoch++;
       } else {
-        setTerminalLines(prev => [...prev, "", "Training complete!", `Model saved to model.pth`, `$ _`]);
+        setTerminalLines(prev => [...prev, "", "Training complete!", "Model saved to model.pth", "$ _"]);
         setIsRunning(false);
         if (runIntervalRef.current) clearInterval(runIntervalRef.current);
       }
@@ -345,18 +396,63 @@ export function CodeEditorView({
     return () => { if (runIntervalRef.current) clearInterval(runIntervalRef.current); };
   }, []);
 
+  // Terminal input
+  const handleTerminalCommand = useCallback((cmd: string) => {
+    const c = cmd.trim();
+    if (!c) return;
+    if (c === "clear") {
+      setTerminalLines(["$ _"]);
+    } else if (c.startsWith("python ")) {
+      runCode();
+    } else if (c === "ls") {
+      const names = Object.keys(defaultFileContents);
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, ...names, "$ _"]);
+    } else if (c.startsWith("cat ")) {
+      const fn = c.substring(4).trim();
+      const content = fileContents[fn];
+      if (content) {
+        setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, content, "$ _"]);
+      } else {
+        setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, `cat: ${fn}: No such file`, "$ _"]);
+      }
+    } else {
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, `bash: ${c.split(" ")[0]}: command not found`, "$ _"]);
+    }
+    setTerminalInput("");
+  }, [fileContents, runCode]);
+
+  // Command palette commands
+  const commands: Command[] = [
+    { id: "save", label: "Save File", icon: Save, shortcut: "⌘S", action: saveFile },
+    { id: "run", label: "Run Code", icon: Play, shortcut: "⌘R", action: runCode },
+    { id: "toggleTerm", label: "Toggle Terminal", icon: FileText, shortcut: "⌘J", action: () => setTerminalOpen(p => !p) },
+    { id: "split", label: "Split Editor Right", icon: Columns2, action: () => { setSplitMode(p => !p); if (!splitFile) setSplitFile(openTabs.find(t => t !== activeFile) || activeFile); } },
+  ];
+
+  // Global keyboard shortcuts
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "k") { e.preventDefault(); setCmdPaletteOpen(true); }
+      if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); saveFile(); }
+      if ((e.metaKey || e.ctrlKey) && e.key === "j") { e.preventDefault(); setTerminalOpen(p => !p); }
+      if ((e.metaKey || e.ctrlKey) && e.key === "r") { e.preventDefault(); runCode(); }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [saveFile, runCode]);
+
   // Search
-  const flattenFiles = (items: FileItem[]): string[] => {
-    const result: string[] = [];
+  const flattenFiles = (items: FileItem[]): { name: string; language?: string }[] => {
+    const result: { name: string; language?: string }[] = [];
     for (const item of items) {
-      if (item.type === "file") result.push(item.name);
+      if (item.type === "file") result.push({ name: item.name, language: item.language });
       if (item.children) result.push(...flattenFiles(item.children));
     }
     return result;
   };
   const allFiles = flattenFiles(fileTree);
   const filteredFiles = searchQuery.trim()
-    ? allFiles.filter(f => f.toLowerCase().includes(searchQuery.toLowerCase()))
+    ? allFiles.filter(f => f.name.toLowerCase().includes(searchQuery.toLowerCase()))
     : [];
 
   const renderTree = (items: FileItem[], depth = 0) =>
@@ -378,7 +474,7 @@ export function CodeEditorView({
               )}
             </>
           ) : (
-            <FileText className={`h-3.5 w-3.5 shrink-0 ml-3 ${langColors[item.language || "text"]}`} />
+            <span className="ml-3"><FileIcon language={item.language} /></span>
           )}
           <span className="truncate">{item.name}</span>
         </button>
@@ -391,9 +487,7 @@ export function CodeEditorView({
   const termTabs = ["Terminal", "Output", "Debug Console", "Problems", "GitLens"];
 
   const getTerminalContent = () => {
-    if (activeTermTab === "Terminal") {
-      return terminalLines.join("\n");
-    }
+    if (activeTermTab === "Terminal") return terminalLines.join("\n");
     return staticTerminalContent[activeTermTab] || "";
   };
 
@@ -406,234 +500,302 @@ export function CodeEditorView({
     if (line.includes("✓")) return "text-green-400";
     if (line.includes("ℹ")) return "text-blue-400";
     if (line.includes("Training complete")) return "text-green-400 font-semibold";
-    if (line.includes("█") || line.includes("$ _")) return "text-primary animate-pulse";
+    if (line.includes("$ _")) return "text-primary animate-blink";
     return "";
   };
 
-  return (
-    <ResizablePanelGroup direction="horizontal" className="flex-1">
-      {/* File Explorer */}
-      <ResizablePanel defaultSize={20} minSize={15} maxSize={35}>
-        <div className="h-full bg-studio-sidebar border-r border-studio-border flex flex-col">
-          <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border">
-            {showSearch ? "Search" : "Explorer"}
-          </div>
+  // Render a single editor pane
+  const renderEditorPane = (file: string, isPrimary: boolean) => {
+    const paneCode = fileContents[file] || "// No content";
+    const paneLines = paneCode.split("\n");
+    const paneLang = extToLang[file.split(".").pop() || ""] || "Plain Text";
 
-          {showSearch ? (
-            <div className="flex flex-col h-full">
-              <div className="p-2">
-                <Input
-                  placeholder="Search files..."
-                  className="h-7 text-xs bg-studio-bg border-studio-border"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  autoFocus
+    return (
+      <div className="h-full flex flex-col bg-studio-panel">
+        {/* Tabs */}
+        <div className="flex items-center border-b border-studio-border bg-studio-tab-inactive shrink-0">
+          <div className="flex-1 flex overflow-x-auto">
+            {(isPrimary ? openTabs : openTabs).map((tab) => (
+              <button
+                key={tab}
+                onClick={() => isPrimary ? setActiveFile(tab) : setSplitFile(tab)}
+                className={`group flex items-center gap-2 px-3 py-1.5 text-xs border-r border-studio-border whitespace-nowrap transition-colors ${
+                  (isPrimary ? activeFile : splitFile) === tab
+                    ? "bg-studio-tab-active text-foreground border-t-2 border-t-primary"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <FileIcon language={fileLanguageMap[tab]} />
+                {tab}
+                {isModified(tab) && <span className="w-2 h-2 rounded-full bg-primary/60" />}
+                <X
+                  className="h-3 w-3 opacity-0 group-hover:opacity-50 hover:!opacity-100 hover:text-destructive transition-opacity"
+                  onClick={(e) => closeTab(tab, e)}
                 />
-              </div>
-              <ScrollArea className="flex-1 px-1">
-                {searchQuery.trim() ? (
-                  filteredFiles.length > 0 ? (
-                    filteredFiles.map(f => (
-                      <button
-                        key={f}
-                        onClick={() => openFile(f)}
-                        className="flex items-center gap-1.5 w-full text-left py-1.5 px-3 text-xs text-muted-foreground hover:bg-muted/50 rounded-sm"
-                      >
-                        <FileText className="h-3.5 w-3.5 shrink-0" />
-                        <span className="truncate">
-                          {f.split("").map((char, i) => {
-                            const qi = f.toLowerCase().indexOf(searchQuery.toLowerCase());
-                            if (i >= qi && i < qi + searchQuery.length) {
-                              return <span key={i} className="text-primary font-bold">{char}</span>;
-                            }
-                            return char;
-                          })}
-                        </span>
-                      </button>
-                    ))
-                  ) : (
-                    <div className="p-4 text-xs text-muted-foreground text-center">No results found</div>
-                  )
-                ) : (
-                  <div className="p-4 text-xs text-muted-foreground text-center">Type to search files...</div>
-                )}
-              </ScrollArea>
+              </button>
+            ))}
+          </div>
+          {isPrimary && (
+            <div className="flex items-center gap-1 px-2 shrink-0">
+              {savedFlash && <span className="text-[10px] text-primary animate-fade-in">Saved ✓</span>}
+              <Button variant="ghost" size="icon" className="h-7 w-7" onClick={saveFile} title="Save (⌘S)">
+                <Save className="h-3.5 w-3.5" />
+              </Button>
+              <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => { setSplitMode(p => !p); if (!splitFile) setSplitFile(openTabs.find(t => t !== activeFile) || activeFile); }} title="Split Editor">
+                <Columns2 className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                size="sm"
+                className="h-7 gap-1.5 bg-primary text-primary-foreground hover:bg-primary/90 text-xs px-3"
+                onClick={runCode}
+                disabled={isRunning}
+              >
+                {isRunning ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
+                {isRunning ? "Running..." : "RUN"}
+              </Button>
             </div>
-          ) : (
-            <>
-              <div className="px-3 py-1.5 text-[10px] font-semibold uppercase text-muted-foreground/60 tracking-wider">
-                Open Editors
-              </div>
-              <div className="px-1 mb-2">
-                {openTabs.map(tab => (
-                  <button
-                    key={tab}
-                    onClick={() => setActiveFile(tab)}
-                    className={`flex items-center gap-1.5 w-full text-left py-1 px-2 text-xs rounded-sm ${
-                      activeFile === tab ? "text-primary" : "text-muted-foreground"
-                    }`}
-                  >
-                    <FileText className="h-3 w-3 shrink-0" />
-                    <span className="truncate">{tab}</span>
-                  </button>
-                ))}
-              </div>
-              <div className="px-3 py-1.5 text-[10px] font-semibold uppercase text-muted-foreground/60 tracking-wider border-t border-studio-border">
-                my-project
-              </div>
-              <ScrollArea className="flex-1 px-1">
-                {renderTree(fileTree)}
-              </ScrollArea>
-
-              <div className="border-t border-studio-border">
-                <button className="flex items-center gap-1.5 w-full px-3 py-2 text-[10px] font-semibold uppercase text-muted-foreground/60 tracking-wider">
-                  <ChevronRight className="h-3 w-3" /> Outline
-                </button>
-                <button className="flex items-center gap-1.5 w-full px-3 py-2 text-[10px] font-semibold uppercase text-muted-foreground/60 tracking-wider border-t border-studio-border">
-                  <ChevronRight className="h-3 w-3" /> Timeline
-                </button>
-              </div>
-            </>
           )}
         </div>
-      </ResizablePanel>
 
-      <ResizableHandle />
+        {/* Breadcrumb */}
+        <div className="flex items-center gap-1.5 px-4 py-1 text-[11px] text-muted-foreground border-b border-studio-border bg-studio-panel shrink-0">
+          <span>my-project</span>
+          <ChevronRight className="h-3 w-3" />
+          <span>src</span>
+          <ChevronRight className="h-3 w-3" />
+          <span className="text-foreground">{file}</span>
+        </div>
 
-      {/* Editor + Terminal */}
-      <ResizablePanel defaultSize={80}>
-        <ResizablePanelGroup direction="vertical">
-          {/* Editor */}
-          <ResizablePanel defaultSize={terminalOpen ? 65 : 100}>
-            <div className="h-full flex flex-col bg-studio-panel">
-              {/* Tabs */}
-              <div className="flex items-center border-b border-studio-border bg-studio-tab-inactive">
-                <div className="flex-1 flex overflow-x-auto">
-                  {openTabs.map((tab) => (
+        {/* Code area with syntax highlighting overlay + minimap */}
+        <div className="flex-1 flex overflow-hidden">
+          {file ? (
+            <>
+              <div
+                ref={isPrimary ? editorScrollRef : undefined}
+                className="flex-1 flex overflow-auto relative"
+                onScroll={isPrimary ? handleEditorScroll : undefined}
+              >
+                {/* Line numbers */}
+                <div className="shrink-0 bg-studio-panel select-none py-2 sticky left-0 z-10">
+                  {paneLines.map((_, i) => (
+                    <div
+                      key={i}
+                      className={`px-3 text-right text-xs leading-6 font-mono ${
+                        isPrimary && i + 1 === cursorLine ? "text-foreground" : "text-studio-line-number"
+                      }`}
+                      style={{ minWidth: "3rem" }}
+                    >
+                      {i + 1}
+                    </div>
+                  ))}
+                </div>
+                {/* Syntax highlight underlay + textarea overlay */}
+                <div className="relative flex-1 min-w-0">
+                  {/* Syntax highlighted code (behind) */}
+                  <div className="absolute inset-0 p-2 pointer-events-none overflow-hidden">
+                    <SyntaxHighlighter code={paneCode} language={paneLang} />
+                  </div>
+                  {/* Transparent textarea (on top for editing) */}
+                  <textarea
+                    ref={isPrimary ? textareaRef : undefined}
+                    value={paneCode}
+                    onChange={isPrimary ? handleCodeChange : () => {}}
+                    onKeyUp={isPrimary ? updateCursorPos : undefined}
+                    onClick={isPrimary ? updateCursorPos : undefined}
+                    onSelect={isPrimary ? updateCursorPos : undefined}
+                    className="absolute inset-0 w-full h-full bg-transparent text-transparent caret-foreground resize-none outline-none p-2 font-mono text-sm leading-6 whitespace-pre z-10"
+                    spellCheck={false}
+                    style={{ tabSize: 4, caretColor: "hsl(var(--foreground))" }}
+                  />
+                </div>
+              </div>
+              {/* Minimap */}
+              {isPrimary && (
+                <Minimap
+                  code={paneCode}
+                  scrollTop={scrollState.top}
+                  viewportHeight={scrollState.viewH}
+                  totalHeight={scrollState.totalH}
+                  onJump={handleMinimapJump}
+                />
+              )}
+            </>
+          ) : (
+            <div className="flex-1 flex items-center justify-center text-muted-foreground text-sm">
+              No file open
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <>
+      <ResizablePanelGroup direction="horizontal" className="flex-1">
+        {/* File Explorer */}
+        <ResizablePanel defaultSize={18} minSize={12} maxSize={30}>
+          <div className="h-full bg-studio-sidebar border-r border-studio-border flex flex-col">
+            <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border">
+              {showSearch ? "Search" : "Explorer"}
+            </div>
+
+            {showSearch ? (
+              <div className="flex flex-col h-full">
+                <div className="p-2">
+                  <Input
+                    placeholder="Search files..."
+                    className="h-7 text-xs bg-studio-bg border-studio-border"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    autoFocus
+                  />
+                </div>
+                <ScrollArea className="flex-1 px-1">
+                  {searchQuery.trim() ? (
+                    filteredFiles.length > 0 ? (
+                      filteredFiles.map(f => (
+                        <button
+                          key={f.name}
+                          onClick={() => openFile(f.name)}
+                          className="flex items-center gap-1.5 w-full text-left py-1.5 px-3 text-xs text-muted-foreground hover:bg-muted/50 rounded-sm"
+                        >
+                          <FileIcon language={f.language} />
+                          <span className="truncate">
+                            {f.name.split("").map((char, i) => {
+                              const qi = f.name.toLowerCase().indexOf(searchQuery.toLowerCase());
+                              if (i >= qi && i < qi + searchQuery.length) {
+                                return <span key={i} className="text-primary font-bold">{char}</span>;
+                              }
+                              return char;
+                            })}
+                          </span>
+                        </button>
+                      ))
+                    ) : (
+                      <div className="p-4 text-xs text-muted-foreground text-center">No results found</div>
+                    )
+                  ) : (
+                    <div className="p-4 text-xs text-muted-foreground text-center">Type to search files...</div>
+                  )}
+                </ScrollArea>
+              </div>
+            ) : (
+              <>
+                <div className="px-3 py-1.5 text-[10px] font-semibold uppercase text-muted-foreground/60 tracking-wider">
+                  Open Editors
+                </div>
+                <div className="px-1 mb-2">
+                  {openTabs.map(tab => (
                     <button
                       key={tab}
                       onClick={() => setActiveFile(tab)}
-                      className={`group flex items-center gap-2 px-4 py-2 text-xs border-r border-studio-border whitespace-nowrap transition-colors ${
-                        activeFile === tab
-                          ? "bg-studio-tab-active text-foreground border-t-2 border-t-primary"
-                          : "text-muted-foreground hover:text-foreground"
+                      className={`flex items-center gap-1.5 w-full text-left py-1 px-2 text-xs rounded-sm ${
+                        activeFile === tab ? "text-primary" : "text-muted-foreground"
                       }`}
                     >
-                      <FileText className={`h-3 w-3 ${langColors[tab.split(".").pop() || "text"]}`} />
-                      {tab}
-                      <X
-                        className="h-3 w-3 opacity-50 hover:opacity-100 hover:text-destructive transition-opacity"
-                        onClick={(e) => closeTab(tab, e)}
-                      />
+                      <FileIcon language={fileLanguageMap[tab]} />
+                      <span className="truncate">{tab}</span>
+                      {isModified(tab) && <span className="w-1.5 h-1.5 rounded-full bg-primary/60 ml-auto" />}
                     </button>
                   ))}
                 </div>
-                <div className="flex items-center gap-1 px-2">
-                  <Button variant="ghost" size="icon" className="h-7 w-7">
-                    <Save className="h-3.5 w-3.5" />
-                  </Button>
-                  <Button
-                    size="sm"
-                    className="h-7 gap-1.5 bg-primary text-primary-foreground hover:bg-primary/90 text-xs px-3"
-                    onClick={runCode}
-                    disabled={isRunning}
-                  >
-                    {isRunning ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
-                    {isRunning ? "Running..." : "RUN"}
-                  </Button>
+                <div className="px-3 py-1.5 text-[10px] font-semibold uppercase text-muted-foreground/60 tracking-wider border-t border-studio-border">
+                  my-project
                 </div>
-              </div>
-
-              {/* Breadcrumb */}
-              <div className="flex items-center gap-1.5 px-4 py-1.5 text-[11px] text-muted-foreground border-b border-studio-border bg-studio-panel">
-                <span>my-project</span>
-                <ChevronRight className="h-3 w-3" />
-                <span>src</span>
-                <ChevronRight className="h-3 w-3" />
-                <span className="text-foreground">{activeFile}</span>
-              </div>
-
-              {/* Code Area - Editable textarea with line numbers */}
-              <div className="flex-1 flex overflow-hidden">
-                {activeFile ? (
-                  <div className="flex-1 flex overflow-auto font-mono text-sm leading-6">
-                    {/* Line numbers */}
-                    <div className="shrink-0 bg-studio-panel select-none pt-2 pb-2">
-                      {lines.map((_, i) => (
-                        <div
-                          key={i}
-                          className={`px-3 text-right text-xs leading-6 ${
-                            i + 1 === cursorLine ? "text-foreground" : "text-studio-line-number"
-                          }`}
-                          style={{ minWidth: "3rem" }}
-                        >
-                          {i + 1}
-                        </div>
-                      ))}
-                    </div>
-                    {/* Textarea */}
-                    <textarea
-                      ref={textareaRef}
-                      value={code}
-                      onChange={handleCodeChange}
-                      onKeyUp={updateCursorPos}
-                      onClick={updateCursorPos}
-                      onSelect={updateCursorPos}
-                      className="flex-1 bg-transparent resize-none outline-none p-2 text-foreground leading-6 whitespace-pre overflow-auto"
-                      spellCheck={false}
-                      style={{ tabSize: 4 }}
-                    />
-                  </div>
-                ) : (
-                  <div className="flex-1 flex items-center justify-center text-muted-foreground text-sm">
-                    No file open
-                  </div>
-                )}
-              </div>
-            </div>
-          </ResizablePanel>
-
-          {terminalOpen && (
-            <>
-              <ResizableHandle withHandle />
-              {/* Terminal */}
-              <ResizablePanel defaultSize={35} minSize={10}>
-                <div className="h-full bg-studio-terminal flex flex-col border-t border-studio-border">
-                  <div className="flex items-center justify-between border-b border-studio-border">
-                    <div className="flex">
-                      {termTabs.map((tab) => (
-                        <button
-                          key={tab}
-                          onClick={() => setActiveTermTab(tab)}
-                          className={`px-3 py-1.5 text-[11px] border-b-2 transition-colors ${
-                            activeTermTab === tab
-                              ? "border-primary text-foreground"
-                              : "border-transparent text-muted-foreground hover:text-foreground"
-                          }`}
-                        >
-                          {tab}
-                        </button>
-                      ))}
-                    </div>
-                    <Button variant="ghost" size="icon" className="h-6 w-6 mr-1" onClick={() => setTerminalOpen(false)}>
-                      <X className="h-3 w-3" />
-                    </Button>
-                  </div>
-                  <ScrollArea className="flex-1 p-3">
-                    <pre className="font-mono text-xs leading-5 text-muted-foreground whitespace-pre-wrap">
-                      {getTerminalContent().split("\n").map((line, i) => (
-                        <div key={i} className={termColorize(line)}>
-                          {line}
-                        </div>
-                      ))}
-                    </pre>
-                  </ScrollArea>
+                <ScrollArea className="flex-1 px-1">
+                  {renderTree(fileTree)}
+                </ScrollArea>
+                <div className="border-t border-studio-border">
+                  <button className="flex items-center gap-1.5 w-full px-3 py-2 text-[10px] font-semibold uppercase text-muted-foreground/60 tracking-wider">
+                    <ChevronRight className="h-3 w-3" /> Outline
+                  </button>
                 </div>
-              </ResizablePanel>
-            </>
-          )}
-        </ResizablePanelGroup>
-      </ResizablePanel>
-    </ResizablePanelGroup>
+              </>
+            )}
+          </div>
+        </ResizablePanel>
+
+        <ResizableHandle />
+
+        {/* Editor + Terminal */}
+        <ResizablePanel defaultSize={82}>
+          <ResizablePanelGroup direction="vertical">
+            <ResizablePanel defaultSize={terminalOpen ? 65 : 100}>
+              {splitMode && splitFile ? (
+                <ResizablePanelGroup direction="horizontal">
+                  <ResizablePanel defaultSize={50}>
+                    {renderEditorPane(activeFile, true)}
+                  </ResizablePanel>
+                  <ResizableHandle />
+                  <ResizablePanel defaultSize={50}>
+                    {renderEditorPane(splitFile, false)}
+                  </ResizablePanel>
+                </ResizablePanelGroup>
+              ) : (
+                renderEditorPane(activeFile, true)
+              )}
+            </ResizablePanel>
+
+            {terminalOpen && (
+              <>
+                <ResizableHandle withHandle />
+                <ResizablePanel defaultSize={35} minSize={10}>
+                  <div className="h-full bg-studio-terminal flex flex-col border-t border-studio-border">
+                    <div className="flex items-center justify-between border-b border-studio-border shrink-0">
+                      <div className="flex">
+                        {termTabs.map((tab) => (
+                          <button
+                            key={tab}
+                            onClick={() => setActiveTermTab(tab)}
+                            className={`px-3 py-1.5 text-[11px] border-b-2 transition-colors ${
+                              activeTermTab === tab
+                                ? "border-primary text-foreground"
+                                : "border-transparent text-muted-foreground hover:text-foreground"
+                            }`}
+                          >
+                            {tab}
+                          </button>
+                        ))}
+                      </div>
+                      <Button variant="ghost" size="icon" className="h-6 w-6 mr-1" onClick={() => setTerminalOpen(false)}>
+                        <X className="h-3 w-3" />
+                      </Button>
+                    </div>
+                    <ScrollArea className="flex-1 p-3">
+                      <pre className="font-mono text-xs leading-5 text-muted-foreground whitespace-pre-wrap">
+                        {getTerminalContent().split("\n").map((line, i) => (
+                          <div key={i} className={termColorize(line)}>{line}</div>
+                        ))}
+                      </pre>
+                    </ScrollArea>
+                    {/* Terminal input */}
+                    {activeTermTab === "Terminal" && (
+                      <div className="flex items-center border-t border-studio-border px-3 py-1.5 gap-2 shrink-0">
+                        <span className="text-primary text-xs font-mono">$</span>
+                        <input
+                          value={terminalInput}
+                          onChange={e => setTerminalInput(e.target.value)}
+                          onKeyDown={e => { if (e.key === "Enter") handleTerminalCommand(terminalInput); }}
+                          className="flex-1 bg-transparent text-xs font-mono text-foreground outline-none placeholder:text-muted-foreground/40"
+                          placeholder="Type a command..."
+                          spellCheck={false}
+                        />
+                      </div>
+                    )}
+                  </div>
+                </ResizablePanel>
+              </>
+            )}
+          </ResizablePanelGroup>
+        </ResizablePanel>
+      </ResizablePanelGroup>
+
+      <CommandPalette
+        open={cmdPaletteOpen}
+        onOpenChange={setCmdPaletteOpen}
+        commands={commands}
+      />
+    </>
   );
 }

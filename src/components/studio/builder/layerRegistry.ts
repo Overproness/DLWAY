@@ -1,0 +1,410 @@
+// Comprehensive layer registry for the N8N-style deep learning model builder
+
+export interface FieldDef {
+  key: string;
+  label: string;
+  type: "number" | "string" | "select" | "slider" | "shape";
+  default: string | number;
+  min?: number;
+  max?: number;
+  step?: number;
+  options?: { value: string; label: string }[];
+  description?: string;
+}
+
+export interface LayerDef {
+  type: string;
+  label: string;
+  category: string;
+  color: string;        // tailwind border/bg classes
+  icon: string;          // emoji or short identifier
+  inputs: number;        // number of input ports (0 = source node like Input)
+  outputs: number;       // number of output ports (0 = sink node like Loss)
+  fields: FieldDef[];
+  description: string;
+}
+
+const activationOptions = [
+  { value: "relu", label: "ReLU" },
+  { value: "leaky_relu", label: "LeakyReLU" },
+  { value: "gelu", label: "GELU" },
+  { value: "silu", label: "SiLU/Swish" },
+  { value: "sigmoid", label: "Sigmoid" },
+  { value: "tanh", label: "Tanh" },
+  { value: "softmax", label: "Softmax" },
+  { value: "mish", label: "Mish" },
+  { value: "none", label: "None" },
+];
+
+const paddingOptions = [
+  { value: "same", label: "Same" },
+  { value: "valid", label: "Valid" },
+];
+
+// ─── CATEGORIES ──────────────────────────────────────────────
+export const CATEGORIES = [
+  "Input/Output",
+  "Core",
+  "Convolutional",
+  "Recurrent",
+  "Attention / Transformer",
+  "Normalization",
+  "Regularization",
+  "Pooling",
+  "Activation",
+  "Merge/Split",
+  "Loss",
+  "Optimizer",
+  "Utility",
+] as const;
+
+export type LayerCategory = typeof CATEGORIES[number];
+
+// Color mapping per category
+const catColor: Record<string, string> = {
+  "Input/Output":           "border-blue-500/50 bg-blue-500/10 text-blue-400",
+  "Core":                   "border-primary/50 bg-primary/10 text-primary",
+  "Convolutional":          "border-purple-500/50 bg-purple-500/10 text-purple-400",
+  "Recurrent":              "border-amber-500/50 bg-amber-500/10 text-amber-400",
+  "Attention / Transformer":"border-rose-500/50 bg-rose-500/10 text-rose-400",
+  "Normalization":          "border-pink-500/50 bg-pink-500/10 text-pink-400",
+  "Regularization":         "border-orange-500/50 bg-orange-500/10 text-orange-400",
+  "Pooling":                "border-cyan-500/50 bg-cyan-500/10 text-cyan-400",
+  "Activation":             "border-lime-500/50 bg-lime-500/10 text-lime-400",
+  "Merge/Split":            "border-indigo-500/50 bg-indigo-500/10 text-indigo-400",
+  "Loss":                   "border-red-500/50 bg-red-500/10 text-red-400",
+  "Optimizer":              "border-emerald-500/50 bg-emerald-500/10 text-emerald-400",
+  "Utility":                "border-stone-500/50 bg-stone-400/10 text-stone-400",
+};
+
+function def(type: string, label: string, category: string, icon: string, inputs: number, outputs: number, fields: FieldDef[], description: string): LayerDef {
+  return { type, label, category, color: catColor[category] || catColor["Core"], icon, inputs, outputs, fields, description };
+}
+
+// ─── REGISTRY ────────────────────────────────────────────────
+export const LAYER_REGISTRY: LayerDef[] = [
+  // Input/Output
+  def("input", "Input", "Input/Output", "📥", 0, 1, [
+    { key: "shape", label: "Shape", type: "string", default: "28,28,1", description: "Comma-separated dims" },
+  ], "Network input tensor with configurable shape"),
+
+  def("output", "Output", "Input/Output", "📤", 1, 0, [
+    { key: "name", label: "Name", type: "string", default: "output" },
+  ], "Network output endpoint"),
+
+  def("lambda", "Lambda", "Input/Output", "λ", 1, 1, [
+    { key: "expression", label: "Expression", type: "string", default: "x * 2" },
+  ], "Apply a custom expression to the tensor"),
+
+  // Core
+  def("dense", "Dense", "Core", "■", 1, 1, [
+    { key: "units", label: "Units", type: "number", default: 128, min: 1, max: 65536 },
+    { key: "activation", label: "Activation", type: "select", default: "relu", options: activationOptions },
+    { key: "use_bias", label: "Use Bias", type: "select", default: "true", options: [{ value: "true", label: "Yes" }, { value: "false", label: "No" }] },
+  ], "Fully connected layer"),
+
+  def("embedding", "Embedding", "Core", "📖", 1, 1, [
+    { key: "num_embeddings", label: "Vocab Size", type: "number", default: 10000, min: 1, max: 1000000 },
+    { key: "embedding_dim", label: "Embed Dim", type: "number", default: 256, min: 1, max: 8192 },
+  ], "Lookup table for token embeddings"),
+
+  def("flatten", "Flatten", "Core", "▬", 1, 1, [], "Flatten all dims except batch"),
+
+  def("reshape", "Reshape", "Core", "⊞", 1, 1, [
+    { key: "shape", label: "Target Shape", type: "string", default: "-1,16,16" },
+  ], "Reshape tensor to target shape"),
+
+  def("permute", "Permute", "Core", "⇌", 1, 1, [
+    { key: "dims", label: "Dims Order", type: "string", default: "0,2,1" },
+  ], "Permute tensor dimensions"),
+
+  def("repeat_vector", "RepeatVector", "Core", "↻", 1, 1, [
+    { key: "n", label: "Repeats", type: "number", default: 32, min: 1, max: 1024 },
+  ], "Repeat input n times"),
+
+  // Convolutional
+  def("conv1d", "Conv1D", "Convolutional", "▤", 1, 1, [
+    { key: "out_channels", label: "Filters", type: "number", default: 64, min: 1, max: 4096 },
+    { key: "kernel_size", label: "Kernel", type: "number", default: 3, min: 1, max: 31 },
+    { key: "stride", label: "Stride", type: "number", default: 1, min: 1, max: 16 },
+    { key: "padding", label: "Padding", type: "select", default: "same", options: paddingOptions },
+    { key: "activation", label: "Activation", type: "select", default: "relu", options: activationOptions },
+  ], "1D convolution layer"),
+
+  def("conv2d", "Conv2D", "Convolutional", "▦", 1, 1, [
+    { key: "out_channels", label: "Filters", type: "number", default: 32, min: 1, max: 4096 },
+    { key: "kernel_size", label: "Kernel", type: "number", default: 3, min: 1, max: 31 },
+    { key: "stride", label: "Stride", type: "number", default: 1, min: 1, max: 16 },
+    { key: "padding", label: "Padding", type: "select", default: "same", options: paddingOptions },
+    { key: "activation", label: "Activation", type: "select", default: "relu", options: activationOptions },
+  ], "2D convolution layer"),
+
+  def("conv3d", "Conv3D", "Convolutional", "▣", 1, 1, [
+    { key: "out_channels", label: "Filters", type: "number", default: 32, min: 1, max: 2048 },
+    { key: "kernel_size", label: "Kernel", type: "number", default: 3, min: 1, max: 11 },
+    { key: "stride", label: "Stride", type: "number", default: 1, min: 1, max: 8 },
+    { key: "padding", label: "Padding", type: "select", default: "same", options: paddingOptions },
+  ], "3D convolution layer"),
+
+  def("depthwise_conv2d", "DepthwiseConv2D", "Convolutional", "⊡", 1, 1, [
+    { key: "kernel_size", label: "Kernel", type: "number", default: 3, min: 1, max: 31 },
+    { key: "stride", label: "Stride", type: "number", default: 1, min: 1, max: 16 },
+    { key: "padding", label: "Padding", type: "select", default: "same", options: paddingOptions },
+  ], "Depthwise separable 2D convolution"),
+
+  def("separable_conv2d", "SeparableConv2D", "Convolutional", "⊞", 1, 1, [
+    { key: "out_channels", label: "Filters", type: "number", default: 64, min: 1, max: 4096 },
+    { key: "kernel_size", label: "Kernel", type: "number", default: 3, min: 1, max: 31 },
+    { key: "padding", label: "Padding", type: "select", default: "same", options: paddingOptions },
+  ], "Separable 2D convolution (depthwise + pointwise)"),
+
+  def("conv2d_transpose", "Conv2DTranspose", "Convolutional", "▧", 1, 1, [
+    { key: "out_channels", label: "Filters", type: "number", default: 64, min: 1, max: 4096 },
+    { key: "kernel_size", label: "Kernel", type: "number", default: 3, min: 1, max: 31 },
+    { key: "stride", label: "Stride", type: "number", default: 2, min: 1, max: 16 },
+    { key: "padding", label: "Padding", type: "select", default: "same", options: paddingOptions },
+  ], "Transposed 2D convolution (deconvolution)"),
+
+  def("conv1d_transpose", "Conv1DTranspose", "Convolutional", "▥", 1, 1, [
+    { key: "out_channels", label: "Filters", type: "number", default: 64, min: 1, max: 4096 },
+    { key: "kernel_size", label: "Kernel", type: "number", default: 3, min: 1, max: 31 },
+    { key: "stride", label: "Stride", type: "number", default: 2, min: 1, max: 16 },
+  ], "Transposed 1D convolution"),
+
+  // Recurrent
+  def("lstm", "LSTM", "Recurrent", "⟳", 1, 1, [
+    { key: "hidden_size", label: "Hidden Size", type: "number", default: 128, min: 1, max: 8192 },
+    { key: "num_layers", label: "Num Layers", type: "number", default: 1, min: 1, max: 16 },
+    { key: "bidirectional", label: "Bidirectional", type: "select", default: "false", options: [{ value: "true", label: "Yes" }, { value: "false", label: "No" }] },
+    { key: "dropout", label: "Dropout", type: "slider", default: 0, min: 0, max: 1, step: 0.05 },
+  ], "Long Short-Term Memory layer"),
+
+  def("gru", "GRU", "Recurrent", "⟲", 1, 1, [
+    { key: "hidden_size", label: "Hidden Size", type: "number", default: 128, min: 1, max: 8192 },
+    { key: "num_layers", label: "Num Layers", type: "number", default: 1, min: 1, max: 16 },
+    { key: "bidirectional", label: "Bidirectional", type: "select", default: "false", options: [{ value: "true", label: "Yes" }, { value: "false", label: "No" }] },
+  ], "Gated Recurrent Unit layer"),
+
+  def("simple_rnn", "SimpleRNN", "Recurrent", "⟳", 1, 1, [
+    { key: "hidden_size", label: "Hidden Size", type: "number", default: 64, min: 1, max: 4096 },
+    { key: "num_layers", label: "Num Layers", type: "number", default: 1, min: 1, max: 8 },
+  ], "Vanilla recurrent neural network"),
+
+  def("bidirectional", "Bidirectional", "Recurrent", "⇄", 1, 1, [
+    { key: "hidden_size", label: "Hidden Size", type: "number", default: 128, min: 1, max: 8192 },
+    { key: "rnn_type", label: "RNN Type", type: "select", default: "lstm", options: [{ value: "lstm", label: "LSTM" }, { value: "gru", label: "GRU" }] },
+  ], "Bidirectional RNN wrapper"),
+
+  def("time_distributed", "TimeDistributed", "Recurrent", "⏱", 1, 1, [
+    { key: "units", label: "Units", type: "number", default: 64, min: 1, max: 8192 },
+  ], "Apply a layer to every temporal slice"),
+
+  // Attention / Transformer
+  def("multi_head_attention", "MultiHeadAttention", "Attention / Transformer", "🔍", 1, 1, [
+    { key: "embed_dim", label: "Embed Dim", type: "number", default: 512, min: 1, max: 8192 },
+    { key: "num_heads", label: "Num Heads", type: "number", default: 8, min: 1, max: 128 },
+    { key: "dropout", label: "Dropout", type: "slider", default: 0.1, min: 0, max: 1, step: 0.05 },
+  ], "Multi-head scaled dot-product attention"),
+
+  def("self_attention", "SelfAttention", "Attention / Transformer", "🎯", 1, 1, [
+    { key: "embed_dim", label: "Embed Dim", type: "number", default: 256, min: 1, max: 8192 },
+    { key: "num_heads", label: "Num Heads", type: "number", default: 4, min: 1, max: 128 },
+  ], "Self-attention mechanism"),
+
+  def("cross_attention", "CrossAttention", "Attention / Transformer", "✂", 2, 1, [
+    { key: "embed_dim", label: "Embed Dim", type: "number", default: 512, min: 1, max: 8192 },
+    { key: "num_heads", label: "Num Heads", type: "number", default: 8, min: 1, max: 128 },
+  ], "Cross-attention (query from input 1, key/value from input 2)"),
+
+  def("positional_encoding", "PositionalEncoding", "Attention / Transformer", "📍", 1, 1, [
+    { key: "max_len", label: "Max Length", type: "number", default: 512, min: 1, max: 32768 },
+    { key: "d_model", label: "D Model", type: "number", default: 512, min: 1, max: 8192 },
+  ], "Sinusoidal positional encoding"),
+
+  def("transformer_encoder", "TransformerEncoder", "Attention / Transformer", "🔄", 1, 1, [
+    { key: "d_model", label: "D Model", type: "number", default: 512, min: 1, max: 8192 },
+    { key: "nhead", label: "Num Heads", type: "number", default: 8, min: 1, max: 128 },
+    { key: "num_layers", label: "Num Layers", type: "number", default: 6, min: 1, max: 96 },
+    { key: "dim_feedforward", label: "FFN Dim", type: "number", default: 2048, min: 1, max: 65536 },
+    { key: "dropout", label: "Dropout", type: "slider", default: 0.1, min: 0, max: 1, step: 0.05 },
+  ], "Full Transformer encoder block (N layers)"),
+
+  def("transformer_decoder", "TransformerDecoder", "Attention / Transformer", "🔃", 2, 1, [
+    { key: "d_model", label: "D Model", type: "number", default: 512, min: 1, max: 8192 },
+    { key: "nhead", label: "Num Heads", type: "number", default: 8, min: 1, max: 128 },
+    { key: "num_layers", label: "Num Layers", type: "number", default: 6, min: 1, max: 96 },
+    { key: "dim_feedforward", label: "FFN Dim", type: "number", default: 2048, min: 1, max: 65536 },
+    { key: "dropout", label: "Dropout", type: "slider", default: 0.1, min: 0, max: 1, step: 0.05 },
+  ], "Full Transformer decoder block (N layers, with cross-attn)"),
+
+  def("feed_forward", "FeedForward", "Attention / Transformer", "➡", 1, 1, [
+    { key: "d_model", label: "D Model", type: "number", default: 512, min: 1, max: 8192 },
+    { key: "d_ff", label: "FFN Dim", type: "number", default: 2048, min: 1, max: 65536 },
+    { key: "activation", label: "Activation", type: "select", default: "gelu", options: activationOptions },
+    { key: "dropout", label: "Dropout", type: "slider", default: 0.1, min: 0, max: 1, step: 0.05 },
+  ], "Position-wise feed-forward network"),
+
+  // Normalization
+  def("batch_norm", "BatchNorm", "Normalization", "BN", 1, 1, [
+    { key: "num_features", label: "Num Features", type: "number", default: 64, min: 1, max: 8192 },
+    { key: "momentum", label: "Momentum", type: "slider", default: 0.1, min: 0, max: 1, step: 0.01 },
+  ], "Batch normalization"),
+
+  def("layer_norm", "LayerNorm", "Normalization", "LN", 1, 1, [
+    { key: "normalized_shape", label: "Norm Shape", type: "string", default: "512" },
+  ], "Layer normalization"),
+
+  def("group_norm", "GroupNorm", "Normalization", "GN", 1, 1, [
+    { key: "num_groups", label: "Groups", type: "number", default: 32, min: 1, max: 512 },
+    { key: "num_channels", label: "Channels", type: "number", default: 64, min: 1, max: 8192 },
+  ], "Group normalization"),
+
+  def("instance_norm", "InstanceNorm", "Normalization", "IN", 1, 1, [
+    { key: "num_features", label: "Num Features", type: "number", default: 64, min: 1, max: 8192 },
+  ], "Instance normalization"),
+
+  def("rms_norm", "RMSNorm", "Normalization", "RM", 1, 1, [
+    { key: "normalized_shape", label: "Norm Shape", type: "string", default: "512" },
+  ], "Root mean square layer normalization"),
+
+  // Regularization
+  def("dropout", "Dropout", "Regularization", "⊘", 1, 1, [
+    { key: "p", label: "Rate", type: "slider", default: 0.5, min: 0, max: 1, step: 0.05 },
+  ], "Randomly zero elements during training"),
+
+  def("spatial_dropout1d", "SpatialDropout1D", "Regularization", "⊘¹", 1, 1, [
+    { key: "p", label: "Rate", type: "slider", default: 0.2, min: 0, max: 1, step: 0.05 },
+  ], "Drop entire 1D feature maps"),
+
+  def("spatial_dropout2d", "SpatialDropout2D", "Regularization", "⊘²", 1, 1, [
+    { key: "p", label: "Rate", type: "slider", default: 0.2, min: 0, max: 1, step: 0.05 },
+  ], "Drop entire 2D feature maps"),
+
+  def("alpha_dropout", "AlphaDropout", "Regularization", "α⊘", 1, 1, [
+    { key: "p", label: "Rate", type: "slider", default: 0.1, min: 0, max: 1, step: 0.05 },
+  ], "Dropout for SELU networks"),
+
+  // Pooling
+  def("max_pool1d", "MaxPool1D", "Pooling", "↓¹", 1, 1, [
+    { key: "kernel_size", label: "Kernel", type: "number", default: 2, min: 1, max: 16 },
+    { key: "stride", label: "Stride", type: "number", default: 2, min: 1, max: 16 },
+  ], "1D max pooling"),
+
+  def("max_pool2d", "MaxPool2D", "Pooling", "↓²", 1, 1, [
+    { key: "kernel_size", label: "Kernel", type: "number", default: 2, min: 1, max: 16 },
+    { key: "stride", label: "Stride", type: "number", default: 2, min: 1, max: 16 },
+  ], "2D max pooling"),
+
+  def("avg_pool1d", "AvgPool1D", "Pooling", "≈¹", 1, 1, [
+    { key: "kernel_size", label: "Kernel", type: "number", default: 2, min: 1, max: 16 },
+  ], "1D average pooling"),
+
+  def("avg_pool2d", "AvgPool2D", "Pooling", "≈²", 1, 1, [
+    { key: "kernel_size", label: "Kernel", type: "number", default: 2, min: 1, max: 16 },
+  ], "2D average pooling"),
+
+  def("global_avg_pool2d", "GlobalAvgPool2D", "Pooling", "G≈", 1, 1, [], "Global 2D average pooling"),
+
+  def("global_max_pool2d", "GlobalMaxPool2D", "Pooling", "G↓", 1, 1, [], "Global 2D max pooling"),
+
+  def("adaptive_avg_pool2d", "AdaptiveAvgPool2D", "Pooling", "A≈", 1, 1, [
+    { key: "output_size", label: "Output Size", type: "string", default: "1,1" },
+  ], "Adaptive 2D average pooling"),
+
+  // Activation
+  def("relu", "ReLU", "Activation", "⚡", 1, 1, [], "Rectified linear unit"),
+  def("leaky_relu", "LeakyReLU", "Activation", "⚡", 1, 1, [
+    { key: "negative_slope", label: "Slope", type: "slider", default: 0.01, min: 0, max: 0.5, step: 0.01 },
+  ], "Leaky ReLU with configurable negative slope"),
+  def("gelu", "GELU", "Activation", "⚡", 1, 1, [], "Gaussian Error Linear Unit"),
+  def("silu", "SiLU/Swish", "Activation", "⚡", 1, 1, [], "Sigmoid Linear Unit (Swish)"),
+  def("softmax", "Softmax", "Activation", "σ", 1, 1, [
+    { key: "dim", label: "Dim", type: "number", default: -1, min: -4, max: 4 },
+  ], "Softmax activation"),
+  def("sigmoid", "Sigmoid", "Activation", "σ", 1, 1, [], "Sigmoid activation"),
+  def("tanh_act", "Tanh", "Activation", "∿", 1, 1, [], "Hyperbolic tangent"),
+  def("mish", "Mish", "Activation", "⚡", 1, 1, [], "Mish: x * tanh(softplus(x))"),
+
+  // Merge/Split
+  def("add", "Add", "Merge/Split", "➕", 2, 1, [], "Element-wise addition of inputs"),
+  def("concatenate", "Concatenate", "Merge/Split", "⊕", 2, 1, [
+    { key: "dim", label: "Dim", type: "number", default: 1, min: -4, max: 4 },
+  ], "Concatenate inputs along a dimension"),
+  def("multiply", "Multiply", "Merge/Split", "✕", 2, 1, [], "Element-wise multiplication"),
+  def("average", "Average", "Merge/Split", "≈", 2, 1, [], "Element-wise average"),
+  def("subtract", "Subtract", "Merge/Split", "➖", 2, 1, [], "Element-wise subtraction"),
+  def("split", "Split", "Merge/Split", "✂", 1, 2, [
+    { key: "num_splits", label: "Splits", type: "number", default: 2, min: 2, max: 16 },
+    { key: "dim", label: "Dim", type: "number", default: 1, min: -4, max: 4 },
+  ], "Split tensor into multiple outputs"),
+
+  // Loss
+  def("cross_entropy", "CrossEntropy", "Loss", "ℒ", 1, 0, [
+    { key: "label_smoothing", label: "Label Smoothing", type: "slider", default: 0, min: 0, max: 0.5, step: 0.01 },
+  ], "Cross-entropy loss for classification"),
+  def("mse_loss", "MSE", "Loss", "ℒ", 1, 0, [], "Mean squared error loss"),
+  def("bce_loss", "BCE", "Loss", "ℒ", 1, 0, [], "Binary cross-entropy loss"),
+  def("ctc_loss", "CTC", "Loss", "ℒ", 1, 0, [], "Connectionist temporal classification loss"),
+  def("contrastive_loss", "Contrastive", "Loss", "ℒ", 2, 0, [
+    { key: "margin", label: "Margin", type: "number", default: 1.0, min: 0, max: 10 },
+  ], "Contrastive loss for siamese networks"),
+  def("triplet_loss", "Triplet", "Loss", "ℒ", 3, 0, [
+    { key: "margin", label: "Margin", type: "number", default: 1.0, min: 0, max: 10 },
+  ], "Triplet loss for metric learning"),
+
+  // Optimizer
+  def("adam", "Adam", "Optimizer", "⚙", 1, 0, [
+    { key: "lr", label: "Learning Rate", type: "number", default: 0.001, min: 0.000001, max: 10, step: 0.0001 },
+    { key: "betas", label: "Betas", type: "string", default: "0.9,0.999" },
+    { key: "weight_decay", label: "Weight Decay", type: "number", default: 0, min: 0, max: 1, step: 0.0001 },
+  ], "Adam optimizer"),
+  def("adamw", "AdamW", "Optimizer", "⚙", 1, 0, [
+    { key: "lr", label: "Learning Rate", type: "number", default: 0.001, min: 0.000001, max: 10, step: 0.0001 },
+    { key: "weight_decay", label: "Weight Decay", type: "number", default: 0.01, min: 0, max: 1, step: 0.001 },
+  ], "AdamW optimizer (decoupled weight decay)"),
+  def("sgd", "SGD", "Optimizer", "⚙", 1, 0, [
+    { key: "lr", label: "Learning Rate", type: "number", default: 0.01, min: 0.000001, max: 10, step: 0.001 },
+    { key: "momentum", label: "Momentum", type: "slider", default: 0.9, min: 0, max: 1, step: 0.01 },
+  ], "Stochastic gradient descent"),
+  def("rmsprop", "RMSProp", "Optimizer", "⚙", 1, 0, [
+    { key: "lr", label: "Learning Rate", type: "number", default: 0.001, min: 0.000001, max: 10, step: 0.0001 },
+  ], "RMSProp optimizer"),
+  def("lamb", "LAMB", "Optimizer", "⚙", 1, 0, [
+    { key: "lr", label: "Learning Rate", type: "number", default: 0.001, min: 0.000001, max: 10, step: 0.0001 },
+  ], "Layer-wise Adaptive Moments (LAMB)"),
+  def("adafactor", "Adafactor", "Optimizer", "⚙", 1, 0, [
+    { key: "lr", label: "Learning Rate", type: "number", default: 0.001, min: 0.000001, max: 10, step: 0.0001 },
+  ], "Adafactor optimizer (memory-efficient)"),
+
+  // Utility
+  def("comment", "Comment", "Utility", "💬", 0, 0, [
+    { key: "text", label: "Text", type: "string", default: "Add note here..." },
+  ], "Text annotation on canvas"),
+  def("group_box", "Group", "Utility", "📦", 0, 0, [
+    { key: "label", label: "Label", type: "string", default: "Group" },
+    { key: "width", label: "Width", type: "number", default: 400, min: 100, max: 2000 },
+    { key: "height", label: "Height", type: "number", default: 300, min: 100, max: 2000 },
+  ], "Visual grouping box"),
+];
+
+export function getLayerDef(type: string): LayerDef | undefined {
+  return LAYER_REGISTRY.find(l => l.type === type);
+}
+
+export function getLayersByCategory(): Record<string, LayerDef[]> {
+  const result: Record<string, LayerDef[]> = {};
+  for (const cat of CATEGORIES) {
+    result[cat] = LAYER_REGISTRY.filter(l => l.category === cat);
+  }
+  return result;
+}
+
+export function getDefaultConfig(type: string): Record<string, string | number> {
+  const def = getLayerDef(type);
+  if (!def) return {};
+  const config: Record<string, string | number> = {};
+  for (const f of def.fields) {
+    config[f.key] = f.default;
+  }
+  return config;
+}
