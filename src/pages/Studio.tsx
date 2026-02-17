@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { CodeEditorView } from "@/components/studio/CodeEditor";
 import { ModelBuilderView } from "@/components/studio/ModelBuilder";
+
 import { DataHubView } from "@/components/studio/DataHub";
 import { DashboardView } from "@/components/studio/Dashboard";
 import { DeploymentView } from "@/components/studio/Deployment";
@@ -38,6 +39,7 @@ const Studio = () => {
   const [activeView, setActiveView] = useState<StudioView>("code");
   const { theme, setTheme, resolvedTheme } = useTheme();
   const [editorInfo, setEditorInfo] = useState({ line: 1, col: 1, language: "Python" });
+  const [generatedCode, setGeneratedCode] = useState<string | null>(null);
 
   const cycleTheme = () => {
     if (theme === "system") setTheme("dark");
@@ -51,13 +53,18 @@ const Studio = () => {
     setEditorInfo(info);
   }, []);
 
+  const handleGenerateCode = useCallback((code: string) => {
+    setGeneratedCode(code);
+    setActiveView("code");
+  }, []);
+
   const renderView = () => {
     switch (activeView) {
       case "code":
       case "search":
-        return <CodeEditorView showSearch={activeView === "search"} onCursorChange={handleCursorChange} />;
+        return <CodeEditorView showSearch={activeView === "search"} onCursorChange={handleCursorChange} generatedCode={generatedCode} />;
       case "model":
-        return <ModelBuilderView />;
+        return <ModelBuilderView onGenerateCode={handleGenerateCode} />;
       case "data":
         return <DataHubView />;
       case "dashboard":
@@ -69,7 +76,7 @@ const Studio = () => {
       case "settings":
         return <SettingsPanel />;
       default:
-        return <CodeEditorView onCursorChange={handleCursorChange} />;
+        return <CodeEditorView onCursorChange={handleCursorChange} generatedCode={generatedCode} />;
     }
   };
 
