@@ -1,184 +1,227 @@
 
 
-# Fix All Non-Functional Studio Components
+# Two Major Upgrades: VS Code Editor + N8N-style Model Builder
 
 ## Overview
-This plan addresses all 10 reported issues across the Studio IDE. Every hardcoded value will become dynamic, every button will do something, and every panel will have real content.
+
+Two transformative changes: (1) Make the Code Editor a proper VS Code replica with syntax highlighting, command palette, minimap, and split editors, and (2) Rebuild the Model Builder into a free-form, node-graph canvas (like N8N/ComfyUI) supporting every layer type needed to build any model from CNNs to complete LLMs.
 
 ---
 
-## Issue 1: Code Editor is not editable + hardcoded status bar
+## Part 1: VS Code Replica
 
-**Current problem**: The code area is read-only `<span>` elements. The status bar shows hardcoded "Ln 24, Col 1".
+### 1.1 Syntax Highlighting
 
-**Fix**:
-- Replace the code display with a `<textarea>` (styled as a code editor) that tracks content per file via a `Record<string, string>` state
-- Store cursor position (line/col) dynamically using `onSelect` / `onKeyUp` events on the textarea
-- Update `StatusBar` to accept props (`line`, `col`, `language`, `encoding`) passed from the active editor state
-- The status bar language will change based on the active file extension (`.py` = Python, `.json` = JSON, `.csv` = CSV, etc.)
+The current editor is a plain `<textarea>` with no coloring. Replace it with a layered approach:
+- Keep the textarea for input/cursor but make it transparent
+- Overlay a `<pre>` element behind it with tokenized, colored code
+- Build a simple tokenizer that highlights Python keywords (`import`, `def`, `class`, `for`, `if`, `return`, etc.), strings, comments, numbers, and decorators
+- Support JSON highlighting (keys, strings, numbers, booleans)
+- The overlay and textarea scroll together in sync
 
-**Files changed**: `CodeEditor.tsx`, `StatusBar.tsx`, `Studio.tsx`
+### 1.2 Minimap
 
----
+- Add a narrow (~60px) right-side column showing a scaled-down view of the entire file
+- Render as tiny colored lines representing code density
+- Show a viewport indicator rectangle that moves as you scroll
+- Clicking the minimap jumps to that position
 
-## Issue 2: RUN button does nothing + terminal tabs don't work
+### 1.3 Command Palette (Cmd+K)
 
-**Current problem**: RUN button has no onClick. Terminal tabs switch state but all show the same content.
+- Global keyboard listener for Cmd+K / Ctrl+K
+- Opens a centered modal using the existing `CommandDialog` component
+- Searchable list of commands: Open File, Toggle Terminal, Change Theme, Run Code, Zoom In/Out
+- Fuzzy matching on command names
+- Execute command on selection
 
-**Fix**:
-- RUN button triggers a simulated training run: clears terminal, then appends lines with `setInterval` (epoch logs appearing one by one with realistic delays)
-- Each terminal tab gets its own content:
-  - **Terminal**: Shows the running training output
-  - **Output**: Shows model summary / print output
-  - **Debug Console**: Shows debug-level messages
-  - **Problems**: Shows lint-style warnings/errors (e.g., "Unused import on line 3")
-  - **GitLens**: Shows simulated git blame info
+### 1.4 Better File Icons
 
-**Files changed**: `CodeEditor.tsx`
+- Use distinct colored icons per file type: Python (yellow), JSON (amber), CSV (green), Markdown (blue), Text (gray)
+- Folder icons with open/closed state already exist, keep them
 
----
+### 1.5 Tab Improvements
 
-## Issue 3: Cannot close open editor tabs
+- Modified indicator (dot) on tabs with unsaved changes
+- Right-click context menu on tabs (Close, Close Others, Close All)
+- Tab reordering via drag-and-drop
 
-**Current problem**: The X button on tabs has `opacity-0` and never becomes visible because there's no `group` class on the parent.
+### 1.6 Split Editor
 
-**Fix**:
-- Add `group` class to the tab button wrapper
-- Change the X icon to always be visible (with hover highlight) so users can clearly close tabs
+- Add a "Split Right" button in the tab bar
+- Creates a second editor pane side-by-side using ResizablePanelGroup
+- Each pane has its own active file and cursor position
+- Status bar shows info from the focused pane
 
-**Files changed**: `CodeEditor.tsx`
+### 1.7 Better Terminal
 
----
+- Add a command input at the bottom of the terminal for typing commands
+- Typing `python train_model.py` triggers the run simulation
+- Typing `clear` clears the terminal
+- Typing `ls` shows file listing
+- Typing `cat <file>` shows file content
 
-## Issue 4: Search files doesn't work
+### 1.8 Keyboard Shortcuts
 
-**Current problem**: The search input in the sidebar (when `showSearch=true`) is just a static input that does nothing.
-
-**Fix**:
-- Add search state and filter the file tree based on the query
-- Show matching files with highlighted match text
-- Clicking a search result opens the file in the editor
-- Show "No results" when nothing matches
-
-**Files changed**: `CodeEditor.tsx`
-
----
-
-## Issue 5: Model Builder allows absurd values (e.g., 131283819313901890389013 units)
-
-**Current problem**: Input fields for layer config have no validation.
-
-**Fix**:
-- Add min/max constraints per config key:
-  - `units`: 1-10000
-  - `filters`: 1-2048
-  - `kernel_size`: 1-11
-  - `pool_size`: 1-5
-  - `batch_size`: 1-1024
-  - `rate`: 0.0-1.0 (already a slider)
-  - `momentum`: 0.0-1.0
-- Use `type="number"` with `min`/`max` attributes
-- Clamp values on blur to prevent out-of-range entries
-- Show a small validation hint below fields that are out of range
-
-**Files changed**: `ModelBuilder.tsx`
+- Cmd+S: Save (flash a "Saved" indicator)
+- Cmd+Shift+P / Cmd+K: Command palette
+- Cmd+B: Toggle sidebar
+- Cmd+J: Toggle terminal
+- Cmd+Tab: Next tab
+- Ctrl+`: Toggle terminal
 
 ---
 
-## Issue 6: Model Builder is click-only, not true drag-and-drop
+## Part 2: N8N for Deep Learning - Complete Model Builder Rebuild
 
-**Current problem**: Layers are added via "+" buttons only. Nodes cannot be repositioned on the canvas.
+### 2.1 Free-Form Canvas (not a vertical list)
 
-**Fix**:
-- Make layer palette items draggable with `draggable` attribute and `onDragStart`
-- Make the canvas a drop target with `onDragOver`/`onDrop` that calculates drop position and inserts the layer at that index
-- Make existing nodes on the canvas draggable to reorder them (drag a node up/down to change its position in the sequence)
-- Visual feedback: show a drop indicator line between nodes when dragging over the canvas
-- Keep the "+" buttons as an alternative method
+The current builder arranges nodes in a fixed vertical column. Replace with:
+- Absolute-positioned nodes that can be placed anywhere on a 2D canvas
+- Canvas panning via middle-click-drag or scroll
+- Canvas zooming with mouse wheel + Ctrl
+- Grid snapping (optional, toggle-able)
+- Infinite canvas with dotted grid background
 
-**Files changed**: `ModelBuilder.tsx`
+### 2.2 Connection System
 
----
+Instead of auto-connecting nodes vertically:
+- Each node has input port(s) at the top and output port(s) at the bottom (small circles)
+- Click-and-drag from an output port to an input port to create a connection
+- Connections render as smooth SVG bezier curves
+- Connections can be deleted by clicking them
+- Support multiple inputs (e.g., Add, Concatenate layers)
+- Support multiple outputs (e.g., split paths in ResNet)
+- Validate connections: show red highlight for incompatible connections
 
-## Issue 7: Preprocessing doesn't work (nothing happens)
+### 2.3 Comprehensive Layer Library
 
-**Current problem**: Checking preprocessing ops and clicking "Apply" does nothing visible.
+Organize into categories with 40+ layer types:
 
-**Fix**:
-- Add processing state (loading spinner on the Apply button)
-- After a simulated delay, visually transform the data grid:
-  - **Normalize**: Scale numeric columns to [0, 1] range and update the displayed values
-  - **Fill Missing Values**: Insert some NaN values into the sample data, then replace them with column means on apply
-  - **Tokenize**: Add a text column to sample data, show tokenized output
-  - **One-Hot Encode**: Show expanded binary columns for the "label" column
-- Show a success toast after preprocessing completes
-- Show a "Preprocessed" badge on the toolbar after operations are applied
+**Input/Output:**
+- Input (shape config), Output, Lambda
 
-**Files changed**: `DataHub.tsx`
+**Core Layers:**
+- Dense, Embedding, Flatten, Reshape, Permute, RepeatVector
 
----
+**Convolutional:**
+- Conv1D, Conv2D, Conv3D, DepthwiseConv2D, SeparableConv2D, Conv2DTranspose, Conv1DTranspose
 
-## Issue 8: Account panel is empty
+**Recurrent:**
+- LSTM, GRU, SimpleRNN, Bidirectional, TimeDistributed
 
-**Fix**: Build a real Account panel with:
-- Profile card: Avatar (JD initials), name "Jane Doe", email, "Pro Plan" badge
-- Usage stats: API calls, storage used, models trained (with progress bars)
-- Recent activity list (last 5 actions with timestamps)
-- Connected services section (GitHub, Google linked status)
-- "Sign Out" button
+**Attention / Transformer:**
+- MultiHeadAttention, SelfAttention, CrossAttention, PositionalEncoding, TransformerEncoderBlock, TransformerDecoderBlock, FeedForward
 
-**Files changed**: `Studio.tsx` (new component rendered inline or a new `AccountPanel.tsx`)
+**Normalization:**
+- BatchNorm, LayerNorm, GroupNorm, InstanceNorm, RMSNorm
 
----
+**Regularization:**
+- Dropout, SpatialDropout1D, SpatialDropout2D, AlphaDropout
 
-## Issue 9: Model isn't exported (Deployment export buttons do nothing)
+**Pooling:**
+- MaxPool1D, MaxPool2D, AvgPool1D, AvgPool2D, GlobalAvgPool2D, GlobalMaxPool2D, AdaptiveAvgPool2D
 
-**Current problem**: Export buttons are static.
+**Activation:**
+- ReLU, LeakyReLU, GELU, SiLU/Swish, Softmax, Sigmoid, Tanh, Mish
 
-**Fix**:
-- Each export button triggers a simulated export flow:
-  1. Button changes to "Exporting..." with a spinner
-  2. After 2-3 seconds, shows a success state with a download link
-  3. Actually generates and downloads a small JSON file containing the model architecture (from the Model Builder's node state, or a mock if none configured)
-- The Static Website option generates a simple HTML string with embedded mock TF.js code and triggers a `.html` file download
-- Show toast notification on export completion
+**Merge/Split:**
+- Add, Concatenate, Multiply, Average, Subtract, Split
 
-**Files changed**: `Deployment.tsx`
+**Loss Functions (as nodes):**
+- CrossEntropy, MSE, BCE, CTC, Contrastive, Triplet
 
----
+**Optimizers (as nodes):**
+- Adam, AdamW, SGD, RMSProp, LAMB, Adafactor
 
-## Issue 10: Settings panel is empty
+**Utility:**
+- Comment/Note (text annotation), Group (visual grouping box)
 
-**Fix**: Build a Settings panel with:
-- **Editor Settings**: Font size slider (12-24px), tab size toggle (2/4 spaces), word wrap toggle, minimap toggle, line numbers toggle
-- **Theme**: Theme selector (System/Dark/Light) using the existing `useTheme` hook
-- **AI Settings**: Auto-complete toggle, suggestion delay slider
-- **Keyboard Shortcuts**: Table showing key bindings (Cmd+S Save, Cmd+R Run, Cmd+K Command Palette, etc.)
-- All settings stored in state (no persistence needed)
+### 2.4 Layer Palette Redesign
 
-**Files changed**: `Studio.tsx` (new component rendered inline or a new `SettingsPanel.tsx`)
+- Sidebar organized into collapsible category sections
+- Search bar at top to filter layers
+- Each layer shows a small icon and name
+- Drag from palette to canvas to add
+- Double-click to add at center of viewport
+
+### 2.5 Properties Panel Upgrade
+
+- Shows full config for selected node with appropriate input types
+- Dropdowns for activation functions, optimizers
+- Number inputs with proper constraints per field
+- Shape preview: show computed output shape based on inputs
+- "Documentation" link that shows a tooltip with layer description
+
+### 2.6 Canvas Interactions
+
+- Select node: click
+- Multi-select: Shift+click or drag selection box
+- Delete: Backspace/Delete key
+- Copy/Paste: Cmd+C / Cmd+V
+- Undo/Redo: Cmd+Z / Cmd+Shift+Z (maintain an action history stack)
+- Duplicate: Cmd+D
+- Right-click context menu on nodes: Duplicate, Delete, Disconnect All
+
+### 2.7 Toolbar Enhancements
+
+- Zoom controls (existing)
+- Fit to screen button
+- Auto-layout button (arranges nodes in a clean top-to-bottom flow)
+- Lock/unlock canvas
+- Toggle grid snap
+- "Validate" button: checks all connections are valid and shows errors
+- "Generate Code" button: produces Python/PyTorch code from the graph
+
+### 2.8 Code Generation
+
+- "Generate Code" button in toolbar
+- Traverses the node graph in topological order
+- Produces a PyTorch `nn.Module` class definition
+- Opens the generated code in the Code Editor view
+- Handles sequential paths as `nn.Sequential` and branching as custom forward()
+
+### 2.9 Templates / Presets
+
+- Quick-start templates in the palette:
+  - Simple CNN (MNIST)
+  - ResNet-18 block
+  - LSTM Text Classifier
+  - Transformer Encoder
+  - Autoencoder
+  - GAN (Generator + Discriminator)
+  - GPT-style Decoder
+- Loading a template populates the canvas with pre-connected nodes
 
 ---
 
 ## Technical Details
 
-### New files to create:
-- `src/components/studio/AccountPanel.tsx`
-- `src/components/studio/SettingsPanel.tsx`
+### New files:
+- `src/components/studio/editor/SyntaxHighlighter.tsx` - tokenizer + overlay renderer
+- `src/components/studio/editor/Minimap.tsx` - scaled code preview
+- `src/components/studio/editor/CommandPalette.tsx` - Cmd+K dialog
+- `src/components/studio/builder/BuilderCanvas.tsx` - free-form node canvas
+- `src/components/studio/builder/BuilderNode.tsx` - individual node component with ports
+- `src/components/studio/builder/ConnectionLine.tsx` - SVG bezier curve connections
+- `src/components/studio/builder/LayerPalette.tsx` - categorized layer sidebar
+- `src/components/studio/builder/PropertiesPanel.tsx` - enhanced config panel
+- `src/components/studio/builder/layerRegistry.ts` - all 40+ layer definitions, configs, constraints
+- `src/components/studio/builder/codeGenerator.ts` - graph-to-PyTorch code
+- `src/components/studio/builder/templates.ts` - preset model templates
 
 ### Files to modify:
-- `src/components/studio/CodeEditor.tsx` (editable code, RUN simulation, tab close fix, search)
-- `src/components/studio/StatusBar.tsx` (dynamic props)
-- `src/components/studio/ModelBuilder.tsx` (validation, drag-and-drop reorder)
-- `src/components/studio/DataHub.tsx` (preprocessing simulation)
-- `src/components/studio/Deployment.tsx` (export simulation + file download)
-- `src/pages/Studio.tsx` (wire up StatusBar props, render Account/Settings panels)
+- `src/components/studio/CodeEditor.tsx` - major rewrite for syntax highlighting, minimap, command palette, split editor, keyboard shortcuts
+- `src/components/studio/ModelBuilder.tsx` - complete rewrite to use new canvas system
+- `src/pages/Studio.tsx` - wire up command palette globally, pass model state between builder and editor for code generation
+- `src/components/studio/StatusBar.tsx` - minor updates for split editor focus tracking
 
 ### Implementation order:
-1. StatusBar dynamic props + Studio wiring
-2. CodeEditor fixes (editable, tabs, search, RUN, terminal tabs)
-3. ModelBuilder (validation + drag-and-drop)
-4. DataHub preprocessing
-5. Deployment exports
-6. Account and Settings panels
+1. Layer registry + templates (data foundation for the builder)
+2. Canvas + Node + Connection system (core builder engine)
+3. Layer palette + properties panel (builder UI)
+4. Code generation
+5. Syntax highlighter + minimap (editor visuals)
+6. Command palette + keyboard shortcuts
+7. Split editor + tab improvements
+8. Terminal input
 
