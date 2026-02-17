@@ -1,0 +1,150 @@
+// Properties panel for selected builder node
+
+import { getLayerDef, type FieldDef } from "./layerRegistry";
+import type { BuilderNodeData } from "./BuilderCanvas";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Slider } from "@/components/ui/slider";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Settings2, Trash2, HelpCircle } from "lucide-react";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+
+interface PropertiesPanelProps {
+  node: BuilderNodeData;
+  onUpdateConfig: (key: string, value: string | number) => void;
+  onDelete: () => void;
+}
+
+export function PropertiesPanel({ node, onUpdateConfig, onDelete }: PropertiesPanelProps) {
+  const def = getLayerDef(node.type);
+  if (!def) return null;
+
+  const clamp = (field: FieldDef, val: number): number => {
+    if (field.min !== undefined && val < field.min) return field.min;
+    if (field.max !== undefined && val > field.max) return field.max;
+    return val;
+  };
+
+  return (
+    <aside className="w-64 bg-studio-sidebar border-l border-studio-border flex flex-col shrink-0">
+      <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border flex items-center gap-1.5">
+        <Settings2 className="h-3.5 w-3.5" /> Properties
+      </div>
+      <ScrollArea className="flex-1 p-3">
+        <div className="space-y-4">
+          {/* Layer info */}
+          <div>
+            <div className="flex items-center gap-2 mb-1">
+              <Badge className={`text-xs ${def.color}`}>
+                <span className="mr-1">{def.icon}</span> {def.label}
+              </Badge>
+            </div>
+            <div className="flex items-start gap-1 mt-1.5">
+              <p className="text-[10px] text-muted-foreground leading-relaxed">{def.description}</p>
+              <Tooltip>
+                <TooltipTrigger>
+                  <HelpCircle className="h-3 w-3 text-muted-foreground/40 shrink-0 mt-0.5" />
+                </TooltipTrigger>
+                <TooltipContent side="left" className="text-xs max-w-48">
+                  Inputs: {def.inputs} · Outputs: {def.outputs}<br />
+                  Category: {def.category}
+                </TooltipContent>
+              </Tooltip>
+            </div>
+          </div>
+
+          {/* Fields */}
+          {def.fields.map(field => {
+            const value = node.config[field.key] ?? field.default;
+
+            return (
+              <div key={field.key}>
+                <label className="text-[11px] text-muted-foreground mb-1.5 block">
+                  {field.label}
+                  {field.min !== undefined && field.max !== undefined && field.type === "number" && (
+                    <span className="text-muted-foreground/40 ml-1">({field.min}–{field.max})</span>
+                  )}
+                </label>
+
+                {field.type === "select" ? (
+                  <Select value={String(value)} onValueChange={v => onUpdateConfig(field.key, v)}>
+                    <SelectTrigger className="h-8 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {field.options?.map(opt => (
+                        <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : field.type === "slider" ? (
+                  <div className="space-y-1.5">
+                    <Slider
+                      value={[Number(value) * 100]}
+                      max={(field.max || 1) * 100}
+                      min={(field.min || 0) * 100}
+                      step={(field.step || 0.05) * 100}
+                      onValueChange={([v]) => onUpdateConfig(field.key, v / 100)}
+                    />
+                    <span className="text-[10px] text-muted-foreground">{Number(value).toFixed(2)}</span>
+                  </div>
+                ) : field.type === "number" ? (
+                  <Input
+                    type="number"
+                    min={field.min}
+                    max={field.max}
+                    step={field.step}
+                    value={String(value)}
+                    onChange={e => {
+                      const v = e.target.value;
+                      if (v === "" || v === "-") {
+                        onUpdateConfig(field.key, v as any);
+                      } else {
+                        onUpdateConfig(field.key, Number(v));
+                      }
+                    }}
+                    onBlur={() => {
+                      const n = Number(value);
+                      if (!isNaN(n)) {
+                        onUpdateConfig(field.key, clamp(field, n));
+                      } else {
+                        onUpdateConfig(field.key, field.default);
+                      }
+                    }}
+                    className="h-8 text-xs bg-studio-bg border-studio-border"
+                  />
+                ) : (
+                  <Input
+                    value={String(value)}
+                    onChange={e => onUpdateConfig(field.key, e.target.value)}
+                    className="h-8 text-xs bg-studio-bg border-studio-border"
+                  />
+                )}
+              </div>
+            );
+          })}
+
+          {/* Position */}
+          <div className="pt-3 border-t border-studio-border">
+            <label className="text-[10px] text-muted-foreground/50 block mb-1">Position</label>
+            <p className="text-[10px] text-muted-foreground">x: {Math.round(node.x)} · y: {Math.round(node.y)}</p>
+          </div>
+
+          {/* Delete */}
+          <div className="pt-3 border-t border-studio-border">
+            <Button
+              variant="destructive"
+              size="sm"
+              className="w-full text-xs gap-1.5"
+              onClick={onDelete}
+            >
+              <Trash2 className="h-3 w-3" /> Remove Node
+            </Button>
+          </div>
+        </div>
+      </ScrollArea>
+    </aside>
+  );
+}

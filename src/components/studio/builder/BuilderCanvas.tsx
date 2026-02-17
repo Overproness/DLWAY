@@ -1,0 +1,604 @@
+// Core types and main canvas component for N8N-style model builder
+
+import { useState, useCallback, useRef, useEffect } from "react";
+import { getLayerDef, getDefaultConfig, type LayerDef } from "./layerRegistry";
+import { BuilderNode } from "./BuilderNode";
+import { ConnectionLine } from "./ConnectionLine";
+import { LayerPalette } from "./LayerPalette";
+import { PropertiesPanel } from "./PropertiesPanel";
+import { generatePyTorchCode } from "./codeGenerator";
+import { TEMPLATES, instantiateTemplate } from "./templates";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import {
+  ZoomIn, ZoomOut, Maximize, Grid3X3, Lock, Unlock,
+  Code, CheckCircle, LayoutGrid, Undo2, Redo2, Trash2
+} from "lucide-react";
+import { toast } from "sonner";
+
+export interface BuilderNodeData {
+  id: string;
+  type: string;
+  x: number;
+  y: number;
+  config: Record<string, string | number>;
+}
+
+export interface Connection {
+  id: string;
+  fromNode: string;
+  fromPort: number;
+  toNode: string;
+  toPort: number;
+}
+
+interface DragState {
+  type: "node" | "connection" | "pan";
+  nodeId?: string;
+  startX: number;
+  startY: number;
+  origX?: number;
+  origY?: number;
+  fromNode?: string;
+  fromPort?: number;
+}
+
+let _nodeId = 1000;
+function nextId() { return `node_${_nodeId++}_${Date.now()}`; }
+
+interface BuilderCanvasProps {
+  onGenerateCode?: (code: string) => void;
+}
+
+export function BuilderCanvas({ onGenerateCode }: BuilderCanvasProps) {
+  const [nodes, setNodes] = useState<BuilderNodeData[]>([]);
+  const [connections, setConnections] = useState<Connection[]>([]);
+  const [selectedNodes, setSelectedNodes] = useState<Set<string>>(new Set());
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [gridSnap, setGridSnap] = useState(true);
+  const [locked, setLocked] = useState(false);
+  const [dragState, setDragState] = useState<DragState | null>(null);
+  const [pendingConnection, setPendingConnection] = useState<{
+    fromNode: string; fromPort: number; mouseX: number; mouseY: number;
+  } | null>(null);
+  const [history, setHistory] = useState<{ nodes: BuilderNodeData[]; connections: Connection[] }[]>([]);
+  const [historyIdx, setHistoryIdx] = useState(-1);
+
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+
+  const snap = (v: number) => gridSnap ? Math.round(v / 20) * 20 : v;
+
+  // ─── History ──────────────────────────────────────────────
+  const pushHistory = useCallback((n: BuilderNodeData[], c: Connection[]) => {
+    setHistory(prev => {
+      const sliced = prev.slice(0, historyIdx + 1);
+      return [...sliced, { nodes: JSON.parse(JSON.stringify(n)), connections: JSON.parse(JSON.stringify(c)) }];
+    });
+    setHistoryIdx(prev => prev + 1);
+  }, [historyIdx]);
+
+  const undo = useCallback(() => {
+    if (historyIdx <= 0) return;
+    const prev = history[historyIdx - 1];
+    setNodes(prev.nodes);
+    setConnections(prev.connections);
+    setHistoryIdx(historyIdx - 1);
+  }, [history, historyIdx]);
+
+  const redo = useCallback(() => {
+    if (historyIdx >= history.length - 1) return;
+    const next = history[historyIdx + 1];
+    setNodes(next.nodes);
+    setConnections(next.connections);
+    setHistoryIdx(historyIdx + 1);
+  }, [history, historyIdx]);
+
+  // ─── Node CRUD ────────────────────────────────────────────
+  const addNode = useCallback((type: string, x?: number, y?: number) => {
+    if (locked) return;
+    const config = getDefaultConfig(type);
+    const newNode: BuilderNodeData = {
+      id: nextId(),
+      type,
+      x: snap(x ?? 400 - pan.x / zoom),
+      y: snap(y ?? 300 - pan.y / zoom),
+      config,
+    };
+    setNodes(prev => {
+      const n = [...prev, newNode];
+      pushHistory(n, connections);
+      return n;
+    });
+    setSelectedNodes(new Set([newNode.id]));
+  }, [locked, pan, zoom, gridSnap, connections, pushHistory]);
+
+  const removeNodes = useCallback((ids: Set<string>) => {
+    if (locked) return;
+    setNodes(prev => {
+      const n = prev.filter(n => !ids.has(n.id));
+      const c = connections.filter(c => !ids.has(c.fromNode) && !ids.has(c.toNode));
+      setConnections(c);
+      pushHistory(n, c);
+      return n;
+    });
+    setSelectedNodes(new Set());
+  }, [locked, connections, pushHistory]);
+
+  const updateNodeConfig = useCallback((id: string, key: string, value: string | number) => {
+    setNodes(prev => prev.map(n =>
+      n.id === id ? { ...n, config: { ...n.config, [key]: value } } : n
+    ));
+  }, []);
+
+  const updateNodePosition = useCallback((id: string, x: number, y: number) => {
+    setNodes(prev => prev.map(n => n.id === id ? { ...n, x: snap(x), y: snap(y) } : n));
+  }, [gridSnap]);
+
+  // ─── Connections ──────────────────────────────────────────
+  const addConnection = useCallback((fromNode: string, fromPort: number, toNode: string, toPort: number) => {
+    if (fromNode === toNode) return;
+    // Don't duplicate
+    if (connections.some(c => c.fromNode === fromNode && c.toNode === toNode)) return;
+    const c: Connection = { id: `conn_${Date.now()}_${Math.random()}`, fromNode, fromPort, toNode, toPort };
+    setConnections(prev => {
+      const nc = [...prev, c];
+      pushHistory(nodes, nc);
+      return nc;
+    });
+  }, [connections, nodes, pushHistory]);
+
+  const removeConnection = useCallback((id: string) => {
+    setConnections(prev => {
+      const nc = prev.filter(c => c.id !== id);
+      pushHistory(nodes, nc);
+      return nc;
+    });
+  }, [nodes, pushHistory]);
+
+  // ─── Port positions ──────────────────────────────────────
+  const getPortPos = useCallback((nodeId: string, port: number, isOutput: boolean) => {
+    const node = nodes.find(n => n.id === nodeId);
+    if (!node) return { x: 0, y: 0 };
+    const def = getLayerDef(node.type);
+    const portCount = isOutput ? (def?.outputs || 1) : (def?.inputs || 1);
+    const nodeW = 180;
+    const nodeH = 60;
+    const spacing = nodeW / (portCount + 1);
+    return {
+      x: node.x + spacing * (port + 1),
+      y: isOutput ? node.y + nodeH : node.y,
+    };
+  }, [nodes]);
+
+  // ─── Mouse handlers for canvas ────────────────────────────
+  const screenToCanvas = useCallback((clientX: number, clientY: number) => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return { x: 0, y: 0 };
+    return {
+      x: (clientX - rect.left - pan.x) / zoom,
+      y: (clientY - rect.top - pan.y) / zoom,
+    };
+  }, [pan, zoom]);
+
+  const handleCanvasMouseDown = useCallback((e: React.MouseEvent) => {
+    if (e.button === 1 || (e.button === 0 && e.altKey)) {
+      // Pan
+      setDragState({ type: "pan", startX: e.clientX - pan.x, startY: e.clientY - pan.y });
+      e.preventDefault();
+    } else if (e.button === 0 && e.target === canvasRef.current) {
+      // Deselect
+      setSelectedNodes(new Set());
+    }
+  }, [pan]);
+
+  const handleCanvasMouseMove = useCallback((e: React.MouseEvent) => {
+    if (dragState?.type === "pan") {
+      setPan({ x: e.clientX - dragState.startX, y: e.clientY - dragState.startY });
+    } else if (dragState?.type === "node" && dragState.nodeId && !locked) {
+      const dx = (e.clientX - dragState.startX) / zoom;
+      const dy = (e.clientY - dragState.startY) / zoom;
+      updateNodePosition(dragState.nodeId, (dragState.origX || 0) + dx, (dragState.origY || 0) + dy);
+    }
+    if (pendingConnection) {
+      const pos = screenToCanvas(e.clientX, e.clientY);
+      setPendingConnection(prev => prev ? { ...prev, mouseX: pos.x, mouseY: pos.y } : null);
+    }
+  }, [dragState, locked, zoom, updateNodePosition, pendingConnection, screenToCanvas]);
+
+  const handleCanvasMouseUp = useCallback(() => {
+    if (dragState?.type === "node") {
+      pushHistory(nodes, connections);
+    }
+    setDragState(null);
+  }, [dragState, nodes, connections, pushHistory]);
+
+  // ─── Node drag ────────────────────────────────────────────
+  const handleNodeMouseDown = useCallback((e: React.MouseEvent, nodeId: string) => {
+    if (locked) return;
+    e.stopPropagation();
+    const node = nodes.find(n => n.id === nodeId);
+    if (!node) return;
+
+    if (e.shiftKey) {
+      setSelectedNodes(prev => {
+        const next = new Set(prev);
+        next.has(nodeId) ? next.delete(nodeId) : next.add(nodeId);
+        return next;
+      });
+    } else if (!selectedNodes.has(nodeId)) {
+      setSelectedNodes(new Set([nodeId]));
+    }
+
+    setDragState({
+      type: "node",
+      nodeId,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: node.x,
+      origY: node.y,
+    });
+  }, [locked, nodes, selectedNodes]);
+
+  // ─── Port connection drag ─────────────────────────────────
+  const handlePortMouseDown = useCallback((e: React.MouseEvent, nodeId: string, portIdx: number, isOutput: boolean) => {
+    if (!isOutput) return; // Only drag FROM output ports
+    e.stopPropagation();
+    const pos = screenToCanvas(e.clientX, e.clientY);
+    setPendingConnection({ fromNode: nodeId, fromPort: portIdx, mouseX: pos.x, mouseY: pos.y });
+  }, [screenToCanvas]);
+
+  const handlePortMouseUp = useCallback((nodeId: string, portIdx: number, isOutput: boolean) => {
+    if (!pendingConnection || isOutput) return;
+    addConnection(pendingConnection.fromNode, pendingConnection.fromPort, nodeId, portIdx);
+    setPendingConnection(null);
+  }, [pendingConnection, addConnection]);
+
+  // Cancel pending connection on mouse up on canvas
+  useEffect(() => {
+    const handleUp = () => setPendingConnection(null);
+    window.addEventListener("mouseup", handleUp);
+    return () => window.removeEventListener("mouseup", handleUp);
+  }, []);
+
+  // ─── Keyboard shortcuts ────────────────────────────────────
+  useEffect(() => {
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Delete" || e.key === "Backspace") {
+        if (selectedNodes.size > 0 && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) {
+          removeNodes(selectedNodes);
+        }
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === "z" && !e.shiftKey) { undo(); e.preventDefault(); }
+      if ((e.metaKey || e.ctrlKey) && e.key === "z" && e.shiftKey) { redo(); e.preventDefault(); }
+      if ((e.metaKey || e.ctrlKey) && e.key === "d") {
+        e.preventDefault();
+        // Duplicate selected
+        if (selectedNodes.size > 0 && !locked) {
+          const newIds = new Set<string>();
+          setNodes(prev => {
+            const dupes = prev
+              .filter(n => selectedNodes.has(n.id))
+              .map(n => {
+                const id = nextId();
+                newIds.add(id);
+                return { ...n, id, x: n.x + 40, y: n.y + 40, config: { ...n.config } };
+              });
+            return [...prev, ...dupes];
+          });
+          setSelectedNodes(newIds);
+        }
+      }
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [selectedNodes, removeNodes, undo, redo, locked]);
+
+  // ─── Zoom ─────────────────────────────────────────────────
+  const handleWheel = useCallback((e: React.WheelEvent) => {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      const delta = e.deltaY > 0 ? -0.05 : 0.05;
+      setZoom(prev => Math.min(3, Math.max(0.2, prev + delta)));
+    } else {
+      setPan(prev => ({ x: prev.x - e.deltaX, y: prev.y - e.deltaY }));
+    }
+  }, []);
+
+  // ─── Drop from palette ────────────────────────────────────
+  const handleDrop = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    const type = e.dataTransfer.getData("layer-type");
+    if (!type || locked) return;
+    const pos = screenToCanvas(e.clientX, e.clientY);
+    addNode(type, pos.x - 90, pos.y - 30);
+  }, [addNode, locked, screenToCanvas]);
+
+  const handleDragOver = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  }, []);
+
+  // ─── Template loading ─────────────────────────────────────
+  const loadTemplate = useCallback((templateIdx: number) => {
+    const template = TEMPLATES[templateIdx];
+    if (!template) return;
+    const { nodes: tNodes, connections: tConns } = instantiateTemplate(template);
+    setNodes(tNodes);
+    setConnections(tConns);
+    setSelectedNodes(new Set());
+    pushHistory(tNodes, tConns);
+    toast.success(`Loaded "${template.name}" template`);
+  }, [pushHistory]);
+
+  // ─── Auto-layout ──────────────────────────────────────────
+  const autoLayout = useCallback(() => {
+    // Simple top-to-bottom layout
+    const sorted = [...nodes];
+    // Try topological order
+    const inDeg = new Map<string, number>();
+    const adj = new Map<string, string[]>();
+    for (const n of sorted) { inDeg.set(n.id, 0); adj.set(n.id, []); }
+    for (const c of connections) {
+      adj.get(c.fromNode)?.push(c.toNode);
+      inDeg.set(c.toNode, (inDeg.get(c.toNode) || 0) + 1);
+    }
+    const queue = sorted.filter(n => (inDeg.get(n.id) || 0) === 0).map(n => n.id);
+    const order: string[] = [];
+    while (queue.length) {
+      const cur = queue.shift()!;
+      order.push(cur);
+      for (const next of adj.get(cur) || []) {
+        const d = (inDeg.get(next) || 1) - 1;
+        inDeg.set(next, d);
+        if (d === 0) queue.push(next);
+      }
+    }
+    // Position nodes
+    const nodeMap = new Map(nodes.map(n => [n.id, n]));
+    const positioned = new Map<string, { x: number; y: number }>();
+    let row = 0;
+    const colTracker = new Map<number, number>();
+    
+    for (const id of order) {
+      // Find row: max row of parents + 1
+      const parents = connections.filter(c => c.toNode === id).map(c => c.fromNode);
+      const parentRows = parents.map(p => {
+        const pp = positioned.get(p);
+        return pp ? Math.floor(pp.y / 120) : -1;
+      });
+      const r = parentRows.length > 0 ? Math.max(...parentRows) + 1 : row;
+      const col = colTracker.get(r) || 0;
+      colTracker.set(r, col + 1);
+      positioned.set(id, { x: 300 + col * 240, y: 60 + r * 120 });
+    }
+
+    // Also position any nodes not in topo order
+    for (const n of nodes) {
+      if (!positioned.has(n.id)) {
+        positioned.set(n.id, { x: n.x, y: n.y });
+      }
+    }
+
+    setNodes(prev => prev.map(n => {
+      const p = positioned.get(n.id);
+      return p ? { ...n, x: p.x, y: p.y } : n;
+    }));
+    pushHistory(nodes, connections);
+  }, [nodes, connections, pushHistory]);
+
+  // ─── Fit to screen ────────────────────────────────────────
+  const fitToScreen = useCallback(() => {
+    if (nodes.length === 0) return;
+    const minX = Math.min(...nodes.map(n => n.x));
+    const maxX = Math.max(...nodes.map(n => n.x + 180));
+    const minY = Math.min(...nodes.map(n => n.y));
+    const maxY = Math.max(...nodes.map(n => n.y + 60));
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const w = maxX - minX + 100;
+    const h = maxY - minY + 100;
+    const z = Math.min(rect.width / w, rect.height / h, 1.5);
+    setZoom(z);
+    setPan({
+      x: (rect.width - w * z) / 2 - minX * z + 50 * z,
+      y: (rect.height - h * z) / 2 - minY * z + 50 * z,
+    });
+  }, [nodes]);
+
+  // ─── Validate ─────────────────────────────────────────────
+  const validate = useCallback(() => {
+    const errors: string[] = [];
+    const inputNodes = nodes.filter(n => n.type === "input");
+    if (inputNodes.length === 0) errors.push("No Input node found");
+    
+    // Check for unconnected ports
+    for (const node of nodes) {
+      const def = getLayerDef(node.type);
+      if (!def) continue;
+      if (def.inputs > 0) {
+        const incoming = connections.filter(c => c.toNode === node.id);
+        if (incoming.length === 0) {
+          errors.push(`${def.label} (${node.id.slice(-6)}) has no input connection`);
+        }
+      }
+    }
+
+    if (errors.length === 0) {
+      toast.success("✓ Model is valid! All nodes are connected.");
+    } else {
+      toast.error(`Found ${errors.length} issue(s): ${errors.slice(0, 3).join("; ")}${errors.length > 3 ? "..." : ""}`);
+    }
+  }, [nodes, connections]);
+
+  // ─── Generate Code ────────────────────────────────────────
+  const handleGenerateCode = useCallback(() => {
+    const code = generatePyTorchCode(nodes, connections);
+    onGenerateCode?.(code);
+    toast.success("PyTorch code generated! Check the Code Editor.");
+  }, [nodes, connections, onGenerateCode]);
+
+  const selectedNode = nodes.find(n => selectedNodes.has(n.id));
+
+  return (
+    <div className="flex-1 flex overflow-hidden">
+      {/* Layer Palette */}
+      <LayerPalette
+        onAddNode={addNode}
+        templates={TEMPLATES}
+        onLoadTemplate={loadTemplate}
+      />
+
+      {/* Canvas + Toolbar */}
+      <div className="flex-1 flex flex-col">
+        {/* Toolbar */}
+        <div className="h-10 border-b border-studio-border bg-studio-panel flex items-center justify-between px-2 gap-1 shrink-0">
+          <div className="flex items-center gap-1">
+            <Button variant="ghost" size="icon" className="h-7 w-7" onClick={undo} title="Undo">
+              <Undo2 className="h-3.5 w-3.5" />
+            </Button>
+            <Button variant="ghost" size="icon" className="h-7 w-7" onClick={redo} title="Redo">
+              <Redo2 className="h-3.5 w-3.5" />
+            </Button>
+            <div className="w-px h-5 bg-studio-border mx-1" />
+            <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setZoom(z => Math.max(0.2, z - 0.1))}>
+              <ZoomOut className="h-3.5 w-3.5" />
+            </Button>
+            <span className="text-[10px] text-muted-foreground w-10 text-center">{Math.round(zoom * 100)}%</span>
+            <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setZoom(z => Math.min(3, z + 0.1))}>
+              <ZoomIn className="h-3.5 w-3.5" />
+            </Button>
+            <Button variant="ghost" size="icon" className="h-7 w-7" onClick={fitToScreen} title="Fit to screen">
+              <Maximize className="h-3.5 w-3.5" />
+            </Button>
+            <div className="w-px h-5 bg-studio-border mx-1" />
+            <Button variant="ghost" size="icon" className={`h-7 w-7 ${gridSnap ? "text-primary" : ""}`} onClick={() => setGridSnap(!gridSnap)} title="Toggle grid snap">
+              <Grid3X3 className="h-3.5 w-3.5" />
+            </Button>
+            <Button variant="ghost" size="icon" className={`h-7 w-7 ${locked ? "text-destructive" : ""}`} onClick={() => setLocked(!locked)} title={locked ? "Unlock" : "Lock"}>
+              {locked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+            </Button>
+            <Button variant="ghost" size="icon" className="h-7 w-7" onClick={autoLayout} title="Auto-layout">
+              <LayoutGrid className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+          <div className="flex items-center gap-1">
+            {selectedNodes.size > 0 && (
+              <Button variant="ghost" size="sm" className="h-7 text-xs gap-1 text-destructive" onClick={() => removeNodes(selectedNodes)}>
+                <Trash2 className="h-3 w-3" /> Delete
+              </Button>
+            )}
+            <Button variant="ghost" size="sm" className="h-7 text-xs gap-1" onClick={validate}>
+              <CheckCircle className="h-3 w-3" /> Validate
+            </Button>
+            <Button size="sm" className="h-7 text-xs gap-1 bg-primary text-primary-foreground" onClick={handleGenerateCode}>
+              <Code className="h-3 w-3" /> Generate Code
+            </Button>
+            <Badge variant="outline" className="text-[10px] h-5 ml-1">
+              {nodes.length} nodes · {connections.length} edges
+            </Badge>
+          </div>
+        </div>
+
+        {/* Canvas */}
+        <div
+          ref={canvasRef}
+          className="flex-1 relative overflow-hidden cursor-crosshair select-none"
+          style={{ background: "hsl(var(--studio-bg))" }}
+          onMouseDown={handleCanvasMouseDown}
+          onMouseMove={handleCanvasMouseMove}
+          onMouseUp={handleCanvasMouseUp}
+          onWheel={handleWheel}
+          onDrop={handleDrop}
+          onDragOver={handleDragOver}
+        >
+          {/* Grid dots */}
+          <svg className="absolute inset-0 w-full h-full pointer-events-none" style={{ opacity: 0.3 }}>
+            <defs>
+              <pattern id="grid" width={20 * zoom} height={20 * zoom} patternUnits="userSpaceOnUse"
+                x={pan.x % (20 * zoom)} y={pan.y % (20 * zoom)}>
+                <circle cx="1" cy="1" r="1" fill="hsl(var(--muted-foreground))" opacity="0.3" />
+              </pattern>
+            </defs>
+            <rect width="100%" height="100%" fill="url(#grid)" />
+          </svg>
+
+          {/* Transform container */}
+          <div
+            style={{
+              transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+              transformOrigin: "0 0",
+              position: "absolute",
+              top: 0,
+              left: 0,
+            }}
+          >
+            {/* SVG connections */}
+            <svg
+              ref={svgRef}
+              className="absolute pointer-events-none"
+              style={{ overflow: "visible", width: 1, height: 1, top: 0, left: 0 }}
+            >
+              {connections.map(conn => {
+                const from = getPortPos(conn.fromNode, conn.fromPort, true);
+                const to = getPortPos(conn.toNode, conn.toPort, false);
+                return (
+                  <ConnectionLine
+                    key={conn.id}
+                    x1={from.x} y1={from.y}
+                    x2={to.x} y2={to.y}
+                    onClick={() => removeConnection(conn.id)}
+                    selected={false}
+                  />
+                );
+              })}
+              {/* Pending connection line */}
+              {pendingConnection && (() => {
+                const from = getPortPos(pendingConnection.fromNode, pendingConnection.fromPort, true);
+                return (
+                  <ConnectionLine
+                    x1={from.x} y1={from.y}
+                    x2={pendingConnection.mouseX} y2={pendingConnection.mouseY}
+                    pending
+                  />
+                );
+              })()}
+            </svg>
+
+            {/* Nodes */}
+            {nodes.map(node => (
+              <BuilderNode
+                key={node.id}
+                node={node}
+                selected={selectedNodes.has(node.id)}
+                onMouseDown={(e) => handleNodeMouseDown(e, node.id)}
+                onPortMouseDown={(portIdx, isOutput) => (e: React.MouseEvent) => handlePortMouseDown(e, node.id, portIdx, isOutput)}
+                onPortMouseUp={(portIdx, isOutput) => handlePortMouseUp(node.id, portIdx, isOutput)}
+              />
+            ))}
+          </div>
+
+          {/* Empty state */}
+          {nodes.length === 0 && (
+            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+              <div className="text-center text-muted-foreground/50">
+                <p className="text-lg font-semibold">Drag layers from the palette</p>
+                <p className="text-sm mt-1">or load a template to get started</p>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Properties Panel */}
+      {selectedNode && (
+        <PropertiesPanel
+          node={selectedNode}
+          onUpdateConfig={(key, value) => updateNodeConfig(selectedNode.id, key, value)}
+          onDelete={() => removeNodes(new Set([selectedNode.id]))}
+        />
+      )}
+    </div>
+  );
+}
