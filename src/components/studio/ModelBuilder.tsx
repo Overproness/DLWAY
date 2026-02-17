@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -39,6 +39,15 @@ const defaultConfigs: Record<string, Record<string, string | number>> = {
   batchnorm: { momentum: 0.99 },
 };
 
+const fieldConstraints: Record<string, { min: number; max: number }> = {
+  units: { min: 1, max: 10000 },
+  filters: { min: 1, max: 2048 },
+  kernel_size: { min: 1, max: 11 },
+  pool_size: { min: 1, max: 5 },
+  batch_size: { min: 1, max: 1024 },
+  momentum: { min: 0, max: 1 },
+};
+
 const getNodeColor = (type: string) => {
   const palette = layerPalette.find(l => l.type === type);
   return palette?.color || "bg-muted border-border text-foreground";
@@ -61,10 +70,13 @@ export function ModelBuilderView() {
   const [nodes, setNodes] = useState<ModelNode[]>(initialNodes);
   const [selectedId, setSelectedId] = useState<string>("2");
   const [zoom, setZoom] = useState(100);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+  const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
 
   const selectedNode = nodes.find(n => n.id === selectedId) || null;
 
-  const addLayer = useCallback((type: string) => {
+  const addLayer = useCallback((type: string, atIndex?: number) => {
     const palette = layerPalette.find(l => l.type === type);
     if (!palette) return;
     const newNode: ModelNode = {
@@ -73,18 +85,16 @@ export function ModelBuilderView() {
       label: palette.label,
       config: { ...defaultConfigs[type] },
     };
-    // Insert before output if there is one, otherwise append
     setNodes(prev => {
-      let outputIdx = -1;
-      for (let i = prev.length - 1; i >= 0; i--) {
-        if (prev[i].type === "output") { outputIdx = i; break; }
-      }
-      if (outputIdx >= 0) {
-        const copy = [...prev];
-        copy.splice(outputIdx, 0, newNode);
-        return copy;
-      }
-      return [...prev, newNode];
+      const idx = atIndex ?? (() => {
+        for (let i = prev.length - 1; i >= 0; i--) {
+          if (prev[i].type === "output") return i;
+        }
+        return prev.length;
+      })();
+      const copy = [...prev];
+      copy.splice(idx, 0, newNode);
+      return copy;
     });
     setSelectedId(newNode.id);
   }, []);
@@ -100,6 +110,61 @@ export function ModelBuilderView() {
     ));
   }, []);
 
+  const clampValue = (key: string, value: number): number => {
+    const c = fieldConstraints[key];
+    if (!c) return value;
+    return Math.min(c.max, Math.max(c.min, value));
+  };
+
+  // Drag from palette
+  const handlePaletteDragStart = (e: React.DragEvent, type: string) => {
+    e.dataTransfer.setData("palette-type", type);
+    e.dataTransfer.effectAllowed = "copy";
+  };
+
+  // Drag existing node for reorder
+  const handleNodeDragStart = (e: React.DragEvent, nodeId: string) => {
+    e.dataTransfer.setData("reorder-node", nodeId);
+    e.dataTransfer.effectAllowed = "move";
+    setDraggingNodeId(nodeId);
+  };
+
+  const handleCanvasDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = e.dataTransfer.types.includes("reorder-node") ? "move" : "copy";
+    // Calculate drop index
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const y = (e.clientY - rect.top + (canvasRef.current?.parentElement?.scrollTop || 0)) / (zoom / 100);
+    const idx = Math.round((y - 40) / (nodeHeight + gapY));
+    setDragOverIndex(Math.max(0, Math.min(nodes.length, idx)));
+  };
+
+  const handleCanvasDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    const paletteType = e.dataTransfer.getData("palette-type");
+    const reorderNodeId = e.dataTransfer.getData("reorder-node");
+    const dropIdx = dragOverIndex ?? nodes.length;
+
+    if (paletteType) {
+      addLayer(paletteType, dropIdx);
+    } else if (reorderNodeId) {
+      setNodes(prev => {
+        const currentIdx = prev.findIndex(n => n.id === reorderNodeId);
+        if (currentIdx === -1) return prev;
+        const node = prev[currentIdx];
+        const without = prev.filter(n => n.id !== reorderNodeId);
+        const insertIdx = dropIdx > currentIdx ? dropIdx - 1 : dropIdx;
+        without.splice(Math.min(insertIdx, without.length), 0, node);
+        return without;
+      });
+    }
+    setDragOverIndex(null);
+    setDraggingNodeId(null);
+  };
+
+  const handleCanvasDragLeave = () => setDragOverIndex(null);
+
   const nodeWidth = 180;
   const nodeHeight = 50;
   const gapY = 24;
@@ -113,12 +178,15 @@ export function ModelBuilderView() {
           Layers
         </div>
         <ScrollArea className="flex-1 p-2">
+          <p className="text-[10px] text-muted-foreground/60 px-1 mb-2">Drag to canvas or click +</p>
           <div className="space-y-1.5">
             {layerPalette.map((layer) => (
               <button
                 key={layer.type}
+                draggable
+                onDragStart={(e) => handlePaletteDragStart(e, layer.type)}
                 onClick={() => addLayer(layer.type)}
-                className={`w-full flex items-center gap-2 px-3 py-2 rounded-md border text-xs font-medium transition-colors hover:opacity-80 ${layer.color}`}
+                className={`w-full flex items-center gap-2 px-3 py-2 rounded-md border text-xs font-medium transition-colors hover:opacity-80 cursor-grab active:cursor-grabbing ${layer.color}`}
               >
                 <GripVertical className="h-3 w-3 opacity-50" />
                 {layer.label}
@@ -153,6 +221,7 @@ export function ModelBuilderView() {
         {/* Canvas Area */}
         <div className="flex-1 relative overflow-auto bg-studio-bg">
           <div
+            ref={canvasRef}
             className="relative"
             style={{
               transform: `scale(${zoom / 100})`,
@@ -160,6 +229,9 @@ export function ModelBuilderView() {
               minHeight: `${nodes.length * (nodeHeight + gapY) + 80}px`,
               minWidth: `${centerX + nodeWidth + 100}px`,
             }}
+            onDragOver={handleCanvasDragOver}
+            onDrop={handleCanvasDrop}
+            onDragLeave={handleCanvasDragLeave}
           >
             {/* Connection lines */}
             <svg
@@ -185,6 +257,18 @@ export function ModelBuilderView() {
               })}
             </svg>
 
+            {/* Drop indicator */}
+            {dragOverIndex !== null && (
+              <div
+                className="absolute h-1 rounded-full bg-primary shadow-[0_0_8px_hsl(var(--primary)/0.5)]"
+                style={{
+                  left: `${centerX - 10}px`,
+                  top: `${40 + dragOverIndex * (nodeHeight + gapY) - gapY / 2 - 2}px`,
+                  width: `${nodeWidth + 20}px`,
+                }}
+              />
+            )}
+
             {/* Nodes */}
             {nodes.map((node, i) => {
               const x = centerX;
@@ -192,9 +276,12 @@ export function ModelBuilderView() {
               return (
                 <div
                   key={node.id}
-                  className={`absolute cursor-pointer transition-all ${
+                  draggable
+                  onDragStart={(e) => handleNodeDragStart(e, node.id)}
+                  onDragEnd={() => { setDraggingNodeId(null); setDragOverIndex(null); }}
+                  className={`absolute cursor-grab active:cursor-grabbing transition-all ${
                     selectedId === node.id ? "ring-2 ring-primary ring-offset-2 ring-offset-studio-bg" : ""
-                  }`}
+                  } ${draggingNodeId === node.id ? "opacity-40" : ""}`}
                   style={{ left: `${x}px`, top: `${y}px`, width: `${nodeWidth}px` }}
                   onClick={() => setSelectedId(node.id)}
                 >
@@ -243,45 +330,74 @@ export function ModelBuilderView() {
                 </Badge>
               </div>
 
-              {Object.entries(selectedNode.config).map(([key, value]) => (
-                <div key={key}>
-                  <label className="text-[11px] text-muted-foreground mb-1.5 block capitalize">
-                    {key.replace(/_/g, " ")}
-                  </label>
-                  {key === "activation" ? (
-                    <Select
-                      value={String(value)}
-                      onValueChange={(v) => updateConfig(selectedNode.id, key, v)}
-                    >
-                      <SelectTrigger className="h-8 text-xs">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="relu">ReLU</SelectItem>
-                        <SelectItem value="sigmoid">Sigmoid</SelectItem>
-                        <SelectItem value="tanh">Tanh</SelectItem>
-                        <SelectItem value="softmax">Softmax</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  ) : key === "rate" ? (
-                    <div className="space-y-2">
-                      <Slider
-                        value={[Number(value) * 100]}
-                        max={100}
-                        step={5}
-                        onValueChange={([v]) => updateConfig(selectedNode.id, key, v / 100)}
+              {Object.entries(selectedNode.config).map(([key, value]) => {
+                const constraint = fieldConstraints[key];
+                const numVal = Number(value);
+                const isOutOfRange = constraint && !isNaN(numVal) && (numVal < constraint.min || numVal > constraint.max);
+
+                return (
+                  <div key={key}>
+                    <label className="text-[11px] text-muted-foreground mb-1.5 block capitalize">
+                      {key.replace(/_/g, " ")}
+                      {constraint && (
+                        <span className="text-muted-foreground/50 ml-1">({constraint.min}–{constraint.max})</span>
+                      )}
+                    </label>
+                    {key === "activation" ? (
+                      <Select
+                        value={String(value)}
+                        onValueChange={(v) => updateConfig(selectedNode.id, key, v)}
+                      >
+                        <SelectTrigger className="h-8 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="relu">ReLU</SelectItem>
+                          <SelectItem value="sigmoid">Sigmoid</SelectItem>
+                          <SelectItem value="tanh">Tanh</SelectItem>
+                          <SelectItem value="softmax">Softmax</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    ) : key === "rate" ? (
+                      <div className="space-y-2">
+                        <Slider
+                          value={[Number(value) * 100]}
+                          max={100}
+                          step={5}
+                          onValueChange={([v]) => updateConfig(selectedNode.id, key, v / 100)}
+                        />
+                        <span className="text-[10px] text-muted-foreground">{value}</span>
+                      </div>
+                    ) : constraint ? (
+                      <>
+                        <Input
+                          type="number"
+                          min={constraint.min}
+                          max={constraint.max}
+                          value={String(value)}
+                          onChange={(e) => updateConfig(selectedNode.id, key, e.target.value === "" ? "" as any : Number(e.target.value))}
+                          onBlur={() => {
+                            const clamped = clampValue(key, Number(value) || constraint.min);
+                            updateConfig(selectedNode.id, key, clamped);
+                          }}
+                          className={`h-8 text-xs bg-studio-bg border-studio-border ${isOutOfRange ? "border-destructive" : ""}`}
+                        />
+                        {isOutOfRange && (
+                          <p className="text-[10px] text-destructive mt-1">
+                            Must be {constraint.min}–{constraint.max}
+                          </p>
+                        )}
+                      </>
+                    ) : (
+                      <Input
+                        value={String(value)}
+                        onChange={(e) => updateConfig(selectedNode.id, key, e.target.value)}
+                        className="h-8 text-xs bg-studio-bg border-studio-border"
                       />
-                      <span className="text-[10px] text-muted-foreground">{value}</span>
-                    </div>
-                  ) : (
-                    <Input
-                      value={String(value)}
-                      onChange={(e) => updateConfig(selectedNode.id, key, e.target.value)}
-                      className="h-8 text-xs bg-studio-bg border-studio-border"
-                    />
-                  )}
-                </div>
-              ))}
+                    )}
+                  </div>
+                );
+              })}
 
               <div className="pt-4 border-t border-studio-border">
                 <Button
