@@ -1,11 +1,10 @@
-import { useState } from "react";
+import { useState, useCallback } from "react";
 import { Link } from "react-router-dom";
 import { useTheme } from "@/hooks/use-theme";
 import {
   Code, Search, Boxes, Database, BarChart3, Rocket,
   User, Settings, Sun, Moon, Monitor, ChevronLeft
 } from "lucide-react";
-import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +14,8 @@ import { ModelBuilderView } from "@/components/studio/ModelBuilder";
 import { DataHubView } from "@/components/studio/DataHub";
 import { DashboardView } from "@/components/studio/Dashboard";
 import { DeploymentView } from "@/components/studio/Deployment";
+import { AccountPanel } from "@/components/studio/AccountPanel";
+import { SettingsPanel } from "@/components/studio/SettingsPanel";
 import { StatusBar } from "@/components/studio/StatusBar";
 
 type StudioView = "code" | "search" | "model" | "data" | "dashboard" | "deploy" | "user" | "settings";
@@ -36,6 +37,7 @@ const bottomIcons: { id: StudioView; icon: typeof User; label: string }[] = [
 const Studio = () => {
   const [activeView, setActiveView] = useState<StudioView>("code");
   const { theme, setTheme, resolvedTheme } = useTheme();
+  const [editorInfo, setEditorInfo] = useState({ line: 1, col: 1, language: "Python" });
 
   const cycleTheme = () => {
     if (theme === "system") setTheme("dark");
@@ -45,11 +47,15 @@ const Studio = () => {
 
   const ThemeIcon = theme === "system" ? Monitor : resolvedTheme === "dark" ? Moon : Sun;
 
+  const handleCursorChange = useCallback((info: { line: number; col: number; language: string }) => {
+    setEditorInfo(info);
+  }, []);
+
   const renderView = () => {
     switch (activeView) {
       case "code":
       case "search":
-        return <CodeEditorView showSearch={activeView === "search"} />;
+        return <CodeEditorView showSearch={activeView === "search"} onCursorChange={handleCursorChange} />;
       case "model":
         return <ModelBuilderView />;
       case "data":
@@ -59,17 +65,11 @@ const Studio = () => {
       case "deploy":
         return <DeploymentView />;
       case "user":
+        return <AccountPanel />;
       case "settings":
-        return (
-          <div className="flex-1 flex items-center justify-center text-muted-foreground">
-            <div className="text-center">
-              <Settings className="h-12 w-12 mx-auto mb-4 opacity-30" />
-              <p className="text-sm">{activeView === "user" ? "Account" : "Settings"} panel</p>
-            </div>
-          </div>
-        );
+        return <SettingsPanel />;
       default:
-        return <CodeEditorView />;
+        return <CodeEditorView onCursorChange={handleCursorChange} />;
     }
   };
 
@@ -163,7 +163,11 @@ const Studio = () => {
       </div>
 
       {/* Status Bar */}
-      <StatusBar />
+      <StatusBar
+        line={activeView === "code" || activeView === "search" ? editorInfo.line : 1}
+        col={activeView === "code" || activeView === "search" ? editorInfo.col : 1}
+        language={activeView === "code" || activeView === "search" ? editorInfo.language : "Python"}
+      />
     </div>
   );
 };
