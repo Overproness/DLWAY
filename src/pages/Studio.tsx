@@ -3,7 +3,8 @@ import { Link } from "react-router-dom";
 import { useTheme } from "@/hooks/use-theme";
 import {
   Code, Search, Boxes, Database, BarChart3, Rocket,
-  User, Settings, Sun, Moon, Monitor, ChevronLeft, GitBranch, Puzzle
+  User, Settings, Sun, Moon, Monitor, ChevronLeft, GitBranch, Puzzle,
+  BookOpen, Sparkles
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -18,16 +19,18 @@ import { SettingsPanel } from "@/components/studio/SettingsPanel";
 import { StatusBar } from "@/components/studio/StatusBar";
 import { SourceControlView } from "@/components/studio/SourceControl";
 import { ExtensionsView } from "@/components/studio/Extensions";
+import { NotebookView } from "@/components/studio/Notebook";
 import { CommandPalette } from "@/components/studio/editor/CommandPalette";
 import type { OnMount } from "@monaco-editor/react";
 
-type StudioView = "code" | "search" | "model" | "data" | "dashboard" | "deploy" | "user" | "settings" | "git" | "extensions";
+type StudioView = "code" | "search" | "model" | "data" | "dashboard" | "deploy" | "user" | "settings" | "git" | "extensions" | "notebook" | "copilot";
 
 const sidebarIcons: { id: StudioView; icon: typeof Code; label: string }[] = [
   { id: "code", icon: Code, label: "Explorer (⌘⇧E)" },
   { id: "search", icon: Search, label: "Search (⌘⇧F)" },
   { id: "git", icon: GitBranch, label: "Source Control (⌘⇧G)" },
   { id: "extensions", icon: Puzzle, label: "Extensions (⌘⇧X)" },
+  { id: "notebook", icon: BookOpen, label: "Notebook (Python + JS)" },
   { id: "model", icon: Boxes, label: "Model Builder" },
   { id: "data", icon: Database, label: "Data Hub" },
   { id: "dashboard", icon: BarChart3, label: "Dashboard" },
@@ -35,6 +38,7 @@ const sidebarIcons: { id: StudioView; icon: typeof Code; label: string }[] = [
 ];
 
 const bottomIcons: { id: StudioView; icon: typeof User; label: string }[] = [
+  { id: "copilot", icon: Sparkles, label: "AI Copilot (⌘⇧A)" },
   { id: "user", icon: User, label: "Account" },
   { id: "settings", icon: Settings, label: "Settings (⌘,)" },
 ];
@@ -45,6 +49,7 @@ const Studio = () => {
   const [editorInfo, setEditorInfo] = useState({ line: 1, col: 1, language: "Python" });
   const [generatedCode, setGeneratedCode] = useState<string | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [editorSettingsCommand, setEditorSettingsCommand] = useState<string | null>(null);
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
 
   const cycleTheme = () => {
@@ -72,7 +77,6 @@ const Studio = () => {
   const handlePaletteAction = useCallback((actionId: string) => {
     switch (actionId) {
       case "file.save":
-        // CodeEditor handles this via global Cmd+S
         window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", metaKey: true, ctrlKey: true, bubbles: true }));
         break;
       case "view.terminal":
@@ -97,17 +101,17 @@ const Studio = () => {
       case "theme.dark": setTheme("dark"); break;
       case "theme.light": setTheme("light"); break;
       case "theme.system": setTheme("system"); break;
-      case "view.split":
+      // Wire Monaco toggle commands to actually update editor options
       case "view.minimap":
       case "view.wordWrap":
       case "view.lineNumbers":
-        // These are handled by Monaco directly via triggerMonaco in the palette
+        setEditorSettingsCommand(actionId);
         break;
       default: break;
     }
   }, [setTheme]);
 
-  // Global keyboard shortcuts: Cmd+Shift+P / F1 → command palette
+  // Global keyboard shortcuts
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === "p") {
@@ -138,22 +142,32 @@ const Studio = () => {
         e.preventDefault();
         setActiveView("settings");
       }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === "a") {
+        e.preventDefault();
+        setActiveView(prev => prev === "copilot" ? "code" : "copilot");
+      }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, []);
 
+  const isCodeView = activeView === "code" || activeView === "search" || activeView === "copilot";
+  const showCopilot = activeView === "copilot";
+
   const renderView = () => {
-    const _isCodeView = activeView === "code" || activeView === "search";
     switch (activeView) {
       case "code":
       case "search":
+      case "copilot":
         return (
           <CodeEditorView
             showSearch={activeView === "search"}
             onCursorChange={handleCursorChange}
             generatedCode={generatedCode}
             editorRefCallback={handleEditorRef}
+            editorSettingsCommand={editorSettingsCommand}
+            onEditorSettingsHandled={() => setEditorSettingsCommand(null)}
+            showCopilot={showCopilot}
           />
         );
       case "model": return <ModelBuilderView onGenerateCode={handleGenerateCode} />;
@@ -164,11 +178,10 @@ const Studio = () => {
       case "settings": return <SettingsPanel />;
       case "git": return <SourceControlView />;
       case "extensions": return <ExtensionsView />;
+      case "notebook": return <NotebookView />;
       default: return <CodeEditorView onCursorChange={handleCursorChange} generatedCode={generatedCode} editorRefCallback={handleEditorRef} />;
     }
   };
-
-  const isCodeView = activeView === "code" || activeView === "search";
 
   return (
     <div className="h-screen flex flex-col bg-studio-bg overflow-hidden">
