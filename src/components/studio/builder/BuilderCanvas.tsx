@@ -273,10 +273,17 @@ export function BuilderCanvas({ onGenerateCode, sharedDataset }: BuilderCanvasPr
     setHistoryIdx(historyIdx + 1);
   }, [history, historyIdx]);
 
+  // ─── hint dismissed state ─────────────────────────────────
+  const [hintDismissed, setHintDismissed] = useState(false);
+
+  useEffect(() => {
+    setHintDismissed(false);
+  }, [sharedDataset?.name]);
+
   // ─── Node CRUD ────────────────────────────────────────────
-  const addNode = useCallback((type: string, x?: number, y?: number) => {
+  const addNode = useCallback((type: string, x?: number, y?: number, configOverrides?: Record<string, string | number>) => {
     if (locked) return;
-    const config = getDefaultConfig(type);
+    const config = { ...getDefaultConfig(type), ...configOverrides };
     const newNode: BuilderNodeData = {
       id: nextId(),
       type,
@@ -784,6 +791,38 @@ export function BuilderCanvas({ onGenerateCode, sharedDataset }: BuilderCanvasPr
             </Badge>
           </div>
         </div>
+
+        {/* Dataset input-shape hint banner */}
+        {sharedDataset && !nodes.some(n => n.type === "input") && !hintDismissed && (
+          <div className="shrink-0 flex items-center gap-3 px-4 py-2 border-b border-studio-border bg-primary/5 text-[11px]">
+            <div className="flex items-center gap-2 flex-1">
+              <Database className="h-3.5 w-3.5 text-primary shrink-0" />
+              <span className="text-foreground">
+                <strong>{sharedDataset.name}</strong> has{" "}
+                <strong>{sharedDataset.headers.length} features</strong>.{" "}
+                Try adding an <strong>Input</strong> layer with shape{" "}
+                <code className="bg-muted px-1 rounded text-primary font-mono">[{sharedDataset.headers.length}]</code>.
+              </span>
+            </div>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-6 text-[10px] text-primary hover:bg-primary/10 px-2 shrink-0"
+              onClick={() => {
+                addNode("input", undefined, undefined, { units: sharedDataset.headers.length });
+                setHintDismissed(true);
+              }}
+            >
+              Add Input Layer
+            </Button>
+            <button
+              className="h-5 w-5 flex items-center justify-center rounded hover:bg-muted shrink-0"
+              onClick={() => setHintDismissed(true)}
+            >
+              <X className="h-3 w-3 text-muted-foreground" />
+            </button>
+          </div>
+        )}
 
         {/* Canvas */}
         <div
