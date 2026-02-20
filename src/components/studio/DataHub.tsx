@@ -79,8 +79,20 @@ const preprocessOps = [
   { name: "One-Hot Encode", desc: "Categorical → binary" },
 ];
 
+// ─── Shared Dataset type (mirrors Studio.tsx) ────────────────────────────────
+interface SharedDataset {
+  name: string;
+  headers: string[];
+  rows: (string | number)[][];
+  records: Record<string, string | number>[];
+}
+
+interface DataHubViewProps {
+  onDatasetChange?: (dataset: SharedDataset | null) => void;
+}
+
 // ─── Main Component ───────────────────────────────────────────────────────────
-export function DataHubView() {
+export function DataHubView({ onDatasetChange }: DataHubViewProps) {
   const [loadedFiles, setLoadedFiles] = useState<LoadedFile[]>([]);
   const [selectedFile, setSelectedFile] = useState<LoadedFile | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -188,6 +200,15 @@ export function DataHubView() {
       setRows(f.parsed.rows);
       setAppliedOps([]);
       setSelectedOps([]);
+      // Emit to Dashboard via Studio-level state
+      const records = f.parsed.rows.map(row => {
+        const rec: Record<string, string | number> = {};
+        f.parsed!.headers.forEach((h, i) => { rec[h] = row[i]; });
+        return rec;
+      });
+      onDatasetChange?.({ name: f.name, headers: f.parsed.headers, rows: f.parsed.rows, records });
+    } else {
+      onDatasetChange?.(null);
     }
   };
 
@@ -197,6 +218,7 @@ export function DataHubView() {
       setSelectedFile(null);
       setHeaders([]);
       setRows([]);
+      onDatasetChange?.(null);
     }
   };
 
