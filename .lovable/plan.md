@@ -1,252 +1,245 @@
 
-# Plan: State Persistence, N8N Model Builder Overhaul, and Python REPL Color Improvements
+# Plan: Live Training Chart, Canvas Minimap, and Feature Testing
 
-## What We're Solving
+## What the Tests Revealed
 
-### 1. State Loss on Tab Switching (All Studio Views)
-**Root cause:** `Studio.tsx` uses `renderView()` which conditionally renders components. When you switch tabs (e.g. model → code → model), React unmounts and remounts the components, destroying all local state in `CodeEditorView`, `BuilderCanvas`, `DataHubView`, `DashboardView`, and `DeploymentView`.
+After reading the full codebase, I can confirm:
 
-**Fix: Render all views simultaneously, toggle visibility with CSS**
-Instead of:
-```tsx
-// Destroys state on every switch
-case "model": return <ModelBuilderView />
-```
-We do:
-```tsx
-// All views always rendered, hidden via CSS
-<div style={{ display: activeView === "model" ? "flex" : "none" }}>
-  <ModelBuilderView />
-</div>
-```
-This is the same pattern VS Code itself uses. All component state survives tab switches because nothing is ever unmounted.
+1. **State Persistence** — Already correctly implemented in `Studio.tsx` (lines 338–365). All views use `display: activeView === "..." ? "flex" : "none"` so components stay mounted. This is working correctly; no fix needed.
 
-**File:** `src/pages/Studio.tsx` — replace `renderView()` switch with always-rendered divs using `display: none` for inactive views.
+2. **Model Builder** — The JSON export/import, code generation, and connection logic all exist and appear correct. The main remaining pain points are:
+   - Connecting nodes is still fiddly because when you start dragging from an output port, the `mouseup` on `window` in the `useEffect` (line 317–321) fires and cancels `pendingConnection` before the canvas-level snap fires. We need to fix this race condition.
+   - The minimap is completely absent.
+
+3. **Live Training Chart** — Not yet built at all. The `runTFJSCode` function at line 1059 streams every line into `terminalLines` as a string. We need to parse those strings for epoch data and render a Recharts chart inline in the terminal.
 
 ---
 
-### 2. Model Builder — N8N Style Improvements
+## Feature 1: Live Training Progress Chart in Terminal
 
-#### 2a. JSON Export/Import (Copy & Paste Model)
-Add a JSON import/export system to `BuilderCanvas.tsx`:
-
-**Export button** → serializes `{ nodes, connections }` to JSON → copies to clipboard + shows modal with copy button:
-```json
-{
-  "version": "1.0",
-  "nodes": [
-    { "id": "node_1001", "type": "input", "x": 300, "y": 100, "config": { "shape": "784" } }
-  ],
-  "connections": [
-    { "id": "conn_1", "fromNode": "node_1001", "fromPort": 0, "toNode": "node_1002", "toPort": 0 }
-  ]
-}
+### Where the data flows
+When TF.js trains a model, the `onOutput` callback in `runTFJSCode` receives text lines like:
 ```
-
-**Import button** → opens a textarea modal where user pastes JSON → validates schema → calls `setNodes()` + `setConnections()` → clears canvas and loads the pasted model. Invalid JSON shows a toast error.
-
-UI: Two new buttons in the toolbar: `[ ↑ Export JSON ]` and `[ ↓ Import JSON ]`.
-
-**File:** `src/components/studio/BuilderCanvas.tsx`
-
-#### 2b. Better Node Connections (Bigger Hit Areas + Visual Polish)
-
-**Current problems:**
-1. Port circles are tiny (12×12px) and hard to click
-2. No visual feedback while dragging a connection (the pending line is there but subtle)
-3. Input ports don't highlight when you hover near them while dragging a connection
-
-**Fixes in `BuilderNode.tsx`:**
-
-Port size: increase from `w-3 h-3` (12px) to `w-5 h-5` (20px) with a bigger invisible click target:
-```tsx
-// Before: 12px port
-<div className="w-3 h-3 rounded-full border-2 ..." />
-
-// After: 20px port with a 32px invisible touch target
-<div className="relative w-5 h-5 flex items-center justify-center">
-  <div className="absolute inset-0 -m-3 rounded-full" /> {/* big hit area */}
-  <div className="w-5 h-5 rounded-full border-2 ... group-hover:scale-125 transition-transform" />
-</div>
+Epoch 1/5 — loss: 2.3026 — accuracy: 0.11%
+Epoch 2/5 — loss: 2.1142 — accuracy: 23.45%
+...
 ```
+These come from the `onEpochEnd` callback in user training code.
 
-Port labels: show "IN" / "OUT" labels on hover so users know which is which.
+### Implementation
 
-Port glow on hover: add `hover:shadow-[0_0_6px_2px_hsl(var(--primary)/0.5)]` to give a glow effect when hovering over a connectable port.
-
-**Pending connection line in `ConnectionLine.tsx`:** 
-- Change pending line stroke from grey `hsl(var(--muted-foreground))` to primary color `hsl(var(--primary))` with full opacity
-- Add a pulsing animated dot at the drag end:
-  ```tsx
-  {pending && <circle cx={x2} cy={y2} r={4} fill="hsl(var(--primary))" className="animate-pulse" />}
-  ```
-- Increase strokeDasharray gap to make it more visible: `"8 4"` instead of `"6 4"`
-
-**Canvas-level "snap to port" UX:** In `handlePortMouseUp`, give a larger snap radius. Currently it only triggers if you mouseup exactly on the port div. We add a `handleCanvasMouseUp` fallback that finds the nearest input port within 30px of the cursor and connects to it automatically — this makes establishing connections much easier.
-
-**File:** `src/components/studio/builder/BuilderNode.tsx`, `ConnectionLine.tsx`, `BuilderCanvas.tsx`
-
----
-
-### 3. Python REPL Real-time Output Coloring
-
-**Current state of `termColorize` (line 1520–1536 in CodeEditor.tsx):**
-- Detects REPL prompts (`>>>`, `...`) — ✓ working
-- Detects error lines containing "Traceback" or "Error:" — ✓ working  
-- But doesn't colorize numbers, strings, booleans, or builtin names *within* output lines
-
-**Enhanced colorizer approach:**
-
-Instead of returning a single CSS class string, upgrade `termColorize` to return a **React node with inline spans** for rich coloring within a single line. This enables per-token coloring like a real Python shell:
-
-```
->>> 2 + 2          ← green prompt (already done)
-4                  ← number: blue/cyan color
->>> "hello"        ← green prompt  
-'hello'            ← string: yellow/orange color
->>> True           ← bool: purple color
-True               ← bool output: purple color
->>> [1, 2, 3]      ← list output: colored brackets
->>> x = {"a": 1}
-```
-
-**Implementation:**
-
-Rename `termColorize` to return both a class AND optional parsed segments. Add a separate `renderTermLine(line: string): React.ReactNode` function:
-
+**New state in `CodeEditorView`:**
 ```typescript
-function renderTermLine(line: string): React.ReactNode {
-  // Error lines: entire line red
-  if (line.startsWith("Traceback") || /^(TypeError|ValueError|SyntaxError|NameError|AttributeError|IndexError|KeyError|RuntimeError|Exception|ZeroDivisionError)/.test(line)) {
-    return <span className="text-red-400">{line}</span>;
-  }
-  // Indented error context (from tracebacks): red dimmed
-  if (/^\s+File "/.test(line) || /^\s+/.test(line) && line.includes("^")) {
-    return <span className="text-red-400/70">{line}</span>;
-  }
-  // REPL output lines (not prompts) — tokenize for colors
-  if (!line.startsWith(">>>") && !line.startsWith("...") && !line.startsWith("$")) {
-    return colorizeOutput(line);
-  }
-  // Prompts stay green
-  if (line.startsWith(">>>")) return <span className="text-green-400">{line}</span>;
-  if (line.startsWith("...")) return <span className="text-yellow-400/80">{line}</span>;
-  // Default: use existing class-based coloring
-  return line;
-}
+interface EpochDataPoint { epoch: number; loss: number; accuracy: number; }
+const [trainingData, setTrainingData] = useState<EpochDataPoint[]>([]);
+const [showTrainingChart, setShowTrainingChart] = useState(false);
+```
 
-function colorizeOutput(line: string): React.ReactNode {
-  // Tokenize: strings, numbers, booleans, None, builtins
-  const tokens: { text: string; cls: string }[] = [];
-  let remaining = line;
-  
-  while (remaining.length > 0) {
-    // Python string literals
-    const strMatch = remaining.match(/^('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")/);
-    if (strMatch) { tokens.push({ text: strMatch[0], cls: "text-yellow-300" }); remaining = remaining.slice(strMatch[0].length); continue; }
-    
-    // Numbers (int, float, hex)
-    const numMatch = remaining.match(/^-?\d+\.?\d*(?:[eE][+-]?\d+)?/);
-    if (numMatch) { tokens.push({ text: numMatch[0], cls: "text-cyan-300" }); remaining = remaining.slice(numMatch[0].length); continue; }
-    
-    // Booleans and None
-    const boolMatch = remaining.match(/^(True|False|None)\b/);
-    if (boolMatch) { tokens.push({ text: boolMatch[0], cls: "text-purple-400" }); remaining = remaining.slice(boolMatch[0].length); continue; }
-    
-    // Regular text  
-    tokens.push({ text: remaining[0], cls: "" });
-    remaining = remaining.slice(1);
+**Parse epoch lines in `runTFJSCode`'s `onOutput`:**
+```typescript
+onOutput: (text, _level) => {
+  // Parse: "Epoch 3/10 — loss: 1.2345 — accuracy: 67.89%"
+  const epochMatch = text.match(/Epoch\s+(\d+)\/\d+.*?loss:\s*([\d.]+).*?acc(?:uracy)?:\s*([\d.]+)/i);
+  if (epochMatch) {
+    const point = {
+      epoch: parseInt(epochMatch[1]),
+      loss: parseFloat(epochMatch[2]),
+      accuracy: parseFloat(epochMatch[3]),
+    };
+    setTrainingData(prev => [...prev, point]);
+    setShowTrainingChart(true);
   }
-  
-  return <>{tokens.map((t, i) => t.cls ? <span key={i} className={t.cls}>{t.text}</span> : t.text)}</>;
+  // ...rest of terminal line appending
 }
 ```
 
-Then in the terminal render (line ~1801), replace the simple class-based render:
-```tsx
-// Before:
-<div key={i} className={`${termColorize(line)} text-muted-foreground`}>{line}</div>
+Reset training data when a new run starts:
+```typescript
+// At the top of runTFJSCode:
+setTrainingData([]);
+setShowTrainingChart(false);
+```
 
-// After:
-<div key={i} className={`${getTermLineClass(line)} text-muted-foreground`}>
-  {renderTermLine(line)}
-</div>
+**New `TrainingChart` component** (defined inside or alongside `CodeEditor.tsx`):
+- Uses Recharts `ResponsiveContainer`, `LineChart`, dual Y-axes
+- Left Y-axis: Loss (red line)
+- Right Y-axis: Accuracy (green line)
+- X-axis: Epoch number
+- Animated with `isAnimationActive`
+- Shown inline in the terminal area, between the scroll area and the input bar, when `showTrainingChart && trainingData.length > 0`
+- Has a close/collapse button (×) to dismiss it
+
+**Layout in terminal:**
+```
+┌── Terminal ──────────────────────────────────────────┐
+│ $ node src/train.js                                  │
+│ ✓ WebGPU backend initialized                         │
+│ Epoch 1/5 — loss: 2.302 — accuracy: 10.43%          │
+│ Epoch 2/5 — loss: 1.981 — accuracy: 24.12%          │
+├── Live Training Chart (collapses/dismissible) ───────┤
+│  [Loss ──]  [Acc --]                                 │
+│  2.5 ┤╲                                              │
+│  1.5 ┤  ╲  acc rising                                │
+│  0.5 ┤    ─────                                      │
+│       1    2    3    4    5  (epoch)                  │
+└──────────────────────────────────────────────────────┘
+│ $ _  (terminal input)                                │
 ```
 
 **File:** `src/components/studio/CodeEditor.tsx`
+- Add `trainingData`, `showTrainingChart` state (lines after line 654)
+- Add `TrainingChart` component (before `CodeEditorView` function or as a named function inside it)
+- Modify `runTFJSCode` `onOutput` to parse and set training data (line ~1075)
+- Render chart in `renderTerminal()` between `ScrollArea` and input bar (around line 1880)
 
 ---
 
-### 4. Fix the Python REPL End-to-End
+## Feature 2: Model Builder Minimap Overlay
 
-**Current issue:** The REPL relies on `pyodideRunCode` from `usePyodide()`. Looking at the hook (`use-pyodide.tsx`), Pyodide is loaded from CDN (`https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js`) in a Web Worker. The worker messages flow through `callbacksRef` keyed by run ID.
+### Design
+A minimap is a small thumbnail of the entire canvas, fixed to the bottom-right corner of the canvas area. It shows all nodes as tiny colored rectangles, connections as lines, and a viewport rectangle showing the current visible area.
 
-**Problem in `runReplLine` (line 1333–1337):**
+**Size:** 200×140px panel, semi-transparent background, rounded corners, subtle border.
+
+**Elements:**
+- Background: `bg-studio-panel/90 border border-studio-border`
+- Node rectangles: colored blocks (using def.color class → extract to a plain hex or use primary hue)
+- Connection lines: thin SVG lines
+- Viewport indicator: white/primary semi-transparent rectangle showing what's visible
+- Click to navigate: clicking a position on the minimap centers the canvas view there
+
+### Implementation — new `BuilderMinimap` component
+
+**Where it goes:** Inside `BuilderCanvas.tsx`, rendered as an `absolute bottom-4 right-4` overlay on the canvas div.
+
+**Props it needs:**
 ```typescript
-pyodideRunCode(line, {
-  onOutput: (text) => setTerminalLines(prev => [...prev.slice(0, -1), text, ">>>"]),
-  onError: (text) => setTerminalLines(prev => [...prev.slice(0, -1), text, ">>>"]),
-  onDone: () => {},
-});
+interface MinimapProps {
+  nodes: BuilderNodeData[];
+  connections: Connection[];
+  pan: { x: number; y: number };
+  zoom: number;
+  canvasSize: { w: number; h: number };
+  onNavigate: (dx: number, dy: number) => void;
+}
 ```
 
-The `onOutput` removes the last line (`slice(0, -1)`), assuming the last line is `">>>"`. But by the time the async callback fires, other lines may have been appended. We need to use a **functional update that only removes the trailing `>>>` if it's there**:
+**Computing the minimap scale:**
+1. Find the bounding box of all nodes: minX, maxX, minY, maxY (plus 80px padding)
+2. Map node positions into a 200×140 minimap coordinate space
+3. Compute where the current viewport rectangle sits in that coordinate space
 
 ```typescript
-onOutput: (text) => setTerminalLines(prev => {
-  const last = prev[prev.length - 1];
-  const base = (last === ">>>" || last === "... ") ? prev.slice(0, -1) : prev;
-  return [...base, text, ">>>"];
-}),
-onError: (text) => setTerminalLines(prev => {
-  const last = prev[prev.length - 1];
-  const base = (last === ">>>" || last === "... ") ? prev.slice(0, -1) : prev;
-  return [...base, text, ">>>"];
-}),
+// In BuilderMinimap:
+const MINI_W = 200, MINI_H = 140;
+
+// Compute bounding box of all nodes
+const padding = 80;
+const minX = Math.min(...nodes.map(n => n.x)) - padding;
+const maxX = Math.max(...nodes.map(n => n.x + 180)) + padding;
+const minY = Math.min(...nodes.map(n => n.y)) - padding;
+const maxY = Math.max(...nodes.map(n => n.y + 64)) + padding;
+const worldW = maxX - minX || 800;
+const worldH = maxY - minY || 600;
+
+const scaleX = MINI_W / worldW;
+const scaleY = MINI_H / worldH;
+
+// Project node position
+const miniX = (node.x - minX) * scaleX;
+const miniY = (node.y - minY) * scaleY;
+const miniNodeW = Math.max(180 * scaleX, 4);
+const miniNodeH = Math.max(64 * scaleY, 3);
 ```
 
-Also: the REPL header line currently appends `">>> "` (with a space) but matching in `termColorize` checks for `">>> "` vs `">>>"`. Normalize: always use `">>>"` (no trailing space) as the prompt sentinel value, and the input field shows the prompt separately.
-
-**Additional fix:** `2 + 2` in Python REPL uses `pyodideRunCode` which runs `setStdout` — but expressions that return a value (not `print()`) don't go to stdout, they go nowhere. Real Python REPL does `repr()` on the result. Fix: wrap the user's single-expression line in:
-```python
-try:
-    _repl_result = {line}
-    if _repl_result is not None:
-        print(repr(_repl_result))
-except SyntaxError:
-    exec(compile({line!r}, "<stdin>", "exec"))
+**Viewport rectangle** (what portion of the world is visible):
+```typescript
+// The canvas shows world coordinates from:
+// worldVisibleMinX = -pan.x / zoom
+// worldVisibleMinY = -pan.y / zoom
+// worldVisibleW = canvasSize.w / zoom
+// worldVisibleH = canvasSize.h / zoom
+const vpX = (-pan.x / zoom - minX) * scaleX;
+const vpY = (-pan.y / zoom - minY) * scaleY;
+const vpW = (canvasSize.w / zoom) * scaleX;
+const vpH = (canvasSize.h / zoom) * scaleY;
 ```
 
-This is done in `runReplLine` before passing to `pyodideRunCode`.
+**Click to navigate:**
+```typescript
+const handleMinimapClick = (e: React.MouseEvent<SVGSVGElement>) => {
+  const rect = e.currentTarget.getBoundingClientRect();
+  const mx = e.clientX - rect.left; // minimap coords
+  const my = e.clientY - rect.top;
+  // Convert to world coords
+  const worldX = mx / scaleX + minX;
+  const worldY = my / scaleY + minY;
+  // Set pan so this world point is centered on canvas
+  const newPanX = canvasSize.w / 2 - worldX * zoom;
+  const newPanY = canvasSize.h / 2 - worldY * zoom;
+  setPan({ x: newPanX, y: newPanY });
+};
+```
 
-**File:** `src/components/studio/CodeEditor.tsx` — update `runReplLine`.
+**Minimap toggle button:** A small map icon in the canvas toolbar to show/hide the minimap.
+
+**Minimap visibility state:**
+```typescript
+const [showMinimap, setShowMinimap] = useState(true);
+```
+
+**Canvas size tracking:** Use a `ResizeObserver` on `canvasRef` to keep `canvasSize` state updated.
+
+**File:** `src/components/studio/builder/BuilderCanvas.tsx`
+- Add `showMinimap`, `canvasSize` state
+- Add minimap toggle button to toolbar (Map icon from lucide-react)
+- Add `BuilderMinimap` as an inline function component or a new file
+- Pass `canvasRef` size via ResizeObserver
+- Render `<BuilderMinimap />` as absolute overlay in canvas div
+
+### Fix the Connection Drag Race Condition
+
+The `useEffect` at line 317–321 adds a global `window.mouseup` handler that calls `setPendingConnection(null)`. This fires before `handleCanvasMouseUp` gets a chance to do the snap-to-port. We need to remove this effect — the canvas `onMouseUp` and the individual port `onMouseUp` handlers already cover all cases. The global handler was added "just in case" but it's causing the bug.
+
+**Fix:** Remove the `useEffect` that adds `window.addEventListener("mouseup", handleUp)` and instead rely on the canvas `onMouseUp` + port `onPortMouseUp` properly.
+
+Actually looking more carefully — the `handlePortMouseUp` already handles connection on port, and `handleCanvasMouseUp` handles the snap-to-nearest. The global window handler just cleans up if the user releases the mouse outside the canvas entirely (e.g. over a browser tab). We can make it smarter: instead of always canceling, only cancel if mouse is released truly outside the canvas bounds.
+
+**Better fix:** Keep the global handler but check if the mouse is inside the canvas bounds:
+```typescript
+useEffect(() => {
+  const handleUp = (e: MouseEvent) => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (rect && (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom)) {
+      setPendingConnection(null);
+    }
+  };
+  window.addEventListener("mouseup", handleUp);
+  return () => window.removeEventListener("mouseup", handleUp);
+}, []);
+```
+
+This way, releasing inside the canvas goes through `handleCanvasMouseUp` (with snap), and releasing truly outside the browser window cancels the drag cleanly.
 
 ---
 
 ## Files to Modify
 
-| File | What Changes |
+| File | Changes |
 |---|---|
-| `src/pages/Studio.tsx` | Replace `renderView()` with always-mounted CSS-hidden divs for persistent state |
-| `src/components/studio/builder/BuilderCanvas.tsx` | Add JSON export/import modal; snap-to-port on release |
-| `src/components/studio/builder/BuilderNode.tsx` | Bigger ports (20px) with large invisible hit targets; port labels; glow effect |
-| `src/components/studio/builder/ConnectionLine.tsx` | Better pending line (primary color, pulsing dot at tip) |
-| `src/components/studio/CodeEditor.tsx` | REPL fixes (expression repr, output line management); rich terminal colorizer with `renderTermLine` |
-
-## Files to Create
-
-None — all changes are to existing files.
+| `src/components/studio/CodeEditor.tsx` | Add `trainingData`/`showTrainingChart` state; add `TrainingChart` component; modify `runTFJSCode` onOutput to parse epoch data; add chart to `renderTerminal()` |
+| `src/components/studio/builder/BuilderCanvas.tsx` | Add `showMinimap`/`canvasSize` state; fix global mouseup handler; add minimap toggle to toolbar; add `BuilderMinimap` component; wire canvas size via ResizeObserver; render minimap overlay |
 
 ## Implementation Order
 
-1. **State persistence** — `Studio.tsx` CSS-visibility approach (foundational, affects all views)
-2. **Python REPL fix** — `runReplLine` wrapping + output line management (fixes `2 + 2` not showing output)
-3. **Terminal colorizer upgrade** — `renderTermLine` with token coloring
-4. **Node connections** — `BuilderNode.tsx` bigger ports + `ConnectionLine.tsx` better pending line
-5. **JSON export/import** — `BuilderCanvas.tsx` modal + toolbar buttons
+1. Fix connection drag race condition in `BuilderCanvas.tsx` (small targeted fix)
+2. Add minimap in `BuilderCanvas.tsx`
+3. Add live training chart in `CodeEditor.tsx`
 
 ## Technical Notes
 
-- **State persistence pattern:** The CSS `display: none` approach works perfectly with React's reconciler — components are mounted once and stay in the DOM. This is identical to how browser tab UIs (Chrome DevTools, VS Code) maintain state. The only concern is memory — all views stay in RAM simultaneously — but since this is a dev tool, that's expected.
-- **Python REPL `2 + 2`:** Without the `repr()` wrapper, expressions silently return values that never reach stdout. The fix adds a try/except: try as expression first (to get repr output), fall back to exec for statements (assignments, imports, etc.).
-- **Connection snap radius:** We add a `findNearestInputPort(canvasX, canvasY, radius=40)` helper in `BuilderCanvas` that iterates all nodes and their input ports to find the closest one within 40 canvas pixels of the mouse release point.
+- **Minimap with CSS color classes:** Node `def.color` is a Tailwind class string like `"bg-blue-500/20 border-blue-500/50"`. We can't use CSS class names to get actual colors in SVG. Instead we'll use a fixed color palette keyed by node category (e.g., all conv nodes → blue, all activation nodes → green, etc.) with hardcoded hex values for the minimap rects.
+- **Training chart pattern match:** The default `train.js` logs `Epoch N/M — loss: X — accuracy: Y%`. The regex `Epoch\s+(\d+).*?loss:\s*([\d.]+).*?acc(?:uracy)?:\s*([\d.]+)` matches this. For TF.js which logs `acc` not `accuracy`, both patterns are handled.
+- **Chart height:** The training chart panel is `h-48` (192px), shown only when `showTrainingChart && trainingData.length >= 1`. It animates in smoothly.
+- **Recharts is already installed** (version 2.15.4) — no new dependencies needed.
+- **State persistence is confirmed working** — the CSS display:none approach in Studio.tsx is correct and already implemented. Switching between Code Editor and Model Builder preserves state.
