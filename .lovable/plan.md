@@ -1,327 +1,304 @@
 
-# Plan: D3 Data Hub Integration, D3 Templates, Minimap Drag Fix, and Testing
+# Plan: Unified Data Integration Architecture — hubData Schema Preview, Multi-Folder Data Sources, and Cross-Module Data Sharing
 
-## Architecture Overview
+## User's Workflow Vision
 
-The challenge with sharing Data Hub data to the Dashboard's D3 sandbox is that `DataHubView` and `DashboardView` are sibling components in `Studio.tsx`. Since all views stay mounted (CSS `display:none`), we can **lift the shared dataset state up to `Studio.tsx`** and pass it as props — no global state library needed, clean and simple.
+The user described this exact loop:
+```
+Open Project Folder → Connect Data Sources
+         ↓
+  Data Hub (preview, preprocess)
+         ↓
+  Visualize → preprocess more → visualize again
+         ↓
+  Code Editor (write training code that reads this data)
+         ↓
+  Model Builder (design architecture)
+         ↓
+  Visualize training results
+```
+
+This requires a **single shared data context** accessible across all Studio modules: Data Hub, Dashboard, Code Editor, and Model Builder. Currently, only a single `sharedDataset` flows from DataHub → Dashboard. We need to dramatically expand this.
 
 ---
 
-## Feature 1: Expose Data Hub Dataset in D3 Sandbox
+## Current Architecture Gaps
 
-### State Lifting (`src/pages/Studio.tsx`)
+After reading all relevant files:
 
-Add a shared dataset state in `Studio.tsx`:
+1. **`Studio.tsx`** — holds one `sharedDataset: SharedDataset | null`. Only wired to DataHub and Dashboard.
+2. **`DataHubView`** — accepts one `onDatasetChange` callback, emits the *currently selected* file's parsed data. Only 1 active dataset at a time, no multi-folder concept.
+3. **`Dashboard.tsx`** — receives `sharedDataset`, injects `hubData` into the D3 iframe. But the schema preview panel (columns + first 3 rows) doesn't exist yet.
+4. **`CodeEditorView`** — receives no dataset at all. The Code Editor has no awareness of what data was loaded.
+5. **`ModelBuilderView`** — no dataset integration whatsoever.
+
+---
+
+## Plan Overview
+
+### Part 1: hubData Schema Preview Panel in Dashboard Code Mode (immediate, self-contained)
+### Part 2: Upgrade `SharedDataset` to Multi-Dataset Registry
+### Part 3: Wire Dataset Registry to all Studio modules (Code Editor file generation, Model Builder awareness, Data Hub multi-folder)
+
+---
+
+## Part 1: hubData Schema Preview Panel (Dashboard)
+
+This is a collapsible panel shown **below the Monaco editor header** in Code mode. It shows:
+- Column names with detected data types (float64 / string / mixed)
+- First 3 data rows in a compact table
+- Collapsible with a chevron toggle, open by default when a dataset is present
+
+### Component: `DataSchemaPreview`
+
+Location: inline in `Dashboard.tsx`, rendered between the editor toolbar and the `<Editor>` Monaco component.
+
+```tsx
+function DataSchemaPreview({ dataset }: { dataset: SharedDataset }) {
+  const [open, setOpen] = useState(true);
+  const preview = dataset.rows.slice(0, 3);
+  return (
+    <Collapsible open={open} onOpenChange={setOpen}>
+      <CollapsibleTrigger asChild>
+        <button className="w-full flex items-center justify-between px-3 py-1.5 border-b border-studio-border text-[10px] text-muted-foreground hover:bg-muted/20 transition-colors">
+          <span className="flex items-center gap-1">
+            <Database className="h-2.5 w-2.5" />
+            Schema — {dataset.headers.length} columns, {dataset.records.length} rows
+          </span>
+          {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+        </button>
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <div className="overflow-x-auto border-b border-studio-border" style={{ maxHeight: 120 }}>
+          <table className="w-full text-[9px] font-mono">
+            <thead>
+              <tr className="border-b border-studio-border bg-muted/30">
+                {dataset.headers.map(h => (
+                  <th key={h} className="px-2 py-1 text-left text-muted-foreground whitespace-nowrap">
+                    {h}
+                    <span className="text-primary/50 ml-1">{detectColType(dataset, h)}</span>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {preview.map((row, i) => (
+                <tr key={i} className="border-b border-studio-border/50">
+                  {dataset.headers.map((h) => (
+                    <td key={h} className="px-2 py-0.5 text-muted-foreground whitespace-nowrap max-w-[80px] truncate">
+                      {String(row[h] ?? "")}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+```
+
+Helper to detect column type:
+```typescript
+function detectColType(dataset: SharedDataset, header: string): string {
+  const vals = dataset.records.map(r => r[header]);
+  const numericCount = vals.filter(v => typeof v === "number" || !isNaN(Number(v))).length;
+  if (numericCount === vals.length) return "float64";
+  if (numericCount === 0) return "str";
+  return "mixed";
+}
+```
+
+### Placement in Dashboard.tsx Code Mode Layout
+
+The left panel (Monaco editor) becomes a 3-row flex column:
+```
+┌─── Monaco Panel ─────────────────────────────────────┐
+│ [d3.js] [Bar Chart ▼] ...  [dataset badge] [Reset]   │  ← header
+├──────────────────────────────────────────────────────┤
+│ Schema: 5 columns, 200 rows              ▼           │  ← DataSchemaPreview (collapsible)
+│ label  | x      | y      | r     | cat             │
+│ float64| float64| float64| float64| str            │
+│ 0.1    | 12.3   | 44.5   | 3.2   | A              │
+│ 0.8    | 9.1    | 22.0   | 5.1   | B              │
+│ 0.3    | 15.7   | 38.9   | 4.0   | C              │
+├──────────────────────────────────────────────────────┤
+│ Monaco Editor                                        │  ← monaco (flex-1)
+│ // Bar chart code here...                            │
+└──────────────────────────────────────────────────────┘
+```
+
+When no dataset is loaded, the schema panel shows a placeholder hint: `"Load a dataset in Data Hub to see schema here"`.
+
+**Imports needed in Dashboard.tsx:** `Collapsible`, `CollapsibleTrigger`, `CollapsibleContent` from `@/components/ui/collapsible`; `ChevronDown`, `ChevronRight` from lucide-react.
+
+---
+
+## Part 2: Upgrade to Multi-Dataset Registry
+
+### New Type: `DataRegistry` (in `Studio.tsx`)
 
 ```typescript
-interface SharedDataset {
-  name: string;
+export interface DataSource {
+  id: string;                         // uuid or timestamp
+  name: string;                        // filename or folder name
+  folderPath?: string;                 // folder label if from a folder
   headers: string[];
   rows: (string | number)[][];
   records: Record<string, string | number>[];
+  addedAt: number;                     // Date.now()
+  isActive: boolean;                   // currently selected/active dataset
 }
-const [sharedDataset, setSharedDataset] = useState<SharedDataset | null>(null);
+
+export interface DataRegistry {
+  sources: DataSource[];
+  activeId: string | null;
+}
 ```
 
-Pass a callback to `DataHubView`:
-```tsx
-<DataHubView onDatasetChange={setSharedDataset} />
+Replace `sharedDataset: SharedDataset | null` with `dataRegistry: DataRegistry`. Derive `activeDataset` as:
+```typescript
+const activeDataset = dataRegistry.sources.find(s => s.id === dataRegistry.activeId) ?? null;
 ```
 
-Pass the dataset to `DashboardView`:
-```tsx
-<DashboardView sharedDataset={sharedDataset} />
+**Callbacks passed to child components:**
+- `onDataRegistryChange: (registry: DataRegistry) => void` → passed to DataHubView
+- `dataRegistry` → passed to DashboardView, CodeEditorView
+
+### DataHub changes for Multi-Folder Support
+
+Currently `DataHubView` stores its own `loadedFiles` state. We evolve this:
+
+**New UX in DataHub sidebar:** Instead of just a file list, group files by folder:
+```
+▼ my-project/              [folder icon]
+     data.csv              ← click to activate
+     labels.json
+▼ dataset-v2/              [folder icon]
+     train.csv             ← currently active (highlighted)
+     test.csv
+  + Add Files...
+  + Open Folder...
 ```
 
-### DataHub Changes (`src/components/studio/DataHub.tsx`)
+When a file is clicked → `setDataRegistry` is called with that file as the new `activeId`.
 
-Add an `onDatasetChange` prop:
+When "Open Folder..." is clicked → all CSVs/JSONs in that folder are added as sources under a folder group.
+
+**`onDataRegistryChange` callback from DataHub → Studio.tsx:**
 ```typescript
 interface DataHubViewProps {
-  onDatasetChange?: (dataset: SharedDataset | null) => void;
+  dataRegistry: DataRegistry;
+  onDataRegistryChange: (registry: DataRegistry) => void;
 }
 ```
 
-In `selectFile`, when a CSV/TSV is selected, call `onDatasetChange` with the parsed data:
+DataHub internally calls `onDataRegistryChange` whenever:
+1. A file is added (new `DataSource` pushed into `sources`)
+2. A file is selected (change `activeId`)
+3. A file is removed (filter `sources`)
+
+### Active Dataset Derivation
+
+In `Studio.tsx`:
 ```typescript
-const selectFile = (f: LoadedFile) => {
-  setSelectedFile(f);
-  if (f.parsed) {
-    setHeaders(f.parsed.headers);
-    setRows(f.parsed.rows);
-    // Convert rows to records array for easy D3 use
-    const records = f.parsed.rows.map(row => {
-      const rec: Record<string, string | number> = {};
-      f.parsed!.headers.forEach((h, i) => { rec[h] = row[i]; });
-      return rec;
-    });
-    onDatasetChange?.({ name: f.name, headers: f.parsed.headers, rows: f.parsed.rows, records });
-  }
-};
+const activeDataset: DataSource | null = useMemo(
+  () => dataRegistry.sources.find(s => s.id === dataRegistry.activeId) ?? null,
+  [dataRegistry]
+);
 ```
 
-Also call `onDatasetChange(null)` in `removeFile` if the selected file is removed.
+Pass `activeDataset` to Dashboard and CodeEditor.
 
-### Dashboard Changes (`src/components/studio/Dashboard.tsx`)
+---
 
-Accept the `sharedDataset` prop:
-```typescript
-interface DashboardViewProps {
-  sharedDataset?: SharedDataset | null;
-}
-```
+## Part 3: Cross-Module Data Integration
 
-Inject the dataset into the D3 iframe's `buildIframeSrc` function as a serialized JS variable:
-```typescript
-function buildIframeSrc(code: string, isDark: boolean, dataset?: SharedDataset | null): string {
-  const dataVar = dataset
-    ? `const data = ${JSON.stringify(dataset.records)};
-       const dataHeaders = ${JSON.stringify(dataset.headers)};
-       const dataName = "${dataset.name}";`
-    : `// No dataset loaded — use Data Hub to load a CSV/JSON file
-       // then it will be available here as: data, dataHeaders, dataName
-       const data = [];
-       const dataHeaders = [];
-       const dataName = "";`;
-  ...
-  // Inside the sandbox script, inject dataVar before the user code
-}
-```
+### 3A: Code Editor — Dataset Access
 
-The iframe's `<script>` block becomes:
-```javascript
-const svg = document.getElementById('chart');
-const width = window.innerWidth;
-const height = window.innerHeight;
-// Data Hub dataset (if loaded):
-const data = [...]; // injected
-const dataHeaders = [...]; // injected
-const dataName = "..."; // injected
-try {
-  ${code}
-} catch(e) { ... }
-```
-
-**Important:** The default D3 template code declares `const data = [...]` which will now conflict with the injected `data` variable. We rename the injection variable to `hubData` to avoid shadowing and update the comment in the editor header explaining how to use it:
-
-```typescript
-// Inject as hubData, dataHeaders, dataName:
-const dataVar = dataset
-  ? `const hubData = ${JSON.stringify(dataset.records)};
-     const dataHeaders = ${JSON.stringify(dataset.headers)};
-     const dataName = "${dataset.name}";`
-  : `const hubData = []; const dataHeaders = []; const dataName = "";`;
-```
-
-Add a **Data Hub badge** in the Code mode editor header showing whether a dataset is loaded:
+Pass `sharedDataset` (or `activeDataset`) to `CodeEditorView`:
 ```tsx
-{sharedDataset ? (
-  <span className="text-[10px] bg-primary/10 text-primary px-2 py-0.5 rounded-full flex items-center gap-1">
-    <Database className="h-2.5 w-2.5" /> {sharedDataset.name} ({sharedDataset.records.length} rows)
-  </span>
-) : (
-  <span className="text-[10px] text-muted-foreground/50">No dataset — load in Data Hub</span>
-)}
+<CodeEditorView
+  ...existing props...
+  sharedDataset={activeDataset}
+/>
 ```
 
-**Files:** `src/pages/Studio.tsx`, `src/components/studio/DataHub.tsx`, `src/components/studio/Dashboard.tsx`
+In `CodeEditorView`, use this to:
+1. **Show a "Data" indicator** in the status bar or terminal when a dataset is loaded:
+   ```
+   Terminal | npm | Output | Problems | Data (200 rows)
+   ```
+2. **Add a "Data" tab in the terminal panel**: Shows the same schema preview as the dashboard — column names, types, first 10 rows in a compact table. This lets the user see what `data` looks like while writing training code.
+3. **Inject dataset as a global variable in TF.js/JS runs**: When running `node src/train.js`, automatically prepend the serialized dataset to the execution environment so code can reference `const hubData = [...]`:
+   ```typescript
+   // In runTFJSCode, prepend to the code:
+   const injectedPreamble = sharedDataset
+     ? `// Dataset injected from Data Hub\nconst hubData = ${JSON.stringify(sharedDataset.records)};\nconst dataHeaders = ${JSON.stringify(sharedDataset.headers)};\n\n`
+     : "";
+   const fullCode = injectedPreamble + code;
+   ```
+4. **Generate data-loading snippet**: A toolbar button "Insert Data" that inserts a code snippet using the column names from the active dataset:
+   ```javascript
+   // Data Hub dataset — 200 rows, columns: label, x, y, r
+   // hubData is pre-loaded as a global array of objects
+   const xs = tf.tensor2d(hubData.map(d => [d.x, d.y, d.r]));
+   const ys = tf.tensor1d(hubData.map(d => d.label));
+   ```
 
----
+### 3B: Model Builder — Dataset Awareness
 
-## Feature 2: D3 Visualization Templates Dropdown
-
-### Templates to Add
-
-| Template | D3 Technique |
-|---|---|
-| Bar Chart | `d3.scaleBand` + `rect` (current default — keep) |
-| Line Chart | `d3.scaleLinear` + `d3.line` path |
-| Pie / Donut Chart | `d3.pie` + `d3.arc` |
-| Scatter Plot | `d3.scaleLinear` + `circle` |
-| Force-Directed Graph | `d3.forceSimulation` |
-| Area Chart | `d3.area` path |
-
-### Implementation
-
-Add a `D3_TEMPLATES` map in `Dashboard.tsx`:
-
-```typescript
-const D3_TEMPLATES: Record<string, { label: string; code: string }> = {
-  bar: { label: "Bar Chart", code: DEFAULT_D3_CODE },
-  line: { label: "Line Chart", code: LINE_CHART_CODE },
-  pie: { label: "Pie / Donut", code: PIE_CHART_CODE },
-  scatter: { label: "Scatter Plot", code: SCATTER_CODE },
-  area: { label: "Area Chart", code: AREA_CHART_CODE },
-  force: { label: "Force Graph", code: FORCE_GRAPH_CODE },
-};
-```
-
-Each template is a full, runnable D3.js snippet. Examples:
-
-**Line Chart (`LINE_CHART_CODE`):**
-```javascript
-// Line Chart
-// hubData / data variables available if loaded from Data Hub
-const margin = { top: 20, right: 30, bottom: 40, left: 50 };
-const w = width - margin.left - margin.right;
-const h = height - margin.top - margin.bottom;
-const dataset = hubData.length > 0 ? hubData : [
-  { x: 0, y: 10 }, { x: 1, y: 40 }, { x: 2, y: 25 },
-  { x: 3, y: 60 }, { x: 4, y: 45 }, { x: 5, y: 80 }
-];
-// ... full line chart implementation
-```
-
-**Pie/Donut (`PIE_CHART_CODE`):**
-```javascript
-// Pie / Donut Chart — uses hubData if available
-const dataset = hubData.length > 0
-  ? hubData.slice(0, 8).map((d, i) => ({ label: Object.values(d)[0], value: +Object.values(d)[1] || i+1 }))
-  : [{ label: 'A', value: 30 }, { label: 'B', value: 50 }, ...];
-const pie = d3.pie().value(d => d.value);
-const arc = d3.arc().innerRadius(Math.min(w,h)/4).outerRadius(Math.min(w,h)/2.2);
-// ... full donut implementation
-```
-
-**Scatter Plot (`SCATTER_CODE`):**
-```javascript
-// Scatter Plot
-const dataset = hubData.length > 0
-  ? hubData.map(d => ({ x: +Object.values(d)[0] || 0, y: +Object.values(d)[1] || 0 }))
-  : Array.from({length: 60}, () => ({ x: Math.random()*100, y: Math.random()*100 }));
-// ... full scatter implementation with tooltips
-```
-
-**Force Graph (`FORCE_GRAPH_CODE`):**
-```javascript
-// Force-Directed Graph
-const graphNodes = [{ id: 'A' }, { id: 'B' }, ...];
-const links = [{ source: 'A', target: 'B' }, ...];
-const sim = d3.forceSimulation(graphNodes)
-  .force('link', d3.forceLink(links).id(d => d.id).distance(60))
-  .force('charge', d3.forceManyBody().strength(-200))
-  .force('center', d3.forceCenter(width/2, height/2));
-// ... full force graph with drag
-```
-
-### Dropdown UI
-
-In the Code mode editor header, replace the bare "Reset" button with a template selector + reset button:
-
+Pass `activeDataset` to `ModelBuilderView`:
 ```tsx
-<div className="px-3 py-1.5 border-b border-studio-border shrink-0 flex items-center justify-between">
-  <div className="flex items-center gap-2">
-    <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">d3.js</span>
-    {/* Template selector */}
-    <select
-      value={selectedTemplate}
-      onChange={(e) => {
-        setSelectedTemplate(e.target.value);
-        setD3Code(D3_TEMPLATES[e.target.value].code);
-      }}
-      className="text-[10px] bg-transparent border border-studio-border rounded px-1.5 py-0.5 text-muted-foreground cursor-pointer hover:border-primary/50"
-    >
-      {Object.entries(D3_TEMPLATES).map(([key, { label }]) => (
-        <option key={key} value={key}>{label}</option>
-      ))}
-    </select>
-  </div>
-  <div className="flex items-center gap-2">
-    {/* Dataset badge */}
-    {sharedDataset ? (
-      <span className="text-[10px] bg-emerald-500/10 text-emerald-400 px-2 py-0.5 rounded flex items-center gap-1">
-        ⬡ {sharedDataset.name} · {sharedDataset.records.length} rows
-      </span>
-    ) : (
-      <span className="text-[10px] text-muted-foreground/40">no dataset</span>
-    )}
-    <button onClick={() => setD3Code(D3_TEMPLATES[selectedTemplate].code)} title="Reset template">
-      <RefreshCw className="h-2.5 w-2.5" />
-    </button>
-  </div>
-</div>
+<ModelBuilderView onGenerateCode={handleGenerateCode} sharedDataset={activeDataset} />
 ```
 
-**File:** `src/components/studio/Dashboard.tsx`
-- Add `selectedTemplate` state (default `"bar"`)
-- Add all template code constants above `DashboardView`
-- Add `D3_TEMPLATES` map
-- Update editor header with template dropdown + dataset badge
-- Update `buildIframeSrc` to inject `hubData`/`dataHeaders`/`dataName`
+In `BuilderCanvas.tsx`, use the dataset to:
+1. **Auto-suggest input shape**: When no input node exists and a dataset is loaded, show a hint:
+   ```
+   Tip: Your dataset has 5 features. Try adding an Input layer with shape [5].
+   ```
+2. **Show dataset info in toolbar**: A small badge like `⬡ train.csv · 200 rows` in the model builder toolbar, with a link to switch to DataHub.
+3. **Pre-populate generated code**: When generating PyTorch/TF.js code, include a comment block:
+   ```python
+   # Dataset: train.csv (200 rows × 5 columns)
+   # Columns: label, x, y, r, category
+   # Usage: hubData = load_csv('train.csv')
+   ```
 
 ---
-
-## Minimap Drag — Current State Assessment
-
-After reading `BuilderCanvas.tsx` lines 58-172, the minimap drag is **already implemented correctly**:
-
-- `isDraggingVP` ref tracks drag state (line 82)
-- `dragStartClient` ref captures starting mouse position (line 83)
-- `dragStartPan` ref captures initial pan (line 84)
-- `handleVPMouseDown` on the viewport rect stops propagation and sets refs (lines 99-104)
-- `handleSvgMouseMove` applies delta correctly: `pan - (dx / scaleX) * zoom` (lines 106-115)
-- `handleSvgMouseUp` and `handleSvgMouseLeave` clear the drag flag (line 117)
-
-**Potential issue with the drag UX:** The `cursor` style on the viewport rect reads `isDraggingVP.current` — but since `.current` doesn't trigger re-renders, the cursor style won't change during the drag. This is cosmetic only. The drag itself works because `handleSvgMouseMove` on the SVG parent fires correctly.
-
-**One real bug:** The `handleSvgClick` handler checks `if (isDraggingVP.current) return;` — but since `isDraggingVP` is set to `false` in `handleSvgMouseUp` before the click event fires, after a drag the click handler may still fire and teleport the view. This needs to be fixed with a `hasDragged` ref that tracks whether a meaningful drag occurred (mouse moved more than ~3px during the mousedown) and suppresses the click-to-center.
-
-**Fix:**
-```typescript
-const hasDragged = useRef(false);
-
-const handleVPMouseDown = (e: React.MouseEvent<SVGRectElement>) => {
-  e.stopPropagation();
-  isDraggingVP.current = true;
-  hasDragged.current = false; // reset
-  dragStartClient.current = { x: e.clientX, y: e.clientY };
-  dragStartPan.current = { x: pan.x, y: pan.y };
-};
-
-const handleSvgMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
-  if (!isDraggingVP.current) return;
-  const dx = e.clientX - dragStartClient.current.x;
-  const dy = e.clientY - dragStartClient.current.y;
-  if (Math.abs(dx) > 2 || Math.abs(dy) > 2) hasDragged.current = true; // mark as real drag
-  setPan({
-    x: dragStartPan.current.x - (dx / scaleX) * zoom,
-    y: dragStartPan.current.y - (dy / scaleY) * zoom,
-  });
-};
-
-const handleSvgClick = (e: React.MouseEvent<SVGSVGElement>) => {
-  if (hasDragged.current) { hasDragged.current = false; return; } // suppress post-drag click
-  // ... click-to-center logic
-};
-```
-
-**File:** `src/components/studio/builder/BuilderCanvas.tsx` — update `BuilderMinimap` (lines 82-97)
-
----
-
-## Summary of Files to Modify
-
-| File | Changes |
-|---|---|
-| `src/pages/Studio.tsx` | Add `sharedDataset` state; pass `onDatasetChange` to `DataHubView`; pass `sharedDataset` to `DashboardView` |
-| `src/components/studio/DataHub.tsx` | Accept `onDatasetChange` prop; call it in `selectFile` and `removeFile` |
-| `src/components/studio/Dashboard.tsx` | Accept `sharedDataset` prop; inject `hubData` into iframe via `buildIframeSrc`; add `D3_TEMPLATES` map with 6 templates; add template dropdown + dataset badge in editor header; add `selectedTemplate` state |
-| `src/components/studio/builder/BuilderCanvas.tsx` | Fix minimap drag click-suppression bug with `hasDragged` ref |
-
-## Files to Create
-
-None.
 
 ## Implementation Order
 
-1. `BuilderCanvas.tsx` — fix minimap drag (1 targeted change, unblocks UX testing)
-2. `Studio.tsx` — lift `sharedDataset` state
-3. `DataHub.tsx` — emit dataset on file select
-4. `Dashboard.tsx` — consume dataset + add templates + inject `hubData` into iframe
+| Step | File | Change |
+|---|---|---|
+| 1 | `src/components/studio/Dashboard.tsx` | Add `DataSchemaPreview` component + `detectColType` helper; import Collapsible; add ChevronDown/Right imports; render panel in Code mode editor left panel |
+| 2 | `src/pages/Studio.tsx` | Replace `SharedDataset` with `DataSource` + `DataRegistry`; add `activeDataset` memo; pass `dataRegistry` + `onDataRegistryChange` to DataHub; pass `activeDataset` to Dashboard, CodeEditor, ModelBuilder |
+| 3 | `src/components/studio/DataHub.tsx` | Accept `dataRegistry` + `onDataRegistryChange` props; add multi-source list in sidebar grouped by folder; add unique IDs to each source; update all `selectFile` / `removeFile` logic to operate on registry |
+| 4 | `src/components/studio/CodeEditor.tsx` | Accept `sharedDataset` prop; add "Data" terminal tab showing schema + first 10 rows; inject `hubData` preamble in `runTFJSCode` + `runJavaScript`; add "Insert Data Snippet" toolbar button |
+| 5 | `src/components/studio/ModelBuilder.tsx` | Accept `sharedDataset` prop; pass to `BuilderCanvas` |
+| 6 | `src/components/studio/builder/BuilderCanvas.tsx` | Accept `sharedDataset`; show dataset badge in toolbar; show input-shape hint; annotate generated code |
+
+---
+
+## Immediate Deliverables (Steps 1-4)
+
+Given the scope, we'll implement everything in one pass but prioritize:
+
+- **Step 1** (Schema preview) is self-contained with no prop changes — just adds UI inside Dashboard.tsx.
+- **Step 2-3** (Registry upgrade) changes the data model but is backward-compatible — all existing behavior preserved, just richer.
+- **Step 4-6** (Cross-module wiring) adds the new integration points.
+
+---
 
 ## Technical Notes
 
-- **`hubData` not `data`:** The default D3 templates define their own `const data = [...]` inside the user code. If we injected as `data`, it would either conflict or prevent users from defining their own `data`. Using `hubData` as the injected name is non-conflicting and descriptive. All templates will show comments explaining `// Use hubData to access your Data Hub dataset`.
-- **JSON serialization limit:** `JSON.stringify(dataset.records)` for large CSVs (200+ rows) can produce large `srcdoc` strings. Since DataHub caps parsing at 200 rows (line 30: `lines.slice(1, 201)`), the max size is bounded. Even 200 rows × 20 columns of numbers is ~50KB — fine for `srcdoc`.
-- **Template code constants:** Each template is a complete, standalone code string defined as a `const` above the component. They include comments pointing to `hubData` so users know how to switch their templates to use real data.
-- **`select` dropdown styling:** We use a native `<select>` element styled with Tailwind to match the dark theme. This avoids needing a Radix Select for this small UI element and keeps the header compact.
+- **`DataSource` ID generation**: Use `Date.now().toString(36) + Math.random().toString(36).slice(2)` — no uuid dependency needed.
+- **Multi-folder grouping in DataHub sidebar**: Group by `source.folderPath`, show ungrouped files under a "Files" header. The currently active source gets a primary-colored indicator dot.
+- **Schema panel: `records` vs `rows`**: The schema preview table uses `dataset.records` (array of objects keyed by header) for easy column access, not the parallel `rows` array. This is cleaner for displaying `row[header]`.
+- **Collapsible schema defaults open**: If `sharedDataset` just changed (i.e., user selected a new file), auto-open the schema panel. This can be done with a `useEffect` that resets `open = true` when `dataset?.name` changes.
+- **Code injection safety**: The `hubData` preamble is injected *only* in TF.js/JS execution (not Python — Python has its own data loading conventions). For Python, we can instead generate a pandas snippet as a comment.
+- **D3 template selection persistence**: When user switches templates in the dropdown and then switches away and back to Code mode, the selected template and code are preserved (they're in state, not reset).
+- **Type consistency**: `SharedDataset` type in `Studio.tsx` is exported and imported by `DataHub.tsx` and `Dashboard.tsx`. The new `DataSource` extends it with `id`, `folderPath`, `addedAt`, `isActive` — all existing code using the `name`/`headers`/`rows`/`records` fields continues to work unchanged.
