@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/context-menu";
 import { toast } from "sonner";
 import { useTheme } from "@/hooks/use-theme";
+import { CopilotPanel } from "@/components/studio/CopilotPanel";
 
 interface FileItem {
   name: string;
@@ -301,11 +302,17 @@ export function CodeEditorView({
   onCursorChange,
   generatedCode,
   editorRefCallback,
+  editorSettingsCommand,
+  onEditorSettingsHandled,
+  showCopilot = false,
 }: {
   showSearch?: boolean;
   onCursorChange?: (info: CodeEditorExports) => void;
   generatedCode?: string | null;
   editorRefCallback?: (ref: Parameters<OnMount>[0] | null) => void;
+  editorSettingsCommand?: string | null;
+  onEditorSettingsHandled?: () => void;
+  showCopilot?: boolean;
 }) {
   const { resolvedTheme } = useTheme();
   const [fileTree, setFileTree] = useState<FileItem[]>(INITIAL_FILE_TREE);
@@ -324,9 +331,9 @@ export function CodeEditorView({
   const [splitMode, setSplitMode] = useState(false);
   const [splitFile, setSplitFile] = useState<string | null>(null);
   const [savedFlash, setSavedFlash] = useState(false);
-  const [wordWrap, _setWordWrap] = useState<"off" | "on">("off");
-  const [showMinimap, _setShowMinimap] = useState(true);
-  const [showLineNumbers, _setShowLineNumbers] = useState<"on" | "off">("on");
+  const [wordWrap, setWordWrap] = useState<"off" | "on">("off");
+  const [showMinimap, setShowMinimap] = useState(true);
+  const [showLineNumbers, setShowLineNumbers] = useState<"on" | "off">("on");
 
   // Search state
   const [searchQuery, setSearchQuery] = useState("");
@@ -361,6 +368,19 @@ export function CodeEditorView({
       setActiveFile(filename);
     }
   }, [generatedCode]);
+
+  // Handle editor settings commands from the command palette
+  useEffect(() => {
+    if (!editorSettingsCommand) return;
+    if (editorSettingsCommand === "view.wordWrap") {
+      setWordWrap(prev => (prev === "off" ? "on" : "off"));
+    } else if (editorSettingsCommand === "view.minimap") {
+      setShowMinimap(prev => !prev);
+    } else if (editorSettingsCommand === "view.lineNumbers") {
+      setShowLineNumbers(prev => (prev === "on" ? "off" : "on"));
+    }
+    onEditorSettingsHandled?.();
+  }, [editorSettingsCommand, onEditorSettingsHandled]);
 
   const currentLang = extToLang[activeFile.split(".").pop() || ""] || "Plain Text";
   const isModified = (name: string) => fileContents[name] !== originalContents[name];
@@ -1152,8 +1172,61 @@ export function CodeEditorView({
 
         <ResizableHandle />
 
-        {/* Editor + Terminal */}
+        {/* Editor + Terminal (+ optional Copilot panel) */}
         <ResizablePanel defaultSize={82}>
+          {showCopilot ? (
+            <ResizablePanelGroup direction="horizontal" className="h-full">
+              <ResizablePanel defaultSize={65} minSize={40}>
+                <ResizablePanelGroup direction="vertical">
+                  <ResizablePanel defaultSize={terminalOpen ? 65 : 100}>
+                    {splitMode && splitFile ? (
+                      <ResizablePanelGroup direction="horizontal">
+                        <ResizablePanel defaultSize={50}>{renderEditorPane(activeFile, true)}</ResizablePanel>
+                        <ResizableHandle />
+                        <ResizablePanel defaultSize={50}>{renderEditorPane(splitFile, false)}</ResizablePanel>
+                      </ResizablePanelGroup>
+                    ) : renderEditorPane(activeFile, true)}
+                  </ResizablePanel>
+                  {terminalOpen && (
+                    <>
+                      <ResizableHandle withHandle />
+                      <ResizablePanel defaultSize={35} minSize={10}>
+                        <div className="h-full bg-studio-terminal flex flex-col border-t border-studio-border">
+                          <div className="flex items-center justify-between border-b border-studio-border shrink-0">
+                            <div className="flex">
+                              {termTabs.map((tab) => (
+                                <button key={tab} onClick={() => setActiveTermTab(tab)} className={`px-3 py-1.5 text-[11px] border-b-2 transition-colors ${activeTermTab === tab ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}>{tab}</button>
+                              ))}
+                            </div>
+                            <Button variant="ghost" size="icon" className="h-6 w-6 mr-1" onClick={() => setTerminalOpen(false)}><X className="h-3 w-3" /></Button>
+                          </div>
+                          <ScrollArea className="flex-1 p-3">
+                            <pre className="font-mono text-xs leading-5 text-muted-foreground whitespace-pre-wrap">
+                              {getTerminalContent().split("\n").map((line, i) => <div key={i} className={termColorize(line)}>{line}</div>)}
+                            </pre>
+                          </ScrollArea>
+                          {activeTermTab === "Terminal" && (
+                            <div className="flex items-center border-t border-studio-border px-3 py-1.5 gap-2 shrink-0">
+                              <span className="text-primary text-xs font-mono">$</span>
+                              <input value={terminalInput} onChange={e => setTerminalInput(e.target.value)} onKeyDown={e => { if (e.key === "Enter") handleTerminalCommand(terminalInput); }} className="flex-1 bg-transparent text-xs font-mono text-foreground outline-none placeholder:text-muted-foreground/40" placeholder="Type a command..." spellCheck={false} />
+                            </div>
+                          )}
+                        </div>
+                      </ResizablePanel>
+                    </>
+                  )}
+                </ResizablePanelGroup>
+              </ResizablePanel>
+              <ResizableHandle />
+              <ResizablePanel defaultSize={35} minSize={24} maxSize={50}>
+                <CopilotPanel
+                  editorRef={primaryEditorRef}
+                  activeFile={activeFile}
+                  fileContent={fileContents[activeFile]}
+                />
+              </ResizablePanel>
+            </ResizablePanelGroup>
+          ) : (
           <ResizablePanelGroup direction="vertical">
             <ResizablePanel defaultSize={terminalOpen ? 65 : 100}>
               {splitMode && splitFile ? (
@@ -1221,6 +1294,7 @@ export function CodeEditorView({
               </>
             )}
           </ResizablePanelGroup>
+          )}
         </ResizablePanel>
       </ResizablePanelGroup>
     </>
