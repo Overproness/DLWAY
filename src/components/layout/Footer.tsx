@@ -9,15 +9,14 @@ const footerLinks = {
   ],
   Resources: [
     { label: "Documentation", href: "/docs" },
-    { label: "API Reference", href: "/docs" },
-    { label: "Tutorials", href: "/docs" },
-    { label: "Blog", href: "#" },
+    { label: "Tutorials", href: "/tutorials" },
+    { label: "Blog", href: "/blog" },
   ],
   Company: [
     { label: "About", href: "/about" },
-    { label: "Careers", href: "#" },
-    { label: "Contact", href: "#" },
-    { label: "Privacy", href: "#" },
+    { label: "Careers", href: "/careers" },
+    { label: "Contact", href: "/contact" },
+    { label: "Privacy", href: "/privacy" },
   ],
 };
 
