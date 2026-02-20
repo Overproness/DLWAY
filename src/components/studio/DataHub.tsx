@@ -151,12 +151,24 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
   }, [onDataRegistryChange]);
 
   // ─── Load file content ────────────────────────────────────────────────────
+  const MAX_READ_BYTES = 50 * 1024 * 1024; // 50 MB guard — prevents OOM crash on large files
+
   const addFile = useCallback(async (file: File, folder?: string) => {
     const ext = file.name.split(".").pop()?.toLowerCase() || "";
     const isCsv = ext === "csv";
     const isTsv = ext === "tsv";
     const isJson = ext === "json";
     const isTxt = ["txt", "md", "log", "py", "js", "ts"].includes(ext);
+
+    // Block dangerously large files before reading into memory
+    if (file.size > MAX_READ_BYTES) {
+      const mb = (file.size / 1024 / 1024).toFixed(0);
+      toast({
+        title: "File too large to load",
+        description: `${file.name} is ${mb} MB. Max supported size is 50 MB. Try a sampled or compressed version.`,
+      });
+      return { loaded: null as unknown as LoadedFile, id: "" };
+    }
 
     const loaded: LoadedFile = {
       name: file.name,
@@ -193,6 +205,7 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
         for (const handle of handles) {
           const file = await handle.getFile();
           const { loaded } = await addFile(file);
+          if (!loaded) continue;
           setSelectedInternalFile(loaded);
           if (loaded.parsed) {
             setHeaders(loaded.parsed.headers);
@@ -217,7 +230,7 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
           if (handle.kind === "file") {
             const file = await handle.getFile();
             const { loaded } = await addFile(file, dirHandle.name);
-            if (!firstLoaded) firstLoaded = loaded;
+            if (loaded && !firstLoaded) firstLoaded = loaded;
           }
         }
         if (firstLoaded) {
@@ -238,10 +251,10 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
   const handleInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     setIsLoading(true);
-    let firstLoaded: LoadedFile | null = null;
+  let firstLoaded: LoadedFile | null = null;
     for (const file of files) {
       const { loaded } = await addFile(file);
-      if (!firstLoaded) firstLoaded = loaded;
+      if (loaded && !firstLoaded) firstLoaded = loaded;
     }
     if (firstLoaded) {
       setSelectedInternalFile(firstLoaded);
