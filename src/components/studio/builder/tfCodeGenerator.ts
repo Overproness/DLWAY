@@ -1,0 +1,250 @@
+// Auto-generates TensorFlow.js code from the node graph
+
+import type { BuilderNodeData, Connection } from "./BuilderCanvas";
+
+function topoSort(nodes: BuilderNodeData[], connections: Connection[]): BuilderNodeData[] {
+  const inDeg = new Map<string, number>();
+  const adj = new Map<string, string[]>();
+  for (const n of nodes) { inDeg.set(n.id, 0); adj.set(n.id, []); }
+  for (const c of connections) {
+    adj.get(c.fromNode)?.push(c.toNode);
+    inDeg.set(c.toNode, (inDeg.get(c.toNode) || 0) + 1);
+  }
+  const queue = nodes.filter(n => (inDeg.get(n.id) || 0) === 0).map(n => n.id);
+  const order: string[] = [];
+  while (queue.length) {
+    const cur = queue.shift()!;
+    order.push(cur);
+    for (const next of adj.get(cur) || []) {
+      const d = (inDeg.get(next) || 1) - 1;
+      inDeg.set(next, d);
+      if (d === 0) queue.push(next);
+    }
+  }
+  const nodeMap = new Map(nodes.map(n => [n.id, n]));
+  return order.map(id => nodeMap.get(id)!).filter(Boolean);
+}
+
+function tfLayer(node: BuilderNodeData, isFirst: boolean, inputShape?: number[]): string {
+  const c = node.config;
+  const shapeStr = isFirst && inputShape ? `, inputShape: [${inputShape.join(", ")}]` : "";
+
+  switch (node.type) {
+    // ── Dense / Linear ──────────────────────────────────────────────────────
+    case "dense":
+      return `tf.layers.dense({ units: ${c.units || 128}, activation: '${c.activation || "relu"}'${shapeStr} })`;
+
+    // ── Convolutional ────────────────────────────────────────────────────────
+    case "conv2d":
+      return `tf.layers.conv2d({ filters: ${c.out_channels || 32}, kernelSize: ${c.kernel_size || 3}, strides: ${c.stride || 1}, padding: '${c.padding || "same"}', activation: '${c.activation || "relu"}'${shapeStr} })`;
+    case "conv1d":
+      return `tf.layers.conv1d({ filters: ${c.out_channels || 32}, kernelSize: ${c.kernel_size || 3}, strides: ${c.stride || 1}, padding: '${c.padding || "same"}', activation: '${c.activation || "relu"}'${shapeStr} })`;
+    case "conv2d_transpose":
+      return `tf.layers.conv2dTranspose({ filters: ${c.out_channels || 32}, kernelSize: ${c.kernel_size || 3}, strides: ${c.stride || 2}, padding: '${c.padding || "same"}'${shapeStr} })`;
+    case "depthwise_conv2d":
+      return `tf.layers.depthwiseConv2d({ kernelSize: ${c.kernel_size || 3}, strides: ${c.stride || 1}, padding: '${c.padding || "same"}'${shapeStr} })`;
+    case "separable_conv2d":
+      return `tf.layers.separableConv2d({ filters: ${c.out_channels || 32}, kernelSize: ${c.kernel_size || 3}, padding: '${c.padding || "same"}'${shapeStr} })`;
+
+    // ── Recurrent ────────────────────────────────────────────────────────────
+    case "lstm":
+      return `tf.layers.lstm({ units: ${c.hidden_size || 128}, returnSequences: ${c.return_sequences === "true" ? "true" : "false"}, dropout: ${c.dropout || 0}${shapeStr} })`;
+    case "gru":
+      return `tf.layers.gru({ units: ${c.hidden_size || 128}, returnSequences: ${c.return_sequences === "true" ? "true" : "false"}${shapeStr} })`;
+    case "simple_rnn":
+      return `tf.layers.simpleRNN({ units: ${c.hidden_size || 64}${shapeStr} })`;
+
+    // ── Embedding ────────────────────────────────────────────────────────────
+    case "embedding":
+      return `tf.layers.embedding({ inputDim: ${c.num_embeddings || 10000}, outputDim: ${c.embedding_dim || 128}${shapeStr} })`;
+
+    // ── Reshape / Flatten ─────────────────────────────────────────────────────
+    case "flatten":
+      return `tf.layers.flatten(${isFirst && inputShape ? `{ inputShape: [${inputShape.join(", ")}] }` : "{}"})`;
+    case "reshape": {
+      const shape = String(c.shape || "").split(",").map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n));
+      return `tf.layers.reshape({ targetShape: [${shape.join(", ")}]${shapeStr} })`;
+    }
+
+    // ── Dropout ──────────────────────────────────────────────────────────────
+    case "dropout":
+    case "alpha_dropout":
+    case "spatial_dropout1d":
+    case "spatial_dropout2d":
+      return `tf.layers.dropout({ rate: ${c.p || 0.5}${shapeStr} })`;
+
+    // ── Normalization ─────────────────────────────────────────────────────────
+    case "batch_norm":
+      return `tf.layers.batchNormalization({ momentum: ${c.momentum || 0.99}${shapeStr} })`;
+    case "layer_norm":
+      return `tf.layers.layerNormalization(${shapeStr ? `{ ${shapeStr.slice(2)} }` : "{}"})`;
+
+    // ── Pooling ───────────────────────────────────────────────────────────────
+    case "max_pool1d":
+      return `tf.layers.maxPooling1d({ poolSize: ${c.kernel_size || 2}${shapeStr} })`;
+    case "max_pool2d":
+      return `tf.layers.maxPooling2d({ poolSize: [${c.kernel_size || 2}, ${c.kernel_size || 2}]${shapeStr} })`;
+    case "avg_pool1d":
+      return `tf.layers.averagePooling1d({ poolSize: ${c.kernel_size || 2}${shapeStr} })`;
+    case "avg_pool2d":
+      return `tf.layers.averagePooling2d({ poolSize: [${c.kernel_size || 2}, ${c.kernel_size || 2}]${shapeStr} })`;
+    case "global_avg_pool2d":
+      return `tf.layers.globalAveragePooling2d(${isFirst && inputShape ? `{ inputShape: [${inputShape.join(", ")}] }` : "{}"})`;
+    case "global_max_pool2d":
+      return `tf.layers.globalMaxPooling2d(${isFirst && inputShape ? `{ inputShape: [${inputShape.join(", ")}] }` : "{}"})`;
+
+    // ── Activations (standalone) ──────────────────────────────────────────────
+    case "relu":       return `tf.layers.reLU(${shapeStr ? `{ ${shapeStr.slice(2)} }` : "{}"})`;
+    case "leaky_relu": return `tf.layers.leakyReLU({ alpha: ${c.negative_slope || 0.01}${shapeStr} })`;
+    case "softmax":    return `tf.layers.softmax({ axis: ${c.dim || -1}${shapeStr} })`;
+    case "sigmoid":    return `tf.layers.activation({ activation: 'sigmoid'${shapeStr} })`;
+    case "tanh_act":   return `tf.layers.activation({ activation: 'tanh'${shapeStr} })`;
+    case "gelu":       return `tf.layers.activation({ activation: 'gelu'${shapeStr} })`;
+    case "silu":       return `tf.layers.activation({ activation: 'swish'${shapeStr} })`;
+
+    // ── Attention / Transformer ────────────────────────────────────────────────
+    case "multi_head_attention":
+    case "self_attention":
+      return `// MultiHeadAttention — use tf.layers.multiHeadAttention if available\ntf.layers.dense({ units: ${c.embed_dim || 64}${shapeStr} }) /* placeholder */`;
+
+    // ── Merge layers ───────────────────────────────────────────────────────────
+    case "add":      return `tf.layers.add()`;
+    case "multiply": return `tf.layers.multiply()`;
+    case "average":  return `tf.layers.average()`;
+    case "concatenate": return `tf.layers.concatenate()`;
+
+    // ── Skip / meta ────────────────────────────────────────────────────────────
+    case "input":
+    case "output":
+    case "comment":
+    case "group_box":
+      return "";
+
+    default:
+      return `/* ${node.type} — no TF.js mapping */`;
+  }
+}
+
+function getLossAndOptimizer(nodes: BuilderNodeData[]): { loss: string; optimizer: string } {
+  let loss = "categoricalCrossentropy";
+  let optimizer = "adam";
+  let lr = 0.001;
+
+  for (const n of nodes) {
+    switch (n.type) {
+      case "cross_entropy": loss = "categoricalCrossentropy"; break;
+      case "mse_loss":      loss = "meanSquaredError"; break;
+      case "bce_loss":      loss = "binaryCrossentropy"; break;
+      case "adam":   optimizer = "adam"; lr = Number(n.config.lr) || 0.001; break;
+      case "adamw":  optimizer = "adamax"; lr = Number(n.config.lr) || 0.001; break;
+      case "sgd":    optimizer = "sgd"; lr = Number(n.config.lr) || 0.01; break;
+      case "rmsprop": optimizer = "rmsprop"; lr = Number(n.config.lr) || 0.001; break;
+    }
+  }
+  return { loss, optimizer: `tf.train.${optimizer}(${lr})` };
+}
+
+export function generateTFJSCode(
+  nodes: BuilderNodeData[],
+  connections: Connection[],
+  dataset?: { name: string; headers: string[]; rows: (string | number)[][]; records: Record<string, string | number>[] } | null,
+): string {
+  const sorted = topoSort(nodes, connections);
+
+  const skipTypes = new Set(["cross_entropy", "mse_loss", "bce_loss", "ctc_loss", "contrastive_loss", "triplet_loss", "adam", "adamw", "sgd", "rmsprop", "lamb", "adafactor", "comment", "group_box"]);
+  const inputNodes = sorted.filter(n => n.type === "input");
+  const moduleNodes = sorted.filter(n => !skipTypes.has(n.type) && n.type !== "input" && n.type !== "output");
+  const { loss, optimizer } = getLossAndOptimizer(sorted);
+
+  // Determine input shape from dataset or input node config
+  let inputShape: number[] = [];
+  if (inputNodes.length > 0) {
+    const inp = inputNodes[0];
+    const units = Number(inp.config.units);
+    if (!isNaN(units) && units > 0) inputShape = [units];
+  } else if (dataset) {
+    inputShape = [dataset.headers.length];
+  }
+
+  const lines: string[] = [];
+
+  lines.push("// ─── Auto-generated TensorFlow.js Model ──────────────────────────────────────");
+  lines.push("// This file is regenerated automatically from Model Builder.");
+  lines.push("// Edit the graph in the Model Builder tab to update this code.");
+  lines.push("");
+
+  if (dataset) {
+    lines.push(`// Active dataset: ${dataset.name} (${dataset.records.length} rows × ${dataset.headers.length} cols)`);
+    lines.push(`// Columns: ${dataset.headers.slice(0, 8).join(", ")}${dataset.headers.length > 8 ? ` … +${dataset.headers.length - 8} more` : ""}`);
+    lines.push("");
+  }
+
+  lines.push("const tf = require('@tensorflow/tfjs');");
+  lines.push("");
+
+  if (moduleNodes.length === 0) {
+    lines.push("// ─── Empty model — drag layers onto the canvas to generate code ─────────────");
+    lines.push("const model = tf.sequential();");
+  } else {
+    lines.push("const model = tf.sequential({");
+    lines.push("  layers: [");
+
+    moduleNodes.forEach((node, i) => {
+      const layer = tfLayer(node, i === 0, inputShape);
+      if (!layer) return;
+      const isComment = layer.startsWith("//") || layer.startsWith("/*");
+      if (isComment) {
+        lines.push(`    ${layer}`);
+      } else {
+        lines.push(`    ${layer},`);
+      }
+    });
+
+    lines.push("  ],");
+    lines.push("});");
+  }
+
+  lines.push("");
+  lines.push("model.compile({");
+  lines.push(`  optimizer: ${optimizer},`);
+  lines.push(`  loss: '${loss}',`);
+  lines.push("  metrics: ['accuracy'],");
+  lines.push("});");
+  lines.push("");
+  lines.push("model.summary();");
+  lines.push(`console.log('Parameters:', model.countParams().toLocaleString());`);
+  lines.push("");
+
+  if (dataset) {
+    lines.push("// ─── Training with Data Hub dataset ─────────────────────────────────────────");
+    lines.push("// hubData is auto-injected when you click Run while a dataset is loaded.");
+    lines.push("// Access it via: hubData, dataHeaders, dataName");
+    lines.push("//");
+    lines.push("// Example:");
+    lines.push("// const features = hubData.map(r => dataHeaders.slice(0, -1).map(h => +r[h]));");
+    lines.push("// const labels   = hubData.map(r => +r[dataHeaders[dataHeaders.length - 1]]);");
+    lines.push("// const xs = tf.tensor2d(features);");
+    lines.push("// const ys = tf.oneHot(tf.tensor1d(labels, 'int32'), numClasses);");
+    lines.push("// await model.fit(xs, ys, { epochs: 10, callbacks: { onEpochEnd: (e, l) => console.log(`Epoch ${e+1}: loss=${l.loss.toFixed(4)}`) } });");
+  } else {
+    lines.push("// ─── Quick training demo (synthetic data) ────────────────────────────────────");
+    if (inputShape.length > 0) {
+      lines.push(`const SAMPLES = 500;`);
+      lines.push(`const xs = tf.randomUniform([SAMPLES, ${inputShape[0]}]);`);
+      lines.push(`const ys = tf.oneHot(tf.floor(tf.mul(tf.randomUniform([SAMPLES]), 2)).toInt(), 2);`);
+      lines.push("");
+      lines.push("await model.fit(xs, ys, {");
+      lines.push("  epochs: 5,");
+      lines.push("  batchSize: 32,");
+      lines.push("  validationSplit: 0.1,");
+      lines.push("  callbacks: {");
+      lines.push("    onEpochEnd: (epoch, logs) => {");
+      lines.push("      console.log(`Epoch ${epoch + 1}: loss=${logs.loss.toFixed(4)} acc=${(logs.acc * 100).toFixed(1)}%`);");
+      lines.push("    },");
+      lines.push("  },");
+      lines.push("});");
+    }
+  }
+
+  return lines.join("\n");
+}

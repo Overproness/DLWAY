@@ -509,6 +509,32 @@ function NpmPanel({
   );
 }
 
+// ─── Recent Projects helpers (localStorage) ──────────────────────────────────
+interface RecentProject { key: string; name: string; timestamp: number; }
+const RECENTS_KEY = "studio:recentProjects";
+
+function saveRecentProject(key: string, name: string) {
+  try {
+    const prev: RecentProject[] = JSON.parse(localStorage.getItem(RECENTS_KEY) || "[]");
+    const filtered = prev.filter(r => r.key !== key);
+    const updated = [{ key, name, timestamp: Date.now() }, ...filtered].slice(0, 5);
+    localStorage.setItem(RECENTS_KEY, JSON.stringify(updated));
+  } catch { /* ignore */ }
+}
+
+function loadRecentProjects(): RecentProject[] {
+  try { return JSON.parse(localStorage.getItem(RECENTS_KEY) || "[]"); }
+  catch { return []; }
+}
+
+function formatTimeAgo(ts: number): string {
+  const sec = Math.floor((Date.now() - ts) / 1000);
+  if (sec < 60) return "just now";
+  if (sec < 3600) return `${Math.floor(sec / 60)}m ago`;
+  if (sec < 86400) return `${Math.floor(sec / 3600)}h ago`;
+  return `${Math.floor(sec / 86400)}d ago`;
+}
+
 // ─── Welcome / Project Open Screen ───────────────────────────────────────────
 function ProjectOpenScreen({
   onOpenFolder,
@@ -519,10 +545,12 @@ function ProjectOpenScreen({
   onOpenFiles: () => void;
   onTemplate: (key: keyof typeof TEMPLATES) => void;
 }) {
+  const recents = loadRecentProjects();
+
   return (
-    <div className="h-full flex items-center justify-center bg-studio-bg">
-      <div className="w-full max-w-lg px-6">
-        <div className="text-center mb-10">
+    <div className="h-full flex items-center justify-center bg-studio-bg overflow-y-auto">
+      <div className="w-full max-w-lg px-6 py-8">
+        <div className="text-center mb-8">
           <div className="inline-flex items-center gap-2 mb-4">
             <Zap className="h-7 w-7 text-primary" />
             <h1 className="text-2xl font-bold text-foreground tracking-tight">AI Studio</h1>
@@ -530,8 +558,43 @@ function ProjectOpenScreen({
           <p className="text-sm text-muted-foreground">Open a project from your local machine or start with a template</p>
         </div>
 
+        {/* Recent projects */}
+        {recents.length > 0 && (
+          <div className="mb-7">
+            <div className="flex items-center gap-2 mb-3">
+              <RefreshCw className="h-3.5 w-3.5 text-muted-foreground" />
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Recent</span>
+            </div>
+            <div className="space-y-1.5">
+              {recents.map(r => {
+                const icon = r.key === "folder" ? "📁" :
+                  r.key === "tensorflow" ? "⚡" :
+                  r.key === "react" ? "⚛️" :
+                  r.key === "node" ? "🟢" : "📄";
+                return (
+                  <button
+                    key={r.key + r.timestamp}
+                    onClick={() => {
+                      if (r.key === "folder") { onOpenFolder(); }
+                      else { onTemplate(r.key as keyof typeof TEMPLATES); }
+                    }}
+                    className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg border border-studio-border bg-studio-panel hover:border-primary/40 hover:bg-primary/5 transition-all text-left group"
+                  >
+                    <span className="text-base shrink-0">{icon}</span>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-xs font-medium text-foreground truncate">{r.name}</div>
+                      <div className="text-[10px] text-muted-foreground">{formatTimeAgo(r.timestamp)}</div>
+                    </div>
+                    <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/40 group-hover:text-primary transition-colors shrink-0" />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Open buttons */}
-        <div className="grid grid-cols-2 gap-3 mb-8">
+        <div className="grid grid-cols-2 gap-3 mb-7">
           <button
             onClick={onOpenFolder}
             className="flex flex-col items-center gap-2.5 p-5 rounded-lg border border-studio-border bg-studio-panel hover:border-primary/50 hover:bg-primary/5 transition-all group"
@@ -555,7 +618,7 @@ function ProjectOpenScreen({
         </div>
 
         {/* Divider */}
-        <div className="flex items-center gap-3 mb-6">
+        <div className="flex items-center gap-3 mb-5">
           <div className="flex-1 h-px bg-studio-border" />
           <span className="text-[11px] text-muted-foreground uppercase tracking-wider">Or start with a template</span>
           <div className="flex-1 h-px bg-studio-border" />
@@ -577,7 +640,7 @@ function ProjectOpenScreen({
               <div>
                 <div className="text-xs font-medium text-foreground">{tpl.name}</div>
                 {key === "tensorflow" && (
-                  <div className="text-[10px] text-primary mt-0.5">Recommended</div>
+                  <div className="text-[10px] text-primary mt-0.5">Recommended · Auto-installs</div>
                 )}
               </div>
             </button>
@@ -852,6 +915,7 @@ export function CodeEditorView({
           if ((handle as any).kind === "file") {
             const file = await (handle as any).getFile();
             const text = await file.text().catch(() => "");
+            // Key = name (root-level file), FileItem.name = same key so click → lookup matches
             files.push({ name, type: "file", language: guessLanguage(name) });
             contents[name] = text;
           } else {
@@ -862,29 +926,41 @@ export function CodeEditorView({
                 const f = await (chandle as any).getFile();
                 const t = await f.text().catch(() => "");
                 const fullPath = `${name}/${cname}`;
-                children.push({ name: cname, type: "file", language: guessLanguage(cname) });
+                // IMPORTANT: FileItem.name must equal the fullPath key used in fileContents
+                // so that the explorer click passes the correct key for content lookup
+                children.push({ name: fullPath, type: "file", language: guessLanguage(cname) });
                 contents[fullPath] = t;
               }
             }
-            files.push({ name, type: "folder", children });
+            if (children.length > 0) {
+              files.push({ name, type: "folder", children });
+            }
           }
         }
 
         if (files.length > 0) {
           setFileTree(files);
-          setFileContents(contents);
+          setFileContents(prev => ({ ...prev, ...contents }));
           setProjectName(dir.name);
-          const firstFile = Object.keys(contents)[0] || "";
+          // Pick first file that has non-empty content
+          const firstFile = Object.entries(contents).find(([, v]) => v.trim().length > 0)?.[0]
+            ?? Object.keys(contents)[0]
+            ?? "";
           if (firstFile) {
             setActiveFile(firstFile);
             setOpenTabs([firstFile]);
+            setExpandedFolders(files.filter(f => f.type === "folder").map(f => f.name));
           }
+          setProjectOpened(true);
+          // Save to recents
+          saveRecentProject("folder", dir.name);
+          toast.success(`Opened folder: ${dir.name} (${Object.keys(contents).length} files)`);
+        } else {
+          toast.error("No readable files found in that folder.");
+          setProjectOpened(true);
         }
-        setProjectOpened(true);
-        toast.success(`Opened folder: ${dir.name}`);
       } catch (e: any) {
         if (e.name !== "AbortError") {
-          // Fallback to hidden input
           folderInputRef.current?.click();
         }
       }
@@ -944,8 +1020,17 @@ export function CodeEditorView({
     setActiveFile(tpl.defaultFile);
     setOpenTabs(tpl.openTabs);
     setExpandedFolders(["src"]);
-    setProjectName(key === "tensorflow" ? "tensorflow-starter" : key === "react" ? "react-ts-app" : key === "node" ? "node-cli" : "my-project");
+    const pName = key === "tensorflow" ? "tensorflow-starter" : key === "react" ? "react-ts-app" : key === "node" ? "node-cli" : "my-project";
+    setProjectName(pName);
     setProjectOpened(true);
+    // Save to recents
+    saveRecentProject(key, tpl.name);
+    // Auto-open terminal + run npm install for tensorflow template
+    if (key === "tensorflow") {
+      setTerminalOpen(true);
+      setActiveTermTab("Terminal");
+      setTimeout(() => handleNpmCommand("npm install"), 400);
+    }
   };
 
   // ─── JavaScript sandbox runner ────────────────────────────────────────────
