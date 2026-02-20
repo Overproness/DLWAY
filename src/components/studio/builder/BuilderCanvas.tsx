@@ -13,9 +13,130 @@ import { Badge } from "@/components/ui/badge";
 import {
   ZoomIn, ZoomOut, Maximize, Grid3X3, Lock, Unlock,
   Code, CheckCircle, LayoutGrid, Undo2, Redo2, Trash2,
-  Upload, Download, X
+  Upload, Download, X, Map as MapIcon
 } from "lucide-react";
 import { toast } from "sonner";
+
+// ─── Minimap ──────────────────────────────────────────────────────────────────
+const MINI_W = 200;
+const MINI_H = 140;
+
+// Category → hex color mapping for minimap SVG rects
+const MINIMAP_NODE_COLORS: Record<string, string> = {
+  input: "#6366f1",
+  dense: "#3b82f6",
+  conv1d: "#06b6d4",
+  conv2d: "#06b6d4",
+  conv3d: "#06b6d4",
+  maxpooling1d: "#8b5cf6",
+  maxpooling2d: "#8b5cf6",
+  averagepooling2d: "#8b5cf6",
+  flatten: "#f59e0b",
+  dropout: "#64748b",
+  batchnorm: "#10b981",
+  lstm: "#ec4899",
+  gru: "#ec4899",
+  embedding: "#f97316",
+  attention: "#a855f7",
+  output: "#22c55e",
+  default: "#94a3b8",
+};
+
+function getMinimapColor(type: string): string {
+  return MINIMAP_NODE_COLORS[type] ?? MINIMAP_NODE_COLORS.default;
+}
+
+interface MinimapProps {
+  nodes: BuilderNodeData[];
+  connections: Connection[];
+  pan: { x: number; y: number };
+  zoom: number;
+  canvasSize: { w: number; h: number };
+  setPan: (p: { x: number; y: number }) => void;
+}
+
+function BuilderMinimap({ nodes, connections, pan, zoom, canvasSize, setPan }: MinimapProps) {
+  const padding = 80;
+  const nodeW = 180;
+  const nodeH = 64;
+
+  const allX = nodes.flatMap(n => [n.x, n.x + nodeW]);
+  const allY = nodes.flatMap(n => [n.y, n.y + nodeH]);
+  const minX = (allX.length ? Math.min(...allX) : 0) - padding;
+  const maxX = (allX.length ? Math.max(...allX) : 800) + padding;
+  const minY = (allY.length ? Math.min(...allY) : 0) - padding;
+  const maxY = (allY.length ? Math.max(...allY) : 600) + padding;
+  const worldW = maxX - minX || 800;
+  const worldH = maxY - minY || 600;
+
+  const scaleX = MINI_W / worldW;
+  const scaleY = MINI_H / worldH;
+
+  // Viewport rect in minimap coords
+  const vpX = Math.max(0, (-pan.x / zoom - minX) * scaleX);
+  const vpY = Math.max(0, (-pan.y / zoom - minY) * scaleY);
+  const vpW = Math.min(MINI_W, (canvasSize.w / zoom) * scaleX);
+  const vpH = Math.min(MINI_H, (canvasSize.h / zoom) * scaleY);
+
+  const handleClick = (e: React.MouseEvent<SVGSVGElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    const worldX = mx / scaleX + minX;
+    const worldY = my / scaleY + minY;
+    setPan({
+      x: canvasSize.w / 2 - worldX * zoom,
+      y: canvasSize.h / 2 - worldY * zoom,
+    });
+  };
+
+  return (
+    <div className="absolute bottom-4 right-4 z-20 rounded-lg border border-studio-border shadow-xl overflow-hidden"
+      style={{ background: "hsl(var(--studio-panel) / 0.95)", backdropFilter: "blur(8px)" }}>
+      <div className="flex items-center justify-between px-2 py-1 border-b border-studio-border">
+        <span className="text-[9px] font-semibold uppercase tracking-wider text-muted-foreground">Minimap</span>
+        <span className="text-[9px] text-muted-foreground/50">{nodes.length} nodes</span>
+      </div>
+      <svg
+        width={MINI_W} height={MINI_H}
+        className="cursor-crosshair block"
+        onClick={handleClick}
+        style={{ display: "block" }}
+      >
+        {/* Connection lines */}
+        {connections.map(conn => {
+          const fromNode = nodes.find(n => n.id === conn.fromNode);
+          const toNode = nodes.find(n => n.id === conn.toNode);
+          if (!fromNode || !toNode) return null;
+          const x1 = (fromNode.x + nodeW / 2 - minX) * scaleX;
+          const y1 = (fromNode.y + nodeH - minY) * scaleY;
+          const x2 = (toNode.x + nodeW / 2 - minX) * scaleX;
+          const y2 = (toNode.y - minY) * scaleY;
+          return (
+            <line key={conn.id} x1={x1} y1={y1} x2={x2} y2={y2}
+              stroke="hsl(var(--primary))" strokeWidth="0.8" opacity="0.5" />
+          );
+        })}
+        {/* Node rects */}
+        {nodes.map(node => {
+          const x = (node.x - minX) * scaleX;
+          const y = (node.y - minY) * scaleY;
+          const w = Math.max(nodeW * scaleX, 4);
+          const h = Math.max(nodeH * scaleY, 3);
+          return (
+            <rect key={node.id} x={x} y={y} width={w} height={h}
+              rx="1" fill={getMinimapColor(node.type)} opacity="0.85" />
+          );
+        })}
+        {/* Viewport indicator */}
+        <rect x={vpX} y={vpY} width={vpW} height={vpH}
+          fill="hsl(var(--primary))" fillOpacity="0.07"
+          stroke="hsl(var(--primary))" strokeWidth="1" strokeOpacity="0.7"
+          rx="1" />
+      </svg>
+    </div>
+  );
+}
 
 export interface BuilderNodeData {
   id: string;
@@ -68,9 +189,24 @@ export function BuilderCanvas({ onGenerateCode }: BuilderCanvasProps) {
   // JSON import/export modal state
   const [jsonModalMode, setJsonModalMode] = useState<"export" | "import" | null>(null);
   const [jsonText, setJsonText] = useState("");
+  // Minimap state
+  const [showMinimap, setShowMinimap] = useState(true);
+  const [canvasSize, setCanvasSize] = useState({ w: 800, h: 600 });
 
   const canvasRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
+
+  // ─── Track canvas size via ResizeObserver ─────────────────
+  useEffect(() => {
+    if (!canvasRef.current) return;
+    const observer = new ResizeObserver(entries => {
+      for (const entry of entries) {
+        setCanvasSize({ w: entry.contentRect.width, h: entry.contentRect.height });
+      }
+    });
+    observer.observe(canvasRef.current);
+    return () => observer.disconnect();
+  }, []);
 
   const snap = (v: number) => gridSnap ? Math.round(v / 20) * 20 : v;
 
@@ -313,9 +449,15 @@ export function BuilderCanvas({ onGenerateCode }: BuilderCanvasProps) {
     setPendingConnection(null);
   }, [pendingConnection, addConnection]);
 
-  // Cancel pending connection on mouse up on canvas
+  // Cancel pending connection only when mouse released OUTSIDE the canvas
   useEffect(() => {
-    const handleUp = () => setPendingConnection(null);
+    const handleUp = (e: MouseEvent) => {
+      const rect = canvasRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) {
+        setPendingConnection(null);
+      }
+    };
     window.addEventListener("mouseup", handleUp);
     return () => window.removeEventListener("mouseup", handleUp);
   }, []);
@@ -414,7 +556,7 @@ export function BuilderCanvas({ onGenerateCode }: BuilderCanvasProps) {
       }
     }
     // Position nodes
-    const nodeMap = new Map(nodes.map(n => [n.id, n]));
+    const _nodeMap = new Map(nodes.map(n => [n.id, n]));
     const positioned = new Map<string, { x: number; y: number }>();
     let row = 0;
     const colTracker = new Map<number, number>();
@@ -569,6 +711,9 @@ export function BuilderCanvas({ onGenerateCode }: BuilderCanvasProps) {
             <Button variant="ghost" size="icon" className="h-7 w-7" onClick={autoLayout} title="Auto-layout">
               <LayoutGrid className="h-3.5 w-3.5" />
             </Button>
+            <Button variant="ghost" size="icon" className={`h-7 w-7 ${showMinimap ? "text-primary" : ""}`} onClick={() => setShowMinimap(p => !p)} title="Toggle minimap">
+              <MapIcon className="h-3.5 w-3.5" />
+            </Button>
             <div className="w-px h-5 bg-studio-border mx-1" />
             <Button variant="ghost" size="sm" className="h-7 text-xs gap-1" onClick={handleExportJSON} title="Export model as JSON">
               <Download className="h-3 w-3" /> Export JSON
@@ -673,6 +818,18 @@ export function BuilderCanvas({ onGenerateCode }: BuilderCanvasProps) {
               />
             ))}
           </div>
+
+          {/* Minimap overlay */}
+          {showMinimap && nodes.length > 0 && (
+            <BuilderMinimap
+              nodes={nodes}
+              connections={connections}
+              pan={pan}
+              zoom={zoom}
+              canvasSize={canvasSize}
+              setPan={setPan}
+            />
+          )}
 
           {/* Empty state */}
           {nodes.length === 0 && (
