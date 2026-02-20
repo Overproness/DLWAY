@@ -1,7 +1,7 @@
 // Core types and main canvas component for N8N-style model builder
 
 import { useState, useCallback, useRef, useEffect } from "react";
-import { getLayerDef, getDefaultConfig, type LayerDef } from "./layerRegistry";
+import { getLayerDef, getDefaultConfig } from "./layerRegistry";
 import { BuilderNode } from "./BuilderNode";
 import { ConnectionLine } from "./ConnectionLine";
 import { LayerPalette } from "./LayerPalette";
@@ -12,7 +12,8 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
   ZoomIn, ZoomOut, Maximize, Grid3X3, Lock, Unlock,
-  Code, CheckCircle, LayoutGrid, Undo2, Redo2, Trash2
+  Code, CheckCircle, LayoutGrid, Undo2, Redo2, Trash2,
+  Upload, Download, X
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -64,6 +65,9 @@ export function BuilderCanvas({ onGenerateCode }: BuilderCanvasProps) {
   } | null>(null);
   const [history, setHistory] = useState<{ nodes: BuilderNodeData[]; connections: Connection[] }[]>([]);
   const [historyIdx, setHistoryIdx] = useState(-1);
+  // JSON import/export modal state
+  const [jsonModalMode, setJsonModalMode] = useState<"export" | "import" | null>(null);
+  const [jsonText, setJsonText] = useState("");
 
   const canvasRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -207,12 +211,66 @@ export function BuilderCanvas({ onGenerateCode }: BuilderCanvasProps) {
     }
   }, [dragState, locked, zoom, updateNodePosition, pendingConnection, screenToCanvas]);
 
-  const handleCanvasMouseUp = useCallback(() => {
+  // ─── Snap-to-port helper ──────────────────────────────────────────────────
+  const findNearestInputPort = useCallback((canvasX: number, canvasY: number, radius = 40) => {
+    const NODE_W = 180;
+    const NODE_H = 64;
+    let best: { nodeId: string; portIdx: number; dist: number } | null = null;
+    for (const node of nodes) {
+      const def = getLayerDef(node.type);
+      if (!def || def.inputs === 0) continue;
+      const inputCount = def.inputs;
+      for (let i = 0; i < inputCount; i++) {
+        const spacing = NODE_W / (inputCount + 1);
+        const portX = node.x + spacing * (i + 1);
+        const portY = node.y;
+        const dist = Math.hypot(canvasX - portX, canvasY - portY);
+        if (dist < radius && (!best || dist < best.dist)) {
+          best = { nodeId: node.id, portIdx: i, dist };
+        }
+      }
+    }
+    return best;
+  }, [nodes]);
+
+  // ─── Snap-to-port helper for output ports ─────────────────────────────────
+  const findNearestOutputPort = useCallback((canvasX: number, canvasY: number, radius = 40) => {
+    const NODE_W = 180;
+    const NODE_H = 64;
+    let best: { nodeId: string; portIdx: number; dist: number } | null = null;
+    for (const node of nodes) {
+      const def = getLayerDef(node.type);
+      if (!def || def.outputs === 0) continue;
+      const outputCount = def.outputs;
+      for (let i = 0; i < outputCount; i++) {
+        const spacing = NODE_W / (outputCount + 1);
+        const portX = node.x + spacing * (i + 1);
+        const portY = node.y + NODE_H;
+        const dist = Math.hypot(canvasX - portX, canvasY - portY);
+        if (dist < radius && (!best || dist < best.dist)) {
+          best = { nodeId: node.id, portIdx: i, dist };
+        }
+      }
+    }
+    return best;
+  }, [nodes]);
+
+  const handleCanvasMouseUp = useCallback((e: React.MouseEvent) => {
     if (dragState?.type === "node") {
       pushHistory(nodes, connections);
     }
     setDragState(null);
-  }, [dragState, nodes, connections, pushHistory]);
+
+    // Snap-to-port: if dragging a connection and released on canvas, find nearest input port
+    if (pendingConnection) {
+      const pos = screenToCanvas(e.clientX, e.clientY);
+      const nearest = findNearestInputPort(pos.x, pos.y, 50);
+      if (nearest && nearest.nodeId !== pendingConnection.fromNode) {
+        addConnection(pendingConnection.fromNode, pendingConnection.fromPort, nearest.nodeId, nearest.portIdx);
+      }
+      setPendingConnection(null);
+    }
+  }, [dragState, nodes, connections, pushHistory, pendingConnection, screenToCanvas, findNearestInputPort, addConnection]);
 
   // ─── Node drag ────────────────────────────────────────────
   const handleNodeMouseDown = useCallback((e: React.MouseEvent, nodeId: string) => {
@@ -439,10 +497,39 @@ export function BuilderCanvas({ onGenerateCode }: BuilderCanvasProps) {
     toast.success("PyTorch code generated! Check the Code Editor.");
   }, [nodes, connections, onGenerateCode]);
 
+  // ─── JSON Export ──────────────────────────────────────────
+  const handleExportJSON = useCallback(() => {
+    const json = JSON.stringify({ version: "1.0", nodes, connections }, null, 2);
+    setJsonText(json);
+    setJsonModalMode("export");
+    navigator.clipboard.writeText(json).then(() => {
+      toast.success("Model JSON copied to clipboard!");
+    }).catch(() => {});
+  }, [nodes, connections]);
+
+  // ─── JSON Import ──────────────────────────────────────────
+  const handleImportJSON = useCallback((text: string) => {
+    try {
+      const parsed = JSON.parse(text);
+      if (!Array.isArray(parsed.nodes) || !Array.isArray(parsed.connections)) {
+        toast.error("Invalid model JSON: must have 'nodes' and 'connections' arrays.");
+        return;
+      }
+      setNodes(parsed.nodes);
+      setConnections(parsed.connections);
+      setSelectedNodes(new Set());
+      pushHistory(parsed.nodes, parsed.connections);
+      setJsonModalMode(null);
+      toast.success(`Loaded model: ${parsed.nodes.length} nodes, ${parsed.connections.length} connections`);
+    } catch {
+      toast.error("Invalid JSON — could not parse. Check for syntax errors.");
+    }
+  }, [pushHistory]);
+
   const selectedNode = nodes.find(n => selectedNodes.has(n.id));
 
   return (
-    <div className="flex-1 flex overflow-hidden">
+    <div className="flex-1 flex overflow-hidden relative">
       {/* Layer Palette */}
       <LayerPalette
         onAddNode={addNode}
@@ -481,6 +568,13 @@ export function BuilderCanvas({ onGenerateCode }: BuilderCanvasProps) {
             </Button>
             <Button variant="ghost" size="icon" className="h-7 w-7" onClick={autoLayout} title="Auto-layout">
               <LayoutGrid className="h-3.5 w-3.5" />
+            </Button>
+            <div className="w-px h-5 bg-studio-border mx-1" />
+            <Button variant="ghost" size="sm" className="h-7 text-xs gap-1" onClick={handleExportJSON} title="Export model as JSON">
+              <Download className="h-3 w-3" /> Export JSON
+            </Button>
+            <Button variant="ghost" size="sm" className="h-7 text-xs gap-1" onClick={() => { setJsonText(""); setJsonModalMode("import"); }} title="Import model from JSON">
+              <Upload className="h-3 w-3" /> Import JSON
             </Button>
           </div>
           <div className="flex items-center gap-1">
@@ -572,6 +666,7 @@ export function BuilderCanvas({ onGenerateCode }: BuilderCanvasProps) {
                 key={node.id}
                 node={node}
                 selected={selectedNodes.has(node.id)}
+                isPendingConnection={!!pendingConnection}
                 onMouseDown={(e) => handleNodeMouseDown(e, node.id)}
                 onPortMouseDown={(portIdx, isOutput) => (e: React.MouseEvent) => handlePortMouseDown(e, node.id, portIdx, isOutput)}
                 onPortMouseUp={(portIdx, isOutput) => handlePortMouseUp(node.id, portIdx, isOutput)}
@@ -584,7 +679,7 @@ export function BuilderCanvas({ onGenerateCode }: BuilderCanvasProps) {
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
               <div className="text-center text-muted-foreground/50">
                 <p className="text-lg font-semibold">Drag layers from the palette</p>
-                <p className="text-sm mt-1">or load a template to get started</p>
+                <p className="text-sm mt-1">or load a template · Import JSON · Export JSON</p>
               </div>
             </div>
           )}
@@ -598,6 +693,51 @@ export function BuilderCanvas({ onGenerateCode }: BuilderCanvasProps) {
           onUpdateConfig={(key, value) => updateNodeConfig(selectedNode.id, key, value)}
           onDelete={() => removeNodes(new Set([selectedNode.id]))}
         />
+      )}
+
+      {/* JSON Modal */}
+      {jsonModalMode && (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+          <div className="bg-studio-panel border border-studio-border rounded-xl shadow-2xl w-full max-w-2xl mx-4 flex flex-col max-h-[80vh]">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-studio-border shrink-0">
+              <div>
+                <h3 className="text-sm font-semibold text-foreground">
+                  {jsonModalMode === "export" ? "Export Model JSON" : "Import Model JSON"}
+                </h3>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  {jsonModalMode === "export"
+                    ? "Copy this JSON to save or share your model architecture."
+                    : "Paste valid model JSON to load a saved architecture."}
+                </p>
+              </div>
+              <button onClick={() => setJsonModalMode(null)} className="h-7 w-7 flex items-center justify-center rounded hover:bg-muted transition-colors">
+                <X className="h-4 w-4 text-muted-foreground" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-auto p-4">
+              <textarea
+                className="w-full h-72 bg-studio-bg border border-studio-border rounded-lg px-3 py-2.5 text-xs font-mono text-foreground outline-none focus:border-primary resize-none"
+                value={jsonText}
+                onChange={e => setJsonText(e.target.value)}
+                readOnly={jsonModalMode === "export"}
+                placeholder={jsonModalMode === "import" ? `Paste model JSON here...\n\n{\n  "version": "1.0",\n  "nodes": [...],\n  "connections": [...]\n}` : ""}
+                spellCheck={false}
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-studio-border shrink-0">
+              <Button variant="ghost" size="sm" className="h-8 text-xs" onClick={() => setJsonModalMode(null)}>Cancel</Button>
+              {jsonModalMode === "export" ? (
+                <Button size="sm" className="h-8 text-xs" onClick={() => { navigator.clipboard.writeText(jsonText); toast.success("Copied!"); }}>
+                  Copy to Clipboard
+                </Button>
+              ) : (
+                <Button size="sm" className="h-8 text-xs" onClick={() => handleImportJSON(jsonText)}>
+                  Load Model
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
