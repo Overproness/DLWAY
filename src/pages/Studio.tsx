@@ -4,7 +4,7 @@ import { useTheme } from "@/hooks/use-theme";
 import {
   Code, Search, Boxes, Database, BarChart3, Rocket,
   User, Settings, Sun, Moon, Monitor, ChevronLeft, GitBranch, Puzzle,
-  BookOpen, Sparkles
+  Sparkles
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -19,18 +19,76 @@ import { SettingsPanel } from "@/components/studio/SettingsPanel";
 import { StatusBar } from "@/components/studio/StatusBar";
 import { SourceControlView } from "@/components/studio/SourceControl";
 import { ExtensionsView } from "@/components/studio/Extensions";
-import { NotebookView } from "@/components/studio/Notebook";
 import { CommandPalette } from "@/components/studio/editor/CommandPalette";
 import type { OnMount } from "@monaco-editor/react";
 
-type StudioView = "code" | "search" | "model" | "data" | "dashboard" | "deploy" | "user" | "settings" | "git" | "extensions" | "notebook" | "copilot";
+type StudioView = "code" | "search" | "model" | "data" | "dashboard" | "deploy" | "user" | "settings" | "git" | "extensions" | "copilot";
+
+export interface EditorSettings {
+  fontSize: number;
+  tabSize: number;
+  wordWrap: "on" | "off";
+  minimap: boolean;
+  lineNumbers: "on" | "off";
+  autoComplete: boolean;
+  suggestionDelay: number;
+  fontFamily: string;
+  cursorBlinking: "smooth" | "blink" | "solid";
+  renderLineHighlight: "none" | "gutter" | "line" | "all";
+  formatOnPaste: boolean;
+  formatOnSave: boolean;
+}
+
+export interface EditorShortcut {
+  id: string;
+  action: string;
+  keys: string;
+  keysRaw: string;
+  defaultKeys: string;
+  defaultKeysRaw: string;
+}
+
+const DEFAULT_SETTINGS: EditorSettings = {
+  fontSize: 13,
+  tabSize: 4,
+  wordWrap: "off",
+  minimap: true,
+  lineNumbers: "on",
+  autoComplete: true,
+  suggestionDelay: 300,
+  fontFamily: "'Fira Code', 'Cascadia Code', 'Consolas', monospace",
+  cursorBlinking: "smooth",
+  renderLineHighlight: "line",
+  formatOnPaste: true,
+  formatOnSave: false,
+};
+
+const DEFAULT_SHORTCUTS: EditorShortcut[] = [
+  { id: "file.save", action: "Save File", keys: "⌘ + S", keysRaw: "meta+s", defaultKeys: "⌘ + S", defaultKeysRaw: "meta+s" },
+  { id: "run.code", action: "Run Code", keys: "⌘ + R", keysRaw: "meta+r", defaultKeys: "⌘ + R", defaultKeysRaw: "meta+r" },
+  { id: "view.terminal", action: "Toggle Terminal", keys: "⌘ + J", keysRaw: "meta+j", defaultKeys: "⌘ + J", defaultKeysRaw: "meta+j" },
+  { id: "palette.open", action: "Open Command Palette", keys: "⌘ + ⇧ + P", keysRaw: "meta+shift+p", defaultKeys: "⌘ + ⇧ + P", defaultKeysRaw: "meta+shift+p" },
+  { id: "view.search", action: "Search in Files", keys: "⌘ + ⇧ + F", keysRaw: "meta+shift+f", defaultKeys: "⌘ + ⇧ + F", defaultKeysRaw: "meta+shift+f" },
+  { id: "view.git", action: "Source Control", keys: "⌘ + ⇧ + G", keysRaw: "meta+shift+g", defaultKeys: "⌘ + ⇧ + G", defaultKeysRaw: "meta+shift+g" },
+  { id: "view.extensions", action: "Extensions", keys: "⌘ + ⇧ + X", keysRaw: "meta+shift+x", defaultKeys: "⌘ + ⇧ + X", defaultKeysRaw: "meta+shift+x" },
+  { id: "view.explorer", action: "Explorer", keys: "⌘ + ⇧ + E", keysRaw: "meta+shift+e", defaultKeys: "⌘ + ⇧ + E", defaultKeysRaw: "meta+shift+e" },
+  { id: "settings.open", action: "Open Settings", keys: "⌘ + ,", keysRaw: "meta+comma", defaultKeys: "⌘ + ,", defaultKeysRaw: "meta+comma" },
+  { id: "copilot.toggle", action: "Toggle AI Copilot", keys: "⌘ + ⇧ + A", keysRaw: "meta+shift+a", defaultKeys: "⌘ + ⇧ + A", defaultKeysRaw: "meta+shift+a" },
+  { id: "view.split", action: "Split Editor", keys: "⌘ + \\", keysRaw: "meta+backslash", defaultKeys: "⌘ + \\", defaultKeysRaw: "meta+backslash" },
+  { id: "editor.formatDocument", action: "Format Document", keys: "⇧ + ⌥ + F", keysRaw: "shift+alt+f", defaultKeys: "⇧ + ⌥ + F", defaultKeysRaw: "shift+alt+f" },
+  { id: "editor.toggleComment", action: "Toggle Comment", keys: "⌘ + /", keysRaw: "meta+slash", defaultKeys: "⌘ + /", defaultKeysRaw: "meta+slash" },
+  { id: "editor.find", action: "Find in File", keys: "⌘ + F", keysRaw: "meta+f", defaultKeys: "⌘ + F", defaultKeysRaw: "meta+f" },
+  { id: "editor.goToLine", action: "Go to Line", keys: "⌘ + G", keysRaw: "meta+g", defaultKeys: "⌘ + G", defaultKeysRaw: "meta+g" },
+  { id: "view.wordWrap", action: "Toggle Word Wrap", keys: "⌥ + Z", keysRaw: "alt+z", defaultKeys: "⌥ + Z", defaultKeysRaw: "alt+z" },
+  { id: "view.minimap", action: "Toggle Minimap", keys: "⌘ + ⇧ + M", keysRaw: "meta+shift+m", defaultKeys: "⌘ + ⇧ + M", defaultKeysRaw: "meta+shift+m" },
+  { id: "view.lineNumbers", action: "Toggle Line Numbers", keys: "⌘ + ⇧ + L", keysRaw: "meta+shift+l", defaultKeys: "⌘ + ⇧ + L", defaultKeysRaw: "meta+shift+l" },
+];
 
 const sidebarIcons: { id: StudioView; icon: typeof Code; label: string }[] = [
   { id: "code", icon: Code, label: "Explorer (⌘⇧E)" },
   { id: "search", icon: Search, label: "Search (⌘⇧F)" },
   { id: "git", icon: GitBranch, label: "Source Control (⌘⇧G)" },
   { id: "extensions", icon: Puzzle, label: "Extensions (⌘⇧X)" },
-  { id: "notebook", icon: BookOpen, label: "Notebook (Python + JS)" },
   { id: "model", icon: Boxes, label: "Model Builder" },
   { id: "data", icon: Database, label: "Data Hub" },
   { id: "dashboard", icon: BarChart3, label: "Dashboard" },
@@ -49,7 +107,8 @@ const Studio = () => {
   const [editorInfo, setEditorInfo] = useState({ line: 1, col: 1, language: "Python" });
   const [generatedCode, setGeneratedCode] = useState<string | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
-  const [editorSettingsCommand, setEditorSettingsCommand] = useState<string | null>(null);
+  const [editorSettings, setEditorSettings] = useState<EditorSettings>(DEFAULT_SETTINGS);
+  const [shortcuts, setShortcuts] = useState<EditorShortcut[]>(DEFAULT_SHORTCUTS);
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
 
   const cycleTheme = () => {
@@ -77,20 +136,20 @@ const Studio = () => {
   const handlePaletteAction = useCallback((actionId: string) => {
     switch (actionId) {
       case "file.save":
-        window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", metaKey: true, ctrlKey: true, bubbles: true }));
+        window.dispatchEvent(new CustomEvent("studio:saveFile"));
         break;
       case "view.terminal":
-        window.dispatchEvent(new KeyboardEvent("keydown", { key: "j", metaKey: true, ctrlKey: true, bubbles: true }));
+        window.dispatchEvent(new CustomEvent("studio:toggleTerminal"));
         break;
       case "view.search": setActiveView("search"); break;
       case "view.git": setActiveView("git"); break;
       case "view.extensions": setActiveView("extensions"); break;
       case "view.explorer": setActiveView("code"); break;
       case "run.code":
-        window.dispatchEvent(new KeyboardEvent("keydown", { key: "r", metaKey: true, ctrlKey: true, bubbles: true }));
+        window.dispatchEvent(new CustomEvent("studio:runCode"));
         break;
       case "run.clearTerminal":
-        window.dispatchEvent(new KeyboardEvent("keydown", { key: "l", metaKey: true, ctrlKey: true, bubbles: true }));
+        window.dispatchEvent(new CustomEvent("studio:clearTerminal"));
         break;
       case "nav.modelBuilder": setActiveView("model"); break;
       case "nav.dataHub": setActiveView("data"); break;
@@ -101,55 +160,83 @@ const Studio = () => {
       case "theme.dark": setTheme("dark"); break;
       case "theme.light": setTheme("light"); break;
       case "theme.system": setTheme("system"); break;
-      // Wire Monaco toggle commands to actually update editor options
       case "view.minimap":
+        setEditorSettings(prev => ({ ...prev, minimap: !prev.minimap }));
+        break;
       case "view.wordWrap":
+        setEditorSettings(prev => ({ ...prev, wordWrap: prev.wordWrap === "off" ? "on" : "off" }));
+        break;
       case "view.lineNumbers":
-        setEditorSettingsCommand(actionId);
+        setEditorSettings(prev => ({ ...prev, lineNumbers: prev.lineNumbers === "on" ? "off" : "on" }));
+        break;
+      case "view.split":
+        window.dispatchEvent(new CustomEvent("studio:toggleSplit"));
+        break;
+      case "file.new":
+        window.dispatchEvent(new CustomEvent("studio:newFile"));
+        break;
+      case "file.newFolder":
+        window.dispatchEvent(new CustomEvent("studio:newFolder"));
+        break;
+      case "file.closeTab":
+        window.dispatchEvent(new CustomEvent("studio:closeTab"));
+        break;
+      case "file.saveAll":
+        window.dispatchEvent(new CustomEvent("studio:saveFile"));
         break;
       default: break;
     }
   }, [setTheme]);
 
-  // Global keyboard shortcuts
+  // Matches a KeyboardEvent against a shortcut's keysRaw string
+  const matchShortcut = useCallback((e: KeyboardEvent, keysRaw: string): boolean => {
+    const parts = keysRaw.split("+");
+    const needsMeta = parts.includes("meta");
+    const needsShift = parts.includes("shift");
+    const needsAlt = parts.includes("alt");
+    const needsCtrl = parts.includes("ctrl");
+    const key = parts[parts.length - 1];
+    const eKey = e.key === "," ? "comma" : e.key === "\\" ? "backslash" : e.key === "/" ? "slash" : e.key.toLowerCase();
+    return (
+      (needsMeta ? (e.metaKey || e.ctrlKey) : !e.metaKey && !e.ctrlKey) &&
+      (needsShift ? e.shiftKey : !e.shiftKey) &&
+      (needsAlt ? e.altKey : !e.altKey) &&
+      (needsCtrl ? e.ctrlKey : true) &&
+      eKey === key
+    );
+  }, []);
+
+  // Dynamic keyboard handler driven by shortcuts state
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === "p") {
-        e.preventDefault();
-        setCommandPaletteOpen(true);
-      }
-      if (e.key === "F1") {
-        e.preventDefault();
-        setCommandPaletteOpen(true);
-      }
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === "f") {
-        e.preventDefault();
-        setActiveView("search");
-      }
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === "g") {
-        e.preventDefault();
-        setActiveView("git");
-      }
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === "x") {
-        e.preventDefault();
-        setActiveView("extensions");
-      }
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === "e") {
-        e.preventDefault();
-        setActiveView("code");
-      }
-      if ((e.metaKey || e.ctrlKey) && e.key === ",") {
-        e.preventDefault();
-        setActiveView("settings");
-      }
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === "a") {
-        e.preventDefault();
-        setActiveView(prev => prev === "copilot" ? "code" : "copilot");
+      // Always open command palette on F1
+      if (e.key === "F1") { e.preventDefault(); setCommandPaletteOpen(true); return; }
+
+      for (const sc of shortcuts) {
+        if (matchShortcut(e, sc.keysRaw)) {
+          e.preventDefault();
+          switch (sc.id) {
+            case "palette.open": setCommandPaletteOpen(true); break;
+            case "view.search": setActiveView("search"); break;
+            case "view.git": setActiveView("git"); break;
+            case "view.extensions": setActiveView("extensions"); break;
+            case "view.explorer": setActiveView("code"); break;
+            case "settings.open": setActiveView("settings"); break;
+            case "copilot.toggle": setActiveView(prev => prev === "copilot" ? "code" : "copilot"); break;
+            case "view.minimap": setEditorSettings(p => ({ ...p, minimap: !p.minimap })); break;
+            case "view.wordWrap": setEditorSettings(p => ({ ...p, wordWrap: p.wordWrap === "off" ? "on" : "off" })); break;
+            case "view.lineNumbers": setEditorSettings(p => ({ ...p, lineNumbers: p.lineNumbers === "on" ? "off" : "on" })); break;
+            default:
+              // Delegate others to the CodeEditor via custom events
+              window.dispatchEvent(new CustomEvent(`studio:shortcut:${sc.id}`));
+          }
+          return;
+        }
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, []);
+  }, [shortcuts, matchShortcut]);
 
   const isCodeView = activeView === "code" || activeView === "search" || activeView === "copilot";
   const showCopilot = activeView === "copilot";
@@ -165,8 +252,8 @@ const Studio = () => {
             onCursorChange={handleCursorChange}
             generatedCode={generatedCode}
             editorRefCallback={handleEditorRef}
-            editorSettingsCommand={editorSettingsCommand}
-            onEditorSettingsHandled={() => setEditorSettingsCommand(null)}
+            editorSettings={editorSettings}
+            onEditorSettingsChange={setEditorSettings}
             showCopilot={showCopilot}
           />
         );
@@ -175,11 +262,18 @@ const Studio = () => {
       case "dashboard": return <DashboardView />;
       case "deploy": return <DeploymentView />;
       case "user": return <AccountPanel />;
-      case "settings": return <SettingsPanel />;
+      case "settings": return (
+        <SettingsPanel
+          settings={editorSettings}
+          onSettingsChange={setEditorSettings}
+          shortcuts={shortcuts}
+          onShortcutsChange={setShortcuts}
+          defaultShortcuts={DEFAULT_SHORTCUTS}
+        />
+      );
       case "git": return <SourceControlView />;
       case "extensions": return <ExtensionsView />;
-      case "notebook": return <NotebookView />;
-      default: return <CodeEditorView onCursorChange={handleCursorChange} generatedCode={generatedCode} editorRefCallback={handleEditorRef} />;
+      default: return <CodeEditorView onCursorChange={handleCursorChange} generatedCode={generatedCode} editorRefCallback={handleEditorRef} editorSettings={editorSettings} onEditorSettingsChange={setEditorSettings} />;
     }
   };
 
@@ -260,7 +354,7 @@ const Studio = () => {
               <Tooltip key={item.id} delayDuration={300}>
                 <TooltipTrigger asChild>
                   <button
-                    onClick={() => setActiveView(item.id)}
+                    onClick={() => setActiveView(prev => prev === item.id ? "code" : item.id)}
                     className={`h-10 w-10 flex items-center justify-center rounded-lg transition-colors ${
                       activeView === item.id
                         ? "text-studio-icon-active bg-primary/10"
