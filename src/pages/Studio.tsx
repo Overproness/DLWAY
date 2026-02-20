@@ -1,29 +1,33 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { useTheme } from "@/hooks/use-theme";
 import {
   Code, Search, Boxes, Database, BarChart3, Rocket,
-  User, Settings, Sun, Moon, Monitor, ChevronLeft
+  User, Settings, Sun, Moon, Monitor, ChevronLeft, GitBranch, Puzzle
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { CodeEditorView } from "@/components/studio/CodeEditor";
 import { ModelBuilderView } from "@/components/studio/ModelBuilder";
-
 import { DataHubView } from "@/components/studio/DataHub";
 import { DashboardView } from "@/components/studio/Dashboard";
 import { DeploymentView } from "@/components/studio/Deployment";
 import { AccountPanel } from "@/components/studio/AccountPanel";
 import { SettingsPanel } from "@/components/studio/SettingsPanel";
 import { StatusBar } from "@/components/studio/StatusBar";
+import { SourceControlView } from "@/components/studio/SourceControl";
+import { ExtensionsView } from "@/components/studio/Extensions";
+import { CommandPalette } from "@/components/studio/editor/CommandPalette";
+import type { OnMount } from "@monaco-editor/react";
 
-type StudioView = "code" | "search" | "model" | "data" | "dashboard" | "deploy" | "user" | "settings";
+type StudioView = "code" | "search" | "model" | "data" | "dashboard" | "deploy" | "user" | "settings" | "git" | "extensions";
 
 const sidebarIcons: { id: StudioView; icon: typeof Code; label: string }[] = [
-  { id: "code", icon: Code, label: "Explorer" },
-  { id: "search", icon: Search, label: "Search" },
+  { id: "code", icon: Code, label: "Explorer (⌘⇧E)" },
+  { id: "search", icon: Search, label: "Search (⌘⇧F)" },
+  { id: "git", icon: GitBranch, label: "Source Control (⌘⇧G)" },
+  { id: "extensions", icon: Puzzle, label: "Extensions (⌘⇧X)" },
   { id: "model", icon: Boxes, label: "Model Builder" },
   { id: "data", icon: Database, label: "Data Hub" },
   { id: "dashboard", icon: BarChart3, label: "Dashboard" },
@@ -32,7 +36,7 @@ const sidebarIcons: { id: StudioView; icon: typeof Code; label: string }[] = [
 
 const bottomIcons: { id: StudioView; icon: typeof User; label: string }[] = [
   { id: "user", icon: User, label: "Account" },
-  { id: "settings", icon: Settings, label: "Settings" },
+  { id: "settings", icon: Settings, label: "Settings (⌘,)" },
 ];
 
 const Studio = () => {
@@ -40,6 +44,8 @@ const Studio = () => {
   const { theme, setTheme, resolvedTheme } = useTheme();
   const [editorInfo, setEditorInfo] = useState({ line: 1, col: 1, language: "Python" });
   const [generatedCode, setGeneratedCode] = useState<string | null>(null);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
 
   const cycleTheme = () => {
     if (theme === "system") setTheme("dark");
@@ -58,30 +64,122 @@ const Studio = () => {
     setActiveView("code");
   }, []);
 
+  const handleEditorRef = useCallback((ref: Parameters<OnMount>[0] | null) => {
+    editorRef.current = ref;
+  }, []);
+
+  // Command palette action handler
+  const handlePaletteAction = useCallback((actionId: string) => {
+    switch (actionId) {
+      case "file.save":
+        // CodeEditor handles this via global Cmd+S
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", metaKey: true, ctrlKey: true, bubbles: true }));
+        break;
+      case "view.terminal":
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "j", metaKey: true, ctrlKey: true, bubbles: true }));
+        break;
+      case "view.search": setActiveView("search"); break;
+      case "view.git": setActiveView("git"); break;
+      case "view.extensions": setActiveView("extensions"); break;
+      case "view.explorer": setActiveView("code"); break;
+      case "run.code":
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "r", metaKey: true, ctrlKey: true, bubbles: true }));
+        break;
+      case "run.clearTerminal":
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "l", metaKey: true, ctrlKey: true, bubbles: true }));
+        break;
+      case "nav.modelBuilder": setActiveView("model"); break;
+      case "nav.dataHub": setActiveView("data"); break;
+      case "nav.dashboard": setActiveView("dashboard"); break;
+      case "nav.deploy": setActiveView("deploy"); break;
+      case "settings.open": setActiveView("settings"); break;
+      case "account.open": setActiveView("user"); break;
+      case "theme.dark": setTheme("dark"); break;
+      case "theme.light": setTheme("light"); break;
+      case "theme.system": setTheme("system"); break;
+      case "view.split":
+      case "view.minimap":
+      case "view.wordWrap":
+      case "view.lineNumbers":
+        // These are handled by Monaco directly via triggerMonaco in the palette
+        break;
+      default: break;
+    }
+  }, [setTheme]);
+
+  // Global keyboard shortcuts: Cmd+Shift+P / F1 → command palette
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === "p") {
+        e.preventDefault();
+        setCommandPaletteOpen(true);
+      }
+      if (e.key === "F1") {
+        e.preventDefault();
+        setCommandPaletteOpen(true);
+      }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === "f") {
+        e.preventDefault();
+        setActiveView("search");
+      }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === "g") {
+        e.preventDefault();
+        setActiveView("git");
+      }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === "x") {
+        e.preventDefault();
+        setActiveView("extensions");
+      }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === "e") {
+        e.preventDefault();
+        setActiveView("code");
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === ",") {
+        e.preventDefault();
+        setActiveView("settings");
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, []);
+
   const renderView = () => {
+    const _isCodeView = activeView === "code" || activeView === "search";
     switch (activeView) {
       case "code":
       case "search":
-        return <CodeEditorView showSearch={activeView === "search"} onCursorChange={handleCursorChange} generatedCode={generatedCode} />;
-      case "model":
-        return <ModelBuilderView onGenerateCode={handleGenerateCode} />;
-      case "data":
-        return <DataHubView />;
-      case "dashboard":
-        return <DashboardView />;
-      case "deploy":
-        return <DeploymentView />;
-      case "user":
-        return <AccountPanel />;
-      case "settings":
-        return <SettingsPanel />;
-      default:
-        return <CodeEditorView onCursorChange={handleCursorChange} generatedCode={generatedCode} />;
+        return (
+          <CodeEditorView
+            showSearch={activeView === "search"}
+            onCursorChange={handleCursorChange}
+            generatedCode={generatedCode}
+            editorRefCallback={handleEditorRef}
+          />
+        );
+      case "model": return <ModelBuilderView onGenerateCode={handleGenerateCode} />;
+      case "data": return <DataHubView />;
+      case "dashboard": return <DashboardView />;
+      case "deploy": return <DeploymentView />;
+      case "user": return <AccountPanel />;
+      case "settings": return <SettingsPanel />;
+      case "git": return <SourceControlView />;
+      case "extensions": return <ExtensionsView />;
+      default: return <CodeEditorView onCursorChange={handleCursorChange} generatedCode={generatedCode} editorRefCallback={handleEditorRef} />;
     }
   };
 
+  const isCodeView = activeView === "code" || activeView === "search";
+
   return (
     <div className="h-screen flex flex-col bg-studio-bg overflow-hidden">
+      {/* Command Palette */}
+      <CommandPalette
+        open={commandPaletteOpen}
+        onOpenChange={setCommandPaletteOpen}
+        editorRef={editorRef}
+        onAction={handlePaletteAction}
+      />
+
       {/* Top Bar */}
       <header className="h-12 bg-studio-panel border-b border-studio-border flex items-center justify-between px-3 shrink-0">
         <div className="flex items-center gap-3">
@@ -96,10 +194,14 @@ const Studio = () => {
         </div>
 
         <div className="flex-1 max-w-md mx-4">
-          <Input
-            placeholder="⌘K  Search commands..."
-            className="h-7 text-xs bg-studio-bg border-studio-border text-center"
-          />
+          <button
+            className="w-full h-7 text-xs bg-studio-bg border border-studio-border rounded-md text-muted-foreground hover:border-primary/50 hover:text-foreground transition-colors flex items-center px-3 gap-2"
+            onClick={() => setCommandPaletteOpen(true)}
+          >
+            <Search className="h-3 w-3 shrink-0" />
+            <span className="flex-1 text-left">Search commands...</span>
+            <kbd className="text-[9px] font-mono bg-muted px-1 py-0.5 rounded">⌘⇧P</kbd>
+          </button>
         </div>
 
         <div className="flex items-center gap-2">
@@ -125,9 +227,9 @@ const Studio = () => {
                 <TooltipTrigger asChild>
                   <button
                     onClick={() => setActiveView(item.id)}
-                    className={`h-10 w-10 flex items-center justify-center rounded-lg transition-colors ${
+                    className={`h-10 w-10 flex items-center justify-center rounded-lg transition-colors relative ${
                       activeView === item.id
-                        ? "text-studio-icon-active bg-primary/10"
+                        ? "text-studio-icon-active bg-primary/10 border-l-2 border-primary"
                         : "text-studio-icon hover:text-foreground hover:bg-muted"
                     }`}
                   >
@@ -171,9 +273,9 @@ const Studio = () => {
 
       {/* Status Bar */}
       <StatusBar
-        line={activeView === "code" || activeView === "search" ? editorInfo.line : 1}
-        col={activeView === "code" || activeView === "search" ? editorInfo.col : 1}
-        language={activeView === "code" || activeView === "search" ? editorInfo.language : "Python"}
+        line={isCodeView ? editorInfo.line : 1}
+        col={isCodeView ? editorInfo.col : 1}
+        language={isCodeView ? editorInfo.language : "Python"}
       />
     </div>
   );
