@@ -681,6 +681,7 @@ export function CodeEditorView({
   editorSettings,
   onEditorSettingsChange,
   showCopilot = false,
+  sharedDataset = null,
 }: {
   showSearch?: boolean;
   onCursorChange?: (info: CodeEditorExports) => void;
@@ -689,6 +690,7 @@ export function CodeEditorView({
   editorSettings?: EditorSettings;
   onEditorSettingsChange?: (s: EditorSettings) => void;
   showCopilot?: boolean;
+  sharedDataset?: { name: string; headers: string[]; rows: (string | number)[][]; records: Record<string, string | number>[] } | null;
 }) {
   const { resolvedTheme } = useTheme();
 

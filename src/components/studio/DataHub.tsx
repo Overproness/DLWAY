@@ -79,7 +79,7 @@ const preprocessOps = [
   { name: "One-Hot Encode", desc: "Categorical → binary" },
 ];
 
-// ─── Shared Dataset type (mirrors Studio.tsx) ────────────────────────────────
+// ─── Types (mirrored from Studio.tsx) ────────────────────────────────────────
 interface SharedDataset {
   name: string;
   headers: string[];
@@ -87,14 +87,27 @@ interface SharedDataset {
   records: Record<string, string | number>[];
 }
 
+export interface DataSource extends SharedDataset {
+  id: string;
+  folderPath?: string;
+  addedAt: number;
+}
+
+export interface DataRegistry {
+  sources: DataSource[];
+  activeId: string | null;
+}
+
 interface DataHubViewProps {
-  onDatasetChange?: (dataset: SharedDataset | null) => void;
+  dataRegistry: DataRegistry;
+  onDataRegistryChange: React.Dispatch<React.SetStateAction<DataRegistry>>;
 }
 
 // ─── Main Component ───────────────────────────────────────────────────────────
-export function DataHubView({ onDatasetChange }: DataHubViewProps) {
-  const [loadedFiles, setLoadedFiles] = useState<LoadedFile[]>([]);
-  const [selectedFile, setSelectedFile] = useState<LoadedFile | null>(null);
+export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewProps) {
+  // Internal file list keeps full LoadedFile shape (with file/text/parsed)
+  const [internalFiles, setInternalFiles] = useState<LoadedFile[]>([]);
+  const [selectedInternalFile, setSelectedInternalFile] = useState<LoadedFile | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [selectedOps, setSelectedOps] = useState<string[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -104,7 +117,40 @@ export function DataHubView({ onDatasetChange }: DataHubViewProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
 
-  // ─── Load file content ─────────────────────────────────────────────────────
+  // Expose stable aliases for the rest of the component
+  const loadedFiles = internalFiles;
+  const selectedFile = selectedInternalFile;
+
+  // Helper to generate short IDs
+  const genId = () => Date.now().toString(36) + Math.random().toString(36).slice(2);
+
+  // ─── Emit a LoadedFile (if it has parsed data) to the registry ───────────
+  const emitToRegistry = useCallback((f: LoadedFile, id: string) => {
+    if (!f.parsed) return;
+    const records = f.parsed.rows.map(row => {
+      const rec: Record<string, string | number> = {};
+      f.parsed!.headers.forEach((h, i) => { rec[h] = row[i]; });
+      return rec;
+    });
+    const source: DataSource = {
+      id,
+      name: f.name,
+      folderPath: f.folder,
+      headers: f.parsed.headers,
+      rows: f.parsed.rows,
+      records,
+      addedAt: Date.now(),
+    };
+    onDataRegistryChange(prev => {
+      const existingIdx = prev.sources.findIndex(s => s.id === id);
+      const sources = existingIdx >= 0
+        ? prev.sources.map((s, i) => i === existingIdx ? source : s)
+        : [...prev.sources, source];
+      return { sources, activeId: id };
+    });
+  }, [onDataRegistryChange]);
+
+  // ─── Load file content ────────────────────────────────────────────────────
   const addFile = useCallback(async (file: File, folder?: string) => {
     const ext = file.name.split(".").pop()?.toLowerCase() || "";
     const isCsv = ext === "csv";
@@ -126,29 +172,32 @@ export function DataHubView({ onDatasetChange }: DataHubViewProps) {
       if (isTsv) loaded.parsed = parseTSV(text);
     }
 
-    setLoadedFiles(prev => {
-      // Avoid duplicates
+    const id = genId();
+    setInternalFiles(prev => {
       if (prev.find(f => f.name === file.name && f.folder === folder)) return prev;
       return [...prev, loaded];
     });
-    return loaded;
-  }, []);
+    if (loaded.parsed) emitToRegistry(loaded, id);
+    return { loaded, id };
+  }, [emitToRegistry]);
 
-  // ─── Open files picker ─────────────────────────────────────────────────────
+  // ─── Open files picker ────────────────────────────────────────────────────
   const handleOpenFiles = async () => {
     setIsLoading(true);
     try {
       if ("showOpenFilePicker" in window) {
         const handles = await (window as any).showOpenFilePicker({
           multiple: true,
-          types: [
-            { description: "Data Files", accept: { "*/*": [".csv", ".tsv", ".json", ".txt", ".xlsx", ".npz", ".parquet", ".py", ".md"] } }
-          ]
+          types: [{ description: "Data Files", accept: { "*/*": [".csv", ".tsv", ".json", ".txt", ".xlsx", ".npz", ".parquet", ".py", ".md"] } }]
         });
         for (const handle of handles) {
           const file = await handle.getFile();
-          const loaded = await addFile(file);
-          setSelectedFile(loaded);
+          const { loaded } = await addFile(file);
+          setSelectedInternalFile(loaded);
+          if (loaded.parsed) {
+            setHeaders(loaded.parsed.headers);
+            setRows(loaded.parsed.rows);
+          }
         }
       } else {
         fileInputRef.current?.click();
@@ -157,21 +206,27 @@ export function DataHubView({ onDatasetChange }: DataHubViewProps) {
     setIsLoading(false);
   };
 
-  // ─── Open folder picker ────────────────────────────────────────────────────
+  // ─── Open folder picker ───────────────────────────────────────────────────
   const handleOpenFolder = async () => {
     setIsLoading(true);
     try {
       if ("showDirectoryPicker" in window) {
         const dirHandle = await (window as any).showDirectoryPicker();
-        let firstFile: LoadedFile | null = null;
+        let firstLoaded: LoadedFile | null = null;
         for await (const [, handle] of dirHandle.entries()) {
           if (handle.kind === "file") {
             const file = await handle.getFile();
-            const loaded = await addFile(file, dirHandle.name);
-            if (!firstFile) firstFile = loaded;
+            const { loaded } = await addFile(file, dirHandle.name);
+            if (!firstLoaded) firstLoaded = loaded;
           }
         }
-        if (firstFile) setSelectedFile(firstFile);
+        if (firstLoaded) {
+          setSelectedInternalFile(firstLoaded);
+          if (firstLoaded.parsed) {
+            setHeaders(firstLoaded.parsed.headers);
+            setRows(firstLoaded.parsed.rows);
+          }
+        }
       } else {
         fileInputRef.current?.click();
       }
@@ -179,47 +234,56 @@ export function DataHubView({ onDatasetChange }: DataHubViewProps) {
     setIsLoading(false);
   };
 
-  // ─── Fallback input handler ────────────────────────────────────────────────
+  // ─── Fallback input handler ───────────────────────────────────────────────
   const handleInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     setIsLoading(true);
     let firstLoaded: LoadedFile | null = null;
     for (const file of files) {
-      const loaded = await addFile(file);
+      const { loaded } = await addFile(file);
       if (!firstLoaded) firstLoaded = loaded;
     }
-    if (firstLoaded) setSelectedFile(firstLoaded);
+    if (firstLoaded) {
+      setSelectedInternalFile(firstLoaded);
+      if (firstLoaded.parsed) {
+        setHeaders(firstLoaded.parsed.headers);
+        setRows(firstLoaded.parsed.rows);
+      }
+    }
     setIsLoading(false);
     e.target.value = "";
   };
 
   const selectFile = (f: LoadedFile) => {
-    setSelectedFile(f);
+    setSelectedInternalFile(f);
     if (f.parsed) {
       setHeaders(f.parsed.headers);
       setRows(f.parsed.rows);
       setAppliedOps([]);
       setSelectedOps([]);
-      // Emit to Dashboard via Studio-level state
-      const records = f.parsed.rows.map(row => {
-        const rec: Record<string, string | number> = {};
-        f.parsed!.headers.forEach((h, i) => { rec[h] = row[i]; });
-        return rec;
-      });
-      onDatasetChange?.({ name: f.name, headers: f.parsed.headers, rows: f.parsed.rows, records });
+      // Find or create a registry id for this file
+      const existing = dataRegistry.sources.find(s => s.name === f.name && s.folderPath === f.folder);
+      const id = existing?.id ?? genId();
+      emitToRegistry(f, id);
     } else {
-      onDatasetChange?.(null);
+      // Select without parsed data — keep registry but change activeId to null
+      onDataRegistryChange(prev => ({ ...prev, activeId: null }));
     }
   };
 
-  const removeFile = (name: string) => {
-    setLoadedFiles(prev => prev.filter(f => f.name !== name));
-    if (selectedFile?.name === name) {
-      setSelectedFile(null);
+  const removeFile = (name: string, folder?: string) => {
+    setInternalFiles(prev => prev.filter(f => !(f.name === name && f.folder === folder)));
+    if (selectedFile?.name === name && selectedFile?.folder === folder) {
+      setSelectedInternalFile(null);
       setHeaders([]);
       setRows([]);
-      onDatasetChange?.(null);
     }
+    // Remove from registry
+    onDataRegistryChange(prev => {
+      const sources = prev.sources.filter(s => !(s.name === name && s.folderPath === folder));
+      const activeId = prev.activeId && sources.find(s => s.id === prev.activeId) ? prev.activeId : (sources[0]?.id ?? null);
+      return { sources, activeId };
+    });
   };
 
   // ─── Preprocessing (same logic as before) ──────────────────────────────────
@@ -415,9 +479,10 @@ export function DataHubView({ onDatasetChange }: DataHubViewProps) {
               >
                 <FileText className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">{f.name}</span>
+                {f.folder && <span className="text-[9px] text-muted-foreground/40 shrink-0 truncate max-w-[40px]">{f.folder}/</span>}
               </button>
               <span className="text-[10px] text-muted-foreground/50 shrink-0">{formatBytes(f.file.size)}</span>
-              <button onClick={() => removeFile(f.name)} className="h-4 w-4 flex items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:text-destructive">
+              <button onClick={() => removeFile(f.name, f.folder)} className="h-4 w-4 flex items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:text-destructive">
                 <X className="h-3 w-3" />
               </button>
             </div>
