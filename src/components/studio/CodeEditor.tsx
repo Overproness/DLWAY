@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { usePyodide } from "@/hooks/use-pyodide";
+import { useTFJS } from "@/hooks/use-tfjs";
 import type { EditorSettings } from "@/pages/Studio";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable";
@@ -11,7 +12,7 @@ import {
   ChevronRight, ChevronDown, Folder, FolderOpen,
   Play, Save, X, Loader2, Columns2, FileCode, FileJson, FileText,
   FileSpreadsheet, FileType, Plus, FolderPlus, CaseSensitive, WholeWord, Regex,
-  ChevronUp, Search, RefreshCw
+  ChevronUp, Search, RefreshCw, FolderOpen as FolderOpenIcon, FileUp, Zap, Terminal, PackageOpen
 } from "lucide-react";
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger
@@ -27,188 +28,232 @@ interface FileItem {
   language?: string;
 }
 
+// ─── Guess language from filename ────────────────────────────────────────────
+function guessLanguage(name: string): string {
+  const ext = name.split(".").pop()?.toLowerCase() || "";
+  const map: Record<string, string> = {
+    js: "javascript", ts: "typescript", jsx: "javascript", tsx: "typescript",
+    json: "json", md: "markdown", html: "html", css: "css", scss: "css",
+    txt: "text", csv: "csv", py: "python", yaml: "yaml", yml: "yaml",
+    sh: "shell", bash: "shell", env: "text", gitignore: "text",
+  };
+  return map[ext] || "text";
+}
+
+// ─── JS/TS TensorFlow.js Default Project ─────────────────────────────────────
 const INITIAL_FILE_TREE: FileItem[] = [
   {
     name: "src", type: "folder", children: [
-      { name: "train_model.py", type: "file", language: "python" },
-      { name: "layers.py", type: "file", language: "python" },
-      { name: "utils.py", type: "file", language: "python" },
-      { name: "config.json", type: "file", language: "json" },
+      { name: "model.js", type: "file", language: "javascript" },
+      { name: "train.js", type: "file", language: "javascript" },
+      { name: "data.js", type: "file", language: "javascript" },
     ]
   },
-  {
-    name: "data", type: "folder", children: [
-      { name: "mnist_train.csv", type: "file", language: "csv" },
-      { name: "mnist_test.csv", type: "file", language: "csv" },
-    ]
-  },
-  { name: "requirements.txt", type: "file", language: "text" },
+  { name: "index.js", type: "file", language: "javascript" },
+  { name: "package.json", type: "file", language: "json" },
   { name: "README.md", type: "file", language: "markdown" },
 ];
 
 const defaultFileContents: Record<string, string> = {
-  "train_model.py": `import torch
-import torch.nn as nn
-from torch.utils.data import DataLoader
-from torchvision import datasets, transforms
+  "index.js": `// Entry point — run this with: node index.js
+// Make sure to run 'npm install' first
 
-# Device configuration
-device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-print(f"Using device: {device}")
+const { train } = require('./src/train');
+train().catch(console.error);
+`,
 
-# Hyperparameters
-num_epochs = 10
-batch_size = 64
-learning_rate = 0.001
+  "src/model.js": `const tf = require('@tensorflow/tfjs');
 
-# MNIST dataset
-transform = transforms.Compose([
-    transforms.ToTensor(),
-    transforms.Normalize((0.1307,), (0.3081,))
-])
+/**
+ * Build a simple dense neural network for MNIST-like classification.
+ * Input: 784 features (28x28 pixels flattened)
+ * Output: 10 classes (digits 0–9)
+ */
+function createModel() {
+  const model = tf.sequential({
+    layers: [
+      tf.layers.dense({ inputShape: [784], units: 128, activation: 'relu', name: 'hidden1' }),
+      tf.layers.dropout({ rate: 0.2 }),
+      tf.layers.dense({ units: 64, activation: 'relu', name: 'hidden2' }),
+      tf.layers.dropout({ rate: 0.1 }),
+      tf.layers.dense({ units: 10, activation: 'softmax', name: 'output' }),
+    ]
+  });
 
-train_dataset = datasets.MNIST(
-    root='./data', train=True,
-    transform=transform, download=True
-)
+  model.compile({
+    optimizer: tf.train.adam(0.001),
+    loss: 'categoricalCrossentropy',
+    metrics: ['accuracy'],
+  });
 
-train_loader = DataLoader(
-    dataset=train_dataset,
-    batch_size=batch_size, shuffle=True
-)
+  return model;
+}
 
-# Neural Network Model
-class NeuralNet(nn.Module):
-    def __init__(self):
-        super(NeuralNet, self).__init__()
-        self.flatten = nn.Flatten()
-        self.layers = nn.Sequential(
-            nn.Linear(784, 512),
-            nn.ReLU(),
-            nn.Dropout(0.2),
-            nn.Linear(512, 256),
-            nn.ReLU(),
-            nn.Dropout(0.2),
-            nn.Linear(256, 10)
-        )
+module.exports = { createModel };
+`,
 
-    def forward(self, x):
-        x = self.flatten(x)
-        return self.layers(x)
+  "src/data.js": `const tf = require('@tensorflow/tfjs');
 
-model = NeuralNet().to(device)
-criterion = nn.CrossEntropyLoss()
-optimizer = torch.optim.Adam(
-    model.parameters(), lr=learning_rate
-)
+/**
+ * Generate synthetic training data that mimics MNIST.
+ * In a real project, you'd load actual MNIST data here.
+ */
+function generateData(numSamples = 1000) {
+  // Random pixel values [0, 1] for each of 784 pixels
+  const xs = tf.randomUniform([numSamples, 784]);
 
-# Training loop
-for epoch in range(num_epochs):
-    model.train()
-    running_loss = 0.0
-    correct = 0
-    total = 0
+  // Random one-hot labels for 10 classes
+  const labelIndices = tf.floor(tf.mul(tf.randomUniform([numSamples]), 10)).toInt();
+  const ys = tf.oneHot(labelIndices, 10).toFloat();
 
-    for i, (images, labels) in enumerate(train_loader):
-        images = images.to(device)
-        labels = labels.to(device)
+  return { xs, ys };
+}
 
-        outputs = model(images)
-        loss = criterion(outputs, labels)
+module.exports = { generateData };
+`,
 
-        optimizer.zero_grad()
-        loss.backward()
-        optimizer.step()
+  "src/train.js": `const tf = require('@tensorflow/tfjs');
+const { createModel } = require('./model');
+const { generateData } = require('./data');
 
-        running_loss += loss.item()
-        _, predicted = torch.max(outputs.data, 1)
-        total += labels.size(0)
-        correct += (predicted == labels).sum().item()
-
-    accuracy = 100 * correct / total
-    avg_loss = running_loss / len(train_loader)
-    print(f"Epoch [{epoch+1}/{num_epochs}]  "
-          f"Loss: {avg_loss:.4f}  "
-          f"Accuracy: {accuracy:.2f}%")
-
-print("Training complete!")
-torch.save(model.state_dict(), 'model.pth')`,
-  "layers.py": `import torch.nn as nn
-
-class ConvBlock(nn.Module):
-    def __init__(self, in_ch, out_ch, kernel=3):
-        super().__init__()
-        self.conv = nn.Conv2d(in_ch, out_ch, kernel, padding=1)
-        self.bn = nn.BatchNorm2d(out_ch)
-        self.relu = nn.ReLU(inplace=True)
-
-    def forward(self, x):
-        return self.relu(self.bn(self.conv(x)))`,
-  "utils.py": `import numpy as np
-import matplotlib.pyplot as plt
-
-def plot_training_history(losses, accuracies):
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4))
-    ax1.plot(losses, label='Loss')
-    ax1.set_xlabel('Epoch')
-    ax1.set_ylabel('Loss')
-    ax1.legend()
-    ax2.plot(accuracies, label='Accuracy')
-    ax2.set_xlabel('Epoch')
-    ax2.set_ylabel('Accuracy (%)')
-    ax2.legend()
-    plt.tight_layout()
-    plt.savefig('training_history.png')
-    print("Saved training_history.png")`,
-  "config.json": `{
-  "model_name": "mnist-classifier",
-  "version": "1.0.0",
-  "hyperparameters": {
-    "learning_rate": 0.001,
-    "batch_size": 64,
-    "epochs": 10,
-    "optimizer": "adam"
-  },
-  "architecture": {
-    "input_size": 784,
-    "hidden_layers": [512, 256],
-    "output_size": 10,
-    "dropout": 0.2,
-    "activation": "relu"
+async function setupBackend() {
+  // Try WebGPU first (Chrome 113+), then WebGL, then CPU
+  const backends = ['webgpu', 'webgl', 'cpu'];
+  for (const backend of backends) {
+    try {
+      await tf.setBackend(backend);
+      await tf.ready();
+      console.log(\`✓ Backend: \${tf.getBackend()}\`);
+      return;
+    } catch (e) {
+      console.warn(\`Backend \${backend} unavailable, trying next...\`);
+    }
   }
-}`,
-  "mnist_train.csv": `pixel_0,pixel_1,pixel_2,...,pixel_783,label
-0,0,0,...,0,5
-0,0,0,...,0,0
-0,0,0,...,0,4`,
-  "mnist_test.csv": `pixel_0,pixel_1,pixel_2,...,pixel_783,label
-0,0,0,...,0,7
-0,0,0,...,0,2`,
-  "requirements.txt": `torch>=2.0.0
-torchvision>=0.15.0
-numpy>=1.24.0
-matplotlib>=3.7.0
-tqdm>=4.65.0`,
-  "README.md": `# MNIST Classifier
+}
 
-A PyTorch neural network for handwritten digit classification.
+async function train() {
+  await setupBackend();
+  console.log(\`TensorFlow.js v\${tf.version.tfjs}\`);
 
-## Setup
+  const model = createModel();
+  console.log('\\nModel architecture:');
+  model.summary();
+
+  const SAMPLES = 2000;
+  const EPOCHS = 5;
+  const BATCH_SIZE = 64;
+
+  console.log(\`\\nGenerating \${SAMPLES} synthetic training samples...\`);
+  const { xs, ys } = generateData(SAMPLES);
+
+  console.log('Starting training...\\n');
+  await model.fit(xs, ys, {
+    epochs: EPOCHS,
+    batchSize: BATCH_SIZE,
+    validationSplit: 0.1,
+    shuffle: true,
+    callbacks: {
+      onEpochEnd: (epoch, logs) => {
+        const loss = logs.loss.toFixed(4);
+        const acc = (logs.acc * 100).toFixed(2);
+        const valLoss = logs.val_loss?.toFixed(4) ?? 'N/A';
+        const valAcc = logs.val_acc ? (logs.val_acc * 100).toFixed(2) + '%' : 'N/A';
+        console.log(
+          \`Epoch \${epoch + 1}/\${EPOCHS}  \` +
+          \`loss: \${loss}  acc: \${acc}%  \` +
+          \`val_loss: \${valLoss}  val_acc: \${valAcc}\`
+        );
+      },
+    },
+  });
+
+  console.log('\\n✓ Training complete!');
+
+  // Quick inference test
+  const testInput = tf.randomUniform([1, 784]);
+  const prediction = model.predict(testInput);
+  const classIndex = prediction.argMax(-1).dataSync()[0];
+  console.log(\`Test prediction: class \${classIndex}\`);
+
+  // Clean up tensors
+  xs.dispose();
+  ys.dispose();
+  testInput.dispose();
+  prediction.dispose();
+
+  console.log(\`\\nMemory: \${JSON.stringify(tf.memory())}\`);
+}
+
+module.exports = { train };
+`,
+
+  "package.json": `{
+  "name": "tensorflow-js-starter",
+  "version": "1.0.0",
+  "description": "TensorFlow.js neural network with WebGPU acceleration",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "train": "node src/train.js",
+    "dev": "node --watch index.js"
+  },
+  "dependencies": {
+    "@tensorflow/tfjs": "^4.17.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
+`,
+
+  "README.md": `# TensorFlow.js Starter
+
+A neural network trained in your browser using TensorFlow.js with **WebGPU acceleration**.
+
+## Quick Start
+
 \`\`\`bash
-pip install -r requirements.txt
-python src/train_model.py
+# Install dependencies (simulated — TF.js is loaded from CDN at runtime)
+npm install
+
+# Run the training script
+node src/train.js
+
+# Or run via entry point
+node index.js
 \`\`\`
 
 ## Architecture
-- Input: 28x28 grayscale images
-- Dense layers: 784 → 512 → 256 → 10
-- Dropout: 0.2
-- Optimizer: Adam (lr=0.001)`,
+
+- **Input**: 784 features (28×28 flattened pixels)
+- **Hidden layers**: 128 → 64 units (ReLU + Dropout)
+- **Output**: 10 classes (Softmax)
+- **Optimizer**: Adam (lr=0.001)
+- **Backend**: WebGPU > WebGL > CPU (auto-detected)
+
+## GPU Acceleration
+
+This project uses the **WebGPU** backend when available (Chrome 113+).
+WebGPU provides near-native GPU performance directly in the browser,
+with the same GPU used for gaming and professional workloads.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| \`src/model.js\` | Model architecture definition |
+| \`src/train.js\` | Training loop with backend setup |
+| \`src/data.js\` | Data generation / loading |
+| \`index.js\` | Entry point |
+`,
 };
 
+// ─── File icons ───────────────────────────────────────────────────────────────
 function FileIcon({ language }: { language?: string }) {
   switch (language) {
     case "python": return <FileCode className="h-3.5 w-3.5 text-yellow-400 shrink-0" />;
+    case "javascript": return <FileCode className="h-3.5 w-3.5 text-yellow-300 shrink-0" />;
+    case "typescript": return <FileCode className="h-3.5 w-3.5 text-blue-400 shrink-0" />;
     case "json": return <FileJson className="h-3.5 w-3.5 text-amber-500 shrink-0" />;
     case "csv": return <FileSpreadsheet className="h-3.5 w-3.5 text-green-500 shrink-0" />;
     case "markdown": return <FileType className="h-3.5 w-3.5 text-blue-400 shrink-0" />;
@@ -216,49 +261,16 @@ function FileIcon({ language }: { language?: string }) {
   }
 }
 
-const staticTerminalContent: Record<string, string> = {
-  Output: `Model Summary:
-─────────────────────────────────
-Layer (type)        Output Shape   Params
-═════════════════════════════════
-Flatten             [64, 784]      0
-Linear-1            [64, 512]      401,920
-ReLU-1              [64, 512]      0
-Dropout-1           [64, 512]      0
-Linear-2            [64, 256]      131,328
-ReLU-2              [64, 256]      0
-Dropout-2           [64, 256]      0
-Linear-3            [64, 10]       2,570
-─────────────────────────────────
-Total params: 535,818
-Trainable params: 535,818`,
-  "Debug Console": `[DEBUG] torch.cuda.is_available() = True
-[DEBUG] CUDA device: NVIDIA RTX 4090
-[DEBUG] CUDA memory: 24,564 MB total, 22,104 MB free
-[DEBUG] Model loaded to cuda:0
-[DEBUG] DataLoader workers: 4
-[DEBUG] Pin memory: True`,
-  Problems: `⚠ Line 3: 'DataLoader' imported but unused (F401)
-⚠ Line 4: 'datasets' imported but unused (F401)
-ℹ Line 47: Consider using torch.inference_mode() instead of torch.no_grad()
-✓ No errors found`,
-  GitLens: `blame train_model.py:
-a3f2c1d  Jane Doe  2 days ago  — import torch
-a3f2c1d  Jane Doe  2 days ago  — import torch.nn as nn
-b7e4a9c  John Smith  5 days ago — from torch.utils.data import DataLoader
-c1d8f3e  Jane Doe  1 day ago   — # Device configuration
-c1d8f3e  Jane Doe  1 day ago   — device = torch.device(...)
-f9a2b4c  Jane Doe  3 hours ago — # Hyperparameters
-f9a2b4c  Jane Doe  3 hours ago — num_epochs = 10`,
-};
-
 const extToLang: Record<string, string> = {
   py: "Python", json: "JSON", csv: "CSV", txt: "Plain Text", md: "Markdown",
+  js: "JavaScript", ts: "TypeScript", jsx: "JavaScript", tsx: "TypeScript",
+  html: "HTML", css: "CSS", sh: "Shell",
 };
 
 const extToMonacoLang: Record<string, string> = {
   py: "python", json: "json", csv: "plaintext", txt: "plaintext",
-  md: "markdown", js: "javascript", ts: "typescript", html: "html", css: "css",
+  md: "markdown", js: "javascript", ts: "typescript", jsx: "javascript",
+  tsx: "typescript", html: "html", css: "css", sh: "shell",
 };
 
 interface SearchMatch {
@@ -274,7 +286,6 @@ interface SearchResults {
   fileCount: number;
 }
 
-// Flatten file tree to get all file names + languages
 function flattenFileTree(items: FileItem[]): FileItem[] {
   const result: FileItem[] = [];
   for (const item of items) {
@@ -284,7 +295,6 @@ function flattenFileTree(items: FileItem[]): FileItem[] {
   return result;
 }
 
-// Build a language map from the tree
 function buildLanguageMap(items: FileItem[]): Record<string, string> {
   const map: Record<string, string> = {};
   for (const item of flattenFileTree(items)) {
@@ -293,83 +303,284 @@ function buildLanguageMap(items: FileItem[]): Record<string, string> {
   return map;
 }
 
-// ─── Packages Panel ───────────────────────────────────────────────────────────
-interface PackageItem { name: string; version: string; }
-const BUNDLED_PACKAGES = [
-  { name: "numpy", version: "1.26.4" },
-  { name: "pandas", version: "2.1.0" },
-  { name: "matplotlib", version: "3.8.0" },
-  { name: "scipy", version: "1.11.0" },
-];
+// ─── Templates ────────────────────────────────────────────────────────────────
+const TEMPLATES = {
+  tensorflow: {
+    name: "TensorFlow.js + WebGPU",
+    icon: "⚡",
+    fileTree: INITIAL_FILE_TREE,
+    contents: defaultFileContents,
+    defaultFile: "src/train.js",
+    openTabs: ["src/train.js", "src/model.js", "package.json"],
+  },
+  react: {
+    name: "React + TypeScript",
+    icon: "⚛️",
+    fileTree: [
+      {
+        name: "src", type: "folder" as const, children: [
+          { name: "App.tsx", type: "file" as const, language: "typescript" },
+          { name: "main.tsx", type: "file" as const, language: "typescript" },
+          { name: "index.css", type: "file" as const, language: "css" },
+        ]
+      },
+      { name: "package.json", type: "file" as const, language: "json" },
+      { name: "tsconfig.json", type: "file" as const, language: "json" },
+      { name: "README.md", type: "file" as const, language: "markdown" },
+    ],
+    contents: {
+      "src/App.tsx": `import React, { useState } from 'react';
 
-function PackagesPanel({ pyodideStatus, installPackages, packageInput, setPackageInput, installingPackage, setInstallingPackage, installedPackages, setInstalledPackages }: {
-  pyodideStatus: import("@/hooks/use-pyodide").PyodideStatus;
-  installPackages: (pkgs: string[]) => Promise<void>;
-  packageInput: string;
-  setPackageInput: (v: string) => void;
-  installingPackage: string | null;
-  setInstallingPackage: (v: string | null) => void;
-  installedPackages: PackageItem[];
-  setInstalledPackages: (fn: (prev: PackageItem[]) => PackageItem[]) => void;
-}) {
-  const handleInstall = async () => {
-    const pkg = packageInput.trim();
-    if (!pkg || installingPackage) return;
-    setInstallingPackage(pkg);
-    try {
-      await installPackages([pkg]);
-      setInstalledPackages(prev => prev.find(p => p.name === pkg) ? prev : [...prev, { name: pkg, version: "latest" }]);
-    } catch {/* ignore */}
-    setInstallingPackage(null);
-    setPackageInput("");
-  };
-
-  const allInstalled = [...installedPackages];
-  BUNDLED_PACKAGES.forEach(bp => { if (!allInstalled.find(p => p.name === bp.name)) allInstalled.push({ ...bp }); });
+export default function App() {
+  const [count, setCount] = useState(0);
 
   return (
+    <div className="app">
+      <h1>React + TypeScript App</h1>
+      <button onClick={() => setCount(c => c + 1)}>
+        Count: {count}
+      </button>
+    </div>
+  );
+}
+`,
+      "src/main.tsx": `import React from 'react';
+import ReactDOM from 'react-dom/client';
+import App from './App';
+import './index.css';
+
+ReactDOM.createRoot(document.getElementById('root')!).render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>
+);
+`,
+      "src/index.css": `body { margin: 0; font-family: sans-serif; }
+.app { padding: 2rem; text-align: center; }
+`,
+      "package.json": `{
+  "name": "react-typescript-app",
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build"
+  },
+  "dependencies": {
+    "react": "^18.3.0",
+    "react-dom": "^18.3.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.0",
+    "typescript": "^5.4.5",
+    "vite": "^5.0.0"
+  }
+}
+`,
+      "tsconfig.json": `{
+  "compilerOptions": {
+    "target": "ES2020",
+    "lib": ["ES2020", "DOM"],
+    "jsx": "react-jsx",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true
+  }
+}
+`,
+      "README.md": `# React + TypeScript App\n\n\`\`\`bash\nnpm install\nnpm run dev\n\`\`\`\n`,
+    },
+    defaultFile: "src/App.tsx",
+    openTabs: ["src/App.tsx", "src/main.tsx", "package.json"],
+  },
+  node: {
+    name: "Node.js CLI Tool",
+    icon: "🟢",
+    fileTree: [
+      { name: "index.js", type: "file" as const, language: "javascript" },
+      { name: "package.json", type: "file" as const, language: "json" },
+      { name: "README.md", type: "file" as const, language: "markdown" },
+    ],
+    contents: {
+      "index.js": `#!/usr/bin/env node
+// Node.js CLI Tool
+
+const args = process.argv.slice(2);
+
+function main() {
+  console.log('Hello from Node.js CLI!');
+  console.log('Arguments:', args);
+
+  if (args[0] === 'greet') {
+    const name = args[1] || 'World';
+    console.log(\`Hello, \${name}!\`);
+  } else {
+    console.log('Usage: node index.js greet [name]');
+  }
+}
+
+main();
+`,
+      "package.json": `{
+  "name": "node-cli-tool",
+  "version": "1.0.0",
+  "description": "A Node.js CLI tool",
+  "main": "index.js",
+  "bin": { "cli": "./index.js" },
+  "scripts": {
+    "start": "node index.js"
+  }
+}
+`,
+      "README.md": `# Node.js CLI Tool\n\n\`\`\`bash\nnode index.js greet World\n\`\`\`\n`,
+    },
+    defaultFile: "index.js",
+    openTabs: ["index.js", "package.json"],
+  },
+  empty: {
+    name: "Empty Project",
+    icon: "📄",
+    fileTree: [
+      { name: "index.js", type: "file" as const, language: "javascript" },
+      { name: "package.json", type: "file" as const, language: "json" },
+    ],
+    contents: {
+      "index.js": `// Start coding here\nconsole.log('Hello, World!');\n`,
+      "package.json": `{\n  "name": "my-project",\n  "version": "1.0.0"\n}\n`,
+    },
+    defaultFile: "index.js",
+    openTabs: ["index.js"],
+  },
+};
+
+// ─── Npm Packages Panel ───────────────────────────────────────────────────────
+interface PackageItem { name: string; version: string; }
+
+function NpmPanel({
+  installedPackages,
+  packageInput,
+  setPackageInput,
+  onInstall,
+  installing,
+}: {
+  installedPackages: PackageItem[];
+  packageInput: string;
+  setPackageInput: (v: string) => void;
+  onInstall: (pkg: string) => void;
+  installing: boolean;
+}) {
+  return (
     <div className="flex-1 flex flex-col overflow-hidden p-4 gap-4">
-      <div className="flex items-center gap-2">
-        <div className="flex items-center gap-1.5 flex-1">
-          <span className={`h-2 w-2 rounded-full ${pyodideStatus === "ready" ? "bg-green-400" : pyodideStatus === "loading" ? "bg-yellow-400 animate-pulse" : "bg-destructive"}`} />
-          <span className="text-[10px] text-muted-foreground font-mono">
-            {pyodideStatus === "loading" ? "Loading Python runtime…" : pyodideStatus === "ready" ? "Python 3.11 (Pyodide) — Ready" : "Python runtime error"}
-          </span>
-        </div>
+      <div className="text-[10px] text-muted-foreground">
+        Simulated npm registry — packages are loaded from CDN at runtime.
       </div>
       <div className="flex gap-2">
         <input
           value={packageInput}
           onChange={e => setPackageInput(e.target.value)}
-          onKeyDown={e => { if (e.key === "Enter") handleInstall(); }}
-          placeholder="Package name (e.g. scikit-learn)"
+          onKeyDown={e => { if (e.key === "Enter" && packageInput.trim()) onInstall(packageInput.trim()); }}
+          placeholder="Package name (e.g. lodash)"
           className="flex-1 bg-studio-bg border border-studio-border rounded px-3 py-1.5 text-xs font-mono text-foreground outline-none focus:border-primary placeholder:text-muted-foreground/40"
-          disabled={pyodideStatus !== "ready" || !!installingPackage}
+          disabled={installing}
         />
         <button
-          onClick={handleInstall}
-          disabled={pyodideStatus !== "ready" || !!installingPackage || !packageInput.trim()}
+          onClick={() => { if (packageInput.trim()) onInstall(packageInput.trim()); }}
+          disabled={installing || !packageInput.trim()}
           className="px-3 py-1.5 text-xs bg-primary text-primary-foreground rounded hover:bg-primary/90 disabled:opacity-50 flex items-center gap-1.5"
         >
-          {installingPackage ? <><Loader2 className="h-3 w-3 animate-spin" /> Installing…</> : "Install"}
+          {installing ? <><Loader2 className="h-3 w-3 animate-spin" /> Installing…</> : "Install"}
         </button>
       </div>
-      {installingPackage && (
-        <div className="text-xs text-muted-foreground flex items-center gap-2">
-          <Loader2 className="h-3 w-3 animate-spin text-primary" />
-          Installing <span className="font-mono text-primary">{installingPackage}</span>…
-        </div>
-      )}
       <div className="space-y-1.5">
-        <div className="text-[10px] font-semibold uppercase text-muted-foreground tracking-wider">Installed Packages</div>
-        {allInstalled.map(pkg => (
+        <div className="text-[10px] font-semibold uppercase text-muted-foreground tracking-wider">Installed</div>
+        {installedPackages.length === 0 && (
+          <div className="text-xs text-muted-foreground/50 italic">No packages installed yet</div>
+        )}
+        {installedPackages.map(pkg => (
           <div key={pkg.name} className="flex items-center justify-between text-xs py-1 border-b border-studio-border last:border-0">
             <span className="font-mono text-foreground">{pkg.name}</span>
             <span className="text-muted-foreground">{pkg.version}</span>
           </div>
         ))}
       </div>
-      <p className="text-[10px] text-muted-foreground mt-auto">Powered by micropip (Pyodide). Only pure-Python packages are supported.</p>
+    </div>
+  );
+}
+
+// ─── Welcome / Project Open Screen ───────────────────────────────────────────
+function ProjectOpenScreen({
+  onOpenFolder,
+  onOpenFiles,
+  onTemplate,
+}: {
+  onOpenFolder: () => void;
+  onOpenFiles: () => void;
+  onTemplate: (key: keyof typeof TEMPLATES) => void;
+}) {
+  return (
+    <div className="h-full flex items-center justify-center bg-studio-bg">
+      <div className="w-full max-w-lg px-6">
+        <div className="text-center mb-10">
+          <div className="inline-flex items-center gap-2 mb-4">
+            <Zap className="h-7 w-7 text-primary" />
+            <h1 className="text-2xl font-bold text-foreground tracking-tight">AI Studio</h1>
+          </div>
+          <p className="text-sm text-muted-foreground">Open a project from your local machine or start with a template</p>
+        </div>
+
+        {/* Open buttons */}
+        <div className="grid grid-cols-2 gap-3 mb-8">
+          <button
+            onClick={onOpenFolder}
+            className="flex flex-col items-center gap-2.5 p-5 rounded-lg border border-studio-border bg-studio-panel hover:border-primary/50 hover:bg-primary/5 transition-all group"
+          >
+            <FolderOpenIcon className="h-8 w-8 text-muted-foreground group-hover:text-primary transition-colors" />
+            <div>
+              <div className="text-sm font-medium text-foreground">Open Folder</div>
+              <div className="text-[11px] text-muted-foreground mt-0.5">Load a project directory</div>
+            </div>
+          </button>
+          <button
+            onClick={onOpenFiles}
+            className="flex flex-col items-center gap-2.5 p-5 rounded-lg border border-studio-border bg-studio-panel hover:border-primary/50 hover:bg-primary/5 transition-all group"
+          >
+            <FileUp className="h-8 w-8 text-muted-foreground group-hover:text-primary transition-colors" />
+            <div>
+              <div className="text-sm font-medium text-foreground">Open File(s)</div>
+              <div className="text-[11px] text-muted-foreground mt-0.5">Pick individual files</div>
+            </div>
+          </button>
+        </div>
+
+        {/* Divider */}
+        <div className="flex items-center gap-3 mb-6">
+          <div className="flex-1 h-px bg-studio-border" />
+          <span className="text-[11px] text-muted-foreground uppercase tracking-wider">Or start with a template</span>
+          <div className="flex-1 h-px bg-studio-border" />
+        </div>
+
+        {/* Template grid */}
+        <div className="grid grid-cols-2 gap-2.5">
+          {(Object.entries(TEMPLATES) as [keyof typeof TEMPLATES, typeof TEMPLATES[keyof typeof TEMPLATES]][]).map(([key, tpl]) => (
+            <button
+              key={key}
+              onClick={() => onTemplate(key)}
+              className={`flex items-center gap-3 px-4 py-3 rounded-lg border transition-all text-left
+                ${key === "tensorflow"
+                  ? "border-primary/40 bg-primary/5 hover:bg-primary/10 hover:border-primary/70"
+                  : "border-studio-border bg-studio-panel hover:border-primary/30 hover:bg-muted/30"
+                }`}
+            >
+              <span className="text-xl">{tpl.icon}</span>
+              <div>
+                <div className="text-xs font-medium text-foreground">{tpl.name}</div>
+                {key === "tensorflow" && (
+                  <div className="text-[10px] text-primary mt-0.5">Recommended</div>
+                )}
+              </div>
+            </button>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
@@ -379,7 +590,6 @@ interface CodeEditorExports {
   col: number;
   language: string;
 }
-
 
 export function CodeEditorView({
   showSearch = false,
@@ -399,38 +609,55 @@ export function CodeEditorView({
   showCopilot?: boolean;
 }) {
   const { resolvedTheme } = useTheme();
+
+  // ── Project open state ────────────────────────────────────────────────────
+  const [projectOpened, setProjectOpened] = useState(false);
+  const [projectName, setProjectName] = useState("my-project");
+  const folderInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // ── File system state ─────────────────────────────────────────────────────
   const [fileTree, setFileTree] = useState<FileItem[]>(INITIAL_FILE_TREE);
-  const [expandedFolders, setExpandedFolders] = useState<string[]>(["src", "data"]);
-  const [activeFile, setActiveFile] = useState("train_model.py");
-  const [openTabs, setOpenTabs] = useState(["train_model.py", "layers.py", "config.json"]);
-  const [terminalOpen, setTerminalOpen] = useState(true);
-  const [activeTermTab, setActiveTermTab] = useState("Terminal");
+  const [expandedFolders, setExpandedFolders] = useState<string[]>(["src"]);
+  const [activeFile, setActiveFile] = useState("src/train.js");
+  const [openTabs, setOpenTabs] = useState(["src/train.js", "src/model.js", "package.json"]);
   const [fileContents, setFileContents] = useState<Record<string, string>>(defaultFileContents);
   const [originalContents] = useState<Record<string, string>>(defaultFileContents);
+
+  // ── Editor state ──────────────────────────────────────────────────────────
   const [cursorLine, setCursorLine] = useState(1);
   const [cursorCol, setCursorCol] = useState(1);
-  const [isRunning, setIsRunning] = useState(false);
-  const [terminalLines, setTerminalLines] = useState<string[]>(["$ _"]);
-  const [terminalInput, setTerminalInput] = useState("");
   const [splitMode, setSplitMode] = useState(false);
   const [splitFile, setSplitFile] = useState<string | null>(null);
   const [savedFlash, setSavedFlash] = useState(false);
 
-  // Package manager state
-  const [packageInput, setPackageInput] = useState("");
-  const [installingPackage, setInstallingPackage] = useState<string | null>(null);
-  const [installedPackages, setInstalledPackages] = useState<{ name: string; version: string }[]>([]);
-  const { status: pyodideStatus, installPackages, runCode: pyodideRunCode } = usePyodide();
+  // ── Terminal state ────────────────────────────────────────────────────────
+  const [terminalOpen, setTerminalOpen] = useState(true);
+  const [activeTermTab, setActiveTermTab] = useState("Terminal");
+  const [terminalLines, setTerminalLines] = useState<string[]>(["$ _"]);
+  const [terminalInput, setTerminalInput] = useState("");
+  const [termHistory, setTermHistory] = useState<string[]>([]);
+  const [termHistoryIndex, setTermHistoryIndex] = useState(-1);
+  const [isRunning, setIsRunning] = useState(false);
+  const termInputRef = useRef<HTMLInputElement>(null);
 
-  // Python REPL state
+  // ── Python REPL state ─────────────────────────────────────────────────────
   const [replMode, setReplMode] = useState(false);
   const [replPendingBlock, setReplPendingBlock] = useState<string[]>([]);
   const [replContinuation, setReplContinuation] = useState(false);
   const [replHistory, setReplHistory] = useState<string[]>([]);
   const [replHistoryIndex, setReplHistoryIndex] = useState<number>(-1);
-  const termInputRef = useRef<HTMLInputElement>(null);
 
-  // Search state
+  // ── npm state ─────────────────────────────────────────────────────────────
+  const [installedNpmPackages, setInstalledNpmPackages] = useState<PackageItem[]>([]);
+  const [npmInstalling, setNpmInstalling] = useState(false);
+  const [npmPackageInput, setNpmPackageInput] = useState("");
+
+  // ── Runtimes ──────────────────────────────────────────────────────────────
+  const { runCode: pyodideRunCode } = usePyodide();
+  const { status: tfjsStatus, runCode: tfjsRunCode } = useTFJS();
+
+  // ── Search state ──────────────────────────────────────────────────────────
   const [searchQuery, setSearchQuery] = useState("");
   const [searchReplace, setSearchReplace] = useState("");
   const [matchCase, setMatchCase] = useState(false);
@@ -440,34 +667,41 @@ export function CodeEditorView({
   const [collapsedSearchFiles, setCollapsedSearchFiles] = useState<Set<string>>(new Set());
   const [searchReplaceMode, setSearchReplaceMode] = useState(false);
 
-  // Inline rename / new item state
+  // ── Explorer rename / new ─────────────────────────────────────────────────
   const [renamingItem, setRenamingItem] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [newItemParent, setNewItemParent] = useState<string | null>(null);
   const [newItemType, setNewItemType] = useState<"file" | "folder">("file");
   const [newItemName, setNewItemName] = useState("");
 
-  // Monaco refs
+  // ── Monaco refs ───────────────────────────────────────────────────────────
   const primaryEditorRef = useRef<Parameters<OnMount>[0] | null>(null);
   const splitEditorRef = useRef<Parameters<OnMount>[0] | null>(null);
   const runIntervalRef = useRef<number | null>(null);
 
   const languageMap = buildLanguageMap(fileTree);
+  const currentLang = extToLang[activeFile.split(".").pop() || ""] || "Plain Text";
+  const isModified = (name: string) => fileContents[name] !== originalContents[name];
 
-  // Handle generated code from Model Builder
+  // ── Generated code from Model Builder ────────────────────────────────────
   useEffect(() => {
     if (generatedCode) {
-      const filename = "generated_model.py";
+      const filename = "generated_model.js";
       setFileContents(prev => ({ ...prev, [filename]: generatedCode }));
       if (!openTabs.includes(filename)) setOpenTabs(prev => [...prev, filename]);
       setActiveFile(filename);
+      setProjectOpened(true);
     }
   }, [generatedCode]);
 
-  // Listen for studio custom events from command palette / keyboard shortcuts
+  useEffect(() => {
+    onCursorChange?.({ line: cursorLine, col: cursorCol, language: currentLang });
+  }, [cursorLine, cursorCol, currentLang, onCursorChange]);
+
+  // ── Studio custom events ──────────────────────────────────────────────────
   useEffect(() => {
     const onSave = () => saveFile();
-    const onRun = () => runCode();
+    const onRun = () => runActiveFile();
     const onToggleTerm = () => setTerminalOpen(p => !p);
     const onClear = () => setTerminalLines(["$ _"]);
     const onSplit = () => { setSplitMode(p => !p); setSplitFile(prev => prev || openTabs.find(t => t !== activeFile) || activeFile); };
@@ -499,19 +733,681 @@ export function CodeEditorView({
     };
   }, [openTabs, activeFile]);
 
-
-
-  const currentLang = extToLang[activeFile.split(".").pop() || ""] || "Plain Text";
-  const isModified = (name: string) => fileContents[name] !== originalContents[name];
+  // ─── Global keyboard shortcuts ────────────────────────────────────────────
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); saveFile(); }
+      if ((e.metaKey || e.ctrlKey) && e.key === "j") { e.preventDefault(); setTerminalOpen(p => !p); }
+      if ((e.metaKey || e.ctrlKey) && e.key === "r") { e.preventDefault(); runActiveFile(); }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [activeFile, fileContents]);
 
   useEffect(() => {
-    onCursorChange?.({ line: cursorLine, col: cursorCol, language: currentLang });
-  }, [cursorLine, cursorCol, currentLang, onCursorChange]);
+    return () => { if (runIntervalRef.current) clearInterval(runIntervalRef.current); };
+  }, []);
 
-  const toggleFolder = (name: string) => {
-    setExpandedFolders(prev =>
-      prev.includes(name) ? prev.filter(f => f !== name) : [...prev, name]
+  // ─── Project open via File System Access API ──────────────────────────────
+  const openFolder = async () => {
+    if ("showDirectoryPicker" in window) {
+      try {
+        const dir = await (window as any).showDirectoryPicker({ mode: "readwrite" });
+        const files: FileItem[] = [];
+        const contents: Record<string, string> = {};
+
+        for await (const [name, handle] of dir.entries()) {
+          if (name.startsWith(".") || name === "node_modules") continue;
+          if ((handle as any).kind === "file") {
+            const file = await (handle as any).getFile();
+            const text = await file.text().catch(() => "");
+            files.push({ name, type: "file", language: guessLanguage(name) });
+            contents[name] = text;
+          } else {
+            const children: FileItem[] = [];
+            for await (const [cname, chandle] of (handle as any).entries()) {
+              if (cname.startsWith(".") || cname === "node_modules") continue;
+              if ((chandle as any).kind === "file") {
+                const f = await (chandle as any).getFile();
+                const t = await f.text().catch(() => "");
+                const fullPath = `${name}/${cname}`;
+                children.push({ name: cname, type: "file", language: guessLanguage(cname) });
+                contents[fullPath] = t;
+              }
+            }
+            files.push({ name, type: "folder", children });
+          }
+        }
+
+        if (files.length > 0) {
+          setFileTree(files);
+          setFileContents(contents);
+          setProjectName(dir.name);
+          const firstFile = Object.keys(contents)[0] || "";
+          if (firstFile) {
+            setActiveFile(firstFile);
+            setOpenTabs([firstFile]);
+          }
+        }
+        setProjectOpened(true);
+        toast.success(`Opened folder: ${dir.name}`);
+      } catch (e: any) {
+        if (e.name !== "AbortError") {
+          // Fallback to hidden input
+          folderInputRef.current?.click();
+        }
+      }
+    } else {
+      folderInputRef.current?.click();
+    }
+  };
+
+  const openFiles = () => {
+    fileInputRef.current?.click();
+  };
+
+  const handleFolderInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+    const contents: Record<string, string> = {};
+    const fileItems: FileItem[] = [];
+    for (const file of Array.from(fileList)) {
+      const relativePath = (file as any).webkitRelativePath || file.name;
+      const text = await file.text().catch(() => "");
+      contents[relativePath] = text;
+      fileItems.push({ name: file.name, type: "file", language: guessLanguage(file.name) });
+    }
+    setFileContents(prev => ({ ...prev, ...contents }));
+    setFileTree(fileItems);
+    const firstFile = Object.keys(contents)[0] || "";
+    if (firstFile) { setActiveFile(firstFile); setOpenTabs([firstFile]); }
+    setProjectOpened(true);
+    toast.success(`Opened ${fileItems.length} file(s)`);
+    e.target.value = "";
+  };
+
+  const handleFileInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+    const contents: Record<string, string> = {};
+    const fileItems: FileItem[] = [];
+    for (const file of Array.from(fileList)) {
+      const text = await file.text().catch(() => "");
+      contents[file.name] = text;
+      fileItems.push({ name: file.name, type: "file", language: guessLanguage(file.name) });
+    }
+    setFileContents(prev => ({ ...prev, ...contents }));
+    setFileTree(prev => [...prev, ...fileItems]);
+    const tabs = Object.keys(contents);
+    setOpenTabs(prev => [...new Set([...prev, ...tabs])]);
+    setActiveFile(tabs[0]);
+    setProjectOpened(true);
+    toast.success(`Opened ${fileItems.length} file(s)`);
+    e.target.value = "";
+  };
+
+  const loadTemplate = (key: keyof typeof TEMPLATES) => {
+    const tpl = TEMPLATES[key];
+    setFileTree(tpl.fileTree);
+    setFileContents(tpl.contents as Record<string, string>);
+    setActiveFile(tpl.defaultFile);
+    setOpenTabs(tpl.openTabs);
+    setExpandedFolders(["src"]);
+    setProjectName(key === "tensorflow" ? "tensorflow-starter" : key === "react" ? "react-ts-app" : key === "node" ? "node-cli" : "my-project");
+    setProjectOpened(true);
+  };
+
+  // ─── JavaScript sandbox runner ────────────────────────────────────────────
+  const runJavaScript = useCallback((code: string, cmd: string, filename = "script.js") => {
+    setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`]);
+    setTerminalOpen(true);
+    setActiveTermTab("Terminal");
+
+    const outputs: string[] = [];
+    const sandbox = {
+      console: {
+        log: (...args: unknown[]) => {
+          const text = args.map(v => typeof v === "object" ? JSON.stringify(v, null, 2) : String(v)).join(" ");
+          outputs.push(text);
+        },
+        error: (...args: unknown[]) => outputs.push("[error] " + args.map(String).join(" ")),
+        warn: (...args: unknown[]) => outputs.push("[warn] " + args.map(String).join(" ")),
+        info: (...args: unknown[]) => outputs.push("[info] " + args.map(String).join(" ")),
+        dir: (obj: unknown) => outputs.push(JSON.stringify(obj, null, 2)),
+        table: (data: unknown) => outputs.push(JSON.stringify(data, null, 2)),
+      },
+      process: {
+        env: { NODE_ENV: "development" },
+        argv: ["node", filename],
+        exit: (code: number) => { throw new Error(`process.exit(${code})`); },
+        cwd: () => "/workspace",
+      },
+      require: (mod: string) => {
+        // Resolve relative paths to file contents
+        if (mod.startsWith("./") || mod.startsWith("../")) {
+          const resolved = mod.replace(/^\.\//, "");
+          if (fileContents[resolved]) {
+            try {
+              const modExports: Record<string, unknown> = {};
+              const modFn = new Function("module", "exports", "require", "console", "process",
+                fileContents[resolved]);
+              const modModule = { exports: modExports };
+              modFn(modModule, modExports, sandbox.require, sandbox.console, sandbox.process);
+              return modModule.exports;
+            } catch (e) {
+              throw new Error(`Error in module '${mod}': ${e}`);
+            }
+          }
+        }
+        throw new Error(`Cannot require '${mod}' in browser sandbox. Use CDN imports for external packages.`);
+      },
+      __filename: filename,
+      __dirname: "/workspace",
+      setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms),
+      clearTimeout,
+      setInterval: (fn: () => void, ms: number) => setInterval(fn, ms),
+      clearInterval,
+      Promise,
+      JSON,
+      Math,
+      Date,
+      Array,
+      Object,
+      String,
+      Number,
+      Boolean,
+      Error,
+      Map,
+      Set,
+      Symbol,
+      Proxy,
+      Reflect,
+    };
+
+    try {
+      // Strip ES module import/export syntax for browser compat
+      const processedCode = code
+        .replace(/^import\s+.*?from\s+['"][^'"]+['"]\s*;?\s*$/gm, (m) => `// ${m}`)
+        .replace(/^export\s+(default\s+)?/gm, "");
+
+      const fn = new Function(...Object.keys(sandbox), processedCode);
+      const result = fn(...Object.values(sandbox));
+      if (result instanceof Promise) {
+        result.then(() => {
+          setTerminalLines(prev => [...prev.slice(0, -1), ...outputs, "$ _"]);
+        }).catch((e: Error) => {
+          setTerminalLines(prev => [...prev.slice(0, -1), ...outputs, `[error] ${String(e)}`, "$ _"]);
+        });
+      } else {
+        setTerminalLines(prev => [...prev.slice(0, -1), ...outputs, "$ _"]);
+      }
+    } catch (e) {
+      setTerminalLines(prev => [...prev.slice(0, -1), ...outputs, `[error] ${String(e)}`, "$ _"]);
+    }
+  }, [fileContents]);
+
+  // ─── npm command handler ──────────────────────────────────────────────────
+  const handleNpmCommand = useCallback((cmd: string) => {
+    const parts = cmd.trim().split(/\s+/);
+    const sub = parts[1];
+
+    if (sub === "install" || sub === "i") {
+      let packages = parts.slice(2).filter(p => !p.startsWith("-") && p);
+      if (packages.length === 0) {
+        try {
+          const pkg = JSON.parse(fileContents["package.json"] || "{}");
+          packages = [...Object.keys(pkg.dependencies || {}), ...Object.keys(pkg.devDependencies || {})];
+        } catch { /* ignore */ }
+      }
+
+      if (packages.length === 0) {
+        setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, "up to date, audited 0 packages", "$ _"]);
+        return;
+      }
+
+      setNpmInstalling(true);
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, `npm: Resolving ${packages.length} package(s)...`]);
+
+      const TOTAL_TIME = packages.length * 300 + 1000;
+      packages.forEach((pkg, i) => {
+        setTimeout(() => {
+          setTerminalLines(prev => {
+            const filtered = prev.filter(l => l !== "$ _");
+            return [...filtered, `  ✚ ${pkg}@latest`];
+          });
+          setInstalledNpmPackages(prev => {
+            const exists = prev.find(p => p.name === pkg);
+            if (exists) return prev;
+            return [...prev, { name: pkg, version: "latest" }];
+          });
+        }, i * 300 + 300);
+      });
+
+      setTimeout(() => {
+        setNpmInstalling(false);
+        setTerminalLines(prev => {
+          const filtered = prev.filter(l => l !== "$ _");
+          return [
+            ...filtered,
+            `added ${packages.length} package${packages.length > 1 ? "s" : ""}, and audited ${packages.length + 3} packages in 2.3s`,
+            `${packages.length} package${packages.length > 1 ? "s" : ""} are looking for funding`,
+            "  run `npm fund` for details",
+            "found 0 vulnerabilities",
+            "$ _",
+          ];
+        });
+      }, TOTAL_TIME);
+
+    } else if (sub === "run") {
+      const scriptName = parts[2];
+      if (!scriptName) {
+        setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, `npm error Missing script name`, "$ _"]);
+        return;
+      }
+      try {
+        const pkg = JSON.parse(fileContents["package.json"] || "{}");
+        const script = pkg?.scripts?.[scriptName];
+        if (script) {
+          setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, `> ${pkg.name || "project"}@${pkg.version || "1.0.0"} ${scriptName}`, `> ${script}`]);
+          setTimeout(() => handleTerminalCommand(script), 100);
+        } else {
+          setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, `npm error Missing script: "${scriptName}"`, "$ _"]);
+        }
+      } catch {
+        setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, `npm error Could not parse package.json`, "$ _"]);
+      }
+    } else if (sub === "list" || sub === "ls") {
+      const pkgLines = installedNpmPackages.map(p => `├── ${p.name}@${p.version}`);
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, projectName, ...pkgLines, "$ _"]);
+    } else if (sub === "fund") {
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, "0 packages are looking for funding", "$ _"]);
+    } else if (sub === "init") {
+      const defaultPkg = `{\n  "name": "${projectName}",\n  "version": "1.0.0",\n  "main": "index.js",\n  "scripts": {\n    "start": "node index.js"\n  }\n}`;
+      setFileContents(prev => ({ ...prev, "package.json": defaultPkg }));
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, `Wrote to /workspace/package.json`, "$ _"]);
+    } else {
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, `npm: Unknown command "${sub || ""}"`, "$ _"]);
+    }
+  }, [fileContents, installedNpmPackages, projectName]);
+
+  // ─── npx command handler ──────────────────────────────────────────────────
+  const handleNpxCommand = useCallback((cmd: string) => {
+    const parts = cmd.trim().split(/\s+/);
+    const tool = parts[1];
+
+    if (tool === "tsc") {
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, "TypeScript compilation simulated (running in worker via ts.transpileModule)", "$ _"]);
+    } else if (tool === "ts-node") {
+      const filename = parts[2] || activeFile;
+      const code = fileContents[filename] || fileContents[activeFile] || "";
+      if (!code) {
+        setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, `ts-node: Cannot find '${filename}'`, "$ _"]);
+        return;
+      }
+      const isTF = code.includes("@tensorflow/tfjs") || code.includes("require('tf')") || code.includes('require("@tensorflow');
+      if (isTF) {
+        runTFJSCode(code, cmd, true, filename);
+      } else {
+        runJavaScript(code, cmd, filename);
+      }
+    } else {
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, `npx: Running ${tool}...`, "$ _"]);
+    }
+  }, [activeFile, fileContents]);
+
+  // ─── TF.js code runner ────────────────────────────────────────────────────
+  const runTFJSCode = useCallback((code: string, cmd: string, isTS = false, filename = "script.js") => {
+    if (tfjsStatus === "loading") {
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, "⏳ TF.js worker is loading, please wait…", "$ _"]);
+      return;
+    }
+    if (tfjsStatus === "error") {
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, "[error] TF.js worker failed to initialize", "$ _"]);
+      return;
+    }
+
+    setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`]);
+    setTerminalOpen(true);
+    setActiveTermTab("Terminal");
+    setIsRunning(true);
+
+    tfjsRunCode(code, {
+      onOutput: (text, _level) => {
+        setTerminalLines(prev => {
+          const last = prev[prev.length - 1];
+          const withoutPrompt = last === "$ _" ? prev.slice(0, -1) : prev;
+          return [...withoutPrompt, text];
+        });
+      },
+      onError: (text) => {
+        setTerminalLines(prev => {
+          const last = prev[prev.length - 1];
+          const withoutPrompt = last === "$ _" ? prev.slice(0, -1) : prev;
+          return [...withoutPrompt, `[error] ${text}`];
+        });
+      },
+      onDone: () => {
+        setIsRunning(false);
+        setTerminalLines(prev => {
+          const last = prev[prev.length - 1];
+          if (last === "$ _") return prev;
+          return [...prev, "$ _"];
+        });
+      },
+    }, isTS, filename);
+  }, [tfjsRunCode, tfjsStatus]);
+
+  // ─── Run active file ──────────────────────────────────────────────────────
+  const runActiveFile = useCallback(() => {
+    if (isRunning) return;
+    const code = fileContents[activeFile] || "";
+    const ext = activeFile.split(".").pop() || "";
+    const isTS = ext === "ts" || ext === "tsx";
+    const isJS = ext === "js" || ext === "jsx";
+
+    if (isJS || isTS) {
+      const isTF = code.includes("@tensorflow/tfjs") || code.includes("require('@tensorflow") || code.includes('require("@tensorflow');
+      const cmd = isTS ? `ts-node ${activeFile}` : `node ${activeFile}`;
+      if (isTF) {
+        runTFJSCode(code, cmd, isTS, activeFile);
+      } else {
+        runJavaScript(code, cmd, activeFile);
+      }
+    } else if (ext === "py") {
+      setReplMode(false);
+      setTerminalLines(["$ python " + activeFile, "Running…"]);
+      setTerminalOpen(true);
+    } else {
+      toast.info(`No runner for .${ext} files. Try 'node' or 'python' in the terminal.`);
+    }
+  }, [activeFile, fileContents, isRunning, runJavaScript, runTFJSCode]);
+
+  // ─── Terminal command dispatcher ──────────────────────────────────────────
+  const handleTerminalCommand = useCallback((cmd: string) => {
+    const c = cmd.trim();
+    if (!c) { setTerminalInput(""); return; }
+
+    // Push to terminal history
+    setTermHistory(prev => [c, ...prev.slice(0, 99)]);
+    setTermHistoryIndex(-1);
+
+    if (c === "clear" || c === "cls") {
+      setTerminalLines(["$ _"]);
+
+    } else if (c === "python" || c === "python3") {
+      setReplMode(true);
+      setReplPendingBlock([]);
+      setReplContinuation(false);
+      setReplHistory([]);
+      setReplHistoryIndex(-1);
+      setTerminalLines(prev => [
+        ...prev.slice(0, -1),
+        `$ ${c}`,
+        "Python 3.11.3 (Pyodide 0.26.4, WebAssembly)",
+        'Type "help", "copyright", "credits" or "license" for more information.',
+        ">>> ",
+      ]);
+
+    } else if (c.startsWith("python ") || c.startsWith("python3 ")) {
+      const filename = c.split(" ").slice(1).join(" ").trim();
+      const code = fileContents[filename];
+      if (!code && filename) {
+        setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, `python: can't open file '${filename}': No such file`, "$ _"]);
+      } else {
+        setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`]);
+        pyodideRunCode(code || "", {
+          onOutput: (text) => setTerminalLines(prev => {
+            const last = prev[prev.length - 1];
+            return [...(last === "$ _" ? prev.slice(0, -1) : prev), text];
+          }),
+          onError: (text) => setTerminalLines(prev => [...prev.slice(0, -1), text]),
+          onDone: () => setTerminalLines(prev => [...prev, "$ _"]),
+        });
+      }
+
+    } else if (c === "node" || c === "ts-node") {
+      // Run active file
+      runActiveFile();
+
+    } else if (c.startsWith("node ")) {
+      const parts = c.split(/\s+/);
+      const filename = parts[1];
+      // Support path resolution: try exact match, then src/ prefix
+      const code = fileContents[filename] || fileContents[`src/${filename}`];
+      if (!code) {
+        setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, `node: cannot find '${filename}'`, "$ _"]);
+      } else {
+        const resolvedFile = fileContents[filename] ? filename : `src/${filename}`;
+        const isTF = code.includes("@tensorflow/tfjs") || code.includes("require('@tensorflow") || code.includes('require("@tensorflow');
+        if (isTF) {
+          runTFJSCode(code, c, false, resolvedFile);
+        } else {
+          runJavaScript(code, c, resolvedFile);
+        }
+      }
+
+    } else if (c.startsWith("ts-node ")) {
+      const filename = c.split(/\s+/)[1];
+      const code = fileContents[filename] || fileContents[`src/${filename}`];
+      if (!code) {
+        setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, `ts-node: cannot find '${filename}'`, "$ _"]);
+      } else {
+        const resolvedFile = fileContents[filename] ? filename : `src/${filename}`;
+        const isTF = code.includes("@tensorflow/tfjs") || code.includes("require('@tensorflow") || code.includes('require("@tensorflow');
+        if (isTF) {
+          runTFJSCode(code, c, true, resolvedFile);
+        } else {
+          runJavaScript(code, c, resolvedFile);
+        }
+      }
+
+    } else if (c.startsWith("npm ") || c === "npm") {
+      handleNpmCommand(c);
+
+    } else if (c.startsWith("npx ")) {
+      handleNpxCommand(c);
+
+    } else if (c === "ls" || c === "dir") {
+      const entries: string[] = [];
+      const renderItems = (items: FileItem[], prefix = "") => {
+        items.forEach(item => {
+          entries.push(prefix + item.name + (item.type === "folder" ? "/" : ""));
+          if (item.type === "folder" && item.children) renderItems(item.children, prefix + "  ");
+        });
+      };
+      renderItems(fileTree);
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, ...entries, "$ _"]);
+
+    } else if (c.startsWith("cat ")) {
+      const fn = c.substring(4).trim();
+      const content = fileContents[fn];
+      if (content !== undefined) {
+        setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, content, "$ _"]);
+      } else {
+        setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, `cat: ${fn}: No such file`, "$ _"]);
+      }
+
+    } else if (c === "pwd") {
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, `/workspace/${projectName}`, "$ _"]);
+
+    } else if (c.startsWith("echo ")) {
+      const text = c.slice(5);
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, text, "$ _"]);
+
+    } else if (c === "help") {
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`,
+        "Available commands:",
+        "  node <file>     — Run a JavaScript file",
+        "  ts-node <file>  — Run a TypeScript file (auto-transpiled)",
+        "  npm install     — Install packages from package.json",
+        "  npm install <pkg> — Install a specific package",
+        "  npm run <script> — Run a package.json script",
+        "  python          — Start Python REPL (Pyodide)",
+        "  python <file>   — Run a Python file",
+        "  ls              — List files",
+        "  cat <file>      — Show file contents",
+        "  pwd             — Show current directory",
+        "  clear           — Clear terminal",
+        "$ _"
+      ]);
+
+    } else if (c === "version" || c === "node --version" || c === "node -v") {
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, "v20.11.0 (browser sandbox)", "$ _"]);
+
+    } else if (c === "npm --version" || c === "npm -v") {
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, "10.2.4", "$ _"]);
+
+    } else if (c === "tsc --version") {
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, "Version 5.4.5", "$ _"]);
+
+    } else {
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, `bash: ${c.split(" ")[0]}: command not found. Type 'help' for available commands.`, "$ _"]);
+    }
+
+    setTerminalInput("");
+  }, [fileContents, fileTree, handleNpmCommand, handleNpxCommand, projectName, pyodideRunCode, runActiveFile, runJavaScript, runTFJSCode]);
+
+  // ─── Python REPL line runner ──────────────────────────────────────────────
+  const runReplLine = useCallback((line: string) => {
+    const trimmed = line.trim();
+
+    if (trimmed === "exit()" || trimmed === "quit()") {
+      setReplMode(false);
+      setReplPendingBlock([]);
+      setReplContinuation(false);
+      setTerminalLines(prev => [...prev.slice(0, -1), `>>> ${line}`, "$ _"]);
+      setTerminalInput("");
+      return;
+    }
+
+    if (trimmed) {
+      setReplHistory(prev => [trimmed, ...prev.slice(0, 99)]);
+      setReplHistoryIndex(-1);
+    }
+
+    const prompt = replContinuation ? "..." : ">>>";
+    setTerminalLines(prev => [...prev.slice(0, -1), `${prompt} ${line}`]);
+    setTerminalInput("");
+
+    if (replContinuation) {
+      if (trimmed === "") {
+        const fullCode = replPendingBlock.join("\n");
+        setReplPendingBlock([]);
+        setReplContinuation(false);
+        if (fullCode.trim()) {
+          pyodideRunCode(fullCode, {
+            onOutput: (text) => setTerminalLines(prev => [...prev.slice(0, -1), text, ">>>"]),
+            onError: (text) => setTerminalLines(prev => [...prev.slice(0, -1), text, ">>>"]),
+            onDone: () => {},
+          });
+        } else {
+          setTerminalLines(prev => [...prev, ">>>"]);
+        }
+      } else {
+        setReplPendingBlock(prev => [...prev, line]);
+        setTerminalLines(prev => [...prev, "..."]);
+      }
+      return;
+    }
+
+    if (!trimmed) {
+      setTerminalLines(prev => [...prev, ">>>"]);
+      return;
+    }
+
+    const startsBlock = trimmed.endsWith(":") && (
+      trimmed.startsWith("def ") || trimmed.startsWith("class ") ||
+      trimmed.startsWith("if ") || trimmed.startsWith("elif ") ||
+      trimmed.startsWith("else") || trimmed.startsWith("for ") ||
+      trimmed.startsWith("while ") || trimmed.startsWith("with ") ||
+      trimmed.startsWith("try") || trimmed.startsWith("except") ||
+      trimmed.startsWith("finally") || trimmed.startsWith("async ")
     );
+    if (startsBlock) {
+      setReplPendingBlock([line]);
+      setReplContinuation(true);
+      setTerminalLines(prev => [...prev, "..."]);
+      return;
+    }
+
+    pyodideRunCode(line, {
+      onOutput: (text) => setTerminalLines(prev => [...prev.slice(0, -1), text, ">>>"]),
+      onError: (text) => setTerminalLines(prev => [...prev.slice(0, -1), text, ">>>"]),
+      onDone: () => {},
+    });
+  }, [pyodideRunCode, replContinuation, replPendingBlock]);
+
+  // ─── Codebase search ──────────────────────────────────────────────────────
+  const runSearch = useCallback(() => {
+    if (!searchQuery.trim()) { setSearchResults(null); return; }
+    const matches: SearchMatch[] = [];
+    const fileSet = new Set<string>();
+
+    for (const [fileName, content] of Object.entries(fileContents)) {
+      const lines = content.split("\n");
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        let regex: RegExp;
+        try {
+          const flags = matchCase ? "g" : "gi";
+          let pattern = useRegex ? searchQuery : searchQuery.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          if (matchWholeWord) pattern = `\\b${pattern}\\b`;
+          regex = new RegExp(pattern, flags);
+        } catch { continue; }
+        let match: RegExpExecArray | null;
+        while ((match = regex.exec(line)) !== null) {
+          matches.push({ fileName, lineNumber: i + 1, lineContent: line, matchStart: match.index, matchEnd: match.index + match[0].length });
+          fileSet.add(fileName);
+          if (!useRegex) break;
+        }
+      }
+    }
+    setSearchResults({ matches, fileCount: fileSet.size });
+  }, [searchQuery, fileContents, matchCase, matchWholeWord, useRegex]);
+
+  useEffect(() => { if (showSearch) runSearch(); }, [searchQuery, matchCase, matchWholeWord, useRegex, showSearch, runSearch]);
+
+  const handleReplaceAll = () => {
+    if (!searchQuery.trim()) return;
+    let count = 0;
+    const newContents = { ...fileContents };
+    for (const [fileName, content] of Object.entries(newContents)) {
+      const flags = matchCase ? "g" : "gi";
+      let pattern = useRegex ? searchQuery : searchQuery.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      if (matchWholeWord) pattern = `\\b${pattern}\\b`;
+      try {
+        const regex = new RegExp(pattern, flags);
+        const newContent = content.replace(regex, () => { count++; return searchReplace; });
+        newContents[fileName] = newContent;
+      } catch { /* invalid regex */ }
+    }
+    setFileContents(newContents);
+    toast.success(`Replaced ${count} occurrence(s) across ${searchResults?.fileCount ?? 0} file(s)`);
+    runSearch();
+  };
+
+  const jumpToMatch = (match: SearchMatch) => {
+    openFile(match.fileName);
+    setTimeout(() => {
+      const editor = primaryEditorRef.current as any;
+      if (editor) {
+        editor.revealLineInCenter?.(match.lineNumber);
+        editor.setPosition?.({ lineNumber: match.lineNumber, column: match.matchStart + 1 });
+      }
+    }, 200);
+  };
+
+  const groupedResults = searchResults
+    ? searchResults.matches.reduce<Record<string, SearchMatch[]>>((acc, m) => {
+        if (!acc[m.fileName]) acc[m.fileName] = [];
+        acc[m.fileName].push(m);
+        return acc;
+      }, {})
+    : {};
+
+  // ─── Explorer file operations ─────────────────────────────────────────────
+  const toggleFolder = (name: string) => {
+    setExpandedFolders(prev => prev.includes(name) ? prev.filter(f => f !== name) : [...prev, name]);
   };
 
   const openFile = useCallback((name: string) => {
@@ -532,227 +1428,7 @@ export function CodeEditorView({
     setTimeout(() => setSavedFlash(false), 1500);
   }, [activeFile]);
 
-  const runCode = useCallback(() => {
-    if (isRunning) return;
-    setIsRunning(true);
-    setActiveTermTab("Terminal");
-    setTerminalOpen(true);
-    setTerminalLines(["$ python train_model.py", "Using device: cuda", "[INFO] Loading MNIST dataset...", "[INFO] Dataset loaded: 60,000 training samples", "[INFO] Model parameters: 669,706", ""]);
-    let epoch = 0;
-    const totalEpochs = 10;
-    const losses = [0.4231, 0.1847, 0.1329, 0.1052, 0.0891, 0.0756, 0.0648, 0.0562, 0.0491, 0.0423];
-    const accs = [87.42, 94.51, 96.02, 96.81, 97.23, 97.62, 97.89, 98.12, 98.31, 98.47];
-    runIntervalRef.current = window.setInterval(() => {
-      if (epoch < totalEpochs) {
-        setTerminalLines(prev => [...prev, `Epoch [${epoch + 1}/${totalEpochs}]   Loss: ${losses[epoch].toFixed(4)}   Accuracy: ${accs[epoch].toFixed(2)}%`]);
-        epoch++;
-      } else {
-        setTerminalLines(prev => [...prev, "", "Training complete!", "Model saved to model.pth", "$ _"]);
-        setIsRunning(false);
-        if (runIntervalRef.current) clearInterval(runIntervalRef.current);
-      }
-    }, 600);
-  }, [isRunning]);
-
-  useEffect(() => {
-    return () => { if (runIntervalRef.current) clearInterval(runIntervalRef.current); };
-  }, []);
-
-  // Python REPL line runner
-  const runReplLine = useCallback((line: string) => {
-    const trimmed = line.trim();
-
-    // Exit REPL
-    if (trimmed === "exit()" || trimmed === "quit()") {
-      setReplMode(false);
-      setReplPendingBlock([]);
-      setReplContinuation(false);
-      setTerminalLines(prev => [...prev.slice(0, -1), `>>> ${line}`, "$ _"]);
-      setTerminalInput("");
-      return;
-    }
-
-    // Update history
-    if (trimmed) {
-      setReplHistory(prev => [trimmed, ...prev.slice(0, 99)]);
-      setReplHistoryIndex(-1);
-    }
-
-    // Continuation mode (multi-line blocks ending with :)
-    const prompt = replContinuation ? "..." : ">>>";
-    setTerminalLines(prev => [...prev.slice(0, -1), `${prompt} ${line}`]);
-    setTerminalInput("");
-
-    if (replContinuation) {
-      if (trimmed === "") {
-        // Empty line ends the block — run accumulated code
-        const fullCode = replPendingBlock.join("\n");
-        setReplPendingBlock([]);
-        setReplContinuation(false);
-        if (fullCode.trim()) {
-          pyodideRunCode(fullCode, {
-            onOutput: (text) => setTerminalLines(prev => [...prev.slice(0, -1), text, ">>>"]),
-            onError: (text) => setTerminalLines(prev => [...prev.slice(0, -1), text, ">>>"]),
-            onDone: () => {},
-          });
-        } else {
-          setTerminalLines(prev => [...prev, ">>>"]);
-        }
-      } else {
-        setReplPendingBlock(prev => [...prev, line]);
-        setTerminalLines(prev => [...prev, "..."]);
-      }
-      return;
-    }
-
-    // Empty line in normal REPL
-    if (!trimmed) {
-      setTerminalLines(prev => [...prev, ">>>"]);
-      return;
-    }
-
-    // Start multi-line block if line ends with :
-    const startsBlock = trimmed.endsWith(":") || trimmed.startsWith("def ") || trimmed.startsWith("class ") || trimmed.startsWith("if ") || trimmed.startsWith("for ") || trimmed.startsWith("while ") || trimmed.startsWith("with ") || trimmed.startsWith("try");
-    if (startsBlock && trimmed.endsWith(":")) {
-      setReplPendingBlock([line]);
-      setReplContinuation(true);
-      setTerminalLines(prev => [...prev, "..."]);
-      return;
-    }
-
-    // Single-line execution via Pyodide
-    pyodideRunCode(line, {
-      onOutput: (text) => setTerminalLines(prev => [...prev.slice(0, -1), text, ">>>"]),
-      onError: (text) => setTerminalLines(prev => [...prev.slice(0, -1), text, ">>>"]),
-      onDone: () => {},
-    });
-  }, [pyodideRunCode, replContinuation, replPendingBlock]);
-
-  const handleTerminalCommand = useCallback((cmd: string) => {
-    const c = cmd.trim();
-    if (!c) { setTerminalInput(""); return; }
-    if (c === "clear") {
-      setTerminalLines(["$ _"]);
-    } else if (c === "python" || c === "python3") {
-      // Enter interactive REPL
-      setReplMode(true);
-      setReplPendingBlock([]);
-      setReplContinuation(false);
-      setReplHistory([]);
-      setReplHistoryIndex(-1);
-      setTerminalLines(prev => [
-        ...prev.slice(0, -1),
-        `$ ${c}`,
-        "Python 3.11.3 (Pyodide 0.26.4, WebAssembly)",
-        'Type "help", "copyright", "credits" or "license" for more information.',
-        '>>> ',
-      ]);
-    } else if (c.startsWith("python ") || c.startsWith("python3 ")) {
-      runCode();
-    } else if (c === "ls") {
-      const names = Object.keys(fileContents);
-      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, ...names, "$ _"]);
-    } else if (c.startsWith("cat ")) {
-      const fn = c.substring(4).trim();
-      const content = fileContents[fn];
-      if (content) {
-        setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, content, "$ _"]);
-      } else {
-        setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, `cat: ${fn}: No such file`, "$ _"]);
-      }
-    } else {
-      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, `bash: ${c.split(" ")[0]}: command not found`, "$ _"]);
-    }
-    setTerminalInput("");
-  }, [fileContents, runCode]);
-
-  // ─── Codebase-wide search ────────────────────────────────────────────────────
-  const runSearch = useCallback(() => {
-    if (!searchQuery.trim()) {
-      setSearchResults(null);
-      return;
-    }
-    const matches: SearchMatch[] = [];
-    const fileSet = new Set<string>();
-
-    for (const [fileName, content] of Object.entries(fileContents)) {
-      const lines = content.split("\n");
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        let regex: RegExp;
-        try {
-          const flags = matchCase ? "g" : "gi";
-          let pattern = useRegex ? searchQuery : searchQuery.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-          if (matchWholeWord) pattern = `\\b${pattern}\\b`;
-          regex = new RegExp(pattern, flags);
-        } catch {
-          continue;
-        }
-        let match: RegExpExecArray | null;
-        while ((match = regex.exec(line)) !== null) {
-          matches.push({
-            fileName,
-            lineNumber: i + 1,
-            lineContent: line,
-            matchStart: match.index,
-            matchEnd: match.index + match[0].length,
-          });
-          fileSet.add(fileName);
-          if (!useRegex) break; // avoid infinite loop on non-global static patterns
-        }
-      }
-    }
-    setSearchResults({ matches, fileCount: fileSet.size });
-  }, [searchQuery, fileContents, matchCase, matchWholeWord, useRegex]);
-
-  useEffect(() => {
-    if (showSearch) runSearch();
-  }, [searchQuery, matchCase, matchWholeWord, useRegex, showSearch, runSearch]);
-
-  const handleReplaceAll = () => {
-    if (!searchQuery.trim()) return;
-    let count = 0;
-    const newContents = { ...fileContents };
-    for (const [fileName, content] of Object.entries(newContents)) {
-      const flags = matchCase ? "g" : "gi";
-      let pattern = useRegex ? searchQuery : searchQuery.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      if (matchWholeWord) pattern = `\\b${pattern}\\b`;
-      try {
-        const regex = new RegExp(pattern, flags);
-        const newContent = content.replace(regex, (_m) => { count++; return searchReplace; });
-        newContents[fileName] = newContent;
-      } catch { /* invalid regex */ }
-    }
-    setFileContents(newContents);
-    toast.success(`Replaced ${count} occurrence(s) across ${searchResults?.fileCount ?? 0} file(s)`);
-    runSearch();
-  };
-
-  const jumpToMatch = (match: SearchMatch) => {
-    openFile(match.fileName);
-    setTimeout(() => {
-      const editor = primaryEditorRef.current as Parameters<OnMount>[0] & {
-        revealLineInCenter?: (line: number) => void;
-        setPosition?: (pos: { lineNumber: number; column: number }) => void;
-      } | null;
-      if (editor) {
-        editor.revealLineInCenter?.(match.lineNumber);
-        editor.setPosition?.({ lineNumber: match.lineNumber, column: match.matchStart + 1 });
-      }
-    }, 200);
-  };
-
-  // Group search results by file
-  const groupedResults = searchResults
-    ? searchResults.matches.reduce<Record<string, SearchMatch[]>>((acc, m) => {
-        if (!acc[m.fileName]) acc[m.fileName] = [];
-        acc[m.fileName].push(m);
-        return acc;
-      }, {})
-    : {};
-
-  // ─── Explorer file operations ──────────────────────────────────────────────
-  const deleteFile = (name: string, _parentName?: string) => {
+  const deleteFile = (name: string) => {
     const removeFromTree = (items: FileItem[]): FileItem[] =>
       items.flatMap(item => {
         if (item.name === name && item.type === "file") return [];
@@ -788,7 +1464,6 @@ export function CodeEditorView({
         return item;
       });
     setFileTree(updateInTree(fileTree));
-    // Update tabs + file contents
     if (fileContents[oldName]) {
       const newContents = { ...fileContents, [newName]: fileContents[oldName] };
       delete newContents[oldName];
@@ -802,17 +1477,14 @@ export function CodeEditorView({
 
   const createNewFile = (parentFolder: string | null, name: string) => {
     if (!name.trim()) { setNewItemParent(null); return; }
-    const ext = name.split(".").pop() || "txt";
-    const lang = ext === "py" ? "python" : ext === "json" ? "json" : ext === "md" ? "markdown" : ext === "csv" ? "csv" : "text";
+    const lang = guessLanguage(name);
     const newFile: FileItem = { name, type: "file", language: lang };
     if (!parentFolder) {
       setFileTree(prev => [...prev, newFile]);
     } else {
       const addToTree = (items: FileItem[]): FileItem[] =>
         items.map(item => {
-          if (item.name === parentFolder && item.type === "folder") {
-            return { ...item, children: [...(item.children || []), newFile] };
-          }
+          if (item.name === parentFolder && item.type === "folder") return { ...item, children: [...(item.children || []), newFile] };
           if (item.children) return { ...item, children: addToTree(item.children) };
           return item;
         });
@@ -833,9 +1505,7 @@ export function CodeEditorView({
     } else {
       const addToTree = (items: FileItem[]): FileItem[] =>
         items.map(item => {
-          if (item.name === parentFolder && item.type === "folder") {
-            return { ...item, children: [...(item.children || []), newFolder] };
-          }
+          if (item.name === parentFolder && item.type === "folder") return { ...item, children: [...(item.children || []), newFolder] };
           if (item.children) return { ...item, children: addToTree(item.children) };
           return item;
         });
@@ -846,43 +1516,27 @@ export function CodeEditorView({
     setExpandedFolders(prev => [...prev, name]);
   };
 
-  // ─── Global keyboard shortcuts ──────────────────────────────────────────────
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); saveFile(); }
-      if ((e.metaKey || e.ctrlKey) && e.key === "j") { e.preventDefault(); setTerminalOpen(p => !p); }
-      if ((e.metaKey || e.ctrlKey) && e.key === "r") { e.preventDefault(); runCode(); }
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [saveFile, runCode]);
-
-  const termTabs = ["Terminal", "Packages", "Output", "Debug Console", "Problems", "GitLens"];
-
-  const getTerminalContent = () => {
-    if (activeTermTab === "Terminal") return terminalLines.join("\n");
-    return staticTerminalContent[activeTermTab] || "";
-  };
-
+  // ─── Terminal colorizer ───────────────────────────────────────────────────
   const termColorize = (line: string) => {
     if (line.startsWith(">>> ") || line === ">>>") return "text-green-400";
     if (line.startsWith("... ") || line === "...") return "text-yellow-400/80";
-    if (line.includes("Traceback") || line.includes("Error:") || line.includes("SyntaxError")) return "text-destructive";
+    if (line.includes("Traceback") || line.includes("Error:") || line.startsWith("[error]")) return "text-red-400";
     if (line.includes("Python 3.") || line.startsWith('Type "help"')) return "text-muted-foreground/60 italic";
-    if (line.includes("Accuracy")) return "text-primary";
-    if (line.includes("Loss")) return "text-foreground";
-    if (line.includes("[INFO]")) return "text-accent";
-    if (line.includes("[DEBUG]")) return "text-blue-400";
-    if (line.includes("⚠")) return "text-yellow-400";
-    if (line.includes("✓")) return "text-green-400";
-    if (line.includes("ℹ")) return "text-blue-400";
-    if (line.includes("Training complete")) return "text-green-400 font-semibold";
-    if (line.includes("$ _")) return "text-primary animate-blink";
+    if (line.includes("✓") || line.includes("Training complete")) return "text-green-400";
+    if (line.includes("⚠") || line.includes("[warn]")) return "text-yellow-400";
+    if (line.includes("[info]")) return "text-blue-400";
+    if (line.includes("Epoch ") && line.includes("loss:")) return "text-primary";
+    if (line.includes("acc:") || line.includes("accuracy:")) return "text-emerald-400";
+    if (line.startsWith("  ✚ ")) return "text-green-400";
+    if (line.startsWith("added ") || line.includes("packages in")) return "text-muted-foreground";
+    if (line === "$ _") return "text-primary animate-blink";
+    if (line.startsWith("$ ")) return "text-muted-foreground/70";
+    if (line.startsWith("TensorFlow.js") || line.includes("Backend:")) return "text-cyan-400";
     return "";
   };
 
+  // ─── Monaco config ────────────────────────────────────────────────────────
   const monacoTheme = resolvedTheme === "dark" ? "vs-dark" : "light";
-
   const monacoOptions = {
     fontSize: editorSettings?.fontSize ?? 13,
     fontFamily: editorSettings?.fontFamily ?? "'Fira Code', 'Cascadia Code', 'Consolas', monospace",
@@ -890,13 +1544,12 @@ export function CodeEditorView({
     minimap: { enabled: editorSettings?.minimap ?? true },
     scrollBeyondLastLine: false,
     lineNumbers: (editorSettings?.lineNumbers ?? "on") as "on" | "off",
-    renderLineHighlight: (editorSettings?.renderLineHighlight ?? "line") as "none" | "gutter" | "line" | "all",
-    tabSize: editorSettings?.tabSize ?? 4,
-    insertSpaces: true,
+    tabSize: editorSettings?.tabSize ?? 2,
     wordWrap: (editorSettings?.wordWrap ?? "off") as "on" | "off",
-    automaticLayout: true,
-    padding: { top: 8 },
-    cursorBlinking: (editorSettings?.cursorBlinking ?? "smooth") as "smooth" | "blink" | "solid",
+    renderWhitespace: "selection" as const,
+    cursorStyle: "line" as const,
+    cursorBlinking: "smooth" as const,
+    smoothScrolling: true,
     cursorSmoothCaretAnimation: "on" as const,
     bracketPairColorization: { enabled: true },
     formatOnPaste: editorSettings?.formatOnPaste ?? true,
@@ -905,7 +1558,6 @@ export function CodeEditorView({
     parameterHints: { enabled: editorSettings?.autoComplete ?? true },
     codeLens: true,
   };
-
 
   const getMonacoLanguage = (filename: string) => {
     const ext = filename.split(".").pop() || "";
@@ -921,7 +1573,7 @@ export function CodeEditorView({
     });
   };
 
-  // ─── Render file tree with context menus ──────────────────────────────────
+  // ─── Render file tree ─────────────────────────────────────────────────────
   const renderTree = (items: FileItem[], depth = 0): React.ReactNode =>
     items.map((item) => (
       <div key={item.name + depth}>
@@ -930,30 +1582,23 @@ export function CodeEditorView({
             <ContextMenuTrigger>
               <button
                 onClick={() => toggleFolder(item.name)}
-                className={`flex items-center gap-1.5 w-full text-left py-1 px-2 text-xs hover:bg-muted/50 transition-colors rounded-sm text-muted-foreground`}
+                className="flex items-center gap-1.5 w-full text-left py-1 px-2 text-xs hover:bg-muted/50 transition-colors rounded-sm text-muted-foreground"
                 style={{ paddingLeft: `${depth * 12 + 8}px` }}
               >
-                {expandedFolders.includes(item.name) ? (
-                  <><ChevronDown className="h-3 w-3 shrink-0" /><FolderOpen className="h-3.5 w-3.5 text-accent shrink-0" /></>
-                ) : (
-                  <><ChevronRight className="h-3 w-3 shrink-0" /><Folder className="h-3.5 w-3.5 text-accent shrink-0" /></>
-                )}
+                {expandedFolders.includes(item.name)
+                  ? <><ChevronDown className="h-3 w-3 shrink-0" /><FolderOpen className="h-3.5 w-3.5 text-accent shrink-0" /></>
+                  : <><ChevronRight className="h-3 w-3 shrink-0" /><Folder className="h-3.5 w-3.5 text-accent shrink-0" /></>
+                }
                 {renamingItem === item.name ? (
                   <input
                     className="bg-studio-bg border border-primary rounded px-1 text-xs text-foreground outline-none flex-1"
                     value={renameValue}
                     onChange={e => setRenameValue(e.target.value)}
                     onBlur={() => renameItem(item.name, renameValue)}
-                    onKeyDown={e => {
-                      if (e.key === "Enter") renameItem(item.name, renameValue);
-                      if (e.key === "Escape") setRenamingItem(null);
-                    }}
-                    autoFocus
-                    onClick={e => e.stopPropagation()}
+                    onKeyDown={e => { if (e.key === "Enter") renameItem(item.name, renameValue); if (e.key === "Escape") setRenamingItem(null); }}
+                    autoFocus onClick={e => e.stopPropagation()}
                   />
-                ) : (
-                  <span className="truncate">{item.name}</span>
-                )}
+                ) : <span className="truncate">{item.name}</span>}
               </button>
             </ContextMenuTrigger>
             <ContextMenuContent className="text-xs w-48">
@@ -964,16 +1609,10 @@ export function CodeEditorView({
                 <FolderPlus className="h-3.5 w-3.5 mr-2" /> New Folder
               </ContextMenuItem>
               <ContextMenuSeparator />
-              <ContextMenuItem onClick={() => { setRenamingItem(item.name); setRenameValue(item.name); }}>
-                Rename
-              </ContextMenuItem>
-              <ContextMenuItem className="text-destructive focus:text-destructive" onClick={() => deleteFolder(item.name)}>
-                Delete Folder
-              </ContextMenuItem>
+              <ContextMenuItem onClick={() => { setRenamingItem(item.name); setRenameValue(item.name); }}>Rename</ContextMenuItem>
+              <ContextMenuItem className="text-destructive focus:text-destructive" onClick={() => deleteFolder(item.name)}>Delete Folder</ContextMenuItem>
               <ContextMenuSeparator />
-              <ContextMenuItem onClick={() => { navigator.clipboard.writeText(item.name); toast.success("Path copied"); }}>
-                Copy Path
-              </ContextMenuItem>
+              <ContextMenuItem onClick={() => { navigator.clipboard.writeText(item.name); toast.success("Path copied"); }}>Copy Path</ContextMenuItem>
             </ContextMenuContent>
           </ContextMenu>
         ) : (
@@ -993,81 +1632,49 @@ export function CodeEditorView({
                     value={renameValue}
                     onChange={e => setRenameValue(e.target.value)}
                     onBlur={() => renameItem(item.name, renameValue)}
-                    onKeyDown={e => {
-                      if (e.key === "Enter") renameItem(item.name, renameValue);
-                      if (e.key === "Escape") setRenamingItem(null);
-                    }}
-                    autoFocus
-                    onClick={e => e.stopPropagation()}
+                    onKeyDown={e => { if (e.key === "Enter") renameItem(item.name, renameValue); if (e.key === "Escape") setRenamingItem(null); }}
+                    autoFocus onClick={e => e.stopPropagation()}
                   />
-                ) : (
-                  <span className="truncate">{item.name}</span>
-                )}
+                ) : <span className="truncate">{item.name}</span>}
               </button>
             </ContextMenuTrigger>
             <ContextMenuContent className="text-xs w-48">
               <ContextMenuItem onClick={() => openFile(item.name)}>Open</ContextMenuItem>
               <ContextMenuItem onClick={() => { setSplitMode(true); setSplitFile(item.name); }}>Open to the Side</ContextMenuItem>
               <ContextMenuSeparator />
-              <ContextMenuItem onClick={() => { setRenamingItem(item.name); setRenameValue(item.name); }}>
-                Rename
-              </ContextMenuItem>
-              <ContextMenuItem className="text-destructive focus:text-destructive" onClick={() => deleteFile(item.name)}>
-                Delete
-              </ContextMenuItem>
+              <ContextMenuItem onClick={() => { setRenamingItem(item.name); setRenameValue(item.name); }}>Rename</ContextMenuItem>
+              <ContextMenuItem className="text-destructive focus:text-destructive" onClick={() => deleteFile(item.name)}>Delete</ContextMenuItem>
               <ContextMenuSeparator />
-              <ContextMenuItem onClick={() => { navigator.clipboard.writeText(item.name); toast.success("Path copied"); }}>
-                Copy Path
-              </ContextMenuItem>
-              <ContextMenuItem onClick={() => { navigator.clipboard.writeText(fileContents[item.name] || ""); toast.success("Content copied"); }}>
-                Copy Content
-              </ContextMenuItem>
+              <ContextMenuItem onClick={() => { navigator.clipboard.writeText(item.name); toast.success("Path copied"); }}>Copy Path</ContextMenuItem>
+              <ContextMenuItem onClick={() => { navigator.clipboard.writeText(fileContents[item.name] || ""); toast.success("Content copied"); }}>Copy Content</ContextMenuItem>
             </ContextMenuContent>
           </ContextMenu>
         )}
 
-        {/* Inline new item input */}
         {newItemParent === item.name && item.type === "folder" && (
           <div style={{ paddingLeft: `${(depth + 1) * 12 + 8}px` }} className="pr-2 py-0.5">
             <input
               className="w-full bg-studio-bg border border-primary rounded px-2 py-0.5 text-xs text-foreground outline-none"
-              placeholder={newItemType === "file" ? "filename.py" : "folder name"}
+              placeholder={newItemType === "file" ? "filename.js" : "folder name"}
               value={newItemName}
               onChange={e => setNewItemName(e.target.value)}
-              onBlur={() => {
-                if (newItemName.trim()) {
-                  if (newItemType === "file") createNewFile(item.name, newItemName);
-                  else createNewFolder(item.name, newItemName);
-                } else {
-                  setNewItemParent(null);
-                }
-              }}
-              onKeyDown={e => {
-                if (e.key === "Enter") {
-                  if (newItemType === "file") createNewFile(item.name, newItemName);
-                  else createNewFolder(item.name, newItemName);
-                }
-                if (e.key === "Escape") { setNewItemParent(null); setNewItemName(""); }
-              }}
+              onBlur={() => { if (newItemName.trim()) { if (newItemType === "file") createNewFile(item.name, newItemName); else createNewFolder(item.name, newItemName); } else { setNewItemParent(null); } }}
+              onKeyDown={e => { if (e.key === "Enter") { if (newItemType === "file") createNewFile(item.name, newItemName); else createNewFolder(item.name, newItemName); } if (e.key === "Escape") { setNewItemParent(null); setNewItemName(""); } }}
               autoFocus
             />
           </div>
         )}
-
-        {item.type === "folder" && expandedFolders.includes(item.name) && item.children && (
-          renderTree(item.children, depth + 1)
-        )}
+        {item.type === "folder" && expandedFolders.includes(item.name) && item.children && renderTree(item.children, depth + 1)}
       </div>
     ));
 
-  // ─── Monaco editor pane ────────────────────────────────────────────────────
+  // ─── Editor pane ──────────────────────────────────────────────────────────
   const renderEditorPane = (file: string, isPrimary: boolean) => {
     const paneCode = fileContents[file] || "";
     const monacoLang = getMonacoLanguage(file);
 
     return (
       <div className="h-full flex flex-col bg-studio-panel">
-        {/* Tabs */}
         <div className="flex items-center border-b border-studio-border bg-studio-tab-inactive shrink-0">
           <div className="flex-1 flex overflow-x-auto">
             {openTabs.map((tab) => (
@@ -1083,23 +1690,25 @@ export function CodeEditorView({
                 <FileIcon language={languageMap[tab]} />
                 {tab}
                 {isModified(tab) && <span className="w-2 h-2 rounded-full bg-primary/60" />}
-                <X
-                  className="h-3 w-3 opacity-0 group-hover:opacity-50 hover:!opacity-100 hover:text-destructive transition-opacity"
-                  onClick={(e) => closeTab(tab, e)}
-                />
+                <X className="h-3 w-3 opacity-0 group-hover:opacity-50 hover:!opacity-100 hover:text-destructive transition-opacity" onClick={(e) => closeTab(tab, e)} />
               </button>
             ))}
           </div>
           {isPrimary && (
             <div className="flex items-center gap-1 px-2 shrink-0">
+              {/* TF.js status indicator */}
+              <div className="flex items-center gap-1 mr-1">
+                <span className={`h-1.5 w-1.5 rounded-full ${tfjsStatus === "ready" ? "bg-green-400" : tfjsStatus === "loading" ? "bg-yellow-400 animate-pulse" : tfjsStatus === "running" ? "bg-primary animate-pulse" : "bg-red-400"}`} />
+                <span className="text-[9px] text-muted-foreground/60 font-mono hidden lg:block">
+                  {tfjsStatus === "loading" ? "TF.js loading…" : tfjsStatus === "ready" ? "TF.js ready" : tfjsStatus === "running" ? "Running…" : "TF.js error"}
+                </span>
+              </div>
               {savedFlash && <span className="text-[10px] text-primary animate-fade-in">Saved ✓</span>}
               <Button variant="ghost" size="icon" className="h-7 w-7" onClick={saveFile} title="Save (⌘S)">
                 <Save className="h-3.5 w-3.5" />
               </Button>
               <Button
-                variant="ghost"
-                size="icon"
-                className="h-7 w-7"
+                variant="ghost" size="icon" className="h-7 w-7"
                 onClick={() => { setSplitMode(p => !p); if (!splitFile) setSplitFile(openTabs.find(t => t !== activeFile) || activeFile); }}
                 title="Split Editor"
               >
@@ -1108,26 +1717,22 @@ export function CodeEditorView({
               <Button
                 size="sm"
                 className="h-7 gap-1.5 bg-primary text-primary-foreground hover:bg-primary/90 text-xs px-3"
-                onClick={runCode}
+                onClick={runActiveFile}
                 disabled={isRunning}
               >
                 {isRunning ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
-                {isRunning ? "Running..." : "RUN"}
+                {isRunning ? "Running…" : "RUN"}
               </Button>
             </div>
           )}
         </div>
 
-        {/* Breadcrumb */}
         <div className="flex items-center gap-1.5 px-4 py-1 text-[11px] text-muted-foreground border-b border-studio-border bg-studio-panel shrink-0">
-          <span>my-project</span>
-          <ChevronRight className="h-3 w-3" />
-          <span>src</span>
+          <span>{projectName}</span>
           <ChevronRight className="h-3 w-3" />
           <span className="text-foreground">{file}</span>
         </div>
 
-        {/* Monaco Editor */}
         <div className="flex-1 overflow-hidden">
           {file ? (
             <Editor
@@ -1137,11 +1742,8 @@ export function CodeEditorView({
               theme={monacoTheme}
               options={monacoOptions}
               onChange={(value) => {
-                if (isPrimary) {
-                  setFileContents(prev => ({ ...prev, [activeFile]: value ?? "" }));
-                } else {
-                  if (splitFile) setFileContents(prev => ({ ...prev, [splitFile]: value ?? "" }));
-                }
+                if (isPrimary) setFileContents(prev => ({ ...prev, [activeFile]: value ?? "" }));
+                else if (splitFile) setFileContents(prev => ({ ...prev, [splitFile]: value ?? "" }));
               }}
               onMount={isPrimary ? handlePrimaryMount : (editor) => { splitEditorRef.current = editor; }}
               loading={
@@ -1158,413 +1760,294 @@ export function CodeEditorView({
     );
   };
 
-  return (
-    <>
-      <ResizablePanelGroup direction="horizontal" className="flex-1">
-        {/* File Explorer / Search sidebar */}
-        <ResizablePanel defaultSize={18} minSize={12} maxSize={30}>
-          <div className="h-full bg-studio-sidebar border-r border-studio-border flex flex-col">
+  // ─── Terminal pane ────────────────────────────────────────────────────────
+  const termTabs = ["Terminal", "npm", "Output", "Problems", "GitLens"];
 
-            {showSearch ? (
-              // ── Codebase-Wide Search Panel ──────────────────────────────
-              <>
-                <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border shrink-0 flex items-center justify-between">
-                  Search
-                  <div className="flex gap-1">
-                    <button
-                      className={`h-5 w-5 flex items-center justify-center rounded text-[10px] font-bold ${searchReplaceMode ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}
-                      onClick={() => setSearchReplaceMode(p => !p)}
-                      title="Toggle Replace"
-                    >
-                      ↕
-                    </button>
-                    <button className="h-5 w-5 flex items-center justify-center rounded hover:bg-muted" onClick={runSearch} title="Refresh">
-                      <RefreshCw className="h-3 w-3 text-muted-foreground" />
-                    </button>
-                  </div>
-                </div>
-                <div className="p-2 space-y-1 shrink-0">
-                  {/* Search input */}
-                  <div className="relative">
-                    <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-muted-foreground" />
-                    <Input
-                      placeholder="Search..."
-                      className="h-7 text-xs pl-7 pr-16 bg-studio-bg border-studio-border"
-                      value={searchQuery}
-                      onChange={e => { setSearchQuery(e.target.value); }}
-                      onKeyDown={e => { if (e.key === "Enter") runSearch(); }}
-                      autoFocus
-                    />
-                    <div className="absolute right-1 top-1/2 -translate-y-1/2 flex gap-0.5">
-                      <button
-                        className={`h-5 w-5 flex items-center justify-center rounded text-[9px] font-bold ${matchCase ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
-                        onClick={() => setMatchCase(p => !p)}
-                        title="Match Case"
-                      >
-                        <CaseSensitive className="h-3 w-3" />
-                      </button>
-                      <button
-                        className={`h-5 w-5 flex items-center justify-center rounded text-[9px] font-bold ${matchWholeWord ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
-                        onClick={() => setMatchWholeWord(p => !p)}
-                        title="Match Whole Word"
-                      >
-                        <WholeWord className="h-3 w-3" />
-                      </button>
-                      <button
-                        className={`h-5 w-5 flex items-center justify-center rounded text-[9px] font-bold ${useRegex ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
-                        onClick={() => setUseRegex(p => !p)}
-                        title="Use Regex"
-                      >
-                        <Regex className="h-3 w-3" />
-                      </button>
-                    </div>
-                  </div>
-                  {/* Replace input */}
-                  {searchReplaceMode && (
-                    <div className="flex gap-1">
-                      <Input
-                        placeholder="Replace..."
-                        className="h-7 text-xs flex-1 bg-studio-bg border-studio-border"
-                        value={searchReplace}
-                        onChange={e => setSearchReplace(e.target.value)}
-                      />
-                      <Button size="sm" variant="outline" className="h-7 px-2 text-xs shrink-0" onClick={handleReplaceAll}>
-                        Replace All
-                      </Button>
-                    </div>
-                  )}
-                  {/* Result count */}
-                  {searchResults && (
-                    <div className="text-[10px] text-muted-foreground">
-                      {searchResults.matches.length} result{searchResults.matches.length !== 1 ? "s" : ""} in {searchResults.fileCount} file{searchResults.fileCount !== 1 ? "s" : ""}
-                    </div>
-                  )}
-                </div>
+  const renderTerminal = () => (
+    <div className="h-full bg-studio-terminal flex flex-col border-t border-studio-border">
+      <div className="flex items-center justify-between border-b border-studio-border shrink-0">
+        <div className="flex">
+          {termTabs.map((tab) => (
+            <button key={tab} onClick={() => setActiveTermTab(tab)}
+              className={`px-3 py-1.5 text-[11px] border-b-2 transition-colors flex items-center gap-1.5 ${
+                activeTermTab === tab ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"
+              }`}>
+              {tab === "Terminal" && <Terminal className="h-3 w-3" />}
+              {tab === "npm" && <PackageOpen className="h-3 w-3" />}
+              {tab}
+            </button>
+          ))}
+        </div>
+        <Button variant="ghost" size="icon" className="h-6 w-6 mr-1" onClick={() => setTerminalOpen(false)}>
+          <X className="h-3 w-3" />
+        </Button>
+      </div>
 
-                <ScrollArea className="flex-1 px-1">
-                  {searchQuery && !searchResults && (
-                    <div className="p-4 text-xs text-muted-foreground text-center">Press Enter to search</div>
-                  )}
-                  {searchResults && searchResults.matches.length === 0 && (
-                    <div className="p-4 text-xs text-muted-foreground text-center">No results for "{searchQuery}"</div>
-                  )}
-                  {Object.entries(groupedResults).map(([fileName, matches]) => (
-                    <div key={fileName}>
-                      <button
-                        className="flex items-center gap-1.5 w-full text-left py-1 px-2 hover:bg-muted/50 rounded-sm"
-                        onClick={() => setCollapsedSearchFiles(prev => {
-                          const s = new Set(prev);
-                          if (s.has(fileName)) s.delete(fileName); else s.add(fileName);
-                          return s;
-                        })}
-                      >
-                        {collapsedSearchFiles.has(fileName)
-                          ? <ChevronRight className="h-3 w-3 text-muted-foreground shrink-0" />
-                          : <ChevronDown className="h-3 w-3 text-muted-foreground shrink-0" />
-                        }
-                        <FileIcon language={languageMap[fileName]} />
-                        <span className="text-xs text-foreground truncate flex-1">{fileName}</span>
-                        <Badge variant="secondary" className="text-[9px] h-4 px-1 ml-auto shrink-0">{matches.length}</Badge>
-                      </button>
-                      {!collapsedSearchFiles.has(fileName) && matches.map((match, idx) => (
-                        <button
-                          key={idx}
-                          className="w-full text-left py-0.5 pl-8 pr-2 hover:bg-muted/30 rounded-sm"
-                          onClick={() => jumpToMatch(match)}
-                        >
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-[10px] text-muted-foreground font-mono w-6 shrink-0 text-right">{match.lineNumber}</span>
-                            <span className="text-[10px] text-muted-foreground font-mono truncate">
-                              {match.lineContent.substring(0, match.matchStart)}
-                              <mark className="bg-primary/30 text-foreground rounded-sm">{match.lineContent.substring(match.matchStart, match.matchEnd)}</mark>
-                              {match.lineContent.substring(match.matchEnd)}
-                            </span>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  ))}
-                  {!searchQuery && (
-                    <div className="p-4 text-xs text-muted-foreground text-center">
-                      Search across all files in the project. Supports regex, case-sensitive, and whole word matching.
-                    </div>
-                  )}
-                </ScrollArea>
-              </>
-            ) : (
-              // ── Explorer Panel ─────────────────────────────────────────
-              <>
-                <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border shrink-0 flex items-center justify-between">
-                  Explorer
-                  <div className="flex gap-0.5">
-                    <button
-                      className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
-                      onClick={() => { setNewItemParent(null); setNewItemType("file"); setNewItemName("__root__"); }}
-                      title="New File"
-                    >
-                      <Plus className="h-3.5 w-3.5 text-muted-foreground" />
-                    </button>
-                    <button
-                      className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
-                      onClick={() => { setNewItemParent(null); setNewItemType("folder"); setNewItemName("__root__folder__"); }}
-                      title="New Folder"
-                    >
-                      <FolderPlus className="h-3.5 w-3.5 text-muted-foreground" />
-                    </button>
-                  </div>
-                </div>
+      {activeTermTab === "npm" ? (
+        <NpmPanel
+          installedPackages={installedNpmPackages}
+          packageInput={npmPackageInput}
+          setPackageInput={setNpmPackageInput}
+          onInstall={(pkg) => { handleNpmCommand(`npm install ${pkg}`); setNpmPackageInput(""); }}
+          installing={npmInstalling}
+        />
+      ) : (
+        <ScrollArea className="flex-1 p-3">
+          <pre className="font-mono text-xs leading-5 whitespace-pre-wrap">
+            {(activeTermTab === "Terminal" ? terminalLines : [
+              activeTermTab === "Output" ? "No output yet. Run a file to see output here." :
+              activeTermTab === "Problems" ? "No problems detected." :
+              activeTermTab === "GitLens" ? "Git history not available (no git integration in browser)." : ""
+            ]).map((line, i) => (
+              <div key={i} className={`${termColorize(line)} text-muted-foreground`}>{line || "\u00A0"}</div>
+            ))}
+          </pre>
+        </ScrollArea>
+      )}
 
-                <div className="px-3 py-1.5 text-[10px] font-semibold uppercase text-muted-foreground/60 tracking-wider">
-                  Open Editors
-                </div>
-                <div className="px-1 mb-2">
-                  {openTabs.map(tab => (
-                    <button
-                      key={tab}
-                      onClick={() => setActiveFile(tab)}
-                      className={`flex items-center gap-1.5 w-full text-left py-1 px-2 text-xs rounded-sm ${activeFile === tab ? "text-primary" : "text-muted-foreground"}`}
-                    >
-                      <FileIcon language={languageMap[tab]} />
-                      <span className="truncate">{tab}</span>
-                      {isModified(tab) && <span className="w-1.5 h-1.5 rounded-full bg-primary/60 ml-auto" />}
-                    </button>
-                  ))}
-                </div>
+      {activeTermTab === "Terminal" && (
+        <div className="flex items-center border-t border-studio-border px-3 py-1.5 gap-2 shrink-0">
+          <span className={`text-xs font-mono shrink-0 ${replMode ? "text-green-400" : "text-primary"}`}>
+            {replMode ? (replContinuation ? "..." : ">>>") : "$"}
+          </span>
+          <input
+            ref={termInputRef}
+            value={terminalInput}
+            onChange={e => setTerminalInput(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === "Enter") {
+                if (replMode) runReplLine(terminalInput);
+                else handleTerminalCommand(terminalInput);
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                if (replMode) {
+                  const idx = Math.min(replHistoryIndex + 1, replHistory.length - 1);
+                  setReplHistoryIndex(idx);
+                  setTerminalInput(replHistory[idx] ?? "");
+                } else {
+                  const idx = Math.min(termHistoryIndex + 1, termHistory.length - 1);
+                  setTermHistoryIndex(idx);
+                  setTerminalInput(termHistory[idx] ?? "");
+                }
+              } else if (e.key === "ArrowDown") {
+                e.preventDefault();
+                if (replMode) {
+                  const idx = Math.max(replHistoryIndex - 1, -1);
+                  setReplHistoryIndex(idx);
+                  setTerminalInput(idx === -1 ? "" : replHistory[idx] ?? "");
+                } else {
+                  const idx = Math.max(termHistoryIndex - 1, -1);
+                  setTermHistoryIndex(idx);
+                  setTerminalInput(idx === -1 ? "" : termHistory[idx] ?? "");
+                }
+              } else if (e.key === "d" && e.ctrlKey && replMode) {
+                setReplMode(false);
+                setReplContinuation(false);
+                setReplPendingBlock([]);
+                setTerminalLines(prev => [...prev.slice(0, -1), "$ _"]);
+              } else if (e.key === "c" && e.ctrlKey) {
+                setTerminalInput("");
+                if (isRunning) {
+                  setIsRunning(false);
+                  setTerminalLines(prev => [...prev.slice(0, -1), "^C", "$ _"]);
+                }
+              }
+            }}
+            className="flex-1 bg-transparent text-xs font-mono text-foreground outline-none placeholder:text-muted-foreground/40"
+            placeholder={replMode ? "" : "Type a command… (try: node src/train.js)"}
+            spellCheck={false}
+            autoComplete="off"
+          />
+        </div>
+      )}
+    </div>
+  );
 
-                <div className="px-3 py-1.5 text-[10px] font-semibold uppercase text-muted-foreground/60 tracking-wider border-t border-studio-border flex items-center justify-between">
-                  <span>my-project</span>
-                </div>
-                <ScrollArea className="flex-1 px-1">
-                  {/* Root-level new item */}
-                  {newItemName === "__root__" && (
-                    <div className="px-2 py-0.5">
-                      <input
-                        className="w-full bg-studio-bg border border-primary rounded px-2 py-0.5 text-xs text-foreground outline-none"
-                        placeholder="filename.py"
-                        value={newItemName === "__root__" ? "" : newItemName}
-                        onChange={e => setNewItemName(e.target.value)}
-                        onBlur={() => { if (newItemName && newItemName !== "__root__") createNewFile(null, newItemName); else setNewItemParent(null); setNewItemName(""); }}
-                        onKeyDown={e => {
-                          if (e.key === "Enter") createNewFile(null, (e.target as HTMLInputElement).value);
-                          if (e.key === "Escape") { setNewItemParent(null); setNewItemName(""); }
-                        }}
-                        autoFocus
-                      />
-                    </div>
-                  )}
-                  {newItemName === "__root__folder__" && (
-                    <div className="px-2 py-0.5">
-                      <input
-                        className="w-full bg-studio-bg border border-primary rounded px-2 py-0.5 text-xs text-foreground outline-none"
-                        placeholder="folder name"
-                        onBlur={() => { setNewItemParent(null); setNewItemName(""); }}
-                        onKeyDown={e => {
-                          if (e.key === "Enter") createNewFolder(null, (e.target as HTMLInputElement).value);
-                          if (e.key === "Escape") { setNewItemParent(null); setNewItemName(""); }
-                        }}
-                        autoFocus
-                      />
-                    </div>
-                  )}
-                  {renderTree(fileTree)}
-                </ScrollArea>
-                <div className="border-t border-studio-border">
-                  <button className="flex items-center gap-1.5 w-full px-3 py-2 text-[10px] font-semibold uppercase text-muted-foreground/60 tracking-wider">
-                    <ChevronUp className="h-3 w-3" /> Outline
-                  </button>
-                </div>
-              </>
+  // ─── Sidebar ──────────────────────────────────────────────────────────────
+  const renderSidebar = () => (
+    <div className="h-full bg-studio-sidebar border-r border-studio-border flex flex-col">
+      {showSearch ? (
+        <>
+          <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border shrink-0 flex items-center justify-between">
+            Search
+            <div className="flex gap-1">
+              <button className={`h-5 w-5 flex items-center justify-center rounded text-[10px] font-bold ${searchReplaceMode ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`} onClick={() => setSearchReplaceMode(p => !p)} title="Toggle Replace">↕</button>
+              <button className="h-5 w-5 flex items-center justify-center rounded hover:bg-muted" onClick={runSearch} title="Refresh"><RefreshCw className="h-3 w-3 text-muted-foreground" /></button>
+            </div>
+          </div>
+          <div className="p-2 space-y-1 shrink-0">
+            <div className="relative">
+              <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-muted-foreground" />
+              <Input placeholder="Search..." className="h-7 text-xs pl-7 pr-16 bg-studio-bg border-studio-border" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} onKeyDown={e => { if (e.key === "Enter") runSearch(); }} autoFocus />
+              <div className="absolute right-1 top-1/2 -translate-y-1/2 flex gap-0.5">
+                <button className={`h-5 w-5 flex items-center justify-center rounded text-[9px] font-bold ${matchCase ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`} onClick={() => setMatchCase(p => !p)} title="Match Case"><CaseSensitive className="h-3 w-3" /></button>
+                <button className={`h-5 w-5 flex items-center justify-center rounded text-[9px] font-bold ${matchWholeWord ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`} onClick={() => setMatchWholeWord(p => !p)} title="Match Whole Word"><WholeWord className="h-3 w-3" /></button>
+                <button className={`h-5 w-5 flex items-center justify-center rounded text-[9px] font-bold ${useRegex ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`} onClick={() => setUseRegex(p => !p)} title="Use Regex"><Regex className="h-3 w-3" /></button>
+              </div>
+            </div>
+            {searchReplaceMode && (
+              <div className="flex gap-1">
+                <Input placeholder="Replace..." className="h-7 text-xs flex-1 bg-studio-bg border-studio-border" value={searchReplace} onChange={e => setSearchReplace(e.target.value)} />
+                <Button size="sm" variant="outline" className="h-7 px-2 text-xs shrink-0" onClick={handleReplaceAll}>Replace All</Button>
+              </div>
+            )}
+            {searchResults && (
+              <div className="text-[10px] text-muted-foreground">{searchResults.matches.length} result{searchResults.matches.length !== 1 ? "s" : ""} in {searchResults.fileCount} file{searchResults.fileCount !== 1 ? "s" : ""}</div>
             )}
           </div>
+          <ScrollArea className="flex-1 px-1">
+            {searchQuery && !searchResults && <div className="p-4 text-xs text-muted-foreground text-center">Press Enter to search</div>}
+            {searchResults && searchResults.matches.length === 0 && <div className="p-4 text-xs text-muted-foreground text-center">No results for "{searchQuery}"</div>}
+            {Object.entries(groupedResults).map(([fileName, matches]) => (
+              <div key={fileName}>
+                <button className="flex items-center gap-1.5 w-full text-left py-1 px-2 hover:bg-muted/50 rounded-sm" onClick={() => setCollapsedSearchFiles(prev => { const s = new Set(prev); if (s.has(fileName)) s.delete(fileName); else s.add(fileName); return s; })}>
+                  {collapsedSearchFiles.has(fileName) ? <ChevronRight className="h-3 w-3 text-muted-foreground shrink-0" /> : <ChevronDown className="h-3 w-3 text-muted-foreground shrink-0" />}
+                  <FileIcon language={languageMap[fileName]} />
+                  <span className="text-xs text-foreground truncate flex-1">{fileName}</span>
+                  <Badge variant="secondary" className="text-[9px] h-4 px-1 ml-auto shrink-0">{matches.length}</Badge>
+                </button>
+                {!collapsedSearchFiles.has(fileName) && matches.map((match, idx) => (
+                  <button key={idx} className="w-full text-left py-0.5 pl-8 pr-2 hover:bg-muted/30 rounded-sm" onClick={() => jumpToMatch(match)}>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] text-muted-foreground font-mono w-6 shrink-0 text-right">{match.lineNumber}</span>
+                      <span className="text-[10px] text-muted-foreground font-mono truncate">
+                        {match.lineContent.substring(0, match.matchStart)}
+                        <mark className="bg-primary/30 text-foreground rounded-sm">{match.lineContent.substring(match.matchStart, match.matchEnd)}</mark>
+                        {match.lineContent.substring(match.matchEnd)}
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            ))}
+            {!searchQuery && <div className="p-4 text-xs text-muted-foreground text-center">Search across all files in the project.</div>}
+          </ScrollArea>
+        </>
+      ) : (
+        <>
+          <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border shrink-0 flex items-center justify-between">
+            Explorer
+            <div className="flex gap-0.5">
+              <button className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded" onClick={() => { setNewItemParent(null); setNewItemType("file"); setNewItemName("__root__"); }} title="New File"><Plus className="h-3.5 w-3.5 text-muted-foreground" /></button>
+              <button className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded" onClick={() => { setNewItemParent(null); setNewItemType("folder"); setNewItemName("__root__folder__"); }} title="New Folder"><FolderPlus className="h-3.5 w-3.5 text-muted-foreground" /></button>
+              <button className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded" onClick={openFolder} title="Open Folder"><FolderOpenIcon className="h-3.5 w-3.5 text-muted-foreground" /></button>
+            </div>
+          </div>
+
+          <div className="px-3 py-1.5 text-[10px] font-semibold uppercase text-muted-foreground/60 tracking-wider">Open Editors</div>
+          <div className="px-1 mb-2">
+            {openTabs.map(tab => (
+              <button key={tab} onClick={() => setActiveFile(tab)} className={`flex items-center gap-1.5 w-full text-left py-1 px-2 text-xs rounded-sm ${activeFile === tab ? "text-primary" : "text-muted-foreground"}`}>
+                <FileIcon language={languageMap[tab]} />
+                <span className="truncate">{tab}</span>
+                {isModified(tab) && <span className="w-1.5 h-1.5 rounded-full bg-primary/60 ml-auto" />}
+              </button>
+            ))}
+          </div>
+
+          <div className="px-3 py-1.5 text-[10px] font-semibold uppercase text-muted-foreground/60 tracking-wider border-t border-studio-border flex items-center justify-between">
+            <span>{projectName}</span>
+          </div>
+
+          <ScrollArea className="flex-1 px-1">
+            {newItemName === "__root__" && (
+              <div className="px-2 py-0.5">
+                <input className="w-full bg-studio-bg border border-primary rounded px-2 py-0.5 text-xs text-foreground outline-none" placeholder="filename.js"
+                  onChange={e => setNewItemName(e.target.value)}
+                  onBlur={() => { setNewItemParent(null); setNewItemName(""); }}
+                  onKeyDown={e => { if (e.key === "Enter") createNewFile(null, (e.target as HTMLInputElement).value); if (e.key === "Escape") { setNewItemParent(null); setNewItemName(""); } }}
+                  autoFocus
+                />
+              </div>
+            )}
+            {newItemName === "__root__folder__" && (
+              <div className="px-2 py-0.5">
+                <input className="w-full bg-studio-bg border border-primary rounded px-2 py-0.5 text-xs text-foreground outline-none" placeholder="folder name"
+                  onBlur={() => { setNewItemParent(null); setNewItemName(""); }}
+                  onKeyDown={e => { if (e.key === "Enter") createNewFolder(null, (e.target as HTMLInputElement).value); if (e.key === "Escape") { setNewItemParent(null); setNewItemName(""); } }}
+                  autoFocus
+                />
+              </div>
+            )}
+            {renderTree(fileTree)}
+          </ScrollArea>
+
+          <div className="border-t border-studio-border">
+            <button className="flex items-center gap-1.5 w-full px-3 py-2 text-[10px] font-semibold uppercase text-muted-foreground/60 tracking-wider">
+              <ChevronUp className="h-3 w-3" /> Outline
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+
+  // ─── Hidden file inputs ───────────────────────────────────────────────────
+  const hiddenInputs = (
+    <>
+      <input ref={folderInputRef} type="file" {...{ webkitdirectory: "" }} multiple className="hidden" onChange={handleFolderInputChange} />
+      <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleFileInputChange} />
+    </>
+  );
+
+  // ─── Show welcome screen if no project opened ─────────────────────────────
+  if (!projectOpened) {
+    return (
+      <>
+        {hiddenInputs}
+        <ProjectOpenScreen
+          onOpenFolder={openFolder}
+          onOpenFiles={openFiles}
+          onTemplate={loadTemplate}
+        />
+      </>
+    );
+  }
+
+  // ─── Main editor layout ───────────────────────────────────────────────────
+  return (
+    <>
+      {hiddenInputs}
+      <ResizablePanelGroup direction="horizontal" className="flex-1">
+        <ResizablePanel defaultSize={18} minSize={12} maxSize={30}>
+          {renderSidebar()}
         </ResizablePanel>
 
         <ResizableHandle />
 
-        {/* Editor + Terminal (+ optional Copilot panel) */}
         <ResizablePanel defaultSize={82}>
           {showCopilot ? (
             <ResizablePanelGroup direction="horizontal" className="h-full">
               <ResizablePanel defaultSize={65} minSize={40}>
                 <ResizablePanelGroup direction="vertical">
                   <ResizablePanel defaultSize={terminalOpen ? 65 : 100}>
-                    {splitMode && splitFile ? (
-                      <ResizablePanelGroup direction="horizontal">
-                        <ResizablePanel defaultSize={50}>{renderEditorPane(activeFile, true)}</ResizablePanel>
-                        <ResizableHandle />
-                        <ResizablePanel defaultSize={50}>{renderEditorPane(splitFile, false)}</ResizablePanel>
-                      </ResizablePanelGroup>
-                    ) : renderEditorPane(activeFile, true)}
+                    {splitMode && splitFile
+                      ? <ResizablePanelGroup direction="horizontal"><ResizablePanel defaultSize={50}>{renderEditorPane(activeFile, true)}</ResizablePanel><ResizableHandle /><ResizablePanel defaultSize={50}>{renderEditorPane(splitFile, false)}</ResizablePanel></ResizablePanelGroup>
+                      : renderEditorPane(activeFile, true)
+                    }
                   </ResizablePanel>
                   {terminalOpen && (
-                    <>
-                      <ResizableHandle withHandle />
-                      <ResizablePanel defaultSize={35} minSize={10}>
-                        <div className="h-full bg-studio-terminal flex flex-col border-t border-studio-border">
-                          <div className="flex items-center justify-between border-b border-studio-border shrink-0">
-                            <div className="flex">
-                              {termTabs.map((tab) => (
-                                <button key={tab} onClick={() => setActiveTermTab(tab)} className={`px-3 py-1.5 text-[11px] border-b-2 transition-colors ${activeTermTab === tab ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}>{tab}</button>
-                              ))}
-                            </div>
-                            <Button variant="ghost" size="icon" className="h-6 w-6 mr-1" onClick={() => setTerminalOpen(false)}><X className="h-3 w-3" /></Button>
-                          </div>
-                          {activeTermTab === "Packages" ? (
-                            <PackagesPanel pyodideStatus={pyodideStatus} installPackages={installPackages} packageInput={packageInput} setPackageInput={setPackageInput} installingPackage={installingPackage} setInstallingPackage={setInstallingPackage} installedPackages={installedPackages} setInstalledPackages={setInstalledPackages} />
-                          ) : (
-                            <ScrollArea className="flex-1 p-3">
-                              <pre className="font-mono text-xs leading-5 text-muted-foreground whitespace-pre-wrap">
-                                {getTerminalContent().split("\n").map((line, i) => <div key={i} className={termColorize(line)}>{line}</div>)}
-                              </pre>
-                            </ScrollArea>
-                          )}
-                          {activeTermTab === "Terminal" && (
-                            <div className="flex items-center border-t border-studio-border px-3 py-1.5 gap-2 shrink-0">
-                              <span className={`text-xs font-mono ${replMode ? "text-green-400" : "text-primary"}`}>
-                                {replMode ? (replContinuation ? "..." : ">>>") : "$"}
-                              </span>
-                              <input
-                                ref={termInputRef}
-                                value={terminalInput}
-                                onChange={e => setTerminalInput(e.target.value)}
-                                onKeyDown={e => {
-                                  if (e.key === "Enter") {
-                                    if (replMode) runReplLine(terminalInput);
-                                    else handleTerminalCommand(terminalInput);
-                                  } else if (e.key === "ArrowUp" && replMode) {
-                                    e.preventDefault();
-                                    const idx = Math.min(replHistoryIndex + 1, replHistory.length - 1);
-                                    setReplHistoryIndex(idx);
-                                    setTerminalInput(replHistory[idx] ?? "");
-                                  } else if (e.key === "ArrowDown" && replMode) {
-                                    e.preventDefault();
-                                    const idx = Math.max(replHistoryIndex - 1, -1);
-                                    setReplHistoryIndex(idx);
-                                    setTerminalInput(idx === -1 ? "" : replHistory[idx] ?? "");
-                                  } else if (e.key === "d" && e.ctrlKey && replMode) {
-                                    setReplMode(false);
-                                    setReplContinuation(false);
-                                    setReplPendingBlock([]);
-                                    setTerminalLines(prev => [...prev.slice(0, -1), "$ _"]);
-                                  }
-                                }}
-                                className="flex-1 bg-transparent text-xs font-mono text-foreground outline-none placeholder:text-muted-foreground/40"
-                                placeholder={replMode ? "" : "Type a command..."}
-                                spellCheck={false}
-                              />
-                            </div>
-                          )}
-
-                        </div>
-                      </ResizablePanel>
-                    </>
+                    <><ResizableHandle withHandle /><ResizablePanel defaultSize={35} minSize={10}>{renderTerminal()}</ResizablePanel></>
                   )}
                 </ResizablePanelGroup>
               </ResizablePanel>
               <ResizableHandle />
               <ResizablePanel defaultSize={35} minSize={24} maxSize={50}>
-                <CopilotPanel
-                  editorRef={primaryEditorRef}
-                  activeFile={activeFile}
-                  fileContent={fileContents[activeFile]}
-                />
+                <CopilotPanel editorRef={primaryEditorRef} activeFile={activeFile} fileContent={fileContents[activeFile]} />
               </ResizablePanel>
             </ResizablePanelGroup>
           ) : (
-          <ResizablePanelGroup direction="vertical">
-            <ResizablePanel defaultSize={terminalOpen ? 65 : 100}>
-              {splitMode && splitFile ? (
-                <ResizablePanelGroup direction="horizontal">
-                  <ResizablePanel defaultSize={50}>
-                    {renderEditorPane(activeFile, true)}
-                  </ResizablePanel>
-                  <ResizableHandle />
-                  <ResizablePanel defaultSize={50}>
-                    {renderEditorPane(splitFile, false)}
-                  </ResizablePanel>
-                </ResizablePanelGroup>
-              ) : (
-                renderEditorPane(activeFile, true)
+            <ResizablePanelGroup direction="vertical">
+              <ResizablePanel defaultSize={terminalOpen ? 65 : 100}>
+                {splitMode && splitFile
+                  ? <ResizablePanelGroup direction="horizontal"><ResizablePanel defaultSize={50}>{renderEditorPane(activeFile, true)}</ResizablePanel><ResizableHandle /><ResizablePanel defaultSize={50}>{renderEditorPane(splitFile, false)}</ResizablePanel></ResizablePanelGroup>
+                  : renderEditorPane(activeFile, true)
+                }
+              </ResizablePanel>
+              {terminalOpen && (
+                <><ResizableHandle withHandle /><ResizablePanel defaultSize={35} minSize={10}>{renderTerminal()}</ResizablePanel></>
               )}
-            </ResizablePanel>
-
-            {terminalOpen && (
-              <>
-                <ResizableHandle withHandle />
-                <ResizablePanel defaultSize={35} minSize={10}>
-                  <div className="h-full bg-studio-terminal flex flex-col border-t border-studio-border">
-                    <div className="flex items-center justify-between border-b border-studio-border shrink-0">
-                      <div className="flex">
-                        {termTabs.map((tab) => (
-                          <button
-                            key={tab}
-                            onClick={() => setActiveTermTab(tab)}
-                            className={`px-3 py-1.5 text-[11px] border-b-2 transition-colors ${
-                              activeTermTab === tab
-                                ? "border-primary text-foreground"
-                                : "border-transparent text-muted-foreground hover:text-foreground"
-                            }`}
-                          >
-                            {tab}
-                          </button>
-                        ))}
-                      </div>
-                      <Button variant="ghost" size="icon" className="h-6 w-6 mr-1" onClick={() => setTerminalOpen(false)}>
-                        <X className="h-3 w-3" />
-                      </Button>
-                    </div>
-                    {activeTermTab === "Packages" ? (
-                      <PackagesPanel pyodideStatus={pyodideStatus} installPackages={installPackages} packageInput={packageInput} setPackageInput={setPackageInput} installingPackage={installingPackage} setInstallingPackage={setInstallingPackage} installedPackages={installedPackages} setInstalledPackages={setInstalledPackages} />
-                    ) : (
-                      <ScrollArea className="flex-1 p-3">
-                        <pre className="font-mono text-xs leading-5 text-muted-foreground whitespace-pre-wrap">
-                          {getTerminalContent().split("\n").map((line, i) => (
-                            <div key={i} className={termColorize(line)}>{line}</div>
-                          ))}
-                        </pre>
-                      </ScrollArea>
-                    )}
-                    {activeTermTab === "Terminal" && (
-                      <div className="flex items-center border-t border-studio-border px-3 py-1.5 gap-2 shrink-0">
-                        <span className={`text-xs font-mono ${replMode ? "text-green-400" : "text-primary"}`}>
-                          {replMode ? (replContinuation ? "..." : ">>>") : "$"}
-                        </span>
-                        <input
-                          ref={termInputRef}
-                          value={terminalInput}
-                          onChange={e => setTerminalInput(e.target.value)}
-                          onKeyDown={e => {
-                            if (e.key === "Enter") {
-                              if (replMode) runReplLine(terminalInput);
-                              else handleTerminalCommand(terminalInput);
-                            } else if (e.key === "ArrowUp" && replMode) {
-                              e.preventDefault();
-                              const idx = Math.min(replHistoryIndex + 1, replHistory.length - 1);
-                              setReplHistoryIndex(idx);
-                              setTerminalInput(replHistory[idx] ?? "");
-                            } else if (e.key === "ArrowDown" && replMode) {
-                              e.preventDefault();
-                              const idx = Math.max(replHistoryIndex - 1, -1);
-                              setReplHistoryIndex(idx);
-                              setTerminalInput(idx === -1 ? "" : replHistory[idx] ?? "");
-                            } else if (e.key === "d" && e.ctrlKey && replMode) {
-                              setReplMode(false);
-                              setReplContinuation(false);
-                              setReplPendingBlock([]);
-                              setTerminalLines(prev => [...prev.slice(0, -1), "$ _"]);
-                            }
-                          }}
-                          className="flex-1 bg-transparent text-xs font-mono text-foreground outline-none placeholder:text-muted-foreground/40"
-                          placeholder={replMode ? "" : "Type a command..."}
-                          spellCheck={false}
-                        />
-                      </div>
-                    )}
-
-                  </div>
-                </ResizablePanel>
-              </>
-            )}
-          </ResizablePanelGroup>
+            </ResizablePanelGroup>
           )}
         </ResizablePanel>
       </ResizablePanelGroup>
@@ -1572,5 +2055,4 @@ export function CodeEditorView({
   );
 }
 
-// Export helper for parent to set wordWrap / minimap etc. from command palette
 export type { CodeEditorExports };
