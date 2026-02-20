@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from "react";
+import Editor, { type OnMount } from "@monaco-editor/react";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
@@ -8,10 +9,8 @@ import {
   Play, Save, X, Loader2, Columns2, FileCode, FileJson, FileText,
   FileSpreadsheet, FileType
 } from "lucide-react";
-import { SyntaxHighlighter } from "./editor/SyntaxHighlighter";
-import { Minimap } from "./editor/Minimap";
-import { CommandPalette, type Command } from "./editor/CommandPalette";
 import { toast } from "sonner";
+import { useTheme } from "@/hooks/use-theme";
 
 interface FileItem {
   name: string;
@@ -250,6 +249,19 @@ const extToLang: Record<string, string> = {
   py: "Python", json: "JSON", csv: "CSV", txt: "Plain Text", md: "Markdown",
 };
 
+// Map file extension to Monaco language id
+const extToMonacoLang: Record<string, string> = {
+  py: "python",
+  json: "json",
+  csv: "plaintext",
+  txt: "plaintext",
+  md: "markdown",
+  js: "javascript",
+  ts: "typescript",
+  html: "html",
+  css: "css",
+};
+
 const fileLanguageMap: Record<string, string> = {};
 function flatFiles(items: FileItem[]) {
   for (const item of items) {
@@ -274,6 +286,7 @@ export function CodeEditorView({
   onCursorChange?: (info: CodeEditorExports) => void;
   generatedCode?: string | null;
 }) {
+  const { resolvedTheme } = useTheme();
   const [expandedFolders, setExpandedFolders] = useState<string[]>(["src", "data"]);
   const [activeFile, setActiveFile] = useState("train_model.py");
   const [openTabs, setOpenTabs] = useState(["train_model.py", "layers.py", "config.json"]);
@@ -287,14 +300,13 @@ export function CodeEditorView({
   const [isRunning, setIsRunning] = useState(false);
   const [terminalLines, setTerminalLines] = useState<string[]>(["$ _"]);
   const [terminalInput, setTerminalInput] = useState("");
-  const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false);
   const [splitMode, setSplitMode] = useState(false);
   const [splitFile, setSplitFile] = useState<string | null>(null);
-  const [scrollState, setScrollState] = useState({ top: 0, viewH: 0, totalH: 0 });
   const [savedFlash, setSavedFlash] = useState(false);
 
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const editorScrollRef = useRef<HTMLDivElement>(null);
+  // Monaco editor instance refs
+  const primaryEditorRef = useRef<Parameters<OnMount>[0] | null>(null);
+  const splitEditorRef = useRef<Parameters<OnMount>[0] | null>(null);
   const runIntervalRef = useRef<number | null>(null);
 
   // Handle generated code from Model Builder
@@ -304,28 +316,17 @@ export function CodeEditorView({
       setFileContents(prev => ({ ...prev, [filename]: generatedCode }));
       if (!openTabs.includes(filename)) setOpenTabs(prev => [...prev, filename]);
       setActiveFile(filename);
+      // Update language map
+      fileLanguageMap[filename] = "python";
     }
   }, [generatedCode]);
 
-  const code = fileContents[activeFile] || "// No content";
-  const _lines = code.split("\n");
   const currentLang = extToLang[activeFile.split(".").pop() || ""] || "Plain Text";
   const isModified = (name: string) => fileContents[name] !== originalContents[name];
 
   useEffect(() => {
     onCursorChange?.({ line: cursorLine, col: cursorCol, language: currentLang });
   }, [cursorLine, cursorCol, currentLang, onCursorChange]);
-
-  const updateCursorPos = useCallback(() => {
-    const ta = textareaRef.current;
-    if (!ta) return;
-    const pos = ta.selectionStart;
-    const textBefore = ta.value.substring(0, pos);
-    const ln = textBefore.split("\n").length;
-    const lastNewline = textBefore.lastIndexOf("\n");
-    setCursorLine(ln);
-    setCursorCol(pos - lastNewline);
-  }, []);
 
   const toggleFolder = (name: string) => {
     setExpandedFolders(prev =>
@@ -344,23 +345,6 @@ export function CodeEditorView({
     setOpenTabs(newTabs);
     if (activeFile === name) setActiveFile(newTabs[newTabs.length - 1] || "");
   };
-
-  const handleCodeChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    setFileContents(prev => ({ ...prev, [activeFile]: e.target.value }));
-  };
-
-  // Sync scroll between textarea and syntax overlay
-  const handleEditorScroll = useCallback(() => {
-    const el = editorScrollRef.current;
-    if (!el) return;
-    setScrollState({ top: el.scrollTop, viewH: el.clientHeight, totalH: el.scrollHeight });
-  }, []);
-
-  const handleMinimapJump = useCallback((fraction: number) => {
-    const el = editorScrollRef.current;
-    if (!el) return;
-    el.scrollTop = fraction * el.scrollHeight - el.clientHeight / 2;
-  }, []);
 
   // Save
   const saveFile = useCallback(() => {
@@ -421,18 +405,9 @@ export function CodeEditorView({
     setTerminalInput("");
   }, [fileContents, runCode]);
 
-  // Command palette commands
-  const commands: Command[] = [
-    { id: "save", label: "Save File", icon: Save, shortcut: "⌘S", action: saveFile },
-    { id: "run", label: "Run Code", icon: Play, shortcut: "⌘R", action: runCode },
-    { id: "toggleTerm", label: "Toggle Terminal", icon: FileText, shortcut: "⌘J", action: () => setTerminalOpen(p => !p) },
-    { id: "split", label: "Split Editor Right", icon: Columns2, action: () => { setSplitMode(p => !p); if (!splitFile) setSplitFile(openTabs.find(t => t !== activeFile) || activeFile); } },
-  ];
-
   // Global keyboard shortcuts
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "k") { e.preventDefault(); setCmdPaletteOpen(true); }
       if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); saveFile(); }
       if ((e.metaKey || e.ctrlKey) && e.key === "j") { e.preventDefault(); setTerminalOpen(p => !p); }
       if ((e.metaKey || e.ctrlKey) && e.key === "r") { e.preventDefault(); runCode(); }
@@ -504,18 +479,53 @@ export function CodeEditorView({
     return "";
   };
 
-  // Render a single editor pane
+  const monacoTheme = resolvedTheme === "dark" ? "vs-dark" : "light";
+
+  const monacoOptions = {
+    fontSize: 13,
+    fontFamily: "'Fira Code', 'Cascadia Code', 'Consolas', monospace",
+    fontLigatures: true,
+    minimap: { enabled: true },
+    scrollBeyondLastLine: false,
+    lineNumbers: "on" as const,
+    renderLineHighlight: "line" as const,
+    tabSize: 4,
+    insertSpaces: true,
+    wordWrap: "off" as const,
+    automaticLayout: true,
+    padding: { top: 8 },
+    cursorBlinking: "smooth" as const,
+    cursorSmoothCaretAnimation: "on" as const,
+    bracketPairColorization: { enabled: true },
+    formatOnPaste: true,
+    suggest: { showKeywords: true },
+  };
+
+  const getMonacoLanguage = (filename: string) => {
+    const ext = filename.split(".").pop() || "";
+    return extToMonacoLang[ext] || "plaintext";
+  };
+
+  const handlePrimaryMount: OnMount = (editor) => {
+    primaryEditorRef.current = editor;
+    editor.onDidChangeCursorPosition((e) => {
+      setCursorLine(e.position.lineNumber);
+      setCursorCol(e.position.column);
+    });
+    // Cmd+S / Ctrl+S is handled by the global keydown listener
+  };
+
+  // Render a single Monaco editor pane
   const renderEditorPane = (file: string, isPrimary: boolean) => {
-    const paneCode = fileContents[file] || "// No content";
-    const paneLines = paneCode.split("\n");
-    const paneLang = extToLang[file.split(".").pop() || ""] || "Plain Text";
+    const paneCode = fileContents[file] || "";
+    const monacoLang = getMonacoLanguage(file);
 
     return (
       <div className="h-full flex flex-col bg-studio-panel">
         {/* Tabs */}
         <div className="flex items-center border-b border-studio-border bg-studio-tab-inactive shrink-0">
           <div className="flex-1 flex overflow-x-auto">
-            {(isPrimary ? openTabs : openTabs).map((tab) => (
+            {openTabs.map((tab) => (
               <button
                 key={tab}
                 onClick={() => isPrimary ? setActiveFile(tab) : setSplitFile(tab)}
@@ -541,7 +551,13 @@ export function CodeEditorView({
               <Button variant="ghost" size="icon" className="h-7 w-7" onClick={saveFile} title="Save (⌘S)">
                 <Save className="h-3.5 w-3.5" />
               </Button>
-              <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => { setSplitMode(p => !p); if (!splitFile) setSplitFile(openTabs.find(t => t !== activeFile) || activeFile); }} title="Split Editor">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7"
+                onClick={() => { setSplitMode(p => !p); if (!splitFile) setSplitFile(openTabs.find(t => t !== activeFile) || activeFile); }}
+                title="Split Editor"
+              >
                 <Columns2 className="h-3.5 w-3.5" />
               </Button>
               <Button
@@ -566,60 +582,30 @@ export function CodeEditorView({
           <span className="text-foreground">{file}</span>
         </div>
 
-        {/* Code area with syntax highlighting overlay + minimap */}
-        <div className="flex-1 flex overflow-hidden">
+        {/* Monaco Editor */}
+        <div className="flex-1 overflow-hidden">
           {file ? (
-            <>
-              <div
-                ref={isPrimary ? editorScrollRef : undefined}
-                className="flex-1 flex overflow-auto relative"
-                onScroll={isPrimary ? handleEditorScroll : undefined}
-              >
-                {/* Line numbers */}
-                <div className="shrink-0 bg-studio-panel select-none py-2 sticky left-0 z-10">
-                  {paneLines.map((_, i) => (
-                    <div
-                      key={i}
-                      className={`px-3 text-right text-xs leading-6 font-mono ${
-                        isPrimary && i + 1 === cursorLine ? "text-foreground" : "text-studio-line-number"
-                      }`}
-                      style={{ minWidth: "3rem" }}
-                    >
-                      {i + 1}
-                    </div>
-                  ))}
+            <Editor
+              height="100%"
+              language={monacoLang}
+              value={paneCode}
+              theme={monacoTheme}
+              options={monacoOptions}
+              onChange={(value) => {
+                if (isPrimary) {
+                  setFileContents(prev => ({ ...prev, [activeFile]: value ?? "" }));
+                } else {
+                  if (splitFile) setFileContents(prev => ({ ...prev, [splitFile]: value ?? "" }));
+                }
+              }}
+              onMount={isPrimary ? handlePrimaryMount : (editor) => { splitEditorRef.current = editor; }}
+              loading={
+                <div className="h-full flex items-center justify-center text-muted-foreground text-sm bg-studio-panel">
+                  <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                  Loading editor...
                 </div>
-                {/* Syntax highlight underlay + textarea overlay */}
-                <div className="relative flex-1 min-w-0">
-                  {/* Syntax highlighted code (behind) */}
-                  <div className="absolute inset-0 p-2 pointer-events-none overflow-hidden">
-                    <SyntaxHighlighter code={paneCode} language={paneLang} />
-                  </div>
-                  {/* Transparent textarea (on top for editing) */}
-                  <textarea
-                    ref={isPrimary ? textareaRef : undefined}
-                    value={paneCode}
-                    onChange={isPrimary ? handleCodeChange : () => {}}
-                    onKeyUp={isPrimary ? updateCursorPos : undefined}
-                    onClick={isPrimary ? updateCursorPos : undefined}
-                    onSelect={isPrimary ? updateCursorPos : undefined}
-                    className="absolute inset-0 w-full h-full bg-transparent text-transparent caret-foreground resize-none outline-none p-2 font-mono text-sm leading-6 whitespace-pre z-10"
-                    spellCheck={false}
-                    style={{ tabSize: 4, caretColor: "hsl(var(--foreground))" }}
-                  />
-                </div>
-              </div>
-              {/* Minimap */}
-              {isPrimary && (
-                <Minimap
-                  code={paneCode}
-                  scrollTop={scrollState.top}
-                  viewportHeight={scrollState.viewH}
-                  totalHeight={scrollState.totalH}
-                  onJump={handleMinimapJump}
-                />
-              )}
-            </>
+              }
+            />
           ) : (
             <div className="flex-1 flex items-center justify-center text-muted-foreground text-sm">
               No file open
@@ -790,12 +776,6 @@ export function CodeEditorView({
           </ResizablePanelGroup>
         </ResizablePanel>
       </ResizablePanelGroup>
-
-      <CommandPalette
-        open={cmdPaletteOpen}
-        onOpenChange={setCmdPaletteOpen}
-        commands={commands}
-      />
     </>
   );
 }
