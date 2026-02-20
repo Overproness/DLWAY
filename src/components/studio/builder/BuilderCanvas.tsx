@@ -13,7 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import {
   ZoomIn, ZoomOut, Maximize, Grid3X3, Lock, Unlock,
   Code, CheckCircle, LayoutGrid, Undo2, Redo2, Trash2,
-  Upload, Download, X, Map as MapIcon
+  Upload, Download, X, Map as MapIcon, Database
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -207,9 +207,10 @@ function nextId() { return `node_${_nodeId++}_${Date.now()}`; }
 
 interface BuilderCanvasProps {
   onGenerateCode?: (code: string) => void;
+  sharedDataset?: { name: string; headers: string[]; rows: (string | number)[][]; records: Record<string, string | number>[] } | null;
 }
 
-export function BuilderCanvas({ onGenerateCode }: BuilderCanvasProps) {
+export function BuilderCanvas({ onGenerateCode, sharedDataset }: BuilderCanvasProps) {
   const [nodes, setNodes] = useState<BuilderNodeData[]>([]);
   const [connections, setConnections] = useState<Connection[]>([]);
   const [selectedNodes, setSelectedNodes] = useState<Set<string>>(new Set());
@@ -760,6 +761,13 @@ export function BuilderCanvas({ onGenerateCode }: BuilderCanvasProps) {
             </Button>
           </div>
           <div className="flex items-center gap-1">
+            {/* Dataset badge from Data Hub */}
+            {sharedDataset && (
+              <Badge variant="outline" className="text-[10px] h-5 border-primary/30 text-primary gap-1 hidden lg:flex">
+                <Database className="h-2.5 w-2.5" />
+                {sharedDataset.name} · {sharedDataset.records.length} rows
+              </Badge>
+            )}
             {selectedNodes.size > 0 && (
               <Button variant="ghost" size="sm" className="h-7 text-xs gap-1 text-destructive" onClick={() => removeNodes(selectedNodes)}>
                 <Trash2 className="h-3 w-3" /> Delete

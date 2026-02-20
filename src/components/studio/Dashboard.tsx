@@ -1,5 +1,5 @@
 import { useState, useMemo, useCallback, useRef } from "react";
-import { Filter, SortAsc, Sparkles, Upload, Code2, BarChart2, Play, RefreshCw, Database } from "lucide-react";
+import { Filter, SortAsc, Sparkles, Upload, Code2, BarChart2, Play, RefreshCw, Database, ChevronDown, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import Editor from "@monaco-editor/react";
@@ -11,6 +11,7 @@ import { MarksPanel } from "./dashboard/MarksPanel";
 import { dimensions, measures, rawData, aggregateData, filterData } from "./dashboard/mockData";
 import type { Field, ShelfState, DashboardFilters, MarksConfig } from "./dashboard/types";
 import type { SharedDataset } from "@/pages/Studio";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 
 // ── D3 Templates ──────────────────────────────────────────────────────────────
 
@@ -326,6 +327,69 @@ const dataName = "";`;
 </html>`;
 }
 
+// ── Type detection helper ─────────────────────────────────────────────────────
+function detectColType(dataset: SharedDataset, header: string): string {
+  const vals = dataset.records.map(r => r[header]);
+  const numericCount = vals.filter(v => typeof v === "number" || (v !== "" && !isNaN(Number(v)))).length;
+  if (numericCount === vals.length) return "float64";
+  if (numericCount === 0) return "str";
+  return "mixed";
+}
+
+// ── Schema preview panel ──────────────────────────────────────────────────────
+function DataSchemaPreview({ dataset }: { dataset: SharedDataset }) {
+  const [open, setOpen] = useState(true);
+  // Reset open state when dataset changes
+  const prevName = useRef(dataset.name);
+  if (prevName.current !== dataset.name) { prevName.current = dataset.name; }
+
+  const preview = dataset.records.slice(0, 3);
+  return (
+    <Collapsible open={open} onOpenChange={setOpen}>
+      <CollapsibleTrigger asChild>
+        <button className="w-full flex items-center justify-between px-3 py-1.5 border-b border-studio-border text-[10px] text-muted-foreground hover:bg-muted/20 transition-colors shrink-0">
+          <span className="flex items-center gap-1.5">
+            <Database className="h-2.5 w-2.5 text-primary" />
+            <span className="font-medium text-foreground">{dataset.name}</span>
+            <span className="text-muted-foreground/60">— {dataset.headers.length} cols · {dataset.records.length} rows</span>
+          </span>
+          {open
+            ? <ChevronDown className="h-3 w-3 text-muted-foreground shrink-0" />
+            : <ChevronRight className="h-3 w-3 text-muted-foreground shrink-0" />
+          }
+        </button>
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <div className="overflow-x-auto border-b border-studio-border shrink-0" style={{ maxHeight: 110 }}>
+          <table className="w-full text-[9px] font-mono" style={{ minWidth: "max-content" }}>
+            <thead>
+              <tr className="bg-muted/30 sticky top-0">
+                {dataset.headers.map(h => (
+                  <th key={h} className="px-2 py-1 text-left text-muted-foreground whitespace-nowrap border-r border-studio-border/50 last:border-r-0">
+                    {h}
+                    <span className="text-primary/60 ml-1">({detectColType(dataset, h)})</span>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {preview.map((row, i) => (
+                <tr key={i} className="border-t border-studio-border/30">
+                  {dataset.headers.map(h => (
+                    <td key={h} className="px-2 py-0.5 text-muted-foreground/80 whitespace-nowrap max-w-[90px] truncate border-r border-studio-border/30 last:border-r-0">
+                      {String(row[h] ?? "")}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
 // ── Props ─────────────────────────────────────────────────────────────────────
 interface DashboardViewProps {
   sharedDataset?: SharedDataset | null;
@@ -551,6 +615,15 @@ export function DashboardView({ sharedDataset }: DashboardViewProps) {
                   </button>
                 </div>
               </div>
+              {/* Schema preview panel */}
+              {sharedDataset ? (
+                <DataSchemaPreview dataset={sharedDataset} />
+              ) : (
+                <div className="px-3 py-1.5 border-b border-studio-border shrink-0 flex items-center gap-1.5 text-[10px] text-muted-foreground/40">
+                  <Database className="h-2.5 w-2.5" />
+                  No dataset — load a CSV/JSON in Data Hub to see schema here
+                </div>
+              )}
               <div className="flex-1 overflow-hidden">
                 <Editor
                   height="100%"
