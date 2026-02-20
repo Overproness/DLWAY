@@ -12,7 +12,7 @@ import {
   ChevronRight, ChevronDown, Folder, FolderOpen,
   Play, Save, X, Loader2, Columns2, FileCode, FileJson, FileText,
   FileSpreadsheet, FileType, Plus, FolderPlus, CaseSensitive, WholeWord, Regex,
-  ChevronUp, Search, RefreshCw, FolderOpen as FolderOpenIcon, FileUp, Zap, Terminal, PackageOpen
+  ChevronUp, Search, RefreshCw, FolderOpen as FolderOpenIcon, FileUp, Zap, Terminal, PackageOpen, Database
 } from "lucide-react";
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger
@@ -956,6 +956,9 @@ export function CodeEditorView({
 
     const outputs: string[] = [];
     const sandbox = {
+      hubData: sharedDataset?.records ?? [],
+      dataHeaders: sharedDataset?.headers ?? [],
+      dataName: sharedDataset?.name ?? "",
       console: {
         log: (...args: unknown[]) => {
           const text = args.map(v => typeof v === "object" ? JSON.stringify(v, null, 2) : String(v)).join(" ");
@@ -1035,7 +1038,7 @@ export function CodeEditorView({
     } catch (e) {
       setTerminalLines(prev => [...prev.slice(0, -1), ...outputs, `[error] ${String(e)}`, "$ _"]);
     }
-  }, [fileContents]);
+  }, [fileContents, sharedDataset]);
 
   // ─── npm command handler ──────────────────────────────────────────────────
   const handleNpmCommand = useCallback((cmd: string) => {
@@ -1167,7 +1170,21 @@ export function CodeEditorView({
     // Reset output tab
     setOutputLines([`$ ${cmd}`]);
 
-    tfjsRunCode(code, {
+    // Inject hubData preamble so user code can reference it globally
+    const preamble = sharedDataset
+      ? `// === hubData preamble (4 lines) — Data Hub: ${sharedDataset.name} ===\nconst hubData = ${JSON.stringify(sharedDataset.records)};\nconst dataHeaders = ${JSON.stringify(sharedDataset.headers)};\nconst dataName = "${sharedDataset.name}";\n\n`
+      : `const hubData = [];\nconst dataHeaders = [];\nconst dataName = "";\n\n`;
+    const fullCode = preamble + code;
+
+    if (sharedDataset) {
+      setTerminalLines(prev => {
+        const last = prev[prev.length - 1];
+        const withoutPrompt = last === "$ _" ? prev.slice(0, -1) : prev;
+        return [...withoutPrompt, `[info] hubData loaded: ${sharedDataset.records.length} rows · ${sharedDataset.headers.length} columns from "${sharedDataset.name}"`];
+      });
+    }
+
+    tfjsRunCode(fullCode, {
       onOutput: (text, _level) => {
         // Parse epoch training lines using individual matches so val_ fields are captured independently
         const epochMatch = text.match(/Epoch\s+(\d+)\/\d+/i);
@@ -1211,7 +1228,7 @@ export function CodeEditorView({
         });
       },
     }, isTS, filename);
-  }, [tfjsRunCode, tfjsStatus]);
+  }, [tfjsRunCode, tfjsStatus, sharedDataset]);
 
   // ─── Run active file ──────────────────────────────────────────────────────
   const runActiveFile = useCallback(() => {
@@ -1916,6 +1933,52 @@ except SyntaxError:
               >
                 <Columns2 className="h-3.5 w-3.5" />
               </Button>
+              {sharedDataset && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 gap-1.5 text-xs px-2 text-primary border border-primary/20 hover:bg-primary/10"
+                  title={`Insert hubData snippet (${sharedDataset.name})`}
+                  onClick={() => {
+                    const numericHeaders = sharedDataset.headers.filter(h => {
+                      const vals = sharedDataset.records.map(r => r[h]);
+                      return vals.every(v => typeof v === "number" || !isNaN(Number(v)));
+                    });
+                    const featureHeaders = numericHeaders.slice(0, -1);
+                    const labelHeader = numericHeaders[numericHeaders.length - 1] || sharedDataset.headers[sharedDataset.headers.length - 1];
+                    const snippet = [
+                      `// Data Hub: ${sharedDataset.name} (${sharedDataset.records.length} rows × ${sharedDataset.headers.length} cols)`,
+                      `// hubData is pre-injected — available globally`,
+                      `// Columns: ${sharedDataset.headers.join(", ")}`,
+                      ``,
+                      `const xs = tf.tensor2d(hubData.map(d => [${featureHeaders.map(h => `d["${h}"]`).join(", ")}]));`,
+                      `const ys = tf.tensor1d(hubData.map(d => +d["${labelHeader}"]));`,
+                      `console.log('Dataset shape — xs:', xs.shape, 'ys:', ys.shape);`,
+                    ].join("\n");
+                    const editor = primaryEditorRef.current as { getPosition?: () => { lineNumber: number; column: number }; executeEdits?: (source: string, edits: object[]) => void; focus?: () => void } | null;
+                    if (editor?.getPosition && editor?.executeEdits) {
+                      const position = editor.getPosition()!;
+                      editor.executeEdits("insert-data-snippet", [{
+                        range: {
+                          startLineNumber: position.lineNumber,
+                          startColumn: position.column,
+                          endLineNumber: position.lineNumber,
+                          endColumn: position.column,
+                        },
+                        text: snippet,
+                      }]);
+                      editor.focus?.();
+                      toast.success(`Data snippet inserted — ${sharedDataset.records.length} rows ready as hubData`);
+                    } else {
+                      navigator.clipboard.writeText(snippet);
+                      toast.success("Snippet copied to clipboard");
+                    }
+                  }}
+                >
+                  <Database className="h-3 w-3" />
+                  Insert Data
+                </Button>
+              )}
               <Button
                 size="sm"
                 className="h-7 gap-1.5 bg-primary text-primary-foreground hover:bg-primary/90 text-xs px-3"
