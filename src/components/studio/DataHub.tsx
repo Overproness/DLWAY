@@ -1,49 +1,76 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef } from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import {
-  ChevronRight, ChevronDown, Folder, FolderOpen, FileText,
-  Table, Filter, Wand2, Database, HardDrive, Rows3, Loader2, CheckCircle
+  Table, Filter, Wand2, Database, HardDrive, Rows3, Loader2, CheckCircle,
+  FolderOpen, FileUp, FileText, X, Upload
 } from "lucide-react";
 
-const datasetTree = [
-  {
-    name: "datasets", type: "folder" as const, children: [
-      {
-        name: "mnist", type: "folder" as const, children: [
-          { name: "train.csv", type: "file" as const, size: "124 MB", rows: "60,000" },
-          { name: "test.csv", type: "file" as const, size: "21 MB", rows: "10,000" },
-          { name: "labels.json", type: "file" as const, size: "4 KB", rows: "10" },
-        ]
-      },
-      {
-        name: "cifar-10", type: "folder" as const, children: [
-          { name: "images.npz", type: "file" as const, size: "163 MB", rows: "50,000" },
-          { name: "metadata.csv", type: "file" as const, size: "2 MB", rows: "50,000" },
-        ]
-      },
-    ]
-  }
-];
+// ─── CSV Parser ─────────────────────────────────────────────────────────────
+function parseCSV(text: string): { headers: string[]; rows: (string | number)[][] } {
+  const lines = text.split(/\r?\n/).filter(Boolean);
+  if (!lines.length) return { headers: [], rows: [] };
+  const splitCSVLine = (line: string): string[] => {
+    const result: string[] = [];
+    let inQuote = false;
+    let current = "";
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') { inQuote = !inQuote; continue; }
+      if (ch === "," && !inQuote) { result.push(current.trim()); current = ""; continue; }
+      current += ch;
+    }
+    result.push(current.trim());
+    return result;
+  };
+  const headers = splitCSVLine(lines[0]);
+  const rows = lines.slice(1, 201).map(line => {
+    return splitCSVLine(line).map(cell => {
+      const n = Number(cell);
+      return isNaN(n) || cell === "" ? cell : n;
+    });
+  });
+  return { headers, rows };
+}
 
-const originalData = {
-  headers: ["pixel_0", "pixel_1", "pixel_2", "pixel_3", "pixel_4", "pixel_5", "pixel_6", "pixel_7", "label"],
-  rows: [
-    [0, 0, 12, 45, 128, 255, 190, 23, 5],
-    [0, 0, "NaN", 67, 234, 128, 56, 0, 0],
-    [0, 3, 78, 200, 255, 128, 90, 12, 4],
-    [0, "NaN", 0, 0, 45, 189, 234, 167, 1],
-    [0, 0, 23, 156, 200, 100, 45, 0, 7],
-    [0, 12, 89, 178, 250, 200, 120, 34, 3],
-    [0, 0, "NaN", 34, 167, 245, 189, 90, 8],
-    [0, 0, 45, 123, 200, 178, 67, 0, 2],
-    [0, 5, 67, 189, 234, 156, 100, 45, 6],
-    [0, 0, 0, 12, 89, 200, 245, 178, 9],
-  ] as (number | string)[][],
-};
+function parseTSV(text: string): { headers: string[]; rows: (string | number)[][] } {
+  const lines = text.split(/\r?\n/).filter(Boolean);
+  if (!lines.length) return { headers: [], rows: [] };
+  const headers = lines[0].split("\t").map(h => h.trim());
+  const rows = lines.slice(1, 201).map(line =>
+    line.split("\t").map(cell => {
+      const n = Number(cell.trim());
+      return isNaN(n) || cell.trim() === "" ? cell.trim() : n;
+    })
+  );
+  return { headers, rows };
+}
+
+function detectDtype(col: (string | number)[]): string {
+  const nums = col.filter(v => typeof v === "number" || !isNaN(Number(v)));
+  if (nums.length === col.length) return "float64";
+  if (nums.length === 0) return "object";
+  return "mixed";
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+// ─── Types ───────────────────────────────────────────────────────────────────
+interface LoadedFile {
+  name: string;
+  file: File;
+  folder?: string;
+  parsed?: { headers: string[]; rows: (string | number)[][] };
+  text?: string;
+  type: "csv" | "tsv" | "json" | "txt" | "binary";
+}
 
 const preprocessOps = [
   { name: "Normalize", desc: "Scale values to [0, 1]" },
@@ -52,22 +79,130 @@ const preprocessOps = [
   { name: "One-Hot Encode", desc: "Categorical → binary" },
 ];
 
+// ─── Main Component ───────────────────────────────────────────────────────────
 export function DataHubView() {
-  const [expandedFolders, setExpandedFolders] = useState(["datasets", "mnist"]);
+  const [loadedFiles, setLoadedFiles] = useState<LoadedFile[]>([]);
+  const [selectedFile, setSelectedFile] = useState<LoadedFile | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
   const [selectedOps, setSelectedOps] = useState<string[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [appliedOps, setAppliedOps] = useState<string[]>([]);
-  const [headers, setHeaders] = useState(originalData.headers);
-  const [rows, setRows] = useState(originalData.rows);
+  const [headers, setHeaders] = useState<string[]>([]);
+  const [rows, setRows] = useState<(string | number)[][]>([]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
 
-  const toggleFolder = (name: string) => {
-    setExpandedFolders(prev =>
-      prev.includes(name) ? prev.filter(f => f !== name) : [...prev, name]
-    );
+  // ─── Load file content ─────────────────────────────────────────────────────
+  const addFile = useCallback(async (file: File, folder?: string) => {
+    const ext = file.name.split(".").pop()?.toLowerCase() || "";
+    const isCsv = ext === "csv";
+    const isTsv = ext === "tsv";
+    const isJson = ext === "json";
+    const isTxt = ["txt", "md", "log", "py", "js", "ts"].includes(ext);
+
+    const loaded: LoadedFile = {
+      name: file.name,
+      file,
+      folder,
+      type: isCsv ? "csv" : isTsv ? "tsv" : isJson ? "json" : isTxt ? "txt" : "binary",
+    };
+
+    if (isCsv || isTsv || isJson || isTxt) {
+      const text = await file.text();
+      loaded.text = text;
+      if (isCsv) loaded.parsed = parseCSV(text);
+      if (isTsv) loaded.parsed = parseTSV(text);
+    }
+
+    setLoadedFiles(prev => {
+      // Avoid duplicates
+      if (prev.find(f => f.name === file.name && f.folder === folder)) return prev;
+      return [...prev, loaded];
+    });
+    return loaded;
+  }, []);
+
+  // ─── Open files picker ─────────────────────────────────────────────────────
+  const handleOpenFiles = async () => {
+    setIsLoading(true);
+    try {
+      if ("showOpenFilePicker" in window) {
+        const handles = await (window as any).showOpenFilePicker({
+          multiple: true,
+          types: [
+            { description: "Data Files", accept: { "*/*": [".csv", ".tsv", ".json", ".txt", ".xlsx", ".npz", ".parquet", ".py", ".md"] } }
+          ]
+        });
+        for (const handle of handles) {
+          const file = await handle.getFile();
+          const loaded = await addFile(file);
+          setSelectedFile(loaded);
+        }
+      } else {
+        fileInputRef.current?.click();
+      }
+    } catch { /* user cancelled */ }
+    setIsLoading(false);
   };
 
+  // ─── Open folder picker ────────────────────────────────────────────────────
+  const handleOpenFolder = async () => {
+    setIsLoading(true);
+    try {
+      if ("showDirectoryPicker" in window) {
+        const dirHandle = await (window as any).showDirectoryPicker();
+        let firstFile: LoadedFile | null = null;
+        for await (const [, handle] of dirHandle.entries()) {
+          if (handle.kind === "file") {
+            const file = await handle.getFile();
+            const loaded = await addFile(file, dirHandle.name);
+            if (!firstFile) firstFile = loaded;
+          }
+        }
+        if (firstFile) setSelectedFile(firstFile);
+      } else {
+        fileInputRef.current?.click();
+      }
+    } catch { /* user cancelled */ }
+    setIsLoading(false);
+  };
+
+  // ─── Fallback input handler ────────────────────────────────────────────────
+  const handleInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    setIsLoading(true);
+    let firstLoaded: LoadedFile | null = null;
+    for (const file of files) {
+      const loaded = await addFile(file);
+      if (!firstLoaded) firstLoaded = loaded;
+    }
+    if (firstLoaded) setSelectedFile(firstLoaded);
+    setIsLoading(false);
+    e.target.value = "";
+  };
+
+  const selectFile = (f: LoadedFile) => {
+    setSelectedFile(f);
+    if (f.parsed) {
+      setHeaders(f.parsed.headers);
+      setRows(f.parsed.rows);
+      setAppliedOps([]);
+      setSelectedOps([]);
+    }
+  };
+
+  const removeFile = (name: string) => {
+    setLoadedFiles(prev => prev.filter(f => f.name !== name));
+    if (selectedFile?.name === name) {
+      setSelectedFile(null);
+      setHeaders([]);
+      setRows([]);
+    }
+  };
+
+  // ─── Preprocessing (same logic as before) ──────────────────────────────────
   const applyPreprocessing = useCallback(() => {
+    if (!selectedFile?.parsed && headers.length === 0) return;
     setIsProcessing(true);
     setTimeout(() => {
       let newHeaders = [...headers];
@@ -75,33 +210,26 @@ export function DataHubView() {
 
       for (const op of selectedOps) {
         if (op === "Fill Missing Values") {
-          // Replace NaN with column means
           for (let col = 0; col < newHeaders.length; col++) {
             const numericVals = newRows.map(r => r[col]).filter(v => v !== "NaN" && !isNaN(Number(v))).map(Number);
             const mean = numericVals.length > 0 ? Math.round(numericVals.reduce((a, b) => a + b, 0) / numericVals.length) : 0;
             for (let row = 0; row < newRows.length; row++) {
-              if (newRows[row][col] === "NaN") {
-                newRows[row][col] = mean;
-              }
+              if (newRows[row][col] === "NaN") newRows[row][col] = mean;
             }
           }
         }
         if (op === "Normalize") {
-          // Scale numeric columns to [0, 1]
           for (let col = 0; col < newHeaders.length; col++) {
             if (newHeaders[col] === "label") continue;
             const nums = newRows.map(r => Number(r[col])).filter(n => !isNaN(n));
             const max = Math.max(...nums, 1);
             for (let row = 0; row < newRows.length; row++) {
               const v = Number(newRows[row][col]);
-              if (!isNaN(v)) {
-                newRows[row][col] = Number((v / max).toFixed(3));
-              }
+              if (!isNaN(v)) newRows[row][col] = Number((v / max).toFixed(3));
             }
           }
         }
         if (op === "One-Hot Encode") {
-          // Expand label column into binary columns
           const labelIdx = newHeaders.indexOf("label");
           if (labelIdx >= 0) {
             const uniqueLabels = [...new Set(newRows.map(r => Number(r[labelIdx])))].sort((a, b) => a - b);
@@ -115,12 +243,9 @@ export function DataHubView() {
           }
         }
         if (op === "Tokenize") {
-          // Add a simulated text column with tokenized output
           if (!newHeaders.includes("text_tokens")) {
-            newHeaders = [...newHeaders, "text"];
-            newRows = newRows.map((r, i) => [...r, `sample_${i}`]);
-            newHeaders = [...newHeaders, "text_tokens"];
-            newRows = newRows.map((r, i) => [...r, `[101, ${1000 + i}, 102]`]);
+            newHeaders = [...newHeaders, "text", "text_tokens"];
+            newRows = newRows.map((r, i) => [...r, `sample_${i}`, `[101, ${1000 + i}, 102]`]);
           }
         }
       }
@@ -130,60 +255,169 @@ export function DataHubView() {
       setAppliedOps(prev => [...new Set([...prev, ...selectedOps])]);
       setSelectedOps([]);
       setIsProcessing(false);
-      toast({
-        title: "Preprocessing complete",
-        description: `Applied ${selectedOps.length} operation(s) to the dataset.`,
-      });
-    }, 1500);
-  }, [selectedOps, headers, rows, toast]);
+      toast({ title: "Preprocessing complete", description: `Applied ${selectedOps.length} operation(s).` });
+    }, 1200);
+  }, [selectedOps, headers, rows, selectedFile, toast]);
 
-  const renderTree = (items: any[], depth = 0) =>
-    items.map((item: any) => (
-      <div key={item.name}>
-        <button
-          onClick={() => item.type === "folder" && toggleFolder(item.name)}
-          className="flex items-center gap-1.5 w-full text-left py-1 px-2 text-xs text-muted-foreground hover:bg-muted/50 rounded-sm"
-          style={{ paddingLeft: `${depth * 12 + 8}px` }}
-        >
-          {item.type === "folder" ? (
-            <>
-              {expandedFolders.includes(item.name) ? (
-                <><ChevronDown className="h-3 w-3" /><FolderOpen className="h-3.5 w-3.5 text-accent" /></>
-              ) : (
-                <><ChevronRight className="h-3 w-3" /><Folder className="h-3.5 w-3.5 text-accent" /></>
-              )}
-            </>
-          ) : (
-            <FileText className="h-3.5 w-3.5 text-primary ml-3" />
-          )}
-          <span className="truncate">{item.name}</span>
-          {item.size && <span className="ml-auto text-[10px] text-muted-foreground/50">{item.size}</span>}
-        </button>
-        {item.type === "folder" && expandedFolders.includes(item.name) && item.children && (
-          renderTree(item.children, depth + 1)
-        )}
+  // ─── Render table or text preview ─────────────────────────────────────────
+  const renderPreview = () => {
+    if (!selectedFile) return null;
+
+    if (selectedFile.type === "csv" || selectedFile.type === "tsv") {
+      const displayHeaders = headers.length ? headers : (selectedFile.parsed?.headers ?? []);
+      const displayRows = headers.length ? rows : (selectedFile.parsed?.rows ?? []);
+      return (
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs font-mono">
+            <thead>
+              <tr className="border-b border-studio-border bg-muted/30">
+                <th className="px-3 py-2 text-left text-muted-foreground font-medium w-10">#</th>
+                {displayHeaders.map(h => (
+                  <th key={h} className="px-3 py-2 text-left text-muted-foreground font-medium min-w-[80px]">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {displayRows.map((row, i) => (
+                <tr key={i} className="border-b border-studio-border hover:bg-studio-line-highlight/50">
+                  <td className="px-3 py-2 text-muted-foreground/50">{i}</td>
+                  {row.map((cell, j) => (
+                    <td key={j} className={`px-3 py-2 ${cell === "NaN" ? "text-destructive font-semibold" : ""}`}>
+                      {String(cell)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+    }
+
+    if (selectedFile.type === "json" || selectedFile.type === "txt") {
+      return (
+        <pre className="p-4 text-xs font-mono text-muted-foreground whitespace-pre-wrap break-words">
+          {selectedFile.text?.slice(0, 5000)}
+          {(selectedFile.text?.length ?? 0) > 5000 && "\n\n... (truncated)"}
+        </pre>
+      );
+    }
+
+    return (
+      <div className="flex-1 flex flex-col items-center justify-center text-muted-foreground p-8 gap-3">
+        <FileText className="h-12 w-12 text-muted-foreground/30" />
+        <p className="text-sm font-medium">{selectedFile.name}</p>
+        <p className="text-xs">{formatBytes(selectedFile.file.size)} — Binary file</p>
+        <p className="text-xs text-center max-w-xs">Use Python in the terminal to process this file:<br /><code className="bg-muted px-1 rounded">python -c "import numpy as np; d=np.load('{selectedFile.name}')"</code></p>
       </div>
-    ));
+    );
+  };
 
+  const activeHeaders = headers.length ? headers : (selectedFile?.parsed?.headers ?? []);
+  const activeRows = rows.length ? rows : (selectedFile?.parsed?.rows ?? []);
+
+  // ─── Dataset Info ──────────────────────────────────────────────────────────
+  const dtypes = activeHeaders.length
+    ? [...new Set(activeHeaders.map((_, colIdx) => detectDtype(activeRows.map(r => r[colIdx]))))].join(", ")
+    : "—";
+
+  // ─── Empty state ──────────────────────────────────────────────────────────
+  if (loadedFiles.length === 0) {
+    return (
+      <div className="flex-1 flex flex-col overflow-hidden">
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          className="hidden"
+          accept=".csv,.tsv,.json,.txt,.xlsx,.npz,.parquet,.py,.md"
+          onChange={handleInputChange}
+        />
+        <div className="h-10 border-b border-studio-border bg-studio-panel flex items-center px-4">
+          <span className="text-xs font-semibold">Data Hub</span>
+        </div>
+        <div className="flex-1 flex flex-col items-center justify-center gap-6 p-8">
+          <div className="flex flex-col items-center gap-3">
+            <div className="h-16 w-16 rounded-2xl bg-primary/10 flex items-center justify-center">
+              <Database className="h-8 w-8 text-primary" />
+            </div>
+            <h2 className="text-base font-semibold">Connect Your Data</h2>
+            <p className="text-xs text-muted-foreground text-center max-w-xs">
+              Open local files or an entire folder. Supports CSV, TSV, JSON, TXT, Excel, NPZ, Parquet, and more.
+            </p>
+          </div>
+          <div className="flex gap-3">
+            <Button variant="outline" className="gap-2 text-xs" onClick={handleOpenFiles} disabled={isLoading}>
+              {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileUp className="h-4 w-4" />}
+              Open Files…
+            </Button>
+            <Button variant="outline" className="gap-2 text-xs" onClick={handleOpenFolder} disabled={isLoading}>
+              {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <FolderOpen className="h-4 w-4" />}
+              Open Folder…
+            </Button>
+          </div>
+          <div className="flex flex-wrap gap-1.5 justify-center max-w-sm">
+            {["CSV", "TSV", "JSON", "TXT", "Excel", "NPZ", "Parquet"].map(t => (
+              <Badge key={t} variant="outline" className="text-[10px] h-5">{t}</Badge>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ─── Loaded state ─────────────────────────────────────────────────────────
   return (
     <div className="flex-1 flex overflow-hidden">
-      {/* File Explorer */}
+      <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleInputChange} />
+
+      {/* File list sidebar */}
       <aside className="w-56 bg-studio-sidebar border-r border-studio-border flex flex-col">
-        <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border">
-          Datasets
+        <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border flex items-center justify-between">
+          Files
+          <div className="flex gap-1">
+            <button onClick={handleOpenFiles} title="Add files" className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded">
+              <FileUp className="h-3.5 w-3.5" />
+            </button>
+            <button onClick={handleOpenFolder} title="Add folder" className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded">
+              <FolderOpen className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
         <ScrollArea className="flex-1 p-1">
-          {renderTree(datasetTree)}
+          {loadedFiles.map(f => (
+            <div key={f.name + f.folder} className="group flex items-center gap-1.5 py-1 px-2 rounded-sm hover:bg-muted/50">
+              <button
+                onClick={() => selectFile(f)}
+                className={`flex items-center gap-1.5 flex-1 text-left text-xs min-w-0 ${selectedFile?.name === f.name ? "text-primary" : "text-muted-foreground"}`}
+              >
+                <FileText className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{f.name}</span>
+              </button>
+              <span className="text-[10px] text-muted-foreground/50 shrink-0">{formatBytes(f.file.size)}</span>
+              <button onClick={() => removeFile(f.name)} className="h-4 w-4 flex items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:text-destructive">
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          ))}
+          <button
+            onClick={handleOpenFiles}
+            className="flex items-center gap-1.5 w-full text-left py-2 px-2 text-xs text-muted-foreground/50 hover:text-muted-foreground hover:bg-muted/30 rounded-sm mt-1 border border-dashed border-muted"
+          >
+            <Upload className="h-3 w-3" /> Add more files…
+          </button>
         </ScrollArea>
       </aside>
 
-      {/* Data Grid */}
+      {/* Preview area */}
       <div className="flex-1 flex flex-col overflow-hidden">
         <div className="h-10 border-b border-studio-border bg-studio-panel flex items-center justify-between px-3">
           <div className="flex items-center gap-2">
             <Table className="h-4 w-4 text-muted-foreground" />
-            <span className="text-xs font-medium">train.csv</span>
-            <Badge variant="outline" className="text-[10px] h-5">60,000 rows × {headers.length} cols</Badge>
+            <span className="text-xs font-medium">{selectedFile?.name ?? "No file selected"}</span>
+            {activeHeaders.length > 0 && (
+              <Badge variant="outline" className="text-[10px] h-5">{activeRows.length} rows × {activeHeaders.length} cols</Badge>
+            )}
             {appliedOps.length > 0 && (
               <Badge className="bg-green-500/20 text-green-400 border-green-500/30 text-[10px] h-5 gap-1">
                 <CheckCircle className="h-3 w-3" /> Preprocessed
@@ -195,83 +429,70 @@ export function DataHubView() {
           </Button>
         </div>
 
-        <ScrollArea className="flex-1">
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs font-mono">
-              <thead>
-                <tr className="border-b border-studio-border bg-muted/30">
-                  <th className="px-3 py-2 text-left text-muted-foreground font-medium w-10">#</th>
-                  {headers.map(h => (
-                    <th key={h} className="px-3 py-2 text-left text-muted-foreground font-medium min-w-[80px]">{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row, i) => (
-                  <tr key={i} className="border-b border-studio-border hover:bg-studio-line-highlight/50">
-                    <td className="px-3 py-2 text-muted-foreground/50">{i}</td>
-                    {row.map((cell, j) => (
-                      <td key={j} className={`px-3 py-2 ${cell === "NaN" ? "text-destructive font-semibold" : ""}`}>
-                        {String(cell)}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        {selectedFile ? (
+          <ScrollArea className="flex-1">{renderPreview()}</ScrollArea>
+        ) : (
+          <div className="flex-1 flex items-center justify-center text-xs text-muted-foreground">
+            Select a file from the sidebar to preview it
           </div>
-        </ScrollArea>
+        )}
       </div>
 
-      {/* Right Panel */}
+      {/* Right info panel */}
       <aside className="w-60 bg-studio-sidebar border-l border-studio-border flex flex-col">
         <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border">
           Dataset Info
         </div>
-        <div className="p-3 space-y-3 border-b border-studio-border">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-muted-foreground flex items-center gap-1.5"><Rows3 className="h-3 w-3" /> Shape</span>
-            <span className="font-mono">60000 × {headers.length}</span>
+        {selectedFile ? (
+          <div className="p-3 space-y-3 border-b border-studio-border">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-muted-foreground flex items-center gap-1.5"><Rows3 className="h-3 w-3" /> Shape</span>
+              <span className="font-mono">{activeRows.length} × {activeHeaders.length || "—"}</span>
+            </div>
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-muted-foreground flex items-center gap-1.5"><Database className="h-3 w-3" /> Dtypes</span>
+              <span className="font-mono text-[10px]">{dtypes}</span>
+            </div>
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-muted-foreground flex items-center gap-1.5"><HardDrive className="h-3 w-3" /> Size</span>
+              <span className="font-mono">{formatBytes(selectedFile.file.size)}</span>
+            </div>
           </div>
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-muted-foreground flex items-center gap-1.5"><Database className="h-3 w-3" /> Dtypes</span>
-            <span className="font-mono">int64, float32</span>
-          </div>
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-muted-foreground flex items-center gap-1.5"><HardDrive className="h-3 w-3" /> Memory</span>
-            <span className="font-mono">124.2 MB</span>
-          </div>
-        </div>
+        ) : (
+          <div className="p-3 text-xs text-muted-foreground">No file selected</div>
+        )}
 
         <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border flex items-center gap-1.5">
           <Wand2 className="h-3.5 w-3.5" /> Preprocessing
         </div>
         <ScrollArea className="flex-1 p-3">
-          <div className="space-y-3">
-            {preprocessOps.map((op) => (
-              <div key={op.name} className="flex items-start gap-2">
-                <Checkbox
-                  checked={selectedOps.includes(op.name)}
-                  disabled={appliedOps.includes(op.name)}
-                  onCheckedChange={(checked) => {
-                    setSelectedOps(prev =>
-                      checked ? [...prev, op.name] : prev.filter(o => o !== op.name)
-                    );
-                  }}
-                  className="mt-0.5"
-                />
-                <div>
-                  <div className="text-xs font-medium flex items-center gap-1.5">
-                    {op.name}
-                    {appliedOps.includes(op.name) && (
-                      <CheckCircle className="h-3 w-3 text-green-400" />
-                    )}
+          {activeHeaders.length === 0 ? (
+            <p className="text-[10px] text-muted-foreground">Load a CSV/TSV file to enable preprocessing.</p>
+          ) : (
+            <div className="space-y-3">
+              {preprocessOps.map((op) => (
+                <div key={op.name} className="flex items-start gap-2">
+                  <Checkbox
+                    checked={selectedOps.includes(op.name)}
+                    disabled={appliedOps.includes(op.name)}
+                    onCheckedChange={(checked) => {
+                      setSelectedOps(prev =>
+                        checked ? [...prev, op.name] : prev.filter(o => o !== op.name)
+                      );
+                    }}
+                    className="mt-0.5"
+                  />
+                  <div>
+                    <div className="text-xs font-medium flex items-center gap-1.5">
+                      {op.name}
+                      {appliedOps.includes(op.name) && <CheckCircle className="h-3 w-3 text-green-400" />}
+                    </div>
+                    <div className="text-[10px] text-muted-foreground">{op.desc}</div>
                   </div>
-                  <div className="text-[10px] text-muted-foreground">{op.desc}</div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
           {selectedOps.length > 0 && (
             <Button
               size="sm"

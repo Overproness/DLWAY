@@ -1,4 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from "react";
+import { usePyodide } from "@/hooks/use-pyodide";
+import type { EditorSettings } from "@/pages/Studio";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -291,27 +293,109 @@ function buildLanguageMap(items: FileItem[]): Record<string, string> {
   return map;
 }
 
+// ─── Packages Panel ───────────────────────────────────────────────────────────
+interface PackageItem { name: string; version: string; }
+const BUNDLED_PACKAGES = [
+  { name: "numpy", version: "1.26.4" },
+  { name: "pandas", version: "2.1.0" },
+  { name: "matplotlib", version: "3.8.0" },
+  { name: "scipy", version: "1.11.0" },
+];
+
+function PackagesPanel({ pyodideStatus, installPackages, packageInput, setPackageInput, installingPackage, setInstallingPackage, installedPackages, setInstalledPackages }: {
+  pyodideStatus: import("@/hooks/use-pyodide").PyodideStatus;
+  installPackages: (pkgs: string[]) => Promise<void>;
+  packageInput: string;
+  setPackageInput: (v: string) => void;
+  installingPackage: string | null;
+  setInstallingPackage: (v: string | null) => void;
+  installedPackages: PackageItem[];
+  setInstalledPackages: (fn: (prev: PackageItem[]) => PackageItem[]) => void;
+}) {
+  const handleInstall = async () => {
+    const pkg = packageInput.trim();
+    if (!pkg || installingPackage) return;
+    setInstallingPackage(pkg);
+    try {
+      await installPackages([pkg]);
+      setInstalledPackages(prev => prev.find(p => p.name === pkg) ? prev : [...prev, { name: pkg, version: "latest" }]);
+    } catch {/* ignore */}
+    setInstallingPackage(null);
+    setPackageInput("");
+  };
+
+  const allInstalled = [...installedPackages];
+  BUNDLED_PACKAGES.forEach(bp => { if (!allInstalled.find(p => p.name === bp.name)) allInstalled.push({ ...bp }); });
+
+  return (
+    <div className="flex-1 flex flex-col overflow-hidden p-4 gap-4">
+      <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 flex-1">
+          <span className={`h-2 w-2 rounded-full ${pyodideStatus === "ready" ? "bg-green-400" : pyodideStatus === "loading" ? "bg-yellow-400 animate-pulse" : "bg-destructive"}`} />
+          <span className="text-[10px] text-muted-foreground font-mono">
+            {pyodideStatus === "loading" ? "Loading Python runtime…" : pyodideStatus === "ready" ? "Python 3.11 (Pyodide) — Ready" : "Python runtime error"}
+          </span>
+        </div>
+      </div>
+      <div className="flex gap-2">
+        <input
+          value={packageInput}
+          onChange={e => setPackageInput(e.target.value)}
+          onKeyDown={e => { if (e.key === "Enter") handleInstall(); }}
+          placeholder="Package name (e.g. scikit-learn)"
+          className="flex-1 bg-studio-bg border border-studio-border rounded px-3 py-1.5 text-xs font-mono text-foreground outline-none focus:border-primary placeholder:text-muted-foreground/40"
+          disabled={pyodideStatus !== "ready" || !!installingPackage}
+        />
+        <button
+          onClick={handleInstall}
+          disabled={pyodideStatus !== "ready" || !!installingPackage || !packageInput.trim()}
+          className="px-3 py-1.5 text-xs bg-primary text-primary-foreground rounded hover:bg-primary/90 disabled:opacity-50 flex items-center gap-1.5"
+        >
+          {installingPackage ? <><Loader2 className="h-3 w-3 animate-spin" /> Installing…</> : "Install"}
+        </button>
+      </div>
+      {installingPackage && (
+        <div className="text-xs text-muted-foreground flex items-center gap-2">
+          <Loader2 className="h-3 w-3 animate-spin text-primary" />
+          Installing <span className="font-mono text-primary">{installingPackage}</span>…
+        </div>
+      )}
+      <div className="space-y-1.5">
+        <div className="text-[10px] font-semibold uppercase text-muted-foreground tracking-wider">Installed Packages</div>
+        {allInstalled.map(pkg => (
+          <div key={pkg.name} className="flex items-center justify-between text-xs py-1 border-b border-studio-border last:border-0">
+            <span className="font-mono text-foreground">{pkg.name}</span>
+            <span className="text-muted-foreground">{pkg.version}</span>
+          </div>
+        ))}
+      </div>
+      <p className="text-[10px] text-muted-foreground mt-auto">Powered by micropip (Pyodide). Only pure-Python packages are supported.</p>
+    </div>
+  );
+}
+
 interface CodeEditorExports {
   line: number;
   col: number;
   language: string;
 }
 
+
 export function CodeEditorView({
   showSearch = false,
   onCursorChange,
   generatedCode,
   editorRefCallback,
-  editorSettingsCommand,
-  onEditorSettingsHandled,
+  editorSettings,
+  onEditorSettingsChange,
   showCopilot = false,
 }: {
   showSearch?: boolean;
   onCursorChange?: (info: CodeEditorExports) => void;
   generatedCode?: string | null;
   editorRefCallback?: (ref: Parameters<OnMount>[0] | null) => void;
-  editorSettingsCommand?: string | null;
-  onEditorSettingsHandled?: () => void;
+  editorSettings?: EditorSettings;
+  onEditorSettingsChange?: (s: EditorSettings) => void;
   showCopilot?: boolean;
 }) {
   const { resolvedTheme } = useTheme();
@@ -331,9 +415,12 @@ export function CodeEditorView({
   const [splitMode, setSplitMode] = useState(false);
   const [splitFile, setSplitFile] = useState<string | null>(null);
   const [savedFlash, setSavedFlash] = useState(false);
-  const [wordWrap, setWordWrap] = useState<"off" | "on">("off");
-  const [showMinimap, setShowMinimap] = useState(true);
-  const [showLineNumbers, setShowLineNumbers] = useState<"on" | "off">("on");
+
+  // Package manager state
+  const [packageInput, setPackageInput] = useState("");
+  const [installingPackage, setInstallingPackage] = useState<string | null>(null);
+  const [installedPackages, setInstalledPackages] = useState<{ name: string; version: string }[]>([]);
+  const { status: pyodideStatus, installPackages } = usePyodide();
 
   // Search state
   const [searchQuery, setSearchQuery] = useState("");
@@ -369,18 +456,42 @@ export function CodeEditorView({
     }
   }, [generatedCode]);
 
-  // Handle editor settings commands from the command palette
+  // Listen for studio custom events from command palette / keyboard shortcuts
   useEffect(() => {
-    if (!editorSettingsCommand) return;
-    if (editorSettingsCommand === "view.wordWrap") {
-      setWordWrap(prev => (prev === "off" ? "on" : "off"));
-    } else if (editorSettingsCommand === "view.minimap") {
-      setShowMinimap(prev => !prev);
-    } else if (editorSettingsCommand === "view.lineNumbers") {
-      setShowLineNumbers(prev => (prev === "on" ? "off" : "on"));
-    }
-    onEditorSettingsHandled?.();
-  }, [editorSettingsCommand, onEditorSettingsHandled]);
+    const onSave = () => saveFile();
+    const onRun = () => runCode();
+    const onToggleTerm = () => setTerminalOpen(p => !p);
+    const onClear = () => setTerminalLines(["$ _"]);
+    const onSplit = () => { setSplitMode(p => !p); setSplitFile(prev => prev || openTabs.find(t => t !== activeFile) || activeFile); };
+    const onNewFile = () => { setNewItemParent(null); setNewItemType("file"); setNewItemName("__root__"); };
+    const onNewFolder = () => { setNewItemParent(null); setNewItemType("folder"); setNewItemName("__root__folder__"); };
+    const onCloseTab = () => {
+      const newTabs = openTabs.filter(t => t !== activeFile);
+      setOpenTabs(newTabs);
+      setActiveFile(newTabs[newTabs.length - 1] || "");
+    };
+
+    window.addEventListener("studio:saveFile", onSave);
+    window.addEventListener("studio:runCode", onRun);
+    window.addEventListener("studio:toggleTerminal", onToggleTerm);
+    window.addEventListener("studio:clearTerminal", onClear);
+    window.addEventListener("studio:toggleSplit", onSplit);
+    window.addEventListener("studio:newFile", onNewFile);
+    window.addEventListener("studio:newFolder", onNewFolder);
+    window.addEventListener("studio:closeTab", onCloseTab);
+    return () => {
+      window.removeEventListener("studio:saveFile", onSave);
+      window.removeEventListener("studio:runCode", onRun);
+      window.removeEventListener("studio:toggleTerminal", onToggleTerm);
+      window.removeEventListener("studio:clearTerminal", onClear);
+      window.removeEventListener("studio:toggleSplit", onSplit);
+      window.removeEventListener("studio:newFile", onNewFile);
+      window.removeEventListener("studio:newFolder", onNewFolder);
+      window.removeEventListener("studio:closeTab", onCloseTab);
+    };
+  }, [openTabs, activeFile]);
+
+
 
   const currentLang = extToLang[activeFile.split(".").pop() || ""] || "Plain Text";
   const isModified = (name: string) => fileContents[name] !== originalContents[name];
@@ -654,7 +765,7 @@ export function CodeEditorView({
     return () => window.removeEventListener("keydown", handler);
   }, [saveFile, runCode]);
 
-  const termTabs = ["Terminal", "Output", "Debug Console", "Problems", "GitLens"];
+  const termTabs = ["Terminal", "Packages", "Output", "Debug Console", "Problems", "GitLens"];
 
   const getTerminalContent = () => {
     if (activeTermTab === "Terminal") return terminalLines.join("\n");
@@ -677,27 +788,28 @@ export function CodeEditorView({
   const monacoTheme = resolvedTheme === "dark" ? "vs-dark" : "light";
 
   const monacoOptions = {
-    fontSize: 13,
-    fontFamily: "'Fira Code', 'Cascadia Code', 'Consolas', monospace",
+    fontSize: editorSettings?.fontSize ?? 13,
+    fontFamily: editorSettings?.fontFamily ?? "'Fira Code', 'Cascadia Code', 'Consolas', monospace",
     fontLigatures: true,
-    minimap: { enabled: showMinimap },
+    minimap: { enabled: editorSettings?.minimap ?? true },
     scrollBeyondLastLine: false,
-    lineNumbers: showLineNumbers,
-    renderLineHighlight: "line" as const,
-    tabSize: 4,
+    lineNumbers: (editorSettings?.lineNumbers ?? "on") as "on" | "off",
+    renderLineHighlight: (editorSettings?.renderLineHighlight ?? "line") as "none" | "gutter" | "line" | "all",
+    tabSize: editorSettings?.tabSize ?? 4,
     insertSpaces: true,
-    wordWrap,
+    wordWrap: (editorSettings?.wordWrap ?? "off") as "on" | "off",
     automaticLayout: true,
     padding: { top: 8 },
-    cursorBlinking: "smooth" as const,
+    cursorBlinking: (editorSettings?.cursorBlinking ?? "smooth") as "smooth" | "blink" | "solid",
     cursorSmoothCaretAnimation: "on" as const,
     bracketPairColorization: { enabled: true },
-    formatOnPaste: true,
-    quickSuggestions: true,
+    formatOnPaste: editorSettings?.formatOnPaste ?? true,
+    quickSuggestions: editorSettings?.autoComplete ?? true,
     suggest: { showKeywords: true, showSnippets: true },
-    parameterHints: { enabled: true },
+    parameterHints: { enabled: editorSettings?.autoComplete ?? true },
     codeLens: true,
   };
+
 
   const getMonacoLanguage = (filename: string) => {
     const ext = filename.split(".").pop() || "";
@@ -1200,17 +1312,22 @@ export function CodeEditorView({
                             </div>
                             <Button variant="ghost" size="icon" className="h-6 w-6 mr-1" onClick={() => setTerminalOpen(false)}><X className="h-3 w-3" /></Button>
                           </div>
-                          <ScrollArea className="flex-1 p-3">
-                            <pre className="font-mono text-xs leading-5 text-muted-foreground whitespace-pre-wrap">
-                              {getTerminalContent().split("\n").map((line, i) => <div key={i} className={termColorize(line)}>{line}</div>)}
-                            </pre>
-                          </ScrollArea>
+                          {activeTermTab === "Packages" ? (
+                            <PackagesPanel pyodideStatus={pyodideStatus} installPackages={installPackages} packageInput={packageInput} setPackageInput={setPackageInput} installingPackage={installingPackage} setInstallingPackage={setInstallingPackage} installedPackages={installedPackages} setInstalledPackages={setInstalledPackages} />
+                          ) : (
+                            <ScrollArea className="flex-1 p-3">
+                              <pre className="font-mono text-xs leading-5 text-muted-foreground whitespace-pre-wrap">
+                                {getTerminalContent().split("\n").map((line, i) => <div key={i} className={termColorize(line)}>{line}</div>)}
+                              </pre>
+                            </ScrollArea>
+                          )}
                           {activeTermTab === "Terminal" && (
                             <div className="flex items-center border-t border-studio-border px-3 py-1.5 gap-2 shrink-0">
                               <span className="text-primary text-xs font-mono">$</span>
                               <input value={terminalInput} onChange={e => setTerminalInput(e.target.value)} onKeyDown={e => { if (e.key === "Enter") handleTerminalCommand(terminalInput); }} className="flex-1 bg-transparent text-xs font-mono text-foreground outline-none placeholder:text-muted-foreground/40" placeholder="Type a command..." spellCheck={false} />
                             </div>
                           )}
+
                         </div>
                       </ResizablePanel>
                     </>
@@ -1269,13 +1386,17 @@ export function CodeEditorView({
                         <X className="h-3 w-3" />
                       </Button>
                     </div>
-                    <ScrollArea className="flex-1 p-3">
-                      <pre className="font-mono text-xs leading-5 text-muted-foreground whitespace-pre-wrap">
-                        {getTerminalContent().split("\n").map((line, i) => (
-                          <div key={i} className={termColorize(line)}>{line}</div>
-                        ))}
-                      </pre>
-                    </ScrollArea>
+                    {activeTermTab === "Packages" ? (
+                      <PackagesPanel pyodideStatus={pyodideStatus} installPackages={installPackages} packageInput={packageInput} setPackageInput={setPackageInput} installingPackage={installingPackage} setInstallingPackage={setInstallingPackage} installedPackages={installedPackages} setInstalledPackages={setInstalledPackages} />
+                    ) : (
+                      <ScrollArea className="flex-1 p-3">
+                        <pre className="font-mono text-xs leading-5 text-muted-foreground whitespace-pre-wrap">
+                          {getTerminalContent().split("\n").map((line, i) => (
+                            <div key={i} className={termColorize(line)}>{line}</div>
+                          ))}
+                        </pre>
+                      </ScrollArea>
+                    )}
                     {activeTermTab === "Terminal" && (
                       <div className="flex items-center border-t border-studio-border px-3 py-1.5 gap-2 shrink-0">
                         <span className="text-primary text-xs font-mono">$</span>
@@ -1289,6 +1410,7 @@ export function CodeEditorView({
                         />
                       </div>
                     )}
+
                   </div>
                 </ResizablePanel>
               </>
