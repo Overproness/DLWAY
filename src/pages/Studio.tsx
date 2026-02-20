@@ -304,6 +304,24 @@ const Studio = () => {
           <Badge variant="outline" className="text-[10px] h-5 border-primary/30 text-primary hidden sm:inline-flex">
             v2.0
           </Badge>
+          {activeDataset && (
+            <Tooltip delayDuration={300}>
+              <TooltipTrigger asChild>
+                <button
+                  onClick={() => setActiveView("data")}
+                  className="hidden sm:flex items-center gap-1.5 h-6 px-2 rounded-md border border-success/30 bg-success/10 text-success hover:bg-success/20 transition-colors text-[10px] font-medium"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-success shrink-0 animate-pulse" />
+                  <Database className="h-2.5 w-2.5 shrink-0" />
+                  <span className="max-w-[100px] truncate">{activeDataset.name}</span>
+                  <span className="text-success/60 shrink-0">· {activeDataset.records.length.toLocaleString()} rows</span>
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom" className="text-xs">
+                Active dataset — click to open Data Hub
+              </TooltipContent>
+            </Tooltip>
+          )}
           <Button variant="ghost" size="icon" className="h-7 w-7" onClick={cycleTheme}>
             <ThemeIcon className="h-3.5 w-3.5" />
           </Button>

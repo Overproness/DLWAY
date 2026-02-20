@@ -57,6 +57,8 @@
     --studio-icon-active: 163 100% 42%;
     --studio-line-highlight: 210 40% 96%;
     --studio-line-number: 215 16% 70%;
+    --success: 163 100% 38%;
+    --success-foreground: 163 100% 15%;
   }
 
   .dark {
@@ -109,6 +111,8 @@
     --studio-icon-active: 163 100% 42%;
     --studio-line-highlight: 217 33% 14%;
     --studio-line-number: 215 20% 40%;
+    --success: 163 100% 38%;
+    --success-foreground: 163 60% 85%;
   }
 }
 
