@@ -6,7 +6,7 @@ import { BuilderNode } from "./BuilderNode";
 import { ConnectionLine } from "./ConnectionLine";
 import { LayerPalette } from "./LayerPalette";
 import { PropertiesPanel } from "./PropertiesPanel";
-import { generatePyTorchCode } from "./codeGenerator";
+import { generateTFJSCode } from "./tfCodeGenerator";
 import { TEMPLATES, instantiateTemplate } from "./templates";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -677,12 +677,19 @@ export function BuilderCanvas({ onGenerateCode, sharedDataset }: BuilderCanvasPr
     }
   }, [nodes, connections]);
 
-  // ─── Generate Code ────────────────────────────────────────
-  const handleGenerateCode = useCallback(() => {
-    const code = generatePyTorchCode(nodes, connections);
+  // ─── Auto-generate TF.js code whenever nodes/connections change ──────────
+  useEffect(() => {
+    if (nodes.length === 0) return;
+    const code = generateTFJSCode(nodes, connections, sharedDataset);
     onGenerateCode?.(code);
-    toast.success("PyTorch code generated! Check the Code Editor.");
-  }, [nodes, connections, onGenerateCode]);
+  }, [nodes, connections, sharedDataset]);
+
+  // ─── Generate Code (manual trigger for toast feedback) ────────────────────
+  const handleGenerateCode = useCallback(() => {
+    const code = generateTFJSCode(nodes, connections, sharedDataset);
+    onGenerateCode?.(code);
+    toast.success("TF.js code generated! Check generated_model.js in the Code Editor.");
+  }, [nodes, connections, sharedDataset, onGenerateCode]);
 
   // ─── JSON Export ──────────────────────────────────────────
   const handleExportJSON = useCallback(() => {
