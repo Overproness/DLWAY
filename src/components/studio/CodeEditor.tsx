@@ -588,7 +588,13 @@ function ProjectOpenScreen({
   );
 }
 
-interface EpochDataPoint { epoch: number; loss: number; accuracy: number; }
+interface EpochDataPoint {
+  epoch: number;
+  loss: number;
+  accuracy: number;
+  valLoss?: number;
+  valAccuracy?: number;
+}
 
 interface CodeEditorExports {
   line: number;
@@ -597,26 +603,51 @@ interface CodeEditorExports {
 }
 
 // ─── Live Training Chart ──────────────────────────────────────────────────────
+const LINE_DEFS = [
+  { key: "loss",        label: "Loss",     color: "#f87171", yAxis: "loss", dashed: false },
+  { key: "accuracy",    label: "Acc",      color: "#4ade80", yAxis: "acc",  dashed: false },
+  { key: "valLoss",     label: "Val Loss", color: "#fca5a5", yAxis: "loss", dashed: true  },
+  { key: "valAccuracy", label: "Val Acc",  color: "#86efac", yAxis: "acc",  dashed: true  },
+] as const;
+
 function TrainingChart({ data, onClose }: { data: EpochDataPoint[]; onClose: () => void }) {
+  const [lineToggles, setLineToggles] = useState<Record<string, boolean>>({
+    loss: true, accuracy: true, valLoss: true, valAccuracy: true,
+  });
+  const toggleLine = (key: string) => setLineToggles(prev => ({ ...prev, [key]: !prev[key] }));
+  const hasValData = data.some(d => d.valLoss !== undefined || d.valAccuracy !== undefined);
+
   return (
-    <div className="border-t border-studio-border bg-studio-panel shrink-0" style={{ height: 200 }}>
+    <div className="border-t border-studio-border bg-studio-panel shrink-0" style={{ height: 212 }}>
       <div className="flex items-center justify-between px-3 py-1.5 border-b border-studio-border">
-        <div className="flex items-center gap-3">
-          <span className="text-[11px] font-semibold text-foreground">Live Training</span>
-          <div className="flex items-center gap-2">
-            <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
-              <span className="inline-block w-5 h-0.5 bg-red-400 rounded" />Loss
-            </span>
-            <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
-              <span className="inline-block w-5 h-0.5 bg-green-400 rounded" />Accuracy
-            </span>
-          </div>
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="text-[11px] font-semibold text-foreground mr-1">Live Training</span>
+          {LINE_DEFS.filter(l => (l.key === "loss" || l.key === "accuracy") || hasValData).map(def => (
+            <button
+              key={def.key}
+              onClick={() => toggleLine(def.key)}
+              title={lineToggles[def.key] ? `Hide ${def.label}` : `Show ${def.label}`}
+              className={`flex items-center gap-1 text-[10px] rounded px-1.5 py-0.5 border transition-all ${
+                lineToggles[def.key]
+                  ? "border-transparent bg-muted/50"
+                  : "border-transparent opacity-40"
+              }`}
+            >
+              <svg width="16" height="8" viewBox="0 0 16 8">
+                {def.dashed
+                  ? <line x1="0" y1="4" x2="16" y2="4" stroke={def.color} strokeWidth="2" strokeDasharray="4 2" />
+                  : <line x1="0" y1="4" x2="16" y2="4" stroke={def.color} strokeWidth="2" />
+                }
+              </svg>
+              <span className="text-muted-foreground">{def.label}</span>
+            </button>
+          ))}
         </div>
-        <button onClick={onClose} className="h-5 w-5 flex items-center justify-center rounded hover:bg-muted transition-colors">
+        <button onClick={onClose} className="h-5 w-5 flex items-center justify-center rounded hover:bg-muted transition-colors ml-2">
           <X className="h-3 w-3 text-muted-foreground" />
         </button>
       </div>
-      <div style={{ height: 152 }}>
+      <div style={{ height: 164 }}>
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={data} margin={{ top: 6, right: 24, left: -20, bottom: 4 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" opacity={0.3} />
@@ -624,15 +655,17 @@ function TrainingChart({ data, onClose }: { data: EpochDataPoint[]; onClose: () 
             <YAxis yAxisId="loss" orientation="left" tick={{ fontSize: 9, fill: "hsl(var(--muted-foreground))" }} tickLine={false} axisLine={false} />
             <YAxis yAxisId="acc" orientation="right" tickFormatter={v => `${v.toFixed(0)}%`} tick={{ fontSize: 9, fill: "hsl(var(--muted-foreground))" }} tickLine={false} axisLine={false} />
             <Tooltip
-              contentStyle={{ background: "hsl(var(--studio-panel))", border: "1px solid hsl(var(--border))", borderRadius: 6, fontSize: 11 }}
+              contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 6, fontSize: 11 }}
               labelFormatter={v => `Epoch ${v}`}
               formatter={(value: number, name: string) => [
-                name === "accuracy" ? `${value.toFixed(2)}%` : value.toFixed(4),
-                name === "accuracy" ? "Accuracy" : "Loss",
+                name === "accuracy" || name === "valAccuracy" ? `${value.toFixed(2)}%` : value.toFixed(4),
+                name === "loss" ? "Loss" : name === "accuracy" ? "Accuracy" : name === "valLoss" ? "Val Loss" : "Val Accuracy",
               ]}
             />
-            <Line yAxisId="loss" type="monotone" dataKey="loss" stroke="#f87171" strokeWidth={2} dot={false} isAnimationActive={false} />
-            <Line yAxisId="acc" type="monotone" dataKey="accuracy" stroke="#4ade80" strokeWidth={2} dot={false} isAnimationActive={false} />
+            {lineToggles.loss && <Line yAxisId="loss" type="monotone" dataKey="loss" name="loss" stroke="#f87171" strokeWidth={2} dot={false} isAnimationActive={false} />}
+            {lineToggles.accuracy && <Line yAxisId="acc" type="monotone" dataKey="accuracy" name="accuracy" stroke="#4ade80" strokeWidth={2} dot={false} isAnimationActive={false} />}
+            {hasValData && lineToggles.valLoss && <Line yAxisId="loss" type="monotone" dataKey="valLoss" name="valLoss" stroke="#fca5a5" strokeWidth={1.5} strokeDasharray="4 2" dot={false} isAnimationActive={false} />}
+            {hasValData && lineToggles.valAccuracy && <Line yAxisId="acc" type="monotone" dataKey="valAccuracy" name="valAccuracy" stroke="#86efac" strokeWidth={1.5} strokeDasharray="4 2" dot={false} isAnimationActive={false} />}
           </LineChart>
         </ResponsiveContainer>
       </div>
@@ -705,6 +738,9 @@ export function CodeEditorView({
   // ── Training chart state ───────────────────────────────────────────────────
   const [trainingData, setTrainingData] = useState<EpochDataPoint[]>([]);
   const [showTrainingChart, setShowTrainingChart] = useState(false);
+
+  // ── Output tab state (pure stdout/stderr, no prompts) ──────────────────────
+  const [outputLines, setOutputLines] = useState<string[]>([]);
 
   // ── Runtimes ──────────────────────────────────────────────────────────────
   const { runCode: pyodideRunCode } = usePyodide();
@@ -1126,20 +1162,29 @@ export function CodeEditorView({
     // Reset training chart for new run
     setTrainingData([]);
     setShowTrainingChart(false);
+    // Reset output tab
+    setOutputLines([`$ ${cmd}`]);
 
     tfjsRunCode(code, {
       onOutput: (text, _level) => {
-        // Parse epoch training lines: "Epoch N/M  loss: X  acc: Y%"
-        const epochMatch = text.match(/Epoch\s+(\d+)\/\d+.*?loss:\s*([\d.]+).*?acc(?:uracy)?:\s*([\d.]+)/i);
-        if (epochMatch) {
+        // Parse epoch training lines using individual matches so val_ fields are captured independently
+        const epochMatch = text.match(/Epoch\s+(\d+)\/\d+/i);
+        const lossMatch = text.match(/(?<![_\w])loss:\s*([\d.]+)/i);
+        const accMatch = text.match(/(?<![_\w])acc(?:uracy)?:\s*([\d.]+)/i);
+        const valLossMatch = text.match(/val_loss:\s*([\d.]+)/i);
+        const valAccMatch = text.match(/val_acc(?:uracy)?:\s*([\d.]+)/i);
+        if (epochMatch && lossMatch) {
           const point: EpochDataPoint = {
             epoch: parseInt(epochMatch[1]),
-            loss: parseFloat(epochMatch[2]),
-            accuracy: parseFloat(epochMatch[3]),
+            loss: parseFloat(lossMatch[1]),
+            accuracy: accMatch ? parseFloat(accMatch[1]) : 0,
+            valLoss: valLossMatch ? parseFloat(valLossMatch[1]) : undefined,
+            valAccuracy: valAccMatch ? parseFloat(valAccMatch[1]) : undefined,
           };
           setTrainingData(prev => [...prev, point]);
           setShowTrainingChart(true);
         }
+        setOutputLines(prev => [...prev, text]);
         setTerminalLines(prev => {
           const last = prev[prev.length - 1];
           const withoutPrompt = last === "$ _" ? prev.slice(0, -1) : prev;
@@ -1147,6 +1192,7 @@ export function CodeEditorView({
         });
       },
       onError: (text) => {
+        setOutputLines(prev => [...prev, `[error] ${text}`]);
         setTerminalLines(prev => {
           const last = prev[prev.length - 1];
           const withoutPrompt = last === "$ _" ? prev.slice(0, -1) : prev;
@@ -1155,6 +1201,7 @@ export function CodeEditorView({
       },
       onDone: () => {
         setIsRunning(false);
+        setOutputLines(prev => [...prev, "─── Run complete ───"]);
         setTerminalLines(prev => {
           const last = prev[prev.length - 1];
           if (last === "$ _") return prev;
@@ -1944,12 +1991,32 @@ except SyntaxError:
           onInstall={(pkg) => { handleNpmCommand(`npm install ${pkg}`); setNpmPackageInput(""); }}
           installing={npmInstalling}
         />
+      ) : activeTermTab === "Output" ? (
+        <>
+          <div className="flex items-center justify-between px-3 py-1 border-b border-studio-border shrink-0">
+            <span className="text-[10px] text-muted-foreground">stdout / stderr from last run</span>
+            <button
+              onClick={() => setOutputLines([])}
+              className="text-[10px] text-muted-foreground hover:text-foreground transition-colors px-1.5 py-0.5 rounded hover:bg-muted"
+            >
+              Clear
+            </button>
+          </div>
+          <ScrollArea className="flex-1 p-3">
+            <pre className="font-mono text-xs leading-5 whitespace-pre-wrap">
+              {outputLines.length === 0 ? (
+                <div className="text-muted-foreground/50">No output yet. Run a file (▶) to see output here.</div>
+              ) : outputLines.map((line, i) => (
+                <div key={i} className={getTermLineClass(line)}>{renderTermLine(line) || "\u00A0"}</div>
+              ))}
+            </pre>
+          </ScrollArea>
+        </>
       ) : (
         <>
           <ScrollArea className="flex-1 p-3">
             <pre className="font-mono text-xs leading-5 whitespace-pre-wrap">
               {(activeTermTab === "Terminal" ? terminalLines : [
-                activeTermTab === "Output" ? "No output yet. Run a file to see output here." :
                 activeTermTab === "Problems" ? "No problems detected." :
                 activeTermTab === "GitLens" ? "Git history not available (no git integration in browser)." : ""
               ]).map((line, i) => (

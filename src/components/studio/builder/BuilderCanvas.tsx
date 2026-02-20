@@ -78,7 +78,13 @@ function BuilderMinimap({ nodes, connections, pan, zoom, canvasSize, setPan }: M
   const vpW = Math.min(MINI_W, (canvasSize.w / zoom) * scaleX);
   const vpH = Math.min(MINI_H, (canvasSize.h / zoom) * scaleY);
 
-  const handleClick = (e: React.MouseEvent<SVGSVGElement>) => {
+  // Drag state for viewport rect
+  const isDraggingVP = useRef(false);
+  const dragStartClient = useRef({ x: 0, y: 0 });
+  const dragStartPan = useRef({ x: 0, y: 0 });
+
+  const handleSvgClick = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (isDraggingVP.current) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
@@ -90,6 +96,26 @@ function BuilderMinimap({ nodes, connections, pan, zoom, canvasSize, setPan }: M
     });
   };
 
+  const handleVPMouseDown = (e: React.MouseEvent<SVGRectElement>) => {
+    e.stopPropagation();
+    isDraggingVP.current = true;
+    dragStartClient.current = { x: e.clientX, y: e.clientY };
+    dragStartPan.current = { x: pan.x, y: pan.y };
+  };
+
+  const handleSvgMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (!isDraggingVP.current) return;
+    const dx = e.clientX - dragStartClient.current.x;
+    const dy = e.clientY - dragStartClient.current.y;
+    // dx minimap px → world px = dx / scaleX → pan delta = -(dx / scaleX) * zoom
+    setPan({
+      x: dragStartPan.current.x - (dx / scaleX) * zoom,
+      y: dragStartPan.current.y - (dy / scaleY) * zoom,
+    });
+  };
+
+  const handleSvgMouseUp = () => { isDraggingVP.current = false; };
+
   return (
     <div className="absolute bottom-4 right-4 z-20 rounded-lg border border-studio-border shadow-xl overflow-hidden"
       style={{ background: "hsl(var(--studio-panel) / 0.95)", backdropFilter: "blur(8px)" }}>
@@ -100,7 +126,10 @@ function BuilderMinimap({ nodes, connections, pan, zoom, canvasSize, setPan }: M
       <svg
         width={MINI_W} height={MINI_H}
         className="cursor-crosshair block"
-        onClick={handleClick}
+        onClick={handleSvgClick}
+        onMouseMove={handleSvgMouseMove}
+        onMouseUp={handleSvgMouseUp}
+        onMouseLeave={handleSvgMouseUp}
         style={{ display: "block" }}
       >
         {/* Connection lines */}
@@ -128,11 +157,15 @@ function BuilderMinimap({ nodes, connections, pan, zoom, canvasSize, setPan }: M
               rx="1" fill={getMinimapColor(node.type)} opacity="0.85" />
           );
         })}
-        {/* Viewport indicator */}
-        <rect x={vpX} y={vpY} width={vpW} height={vpH}
+        {/* Viewport indicator — draggable */}
+        <rect
+          x={vpX} y={vpY} width={vpW} height={vpH}
           fill="hsl(var(--primary))" fillOpacity="0.07"
-          stroke="hsl(var(--primary))" strokeWidth="1" strokeOpacity="0.7"
-          rx="1" />
+          stroke="hsl(var(--primary))" strokeWidth="1.5" strokeOpacity="0.8"
+          rx="1"
+          style={{ cursor: isDraggingVP.current ? "grabbing" : "grab" }}
+          onMouseDown={handleVPMouseDown}
+        />
       </svg>
     </div>
   );
