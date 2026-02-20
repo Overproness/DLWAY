@@ -1,121 +1,218 @@
 
-# Replace Custom Editor with Monaco Editor (Real VS Code)
+# Add Full VS Code Feature Suite to the Studio Editor
 
-## What's changing
+## Important Context: What's Actually Possible in a Browser
 
-The custom-built editor (transparent textarea + SyntaxHighlighter overlay + Minimap) will be completely ripped out and replaced with the real Monaco Editor — the same engine that powers VS Code. The three custom editor files (`SyntaxHighlighter.tsx`, `Minimap.tsx`, `CommandPalette.tsx`) will be deleted and all their imports removed from `CodeEditor.tsx`.
+This is a critical distinction that must be understood upfront. The request is to give users "all VS Code features." Here is an honest breakdown of what is possible in a browser-based environment vs. what is fundamentally impossible without a backend:
+
+**What CAN be built in the browser (we will build all of these):**
+- Extensions marketplace UI — install/manage extensions (UI layer, with simulated registry of popular ML/Python extensions)
+- Source Control (Git) panel — full UI for staging, committing, diff viewing, branch management (powered by in-memory state, since we have no actual git repo server)
+- Codebase-wide search — search across all file contents in the virtual filesystem, not just filenames
+- Command Palette (F1 / Cmd+Shift+P) — a real searchable palette for every editor action
+- Explorer panel enhancements — right-click context menus, new file/folder creation, rename, delete
+- Multiple editor groups (split pane, horizontal + vertical)
+- Editor breadcrumb navigation
+- Go-to-definition / peek definition (Monaco provides this natively for Python via `python` language mode)
+- Problems panel with real Monaco diagnostics
+- Outline panel (Monaco's document symbol provider)
+- Settings UI (JSON settings editor, like VS Code's settings.json)
+- Integrated terminal (already partially done)
+- Keyboard shortcut customization
+- Theme switcher with multiple preset themes (VS Code Dark+, Monokai, Solarized, GitHub Dark, etc.)
+
+**What CANNOT be done in a pure browser without a backend server:**
+- Actually running a real language server (pyright, pylsp) for Python IntelliSense — Monaco's built-in Python support is basic tokenization only, not a full LSP
+- Real extension execution — VS Code extensions are Node.js programs; they cannot run in a browser sandbox
+- Real git operations (actual commit history, real push/pull to GitHub) — requires a git server process
+- Actual code execution (running Python files) — requires a Python runtime
+
+The plan will build the full visual/UX layer for all features with realistic simulated data for the "backend-dependent" features, making the experience feel complete.
 
 ---
 
-## Package to install
+## Feature 1: Command Palette (Cmd+Shift+P / F1)
 
-`@monaco-editor/react` — the official React wrapper for Monaco. No Vite plugin or webpack config needed. It works out of the box with Vite via CDN loading by default. This is the simplest and most production-ready approach.
+**Current state:** The `⌘K Search commands...` input in the top bar does nothing.
+
+**Implementation:**
+- Wire the top bar search input (and global `Cmd+Shift+P` / `F1` key listener) to open a `CommandDialog` (using existing `cmdk` library already installed)
+- The palette shows all available commands with icons and keyboard shortcuts:
+  - File commands: New File, Open File, Save, Save All, Close Tab, Close All
+  - Edit commands: Format Document, Toggle Comment, Find/Replace
+  - View commands: Toggle Terminal, Toggle Sidebar, Split Editor Right, Toggle Minimap, Toggle Word Wrap
+  - Navigation: Go to Line, Go to File (fuzzy search), Go to Symbol
+  - Run: Run Code, Clear Terminal
+  - Theme: Change Color Theme (opens sub-picker)
+  - Extensions: Open Extensions panel
+  - Source Control: Open Source Control panel, Commit Changes
+- Executing a command from the palette triggers the correct action via callbacks
+- File path: new `src/components/studio/editor/CommandPalette.tsx`
+
+---
+
+## Feature 2: Codebase-Wide Search (Cmd+Shift+F)
+
+**Current state:** The "Search" sidebar only filters file *names*, not file *contents*.
+
+**Implementation (replaces the current search sidebar):**
+- Search input with options: Match Case (Aa), Match Whole Word (ab|), Use Regex (.*)
+- Include/Exclude file pattern fields (like VS Code's `files to include / exclude`)
+- Search runs across all `fileContents` values in state, returning per-file match groups
+- Results displayed as a collapsible tree: filename header → list of matching lines with highlighted match text and line number
+- Clicking a match opens the file and jumps to that line via `editor.revealLineInCenter(lineNumber)`
+- Result count shown: "X results in Y files"
+- Replace mode: secondary input + "Replace All" button that does a string replace across all files
+
+---
+
+## Feature 3: Source Control (Git) Panel
+
+A completely new sidebar panel triggered by the `GitBranch` icon in the activity bar.
+
+**UI structure (mirrors VS Code's Source Control panel exactly):**
 
 ```
-npm install @monaco-editor/react
+SOURCE CONTROL  [✓ Commit]  [⋮]
+─────────────────────────────
+  Message: [Type commit message...]
+  
+  CHANGES  (3)
+  ├── M  train_model.py
+  ├── A  generated_model.py
+  └── D  old_utils.py
+  
+  STAGED CHANGES  (1)
+  └── M  config.json
 ```
 
----
-
-## What gets deleted
-
-- `src/components/studio/editor/SyntaxHighlighter.tsx` — entire file removed
-- `src/components/studio/editor/Minimap.tsx` — entire file removed  
-- `src/components/studio/editor/CommandPalette.tsx` — entire file removed
-- All imports of these three files inside `CodeEditor.tsx`
-
----
-
-## What `CodeEditor.tsx` becomes
-
-The file tree sidebar, tabs, breadcrumb, terminal panel, and keyboard shortcuts all **stay**. Only the inner editor pane (the textarea + overlay + minimap section) gets replaced with the `<Editor>` component from `@monaco-editor/react`.
-
-### Monaco Editor configuration
-
-- `language`: auto-detected from the file extension (`.py` → `python`, `.json` → `json`, `.md` → `markdown`, `.txt` → `plaintext`, `.csv` → `plaintext`)
-- `theme`: `"vs-dark"` when the app is in dark mode, `"light"` when in light mode — wired to the existing `useTheme` hook
-- `value`: the per-file content from `fileContents` state
-- `onChange`: updates `fileContents[activeFile]` in state
-- `onMount`: captures the editor instance to:
-  - read cursor position (`onDidChangeCursorPosition`) → updates `cursorLine` / `cursorCol` for the StatusBar
-  - register `Cmd+S` / `Ctrl+S` keybinding to trigger save (using Monaco's built-in `addCommand` API)
-  - register `Cmd+K` / `Ctrl+K` to open command palette
-- `options`: full VS Code-style options:
-  ```ts
-  {
-    fontSize: 13,
-    fontFamily: "'Fira Code', 'Cascadia Code', monospace",
-    fontLigatures: true,
-    minimap: { enabled: true },
-    scrollBeyondLastLine: false,
-    lineNumbers: "on",
-    renderLineHighlight: "line",
-    tabSize: 4,
-    insertSpaces: true,
-    wordWrap: "off",
-    automaticLayout: true,   // critical for resizable panels
-    padding: { top: 8 },
-    cursorBlinking: "smooth",
-    cursorSmoothCaretAnimation: "on",
-    bracketPairColorization: { enabled: true },
-    formatOnPaste: true,
-    suggest: { showKeywords: true }
-  }
-  ```
-
-### Split editor
-
-The split editor pane (second `renderEditorPane` call) also gets a Monaco `<Editor>` instance with its own file/language/value — same approach, separate `onMount` ref.
-
-### Command palette
-
-Remove the custom `CommandPalette` component entirely. Instead, wire the top-center search input in `Studio.tsx` (the `⌘K Search commands...` input) to open Monaco's native command palette via `editor.trigger('keyboard', 'editor.action.quickCommand', {})`. This gives users the real VS Code command palette with all built-in commands (Go to Line, Format Document, Change Language Mode, etc.).
-
-Alternatively, keep a small custom dropdown for app-level commands (Run, Split, Toggle Terminal) while Monaco handles editor-level commands internally.
+**Features:**
+- Current branch shown at top ("main") with branch switcher dropdown
+- Unstaged changes list with M (modified) / A (added) / D (deleted) badges
+- Stage file: click `+` next to filename
+- Unstage file: click `-` in staged list
+- Diff viewer: clicking a changed file opens a Monaco `DiffEditor` component (Monaco supports this natively via `import { DiffEditor } from '@monaco-editor/react'`) showing the original vs. modified content side-by-side
+- Commit message input + "Commit" button (simulates commit, adds entry to log)
+- Branches section: list of branches, click to "switch" (updates display), "New Branch" button
+- Git log section: shows simulated commit history with author, time, message
+- Sync/Push/Pull buttons in toolbar (show success toast)
+- File path: new `src/components/studio/SourceControl.tsx`
 
 ---
 
-## Theme syncing
+## Feature 4: Extensions Marketplace Panel
 
-Monaco needs to know the current theme. The `resolvedTheme` from `useTheme` will be passed as a prop into `CodeEditorView` and used to set `theme="vs-dark"` or `theme="light"` on the Monaco `<Editor>` component. When the user cycles the theme in the top bar, Monaco re-renders with the new theme automatically.
+A new panel for the Extensions activity bar icon.
+
+**UI structure:**
+```
+EXTENSIONS  [🔍 Search Extensions...]
+────────────────────────────────────
+  INSTALLED (4)
+  ├── Python  (ms-python)  ★ 75M  [✓ Enabled]
+  ├── Pylance  (ms-python)  ★ 30M  [✓ Enabled]
+  ├── GitLens  (eamodio)  ★ 25M  [✓ Enabled]
+  └── Jupyter  (ms-toolsai)  ★ 55M  [✓ Enabled]
+  
+  POPULAR FOR ML/AI
+  ├── GitHub Copilot  ★ 20M  [Install]
+  ├── Black Formatter  ★ 5M   [Install]
+  ├── isort  ★ 3M   [Install]
+  ├── autoDocstring  ★ 4M   [Install]
+  └── Rainbow CSV  ★ 6M   [Install]
+```
+
+**Features:**
+- Search bar that filters both installed and marketplace extensions
+- Each extension card shows: icon (generated from publisher initials), name, publisher, star rating, install count, description
+- "Install" button → simulates install with progress spinner → moves to Installed list + shows success toast
+- "Disable" / "Uninstall" on installed extensions
+- Clicking an extension opens a detail view (within the panel or as a tab) showing README-style description, changelog, version history
+- Category filter chips: All, Programming Languages, Linters, Formatters, Themes, AI, Debuggers
+- File path: new `src/components/studio/Extensions.tsx`
 
 ---
 
-## Status bar cursor tracking
+## Feature 5: Explorer Panel Enhancements
 
-Monaco provides `editor.onDidChangeCursorPosition(e => { line: e.position.lineNumber, col: e.position.column })`. This replaces the manual `onKeyUp`/`onSelect` textarea tracking. The callback fires `onCursorChange` up to `Studio.tsx` to update the status bar.
+**Current state:** Files are read-only in the tree; no right-click, no new file/folder.
+
+**Additions:**
+- Right-click context menu on any file or folder:
+  - New File, New Folder, Rename, Delete, Copy Path, Reveal in Explorer
+- New File button in the Explorer header (the `+` icon VS Code has)
+- Inline rename: clicking Rename replaces the name with an `<input>` field
+- Delete: removes from virtual file tree state
+- New File: prompts for name inline, creates entry in state with empty content and opens it in the editor
+- All file tree state moves into `useState` (it's currently a static `const`)
 
 ---
 
-## What stays exactly the same (no changes)
+## Feature 6: Activity Bar Expansion
 
-- File tree sidebar with folder expand/collapse
-- Tab bar with open/close, modified indicator dots
-- Breadcrumb bar
-- Terminal panel (all 5 tabs, command input, RUN simulation)
-- Keyboard shortcuts for toggle terminal (Cmd+J), save (Cmd+S via Monaco's addCommand)
-- `generatedCode` prop — when Model Builder generates code, it opens in Monaco under a new `generated_model.py` tab
-- StatusBar component — receives live line/col from Monaco's cursor API
-- Split editor layout using `ResizablePanelGroup`
+**Current state:** The left icon bar has 6 icons. We need to add new ones for the new panels.
+
+**Updated activity bar icons (top):**
+1. Explorer (Files) — existing
+2. Search — updated to codebase-wide content search
+3. Source Control (git icon) — NEW
+4. Extensions (puzzle piece icon) — NEW
+5. Model Builder — existing
+6. Data Hub — existing
+7. Dashboard — existing
+8. Deployment — existing
+
+This requires updating `Studio.tsx` to add two new `StudioView` values (`"git"` and `"extensions"`) and rendering the new panels.
+
+---
+
+## Feature 7: Monaco Native Features (Already Available, Just Needs Enabling)
+
+These are built into Monaco but not yet configured:
+
+- **Command Palette inside Monaco:** `Cmd+Shift+P` inside the Monaco editor already opens Monaco's built-in command palette. We need to ensure it's not being swallowed by other handlers.
+- **Multiple Cursors:** Already works in Monaco (Alt+click)
+- **Find & Replace in file:** `Cmd+F` and `Cmd+H` already work inside Monaco
+- **Go to Line:** `Ctrl+G` already works
+- **Folding:** Already works in Monaco (click the fold arrows in gutter)
+- **Format Document:** `Shift+Alt+F` — works for JSON (Monaco has a built-in JSON formatter). For Python, we enable `formatOnSave` with Monaco's basic formatter.
+- **Bracket matching:** Already enabled via `bracketPairColorization`
+- **Word highlight:** Already works — clicking a word highlights all occurrences
+- **Rename symbol:** `F2` — works within a single file
+- **Peek Definition / Go to Definition:** `F12` / `Alt+F12` — works for Monaco's built-in language support
+- **IntelliSense / Autocomplete:** Monaco's built-in keyword and snippet suggestions for Python already fire. We'll ensure `suggest.showKeywords: true` and `suggest.showSnippets: true` are in options.
 
 ---
 
 ## Technical Details
 
-### Files to create
-None — this is a cleanup + replace operation.
+### New files to create:
+- `src/components/studio/editor/CommandPalette.tsx` — global command palette (Cmd+Shift+P / F1)
+- `src/components/studio/SourceControl.tsx` — Git panel with diff editor, staging, branches, commit log
+- `src/components/studio/Extensions.tsx` — Extensions marketplace panel
 
-### Files to delete
-- `src/components/studio/editor/SyntaxHighlighter.tsx`
-- `src/components/studio/editor/Minimap.tsx`
-- `src/components/studio/editor/CommandPalette.tsx`
+### Files to modify:
+- `src/components/studio/CodeEditor.tsx`:
+  - Convert static `fileTree` const to `useState`
+  - Add right-click context menu on files/folders
+  - Add new file/folder creation (inline input)
+  - Upgrade "Search" panel to codebase-wide content search (replacing filename-only search)
+  - Add Monaco `DiffEditor` for showing diffs when user clicks changed files from the Git panel
+  - Expose `editorRef` via prop callback so command palette can call `editor.trigger(...)` on it
+  - Enable `suggest.showSnippets: true` and `quickSuggestions: true` in Monaco options
 
-### Files to modify
-- `src/components/studio/CodeEditor.tsx` — major edit: remove textarea/overlay/minimap/command palette, add `<Editor>` from `@monaco-editor/react`
-- `src/pages/Studio.tsx` — pass `resolvedTheme` into `CodeEditorView` so Monaco knows which theme to use
+- `src/pages/Studio.tsx`:
+  - Add `"git"` and `"extensions"` to the `StudioView` type
+  - Add Git and Extensions icons to the activity bar
+  - Wire the top-bar `⌘K` input to open the CommandPalette component
+  - Add global `F1` and `Cmd+Shift+P` keyboard listener
+  - Pass shared `editorRef` from CodeEditor up to Studio so CommandPalette can call editor actions
 
-### Implementation order
-1. Install `@monaco-editor/react`
-2. Rewrite `CodeEditor.tsx` replacing the editor pane with Monaco, keeping all surrounding UI intact
-3. Delete the three now-unused editor helper files
-4. Update `Studio.tsx` to pass theme prop
+### Implementation order:
+1. **Command Palette** — highest impact, touches nothing else, pure UI addition
+2. **Activity bar + routing** — add git and extensions views to Studio.tsx
+3. **Codebase-wide search** — upgrade the existing search panel in CodeEditor.tsx  
+4. **Explorer enhancements** — convert file tree to state, add right-click menu, new file/folder
+5. **Source Control panel** — new SourceControl.tsx with DiffEditor
+6. **Extensions panel** — new Extensions.tsx marketplace UI
+7. **Monaco options tuning** — enable all remaining built-in features (snippets, quick suggestions, etc.)
