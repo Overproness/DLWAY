@@ -1,227 +1,121 @@
 
+# Replace Custom Editor with Monaco Editor (Real VS Code)
 
-# Two Major Upgrades: VS Code Editor + N8N-style Model Builder
+## What's changing
 
-## Overview
-
-Two transformative changes: (1) Make the Code Editor a proper VS Code replica with syntax highlighting, command palette, minimap, and split editors, and (2) Rebuild the Model Builder into a free-form, node-graph canvas (like N8N/ComfyUI) supporting every layer type needed to build any model from CNNs to complete LLMs.
-
----
-
-## Part 1: VS Code Replica
-
-### 1.1 Syntax Highlighting
-
-The current editor is a plain `<textarea>` with no coloring. Replace it with a layered approach:
-- Keep the textarea for input/cursor but make it transparent
-- Overlay a `<pre>` element behind it with tokenized, colored code
-- Build a simple tokenizer that highlights Python keywords (`import`, `def`, `class`, `for`, `if`, `return`, etc.), strings, comments, numbers, and decorators
-- Support JSON highlighting (keys, strings, numbers, booleans)
-- The overlay and textarea scroll together in sync
-
-### 1.2 Minimap
-
-- Add a narrow (~60px) right-side column showing a scaled-down view of the entire file
-- Render as tiny colored lines representing code density
-- Show a viewport indicator rectangle that moves as you scroll
-- Clicking the minimap jumps to that position
-
-### 1.3 Command Palette (Cmd+K)
-
-- Global keyboard listener for Cmd+K / Ctrl+K
-- Opens a centered modal using the existing `CommandDialog` component
-- Searchable list of commands: Open File, Toggle Terminal, Change Theme, Run Code, Zoom In/Out
-- Fuzzy matching on command names
-- Execute command on selection
-
-### 1.4 Better File Icons
-
-- Use distinct colored icons per file type: Python (yellow), JSON (amber), CSV (green), Markdown (blue), Text (gray)
-- Folder icons with open/closed state already exist, keep them
-
-### 1.5 Tab Improvements
-
-- Modified indicator (dot) on tabs with unsaved changes
-- Right-click context menu on tabs (Close, Close Others, Close All)
-- Tab reordering via drag-and-drop
-
-### 1.6 Split Editor
-
-- Add a "Split Right" button in the tab bar
-- Creates a second editor pane side-by-side using ResizablePanelGroup
-- Each pane has its own active file and cursor position
-- Status bar shows info from the focused pane
-
-### 1.7 Better Terminal
-
-- Add a command input at the bottom of the terminal for typing commands
-- Typing `python train_model.py` triggers the run simulation
-- Typing `clear` clears the terminal
-- Typing `ls` shows file listing
-- Typing `cat <file>` shows file content
-
-### 1.8 Keyboard Shortcuts
-
-- Cmd+S: Save (flash a "Saved" indicator)
-- Cmd+Shift+P / Cmd+K: Command palette
-- Cmd+B: Toggle sidebar
-- Cmd+J: Toggle terminal
-- Cmd+Tab: Next tab
-- Ctrl+`: Toggle terminal
+The custom-built editor (transparent textarea + SyntaxHighlighter overlay + Minimap) will be completely ripped out and replaced with the real Monaco Editor — the same engine that powers VS Code. The three custom editor files (`SyntaxHighlighter.tsx`, `Minimap.tsx`, `CommandPalette.tsx`) will be deleted and all their imports removed from `CodeEditor.tsx`.
 
 ---
 
-## Part 2: N8N for Deep Learning - Complete Model Builder Rebuild
+## Package to install
 
-### 2.1 Free-Form Canvas (not a vertical list)
+`@monaco-editor/react` — the official React wrapper for Monaco. No Vite plugin or webpack config needed. It works out of the box with Vite via CDN loading by default. This is the simplest and most production-ready approach.
 
-The current builder arranges nodes in a fixed vertical column. Replace with:
-- Absolute-positioned nodes that can be placed anywhere on a 2D canvas
-- Canvas panning via middle-click-drag or scroll
-- Canvas zooming with mouse wheel + Ctrl
-- Grid snapping (optional, toggle-able)
-- Infinite canvas with dotted grid background
+```
+npm install @monaco-editor/react
+```
 
-### 2.2 Connection System
+---
 
-Instead of auto-connecting nodes vertically:
-- Each node has input port(s) at the top and output port(s) at the bottom (small circles)
-- Click-and-drag from an output port to an input port to create a connection
-- Connections render as smooth SVG bezier curves
-- Connections can be deleted by clicking them
-- Support multiple inputs (e.g., Add, Concatenate layers)
-- Support multiple outputs (e.g., split paths in ResNet)
-- Validate connections: show red highlight for incompatible connections
+## What gets deleted
 
-### 2.3 Comprehensive Layer Library
+- `src/components/studio/editor/SyntaxHighlighter.tsx` — entire file removed
+- `src/components/studio/editor/Minimap.tsx` — entire file removed  
+- `src/components/studio/editor/CommandPalette.tsx` — entire file removed
+- All imports of these three files inside `CodeEditor.tsx`
 
-Organize into categories with 40+ layer types:
+---
 
-**Input/Output:**
-- Input (shape config), Output, Lambda
+## What `CodeEditor.tsx` becomes
 
-**Core Layers:**
-- Dense, Embedding, Flatten, Reshape, Permute, RepeatVector
+The file tree sidebar, tabs, breadcrumb, terminal panel, and keyboard shortcuts all **stay**. Only the inner editor pane (the textarea + overlay + minimap section) gets replaced with the `<Editor>` component from `@monaco-editor/react`.
 
-**Convolutional:**
-- Conv1D, Conv2D, Conv3D, DepthwiseConv2D, SeparableConv2D, Conv2DTranspose, Conv1DTranspose
+### Monaco Editor configuration
 
-**Recurrent:**
-- LSTM, GRU, SimpleRNN, Bidirectional, TimeDistributed
+- `language`: auto-detected from the file extension (`.py` → `python`, `.json` → `json`, `.md` → `markdown`, `.txt` → `plaintext`, `.csv` → `plaintext`)
+- `theme`: `"vs-dark"` when the app is in dark mode, `"light"` when in light mode — wired to the existing `useTheme` hook
+- `value`: the per-file content from `fileContents` state
+- `onChange`: updates `fileContents[activeFile]` in state
+- `onMount`: captures the editor instance to:
+  - read cursor position (`onDidChangeCursorPosition`) → updates `cursorLine` / `cursorCol` for the StatusBar
+  - register `Cmd+S` / `Ctrl+S` keybinding to trigger save (using Monaco's built-in `addCommand` API)
+  - register `Cmd+K` / `Ctrl+K` to open command palette
+- `options`: full VS Code-style options:
+  ```ts
+  {
+    fontSize: 13,
+    fontFamily: "'Fira Code', 'Cascadia Code', monospace",
+    fontLigatures: true,
+    minimap: { enabled: true },
+    scrollBeyondLastLine: false,
+    lineNumbers: "on",
+    renderLineHighlight: "line",
+    tabSize: 4,
+    insertSpaces: true,
+    wordWrap: "off",
+    automaticLayout: true,   // critical for resizable panels
+    padding: { top: 8 },
+    cursorBlinking: "smooth",
+    cursorSmoothCaretAnimation: "on",
+    bracketPairColorization: { enabled: true },
+    formatOnPaste: true,
+    suggest: { showKeywords: true }
+  }
+  ```
 
-**Attention / Transformer:**
-- MultiHeadAttention, SelfAttention, CrossAttention, PositionalEncoding, TransformerEncoderBlock, TransformerDecoderBlock, FeedForward
+### Split editor
 
-**Normalization:**
-- BatchNorm, LayerNorm, GroupNorm, InstanceNorm, RMSNorm
+The split editor pane (second `renderEditorPane` call) also gets a Monaco `<Editor>` instance with its own file/language/value — same approach, separate `onMount` ref.
 
-**Regularization:**
-- Dropout, SpatialDropout1D, SpatialDropout2D, AlphaDropout
+### Command palette
 
-**Pooling:**
-- MaxPool1D, MaxPool2D, AvgPool1D, AvgPool2D, GlobalAvgPool2D, GlobalMaxPool2D, AdaptiveAvgPool2D
+Remove the custom `CommandPalette` component entirely. Instead, wire the top-center search input in `Studio.tsx` (the `⌘K Search commands...` input) to open Monaco's native command palette via `editor.trigger('keyboard', 'editor.action.quickCommand', {})`. This gives users the real VS Code command palette with all built-in commands (Go to Line, Format Document, Change Language Mode, etc.).
 
-**Activation:**
-- ReLU, LeakyReLU, GELU, SiLU/Swish, Softmax, Sigmoid, Tanh, Mish
+Alternatively, keep a small custom dropdown for app-level commands (Run, Split, Toggle Terminal) while Monaco handles editor-level commands internally.
 
-**Merge/Split:**
-- Add, Concatenate, Multiply, Average, Subtract, Split
+---
 
-**Loss Functions (as nodes):**
-- CrossEntropy, MSE, BCE, CTC, Contrastive, Triplet
+## Theme syncing
 
-**Optimizers (as nodes):**
-- Adam, AdamW, SGD, RMSProp, LAMB, Adafactor
+Monaco needs to know the current theme. The `resolvedTheme` from `useTheme` will be passed as a prop into `CodeEditorView` and used to set `theme="vs-dark"` or `theme="light"` on the Monaco `<Editor>` component. When the user cycles the theme in the top bar, Monaco re-renders with the new theme automatically.
 
-**Utility:**
-- Comment/Note (text annotation), Group (visual grouping box)
+---
 
-### 2.4 Layer Palette Redesign
+## Status bar cursor tracking
 
-- Sidebar organized into collapsible category sections
-- Search bar at top to filter layers
-- Each layer shows a small icon and name
-- Drag from palette to canvas to add
-- Double-click to add at center of viewport
+Monaco provides `editor.onDidChangeCursorPosition(e => { line: e.position.lineNumber, col: e.position.column })`. This replaces the manual `onKeyUp`/`onSelect` textarea tracking. The callback fires `onCursorChange` up to `Studio.tsx` to update the status bar.
 
-### 2.5 Properties Panel Upgrade
+---
 
-- Shows full config for selected node with appropriate input types
-- Dropdowns for activation functions, optimizers
-- Number inputs with proper constraints per field
-- Shape preview: show computed output shape based on inputs
-- "Documentation" link that shows a tooltip with layer description
+## What stays exactly the same (no changes)
 
-### 2.6 Canvas Interactions
-
-- Select node: click
-- Multi-select: Shift+click or drag selection box
-- Delete: Backspace/Delete key
-- Copy/Paste: Cmd+C / Cmd+V
-- Undo/Redo: Cmd+Z / Cmd+Shift+Z (maintain an action history stack)
-- Duplicate: Cmd+D
-- Right-click context menu on nodes: Duplicate, Delete, Disconnect All
-
-### 2.7 Toolbar Enhancements
-
-- Zoom controls (existing)
-- Fit to screen button
-- Auto-layout button (arranges nodes in a clean top-to-bottom flow)
-- Lock/unlock canvas
-- Toggle grid snap
-- "Validate" button: checks all connections are valid and shows errors
-- "Generate Code" button: produces Python/PyTorch code from the graph
-
-### 2.8 Code Generation
-
-- "Generate Code" button in toolbar
-- Traverses the node graph in topological order
-- Produces a PyTorch `nn.Module` class definition
-- Opens the generated code in the Code Editor view
-- Handles sequential paths as `nn.Sequential` and branching as custom forward()
-
-### 2.9 Templates / Presets
-
-- Quick-start templates in the palette:
-  - Simple CNN (MNIST)
-  - ResNet-18 block
-  - LSTM Text Classifier
-  - Transformer Encoder
-  - Autoencoder
-  - GAN (Generator + Discriminator)
-  - GPT-style Decoder
-- Loading a template populates the canvas with pre-connected nodes
+- File tree sidebar with folder expand/collapse
+- Tab bar with open/close, modified indicator dots
+- Breadcrumb bar
+- Terminal panel (all 5 tabs, command input, RUN simulation)
+- Keyboard shortcuts for toggle terminal (Cmd+J), save (Cmd+S via Monaco's addCommand)
+- `generatedCode` prop — when Model Builder generates code, it opens in Monaco under a new `generated_model.py` tab
+- StatusBar component — receives live line/col from Monaco's cursor API
+- Split editor layout using `ResizablePanelGroup`
 
 ---
 
 ## Technical Details
 
-### New files:
-- `src/components/studio/editor/SyntaxHighlighter.tsx` - tokenizer + overlay renderer
-- `src/components/studio/editor/Minimap.tsx` - scaled code preview
-- `src/components/studio/editor/CommandPalette.tsx` - Cmd+K dialog
-- `src/components/studio/builder/BuilderCanvas.tsx` - free-form node canvas
-- `src/components/studio/builder/BuilderNode.tsx` - individual node component with ports
-- `src/components/studio/builder/ConnectionLine.tsx` - SVG bezier curve connections
-- `src/components/studio/builder/LayerPalette.tsx` - categorized layer sidebar
-- `src/components/studio/builder/PropertiesPanel.tsx` - enhanced config panel
-- `src/components/studio/builder/layerRegistry.ts` - all 40+ layer definitions, configs, constraints
-- `src/components/studio/builder/codeGenerator.ts` - graph-to-PyTorch code
-- `src/components/studio/builder/templates.ts` - preset model templates
+### Files to create
+None — this is a cleanup + replace operation.
 
-### Files to modify:
-- `src/components/studio/CodeEditor.tsx` - major rewrite for syntax highlighting, minimap, command palette, split editor, keyboard shortcuts
-- `src/components/studio/ModelBuilder.tsx` - complete rewrite to use new canvas system
-- `src/pages/Studio.tsx` - wire up command palette globally, pass model state between builder and editor for code generation
-- `src/components/studio/StatusBar.tsx` - minor updates for split editor focus tracking
+### Files to delete
+- `src/components/studio/editor/SyntaxHighlighter.tsx`
+- `src/components/studio/editor/Minimap.tsx`
+- `src/components/studio/editor/CommandPalette.tsx`
 
-### Implementation order:
-1. Layer registry + templates (data foundation for the builder)
-2. Canvas + Node + Connection system (core builder engine)
-3. Layer palette + properties panel (builder UI)
-4. Code generation
-5. Syntax highlighter + minimap (editor visuals)
-6. Command palette + keyboard shortcuts
-7. Split editor + tab improvements
-8. Terminal input
+### Files to modify
+- `src/components/studio/CodeEditor.tsx` — major edit: remove textarea/overlay/minimap/command palette, add `<Editor>` from `@monaco-editor/react`
+- `src/pages/Studio.tsx` — pass `resolvedTheme` into `CodeEditorView` so Monaco knows which theme to use
 
+### Implementation order
+1. Install `@monaco-editor/react`
+2. Rewrite `CodeEditor.tsx` replacing the editor pane with Monaco, keeping all surrounding UI intact
+3. Delete the three now-unused editor helper files
+4. Update `Studio.tsx` to pass theme prop
