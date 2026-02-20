@@ -80,11 +80,13 @@ function BuilderMinimap({ nodes, connections, pan, zoom, canvasSize, setPan }: M
 
   // Drag state for viewport rect
   const isDraggingVP = useRef(false);
+  const hasDragged = useRef(false);
   const dragStartClient = useRef({ x: 0, y: 0 });
   const dragStartPan = useRef({ x: 0, y: 0 });
 
   const handleSvgClick = (e: React.MouseEvent<SVGSVGElement>) => {
-    if (isDraggingVP.current) return;
+    // Suppress click-to-center if we just finished a drag
+    if (hasDragged.current) { hasDragged.current = false; return; }
     const rect = e.currentTarget.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
@@ -99,6 +101,7 @@ function BuilderMinimap({ nodes, connections, pan, zoom, canvasSize, setPan }: M
   const handleVPMouseDown = (e: React.MouseEvent<SVGRectElement>) => {
     e.stopPropagation();
     isDraggingVP.current = true;
+    hasDragged.current = false;
     dragStartClient.current = { x: e.clientX, y: e.clientY };
     dragStartPan.current = { x: pan.x, y: pan.y };
   };
@@ -107,6 +110,7 @@ function BuilderMinimap({ nodes, connections, pan, zoom, canvasSize, setPan }: M
     if (!isDraggingVP.current) return;
     const dx = e.clientX - dragStartClient.current.x;
     const dy = e.clientY - dragStartClient.current.y;
+    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) hasDragged.current = true;
     // dx minimap px → world px = dx / scaleX → pan delta = -(dx / scaleX) * zoom
     setPan({
       x: dragStartPan.current.x - (dx / scaleX) * zoom,
