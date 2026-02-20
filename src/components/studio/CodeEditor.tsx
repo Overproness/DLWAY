@@ -3,12 +3,17 @@ import Editor, { type OnMount } from "@monaco-editor/react";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import {
   ChevronRight, ChevronDown, Folder, FolderOpen,
   Play, Save, X, Loader2, Columns2, FileCode, FileJson, FileText,
-  FileSpreadsheet, FileType
+  FileSpreadsheet, FileType, Plus, FolderPlus, CaseSensitive, WholeWord, Regex,
+  ChevronUp, Search, RefreshCw
 } from "lucide-react";
+import {
+  ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger
+} from "@/components/ui/context-menu";
 import { toast } from "sonner";
 import { useTheme } from "@/hooks/use-theme";
 
@@ -19,7 +24,7 @@ interface FileItem {
   language?: string;
 }
 
-const fileTree: FileItem[] = [
+const INITIAL_FILE_TREE: FileItem[] = [
   {
     name: "src", type: "folder", children: [
       { name: "train_model.py", type: "file", language: "python" },
@@ -198,7 +203,6 @@ python src/train_model.py
 - Optimizer: Adam (lr=0.001)`,
 };
 
-// File icon component
 function FileIcon({ language }: { language?: string }) {
   switch (language) {
     case "python": return <FileCode className="h-3.5 w-3.5 text-yellow-400 shrink-0" />;
@@ -249,27 +253,42 @@ const extToLang: Record<string, string> = {
   py: "Python", json: "JSON", csv: "CSV", txt: "Plain Text", md: "Markdown",
 };
 
-// Map file extension to Monaco language id
 const extToMonacoLang: Record<string, string> = {
-  py: "python",
-  json: "json",
-  csv: "plaintext",
-  txt: "plaintext",
-  md: "markdown",
-  js: "javascript",
-  ts: "typescript",
-  html: "html",
-  css: "css",
+  py: "python", json: "json", csv: "plaintext", txt: "plaintext",
+  md: "markdown", js: "javascript", ts: "typescript", html: "html", css: "css",
 };
 
-const fileLanguageMap: Record<string, string> = {};
-function flatFiles(items: FileItem[]) {
-  for (const item of items) {
-    if (item.type === "file") fileLanguageMap[item.name] = item.language || "text";
-    if (item.children) flatFiles(item.children);
-  }
+interface SearchMatch {
+  fileName: string;
+  lineNumber: number;
+  lineContent: string;
+  matchStart: number;
+  matchEnd: number;
 }
-flatFiles(fileTree);
+
+interface SearchResults {
+  matches: SearchMatch[];
+  fileCount: number;
+}
+
+// Flatten file tree to get all file names + languages
+function flattenFileTree(items: FileItem[]): FileItem[] {
+  const result: FileItem[] = [];
+  for (const item of items) {
+    if (item.type === "file") result.push(item);
+    if (item.children) result.push(...flattenFileTree(item.children));
+  }
+  return result;
+}
+
+// Build a language map from the tree
+function buildLanguageMap(items: FileItem[]): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const item of flattenFileTree(items)) {
+    map[item.name] = item.language || "text";
+  }
+  return map;
+}
 
 interface CodeEditorExports {
   line: number;
@@ -281,12 +300,15 @@ export function CodeEditorView({
   showSearch = false,
   onCursorChange,
   generatedCode,
+  editorRefCallback,
 }: {
   showSearch?: boolean;
   onCursorChange?: (info: CodeEditorExports) => void;
   generatedCode?: string | null;
+  editorRefCallback?: (ref: Parameters<OnMount>[0] | null) => void;
 }) {
   const { resolvedTheme } = useTheme();
+  const [fileTree, setFileTree] = useState<FileItem[]>(INITIAL_FILE_TREE);
   const [expandedFolders, setExpandedFolders] = useState<string[]>(["src", "data"]);
   const [activeFile, setActiveFile] = useState("train_model.py");
   const [openTabs, setOpenTabs] = useState(["train_model.py", "layers.py", "config.json"]);
@@ -296,18 +318,39 @@ export function CodeEditorView({
   const [originalContents] = useState<Record<string, string>>(defaultFileContents);
   const [cursorLine, setCursorLine] = useState(1);
   const [cursorCol, setCursorCol] = useState(1);
-  const [searchQuery, setSearchQuery] = useState("");
   const [isRunning, setIsRunning] = useState(false);
   const [terminalLines, setTerminalLines] = useState<string[]>(["$ _"]);
   const [terminalInput, setTerminalInput] = useState("");
   const [splitMode, setSplitMode] = useState(false);
   const [splitFile, setSplitFile] = useState<string | null>(null);
   const [savedFlash, setSavedFlash] = useState(false);
+  const [wordWrap, _setWordWrap] = useState<"off" | "on">("off");
+  const [showMinimap, _setShowMinimap] = useState(true);
+  const [showLineNumbers, _setShowLineNumbers] = useState<"on" | "off">("on");
 
-  // Monaco editor instance refs
+  // Search state
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchReplace, setSearchReplace] = useState("");
+  const [matchCase, setMatchCase] = useState(false);
+  const [matchWholeWord, setMatchWholeWord] = useState(false);
+  const [useRegex, setUseRegex] = useState(false);
+  const [searchResults, setSearchResults] = useState<SearchResults | null>(null);
+  const [collapsedSearchFiles, setCollapsedSearchFiles] = useState<Set<string>>(new Set());
+  const [searchReplaceMode, setSearchReplaceMode] = useState(false);
+
+  // Inline rename / new item state
+  const [renamingItem, setRenamingItem] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [newItemParent, setNewItemParent] = useState<string | null>(null);
+  const [newItemType, setNewItemType] = useState<"file" | "folder">("file");
+  const [newItemName, setNewItemName] = useState("");
+
+  // Monaco refs
   const primaryEditorRef = useRef<Parameters<OnMount>[0] | null>(null);
   const splitEditorRef = useRef<Parameters<OnMount>[0] | null>(null);
   const runIntervalRef = useRef<number | null>(null);
+
+  const languageMap = buildLanguageMap(fileTree);
 
   // Handle generated code from Model Builder
   useEffect(() => {
@@ -316,8 +359,6 @@ export function CodeEditorView({
       setFileContents(prev => ({ ...prev, [filename]: generatedCode }));
       if (!openTabs.includes(filename)) setOpenTabs(prev => [...prev, filename]);
       setActiveFile(filename);
-      // Update language map
-      fileLanguageMap[filename] = "python";
     }
   }, [generatedCode]);
 
@@ -334,10 +375,10 @@ export function CodeEditorView({
     );
   };
 
-  const openFile = (name: string) => {
+  const openFile = useCallback((name: string) => {
     setActiveFile(name);
     if (!openTabs.includes(name)) setOpenTabs(prev => [...prev, name]);
-  };
+  }, [openTabs]);
 
   const closeTab = (name: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -346,14 +387,12 @@ export function CodeEditorView({
     if (activeFile === name) setActiveFile(newTabs[newTabs.length - 1] || "");
   };
 
-  // Save
   const saveFile = useCallback(() => {
     setSavedFlash(true);
     toast.success(`Saved ${activeFile}`);
     setTimeout(() => setSavedFlash(false), 1500);
   }, [activeFile]);
 
-  // RUN simulation
   const runCode = useCallback(() => {
     if (isRunning) return;
     setIsRunning(true);
@@ -380,7 +419,6 @@ export function CodeEditorView({
     return () => { if (runIntervalRef.current) clearInterval(runIntervalRef.current); };
   }, []);
 
-  // Terminal input
   const handleTerminalCommand = useCallback((cmd: string) => {
     const c = cmd.trim();
     if (!c) return;
@@ -389,7 +427,7 @@ export function CodeEditorView({
     } else if (c.startsWith("python ")) {
       runCode();
     } else if (c === "ls") {
-      const names = Object.keys(defaultFileContents);
+      const names = Object.keys(fileContents);
       setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, ...names, "$ _"]);
     } else if (c.startsWith("cat ")) {
       const fn = c.substring(4).trim();
@@ -405,7 +443,187 @@ export function CodeEditorView({
     setTerminalInput("");
   }, [fileContents, runCode]);
 
-  // Global keyboard shortcuts
+  // ─── Codebase-wide search ────────────────────────────────────────────────────
+  const runSearch = useCallback(() => {
+    if (!searchQuery.trim()) {
+      setSearchResults(null);
+      return;
+    }
+    const matches: SearchMatch[] = [];
+    const fileSet = new Set<string>();
+
+    for (const [fileName, content] of Object.entries(fileContents)) {
+      const lines = content.split("\n");
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        let regex: RegExp;
+        try {
+          const flags = matchCase ? "g" : "gi";
+          let pattern = useRegex ? searchQuery : searchQuery.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          if (matchWholeWord) pattern = `\\b${pattern}\\b`;
+          regex = new RegExp(pattern, flags);
+        } catch {
+          continue;
+        }
+        let match: RegExpExecArray | null;
+        while ((match = regex.exec(line)) !== null) {
+          matches.push({
+            fileName,
+            lineNumber: i + 1,
+            lineContent: line,
+            matchStart: match.index,
+            matchEnd: match.index + match[0].length,
+          });
+          fileSet.add(fileName);
+          if (!useRegex) break; // avoid infinite loop on non-global static patterns
+        }
+      }
+    }
+    setSearchResults({ matches, fileCount: fileSet.size });
+  }, [searchQuery, fileContents, matchCase, matchWholeWord, useRegex]);
+
+  useEffect(() => {
+    if (showSearch) runSearch();
+  }, [searchQuery, matchCase, matchWholeWord, useRegex, showSearch, runSearch]);
+
+  const handleReplaceAll = () => {
+    if (!searchQuery.trim()) return;
+    let count = 0;
+    const newContents = { ...fileContents };
+    for (const [fileName, content] of Object.entries(newContents)) {
+      const flags = matchCase ? "g" : "gi";
+      let pattern = useRegex ? searchQuery : searchQuery.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      if (matchWholeWord) pattern = `\\b${pattern}\\b`;
+      try {
+        const regex = new RegExp(pattern, flags);
+        const newContent = content.replace(regex, (_m) => { count++; return searchReplace; });
+        newContents[fileName] = newContent;
+      } catch { /* invalid regex */ }
+    }
+    setFileContents(newContents);
+    toast.success(`Replaced ${count} occurrence(s) across ${searchResults?.fileCount ?? 0} file(s)`);
+    runSearch();
+  };
+
+  const jumpToMatch = (match: SearchMatch) => {
+    openFile(match.fileName);
+    setTimeout(() => {
+      const editor = primaryEditorRef.current as Parameters<OnMount>[0] & {
+        revealLineInCenter?: (line: number) => void;
+        setPosition?: (pos: { lineNumber: number; column: number }) => void;
+      } | null;
+      if (editor) {
+        editor.revealLineInCenter?.(match.lineNumber);
+        editor.setPosition?.({ lineNumber: match.lineNumber, column: match.matchStart + 1 });
+      }
+    }, 200);
+  };
+
+  // Group search results by file
+  const groupedResults = searchResults
+    ? searchResults.matches.reduce<Record<string, SearchMatch[]>>((acc, m) => {
+        if (!acc[m.fileName]) acc[m.fileName] = [];
+        acc[m.fileName].push(m);
+        return acc;
+      }, {})
+    : {};
+
+  // ─── Explorer file operations ──────────────────────────────────────────────
+  const deleteFile = (name: string, _parentName?: string) => {
+    const removeFromTree = (items: FileItem[]): FileItem[] =>
+      items.flatMap(item => {
+        if (item.name === name && item.type === "file") return [];
+        if (item.children) return [{ ...item, children: removeFromTree(item.children) }];
+        return [item];
+      });
+    setFileTree(removeFromTree(fileTree));
+    setOpenTabs(prev => prev.filter(t => t !== name));
+    if (activeFile === name) setActiveFile(openTabs.filter(t => t !== name)[0] || "");
+    const newContents = { ...fileContents };
+    delete newContents[name];
+    setFileContents(newContents);
+    toast.success(`Deleted ${name}`);
+  };
+
+  const deleteFolder = (name: string) => {
+    const removeFromTree = (items: FileItem[]): FileItem[] =>
+      items.flatMap(item => {
+        if (item.name === name && item.type === "folder") return [];
+        if (item.children) return [{ ...item, children: removeFromTree(item.children) }];
+        return [item];
+      });
+    setFileTree(removeFromTree(fileTree));
+    toast.success(`Deleted folder ${name}`);
+  };
+
+  const renameItem = (oldName: string, newName: string) => {
+    if (!newName.trim() || newName === oldName) { setRenamingItem(null); return; }
+    const updateInTree = (items: FileItem[]): FileItem[] =>
+      items.map(item => {
+        if (item.name === oldName) return { ...item, name: newName };
+        if (item.children) return { ...item, children: updateInTree(item.children) };
+        return item;
+      });
+    setFileTree(updateInTree(fileTree));
+    // Update tabs + file contents
+    if (fileContents[oldName]) {
+      const newContents = { ...fileContents, [newName]: fileContents[oldName] };
+      delete newContents[oldName];
+      setFileContents(newContents);
+    }
+    setOpenTabs(prev => prev.map(t => t === oldName ? newName : t));
+    if (activeFile === oldName) setActiveFile(newName);
+    setRenamingItem(null);
+    toast.success(`Renamed to ${newName}`);
+  };
+
+  const createNewFile = (parentFolder: string | null, name: string) => {
+    if (!name.trim()) { setNewItemParent(null); return; }
+    const ext = name.split(".").pop() || "txt";
+    const lang = ext === "py" ? "python" : ext === "json" ? "json" : ext === "md" ? "markdown" : ext === "csv" ? "csv" : "text";
+    const newFile: FileItem = { name, type: "file", language: lang };
+    if (!parentFolder) {
+      setFileTree(prev => [...prev, newFile]);
+    } else {
+      const addToTree = (items: FileItem[]): FileItem[] =>
+        items.map(item => {
+          if (item.name === parentFolder && item.type === "folder") {
+            return { ...item, children: [...(item.children || []), newFile] };
+          }
+          if (item.children) return { ...item, children: addToTree(item.children) };
+          return item;
+        });
+      setFileTree(addToTree(fileTree));
+    }
+    setFileContents(prev => ({ ...prev, [name]: "" }));
+    openFile(name);
+    setNewItemParent(null);
+    setNewItemName("");
+    if (parentFolder) setExpandedFolders(prev => prev.includes(parentFolder) ? prev : [...prev, parentFolder]);
+  };
+
+  const createNewFolder = (parentFolder: string | null, name: string) => {
+    if (!name.trim()) { setNewItemParent(null); return; }
+    const newFolder: FileItem = { name, type: "folder", children: [] };
+    if (!parentFolder) {
+      setFileTree(prev => [...prev, newFolder]);
+    } else {
+      const addToTree = (items: FileItem[]): FileItem[] =>
+        items.map(item => {
+          if (item.name === parentFolder && item.type === "folder") {
+            return { ...item, children: [...(item.children || []), newFolder] };
+          }
+          if (item.children) return { ...item, children: addToTree(item.children) };
+          return item;
+        });
+      setFileTree(addToTree(fileTree));
+    }
+    setNewItemParent(null);
+    setNewItemName("");
+    setExpandedFolders(prev => [...prev, name]);
+  };
+
+  // ─── Global keyboard shortcuts ──────────────────────────────────────────────
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); saveFile(); }
@@ -415,49 +633,6 @@ export function CodeEditorView({
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [saveFile, runCode]);
-
-  // Search
-  const flattenFiles = (items: FileItem[]): { name: string; language?: string }[] => {
-    const result: { name: string; language?: string }[] = [];
-    for (const item of items) {
-      if (item.type === "file") result.push({ name: item.name, language: item.language });
-      if (item.children) result.push(...flattenFiles(item.children));
-    }
-    return result;
-  };
-  const allFiles = flattenFiles(fileTree);
-  const filteredFiles = searchQuery.trim()
-    ? allFiles.filter(f => f.name.toLowerCase().includes(searchQuery.toLowerCase()))
-    : [];
-
-  const renderTree = (items: FileItem[], depth = 0) =>
-    items.map((item) => (
-      <div key={item.name}>
-        <button
-          onClick={() => item.type === "folder" ? toggleFolder(item.name) : openFile(item.name)}
-          className={`flex items-center gap-1.5 w-full text-left py-1 px-2 text-xs hover:bg-muted/50 transition-colors rounded-sm ${
-            activeFile === item.name ? "bg-primary/10 text-primary" : "text-muted-foreground"
-          }`}
-          style={{ paddingLeft: `${depth * 12 + 8}px` }}
-        >
-          {item.type === "folder" ? (
-            <>
-              {expandedFolders.includes(item.name) ? (
-                <><ChevronDown className="h-3 w-3 shrink-0" /><FolderOpen className="h-3.5 w-3.5 text-accent shrink-0" /></>
-              ) : (
-                <><ChevronRight className="h-3 w-3 shrink-0" /><Folder className="h-3.5 w-3.5 text-accent shrink-0" /></>
-              )}
-            </>
-          ) : (
-            <span className="ml-3"><FileIcon language={item.language} /></span>
-          )}
-          <span className="truncate">{item.name}</span>
-        </button>
-        {item.type === "folder" && expandedFolders.includes(item.name) && item.children && (
-          renderTree(item.children, depth + 1)
-        )}
-      </div>
-    ));
 
   const termTabs = ["Terminal", "Output", "Debug Console", "Problems", "GitLens"];
 
@@ -485,20 +660,23 @@ export function CodeEditorView({
     fontSize: 13,
     fontFamily: "'Fira Code', 'Cascadia Code', 'Consolas', monospace",
     fontLigatures: true,
-    minimap: { enabled: true },
+    minimap: { enabled: showMinimap },
     scrollBeyondLastLine: false,
-    lineNumbers: "on" as const,
+    lineNumbers: showLineNumbers,
     renderLineHighlight: "line" as const,
     tabSize: 4,
     insertSpaces: true,
-    wordWrap: "off" as const,
+    wordWrap,
     automaticLayout: true,
     padding: { top: 8 },
     cursorBlinking: "smooth" as const,
     cursorSmoothCaretAnimation: "on" as const,
     bracketPairColorization: { enabled: true },
     formatOnPaste: true,
-    suggest: { showKeywords: true },
+    quickSuggestions: true,
+    suggest: { showKeywords: true, showSnippets: true },
+    parameterHints: { enabled: true },
+    codeLens: true,
   };
 
   const getMonacoLanguage = (filename: string) => {
@@ -508,14 +686,153 @@ export function CodeEditorView({
 
   const handlePrimaryMount: OnMount = (editor) => {
     primaryEditorRef.current = editor;
+    editorRefCallback?.(editor);
     editor.onDidChangeCursorPosition((e) => {
       setCursorLine(e.position.lineNumber);
       setCursorCol(e.position.column);
     });
-    // Cmd+S / Ctrl+S is handled by the global keydown listener
   };
 
-  // Render a single Monaco editor pane
+  // ─── Render file tree with context menus ──────────────────────────────────
+  const renderTree = (items: FileItem[], depth = 0): React.ReactNode =>
+    items.map((item) => (
+      <div key={item.name + depth}>
+        {item.type === "folder" ? (
+          <ContextMenu>
+            <ContextMenuTrigger>
+              <button
+                onClick={() => toggleFolder(item.name)}
+                className={`flex items-center gap-1.5 w-full text-left py-1 px-2 text-xs hover:bg-muted/50 transition-colors rounded-sm text-muted-foreground`}
+                style={{ paddingLeft: `${depth * 12 + 8}px` }}
+              >
+                {expandedFolders.includes(item.name) ? (
+                  <><ChevronDown className="h-3 w-3 shrink-0" /><FolderOpen className="h-3.5 w-3.5 text-accent shrink-0" /></>
+                ) : (
+                  <><ChevronRight className="h-3 w-3 shrink-0" /><Folder className="h-3.5 w-3.5 text-accent shrink-0" /></>
+                )}
+                {renamingItem === item.name ? (
+                  <input
+                    className="bg-studio-bg border border-primary rounded px-1 text-xs text-foreground outline-none flex-1"
+                    value={renameValue}
+                    onChange={e => setRenameValue(e.target.value)}
+                    onBlur={() => renameItem(item.name, renameValue)}
+                    onKeyDown={e => {
+                      if (e.key === "Enter") renameItem(item.name, renameValue);
+                      if (e.key === "Escape") setRenamingItem(null);
+                    }}
+                    autoFocus
+                    onClick={e => e.stopPropagation()}
+                  />
+                ) : (
+                  <span className="truncate">{item.name}</span>
+                )}
+              </button>
+            </ContextMenuTrigger>
+            <ContextMenuContent className="text-xs w-48">
+              <ContextMenuItem onClick={() => { setNewItemParent(item.name); setNewItemType("file"); setNewItemName(""); setExpandedFolders(p => p.includes(item.name) ? p : [...p, item.name]); }}>
+                <Plus className="h-3.5 w-3.5 mr-2" /> New File
+              </ContextMenuItem>
+              <ContextMenuItem onClick={() => { setNewItemParent(item.name); setNewItemType("folder"); setNewItemName(""); }}>
+                <FolderPlus className="h-3.5 w-3.5 mr-2" /> New Folder
+              </ContextMenuItem>
+              <ContextMenuSeparator />
+              <ContextMenuItem onClick={() => { setRenamingItem(item.name); setRenameValue(item.name); }}>
+                Rename
+              </ContextMenuItem>
+              <ContextMenuItem className="text-destructive focus:text-destructive" onClick={() => deleteFolder(item.name)}>
+                Delete Folder
+              </ContextMenuItem>
+              <ContextMenuSeparator />
+              <ContextMenuItem onClick={() => { navigator.clipboard.writeText(item.name); toast.success("Path copied"); }}>
+                Copy Path
+              </ContextMenuItem>
+            </ContextMenuContent>
+          </ContextMenu>
+        ) : (
+          <ContextMenu>
+            <ContextMenuTrigger>
+              <button
+                onClick={() => openFile(item.name)}
+                className={`flex items-center gap-1.5 w-full text-left py-1 px-2 text-xs hover:bg-muted/50 transition-colors rounded-sm ${
+                  activeFile === item.name ? "bg-primary/10 text-primary" : "text-muted-foreground"
+                }`}
+                style={{ paddingLeft: `${depth * 12 + 8 + 14}px` }}
+              >
+                <FileIcon language={item.language} />
+                {renamingItem === item.name ? (
+                  <input
+                    className="bg-studio-bg border border-primary rounded px-1 text-xs text-foreground outline-none flex-1"
+                    value={renameValue}
+                    onChange={e => setRenameValue(e.target.value)}
+                    onBlur={() => renameItem(item.name, renameValue)}
+                    onKeyDown={e => {
+                      if (e.key === "Enter") renameItem(item.name, renameValue);
+                      if (e.key === "Escape") setRenamingItem(null);
+                    }}
+                    autoFocus
+                    onClick={e => e.stopPropagation()}
+                  />
+                ) : (
+                  <span className="truncate">{item.name}</span>
+                )}
+              </button>
+            </ContextMenuTrigger>
+            <ContextMenuContent className="text-xs w-48">
+              <ContextMenuItem onClick={() => openFile(item.name)}>Open</ContextMenuItem>
+              <ContextMenuItem onClick={() => { setSplitMode(true); setSplitFile(item.name); }}>Open to the Side</ContextMenuItem>
+              <ContextMenuSeparator />
+              <ContextMenuItem onClick={() => { setRenamingItem(item.name); setRenameValue(item.name); }}>
+                Rename
+              </ContextMenuItem>
+              <ContextMenuItem className="text-destructive focus:text-destructive" onClick={() => deleteFile(item.name)}>
+                Delete
+              </ContextMenuItem>
+              <ContextMenuSeparator />
+              <ContextMenuItem onClick={() => { navigator.clipboard.writeText(item.name); toast.success("Path copied"); }}>
+                Copy Path
+              </ContextMenuItem>
+              <ContextMenuItem onClick={() => { navigator.clipboard.writeText(fileContents[item.name] || ""); toast.success("Content copied"); }}>
+                Copy Content
+              </ContextMenuItem>
+            </ContextMenuContent>
+          </ContextMenu>
+        )}
+
+        {/* Inline new item input */}
+        {newItemParent === item.name && item.type === "folder" && (
+          <div style={{ paddingLeft: `${(depth + 1) * 12 + 8}px` }} className="pr-2 py-0.5">
+            <input
+              className="w-full bg-studio-bg border border-primary rounded px-2 py-0.5 text-xs text-foreground outline-none"
+              placeholder={newItemType === "file" ? "filename.py" : "folder name"}
+              value={newItemName}
+              onChange={e => setNewItemName(e.target.value)}
+              onBlur={() => {
+                if (newItemName.trim()) {
+                  if (newItemType === "file") createNewFile(item.name, newItemName);
+                  else createNewFolder(item.name, newItemName);
+                } else {
+                  setNewItemParent(null);
+                }
+              }}
+              onKeyDown={e => {
+                if (e.key === "Enter") {
+                  if (newItemType === "file") createNewFile(item.name, newItemName);
+                  else createNewFolder(item.name, newItemName);
+                }
+                if (e.key === "Escape") { setNewItemParent(null); setNewItemName(""); }
+              }}
+              autoFocus
+            />
+          </div>
+        )}
+
+        {item.type === "folder" && expandedFolders.includes(item.name) && item.children && (
+          renderTree(item.children, depth + 1)
+        )}
+      </div>
+    ));
+
+  // ─── Monaco editor pane ────────────────────────────────────────────────────
   const renderEditorPane = (file: string, isPrimary: boolean) => {
     const paneCode = fileContents[file] || "";
     const monacoLang = getMonacoLanguage(file);
@@ -535,7 +852,7 @@ export function CodeEditorView({
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
-                <FileIcon language={fileLanguageMap[tab]} />
+                <FileIcon language={languageMap[tab]} />
                 {tab}
                 {isModified(tab) && <span className="w-2 h-2 rounded-full bg-primary/60" />}
                 <X
@@ -601,15 +918,12 @@ export function CodeEditorView({
               onMount={isPrimary ? handlePrimaryMount : (editor) => { splitEditorRef.current = editor; }}
               loading={
                 <div className="h-full flex items-center justify-center text-muted-foreground text-sm bg-studio-panel">
-                  <Loader2 className="h-4 w-4 animate-spin mr-2" />
-                  Loading editor...
+                  <Loader2 className="h-4 w-4 animate-spin mr-2" />Loading editor...
                 </div>
               }
             />
           ) : (
-            <div className="flex-1 flex items-center justify-center text-muted-foreground text-sm">
-              No file open
-            </div>
+            <div className="flex-1 flex items-center justify-center text-muted-foreground text-sm">No file open</div>
           )}
         </div>
       </div>
@@ -619,55 +933,159 @@ export function CodeEditorView({
   return (
     <>
       <ResizablePanelGroup direction="horizontal" className="flex-1">
-        {/* File Explorer */}
+        {/* File Explorer / Search sidebar */}
         <ResizablePanel defaultSize={18} minSize={12} maxSize={30}>
           <div className="h-full bg-studio-sidebar border-r border-studio-border flex flex-col">
-            <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border">
-              {showSearch ? "Search" : "Explorer"}
-            </div>
 
             {showSearch ? (
-              <div className="flex flex-col h-full">
-                <div className="p-2">
-                  <Input
-                    placeholder="Search files..."
-                    className="h-7 text-xs bg-studio-bg border-studio-border"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    autoFocus
-                  />
+              // ── Codebase-Wide Search Panel ──────────────────────────────
+              <>
+                <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border shrink-0 flex items-center justify-between">
+                  Search
+                  <div className="flex gap-1">
+                    <button
+                      className={`h-5 w-5 flex items-center justify-center rounded text-[10px] font-bold ${searchReplaceMode ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}
+                      onClick={() => setSearchReplaceMode(p => !p)}
+                      title="Toggle Replace"
+                    >
+                      ↕
+                    </button>
+                    <button className="h-5 w-5 flex items-center justify-center rounded hover:bg-muted" onClick={runSearch} title="Refresh">
+                      <RefreshCw className="h-3 w-3 text-muted-foreground" />
+                    </button>
+                  </div>
                 </div>
+                <div className="p-2 space-y-1 shrink-0">
+                  {/* Search input */}
+                  <div className="relative">
+                    <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-muted-foreground" />
+                    <Input
+                      placeholder="Search..."
+                      className="h-7 text-xs pl-7 pr-16 bg-studio-bg border-studio-border"
+                      value={searchQuery}
+                      onChange={e => { setSearchQuery(e.target.value); }}
+                      onKeyDown={e => { if (e.key === "Enter") runSearch(); }}
+                      autoFocus
+                    />
+                    <div className="absolute right-1 top-1/2 -translate-y-1/2 flex gap-0.5">
+                      <button
+                        className={`h-5 w-5 flex items-center justify-center rounded text-[9px] font-bold ${matchCase ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+                        onClick={() => setMatchCase(p => !p)}
+                        title="Match Case"
+                      >
+                        <CaseSensitive className="h-3 w-3" />
+                      </button>
+                      <button
+                        className={`h-5 w-5 flex items-center justify-center rounded text-[9px] font-bold ${matchWholeWord ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+                        onClick={() => setMatchWholeWord(p => !p)}
+                        title="Match Whole Word"
+                      >
+                        <WholeWord className="h-3 w-3" />
+                      </button>
+                      <button
+                        className={`h-5 w-5 flex items-center justify-center rounded text-[9px] font-bold ${useRegex ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+                        onClick={() => setUseRegex(p => !p)}
+                        title="Use Regex"
+                      >
+                        <Regex className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                  {/* Replace input */}
+                  {searchReplaceMode && (
+                    <div className="flex gap-1">
+                      <Input
+                        placeholder="Replace..."
+                        className="h-7 text-xs flex-1 bg-studio-bg border-studio-border"
+                        value={searchReplace}
+                        onChange={e => setSearchReplace(e.target.value)}
+                      />
+                      <Button size="sm" variant="outline" className="h-7 px-2 text-xs shrink-0" onClick={handleReplaceAll}>
+                        Replace All
+                      </Button>
+                    </div>
+                  )}
+                  {/* Result count */}
+                  {searchResults && (
+                    <div className="text-[10px] text-muted-foreground">
+                      {searchResults.matches.length} result{searchResults.matches.length !== 1 ? "s" : ""} in {searchResults.fileCount} file{searchResults.fileCount !== 1 ? "s" : ""}
+                    </div>
+                  )}
+                </div>
+
                 <ScrollArea className="flex-1 px-1">
-                  {searchQuery.trim() ? (
-                    filteredFiles.length > 0 ? (
-                      filteredFiles.map(f => (
+                  {searchQuery && !searchResults && (
+                    <div className="p-4 text-xs text-muted-foreground text-center">Press Enter to search</div>
+                  )}
+                  {searchResults && searchResults.matches.length === 0 && (
+                    <div className="p-4 text-xs text-muted-foreground text-center">No results for "{searchQuery}"</div>
+                  )}
+                  {Object.entries(groupedResults).map(([fileName, matches]) => (
+                    <div key={fileName}>
+                      <button
+                        className="flex items-center gap-1.5 w-full text-left py-1 px-2 hover:bg-muted/50 rounded-sm"
+                        onClick={() => setCollapsedSearchFiles(prev => {
+                          const s = new Set(prev);
+                          if (s.has(fileName)) s.delete(fileName); else s.add(fileName);
+                          return s;
+                        })}
+                      >
+                        {collapsedSearchFiles.has(fileName)
+                          ? <ChevronRight className="h-3 w-3 text-muted-foreground shrink-0" />
+                          : <ChevronDown className="h-3 w-3 text-muted-foreground shrink-0" />
+                        }
+                        <FileIcon language={languageMap[fileName]} />
+                        <span className="text-xs text-foreground truncate flex-1">{fileName}</span>
+                        <Badge variant="secondary" className="text-[9px] h-4 px-1 ml-auto shrink-0">{matches.length}</Badge>
+                      </button>
+                      {!collapsedSearchFiles.has(fileName) && matches.map((match, idx) => (
                         <button
-                          key={f.name}
-                          onClick={() => openFile(f.name)}
-                          className="flex items-center gap-1.5 w-full text-left py-1.5 px-3 text-xs text-muted-foreground hover:bg-muted/50 rounded-sm"
+                          key={idx}
+                          className="w-full text-left py-0.5 pl-8 pr-2 hover:bg-muted/30 rounded-sm"
+                          onClick={() => jumpToMatch(match)}
                         >
-                          <FileIcon language={f.language} />
-                          <span className="truncate">
-                            {f.name.split("").map((char, i) => {
-                              const qi = f.name.toLowerCase().indexOf(searchQuery.toLowerCase());
-                              if (i >= qi && i < qi + searchQuery.length) {
-                                return <span key={i} className="text-primary font-bold">{char}</span>;
-                              }
-                              return char;
-                            })}
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[10px] text-muted-foreground font-mono w-6 shrink-0 text-right">{match.lineNumber}</span>
+                            <span className="text-[10px] text-muted-foreground font-mono truncate">
+                              {match.lineContent.substring(0, match.matchStart)}
+                              <mark className="bg-primary/30 text-foreground rounded-sm">{match.lineContent.substring(match.matchStart, match.matchEnd)}</mark>
+                              {match.lineContent.substring(match.matchEnd)}
+                            </span>
+                          </div>
                         </button>
-                      ))
-                    ) : (
-                      <div className="p-4 text-xs text-muted-foreground text-center">No results found</div>
-                    )
-                  ) : (
-                    <div className="p-4 text-xs text-muted-foreground text-center">Type to search files...</div>
+                      ))}
+                    </div>
+                  ))}
+                  {!searchQuery && (
+                    <div className="p-4 text-xs text-muted-foreground text-center">
+                      Search across all files in the project. Supports regex, case-sensitive, and whole word matching.
+                    </div>
                   )}
                 </ScrollArea>
-              </div>
+              </>
             ) : (
+              // ── Explorer Panel ─────────────────────────────────────────
               <>
+                <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border shrink-0 flex items-center justify-between">
+                  Explorer
+                  <div className="flex gap-0.5">
+                    <button
+                      className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
+                      onClick={() => { setNewItemParent(null); setNewItemType("file"); setNewItemName("__root__"); }}
+                      title="New File"
+                    >
+                      <Plus className="h-3.5 w-3.5 text-muted-foreground" />
+                    </button>
+                    <button
+                      className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
+                      onClick={() => { setNewItemParent(null); setNewItemType("folder"); setNewItemName("__root__folder__"); }}
+                      title="New Folder"
+                    >
+                      <FolderPlus className="h-3.5 w-3.5 text-muted-foreground" />
+                    </button>
+                  </div>
+                </div>
+
                 <div className="px-3 py-1.5 text-[10px] font-semibold uppercase text-muted-foreground/60 tracking-wider">
                   Open Editors
                 </div>
@@ -676,25 +1094,55 @@ export function CodeEditorView({
                     <button
                       key={tab}
                       onClick={() => setActiveFile(tab)}
-                      className={`flex items-center gap-1.5 w-full text-left py-1 px-2 text-xs rounded-sm ${
-                        activeFile === tab ? "text-primary" : "text-muted-foreground"
-                      }`}
+                      className={`flex items-center gap-1.5 w-full text-left py-1 px-2 text-xs rounded-sm ${activeFile === tab ? "text-primary" : "text-muted-foreground"}`}
                     >
-                      <FileIcon language={fileLanguageMap[tab]} />
+                      <FileIcon language={languageMap[tab]} />
                       <span className="truncate">{tab}</span>
                       {isModified(tab) && <span className="w-1.5 h-1.5 rounded-full bg-primary/60 ml-auto" />}
                     </button>
                   ))}
                 </div>
-                <div className="px-3 py-1.5 text-[10px] font-semibold uppercase text-muted-foreground/60 tracking-wider border-t border-studio-border">
-                  my-project
+
+                <div className="px-3 py-1.5 text-[10px] font-semibold uppercase text-muted-foreground/60 tracking-wider border-t border-studio-border flex items-center justify-between">
+                  <span>my-project</span>
                 </div>
                 <ScrollArea className="flex-1 px-1">
+                  {/* Root-level new item */}
+                  {newItemName === "__root__" && (
+                    <div className="px-2 py-0.5">
+                      <input
+                        className="w-full bg-studio-bg border border-primary rounded px-2 py-0.5 text-xs text-foreground outline-none"
+                        placeholder="filename.py"
+                        value={newItemName === "__root__" ? "" : newItemName}
+                        onChange={e => setNewItemName(e.target.value)}
+                        onBlur={() => { if (newItemName && newItemName !== "__root__") createNewFile(null, newItemName); else setNewItemParent(null); setNewItemName(""); }}
+                        onKeyDown={e => {
+                          if (e.key === "Enter") createNewFile(null, (e.target as HTMLInputElement).value);
+                          if (e.key === "Escape") { setNewItemParent(null); setNewItemName(""); }
+                        }}
+                        autoFocus
+                      />
+                    </div>
+                  )}
+                  {newItemName === "__root__folder__" && (
+                    <div className="px-2 py-0.5">
+                      <input
+                        className="w-full bg-studio-bg border border-primary rounded px-2 py-0.5 text-xs text-foreground outline-none"
+                        placeholder="folder name"
+                        onBlur={() => { setNewItemParent(null); setNewItemName(""); }}
+                        onKeyDown={e => {
+                          if (e.key === "Enter") createNewFolder(null, (e.target as HTMLInputElement).value);
+                          if (e.key === "Escape") { setNewItemParent(null); setNewItemName(""); }
+                        }}
+                        autoFocus
+                      />
+                    </div>
+                  )}
                   {renderTree(fileTree)}
                 </ScrollArea>
                 <div className="border-t border-studio-border">
                   <button className="flex items-center gap-1.5 w-full px-3 py-2 text-[10px] font-semibold uppercase text-muted-foreground/60 tracking-wider">
-                    <ChevronRight className="h-3 w-3" /> Outline
+                    <ChevronUp className="h-3 w-3" /> Outline
                   </button>
                 </div>
               </>
@@ -755,7 +1203,6 @@ export function CodeEditorView({
                         ))}
                       </pre>
                     </ScrollArea>
-                    {/* Terminal input */}
                     {activeTermTab === "Terminal" && (
                       <div className="flex items-center border-t border-studio-border px-3 py-1.5 gap-2 shrink-0">
                         <span className="text-primary text-xs font-mono">$</span>
@@ -779,3 +1226,6 @@ export function CodeEditorView({
     </>
   );
 }
+
+// Export helper for parent to set wordWrap / minimap etc. from command palette
+export type { CodeEditorExports };
