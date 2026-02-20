@@ -1,314 +1,339 @@
 
-# Five Major Upgrades: Monaco Toggles, AI Copilot, Notebook, Python Runtime (Pyodide), and JavaScript Runtime
+# 7-Feature Studio Upgrade Plan
 
-## Overview
-
-Five interconnected features to implement:
-
-1. **Monaco toggles wired** — minimap, word wrap, and line numbers from the command palette actually update Monaco options in real time.
-2. **AI Copilot panel** — a streaming chat sidebar using Lovable AI where users ask about their code and insert suggestions into Monaco at the cursor.
-3. **Jupyter-style Notebook** — a new Studio view with Python and Markdown cells, cell output, and cell management.
-4. **Real Python runtime** — Pyodide loaded in a Web Worker so Python code in notebook cells (and the terminal) actually executes in the browser.
-5. **Real JavaScript runtime** — `eval()` / `Function()` based sandbox for JS cells/files that executes in the browser immediately.
+## Important Caveat: Terminal "Run on Local System"
+Item 6 — "The Terminal should actually run commands on the local system" — is **not possible** in a browser-based app. A browser sandbox cannot execute arbitrary shell commands on the user's OS (no filesystem access, no process spawning). This is a fundamental browser security constraint, not a limitation of this codebase. What we can do (and will do) is make the terminal feel more realistic: it will run Python via real Pyodide execution and JavaScript via the sandboxed Function() runner, and show better error messages for other commands. A note about this will be included in the plan output.
 
 ---
 
-## Feature 1: Wire Monaco Toggles from Command Palette
+## Feature 1: Remove Notebook View
 
-### The Problem
-Lines 327–329 of `CodeEditor.tsx` declare `wordWrap`, `showMinimap`, and `showLineNumbers` as state using `_setWordWrap`, `_setShowMinimap`, `_setShowLineNumbers` (underscore-prefixed setters — meaning they are never called anywhere). The command palette emits `"view.minimap"`, `"view.wordWrap"`, `"view.lineNumbers"` action IDs but the handler in `Studio.tsx` (lines 100–105) has a comment saying "These are handled by Monaco directly via triggerMonaco in the palette" — they are not. Nothing updates these states.
+**Files to change:**
+- `src/pages/Studio.tsx` — remove the `"notebook"` entry from `sidebarIcons`, remove it from the `StudioView` type, remove `<NotebookView />` from `renderView()`, remove the `import { NotebookView }` line
+- Delete `src/components/studio/Notebook.tsx`
 
-### Fix
-
-**In `CodeEditor.tsx`:**
-- Remove the underscore prefix from `_setWordWrap`, `_setShowMinimap`, `_setShowLineNumbers` so they become callable setters: `setWordWrap`, `setShowMinimap`, `setShowLineNumbers`.
-- Expose a new prop `editorSettingsCommand?: string | null` to `CodeEditorView`. When this prop changes to one of the three command IDs, the component toggles the corresponding state and then calls `editorSettingsCommandHandled?.()` to clear it.
-
-**In `Studio.tsx`:**
-- In `handlePaletteAction`, instead of the no-op comment block, set a new `editorSettingsCommand` state for `"view.minimap"`, `"view.wordWrap"`, `"view.lineNumbers"`.
-- Pass `editorSettingsCommand` as a prop to `CodeEditorView`.
-- `CodeEditorView` uses a `useEffect` watching this prop to toggle its internal state.
-
-This wires the command palette commands to live Monaco re-renders because `monacoOptions` is derived from `wordWrap`, `showMinimap`, `showLineNumbers`, so changing these states re-renders Monaco with updated options.
+**Why:** The user wants the Notebook removed. Clean deletion — no other file references it.
 
 ---
 
-## Feature 2: AI Copilot Chat Panel
+## Feature 2: Package Installer for Pyodide (pip install UI)
 
-### Architecture
+This adds a **Package Manager panel** inside the Code Editor's terminal area, available as a new terminal tab called **"Packages"**.
 
-The AI Copilot will use the Lovable AI Gateway without Supabase (pure client-side streaming via `fetch`) since this project has no Supabase connected. We'll call the gateway directly from the client using `VITE_SUPABASE_PUBLISHABLE_KEY` if available, but more importantly the project doesn't need a backend since we can use a publicly accessible approach.
+**Where:** Inside `CodeEditor.tsx`, in the terminal panel, add a new tab "Packages" alongside "Terminal", "Output", "Debug Console", "Problems", "GitLens".
 
-Wait — looking at the useful-context, Lovable AI requires Supabase/Cloud. Since there is no Supabase connected, we need to either:
-- Connect Lovable Cloud first, OR
-- Build a mock/local AI copilot that uses Monaco's built-in completions
-
-Given the complexity, the safest approach for this plan is to build the full Copilot UI and wire it to stream from the Lovable AI gateway via fetch, with a graceful fallback message if no API key is available. The Copilot will need a Cloud connection. We'll note this to the user.
-
-**Actually, re-reading the constraints:** We can use the Lovable AI gateway directly in a Lovable Cloud project. Let's check if this project can use it. Since there's no Supabase connected and the system prompt says to "enable Lovable Cloud first" - we'll build the UI and stub the AI call with a clear "Connect Lovable Cloud to enable AI" message, but wire all the real code so it's immediately functional once connected. We'll use the `fetch` approach directly to `https://ai.gateway.lovable.dev/v1/chat/completions`.
-
-### UI Layout
-
-A new activity bar icon (sparkle/bot icon) in `Studio.tsx` opens a `"copilot"` view. The copilot view renders as a full-height panel replacing the code editor's left sidebar content — OR better, it's a floating right-side panel that overlays on top of the editor area (like GitHub Copilot Chat in VS Code), so both the editor and chat are visible simultaneously.
-
-**Implementation: right-side resizable panel inside the code editor view.**
-
-Add a `showCopilot` boolean prop to `CodeEditorView`. When true, a right-side panel (~300px) appears alongside the editor using `ResizablePanelGroup`.
-
-### New file: `src/components/studio/CopilotPanel.tsx`
-
+**UI for Packages tab:**
 ```
-COPILOT CHAT
-─────────────────────────
-[Ask about your code...]
-
-  [Code context: train_model.py] ×
-
-  ✦ You
-  What does the forward() method do?
-
-  ✦ Copilot
-  The `forward()` method defines the...
-  [Insert at cursor] [Copy]
-
-  ──────────────────────
-  [💬 Ask Copilot...  ] [Send ↵]
+┌─────────────────────────────────────────────────────┐
+│  PACKAGE MANAGER (Pyodide / micropip)               │
+│  ─────────────────────────────────────────────────  │
+│  [numpy          ] [Install]  Python 3.11 (Pyodide)│
+│                                                     │
+│  Installing numpy...  ████████░░░░  [spinner]       │
+│                                                     │
+│  ✓ numpy 1.26.4       [Installed]                  │
+│  ✓ pandas 2.1.0       [Installed]                  │
+│  ✓ matplotlib 3.8.0   [Installed]                  │
+│  ─────────────────────────────────────────────────  │
+│  Type package name and press Install.               │
+│  Powered by micropip (Pyodide)                      │
+└─────────────────────────────────────────────────────┘
 ```
 
-**Features:**
-- Shows current file as context chip (the full file content is sent as context in the system prompt)
-- Pre-built quick actions: "Explain this file", "Find bugs", "Generate docstring", "Optimize"
-- Streaming responses token by token (via SSE)
-- Each assistant response has an "Insert at cursor" button that calls `editor.executeEdits()` to insert the code block at the cursor position in Monaco
-- "Copy" button for the full response
-- Conversation history maintained in state (role: user/assistant array)
-- Uses `google/gemini-3-flash-preview` as the model
+**Implementation:**
+- Add `installPackages` from `usePyodide()` hook to `CodeEditorView` (hook is already created — just needs to be imported and used here)
+- State: `packageInput` (string), `installingPackage` (string|null), `installedPackages` (array of `{name, version, status}`), `pyodideStatus`
+- "Install" button calls `installPackages([packageInput])`, shows spinner with "Installing {name}..." text, then adds to installed list on success
+- Pre-populated with commonly available packages: numpy, pandas, matplotlib, scipy (already bundled in Pyodide, so they install instantly)
+- The `usePyodide` hook's `status` field is exposed to show "Loading Python runtime..." while Pyodide initializes, and "Ready" once done
 
-### System prompt (sent on backend/inline):
-```
-You are an AI coding assistant embedded in an AI Studio IDE for deep learning and ML.
-The user is working on: {filename}
-Current file content:
-{fileContent}
+**File to modify:** `src/components/studio/CodeEditor.tsx`
+- Import `usePyodide` at the top
+- Add `packageInput`, `installingPackage`, `installedPackages` state
+- Add "Packages" to `termTabs` array
+- Render the Package Manager UI when `activeTermTab === "Packages"`
 
-Help the user understand, improve, or extend their code. When suggesting code, always use proper Python/PyTorch syntax. Format code in markdown code blocks.
-```
+---
 
-### Insert at cursor
-When user clicks "Insert at cursor", extract all code blocks from the assistant message (```python ... ```) and use Monaco's API:
+## Feature 3: Copilot Sparkle Icon Toggle
+
+**Problem:** Clicking the ✦ Sparkles icon in the bottom of the activity bar calls `setActiveView("copilot")` unconditionally. It should toggle — if already in copilot mode, clicking again should return to `"code"`.
+
+**Fix in `src/pages/Studio.tsx`:**
+Change the `onClick` handler for the copilot icon from:
 ```ts
-editor.executeEdits('copilot', [{
-  range: editor.getSelection() || new monaco.Range(pos.lineNumber, pos.column, pos.lineNumber, pos.column),
-  text: codeContent,
-  forceMoveMarkers: true
-}]);
+onClick={() => setActiveView(item.id)}
 ```
+to a toggle specifically for the copilot icon:
+```tsx
+onClick={() => setActiveView(prev => prev === "copilot" ? "code" : prev === item.id ? "code" : item.id)}
+```
+
+Since the bottom icons use the same `.map()` render as `bottomIcons`, we need to handle the copilot one specially. The simplest approach: render the bottom icons with a toggle handler:
+```tsx
+onClick={() => {
+  setActiveView(prev => prev === item.id ? (item.id === "copilot" ? "code" : prev) : item.id);
+}}
+```
+
+More precisely: for ALL bottom icons, clicking when already active should deactivate (return to "code" for copilot, or just toggle off). We can make this a general "click active icon to deselect" rule for all bottom icons (user, settings, copilot).
+
+**The keyboard shortcut `⌘⇧A` in `Studio.tsx` already does the toggle correctly** (line 146–148) — we just need to apply the same logic to the click handler.
 
 ---
 
-## Feature 3: Jupyter-style Notebook Panel
+## Feature 4: Full Editor Settings (connected to Monaco)
 
-### New Studio View: `"notebook"`
+**Problem:** `SettingsPanel.tsx` has local state that doesn't connect to Monaco. The sliders and switches do nothing to the actual editor.
 
-Add a `BookOpen` icon to the activity bar in `Studio.tsx` that opens the `NotebookView`.
+**Solution: Lift editor settings state to `Studio.tsx` using a shared context/callback pattern.**
 
-### New file: `src/components/studio/Notebook.tsx`
-
-**Cell types:**
-- `code` — Python or JavaScript, editable via a Monaco `<Editor>` instance (small height, `minimap: false`, `lineNumbers: "on"`, `scrollBeyondLastLine: false`)
-- `markdown` — Shows a textarea in edit mode, renders as HTML in view mode (use a simple markdown renderer)
-
-**Cell structure:**
+Create a new `EditorSettings` interface in `Studio.tsx`:
 ```typescript
-interface NotebookCell {
+interface EditorSettings {
+  fontSize: number;
+  tabSize: number;
+  wordWrap: "on" | "off";
+  minimap: boolean;
+  lineNumbers: "on" | "off";
+  autoComplete: boolean;
+  suggestionDelay: number;
+  fontFamily: string;
+  cursorBlinking: "smooth" | "blink" | "solid";
+  renderLineHighlight: "none" | "gutter" | "line" | "all";
+  formatOnPaste: boolean;
+  formatOnSave: boolean;
+}
+```
+
+These settings live in `useState<EditorSettings>` in `Studio.tsx` and are passed:
+1. Down to `SettingsPanel` as `settings` + `onSettingsChange` callback props
+2. Down to `CodeEditorView` as an `editorSettings` prop which is spread into `monacoOptions`
+
+**`SettingsPanel.tsx` changes:**
+- Accept `settings: EditorSettings` and `onSettingsChange: (s: EditorSettings) => void` props
+- Remove all internal state (the `useState` calls for fontSize, tabSize, etc.)
+- All controls (`Slider`, `Switch`, `Button`) call `onSettingsChange({ ...settings, [field]: newValue })`
+- Add new settings controls:
+  - Font Family dropdown (Fira Code, Cascadia Code, JetBrains Mono, Consolas, monospace)
+  - Cursor Style (smooth, blink, solid)
+  - Render Line Highlight (line, all, none, gutter)
+  - Format on Paste toggle
+  - Format on Save toggle
+
+**`CodeEditorView` changes:**
+- Accept `editorSettings?: EditorSettings` prop
+- `monacoOptions` uses `editorSettings` fields instead of internal state:
+  - `fontSize: editorSettings?.fontSize ?? 13`
+  - `minimap: { enabled: editorSettings?.minimap ?? true }`
+  - `wordWrap: editorSettings?.wordWrap ?? "off"`
+  - etc.
+- The `editorSettingsCommand` prop (minimap/word wrap/line number toggles from Command Palette) now calls `onSettingsChange` instead of local state setters — keeping a single source of truth
+
+**`Studio.tsx` changes:**
+- Add `editorSettings` state with defaults matching current hardcoded Monaco options
+- Pass `editorSettings` and `onSettingsChange` to both `SettingsPanel` and `CodeEditorView`
+- When `editorSettingsCommand` fires (`view.minimap`, `view.wordWrap`, `view.lineNumbers`), update `editorSettings` instead of calling `setEditorSettingsCommand`
+
+---
+
+## Feature 5: Working Command Palette
+
+**Current state of the Command Palette:** The `CommandPalette.tsx` component is well-built and already registered in `Studio.tsx`. It opens on `⌘⇧P` / `F1`. The commands ARE wired to `handlePaletteAction`. The palette already works for navigation, theme switching, and Monaco actions (Format Document, Go to Line, etc.).
+
+**What's broken/missing:**
+- `view.split` action is in the palette but never handled in `handlePaletteAction` (falls to `default: break`)
+- `file.new`, `file.newFolder`, `file.closeTab`, `file.saveAll` are also unhandled
+- The Monaco-direct actions (format, find, go-to-line) work fine via `triggerMonaco`
+
+**Fixes in `Studio.tsx` `handlePaletteAction`:**
+```typescript
+case "view.split":
+  // dispatch a custom event that CodeEditorView listens to
+  window.dispatchEvent(new CustomEvent("studio:toggleSplit"));
+  break;
+case "file.new":
+  window.dispatchEvent(new CustomEvent("studio:newFile"));
+  break;
+case "file.newFolder":
+  window.dispatchEvent(new CustomEvent("studio:newFolder"));
+  break;
+case "file.closeTab":
+  window.dispatchEvent(new CustomEvent("studio:closeTab"));
+  break;
+case "file.saveAll":
+  window.dispatchEvent(new CustomEvent("studio:saveAll"));
+  break;
+```
+
+**Fixes in `CodeEditor.tsx`:**
+- Add `useEffect` that listens for `studio:toggleSplit`, `studio:newFile`, `studio:newFolder`, `studio:closeTab`, `studio:saveAll` custom events and calls the appropriate handlers (`setSplitMode`, `setNewItemParent`, `closeTab`, etc.)
+
+This completes the command palette so every listed command actually executes.
+
+---
+
+## Feature 6: Editable Keyboard Shortcuts
+
+**Current state:** `SettingsPanel.tsx` has a static hardcoded list of shortcuts displayed as `<kbd>` tags — read-only, can't be edited.
+
+**New implementation — full editable shortcuts manager:**
+
+The shortcuts are stored as `EditorShortcut[]` in `Studio.tsx` state (colocated with `editorSettings`):
+```typescript
+interface EditorShortcut {
   id: string;
-  type: "code" | "markdown";
-  language: "python" | "javascript";
-  content: string;
-  output: CellOutput[];
-  status: "idle" | "running" | "done" | "error";
-  executionCount: number | null;
-}
-
-interface CellOutput {
-  type: "text" | "error" | "image";
-  content: string;
+  action: string;
+  description: string;
+  keys: string;       // displayed shortcut, e.g. "⌘ + S"
+  keysRaw: string;    // raw for matching, e.g. "meta+s"
+  isEditing?: boolean;
 }
 ```
 
-**Notebook UI (mimics Jupyter):**
-```
-[+ Code] [+ Markdown]  [▶ Run All]  [⟳ Restart]  [🐍 Python 3 (Pyodide)]
-─────────────────────────────────────────────────────────
-[1] ▶  ┌─────────────────────────────────────────────┐
-       │ import numpy as np                          │
-       │ x = np.linspace(0, 10, 100)                 │
-       │ print(x[:5])                                │
-       └─────────────────────────────────────────────┘
-       [0.  0.10101... 0.20202...]
+Default shortcuts mirror everything currently hardcoded in the Studio:
+- Save File (⌘S), Run Code (⌘R), Toggle Terminal (⌘J), Open Command Palette (⌘⇧P), Open Search (⌘⇧F), Source Control (⌘⇧G), Extensions (⌘⇧X), Explorer (⌘⇧E), Settings (⌘,), AI Copilot (⌘⇧A), Split Editor, Format Document (⇧⌥F), Toggle Comment (⌘/), Find in File (⌘F), Go to Line (⌘G), Rename Symbol (F2), Go to Definition (F12), Word Wrap (⌥Z), Toggle Minimap, Toggle Line Numbers
 
-[2] ▶  ┌──── Markdown ──────────────────────────────┐
-       │ # Results                                   │
-       │ The model achieved **98.4%** accuracy.      │
-       └─────────────────────────────────────────────┘
-       # Results
-       The model achieved 98.4% accuracy.
-```
+**`SettingsPanel.tsx` Keyboard Shortcuts section changes:**
+- Each row gets an "Edit" (pencil) button
+- Clicking "Edit" puts that row into recording mode — a `<kbd>` element turns into a capture input field with `onKeyDown` that records the pressed key combination
+- While recording: `e.preventDefault()`, build a shortcut string from `e.metaKey`, `e.ctrlKey`, `e.shiftKey`, `e.altKey`, `e.key` → display as "⌘ + ⇧ + S" format
+- Press Enter or click away to confirm; press Escape to cancel
+- "Reset to default" button per row (small icon) restores original shortcut
+- "Reset All" button at the top of the shortcuts card
 
-**Each cell has:**
-- Left gutter: execution count `[1]`, run button `▶`, and a colored status indicator
-- Top right: cell type badge, delete button, move up/down
-- Monaco editor for code cells (auto-height via line count)
-- Output area below: text output, error output (red), or base64 image output
-- Click anywhere in markdown output to switch to edit mode
-
-**Keyboard shortcuts within notebook:**
-- `Shift+Enter` — run cell and move to next
-- `Ctrl+Enter` — run cell, stay
-- `A` — insert cell above (when cell is selected but editor not focused)
-- `B` — insert cell below
-- `DD` — delete cell
-- `M` — change to Markdown, `Y` — change to Code
+The recorded shortcut updates the `EditorShortcut` in `editorSettings` state in `Studio.tsx`, and the global `useEffect` keyboard handler in `Studio.tsx` (currently hardcoded) is rewritten to dynamically read from the `shortcuts` state to determine which action to fire.
 
 ---
 
-## Feature 4: Real Python Execution via Pyodide
+## Feature 7: Data Hub — Local File System Access
 
-### Architecture
+**Current state:** The Data Hub (`DataHub.tsx`) shows a hardcoded static tree and hardcoded CSV data that never changes.
 
-Pyodide runs Python in a Web Worker to avoid blocking the main thread. We'll load Pyodide from CDN (`https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js`) inside a Web Worker.
+**New implementation — real local file loading via File System Access API:**
 
-### New file: `public/pyodide-worker.js`
+The File System Access API (`window.showOpenFilePicker()` and `window.showDirectoryPicker()`) is natively supported in Chrome, Edge, and Opera (covering ~75% of users). We use it with a graceful fallback to `<input type="file" multiple>` for Firefox/Safari.
 
-A Web Worker that:
-1. Loads Pyodide on first `init` message
-2. On `run` message, calls `pyodide.runPythonAsync(code)` and captures stdout/stderr via `pyodide.setStdout()` / `pyodide.setStderr()`
-3. Posts back `{ type: "output", text }` for stdout, `{ type: "error", text }` for exceptions, `{ type: "done" }` when finished
-4. Supports `interrupt` message to terminate running code
+**UI Changes to `DataHub.tsx`:**
 
-### New hook: `src/hooks/use-pyodide.tsx`
-
-```typescript
-export function usePyodide() {
-  const workerRef = useRef<Worker | null>(null);
-  const [status, setStatus] = useState<"loading" | "ready" | "running" | "error">("loading");
-  
-  useEffect(() => {
-    workerRef.current = new Worker("/pyodide-worker.js");
-    // Listen for ready, output, error, done messages
-  }, []);
-  
-  const runCode = useCallback(async (code: string, onOutput: (text: string) => void, onDone: () => void) => {
-    // Post run message to worker
-  }, []);
-  
-  return { status, runCode };
-}
+**1. Empty State (no files loaded yet):**
+```
+┌───────────────────────────────────────────────┐
+│                                               │
+│           📁  Connect Your Data               │
+│                                               │
+│   [📂 Open Files...]   [📁 Open Folder...]   │
+│                                               │
+│   Supports: CSV, JSON, Parquet, Excel,        │
+│   NPZ, TXT, TSV, and more                    │
+│                                               │
+└───────────────────────────────────────────────┘
 ```
 
-### Integration with Notebook
+**2. After loading, the left sidebar shows the actual loaded files** (real filenames, real file sizes from `File.size`)
 
-When user runs a Python cell:
-1. Set cell status to `"running"`, clear old outputs
-2. Call `runCode(cell.content, onOutput, onDone)` from `usePyodide`
-3. As output chunks arrive, append to `cell.output` array (streaming feel)
-4. On done, set status to `"done"` and increment execution count
+**3. Clicking a file previews its content:**
+- **CSV/TSV**: Parsed and shown in the data grid table (using the browser's native `FileReader` + manual CSV parser)
+- **JSON**: Shown pretty-printed in a read-only Monaco editor or a code block
+- **Excel (.xlsx)**: Show "Binary file — {size}. Use Python to process." with a code snippet
+- **NPZ**: Show metadata description
+- **TXT**: Plain text shown in the viewer
+- All unsupported types: show filename + size + "Binary file"
 
-### Integration with Terminal
+**4. Dataset Info panel** updates to show real values:
+- Shape: actual row/column counts from parsed CSV
+- Dtypes: detected from column values (all numbers → float64, mixed → object)
+- Memory: `File.size` from the File API
 
-In the existing `handleTerminalCommand` in `CodeEditor.tsx`, add a `python` case that uses Pyodide to run the active file content (or the typed command) and pipes real output to the terminal lines.
+**5. Preprocessing** still works exactly as before — the loaded data replaces `rows` / `headers` state.
 
-### Packages available in Pyodide
-Pyodide ships with numpy, pandas, matplotlib (output as base64 PNG images), scipy, sklearn. When matplotlib is used, capture the figure as base64 and render as `<img>` in cell output.
-
----
-
-## Feature 5: Real JavaScript Execution
-
-### Architecture
-
-JavaScript runs directly in the browser using `Function()` constructor with a sandboxed scope. This is simpler than Pyodide — no worker needed for basic use. For safety, we wrap the user code and override `console.log`, `console.error`, etc. to capture output.
-
-### Implementation
-
+**Implementation:**
 ```typescript
-function runJavaScript(code: string): { outputs: string[]; error: string | null } {
-  const outputs: string[] = [];
-  const sandbox = {
-    console: {
-      log: (...args: unknown[]) => outputs.push(args.map(String).join(" ")),
-      error: (...args: unknown[]) => outputs.push("[error] " + args.map(String).join(" ")),
-      warn: (...args: unknown[]) => outputs.push("[warn] " + args.map(String).join(" ")),
-    },
-    setTimeout: undefined, // blocked
-    fetch: undefined, // blocked
-  };
+// Open files via file picker
+const handleOpenFiles = async () => {
   try {
-    const fn = new Function(...Object.keys(sandbox), code);
-    fn(...Object.values(sandbox));
-    return { outputs, error: null };
-  } catch (e) {
-    return { outputs, error: String(e) };
-  }
-}
+    // File System Access API (Chrome/Edge)
+    if ('showOpenFilePicker' in window) {
+      const handles = await (window as any).showOpenFilePicker({ multiple: true });
+      for (const handle of handles) {
+        const file = await handle.getFile();
+        addFileToHub(file);
+      }
+    } else {
+      // Fallback: programmatically click a hidden <input type="file">
+      fileInputRef.current?.click();
+    }
+  } catch (e) { /* user cancelled */ }
+};
+
+const handleOpenFolder = async () => {
+  try {
+    if ('showDirectoryPicker' in window) {
+      const dirHandle = await (window as any).showDirectoryPicker();
+      for await (const [name, handle] of dirHandle.entries()) {
+        if (handle.kind === 'file') {
+          const file = await handle.getFile();
+          addFileToHub(file, dirHandle.name);
+        }
+      }
+    }
+  } catch (e) { /* user cancelled */ }
+};
+
+// CSV parser
+const parseCSV = (text: string) => {
+  const lines = text.split('\n').filter(Boolean);
+  const headers = lines[0].split(',').map(h => h.trim().replace(/^"|"$/g, ''));
+  const rows = lines.slice(1, 201).map(line => // max 200 rows for preview
+    line.split(',').map(cell => {
+      const v = cell.trim().replace(/^"|"$/g, '');
+      const n = Number(v);
+      return isNaN(n) || v === '' ? v : n;
+    })
+  );
+  return { headers, rows };
+};
 ```
 
-### Integration with Notebook
-- JavaScript cells use this `runJavaScript` function instead of Pyodide
-- Output is synchronous (displayed immediately after run)
-- The language switcher in each cell allows toggling between Python and JavaScript
+**State additions to `DataHub.tsx`:**
+```typescript
+interface LoadedFile {
+  name: string;
+  file: File;
+  folder?: string;
+  parsed?: { headers: string[]; rows: (string | number)[][] };
+  text?: string;
+}
 
-### Integration with Code Editor Terminal
-- `node <file.js>` terminal command runs the active JS file content through this runner and outputs to the terminal
+const [loadedFiles, setLoadedFiles] = useState<LoadedFile[]>([]);
+const [selectedFile, setSelectedFile] = useState<LoadedFile | null>(null);
+const [isLoading, setIsLoading] = useState(false);
+```
+
+The left sidebar tree is replaced with the `loadedFiles` list. A hidden `<input type="file" multiple accept=".csv,.json,.txt,.tsv,.xlsx,.npz">` ref handles the fallback.
 
 ---
 
-## Technical Details
+## Files to Modify
 
-### Files to Create
-- `src/components/studio/CopilotPanel.tsx` — AI chat sidebar with streaming, insert-at-cursor
-- `src/components/studio/Notebook.tsx` — Jupyter-style notebook with cells, outputs, keyboard shortcuts
-- `src/hooks/use-pyodide.tsx` — Pyodide Web Worker hook for Python execution
-- `public/pyodide-worker.js` — Web Worker that loads Pyodide and runs Python
+| File | Changes |
+|---|---|
+| `src/pages/Studio.tsx` | Add `EditorSettings` + `EditorShortcut` state; fix copilot toggle; pass settings/shortcuts to panels; fix unhandled palette actions; add `studio:*` custom event dispatchers |
+| `src/components/studio/CodeEditor.tsx` | Import+use `usePyodide`; add Packages tab; accept+apply `editorSettings` prop; listen for `studio:*` custom events |
+| `src/components/studio/SettingsPanel.tsx` | Accept `settings`+`onSettingsChange`+`shortcuts`+`onShortcutsChange` props; make all controls live-connected; add editable shortcuts with key recording |
+| `src/components/studio/DataHub.tsx` | Replace static hardcoded tree with real file picker; parse CSV/JSON/TXT from real `File` objects; show real metadata |
+| `src/components/studio/Notebook.tsx` | Delete this file |
 
-### Files to Modify
+## Files to Create
 
-**`src/components/studio/CodeEditor.tsx`:**
-- Fix `_setWordWrap` → `setWordWrap`, `_setShowMinimap` → `setShowMinimap`, `_setShowLineNumbers` → `setShowLineNumbers`
-- Add new prop `editorSettingsCommand?: string | null` and `onEditorSettingsHandled?: () => void`
-- Add `useEffect` to toggle the three states when `editorSettingsCommand` changes
-- Add Pyodide `python <file>` execution support in `handleTerminalCommand`
-- Add `node <file>` JavaScript execution support in `handleTerminalCommand`
-- Add `showCopilot` prop and render `CopilotPanel` as a right-side `ResizablePanel` when active
+None — all work is modifications to existing files.
 
-**`src/pages/Studio.tsx`:**
-- Add `"notebook"` and `"copilot"` to `StudioView` type
-- Add `BookOpen` (notebook) and `BotMessageSquare` (copilot) icons to the activity bar
-- Add `editorSettingsCommand` state + `handleEditorSettingsCommand` setter
-- In `handlePaletteAction`, replace the no-op comment for `view.minimap`, `view.wordWrap`, `view.lineNumbers` with `setEditorSettingsCommand(actionId)`
-- Pass `editorSettingsCommand` and `onEditorSettingsHandled` to `CodeEditorView`
-- For copilot: when `activeView === "copilot"`, set `showCopilot={true}` on `CodeEditorView` instead of switching away from the code editor (so you see both simultaneously)
-- For notebook: render `<NotebookView />` component
+## Implementation Order
 
-### Implementation Order
-1. **Monaco toggles** — smallest change, highest value, fix `CodeEditor.tsx` and `Studio.tsx` (the `_` prefix fix + prop wiring)
-2. **Notebook view** — new `Notebook.tsx` + routing in `Studio.tsx`
-3. **Pyodide Python runtime** — `pyodide-worker.js` + `use-pyodide.tsx` hook + connect to notebook cells
-4. **JavaScript runtime** — inline `runJavaScript` utility + connect to JS notebook cells and terminal
-5. **AI Copilot panel** — `CopilotPanel.tsx` + `showCopilot` prop in `CodeEditorView`
-
-### Important Note on AI Copilot
-The AI Copilot feature calls the Lovable AI gateway (`https://ai.gateway.lovable.dev/v1/chat/completions`). This requires the project to be connected to Lovable Cloud. We'll build the full streaming UI but include a graceful "Connect Lovable Cloud to activate AI Copilot" banner if the API is unavailable, so the feature is complete and immediately usable once Cloud is connected.
-
-### Pyodide Load Strategy
-Pyodide's full bundle is ~10MB. We lazy-load it only when:
-- The user opens the Notebook view for the first time, OR
-- The user runs a `python` command in the terminal
-
-A loading indicator ("Loading Python runtime...") shows during the ~3-5s initial load. Subsequent uses are instant (cached in the worker).
-
-### No new npm packages needed
-- Pyodide: loaded from CDN inside the Web Worker (no npm install)
-- JavaScript runtime: native browser `Function()` constructor
-- AI streaming: native browser `fetch()` with SSE parsing
-- All existing UI packages (Monaco, Shadcn, Resizable) already installed
+1. **Delete Notebook** — one-liner removal from Studio.tsx + file deletion
+2. **Copilot toggle fix** — 3-line change in Studio.tsx activity bar click handler
+3. **Shared EditorSettings state** — lift state to Studio.tsx, wire SettingsPanel + CodeEditorView together
+4. **Editable shortcuts** — extend SettingsPanel with key-recording UI, make Studio.tsx keyboard handler dynamic
+5. **Package installer** — add Packages tab to terminal, import usePyodide into CodeEditorView
+6. **Complete Command Palette** — handle missing action IDs in Studio.tsx + custom events in CodeEditor
+7. **Data Hub file loading** — replace static tree/data with real File API in DataHub.tsx
