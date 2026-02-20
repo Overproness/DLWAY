@@ -1,339 +1,239 @@
 
-# 7-Feature Studio Upgrade Plan
+# Plan: Python REPL in Terminal + Build All Missing Pages
 
-## Important Caveat: Terminal "Run on Local System"
-Item 6 — "The Terminal should actually run commands on the local system" — is **not possible** in a browser-based app. A browser sandbox cannot execute arbitrary shell commands on the user's OS (no filesystem access, no process spawning). This is a fundamental browser security constraint, not a limitation of this codebase. What we can do (and will do) is make the terminal feel more realistic: it will run Python via real Pyodide execution and JavaScript via the sandboxed Function() runner, and show better error messages for other commands. A note about this will be included in the plan output.
+## Overview
 
----
+Two distinct workstreams:
 
-## Feature 1: Remove Notebook View
+1. **Python REPL in Terminal** — When user types `python` (no args) in the terminal, enter an interactive REPL mode powered by Pyodide. Each line typed is executed, output shown inline, with `>>>` prompt styling exactly like a real Python shell.
 
-**Files to change:**
-- `src/pages/Studio.tsx` — remove the `"notebook"` entry from `sidebarIcons`, remove it from the `StudioView` type, remove `<NotebookView />` from `renderView()`, remove the `import { NotebookView }` line
-- Delete `src/components/studio/Notebook.tsx`
-
-**Why:** The user wants the Notebook removed. Clean deletion — no other file references it.
+2. **Build all missing pages** — The navbar shows Features (anchor on `/`), Documentation (`/docs`), About (`/about`). The footer has links to: Tutorials, Blog, Careers, Contact, Privacy. API Reference is removed per the user's request. Each broken `#` link becomes a real route with a full page.
 
 ---
 
-## Feature 2: Package Installer for Pyodide (pip install UI)
+## Part 1: Python REPL in Terminal
 
-This adds a **Package Manager panel** inside the Code Editor's terminal area, available as a new terminal tab called **"Packages"**.
+### Current State
 
-**Where:** Inside `CodeEditor.tsx`, in the terminal panel, add a new tab "Packages" alongside "Terminal", "Output", "Debug Console", "Problems", "GitLens".
+`handleTerminalCommand` in `CodeEditor.tsx` (lines 553–575):
+- `python` — just calls `runCode()` (the simulated training animation)
+- `python <file>` — also calls `runCode()` 
+- There is no REPL mode at all
 
-**UI for Packages tab:**
-```
-┌─────────────────────────────────────────────────────┐
-│  PACKAGE MANAGER (Pyodide / micropip)               │
-│  ─────────────────────────────────────────────────  │
-│  [numpy          ] [Install]  Python 3.11 (Pyodide)│
-│                                                     │
-│  Installing numpy...  ████████░░░░  [spinner]       │
-│                                                     │
-│  ✓ numpy 1.26.4       [Installed]                  │
-│  ✓ pandas 2.1.0       [Installed]                  │
-│  ✓ matplotlib 3.8.0   [Installed]                  │
-│  ─────────────────────────────────────────────────  │
-│  Type package name and press Install.               │
-│  Powered by micropip (Pyodide)                      │
-└─────────────────────────────────────────────────────┘
+### Implementation
+
+**New state variables in `CodeEditorView`:**
+```typescript
+const [replMode, setReplMode] = useState(false);
+const [replHistory, setReplHistory] = useState<string[]>([]);
+const [replHistoryIndex, setReplHistoryIndex] = useState(-1);
 ```
 
-**Implementation:**
-- Add `installPackages` from `usePyodide()` hook to `CodeEditorView` (hook is already created — just needs to be imported and used here)
-- State: `packageInput` (string), `installingPackage` (string|null), `installedPackages` (array of `{name, version, status}`), `pyodideStatus`
-- "Install" button calls `installPackages([packageInput])`, shows spinner with "Installing {name}..." text, then adds to installed list on success
-- Pre-populated with commonly available packages: numpy, pandas, matplotlib, scipy (already bundled in Pyodide, so they install instantly)
-- The `usePyodide` hook's `status` field is exposed to show "Loading Python runtime..." while Pyodide initializes, and "Ready" once done
+**When user types `python` (no arguments):**
+1. Set `replMode = true`
+2. Print REPL header to terminal:
+   ```
+   Python 3.11.3 (Pyodide 0.26.4)
+   Type "help", "copyright", "credits" or "license" for more information.
+   >>>
+   ```
+3. Change terminal prompt from `$` to `>>>` 
+4. Each `Enter` in REPL mode calls `runReplLine(input)` instead of `handleTerminalCommand`
 
-**File to modify:** `src/components/studio/CodeEditor.tsx`
-- Import `usePyodide` at the top
-- Add `packageInput`, `installingPackage`, `installedPackages` state
-- Add "Packages" to `termTabs` array
-- Render the Package Manager UI when `activeTermTab === "Packages"`
-
----
-
-## Feature 3: Copilot Sparkle Icon Toggle
-
-**Problem:** Clicking the ✦ Sparkles icon in the bottom of the activity bar calls `setActiveView("copilot")` unconditionally. It should toggle — if already in copilot mode, clicking again should return to `"code"`.
-
-**Fix in `src/pages/Studio.tsx`:**
-Change the `onClick` handler for the copilot icon from:
-```ts
-onClick={() => setActiveView(item.id)}
+**`runReplLine(input)` function:**
+```typescript
+const runReplLine = useCallback((line: string) => {
+  if (line.trim() === "exit()" || line.trim() === "quit()") {
+    setReplMode(false);
+    setTerminalLines(prev => [...prev.slice(0, -1), `>>> ${line}`, "$ _"]);
+    setTerminalInput("");
+    return;
+  }
+  
+  // Append the input line with >>> prompt
+  setTerminalLines(prev => [...prev.slice(0, -1), `>>> ${line}`]);
+  setTerminalInput("");
+  setReplHistory(prev => [line, ...prev]);
+  setReplHistoryIndex(-1);
+  
+  if (!line.trim()) {
+    setTerminalLines(prev => [...prev, ">>>"]);
+    return;
+  }
+  
+  // Run via Pyodide worker
+  runCode(line, {
+    onOutput: (text) => setTerminalLines(prev => [...prev.slice(0, -1), text, ">>>"]),
+    onError: (text) => setTerminalLines(prev => [...prev.slice(0, -1), text, ">>>"]),
+    onDone: () => {},
+  });
+}, [runCode]);
 ```
-to a toggle specifically for the copilot icon:
+
+**Terminal input `onKeyDown` handler upgrades:**
+- `ArrowUp` — navigate REPL history (show previous commands)
+- `ArrowDown` — navigate REPL history forward
+- `Enter` — route to `runReplLine()` when `replMode === true`, else `handleTerminalCommand()`
+
+**Terminal prompt display:**
 ```tsx
-onClick={() => setActiveView(prev => prev === "copilot" ? "code" : prev === item.id ? "code" : item.id)}
+<span className="text-primary text-xs font-mono">
+  {replMode ? ">>>" : "$"}
+</span>
 ```
 
-Since the bottom icons use the same `.map()` render as `bottomIcons`, we need to handle the copilot one specially. The simplest approach: render the bottom icons with a toggle handler:
-```tsx
-onClick={() => {
-  setActiveView(prev => prev === item.id ? (item.id === "copilot" ? "code" : prev) : item.id);
-}}
-```
+**Exit REPL:**
+- `exit()` or `quit()` — exit REPL mode, restore `$` prompt
+- `Ctrl+D` — exit REPL mode
 
-More precisely: for ALL bottom icons, clicking when already active should deactivate (return to "code" for copilot, or just toggle off). We can make this a general "click active icon to deselect" rule for all bottom icons (user, settings, copilot).
+**Multi-line support (stretch):** If the input ends with `:` (e.g., `def foo():`), switch to continuation mode showing `...` prompt until a blank line is submitted, then run the whole block. This matches real Python REPL behavior.
 
-**The keyboard shortcut `⌘⇧A` in `Studio.tsx` already does the toggle correctly** (line 146–148) — we just need to apply the same logic to the click handler.
+**REPL history persistence:** The `replHistory` array stores past commands in this session; `ArrowUp`/`ArrowDown` cycles through them, exactly like a real shell.
+
+**File to modify:** `src/components/studio/CodeEditor.tsx` — add REPL state, modify `handleTerminalCommand`, modify terminal input rendering section (two places, lines ~1325 and ~1400).
 
 ---
 
-## Feature 4: Full Editor Settings (connected to Monaco)
+## Part 2: Build All Missing Pages
 
-**Problem:** `SettingsPanel.tsx` has local state that doesn't connect to Monaco. The sliders and switches do nothing to the actual editor.
+### Inventory of links that need real pages
 
-**Solution: Lift editor settings state to `Studio.tsx` using a shared context/callback pattern.**
+**Navbar:**
+- `Features` → `/#features` (already works — anchor on Index page, no new page needed)
+- `Documentation` → `/docs` (already exists and is complete)
+- `About` → `/about` (already exists and is complete)
 
-Create a new `EditorSettings` interface in `Studio.tsx`:
-```typescript
-interface EditorSettings {
-  fontSize: number;
-  tabSize: number;
-  wordWrap: "on" | "off";
-  minimap: boolean;
-  lineNumbers: "on" | "off";
-  autoComplete: boolean;
-  suggestionDelay: number;
-  fontFamily: string;
-  cursorBlinking: "smooth" | "blink" | "solid";
-  renderLineHighlight: "none" | "gutter" | "line" | "all";
-  formatOnPaste: boolean;
-  formatOnSave: boolean;
-}
-```
+**Footer — Resources section:**
+- `Documentation` → `/docs` ✓ exists
+- `API Reference` → REMOVE (user requested no API reference)
+- `Tutorials` → `/tutorials` ❌ needs building
+- `Blog` → `/blog` ❌ needs building
 
-These settings live in `useState<EditorSettings>` in `Studio.tsx` and are passed:
-1. Down to `SettingsPanel` as `settings` + `onSettingsChange` callback props
-2. Down to `CodeEditorView` as an `editorSettings` prop which is spread into `monacoOptions`
+**Footer — Company section:**
+- `About` → `/about` ✓ exists
+- `Careers` → `/careers` ❌ needs building
+- `Contact` → `/contact` ❌ needs building
+- `Privacy` → `/privacy` ❌ needs building
 
-**`SettingsPanel.tsx` changes:**
-- Accept `settings: EditorSettings` and `onSettingsChange: (s: EditorSettings) => void` props
-- Remove all internal state (the `useState` calls for fontSize, tabSize, etc.)
-- All controls (`Slider`, `Switch`, `Button`) call `onSettingsChange({ ...settings, [field]: newValue })`
-- Add new settings controls:
-  - Font Family dropdown (Fira Code, Cascadia Code, JetBrains Mono, Consolas, monospace)
-  - Cursor Style (smooth, blink, solid)
-  - Render Line Highlight (line, all, none, gutter)
-  - Format on Paste toggle
-  - Format on Save toggle
+**Footer — Platform section:**
+- All 4 links go to `/studio` ✓ already works
 
-**`CodeEditorView` changes:**
-- Accept `editorSettings?: EditorSettings` prop
-- `monacoOptions` uses `editorSettings` fields instead of internal state:
-  - `fontSize: editorSettings?.fontSize ?? 13`
-  - `minimap: { enabled: editorSettings?.minimap ?? true }`
-  - `wordWrap: editorSettings?.wordWrap ?? "off"`
-  - etc.
-- The `editorSettingsCommand` prop (minimap/word wrap/line number toggles from Command Palette) now calls `onSettingsChange` instead of local state setters — keeping a single source of truth
+### Pages to Build
 
-**`Studio.tsx` changes:**
-- Add `editorSettings` state with defaults matching current hardcoded Monaco options
-- Pass `editorSettings` and `onSettingsChange` to both `SettingsPanel` and `CodeEditorView`
-- When `editorSettingsCommand` fires (`view.minimap`, `view.wordWrap`, `view.lineNumbers`), update `editorSettings` instead of calling `setEditorSettingsCommand`
+#### 1. `/tutorials` — Tutorials Page
+A curated library of step-by-step ML tutorials. Uses the same sidebar-driven layout as `/docs`.
 
----
+**Structure:**
+- Left sidebar: categories (Getting Started, Computer Vision, NLP, Reinforcement Learning, Time Series)
+- Main area: tutorial cards with title, difficulty badge, time estimate, description
+- Featured tutorial with a full written tutorial for "Build Your First Neural Network"
+- Each card is clickable and loads the tutorial content inline
 
-## Feature 5: Working Command Palette
+**Content sections:**
+- Getting Started: "Build Your First Neural Network", "Intro to PyTorch in AI Studio", "Data Loading & Preprocessing"  
+- Computer Vision: "Image Classification with ResNet", "Object Detection with YOLO", "Style Transfer"
+- NLP: "Text Classification with BERT", "Fine-tuning GPT-2", "Sentiment Analysis"
+- Each has estimated time (15 min, 45 min, etc.) and difficulty (Beginner/Intermediate/Advanced)
 
-**Current state of the Command Palette:** The `CommandPalette.tsx` component is well-built and already registered in `Studio.tsx`. It opens on `⌘⇧P` / `F1`. The commands ARE wired to `handlePaletteAction`. The palette already works for navigation, theme switching, and Monaco actions (Format Document, Go to Line, etc.).
+#### 2. `/blog` — Blog Page
+A tech blog with articles about AI Studio updates, ML tutorials, and research insights.
 
-**What's broken/missing:**
-- `view.split` action is in the palette but never handled in `handlePaletteAction` (falls to `default: break`)
-- `file.new`, `file.newFolder`, `file.closeTab`, `file.saveAll` are also unhandled
-- The Monaco-direct actions (format, find, go-to-line) work fine via `triggerMonaco`
+**Structure:**
+- Hero section with featured post
+- Grid of blog post cards (title, author, date, category badge, excerpt, read time)
+- Category filter chips: All, Product, Research, Tutorial, Community
+- No sidebar — clean two-column grid
 
-**Fixes in `Studio.tsx` `handlePaletteAction`:**
-```typescript
-case "view.split":
-  // dispatch a custom event that CodeEditorView listens to
-  window.dispatchEvent(new CustomEvent("studio:toggleSplit"));
-  break;
-case "file.new":
-  window.dispatchEvent(new CustomEvent("studio:newFile"));
-  break;
-case "file.newFolder":
-  window.dispatchEvent(new CustomEvent("studio:newFolder"));
-  break;
-case "file.closeTab":
-  window.dispatchEvent(new CustomEvent("studio:closeTab"));
-  break;
-case "file.saveAll":
-  window.dispatchEvent(new CustomEvent("studio:saveAll"));
-  break;
-```
+**Sample posts (8 total):**
+- "AI Studio v2.0: Visual Model Builder is here" — Product — Feb 15, 2025
+- "Training LLMs in the Browser with WebGPU" — Research — Feb 8, 2025
+- "How to Fine-tune BERT for Text Classification" — Tutorial — Jan 28, 2025
+- "Building a Real-time Object Detection App" — Tutorial — Jan 15, 2025
+- "The Future of Browser-Based ML" — Research — Jan 5, 2025
+- etc.
 
-**Fixes in `CodeEditor.tsx`:**
-- Add `useEffect` that listens for `studio:toggleSplit`, `studio:newFile`, `studio:newFolder`, `studio:closeTab`, `studio:saveAll` custom events and calls the appropriate handlers (`setSplitMode`, `setNewItemParent`, `closeTab`, etc.)
+Each card links to a `/blog/[slug]` detail view rendered inline (single-page — no separate routes needed, just state switching like the Docs page).
 
-This completes the command palette so every listed command actually executes.
+#### 3. `/careers` — Careers Page
+A clean jobs listing page.
 
----
+**Structure:**
+- Hero: "Join the team building the future of AI development"
+- Benefits section (4 cards: Remote-first, Competitive salary, Equity, Health & benefits)
+- Open positions list grouped by department:
+  - Engineering: Senior Frontend Engineer, ML Infrastructure Engineer, WebGPU Specialist
+  - Product: Product Designer, Product Manager
+  - Research: ML Researcher - Browser Runtimes
+- Each position: title, location (Remote), type (Full-time), department badge, short description, "Apply" button
+- Footer CTA: "Don't see a fit? Email us at careers@ai-studio.dev"
 
-## Feature 6: Editable Keyboard Shortcuts
+#### 4. `/contact` — Contact Page
+A clean contact form + company info page.
 
-**Current state:** `SettingsPanel.tsx` has a static hardcoded list of shortcuts displayed as `<kbd>` tags — read-only, can't be edited.
+**Structure:**
+- Split layout (like Login page): left form, right info panel
+- Left: contact form — Name, Email, Subject (dropdown: General, Support, Partnership, Press), Message textarea, Send button
+- Right: contact info cards
+  - Email: hello@ai-studio.dev
+  - Response time: Within 24 hours
+  - Support: support@ai-studio.dev
+  - Social links
+- Form submission shows a success toast
 
-**New implementation — full editable shortcuts manager:**
+#### 5. `/privacy` — Privacy Policy Page
+A clean legal document page.
 
-The shortcuts are stored as `EditorShortcut[]` in `Studio.tsx` state (colocated with `editorSettings`):
-```typescript
-interface EditorShortcut {
-  id: string;
-  action: string;
-  description: string;
-  keys: string;       // displayed shortcut, e.g. "⌘ + S"
-  keysRaw: string;    // raw for matching, e.g. "meta+s"
-  isEditing?: boolean;
-}
-```
-
-Default shortcuts mirror everything currently hardcoded in the Studio:
-- Save File (⌘S), Run Code (⌘R), Toggle Terminal (⌘J), Open Command Palette (⌘⇧P), Open Search (⌘⇧F), Source Control (⌘⇧G), Extensions (⌘⇧X), Explorer (⌘⇧E), Settings (⌘,), AI Copilot (⌘⇧A), Split Editor, Format Document (⇧⌥F), Toggle Comment (⌘/), Find in File (⌘F), Go to Line (⌘G), Rename Symbol (F2), Go to Definition (F12), Word Wrap (⌥Z), Toggle Minimap, Toggle Line Numbers
-
-**`SettingsPanel.tsx` Keyboard Shortcuts section changes:**
-- Each row gets an "Edit" (pencil) button
-- Clicking "Edit" puts that row into recording mode — a `<kbd>` element turns into a capture input field with `onKeyDown` that records the pressed key combination
-- While recording: `e.preventDefault()`, build a shortcut string from `e.metaKey`, `e.ctrlKey`, `e.shiftKey`, `e.altKey`, `e.key` → display as "⌘ + ⇧ + S" format
-- Press Enter or click away to confirm; press Escape to cancel
-- "Reset to default" button per row (small icon) restores original shortcut
-- "Reset All" button at the top of the shortcuts card
-
-The recorded shortcut updates the `EditorShortcut` in `editorSettings` state in `Studio.tsx`, and the global `useEffect` keyboard handler in `Studio.tsx` (currently hardcoded) is rewritten to dynamically read from the `shortcuts` state to determine which action to fire.
+**Structure:**
+- Single-column centered layout
+- Table of contents sidebar (like Docs)
+- Sections: Information We Collect, How We Use Your Information, Data Sharing, Security, Cookies, Your Rights, Contact Us, Changes to This Policy
+- Last updated date
+- Clean typography — no fancy animations, just readable prose
 
 ---
 
-## Feature 7: Data Hub — Local File System Access
+### Footer & Navbar Updates
 
-**Current state:** The Data Hub (`DataHub.tsx`) shows a hardcoded static tree and hardcoded CSV data that never changes.
+**Footer (`Footer.tsx`) changes:**
+- Remove "API Reference" link from Resources section
+- Update `Tutorials` href: `/docs` → `/tutorials`
+- Update `Blog` href: `#` → `/blog`
+- Update `Careers` href: `#` → `/careers`
+- Update `Contact` href: `#` → `/contact`
+- Update `Privacy` href: `#` → `/privacy`
 
-**New implementation — real local file loading via File System Access API:**
-
-The File System Access API (`window.showOpenFilePicker()` and `window.showDirectoryPicker()`) is natively supported in Chrome, Edge, and Opera (covering ~75% of users). We use it with a graceful fallback to `<input type="file" multiple>` for Firefox/Safari.
-
-**UI Changes to `DataHub.tsx`:**
-
-**1. Empty State (no files loaded yet):**
-```
-┌───────────────────────────────────────────────┐
-│                                               │
-│           📁  Connect Your Data               │
-│                                               │
-│   [📂 Open Files...]   [📁 Open Folder...]   │
-│                                               │
-│   Supports: CSV, JSON, Parquet, Excel,        │
-│   NPZ, TXT, TSV, and more                    │
-│                                               │
-└───────────────────────────────────────────────┘
-```
-
-**2. After loading, the left sidebar shows the actual loaded files** (real filenames, real file sizes from `File.size`)
-
-**3. Clicking a file previews its content:**
-- **CSV/TSV**: Parsed and shown in the data grid table (using the browser's native `FileReader` + manual CSV parser)
-- **JSON**: Shown pretty-printed in a read-only Monaco editor or a code block
-- **Excel (.xlsx)**: Show "Binary file — {size}. Use Python to process." with a code snippet
-- **NPZ**: Show metadata description
-- **TXT**: Plain text shown in the viewer
-- All unsupported types: show filename + size + "Binary file"
-
-**4. Dataset Info panel** updates to show real values:
-- Shape: actual row/column counts from parsed CSV
-- Dtypes: detected from column values (all numbers → float64, mixed → object)
-- Memory: `File.size` from the File API
-
-**5. Preprocessing** still works exactly as before — the loaded data replaces `rows` / `headers` state.
-
-**Implementation:**
-```typescript
-// Open files via file picker
-const handleOpenFiles = async () => {
-  try {
-    // File System Access API (Chrome/Edge)
-    if ('showOpenFilePicker' in window) {
-      const handles = await (window as any).showOpenFilePicker({ multiple: true });
-      for (const handle of handles) {
-        const file = await handle.getFile();
-        addFileToHub(file);
-      }
-    } else {
-      // Fallback: programmatically click a hidden <input type="file">
-      fileInputRef.current?.click();
-    }
-  } catch (e) { /* user cancelled */ }
-};
-
-const handleOpenFolder = async () => {
-  try {
-    if ('showDirectoryPicker' in window) {
-      const dirHandle = await (window as any).showDirectoryPicker();
-      for await (const [name, handle] of dirHandle.entries()) {
-        if (handle.kind === 'file') {
-          const file = await handle.getFile();
-          addFileToHub(file, dirHandle.name);
-        }
-      }
-    }
-  } catch (e) { /* user cancelled */ }
-};
-
-// CSV parser
-const parseCSV = (text: string) => {
-  const lines = text.split('\n').filter(Boolean);
-  const headers = lines[0].split(',').map(h => h.trim().replace(/^"|"$/g, ''));
-  const rows = lines.slice(1, 201).map(line => // max 200 rows for preview
-    line.split(',').map(cell => {
-      const v = cell.trim().replace(/^"|"$/g, '');
-      const n = Number(v);
-      return isNaN(n) || v === '' ? v : n;
-    })
-  );
-  return { headers, rows };
-};
-```
-
-**State additions to `DataHub.tsx`:**
-```typescript
-interface LoadedFile {
-  name: string;
-  file: File;
-  folder?: string;
-  parsed?: { headers: string[]; rows: (string | number)[][] };
-  text?: string;
-}
-
-const [loadedFiles, setLoadedFiles] = useState<LoadedFile[]>([]);
-const [selectedFile, setSelectedFile] = useState<LoadedFile | null>(null);
-const [isLoading, setIsLoading] = useState(false);
-```
-
-The left sidebar tree is replaced with the `loadedFiles` list. A hidden `<input type="file" multiple accept=".csv,.json,.txt,.tsv,.xlsx,.npz">` ref handles the fallback.
+**`App.tsx` changes:**
+- Add 5 new routes:
+  ```tsx
+  <Route path="/tutorials" element={<Tutorials />} />
+  <Route path="/blog" element={<Blog />} />
+  <Route path="/careers" element={<Careers />} />
+  <Route path="/contact" element={<Contact />} />
+  <Route path="/privacy" element={<Privacy />} />
+  ```
 
 ---
+
+## Files to Create
+
+| File | Page |
+|---|---|
+| `src/pages/Tutorials.tsx` | Full tutorials library with sidebar + content |
+| `src/pages/Blog.tsx` | Blog post grid with categories + inline post view |
+| `src/pages/Careers.tsx` | Jobs listing + benefits |
+| `src/pages/Contact.tsx` | Contact form + info panel |
+| `src/pages/Privacy.tsx` | Privacy policy document |
 
 ## Files to Modify
 
 | File | Changes |
 |---|---|
-| `src/pages/Studio.tsx` | Add `EditorSettings` + `EditorShortcut` state; fix copilot toggle; pass settings/shortcuts to panels; fix unhandled palette actions; add `studio:*` custom event dispatchers |
-| `src/components/studio/CodeEditor.tsx` | Import+use `usePyodide`; add Packages tab; accept+apply `editorSettings` prop; listen for `studio:*` custom events |
-| `src/components/studio/SettingsPanel.tsx` | Accept `settings`+`onSettingsChange`+`shortcuts`+`onShortcutsChange` props; make all controls live-connected; add editable shortcuts with key recording |
-| `src/components/studio/DataHub.tsx` | Replace static hardcoded tree with real file picker; parse CSV/JSON/TXT from real `File` objects; show real metadata |
-| `src/components/studio/Notebook.tsx` | Delete this file |
-
-## Files to Create
-
-None — all work is modifications to existing files.
+| `src/components/studio/CodeEditor.tsx` | Add REPL mode state + `runReplLine` + upgrade terminal input handler |
+| `src/components/layout/Footer.tsx` | Update links, remove API Reference |
+| `src/App.tsx` | Add 5 new routes |
 
 ## Implementation Order
 
-1. **Delete Notebook** — one-liner removal from Studio.tsx + file deletion
-2. **Copilot toggle fix** — 3-line change in Studio.tsx activity bar click handler
-3. **Shared EditorSettings state** — lift state to Studio.tsx, wire SettingsPanel + CodeEditorView together
-4. **Editable shortcuts** — extend SettingsPanel with key-recording UI, make Studio.tsx keyboard handler dynamic
-5. **Package installer** — add Packages tab to terminal, import usePyodide into CodeEditorView
-6. **Complete Command Palette** — handle missing action IDs in Studio.tsx + custom events in CodeEditor
-7. **Data Hub file loading** — replace static tree/data with real File API in DataHub.tsx
+1. Python REPL — CodeEditor.tsx modifications
+2. Footer link updates — Footer.tsx + App.tsx routes
+3. Build 5 new pages — Tutorials, Blog, Careers, Contact, Privacy
