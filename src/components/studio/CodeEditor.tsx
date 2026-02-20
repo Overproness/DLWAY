@@ -20,6 +20,9 @@ import {
 import { toast } from "sonner";
 import { useTheme } from "@/hooks/use-theme";
 import { CopilotPanel } from "@/components/studio/CopilotPanel";
+import {
+  ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
+} from "recharts";
 
 interface FileItem {
   name: string;
@@ -585,10 +588,56 @@ function ProjectOpenScreen({
   );
 }
 
+interface EpochDataPoint { epoch: number; loss: number; accuracy: number; }
+
 interface CodeEditorExports {
   line: number;
   col: number;
   language: string;
+}
+
+// ─── Live Training Chart ──────────────────────────────────────────────────────
+function TrainingChart({ data, onClose }: { data: EpochDataPoint[]; onClose: () => void }) {
+  return (
+    <div className="border-t border-studio-border bg-studio-panel shrink-0" style={{ height: 200 }}>
+      <div className="flex items-center justify-between px-3 py-1.5 border-b border-studio-border">
+        <div className="flex items-center gap-3">
+          <span className="text-[11px] font-semibold text-foreground">Live Training</span>
+          <div className="flex items-center gap-2">
+            <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
+              <span className="inline-block w-5 h-0.5 bg-red-400 rounded" />Loss
+            </span>
+            <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
+              <span className="inline-block w-5 h-0.5 bg-green-400 rounded" />Accuracy
+            </span>
+          </div>
+        </div>
+        <button onClick={onClose} className="h-5 w-5 flex items-center justify-center rounded hover:bg-muted transition-colors">
+          <X className="h-3 w-3 text-muted-foreground" />
+        </button>
+      </div>
+      <div style={{ height: 152 }}>
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart data={data} margin={{ top: 6, right: 24, left: -20, bottom: 4 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" opacity={0.3} />
+            <XAxis dataKey="epoch" tick={{ fontSize: 9, fill: "hsl(var(--muted-foreground))" }} tickLine={false} />
+            <YAxis yAxisId="loss" orientation="left" tick={{ fontSize: 9, fill: "hsl(var(--muted-foreground))" }} tickLine={false} axisLine={false} />
+            <YAxis yAxisId="acc" orientation="right" tickFormatter={v => `${v.toFixed(0)}%`} tick={{ fontSize: 9, fill: "hsl(var(--muted-foreground))" }} tickLine={false} axisLine={false} />
+            <Tooltip
+              contentStyle={{ background: "hsl(var(--studio-panel))", border: "1px solid hsl(var(--border))", borderRadius: 6, fontSize: 11 }}
+              labelFormatter={v => `Epoch ${v}`}
+              formatter={(value: number, name: string) => [
+                name === "accuracy" ? `${value.toFixed(2)}%` : value.toFixed(4),
+                name === "accuracy" ? "Accuracy" : "Loss",
+              ]}
+            />
+            <Line yAxisId="loss" type="monotone" dataKey="loss" stroke="#f87171" strokeWidth={2} dot={false} isAnimationActive={false} />
+            <Line yAxisId="acc" type="monotone" dataKey="accuracy" stroke="#4ade80" strokeWidth={2} dot={false} isAnimationActive={false} />
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+    </div>
+  );
 }
 
 export function CodeEditorView({
@@ -652,6 +701,10 @@ export function CodeEditorView({
   const [installedNpmPackages, setInstalledNpmPackages] = useState<PackageItem[]>([]);
   const [npmInstalling, setNpmInstalling] = useState(false);
   const [npmPackageInput, setNpmPackageInput] = useState("");
+
+  // ── Training chart state ───────────────────────────────────────────────────
+  const [trainingData, setTrainingData] = useState<EpochDataPoint[]>([]);
+  const [showTrainingChart, setShowTrainingChart] = useState(false);
 
   // ── Runtimes ──────────────────────────────────────────────────────────────
   const { runCode: pyodideRunCode } = usePyodide();
@@ -1070,9 +1123,23 @@ export function CodeEditorView({
     setTerminalOpen(true);
     setActiveTermTab("Terminal");
     setIsRunning(true);
+    // Reset training chart for new run
+    setTrainingData([]);
+    setShowTrainingChart(false);
 
     tfjsRunCode(code, {
       onOutput: (text, _level) => {
+        // Parse epoch training lines: "Epoch N/M  loss: X  acc: Y%"
+        const epochMatch = text.match(/Epoch\s+(\d+)\/\d+.*?loss:\s*([\d.]+).*?acc(?:uracy)?:\s*([\d.]+)/i);
+        if (epochMatch) {
+          const point: EpochDataPoint = {
+            epoch: parseInt(epochMatch[1]),
+            loss: parseFloat(epochMatch[2]),
+            accuracy: parseFloat(epochMatch[3]),
+          };
+          setTrainingData(prev => [...prev, point]);
+          setShowTrainingChart(true);
+        }
         setTerminalLines(prev => {
           const last = prev[prev.length - 1];
           const withoutPrompt = last === "$ _" ? prev.slice(0, -1) : prev;
@@ -1878,17 +1945,22 @@ except SyntaxError:
           installing={npmInstalling}
         />
       ) : (
-        <ScrollArea className="flex-1 p-3">
-          <pre className="font-mono text-xs leading-5 whitespace-pre-wrap">
-            {(activeTermTab === "Terminal" ? terminalLines : [
-              activeTermTab === "Output" ? "No output yet. Run a file to see output here." :
-              activeTermTab === "Problems" ? "No problems detected." :
-              activeTermTab === "GitLens" ? "Git history not available (no git integration in browser)." : ""
-            ]).map((line, i) => (
-              <div key={i} className={`${getTermLineClass(line)} text-muted-foreground`}>{renderTermLine(line) || "\u00A0"}</div>
-            ))}
-          </pre>
-        </ScrollArea>
+        <>
+          <ScrollArea className="flex-1 p-3">
+            <pre className="font-mono text-xs leading-5 whitespace-pre-wrap">
+              {(activeTermTab === "Terminal" ? terminalLines : [
+                activeTermTab === "Output" ? "No output yet. Run a file to see output here." :
+                activeTermTab === "Problems" ? "No problems detected." :
+                activeTermTab === "GitLens" ? "Git history not available (no git integration in browser)." : ""
+              ]).map((line, i) => (
+                <div key={i} className={`${getTermLineClass(line)} text-muted-foreground`}>{renderTermLine(line) || "\u00A0"}</div>
+              ))}
+            </pre>
+          </ScrollArea>
+          {activeTermTab === "Terminal" && showTrainingChart && trainingData.length > 0 && (
+            <TrainingChart data={trainingData} onClose={() => setShowTrainingChart(false)} />
+          )}
+        </>
       )}
 
       {activeTermTab === "Terminal" && (
