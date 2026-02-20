@@ -101,8 +101,17 @@ const bottomIcons: { id: StudioView; icon: typeof User; label: string }[] = [
   { id: "settings", icon: Settings, label: "Settings (⌘,)" },
 ];
 
+// ─── Shared dataset type (lifted to Studio level for DataHub → Dashboard sharing) ───
+export interface SharedDataset {
+  name: string;
+  headers: string[];
+  rows: (string | number)[][];
+  records: Record<string, string | number>[];
+}
+
 const Studio = () => {
   const [activeView, setActiveView] = useState<StudioView>("code");
+  const [sharedDataset, setSharedDataset] = useState<SharedDataset | null>(null);
   const { theme, setTheme, resolvedTheme } = useTheme();
   const [editorInfo, setEditorInfo] = useState({ line: 1, col: 1, language: "Python" });
   const [generatedCode, setGeneratedCode] = useState<string | null>(null);
@@ -353,10 +362,10 @@ const Studio = () => {
             <ModelBuilderView onGenerateCode={handleGenerateCode} />
           </div>
           <div style={{ display: activeView === "data" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
-            <DataHubView />
+            <DataHubView onDatasetChange={setSharedDataset} />
           </div>
           <div style={{ display: activeView === "dashboard" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
-            <DashboardView />
+            <DashboardView sharedDataset={sharedDataset} />
           </div>
           <div style={{ display: activeView === "deploy" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
             <DeploymentView />

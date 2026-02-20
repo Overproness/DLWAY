@@ -1,5 +1,5 @@
 import { useState, useMemo, useCallback, useRef } from "react";
-import { Filter, SortAsc, Sparkles, Upload, Code2, BarChart2, Play, RefreshCw } from "lucide-react";
+import { Filter, SortAsc, Sparkles, Upload, Code2, BarChart2, Play, RefreshCw, Database } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import Editor from "@monaco-editor/react";
@@ -10,11 +10,12 @@ import { ChartArea } from "./dashboard/ChartArea";
 import { MarksPanel } from "./dashboard/MarksPanel";
 import { dimensions, measures, rawData, aggregateData, filterData } from "./dashboard/mockData";
 import type { Field, ShelfState, DashboardFilters, MarksConfig } from "./dashboard/types";
+import type { SharedDataset } from "@/pages/Studio";
 
-const DEFAULT_D3_CODE = `// D3.js Visualization
-// Available globals: d3, svg, width, height
-// Edit and press Run ▶ to render
+// ── D3 Templates ──────────────────────────────────────────────────────────────
 
+const BAR_CHART_CODE = `// Bar Chart
+// hubData is available if you loaded a dataset in the Data Hub
 const margin = { top: 20, right: 30, bottom: 40, left: 50 };
 const w = width - margin.left - margin.right;
 const h = height - margin.top - margin.bottom;
@@ -23,77 +24,271 @@ const g = d3.select(svg)
   .append("g")
   .attr("transform", \`translate(\${margin.left},\${margin.top})\`);
 
-const data = [
-  { label: "Jan", value: 420 },
-  { label: "Feb", value: 650 },
-  { label: "Mar", value: 380 },
-  { label: "Apr", value: 820 },
-  { label: "May", value: 540 },
-  { label: "Jun", value: 710 },
-  { label: "Jul", value: 930 },
-  { label: "Aug", value: 480 },
-];
+const data = hubData.length > 0
+  ? hubData.slice(0, 12).map(d => ({ label: String(Object.values(d)[0]), value: +Object.values(d)[1] || 0 }))
+  : [
+    { label: "Jan", value: 420 }, { label: "Feb", value: 650 },
+    { label: "Mar", value: 380 }, { label: "Apr", value: 820 },
+    { label: "May", value: 540 }, { label: "Jun", value: 710 },
+    { label: "Jul", value: 930 }, { label: "Aug", value: 480 },
+  ];
 
 const x = d3.scaleBand().domain(data.map(d => d.label)).range([0, w]).padding(0.35);
 const y = d3.scaleLinear().domain([0, d3.max(data, d => d.value)]).nice().range([h, 0]);
 
-// Axes
-g.append("g")
-  .attr("transform", \`translate(0,\${h})\`)
-  .call(d3.axisBottom(x))
-  .select(".domain").remove();
+g.append("g").attr("transform", \`translate(0,\${h})\`).call(d3.axisBottom(x)).select(".domain").remove();
+g.append("g").call(d3.axisLeft(y).ticks(5)).select(".domain").remove();
 
-g.append("g")
-  .call(d3.axisLeft(y).ticks(5).tickFormat(d => \`\${d}\`))
-  .select(".domain").remove();
-
-// Gridlines
-g.append("g")
-  .attr("class", "grid")
+g.append("g").attr("class", "grid")
   .call(d3.axisLeft(y).ticks(5).tickSize(-w).tickFormat(() => ""))
-  .selectAll("line")
-  .style("stroke", "rgba(148,163,184,0.15)")
-  .style("stroke-dasharray", "3,3");
-
+  .selectAll("line").style("stroke", "rgba(148,163,184,0.15)").style("stroke-dasharray", "3,3");
 g.select(".grid .domain").remove();
 
-// Bars with gradient fill
 const defs = d3.select(svg).append("defs");
-const grad = defs.append("linearGradient")
-  .attr("id", "bar-gradient")
-  .attr("x1", "0").attr("y1", "0")
-  .attr("x2", "0").attr("y2", "1");
-grad.append("stop").attr("offset", "0%").attr("stop-color", "#6366f1").attr("stop-opacity", 0.9);
-grad.append("stop").attr("offset", "100%").attr("stop-color", "#818cf8").attr("stop-opacity", 0.5);
+const grad = defs.append("linearGradient").attr("id", "bar-gradient").attr("x1","0").attr("y1","0").attr("x2","0").attr("y2","1");
+grad.append("stop").attr("offset","0%").attr("stop-color","#6366f1").attr("stop-opacity",0.9);
+grad.append("stop").attr("offset","100%").attr("stop-color","#818cf8").attr("stop-opacity",0.5);
 
-g.selectAll(".bar")
-  .data(data)
-  .join("rect")
-  .attr("class", "bar")
-  .attr("x", d => x(d.label))
-  .attr("y", d => y(d.value))
-  .attr("width", x.bandwidth())
-  .attr("height", d => h - y(d.value))
-  .attr("fill", "url(#bar-gradient)")
-  .attr("rx", 4);
+g.selectAll(".bar").data(data).join("rect")
+  .attr("class","bar").attr("x", d => x(d.label)).attr("y", d => y(d.value))
+  .attr("width", x.bandwidth()).attr("height", d => h - y(d.value))
+  .attr("fill","url(#bar-gradient)").attr("rx",4);
 
-// Value labels
-g.selectAll(".label")
-  .data(data)
-  .join("text")
-  .attr("class", "label")
-  .attr("x", d => x(d.label) + x.bandwidth() / 2)
-  .attr("y", d => y(d.value) - 6)
-  .attr("text-anchor", "middle")
-  .style("font-size", "10px")
-  .style("fill", "#94a3b8")
-  .text(d => d.value);
+g.selectAll(".label").data(data).join("text")
+  .attr("class","label").attr("x", d => x(d.label) + x.bandwidth()/2)
+  .attr("y", d => y(d.value) - 6).attr("text-anchor","middle")
+  .style("font-size","10px").style("fill","#94a3b8").text(d => d.value);
 `;
 
-function buildIframeSrc(code: string, isDark: boolean): string {
+const LINE_CHART_CODE = `// Line Chart
+// hubData is available if you loaded a dataset in the Data Hub
+const margin = { top: 20, right: 30, bottom: 40, left: 50 };
+const w = width - margin.left - margin.right;
+const h = height - margin.top - margin.bottom;
+
+const raw = hubData.length > 0
+  ? hubData.map((d, i) => ({ x: i, y: +Object.values(d)[1] || 0 }))
+  : Array.from({length: 12}, (_, i) => ({ x: i, y: Math.round(30 + Math.sin(i/2)*30 + Math.random()*20) }));
+
+const g = d3.select(svg).append("g").attr("transform", \`translate(\${margin.left},\${margin.top})\`);
+
+const x = d3.scaleLinear().domain(d3.extent(raw, d => d.x)).range([0, w]);
+const y = d3.scaleLinear().domain([0, d3.max(raw, d => d.y)]).nice().range([h, 0]);
+
+g.append("g").attr("transform", \`translate(0,\${h})\`).call(d3.axisBottom(x).ticks(6)).select(".domain").remove();
+g.append("g").call(d3.axisLeft(y).ticks(5)).select(".domain").remove();
+
+g.append("g").attr("class","grid")
+  .call(d3.axisLeft(y).ticks(5).tickSize(-w).tickFormat(() => ""))
+  .selectAll("line").style("stroke","rgba(148,163,184,0.12)").style("stroke-dasharray","3,3");
+g.select(".grid .domain").remove();
+
+// Area fill
+const area = d3.area().x(d => x(d.x)).y0(h).y1(d => y(d.y)).curve(d3.curveCatmullRom);
+g.append("path").datum(raw).attr("d", area)
+  .attr("fill","#6366f1").attr("fill-opacity",0.12);
+
+// Line
+const line = d3.line().x(d => x(d.x)).y(d => y(d.y)).curve(d3.curveCatmullRom);
+g.append("path").datum(raw).attr("fill","none").attr("stroke","#6366f1").attr("stroke-width",2.5).attr("d", line);
+
+// Dots
+g.selectAll("circle").data(raw).join("circle")
+  .attr("cx", d => x(d.x)).attr("cy", d => y(d.y)).attr("r", 4)
+  .attr("fill","#6366f1").attr("stroke","#1e1b4b").attr("stroke-width",2);
+`;
+
+const PIE_CHART_CODE = `// Pie / Donut Chart
+// hubData is available if you loaded a dataset in the Data Hub
+const r = Math.min(width, height) / 2 - 20;
+const innerR = r * 0.55; // donut hole
+
+const dataset = hubData.length > 0
+  ? hubData.slice(0, 8).map(d => ({ label: String(Object.values(d)[0]), value: Math.abs(+Object.values(d)[1]) || 1 }))
+  : [
+    { label: "Category A", value: 35 }, { label: "Category B", value: 28 },
+    { label: "Category C", value: 20 }, { label: "Category D", value: 10 },
+    { label: "Category E", value: 7 },
+  ];
+
+const colors = ["#6366f1","#8b5cf6","#06b6d4","#10b981","#f59e0b","#ef4444","#ec4899","#3b82f6"];
+
+const g = d3.select(svg).append("g").attr("transform", \`translate(\${width/2},\${height/2})\`);
+
+const pie = d3.pie().value(d => d.value).sort(null);
+const arc = d3.arc().innerRadius(innerR).outerRadius(r);
+const labelArc = d3.arc().innerRadius(r * 0.75).outerRadius(r * 0.75);
+
+const arcs = g.selectAll(".arc").data(pie(dataset)).join("g").attr("class","arc");
+
+arcs.append("path")
+  .attr("d", arc)
+  .attr("fill", (d, i) => colors[i % colors.length])
+  .attr("stroke","#0f1117").attr("stroke-width",2)
+  .attr("opacity",0.9);
+
+arcs.append("text")
+  .attr("transform", d => \`translate(\${labelArc.centroid(d)})\`)
+  .attr("text-anchor","middle").attr("font-size","9px").attr("fill","#f1f5f9")
+  .text(d => d.data.value > (d3.sum(dataset, d => d.value) * 0.05) ? d.data.label : "");
+
+// Center label
+g.append("text").attr("text-anchor","middle").attr("dy","-0.2em")
+  .style("font-size","18px").style("fill","#f1f5f9").style("font-weight","bold")
+  .text(dataset.length);
+g.append("text").attr("text-anchor","middle").attr("dy","1.2em")
+  .style("font-size","11px").style("fill","#94a3b8").text("segments");
+`;
+
+const SCATTER_CHART_CODE = `// Scatter Plot
+// hubData is available if you loaded a dataset in the Data Hub
+const margin = { top: 20, right: 30, bottom: 40, left: 50 };
+const w = width - margin.left - margin.right;
+const h = height - margin.top - margin.bottom;
+
+const dataset = hubData.length > 0
+  ? hubData.map(d => {
+      const vals = Object.values(d);
+      return { x: +vals[0] || 0, y: +vals[1] || 0, r: +vals[2] || 4 };
+    })
+  : Array.from({length: 60}, () => ({
+      x: Math.random() * 100, y: Math.random() * 100,
+      r: 2 + Math.random() * 6,
+    }));
+
+const g = d3.select(svg).append("g").attr("transform", \`translate(\${margin.left},\${margin.top})\`);
+
+const x = d3.scaleLinear().domain(d3.extent(dataset, d => d.x)).nice().range([0, w]);
+const y = d3.scaleLinear().domain(d3.extent(dataset, d => d.y)).nice().range([h, 0]);
+
+g.append("g").attr("transform", \`translate(0,\${h})\`).call(d3.axisBottom(x).ticks(6)).select(".domain").remove();
+g.append("g").call(d3.axisLeft(y).ticks(5)).select(".domain").remove();
+
+g.append("g").attr("class","grid")
+  .call(d3.axisLeft(y).ticks(5).tickSize(-w).tickFormat(() => ""))
+  .selectAll("line").style("stroke","rgba(148,163,184,0.1)").style("stroke-dasharray","3,3");
+g.select(".grid .domain").remove();
+
+// Color scale
+const colorScale = d3.scaleSequential(d3.interpolatePlasma).domain(d3.extent(dataset, d => d.y));
+
+g.selectAll("circle").data(dataset).join("circle")
+  .attr("cx", d => x(d.x)).attr("cy", d => y(d.y))
+  .attr("r", d => d.r || 5)
+  .attr("fill", d => colorScale(d.y))
+  .attr("opacity", 0.75)
+  .attr("stroke","none");
+`;
+
+const AREA_CHART_CODE = `// Stacked Area Chart
+// hubData is available if you loaded a dataset in the Data Hub
+const margin = { top: 20, right: 30, bottom: 40, left: 55 };
+const w = width - margin.left - margin.right;
+const h = height - margin.top - margin.bottom;
+
+// Generate layered time series data
+const n = 10, m = 20;
+const keys = hubData.length > 0
+  ? Object.keys(hubData[0]).slice(1, 4)
+  : ["series_a", "series_b", "series_c"];
+
+const data = hubData.length > 0
+  ? hubData.slice(0, m).map((d, i) => {
+      const row = { x: i };
+      keys.forEach(k => { row[k] = Math.abs(+d[k]) || 0; });
+      return row;
+    })
+  : Array.from({length: m}, (_, i) => ({
+      x: i,
+      series_a: 10 + Math.random()*30 + Math.sin(i/3)*10,
+      series_b: 5 + Math.random()*20 + Math.cos(i/4)*8,
+      series_c: 8 + Math.random()*25 + Math.sin(i/2)*12,
+    }));
+
+const g = d3.select(svg).append("g").attr("transform", \`translate(\${margin.left},\${margin.top})\`);
+const colors = ["#6366f1","#8b5cf6","#06b6d4"];
+
+const stack = d3.stack().keys(keys).order(d3.stackOrderNone).offset(d3.stackOffsetNone);
+const series = stack(data);
+
+const x = d3.scaleLinear().domain([0, data.length - 1]).range([0, w]);
+const y = d3.scaleLinear().domain([0, d3.max(series, s => d3.max(s, d => d[1]))]).nice().range([h, 0]);
+
+const area = d3.area().x((d, i) => x(i)).y0(d => y(d[0])).y1(d => y(d[1])).curve(d3.curveCatmullRom);
+
+g.selectAll(".layer").data(series).join("path").attr("class","layer")
+  .attr("d", area).attr("fill", (d, i) => colors[i % colors.length]).attr("opacity", 0.75);
+
+g.append("g").attr("transform", \`translate(0,\${h})\`).call(d3.axisBottom(x).ticks(6)).select(".domain").remove();
+g.append("g").call(d3.axisLeft(y).ticks(5)).select(".domain").remove();
+`;
+
+const FORCE_GRAPH_CODE = `// Force-Directed Graph
+// Note: hubData is available but force graphs typically use explicit node/link data
+const nodeCount = 14;
+const graphNodes = Array.from({length: nodeCount}, (_, i) => ({
+  id: String.fromCharCode(65 + i), group: Math.floor(i / 4)
+}));
+const links = [
+  {source:"A",target:"B"},{source:"A",target:"C"},{source:"B",target:"D"},
+  {source:"C",target:"D"},{source:"D",target:"E"},{source:"E",target:"F"},
+  {source:"F",target:"G"},{source:"G",target:"H"},{source:"H",target:"I"},
+  {source:"I",target:"J"},{source:"J",target:"K"},{source:"K",target:"L"},
+  {source:"L",target:"M"},{source:"M",target:"N"},{source:"A",target:"E"},
+  {source:"B",target:"F"},{source:"C",target:"G"},{source:"D",target:"H"},
+];
+
+const colors = ["#6366f1","#8b5cf6","#06b6d4","#10b981"];
+
+const sim = d3.forceSimulation(graphNodes)
+  .force("link", d3.forceLink(links).id(d => d.id).distance(55))
+  .force("charge", d3.forceManyBody().strength(-180))
+  .force("center", d3.forceCenter(width / 2, height / 2))
+  .force("collision", d3.forceCollide(22));
+
+const s = d3.select(svg);
+const link = s.append("g").selectAll("line").data(links).join("line")
+  .attr("stroke","#334155").attr("stroke-width",1.5).attr("opacity",0.6);
+
+const node = s.append("g").selectAll("g").data(graphNodes).join("g")
+  .call(d3.drag()
+    .on("start", (event, d) => { if (!event.active) sim.alphaTarget(0.3).restart(); d.fx=d.x; d.fy=d.y; })
+    .on("drag",  (event, d) => { d.fx=event.x; d.fy=event.y; })
+    .on("end",   (event, d) => { if (!event.active) sim.alphaTarget(0); d.fx=null; d.fy=null; })
+  );
+
+node.append("circle").attr("r",14).attr("fill", d => colors[d.group % colors.length]).attr("opacity",0.85).attr("stroke","#0f1117").attr("stroke-width",2);
+node.append("text").attr("text-anchor","middle").attr("dy","0.35em").style("font-size","10px").style("fill","#f1f5f9").style("pointer-events","none").text(d => d.id);
+
+sim.on("tick", () => {
+  link.attr("x1",d=>d.source.x).attr("y1",d=>d.source.y).attr("x2",d=>d.target.x).attr("y2",d=>d.target.y);
+  node.attr("transform", d => \`translate(\${d.x},\${d.y})\`);
+});
+`;
+
+const D3_TEMPLATES: Record<string, { label: string; code: string }> = {
+  bar:    { label: "Bar Chart",        code: BAR_CHART_CODE },
+  line:   { label: "Line Chart",       code: LINE_CHART_CODE },
+  pie:    { label: "Pie / Donut",      code: PIE_CHART_CODE },
+  scatter:{ label: "Scatter Plot",     code: SCATTER_CHART_CODE },
+  area:   { label: "Area Chart",       code: AREA_CHART_CODE },
+  force:  { label: "Force Graph",      code: FORCE_GRAPH_CODE },
+};
+
+// ── iframe builder ────────────────────────────────────────────────────────────
+function buildIframeSrc(code: string, isDark: boolean, dataset?: SharedDataset | null): string {
   const bg = isDark ? "#0f1117" : "#ffffff";
   const textColor = isDark ? "#94a3b8" : "#64748b";
   const gridColor = isDark ? "rgba(148,163,184,0.12)" : "rgba(100,116,139,0.12)";
+
+  const hubDataJs = dataset
+    ? `const hubData = ${JSON.stringify(dataset.records)};
+const dataHeaders = ${JSON.stringify(dataset.headers)};
+const dataName = ${JSON.stringify(dataset.name)};`
+    : `const hubData = [];
+const dataHeaders = [];
+const dataName = "";`;
+
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -115,6 +310,7 @@ function buildIframeSrc(code: string, isDark: boolean): string {
   const svg = document.getElementById('chart');
   const width = window.innerWidth;
   const height = window.innerHeight;
+  ${hubDataJs}
   try {
     ${code}
   } catch(e) {
@@ -130,7 +326,12 @@ function buildIframeSrc(code: string, isDark: boolean): string {
 </html>`;
 }
 
-export function DashboardView() {
+// ── Props ─────────────────────────────────────────────────────────────────────
+interface DashboardViewProps {
+  sharedDataset?: SharedDataset | null;
+}
+
+export function DashboardView({ sharedDataset }: DashboardViewProps) {
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === "dark";
 
@@ -147,20 +348,26 @@ export function DashboardView() {
 
   // ── Code mode state ────────────────────────────────────────────────────────
   const [dashMode, setDashMode] = useState<"visual" | "code">("visual");
-  const [d3Code, setD3Code] = useState(DEFAULT_D3_CODE);
-  const [iframeSrc, setIframeSrc] = useState(() => buildIframeSrc(DEFAULT_D3_CODE, isDark));
+  const [selectedTemplate, setSelectedTemplate] = useState("bar");
+  const [d3Code, setD3Code] = useState(BAR_CHART_CODE);
+  const [iframeSrc, setIframeSrc] = useState(() => buildIframeSrc(BAR_CHART_CODE, isDark, null));
   const [d3Error, setD3Error] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
   const runD3Code = useCallback(() => {
     setD3Error(null);
     try {
-      const src = buildIframeSrc(d3Code, isDark);
+      const src = buildIframeSrc(d3Code, isDark, sharedDataset);
       setIframeSrc(src);
     } catch (e) {
       setD3Error(String(e));
     }
-  }, [d3Code, isDark]);
+  }, [d3Code, isDark, sharedDataset]);
+
+  const applyTemplate = useCallback((key: string) => {
+    setSelectedTemplate(key);
+    setD3Code(D3_TEMPLATES[key].code);
+  }, []);
 
   // ── Visual mode logic ──────────────────────────────────────────────────────
   const handleShelfDrop = useCallback((shelf: "columns" | "rows", field: Field) => {
@@ -312,14 +519,37 @@ export function DashboardView() {
             {/* Monaco editor */}
             <div className="w-1/2 flex flex-col border-r border-studio-border overflow-hidden">
               <div className="px-3 py-1.5 border-b border-studio-border shrink-0 flex items-center justify-between">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">d3.js</span>
-                <button
-                  onClick={() => setD3Code(DEFAULT_D3_CODE)}
-                  className="flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground transition-colors"
-                  title="Reset to example"
-                >
-                  <RefreshCw className="h-2.5 w-2.5" /> Reset
-                </button>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">d3.js</span>
+                  {/* Template dropdown */}
+                  <select
+                    value={selectedTemplate}
+                    onChange={(e) => applyTemplate(e.target.value)}
+                    className="text-[10px] bg-studio-bg border border-studio-border rounded px-1.5 py-0.5 text-muted-foreground cursor-pointer hover:border-primary/50 transition-colors"
+                  >
+                    {Object.entries(D3_TEMPLATES).map(([key, { label }]) => (
+                      <option key={key} value={key}>{label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex items-center gap-2">
+                  {/* Dataset badge */}
+                  {sharedDataset ? (
+                    <span className="flex items-center gap-1 text-[10px] bg-primary/10 text-primary px-2 py-0.5 rounded">
+                      <Database className="h-2.5 w-2.5" />
+                      {sharedDataset.name} · {sharedDataset.records.length} rows
+                    </span>
+                  ) : (
+                    <span className="text-[10px] text-muted-foreground/40">no dataset</span>
+                  )}
+                  <button
+                    onClick={() => setD3Code(D3_TEMPLATES[selectedTemplate].code)}
+                    className="flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground transition-colors"
+                    title="Reset to template"
+                  >
+                    <RefreshCw className="h-2.5 w-2.5" /> Reset
+                  </button>
+                </div>
               </div>
               <div className="flex-1 overflow-hidden">
                 <Editor
