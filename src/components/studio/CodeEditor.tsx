@@ -420,7 +420,15 @@ export function CodeEditorView({
   const [packageInput, setPackageInput] = useState("");
   const [installingPackage, setInstallingPackage] = useState<string | null>(null);
   const [installedPackages, setInstalledPackages] = useState<{ name: string; version: string }[]>([]);
-  const { status: pyodideStatus, installPackages } = usePyodide();
+  const { status: pyodideStatus, installPackages, runCode: pyodideRunCode } = usePyodide();
+
+  // Python REPL state
+  const [replMode, setReplMode] = useState(false);
+  const [replPendingBlock, setReplPendingBlock] = useState<string[]>([]);
+  const [replContinuation, setReplContinuation] = useState(false);
+  const [replHistory, setReplHistory] = useState<string[]>([]);
+  const [replHistoryIndex, setReplHistoryIndex] = useState<number>(-1);
+  const termInputRef = useRef<HTMLInputElement>(null);
 
   // Search state
   const [searchQuery, setSearchQuery] = useState("");
@@ -550,12 +558,96 @@ export function CodeEditorView({
     return () => { if (runIntervalRef.current) clearInterval(runIntervalRef.current); };
   }, []);
 
+  // Python REPL line runner
+  const runReplLine = useCallback((line: string) => {
+    const trimmed = line.trim();
+
+    // Exit REPL
+    if (trimmed === "exit()" || trimmed === "quit()") {
+      setReplMode(false);
+      setReplPendingBlock([]);
+      setReplContinuation(false);
+      setTerminalLines(prev => [...prev.slice(0, -1), `>>> ${line}`, "$ _"]);
+      setTerminalInput("");
+      return;
+    }
+
+    // Update history
+    if (trimmed) {
+      setReplHistory(prev => [trimmed, ...prev.slice(0, 99)]);
+      setReplHistoryIndex(-1);
+    }
+
+    // Continuation mode (multi-line blocks ending with :)
+    const prompt = replContinuation ? "..." : ">>>";
+    setTerminalLines(prev => [...prev.slice(0, -1), `${prompt} ${line}`]);
+    setTerminalInput("");
+
+    if (replContinuation) {
+      if (trimmed === "") {
+        // Empty line ends the block — run accumulated code
+        const fullCode = replPendingBlock.join("\n");
+        setReplPendingBlock([]);
+        setReplContinuation(false);
+        if (fullCode.trim()) {
+          pyodideRunCode(fullCode, {
+            onOutput: (text) => setTerminalLines(prev => [...prev.slice(0, -1), text, ">>>"]),
+            onError: (text) => setTerminalLines(prev => [...prev.slice(0, -1), text, ">>>"]),
+            onDone: () => {},
+          });
+        } else {
+          setTerminalLines(prev => [...prev, ">>>"]);
+        }
+      } else {
+        setReplPendingBlock(prev => [...prev, line]);
+        setTerminalLines(prev => [...prev, "..."]);
+      }
+      return;
+    }
+
+    // Empty line in normal REPL
+    if (!trimmed) {
+      setTerminalLines(prev => [...prev, ">>>"]);
+      return;
+    }
+
+    // Start multi-line block if line ends with :
+    const startsBlock = trimmed.endsWith(":") || trimmed.startsWith("def ") || trimmed.startsWith("class ") || trimmed.startsWith("if ") || trimmed.startsWith("for ") || trimmed.startsWith("while ") || trimmed.startsWith("with ") || trimmed.startsWith("try");
+    if (startsBlock && trimmed.endsWith(":")) {
+      setReplPendingBlock([line]);
+      setReplContinuation(true);
+      setTerminalLines(prev => [...prev, "..."]);
+      return;
+    }
+
+    // Single-line execution via Pyodide
+    pyodideRunCode(line, {
+      onOutput: (text) => setTerminalLines(prev => [...prev.slice(0, -1), text, ">>>"]),
+      onError: (text) => setTerminalLines(prev => [...prev.slice(0, -1), text, ">>>"]),
+      onDone: () => {},
+    });
+  }, [pyodideRunCode, replContinuation, replPendingBlock]);
+
   const handleTerminalCommand = useCallback((cmd: string) => {
     const c = cmd.trim();
-    if (!c) return;
+    if (!c) { setTerminalInput(""); return; }
     if (c === "clear") {
       setTerminalLines(["$ _"]);
-    } else if (c.startsWith("python ")) {
+    } else if (c === "python" || c === "python3") {
+      // Enter interactive REPL
+      setReplMode(true);
+      setReplPendingBlock([]);
+      setReplContinuation(false);
+      setReplHistory([]);
+      setReplHistoryIndex(-1);
+      setTerminalLines(prev => [
+        ...prev.slice(0, -1),
+        `$ ${c}`,
+        "Python 3.11.3 (Pyodide 0.26.4, WebAssembly)",
+        'Type "help", "copyright", "credits" or "license" for more information.',
+        '>>> ',
+      ]);
+    } else if (c.startsWith("python ") || c.startsWith("python3 ")) {
       runCode();
     } else if (c === "ls") {
       const names = Object.keys(fileContents);
@@ -773,6 +865,10 @@ export function CodeEditorView({
   };
 
   const termColorize = (line: string) => {
+    if (line.startsWith(">>> ") || line === ">>>") return "text-green-400";
+    if (line.startsWith("... ") || line === "...") return "text-yellow-400/80";
+    if (line.includes("Traceback") || line.includes("Error:") || line.includes("SyntaxError")) return "text-destructive";
+    if (line.includes("Python 3.") || line.startsWith('Type "help"')) return "text-muted-foreground/60 italic";
     if (line.includes("Accuracy")) return "text-primary";
     if (line.includes("Loss")) return "text-foreground";
     if (line.includes("[INFO]")) return "text-accent";
@@ -1323,8 +1419,38 @@ export function CodeEditorView({
                           )}
                           {activeTermTab === "Terminal" && (
                             <div className="flex items-center border-t border-studio-border px-3 py-1.5 gap-2 shrink-0">
-                              <span className="text-primary text-xs font-mono">$</span>
-                              <input value={terminalInput} onChange={e => setTerminalInput(e.target.value)} onKeyDown={e => { if (e.key === "Enter") handleTerminalCommand(terminalInput); }} className="flex-1 bg-transparent text-xs font-mono text-foreground outline-none placeholder:text-muted-foreground/40" placeholder="Type a command..." spellCheck={false} />
+                              <span className={`text-xs font-mono ${replMode ? "text-green-400" : "text-primary"}`}>
+                                {replMode ? (replContinuation ? "..." : ">>>") : "$"}
+                              </span>
+                              <input
+                                ref={termInputRef}
+                                value={terminalInput}
+                                onChange={e => setTerminalInput(e.target.value)}
+                                onKeyDown={e => {
+                                  if (e.key === "Enter") {
+                                    if (replMode) runReplLine(terminalInput);
+                                    else handleTerminalCommand(terminalInput);
+                                  } else if (e.key === "ArrowUp" && replMode) {
+                                    e.preventDefault();
+                                    const idx = Math.min(replHistoryIndex + 1, replHistory.length - 1);
+                                    setReplHistoryIndex(idx);
+                                    setTerminalInput(replHistory[idx] ?? "");
+                                  } else if (e.key === "ArrowDown" && replMode) {
+                                    e.preventDefault();
+                                    const idx = Math.max(replHistoryIndex - 1, -1);
+                                    setReplHistoryIndex(idx);
+                                    setTerminalInput(idx === -1 ? "" : replHistory[idx] ?? "");
+                                  } else if (e.key === "d" && e.ctrlKey && replMode) {
+                                    setReplMode(false);
+                                    setReplContinuation(false);
+                                    setReplPendingBlock([]);
+                                    setTerminalLines(prev => [...prev.slice(0, -1), "$ _"]);
+                                  }
+                                }}
+                                className="flex-1 bg-transparent text-xs font-mono text-foreground outline-none placeholder:text-muted-foreground/40"
+                                placeholder={replMode ? "" : "Type a command..."}
+                                spellCheck={false}
+                              />
                             </div>
                           )}
 
@@ -1399,13 +1525,36 @@ export function CodeEditorView({
                     )}
                     {activeTermTab === "Terminal" && (
                       <div className="flex items-center border-t border-studio-border px-3 py-1.5 gap-2 shrink-0">
-                        <span className="text-primary text-xs font-mono">$</span>
+                        <span className={`text-xs font-mono ${replMode ? "text-green-400" : "text-primary"}`}>
+                          {replMode ? (replContinuation ? "..." : ">>>") : "$"}
+                        </span>
                         <input
+                          ref={termInputRef}
                           value={terminalInput}
                           onChange={e => setTerminalInput(e.target.value)}
-                          onKeyDown={e => { if (e.key === "Enter") handleTerminalCommand(terminalInput); }}
+                          onKeyDown={e => {
+                            if (e.key === "Enter") {
+                              if (replMode) runReplLine(terminalInput);
+                              else handleTerminalCommand(terminalInput);
+                            } else if (e.key === "ArrowUp" && replMode) {
+                              e.preventDefault();
+                              const idx = Math.min(replHistoryIndex + 1, replHistory.length - 1);
+                              setReplHistoryIndex(idx);
+                              setTerminalInput(replHistory[idx] ?? "");
+                            } else if (e.key === "ArrowDown" && replMode) {
+                              e.preventDefault();
+                              const idx = Math.max(replHistoryIndex - 1, -1);
+                              setReplHistoryIndex(idx);
+                              setTerminalInput(idx === -1 ? "" : replHistory[idx] ?? "");
+                            } else if (e.key === "d" && e.ctrlKey && replMode) {
+                              setReplMode(false);
+                              setReplContinuation(false);
+                              setReplPendingBlock([]);
+                              setTerminalLines(prev => [...prev.slice(0, -1), "$ _"]);
+                            }
+                          }}
                           className="flex-1 bg-transparent text-xs font-mono text-foreground outline-none placeholder:text-muted-foreground/40"
-                          placeholder="Type a command..."
+                          placeholder={replMode ? "" : "Type a command..."}
                           spellCheck={false}
                         />
                       </div>
