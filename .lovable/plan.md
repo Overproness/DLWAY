@@ -1,385 +1,252 @@
 
-# JS/TS-First Studio: Local Folder Access, npm, TensorFlow.js + WebGPU, and Terminal Fixes
+# Plan: State Persistence, N8N Model Builder Overhaul, and Python REPL Color Improvements
 
-## Summary of What to Build
+## What We're Solving
 
-Three major pillars:
-1. **Fix the broken terminal** — the current terminal can't actually run anything useful; `handleTerminalCommand` mostly falls to "command not found". Fix it to work for the JS/TS-focused runtime.
-2. **Local Folder Access on first open** — when the user opens the Studio, show a "Open Project Folder" welcome screen using the File System Access API. Files from the real local folder populate the explorer, and their contents are read into the Monaco editor.
-3. **JS/TS Runtime + npm + TensorFlow.js/WebGPU** — pivot the default project from Python to JS/TS. Run JS/TS in the terminal using a `Function()` sandbox for pure logic, handle `npm install` via a simulated package registry (installing TF.js, etc. into a virtual node_modules state), and when running a TF.js training script, execute it real-time using `@tensorflow/tfjs` loaded from CDN via a Web Worker (which uses `importScripts` to pull TF.js). The WebGPU backend is set when the user's browser supports it.
+### 1. State Loss on Tab Switching (All Studio Views)
+**Root cause:** `Studio.tsx` uses `renderView()` which conditionally renders components. When you switch tabs (e.g. model → code → model), React unmounts and remounts the components, destroying all local state in `CodeEditorView`, `BuilderCanvas`, `DataHubView`, `DashboardView`, and `DeploymentView`.
+
+**Fix: Render all views simultaneously, toggle visibility with CSS**
+Instead of:
+```tsx
+// Destroys state on every switch
+case "model": return <ModelBuilderView />
+```
+We do:
+```tsx
+// All views always rendered, hidden via CSS
+<div style={{ display: activeView === "model" ? "flex" : "none" }}>
+  <ModelBuilderView />
+</div>
+```
+This is the same pattern VS Code itself uses. All component state survives tab switches because nothing is ever unmounted.
+
+**File:** `src/pages/Studio.tsx` — replace `renderView()` switch with always-rendered divs using `display: none` for inactive views.
 
 ---
 
-## Part 1: Fix the Terminal
+### 2. Model Builder — N8N Style Improvements
 
-### Root cause of the bug
-The terminal is broken because:
-- `handleTerminalCommand` for non-recognized commands (anything that isn't `clear`, `python`, `ls`, `cat`) falls into the "command not found" branch
-- There is no JS execution at all — the plan from the previous session added a sandboxed `Function()` runner but it was never actually wired into the `handleTerminalCommand` switch
-- The `pyodideRunCode` ref from `usePyodide()` is used by `runReplLine`, but `usePyodide` loads Pyodide from CDN on startup — which may take 3-8s and may fail silently
+#### 2a. JSON Export/Import (Copy & Paste Model)
+Add a JSON import/export system to `BuilderCanvas.tsx`:
 
-### Terminal fixes
-Add real JS command execution to `handleTerminalCommand`:
-
-```typescript
-// In handleTerminalCommand:
-} else if (c.startsWith("node ") || c === "node") {
-  const filename = c.replace(/^node\s*/, "").trim();
-  const code = filename ? fileContents[filename] : "";
-  if (!code && filename) {
-    setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, `node: cannot find '${filename}'`, "$ _"]);
-  } else {
-    runJavaScript(code || "", c);
-  }
-} else if (c.startsWith("npm ")) {
-  handleNpmCommand(c);
-} else if (c.startsWith("npx ")) {
-  handleNpxCommand(c);
-} else if (c === "node" || c === "ts-node") {
-  // run active file
-  runJavaScript(fileContents[activeFile] || "", c);
-```
-
-Add a `runJavaScript` function to `CodeEditor.tsx`:
-```typescript
-const runJavaScript = useCallback((code: string, cmd: string) => {
-  const outputs: string[] = [];
-  setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`]);
-  setTerminalOpen(true);
-  const sandbox = {
-    console: {
-      log: (...args: unknown[]) => outputs.push(args.map(v => typeof v === "object" ? JSON.stringify(v, null, 2) : String(v)).join(" ")),
-      error: (...args: unknown[]) => outputs.push("[stderr] " + args.map(String).join(" ")),
-      warn: (...args: unknown[]) => outputs.push("[warn] " + args.map(String).join(" ")),
-      info: (...args: unknown[]) => outputs.push("[info] " + args.map(String).join(" ")),
-    },
-    process: { env: { NODE_ENV: "development" }, argv: ["node"], exit: () => {} },
-    require: (mod: string) => { throw new Error(`require('${mod}') not available in browser. Use import or load from CDN.`); },
-    __filename: cmd.split(" ")[1] || "script.js",
-    __dirname: "/workspace",
-  };
-  try {
-    const fn = new Function(...Object.keys(sandbox), code);
-    fn(...Object.values(sandbox));
-    setTerminalLines(prev => [...prev.slice(0, -1), ...outputs, "$ _"]);
-  } catch (e) {
-    setTerminalLines(prev => [...prev.slice(0, -1), ...outputs, `${String(e)}`, "$ _"]);
-  }
-}, []);
-```
-
----
-
-## Part 2: Local Folder Access — Project Open Screen
-
-### Welcome / Project Open State
-Add a `projectOpened` boolean to `CodeEditorView` state. Initially `false`. When `false`, instead of rendering the explorer + editor, render a **welcome screen**:
-
-```
-┌──────────────────────────────────────────────┐
-│                                              │
-│   ⚡ AI Studio                               │
-│                                              │
-│   Open a project from your local machine    │
-│   to get started.                           │
-│                                             │
-│   [📂 Open Folder]   [📄 Open File(s)]     │
-│                                             │
-│   ── Or start with a template ──            │
-│   [TensorFlow.js Starter]                  │
-│   [React + TypeScript App]                 │
-│   [Node.js CLI Tool]                       │
-│   [Empty Project]                          │
-│                                             │
-└──────────────────────────────────────────────┘
-```
-
-### Implementation — File System Access API
-```typescript
-const openFolder = async () => {
-  if ("showDirectoryPicker" in window) {
-    const dir = await (window as any).showDirectoryPicker({ mode: "read" });
-    const files: FileItem[] = [];
-    const contents: Record<string, string> = {};
-    for await (const [name, handle] of dir.entries()) {
-      if (handle.kind === "file") {
-        const file = await handle.getFile();
-        const text = await file.text().catch(() => "");
-        files.push({ name, type: "file", language: guessLanguage(name) });
-        contents[name] = text;
-      } else {
-        // read 1 level of subfolders too
-        const children: FileItem[] = [];
-        for await (const [cname, chandle] of handle.entries()) {
-          if (chandle.kind === "file") {
-            const f = await chandle.getFile();
-            const t = await f.text().catch(() => "");
-            children.push({ name: cname, type: "file", language: guessLanguage(cname) });
-            contents[cname] = t;
-          }
-        }
-        files.push({ name, type: "folder", children });
-      }
-    }
-    setFileTree(files.length ? files : INITIAL_FILE_TREE);
-    setFileContents(contents);
-    setProjectName(dir.name);
-    setProjectOpened(true);
-  }
-};
-```
-
-Fallback for Firefox/Safari: `<input type="file" webkitdirectory multiple>` — hidden `ref`, triggered by the "Open Folder" button.
-
-Templates set the file tree + contents to predefined starter projects and skip the folder picker.
-
-### TensorFlow.js Starter Template
-Default files:
-```
-project/
-  package.json          { "dependencies": { "@tensorflow/tfjs": "^4.17.0" } }
-  index.js              TF.js MNIST training example with WebGPU backend
-  README.md
-```
-
-The `index.js` starter will:
-- Import TF.js from CDN (since it's browser-based)
-- Try to set the WebGPU backend, fall back to WebGL
-- Define a simple MNIST-like model, compile it, and call `model.fit()`
-
----
-
-## Part 3: npm Install + TensorFlow.js Runtime
-
-### Virtual npm state
-Add `installedNpmPackages: string[]` state to `CodeEditorView`. The `handleNpmCommand` function simulates npm install:
-
-```typescript
-const handleNpmCommand = useCallback((cmd: string) => {
-  const parts = cmd.split(" ");
-  if (parts[1] === "install" || parts[1] === "i") {
-    const packages = parts.slice(2).filter(p => !p.startsWith("-"));
-    if (packages.length === 0) {
-      // npm install with no args — read from package.json
-      try {
-        const pkg = JSON.parse(fileContents["package.json"] || "{}");
-        const deps = [...Object.keys(pkg.dependencies || {}), ...Object.keys(pkg.devDependencies || {})];
-        packages.push(...deps);
-      } catch {}
-    }
-    if (packages.length === 0) {
-      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, "up to date, audited 0 packages", "$ _"]);
-      return;
-    }
-    // Animate install with realistic npm output
-    setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, ""]);
-    let step = 0;
-    const steps = [
-      "npm warn deprecated ...",
-      `added ${packages.length} package${packages.length > 1 ? "s" : ""} in 2.3s`,
-      `${packages.length} package${packages.length > 1 ? "s" : ""} are looking for funding`,
-      "  run \`npm fund\` for details",
-      "$ _"
-    ];
-    // Show each step with a small delay
-    packages.forEach((pkg, i) => {
-      setTimeout(() => {
-        setTerminalLines(prev => [...prev.slice(0, -1), `  + ${pkg}`, "$ _"]);
-        setInstalledNpmPackages(prev => [...new Set([...prev, pkg])]);
-      }, i * 300);
-    });
-  }
-}, [fileContents]);
-```
-
-### TensorFlow.js Execution via Web Worker
-When the user runs `node index.js` and the file imports TF.js, the sandboxed `Function()` won't work because `import` isn't available. We need a different approach.
-
-**Solution: A dedicated TF.js Web Worker** (`public/tfjs-worker.js`):
-1. `importScripts('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.17.0/dist/tf.min.js')`
-2. Listens for `{ type: "run", code }` messages
-3. Wraps user code in an async IIFE, overrides `console.log` to post messages back
-4. Executes the code via `eval()` in a context where `tf` is defined
-5. Posts back output lines and a final `done` event
-
-A hook `useTFJS()` similar to `usePyodide()` manages this worker:
-- `status`: "loading" | "ready" | "running" | "error"
-- `runCode(code, options)`: posts to worker, streams output
-
-### How the terminal knows to use TF.js worker
-In `handleTerminalCommand`, when the user runs `node <filename>`:
-1. Check if the file content contains `@tensorflow/tfjs` or `require('tf')` or `import * as tf`
-2. If yes → route to `tfjsRunCode(code, callbacks)`
-3. If no → use the regular `runJavaScript()` sandbox
-
-### WebGPU backend
-In `tfjs-worker.js`, after loading TF.js:
-```javascript
-async function setupBackend() {
-  try {
-    await tf.setBackend('webgpu');
-    await tf.ready();
-    self.postMessage({ type: "output", text: "✓ WebGPU backend initialized" });
-  } catch {
-    await tf.setBackend('webgl');
-    await tf.ready();
-    self.postMessage({ type: "output", text: "⚠ WebGPU not available, using WebGL backend" });
-  }
+**Export button** → serializes `{ nodes, connections }` to JSON → copies to clipboard + shows modal with copy button:
+```json
+{
+  "version": "1.0",
+  "nodes": [
+    { "id": "node_1001", "type": "input", "x": 300, "y": 100, "config": { "shape": "784" } }
+  ],
+  "connections": [
+    { "id": "conn_1", "fromNode": "node_1001", "fromPort": 0, "toNode": "node_1002", "toPort": 0 }
+  ]
 }
 ```
 
-WebGPU uses the GPU directly via the browser's GPU API — same GPU as the user's system. On modern Chrome (v113+) with a discrete GPU, this provides near-native GPU compute performance for TF.js training.
+**Import button** → opens a textarea modal where user pastes JSON → validates schema → calls `setNodes()` + `setConnections()` → clears canvas and loads the pasted model. Invalid JSON shows a toast error.
+
+UI: Two new buttons in the toolbar: `[ ↑ Export JSON ]` and `[ ↓ Import JSON ]`.
+
+**File:** `src/components/studio/BuilderCanvas.tsx`
+
+#### 2b. Better Node Connections (Bigger Hit Areas + Visual Polish)
+
+**Current problems:**
+1. Port circles are tiny (12×12px) and hard to click
+2. No visual feedback while dragging a connection (the pending line is there but subtle)
+3. Input ports don't highlight when you hover near them while dragging a connection
+
+**Fixes in `BuilderNode.tsx`:**
+
+Port size: increase from `w-3 h-3` (12px) to `w-5 h-5` (20px) with a bigger invisible click target:
+```tsx
+// Before: 12px port
+<div className="w-3 h-3 rounded-full border-2 ..." />
+
+// After: 20px port with a 32px invisible touch target
+<div className="relative w-5 h-5 flex items-center justify-center">
+  <div className="absolute inset-0 -m-3 rounded-full" /> {/* big hit area */}
+  <div className="w-5 h-5 rounded-full border-2 ... group-hover:scale-125 transition-transform" />
+</div>
+```
+
+Port labels: show "IN" / "OUT" labels on hover so users know which is which.
+
+Port glow on hover: add `hover:shadow-[0_0_6px_2px_hsl(var(--primary)/0.5)]` to give a glow effect when hovering over a connectable port.
+
+**Pending connection line in `ConnectionLine.tsx`:** 
+- Change pending line stroke from grey `hsl(var(--muted-foreground))` to primary color `hsl(var(--primary))` with full opacity
+- Add a pulsing animated dot at the drag end:
+  ```tsx
+  {pending && <circle cx={x2} cy={y2} r={4} fill="hsl(var(--primary))" className="animate-pulse" />}
+  ```
+- Increase strokeDasharray gap to make it more visible: `"8 4"` instead of `"6 4"`
+
+**Canvas-level "snap to port" UX:** In `handlePortMouseUp`, give a larger snap radius. Currently it only triggers if you mouseup exactly on the port div. We add a `handleCanvasMouseUp` fallback that finds the nearest input port within 30px of the cursor and connects to it automatically — this makes establishing connections much easier.
+
+**File:** `src/components/studio/builder/BuilderNode.tsx`, `ConnectionLine.tsx`, `BuilderCanvas.tsx`
 
 ---
 
-## Part 4: Pivot Default Project to JS/TS
+### 3. Python REPL Real-time Output Coloring
 
-The existing default project is Python (train_model.py, layers.py, etc.). We need to:
+**Current state of `termColorize` (line 1520–1536 in CodeEditor.tsx):**
+- Detects REPL prompts (`>>>`, `...`) — ✓ working
+- Detects error lines containing "Traceback" or "Error:" — ✓ working  
+- But doesn't colorize numbers, strings, booleans, or builtin names *within* output lines
 
-### Change `INITIAL_FILE_TREE` and `defaultFileContents`
-Replace the Python ML project with a TensorFlow.js starter:
+**Enhanced colorizer approach:**
+
+Instead of returning a single CSS class string, upgrade `termColorize` to return a **React node with inline spans** for rich coloring within a single line. This enables per-token coloring like a real Python shell:
 
 ```
-project/
-  src/
-    model.js          TF.js CNN model definition
-    train.js          Training loop with WebGPU backend
-    data.js           Synthetic data generation
-  package.json        { "dependencies": { "@tensorflow/tfjs": "^4.17.0" } }
-  index.js            Entry point — requires train.js
-  README.md
+>>> 2 + 2          ← green prompt (already done)
+4                  ← number: blue/cyan color
+>>> "hello"        ← green prompt  
+'hello'            ← string: yellow/orange color
+>>> True           ← bool: purple color
+True               ← bool output: purple color
+>>> [1, 2, 3]      ← list output: colored brackets
+>>> x = {"a": 1}
 ```
 
-`train.js` example:
-```javascript
-import * as tf from '@tensorflow/tfjs';
+**Implementation:**
 
-// Try WebGPU backend first
-async function setupBackend() {
-  try {
-    await tf.setBackend('webgpu');
-    console.log('Backend: WebGPU ✓');
-  } catch {
-    await tf.setBackend('webgl');
-    console.log('Backend: WebGL (WebGPU not available)');
-  }
-  await tf.ready();
-  console.log('TensorFlow.js ready. Backend:', tf.getBackend());
-}
-
-async function createModel() {
-  const model = tf.sequential({
-    layers: [
-      tf.layers.dense({ inputShape: [784], units: 128, activation: 'relu' }),
-      tf.layers.dropout({ rate: 0.2 }),
-      tf.layers.dense({ units: 64, activation: 'relu' }),
-      tf.layers.dense({ units: 10, activation: 'softmax' })
-    ]
-  });
-  model.compile({
-    optimizer: tf.train.adam(0.001),
-    loss: 'categoricalCrossentropy',
-    metrics: ['accuracy']
-  });
-  return model;
-}
-
-async function train() {
-  await setupBackend();
-  const model = await createModel();
-  console.log('Model summary:');
-  model.summary();
-
-  // Generate synthetic data
-  const xs = tf.randomNormal([1000, 784]);
-  const ys = tf.oneHot(tf.floor(tf.mul(tf.randomUniform([1000]), 10)).toInt(), 10);
-
-  console.log('Starting training...');
-  await model.fit(xs, ys, {
-    epochs: 5,
-    batchSize: 32,
-    validationSplit: 0.1,
-    callbacks: {
-      onEpochEnd: (epoch, logs) => {
-        console.log(`Epoch ${epoch + 1}/5 — loss: ${logs.loss.toFixed(4)} — accuracy: ${(logs.acc * 100).toFixed(2)}%`);
-      }
-    }
-  });
-
-  console.log('Training complete!');
-  xs.dispose();
-  ys.dispose();
-}
-
-train().catch(console.error);
-```
-
----
-
-## Part 5: TypeScript Support
-
-The Monaco editor already uses TypeScript language mode for `.ts` files. But for actually *running* TypeScript, we need transpilation. Two options:
-1. Load `@babel/standalone` from CDN in the TF.js worker for TypeScript → JavaScript transpilation before `eval()`
-2. Load `typescript.js` from CDN in the worker
-
-**Plan: load `typescript.js` in the TF.js worker** via `importScripts`:
-```javascript
-importScripts('https://cdn.jsdelivr.net/npm/typescript@5.4.5/lib/typescript.js');
-// On receiving code:
-const jsCode = ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None } }).outputText;
-eval(jsCode);
-```
-
-This means users can write real TypeScript and it'll be transpiled and run in the worker.
-
----
-
-## Part 6: `npm run` and `npx` Support
+Rename `termColorize` to return both a class AND optional parsed segments. Add a separate `renderTermLine(line: string): React.ReactNode` function:
 
 ```typescript
-} else if (parts[1] === "run") {
-  const scriptName = parts[2];
-  const pkg = JSON.parse(fileContents["package.json"] || "{}");
-  const script = pkg?.scripts?.[scriptName];
-  if (script) {
-    // Parse the script command and execute it
-    handleTerminalCommand(script);
-  } else {
-    setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, `npm error Missing script: "${scriptName}"`, "$ _"]);
+function renderTermLine(line: string): React.ReactNode {
+  // Error lines: entire line red
+  if (line.startsWith("Traceback") || /^(TypeError|ValueError|SyntaxError|NameError|AttributeError|IndexError|KeyError|RuntimeError|Exception|ZeroDivisionError)/.test(line)) {
+    return <span className="text-red-400">{line}</span>;
   }
+  // Indented error context (from tracebacks): red dimmed
+  if (/^\s+File "/.test(line) || /^\s+/.test(line) && line.includes("^")) {
+    return <span className="text-red-400/70">{line}</span>;
+  }
+  // REPL output lines (not prompts) — tokenize for colors
+  if (!line.startsWith(">>>") && !line.startsWith("...") && !line.startsWith("$")) {
+    return colorizeOutput(line);
+  }
+  // Prompts stay green
+  if (line.startsWith(">>>")) return <span className="text-green-400">{line}</span>;
+  if (line.startsWith("...")) return <span className="text-yellow-400/80">{line}</span>;
+  // Default: use existing class-based coloring
+  return line;
+}
+
+function colorizeOutput(line: string): React.ReactNode {
+  // Tokenize: strings, numbers, booleans, None, builtins
+  const tokens: { text: string; cls: string }[] = [];
+  let remaining = line;
+  
+  while (remaining.length > 0) {
+    // Python string literals
+    const strMatch = remaining.match(/^('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")/);
+    if (strMatch) { tokens.push({ text: strMatch[0], cls: "text-yellow-300" }); remaining = remaining.slice(strMatch[0].length); continue; }
+    
+    // Numbers (int, float, hex)
+    const numMatch = remaining.match(/^-?\d+\.?\d*(?:[eE][+-]?\d+)?/);
+    if (numMatch) { tokens.push({ text: numMatch[0], cls: "text-cyan-300" }); remaining = remaining.slice(numMatch[0].length); continue; }
+    
+    // Booleans and None
+    const boolMatch = remaining.match(/^(True|False|None)\b/);
+    if (boolMatch) { tokens.push({ text: boolMatch[0], cls: "text-purple-400" }); remaining = remaining.slice(boolMatch[0].length); continue; }
+    
+    // Regular text  
+    tokens.push({ text: remaining[0], cls: "" });
+    remaining = remaining.slice(1);
+  }
+  
+  return <>{tokens.map((t, i) => t.cls ? <span key={i} className={t.cls}>{t.text}</span> : t.text)}</>;
 }
 ```
 
+Then in the terminal render (line ~1801), replace the simple class-based render:
+```tsx
+// Before:
+<div key={i} className={`${termColorize(line)} text-muted-foreground`}>{line}</div>
+
+// After:
+<div key={i} className={`${getTermLineClass(line)} text-muted-foreground`}>
+  {renderTermLine(line)}
+</div>
+```
+
+**File:** `src/components/studio/CodeEditor.tsx`
+
 ---
 
-## Files to Create
+### 4. Fix the Python REPL End-to-End
 
-| File | Purpose |
-|---|---|
-| `public/tfjs-worker.js` | Web Worker that loads TF.js from CDN, handles TypeScript transpilation, runs user code with WebGPU/WebGL backend |
-| `src/hooks/use-tfjs.tsx` | React hook for the TF.js worker (mirrors `use-pyodide.tsx`) |
+**Current issue:** The REPL relies on `pyodideRunCode` from `usePyodide()`. Looking at the hook (`use-pyodide.tsx`), Pyodide is loaded from CDN (`https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js`) in a Web Worker. The worker messages flow through `callbacksRef` keyed by run ID.
+
+**Problem in `runReplLine` (line 1333–1337):**
+```typescript
+pyodideRunCode(line, {
+  onOutput: (text) => setTerminalLines(prev => [...prev.slice(0, -1), text, ">>>"]),
+  onError: (text) => setTerminalLines(prev => [...prev.slice(0, -1), text, ">>>"]),
+  onDone: () => {},
+});
+```
+
+The `onOutput` removes the last line (`slice(0, -1)`), assuming the last line is `">>>"`. But by the time the async callback fires, other lines may have been appended. We need to use a **functional update that only removes the trailing `>>>` if it's there**:
+
+```typescript
+onOutput: (text) => setTerminalLines(prev => {
+  const last = prev[prev.length - 1];
+  const base = (last === ">>>" || last === "... ") ? prev.slice(0, -1) : prev;
+  return [...base, text, ">>>"];
+}),
+onError: (text) => setTerminalLines(prev => {
+  const last = prev[prev.length - 1];
+  const base = (last === ">>>" || last === "... ") ? prev.slice(0, -1) : prev;
+  return [...base, text, ">>>"];
+}),
+```
+
+Also: the REPL header line currently appends `">>> "` (with a space) but matching in `termColorize` checks for `">>> "` vs `">>>"`. Normalize: always use `">>>"` (no trailing space) as the prompt sentinel value, and the input field shows the prompt separately.
+
+**Additional fix:** `2 + 2` in Python REPL uses `pyodideRunCode` which runs `setStdout` — but expressions that return a value (not `print()`) don't go to stdout, they go nowhere. Real Python REPL does `repr()` on the result. Fix: wrap the user's single-expression line in:
+```python
+try:
+    _repl_result = {line}
+    if _repl_result is not None:
+        print(repr(_repl_result))
+except SyntaxError:
+    exec(compile({line!r}, "<stdin>", "exec"))
+```
+
+This is done in `runReplLine` before passing to `pyodideRunCode`.
+
+**File:** `src/components/studio/CodeEditor.tsx` — update `runReplLine`.
+
+---
 
 ## Files to Modify
 
-| File | Changes |
+| File | What Changes |
 |---|---|
-| `src/components/studio/CodeEditor.tsx` | Major rewrite: add `projectOpened` state + welcome screen, update `INITIAL_FILE_TREE` to JS/TS project, wire `runJavaScript()`, wire `handleNpmCommand()`, route TF.js code to `useTFJS()` hook, fix all terminal command handling |
+| `src/pages/Studio.tsx` | Replace `renderView()` with always-mounted CSS-hidden divs for persistent state |
+| `src/components/studio/builder/BuilderCanvas.tsx` | Add JSON export/import modal; snap-to-port on release |
+| `src/components/studio/builder/BuilderNode.tsx` | Bigger ports (20px) with large invisible hit targets; port labels; glow effect |
+| `src/components/studio/builder/ConnectionLine.tsx` | Better pending line (primary color, pulsing dot at tip) |
+| `src/components/studio/CodeEditor.tsx` | REPL fixes (expression repr, output line management); rich terminal colorizer with `renderTermLine` |
+
+## Files to Create
+
+None — all changes are to existing files.
 
 ## Implementation Order
 
-1. Create `public/tfjs-worker.js` with WebGPU/WebGL backend selection and TypeScript transpilation
-2. Create `src/hooks/use-tfjs.tsx`
-3. Modify `CodeEditor.tsx`:
-   - Add `projectOpened` welcome screen with folder picker + templates
-   - Change default project to TF.js JS/TS
-   - Add `runJavaScript()` function
-   - Add `handleNpmCommand()` with package.json parsing and animation
-   - Add `handleNpxCommand()` for `npx tsc`, `npx ts-node` etc.
-   - Route `node <file>` through TF.js worker when file uses `@tensorflow/tfjs`
-   - Add arrow-key history for non-REPL terminal mode too
-   - Fix the "command not found" issue for `node`, `npm`, `npx`, `tsc`
+1. **State persistence** — `Studio.tsx` CSS-visibility approach (foundational, affects all views)
+2. **Python REPL fix** — `runReplLine` wrapping + output line management (fixes `2 + 2` not showing output)
+3. **Terminal colorizer upgrade** — `renderTermLine` with token coloring
+4. **Node connections** — `BuilderNode.tsx` bigger ports + `ConnectionLine.tsx` better pending line
+5. **JSON export/import** — `BuilderCanvas.tsx` modal + toolbar buttons
 
-## Key Browser Constraints (honest notes)
-- **npm install** cannot actually download packages from the npm registry because the browser sandbox blocks it. Instead, we simulate the install visually (it looks realistic) and load the actual package from CDN in the worker when the user runs their code. This is transparent to the user — `npm install @tensorflow/tfjs` works, and then `node train.js` loads TF.js from CDN and runs the code.
-- **Local folder write access**: The File System Access API's `showDirectoryPicker` with `mode: "readwrite"` allows reading AND writing files back to disk. We'll request `readwrite` mode so `Ctrl+S` can actually save files to the user's disk.
-- **WebGPU**: Available in Chrome 113+, Edge 113+, and experimental Firefox. The worker detects it at runtime and falls back to WebGL automatically.
+## Technical Notes
+
+- **State persistence pattern:** The CSS `display: none` approach works perfectly with React's reconciler — components are mounted once and stay in the DOM. This is identical to how browser tab UIs (Chrome DevTools, VS Code) maintain state. The only concern is memory — all views stay in RAM simultaneously — but since this is a dev tool, that's expected.
+- **Python REPL `2 + 2`:** Without the `repr()` wrapper, expressions silently return values that never reach stdout. The fix adds a try/except: try as expression first (to get repr output), fall back to exec for statements (assignments, imports, etc.).
+- **Connection snap radius:** We add a `findNearestInputPort(canvasX, canvasY, radius=40)` helper in `BuilderCanvas` that iterates all nodes and their input ports to find the closest one within 40 canvas pixels of the mouse release point.
