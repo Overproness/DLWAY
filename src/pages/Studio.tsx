@@ -239,43 +239,6 @@ const Studio = () => {
   }, [shortcuts, matchShortcut]);
 
   const isCodeView = activeView === "code" || activeView === "search" || activeView === "copilot";
-  const showCopilot = activeView === "copilot";
-
-  const renderView = () => {
-    switch (activeView) {
-      case "code":
-      case "search":
-      case "copilot":
-        return (
-          <CodeEditorView
-            showSearch={activeView === "search"}
-            onCursorChange={handleCursorChange}
-            generatedCode={generatedCode}
-            editorRefCallback={handleEditorRef}
-            editorSettings={editorSettings}
-            onEditorSettingsChange={setEditorSettings}
-            showCopilot={showCopilot}
-          />
-        );
-      case "model": return <ModelBuilderView onGenerateCode={handleGenerateCode} />;
-      case "data": return <DataHubView />;
-      case "dashboard": return <DashboardView />;
-      case "deploy": return <DeploymentView />;
-      case "user": return <AccountPanel />;
-      case "settings": return (
-        <SettingsPanel
-          settings={editorSettings}
-          onSettingsChange={setEditorSettings}
-          shortcuts={shortcuts}
-          onShortcutsChange={setShortcuts}
-          defaultShortcuts={DEFAULT_SHORTCUTS}
-        />
-      );
-      case "git": return <SourceControlView />;
-      case "extensions": return <ExtensionsView />;
-      default: return <CodeEditorView onCursorChange={handleCursorChange} generatedCode={generatedCode} editorRefCallback={handleEditorRef} editorSettings={editorSettings} onEditorSettingsChange={setEditorSettings} />;
-    }
-  };
 
   return (
     <div className="h-screen flex flex-col bg-studio-bg overflow-hidden">
@@ -372,9 +335,50 @@ const Studio = () => {
           </div>
         </aside>
 
-        {/* View Content */}
-        <div className="flex-1 flex flex-col overflow-hidden">
-          {renderView()}
+        {/* View Content — all views always mounted, hidden via CSS for state persistence */}
+        <div className="flex-1 flex flex-col overflow-hidden relative">
+          {/* Code / Search / Copilot views share the same CodeEditorView */}
+          <div style={{ display: (activeView === "code" || activeView === "search" || activeView === "copilot") ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
+            <CodeEditorView
+              showSearch={activeView === "search"}
+              onCursorChange={handleCursorChange}
+              generatedCode={generatedCode}
+              editorRefCallback={handleEditorRef}
+              editorSettings={editorSettings}
+              onEditorSettingsChange={setEditorSettings}
+              showCopilot={activeView === "copilot"}
+            />
+          </div>
+          <div style={{ display: activeView === "model" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
+            <ModelBuilderView onGenerateCode={handleGenerateCode} />
+          </div>
+          <div style={{ display: activeView === "data" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
+            <DataHubView />
+          </div>
+          <div style={{ display: activeView === "dashboard" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
+            <DashboardView />
+          </div>
+          <div style={{ display: activeView === "deploy" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
+            <DeploymentView />
+          </div>
+          <div style={{ display: activeView === "user" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
+            <AccountPanel />
+          </div>
+          <div style={{ display: activeView === "settings" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
+            <SettingsPanel
+              settings={editorSettings}
+              onSettingsChange={setEditorSettings}
+              shortcuts={shortcuts}
+              onShortcutsChange={setShortcuts}
+              defaultShortcuts={DEFAULT_SHORTCUTS}
+            />
+          </div>
+          <div style={{ display: activeView === "git" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
+            <SourceControlView />
+          </div>
+          <div style={{ display: activeView === "extensions" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
+            <ExtensionsView />
+          </div>
         </div>
       </div>
 

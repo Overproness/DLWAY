@@ -1296,9 +1296,23 @@ export function CodeEditorView({
         setReplContinuation(false);
         if (fullCode.trim()) {
           pyodideRunCode(fullCode, {
-            onOutput: (text) => setTerminalLines(prev => [...prev.slice(0, -1), text, ">>>"]),
-            onError: (text) => setTerminalLines(prev => [...prev.slice(0, -1), text, ">>>"]),
-            onDone: () => {},
+            onOutput: (text) => setTerminalLines(prev => {
+              const last = prev[prev.length - 1];
+              const base = (last === ">>>" || last === "...") ? prev.slice(0, -1) : prev;
+              return [...base, text, ">>>"];
+            }),
+            onError: (text) => setTerminalLines(prev => {
+              const last = prev[prev.length - 1];
+              const base = (last === ">>>" || last === "...") ? prev.slice(0, -1) : prev;
+              return [...base, text, ">>>"];
+            }),
+            onDone: () => {
+              setTerminalLines(prev => {
+                const last = prev[prev.length - 1];
+                if (last === ">>>" || last === "...") return prev;
+                return [...prev, ">>>"];
+              });
+            },
           });
         } else {
           setTerminalLines(prev => [...prev, ">>>"]);
@@ -1330,10 +1344,34 @@ export function CodeEditorView({
       return;
     }
 
-    pyodideRunCode(line, {
-      onOutput: (text) => setTerminalLines(prev => [...prev.slice(0, -1), text, ">>>"]),
-      onError: (text) => setTerminalLines(prev => [...prev.slice(0, -1), text, ">>>"]),
-      onDone: () => {},
+    // Wrap expression in try/except to auto-repr the result (like a real Python REPL)
+    const wrappedLine = `
+try:
+    _repl_result = ${line}
+    if _repl_result is not None:
+        print(repr(_repl_result))
+except SyntaxError:
+    exec(compile(${JSON.stringify(line)}, "<stdin>", "exec"))
+`.trim();
+
+    pyodideRunCode(wrappedLine, {
+      onOutput: (text) => setTerminalLines(prev => {
+        const last = prev[prev.length - 1];
+        const base = (last === ">>>" || last === "...") ? prev.slice(0, -1) : prev;
+        return [...base, text, ">>>"];
+      }),
+      onError: (text) => setTerminalLines(prev => {
+        const last = prev[prev.length - 1];
+        const base = (last === ">>>" || last === "...") ? prev.slice(0, -1) : prev;
+        return [...base, text, ">>>"];
+      }),
+      onDone: () => {
+        setTerminalLines(prev => {
+          const last = prev[prev.length - 1];
+          if (last === ">>>" || last === "...") return prev;
+          return [...prev, ">>>"];
+        });
+      },
     });
   }, [pyodideRunCode, replContinuation, replPendingBlock]);
 
@@ -1517,22 +1555,70 @@ export function CodeEditorView({
   };
 
   // ─── Terminal colorizer ───────────────────────────────────────────────────
-  const termColorize = (line: string) => {
+  // Returns a base CSS class for overall line styling
+  const getTermLineClass = (line: string): string => {
+    if (line === "$ _") return "text-primary animate-blink";
+    if (line.startsWith("$ ")) return "text-muted-foreground/70";
     if (line.startsWith(">>> ") || line === ">>>") return "text-green-400";
     if (line.startsWith("... ") || line === "...") return "text-yellow-400/80";
-    if (line.includes("Traceback") || line.includes("Error:") || line.startsWith("[error]")) return "text-red-400";
+    if (line.startsWith("Traceback") || /^(TypeError|ValueError|SyntaxError|NameError|AttributeError|IndexError|KeyError|RuntimeError|ZeroDivisionError|Exception|ModuleNotFoundError|ImportError|OSError|FileNotFoundError):/.test(line)) return "text-red-400";
+    if (/^\s+File "/.test(line)) return "text-red-400/70";
+    if (line.includes("Error:") || line.startsWith("[error]")) return "text-red-400";
     if (line.includes("Python 3.") || line.startsWith('Type "help"')) return "text-muted-foreground/60 italic";
     if (line.includes("✓") || line.includes("Training complete")) return "text-green-400";
     if (line.includes("⚠") || line.includes("[warn]")) return "text-yellow-400";
     if (line.includes("[info]")) return "text-blue-400";
     if (line.includes("Epoch ") && line.includes("loss:")) return "text-primary";
-    if (line.includes("acc:") || line.includes("accuracy:")) return "text-emerald-400";
     if (line.startsWith("  ✚ ")) return "text-green-400";
     if (line.startsWith("added ") || line.includes("packages in")) return "text-muted-foreground";
-    if (line === "$ _") return "text-primary animate-blink";
-    if (line.startsWith("$ ")) return "text-muted-foreground/70";
     if (line.startsWith("TensorFlow.js") || line.includes("Backend:")) return "text-cyan-400";
     return "";
+  };
+
+  // Colorize Python output tokens (numbers, strings, booleans, None)
+  const colorizeOutput = (line: string): React.ReactNode => {
+    const tokens: { text: string; cls: string }[] = [];
+    let remaining = line;
+    while (remaining.length > 0) {
+      // Python string literals (single or double quoted)
+      const strMatch = remaining.match(/^('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")/);
+      if (strMatch) { tokens.push({ text: strMatch[0], cls: "text-yellow-300" }); remaining = remaining.slice(strMatch[0].length); continue; }
+      // Numbers (int, float, complex, hex)
+      const numMatch = remaining.match(/^-?(?:0x[\da-fA-F]+|\d+\.?\d*(?:[eE][+-]?\d+)?)/);
+      if (numMatch) { tokens.push({ text: numMatch[0], cls: "text-cyan-300" }); remaining = remaining.slice(numMatch[0].length); continue; }
+      // Booleans and None
+      const boolMatch = remaining.match(/^(True|False|None)\b/);
+      if (boolMatch) { tokens.push({ text: boolMatch[0], cls: "text-purple-400" }); remaining = remaining.slice(boolMatch[0].length); continue; }
+      // Brackets/braces/parens color
+      if ("[]{}()".includes(remaining[0])) { tokens.push({ text: remaining[0], cls: "text-muted-foreground/70" }); remaining = remaining.slice(1); continue; }
+      tokens.push({ text: remaining[0], cls: "" });
+      remaining = remaining.slice(1);
+    }
+    return <>{tokens.map((t, i) => t.cls ? <span key={i} className={t.cls}>{t.text}</span> : t.text)}</>;
+  };
+
+  // Rich terminal line renderer with per-token colorization
+  const renderTermLine = (line: string): React.ReactNode => {
+    // Traceback / error type lines: red
+    if (line.startsWith("Traceback") || /^(TypeError|ValueError|SyntaxError|NameError|AttributeError|IndexError|KeyError|RuntimeError|ZeroDivisionError|Exception|ModuleNotFoundError|ImportError|OSError|FileNotFoundError):/.test(line)) {
+      return <span className="text-red-400">{line}</span>;
+    }
+    // Indented traceback context
+    if (/^\s+File "/.test(line) || (/^\s+\^+/.test(line))) {
+      return <span className="text-red-400/70">{line}</span>;
+    }
+    // Error lines
+    if (line.includes("Error:") || line.startsWith("[error]")) {
+      return <span className="text-red-400">{line}</span>;
+    }
+    // REPL output lines (not prompts, not $ commands) — tokenize
+    if (!line.startsWith(">>>") && !line.startsWith("...") && !line.startsWith("$") && line !== "$ _") {
+      return colorizeOutput(line);
+    }
+    // Prompts
+    if (line.startsWith(">>>")) return <span className="text-green-400">{line}</span>;
+    if (line.startsWith("...")) return <span className="text-yellow-400/80">{line}</span>;
+    return <>{line}</>;
   };
 
   // ─── Monaco config ────────────────────────────────────────────────────────
@@ -1799,7 +1885,7 @@ export function CodeEditorView({
               activeTermTab === "Problems" ? "No problems detected." :
               activeTermTab === "GitLens" ? "Git history not available (no git integration in browser)." : ""
             ]).map((line, i) => (
-              <div key={i} className={`${termColorize(line)} text-muted-foreground`}>{line || "\u00A0"}</div>
+              <div key={i} className={`${getTermLineClass(line)} text-muted-foreground`}>{renderTermLine(line) || "\u00A0"}</div>
             ))}
           </pre>
         </ScrollArea>
