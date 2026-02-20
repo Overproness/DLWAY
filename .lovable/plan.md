@@ -1,304 +1,248 @@
 
-# Plan: Unified Data Integration Architecture — hubData Schema Preview, Multi-Folder Data Sources, and Cross-Module Data Sharing
+# Plan: hubData Injection, Insert Data Snippet, Model Builder Input-Shape Hint, and E2E Test Verification
 
-## User's Workflow Vision
+## Overview of 3 Targeted Changes
 
-The user described this exact loop:
+All three features follow from the same `sharedDataset` prop that's already wired up through `Studio.tsx → CodeEditorView` and `Studio.tsx → ModelBuilderView → BuilderCanvas`. The data is there — we just need to use it in three specific places.
+
+---
+
+## Change 1: Inject `hubData` into TF.js and JS Sandboxes (CodeEditor.tsx)
+
+### Current state
+- `runTFJSCode` (line 1150) calls `tfjsRunCode(code, ...)` — passes code verbatim, no dataset injection
+- `runJavaScript` (line 952) creates a `sandbox` object with `console`, `process`, `require`, etc. — no `hubData` entry
+
+### Plan
+
+**For `runTFJSCode`** — prepend a preamble to the code string before passing it to the worker:
+```typescript
+const preamble = sharedDataset
+  ? `// Data Hub dataset injected automatically\nconst hubData = ${JSON.stringify(sharedDataset.records)};\nconst dataHeaders = ${JSON.stringify(sharedDataset.headers)};\nconst dataName = "${sharedDataset.name}";\n\n`
+  : `const hubData = [];\nconst dataHeaders = [];\nconst dataName = "";\n\n`;
+const fullCode = preamble + code;
+tfjsRunCode(fullCode, { ... }, isTS, filename);
 ```
-Open Project Folder → Connect Data Sources
-         ↓
-  Data Hub (preview, preprocess)
-         ↓
-  Visualize → preprocess more → visualize again
-         ↓
-  Code Editor (write training code that reads this data)
-         ↓
-  Model Builder (design architecture)
-         ↓
-  Visualize training results
+
+The preamble is prepended so line number offsets are transparent to the user (TF.js errors will report lines offset by the preamble length, but this is acceptable). We also print a one-line info message to the terminal showing the dataset was loaded.
+
+**For `runJavaScript`** — add `hubData`, `dataHeaders`, and `dataName` to the `sandbox` object (line 958):
+```typescript
+const sandbox = {
+  hubData: sharedDataset?.records ?? [],
+  dataHeaders: sharedDataset?.headers ?? [],
+  dataName: sharedDataset?.name ?? "",
+  console: { ... },
+  // ... rest of sandbox unchanged
+};
 ```
 
-This requires a **single shared data context** accessible across all Studio modules: Data Hub, Dashboard, Code Editor, and Model Builder. Currently, only a single `sharedDataset` flows from DataHub → Dashboard. We need to dramatically expand this.
+This is cleaner for JS sandbox — no string prepending needed, it's just another sandbox variable.
+
+**File:** `src/components/studio/CodeEditor.tsx`
+- Line ~1150-1170: In `runTFJSCode`, prepend the preamble before calling `tfjsRunCode`; also print `[info] hubData loaded: N rows` if dataset present
+- Line ~958-995: In `runJavaScript` sandbox object, add `hubData`, `dataHeaders`, `dataName` fields
 
 ---
 
-## Current Architecture Gaps
+## Change 2: "Insert Data Snippet" Button in the Code Editor Toolbar
 
-After reading all relevant files:
+### Current state
+The toolbar for the primary editor pane (lines 1900-1928) shows:
+- TF.js status indicator
+- Saved flash
+- Save button
+- Split editor button
+- RUN button
 
-1. **`Studio.tsx`** — holds one `sharedDataset: SharedDataset | null`. Only wired to DataHub and Dashboard.
-2. **`DataHubView`** — accepts one `onDatasetChange` callback, emits the *currently selected* file's parsed data. Only 1 active dataset at a time, no multi-folder concept.
-3. **`Dashboard.tsx`** — receives `sharedDataset`, injects `hubData` into the D3 iframe. But the schema preview panel (columns + first 3 rows) doesn't exist yet.
-4. **`CodeEditorView`** — receives no dataset at all. The Code Editor has no awareness of what data was loaded.
-5. **`ModelBuilderView`** — no dataset integration whatsoever.
+### Plan
 
----
-
-## Plan Overview
-
-### Part 1: hubData Schema Preview Panel in Dashboard Code Mode (immediate, self-contained)
-### Part 2: Upgrade `SharedDataset` to Multi-Dataset Registry
-### Part 3: Wire Dataset Registry to all Studio modules (Code Editor file generation, Model Builder awareness, Data Hub multi-folder)
-
----
-
-## Part 1: hubData Schema Preview Panel (Dashboard)
-
-This is a collapsible panel shown **below the Monaco editor header** in Code mode. It shows:
-- Column names with detected data types (float64 / string / mixed)
-- First 3 data rows in a compact table
-- Collapsible with a chevron toggle, open by default when a dataset is present
-
-### Component: `DataSchemaPreview`
-
-Location: inline in `Dashboard.tsx`, rendered between the editor toolbar and the `<Editor>` Monaco component.
+Add a new button between Save and Split (or between Split and RUN):
 
 ```tsx
-function DataSchemaPreview({ dataset }: { dataset: SharedDataset }) {
-  const [open, setOpen] = useState(true);
-  const preview = dataset.rows.slice(0, 3);
-  return (
-    <Collapsible open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger asChild>
-        <button className="w-full flex items-center justify-between px-3 py-1.5 border-b border-studio-border text-[10px] text-muted-foreground hover:bg-muted/20 transition-colors">
-          <span className="flex items-center gap-1">
-            <Database className="h-2.5 w-2.5" />
-            Schema — {dataset.headers.length} columns, {dataset.records.length} rows
-          </span>
-          {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-        </button>
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <div className="overflow-x-auto border-b border-studio-border" style={{ maxHeight: 120 }}>
-          <table className="w-full text-[9px] font-mono">
-            <thead>
-              <tr className="border-b border-studio-border bg-muted/30">
-                {dataset.headers.map(h => (
-                  <th key={h} className="px-2 py-1 text-left text-muted-foreground whitespace-nowrap">
-                    {h}
-                    <span className="text-primary/50 ml-1">{detectColType(dataset, h)}</span>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {preview.map((row, i) => (
-                <tr key={i} className="border-b border-studio-border/50">
-                  {dataset.headers.map((h) => (
-                    <td key={h} className="px-2 py-0.5 text-muted-foreground whitespace-nowrap max-w-[80px] truncate">
-                      {String(row[h] ?? "")}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </CollapsibleContent>
-    </Collapsible>
-  );
-}
+{sharedDataset && (
+  <Button
+    variant="ghost"
+    size="sm"
+    className="h-7 gap-1.5 text-xs px-2 text-primary border border-primary/20 hover:bg-primary/10"
+    title={`Insert hubData snippet (${sharedDataset.name})`}
+    onClick={() => {
+      // Detect active file language
+      const numericHeaders = sharedDataset.headers.filter(h => {
+        const vals = sharedDataset.records.map(r => r[h]);
+        return vals.every(v => typeof v === "number" || !isNaN(Number(v)));
+      });
+      const featureHeaders = numericHeaders.slice(0, -1); // all but last
+      const labelHeader = numericHeaders[numericHeaders.length - 1] || sharedDataset.headers[sharedDataset.headers.length - 1];
+      
+      const snippet = [
+        `// Data Hub: ${sharedDataset.name} (${sharedDataset.records.length} rows × ${sharedDataset.headers.length} cols)`,
+        `// hubData is pre-injected — available globally`,
+        `// Columns: ${sharedDataset.headers.join(", ")}`,
+        ``,
+        `const xs = tf.tensor2d(hubData.map(d => [${featureHeaders.map(h => `d.${h}`).join(", ")}]));`,
+        `const ys = tf.tensor1d(hubData.map(d => +d.${labelHeader}));`,
+        `console.log('Dataset shape — xs:', xs.shape, 'ys:', ys.shape);`,
+      ].join("\n");
+      
+      const editor = primaryEditorRef.current as any;
+      if (editor) {
+        const position = editor.getPosition();
+        editor.executeEdits("insert-data-snippet", [{
+          range: {
+            startLineNumber: position.lineNumber,
+            startColumn: position.column,
+            endLineNumber: position.lineNumber,
+            endColumn: position.column,
+          },
+          text: snippet,
+        }]);
+        editor.focus();
+        toast.success(`Data snippet inserted — ${sharedDataset.records.length} rows ready as hubData`);
+      } else {
+        // Fallback: copy to clipboard
+        navigator.clipboard.writeText(snippet);
+        toast.success("Snippet copied to clipboard");
+      }
+    }}
+  >
+    <Database className="h-3 w-3" />
+    Insert Data
+  </Button>
+)}
 ```
 
-Helper to detect column type:
-```typescript
-function detectColType(dataset: SharedDataset, header: string): string {
-  const vals = dataset.records.map(r => r[header]);
-  const numericCount = vals.filter(v => typeof v === "number" || !isNaN(Number(v))).length;
-  if (numericCount === vals.length) return "float64";
-  if (numericCount === 0) return "str";
-  return "mixed";
-}
-```
+This button:
+1. Only renders when `sharedDataset !== null`
+2. Auto-detects numeric columns for features (all but the last numeric), uses the last column as label
+3. Uses Monaco's `executeEdits` to insert at cursor position (not replace file content)
+4. Falls back to clipboard copy if the editor ref isn't available
+5. Shows a toast confirming the insertion
 
-### Placement in Dashboard.tsx Code Mode Layout
+**File:** `src/components/studio/CodeEditor.tsx`
+- Lines 1900-1928 (toolbar area): Add the conditional "Insert Data" button before the RUN button
+- Need `Database` icon — already imported at line 16 (not yet — need to add it to the import)
 
-The left panel (Monaco editor) becomes a 3-row flex column:
-```
-┌─── Monaco Panel ─────────────────────────────────────┐
-│ [d3.js] [Bar Chart ▼] ...  [dataset badge] [Reset]   │  ← header
-├──────────────────────────────────────────────────────┤
-│ Schema: 5 columns, 200 rows              ▼           │  ← DataSchemaPreview (collapsible)
-│ label  | x      | y      | r     | cat             │
-│ float64| float64| float64| float64| str            │
-│ 0.1    | 12.3   | 44.5   | 3.2   | A              │
-│ 0.8    | 9.1    | 22.0   | 5.1   | B              │
-│ 0.3    | 15.7   | 38.9   | 4.0   | C              │
-├──────────────────────────────────────────────────────┤
-│ Monaco Editor                                        │  ← monaco (flex-1)
-│ // Bar chart code here...                            │
-└──────────────────────────────────────────────────────┘
-```
-
-When no dataset is loaded, the schema panel shows a placeholder hint: `"Load a dataset in Data Hub to see schema here"`.
-
-**Imports needed in Dashboard.tsx:** `Collapsible`, `CollapsibleTrigger`, `CollapsibleContent` from `@/components/ui/collapsible`; `ChevronDown`, `ChevronRight` from lucide-react.
+Wait, let me check the actual import: line 11-16 shows `ChevronRight, ChevronDown, Folder, FolderOpen, Play, Save, X, Loader2, Columns2, FileCode, FileJson, FileText, FileSpreadsheet, FileType, Plus, FolderPlus, CaseSensitive, WholeWord, Regex, ChevronUp, Search, RefreshCw, FolderOpen as FolderOpenIcon, FileUp, Zap, Terminal, PackageOpen`. No `Database` icon. We need to add it.
 
 ---
 
-## Part 2: Upgrade to Multi-Dataset Registry
+## Change 3: Input Shape Hint in Model Builder
 
-### New Type: `DataRegistry` (in `Studio.tsx`)
+### Current state
+- `BuilderCanvas` (line 213) receives `sharedDataset` prop (already wired)
+- The dataset badge is shown in the toolbar at line 765-770
+- Empty state (line 880-887) shows "Drag layers from the palette" message
+- No Input node hint exists
+
+### Plan
+
+Show a dismissable banner below the toolbar (or as a floating card on the canvas) when:
+1. `sharedDataset` is not null (a dataset is loaded)
+2. No node of type `"input"` exists in `nodes`
+
+```tsx
+{/* Dataset input-shape hint */}
+{sharedDataset && !nodes.some(n => n.type === "input") && !hintDismissed && (
+  <div className="shrink-0 flex items-center gap-3 px-4 py-2 border-b border-studio-border bg-primary/5 text-[11px]">
+    <div className="flex items-center gap-2 flex-1">
+      <Database className="h-3.5 w-3.5 text-primary shrink-0" />
+      <span className="text-foreground">
+        <strong>{sharedDataset.name}</strong> has{" "}
+        <strong>{sharedDataset.headers.length} features</strong>.{" "}
+        Try adding an <strong>Input</strong> layer with shape{" "}
+        <code className="bg-muted px-1 rounded text-primary font-mono">[{sharedDataset.headers.length}]</code>.
+      </span>
+    </div>
+    <Button
+      size="sm"
+      variant="ghost"
+      className="h-6 text-[10px] text-primary hover:bg-primary/10 px-2 shrink-0"
+      onClick={() => {
+        // Add an Input node pre-configured with the dataset's feature count
+        addNode("input");
+        // We need to also update its config — but addNode uses getDefaultConfig
+        // We'll handle this by updating after insertion, or by suggesting in the hint text
+        setHintDismissed(true);
+      }}
+    >
+      Add Input Layer
+    </Button>
+    <button
+      className="h-5 w-5 flex items-center justify-center rounded hover:bg-muted shrink-0"
+      onClick={() => setHintDismissed(true)}
+    >
+      <X className="h-3 w-3 text-muted-foreground" />
+    </button>
+  </div>
+)}
+```
+
+**State management:** Add `const [hintDismissed, setHintDismissed] = useState(false);` inside `BuilderCanvas`. Also reset it when `sharedDataset` changes (so new datasets re-show the hint):
+```typescript
+useEffect(() => {
+  setHintDismissed(false);
+}, [sharedDataset?.name]);
+```
+
+**"Add Input Layer" button behavior:**
+- Calls `addNode("input")` to place an Input node at the center of the canvas
+- Then immediately updates its config to set `units` (input shape) to the number of numeric features in the dataset
+- The `getDefaultConfig("input")` from `layerRegistry.ts` typically returns a config with `units: 784` — we override this with `sharedDataset.headers.length`
+
+For the shape pre-fill, we need to update the node config immediately after creation. Since `addNode` is async (uses setState), we can add a `afterAddNode` effect or expose a `addNodeWithConfig` variant. The cleaner approach: pass the override config directly in `addNode`:
 
 ```typescript
-export interface DataSource {
-  id: string;                         // uuid or timestamp
-  name: string;                        // filename or folder name
-  folderPath?: string;                 // folder label if from a folder
-  headers: string[];
-  rows: (string | number)[][];
-  records: Record<string, string | number>[];
-  addedAt: number;                     // Date.now()
-  isActive: boolean;                   // currently selected/active dataset
-}
-
-export interface DataRegistry {
-  sources: DataSource[];
-  activeId: string | null;
-}
+// Extend addNode to accept optional initial config overrides
+const addNode = useCallback((type: string, x?: number, y?: number, configOverrides?: Record<string, string | number>) => {
+  const config = { ...getDefaultConfig(type), ...configOverrides };
+  // ... rest unchanged
+}, [...]);
 ```
 
-Replace `sharedDataset: SharedDataset | null` with `dataRegistry: DataRegistry`. Derive `activeDataset` as:
+In the hint button:
 ```typescript
-const activeDataset = dataRegistry.sources.find(s => s.id === dataRegistry.activeId) ?? null;
+onClick={() => {
+  const featureCount = sharedDataset.headers.length;
+  addNode("input", undefined, undefined, { units: featureCount });
+  setHintDismissed(true);
+}}
 ```
 
-**Callbacks passed to child components:**
-- `onDataRegistryChange: (registry: DataRegistry) => void` → passed to DataHubView
-- `dataRegistry` → passed to DashboardView, CodeEditorView
+**Placement:** The hint banner is rendered between the toolbar (`<div className="h-10 border-b...">`) and the canvas (`<div ref={canvasRef}...>`). It's part of the flex column inside the main content area, so it pushes the canvas down — compact and non-intrusive.
 
-### DataHub changes for Multi-Folder Support
-
-Currently `DataHubView` stores its own `loadedFiles` state. We evolve this:
-
-**New UX in DataHub sidebar:** Instead of just a file list, group files by folder:
-```
-▼ my-project/              [folder icon]
-     data.csv              ← click to activate
-     labels.json
-▼ dataset-v2/              [folder icon]
-     train.csv             ← currently active (highlighted)
-     test.csv
-  + Add Files...
-  + Open Folder...
-```
-
-When a file is clicked → `setDataRegistry` is called with that file as the new `activeId`.
-
-When "Open Folder..." is clicked → all CSVs/JSONs in that folder are added as sources under a folder group.
-
-**`onDataRegistryChange` callback from DataHub → Studio.tsx:**
-```typescript
-interface DataHubViewProps {
-  dataRegistry: DataRegistry;
-  onDataRegistryChange: (registry: DataRegistry) => void;
-}
-```
-
-DataHub internally calls `onDataRegistryChange` whenever:
-1. A file is added (new `DataSource` pushed into `sources`)
-2. A file is selected (change `activeId`)
-3. A file is removed (filter `sources`)
-
-### Active Dataset Derivation
-
-In `Studio.tsx`:
-```typescript
-const activeDataset: DataSource | null = useMemo(
-  () => dataRegistry.sources.find(s => s.id === dataRegistry.activeId) ?? null,
-  [dataRegistry]
-);
-```
-
-Pass `activeDataset` to Dashboard and CodeEditor.
+**File:** `src/components/studio/builder/BuilderCanvas.tsx`
+- Line 213: Add `hintDismissed` state
+- Line 277: Extend `addNode` to accept optional `configOverrides` parameter
+- Lines 720-786 (toolbar): No changes
+- Lines 786-810 (after toolbar, before canvas div): Add the hint banner JSX
+- Need `useEffect` to reset `hintDismissed` when `sharedDataset?.name` changes
 
 ---
 
-## Part 3: Cross-Module Data Integration
+## Summary of Files to Modify
 
-### 3A: Code Editor — Dataset Access
+| File | Changes |
+|---|---|
+| `src/components/studio/CodeEditor.tsx` | 1. Add `Database` to lucide imports; 2. Inject `hubData` preamble in `runTFJSCode`; 3. Add `hubData`/`dataHeaders`/`dataName` to JS sandbox; 4. Add "Insert Data" toolbar button |
+| `src/components/studio/builder/BuilderCanvas.tsx` | 1. Add `hintDismissed` state + reset effect; 2. Extend `addNode` with `configOverrides`; 3. Add hint banner between toolbar and canvas |
 
-Pass `sharedDataset` (or `activeDataset`) to `CodeEditorView`:
-```tsx
-<CodeEditorView
-  ...existing props...
-  sharedDataset={activeDataset}
-/>
-```
-
-In `CodeEditorView`, use this to:
-1. **Show a "Data" indicator** in the status bar or terminal when a dataset is loaded:
-   ```
-   Terminal | npm | Output | Problems | Data (200 rows)
-   ```
-2. **Add a "Data" tab in the terminal panel**: Shows the same schema preview as the dashboard — column names, types, first 10 rows in a compact table. This lets the user see what `data` looks like while writing training code.
-3. **Inject dataset as a global variable in TF.js/JS runs**: When running `node src/train.js`, automatically prepend the serialized dataset to the execution environment so code can reference `const hubData = [...]`:
-   ```typescript
-   // In runTFJSCode, prepend to the code:
-   const injectedPreamble = sharedDataset
-     ? `// Dataset injected from Data Hub\nconst hubData = ${JSON.stringify(sharedDataset.records)};\nconst dataHeaders = ${JSON.stringify(sharedDataset.headers)};\n\n`
-     : "";
-   const fullCode = injectedPreamble + code;
-   ```
-4. **Generate data-loading snippet**: A toolbar button "Insert Data" that inserts a code snippet using the column names from the active dataset:
-   ```javascript
-   // Data Hub dataset — 200 rows, columns: label, x, y, r
-   // hubData is pre-loaded as a global array of objects
-   const xs = tf.tensor2d(hubData.map(d => [d.x, d.y, d.r]));
-   const ys = tf.tensor1d(hubData.map(d => d.label));
-   ```
-
-### 3B: Model Builder — Dataset Awareness
-
-Pass `activeDataset` to `ModelBuilderView`:
-```tsx
-<ModelBuilderView onGenerateCode={handleGenerateCode} sharedDataset={activeDataset} />
-```
-
-In `BuilderCanvas.tsx`, use the dataset to:
-1. **Auto-suggest input shape**: When no input node exists and a dataset is loaded, show a hint:
-   ```
-   Tip: Your dataset has 5 features. Try adding an Input layer with shape [5].
-   ```
-2. **Show dataset info in toolbar**: A small badge like `⬡ train.csv · 200 rows` in the model builder toolbar, with a link to switch to DataHub.
-3. **Pre-populate generated code**: When generating PyTorch/TF.js code, include a comment block:
-   ```python
-   # Dataset: train.csv (200 rows × 5 columns)
-   # Columns: label, x, y, r, category
-   # Usage: hubData = load_csv('train.csv')
-   ```
+No new files, no new dependencies.
 
 ---
 
 ## Implementation Order
 
-| Step | File | Change |
-|---|---|---|
-| 1 | `src/components/studio/Dashboard.tsx` | Add `DataSchemaPreview` component + `detectColType` helper; import Collapsible; add ChevronDown/Right imports; render panel in Code mode editor left panel |
-| 2 | `src/pages/Studio.tsx` | Replace `SharedDataset` with `DataSource` + `DataRegistry`; add `activeDataset` memo; pass `dataRegistry` + `onDataRegistryChange` to DataHub; pass `activeDataset` to Dashboard, CodeEditor, ModelBuilder |
-| 3 | `src/components/studio/DataHub.tsx` | Accept `dataRegistry` + `onDataRegistryChange` props; add multi-source list in sidebar grouped by folder; add unique IDs to each source; update all `selectFile` / `removeFile` logic to operate on registry |
-| 4 | `src/components/studio/CodeEditor.tsx` | Accept `sharedDataset` prop; add "Data" terminal tab showing schema + first 10 rows; inject `hubData` preamble in `runTFJSCode` + `runJavaScript`; add "Insert Data Snippet" toolbar button |
-| 5 | `src/components/studio/ModelBuilder.tsx` | Accept `sharedDataset` prop; pass to `BuilderCanvas` |
-| 6 | `src/components/studio/builder/BuilderCanvas.tsx` | Accept `sharedDataset`; show dataset badge in toolbar; show input-shape hint; annotate generated code |
-
----
-
-## Immediate Deliverables (Steps 1-4)
-
-Given the scope, we'll implement everything in one pass but prioritize:
-
-- **Step 1** (Schema preview) is self-contained with no prop changes — just adds UI inside Dashboard.tsx.
-- **Step 2-3** (Registry upgrade) changes the data model but is backward-compatible — all existing behavior preserved, just richer.
-- **Step 4-6** (Cross-module wiring) adds the new integration points.
+1. **`BuilderCanvas.tsx`** — 3 small targeted changes, low risk
+2. **`CodeEditor.tsx`** — 4 changes: import + 2 sandbox injections + 1 toolbar button
 
 ---
 
 ## Technical Notes
 
-- **`DataSource` ID generation**: Use `Date.now().toString(36) + Math.random().toString(36).slice(2)` — no uuid dependency needed.
-- **Multi-folder grouping in DataHub sidebar**: Group by `source.folderPath`, show ungrouped files under a "Files" header. The currently active source gets a primary-colored indicator dot.
-- **Schema panel: `records` vs `rows`**: The schema preview table uses `dataset.records` (array of objects keyed by header) for easy column access, not the parallel `rows` array. This is cleaner for displaying `row[header]`.
-- **Collapsible schema defaults open**: If `sharedDataset` just changed (i.e., user selected a new file), auto-open the schema panel. This can be done with a `useEffect` that resets `open = true` when `dataset?.name` changes.
-- **Code injection safety**: The `hubData` preamble is injected *only* in TF.js/JS execution (not Python — Python has its own data loading conventions). For Python, we can instead generate a pandas snippet as a comment.
-- **D3 template selection persistence**: When user switches templates in the dropdown and then switches away and back to Code mode, the selected template and code are preserved (they're in state, not reset).
-- **Type consistency**: `SharedDataset` type in `Studio.tsx` is exported and imported by `DataHub.tsx` and `Dashboard.tsx`. The new `DataSource` extends it with `id`, `folderPath`, `addedAt`, `isActive` — all existing code using the `name`/`headers`/`rows`/`records` fields continues to work unchanged.
+- **`hubData` naming consistency**: Both sandboxes (TF.js worker and JS sandbox) expose `hubData`. The Dashboard D3 iframe already uses `hubData`. All modules use the same variable name — users only need to learn one name.
+- **TF.js preamble line offset**: Prepending N lines to the code means TF.js error line numbers will be offset by N. A practical mitigation: print a comment at the top of the preamble like `// === hubData preamble (${N} lines) ===` so users can mentally subtract. For production, a proper source-map would fix this, but for this use-case it's acceptable.
+- **JS sandbox vs preamble**: For `runJavaScript`, we inject `hubData` directly into the sandbox object (cleaner, no line offset issue). For `runTFJSCode`, we use a code preamble since the TF.js worker receives a string and the sandbox is controlled inside the worker.
+- **"Add Input Layer" shape**: The hint says "shape [N]" where N = `sharedDataset.headers.length`. For classification tasks, users typically use N-1 features (excluding the label column). The hint uses the full column count and lets the user adjust in the Properties Panel — this is the safer default to avoid incorrectly guessing which column is the label.
+- **Hint reset on dataset change**: Using `useEffect(() => setHintDismissed(false), [sharedDataset?.name])` means if the user loads a different CSV, the hint reappears for the new dataset. If they dismiss and then the same file stays active, the hint stays dismissed.
+- **`addNode` configOverrides**: The change is backward-compatible — `configOverrides` is an optional parameter with `undefined` as default, so all existing `addNode(type)` calls continue to work unchanged.
