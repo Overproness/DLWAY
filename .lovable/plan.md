@@ -1,245 +1,350 @@
 
-# Plan: Live Training Chart, Canvas Minimap, and Feature Testing
+# Plan: 5 Improvements — Training Chart Lines, Minimap Drag, TF.js Fix, Terminal/Output Split, D3 Dashboard
 
-## What the Tests Revealed
+## Issue 1: `ReferenceError: Cannot access 'tf' before initialization`
 
-After reading the full codebase, I can confirm:
+**Root Cause (critical bug):** In `public/tfjs-worker.js` line 159, the regex transforms:
+```js
+const tf = require('@tensorflow/tfjs');
+// becomes:
+const tf = tf;  ← TDZ error! Can't reference 'tf' before it's initialized
+```
+The regex `.replace(/require\(['"]@tensorflow\/tfjs['"]\)/g, "tf")` replaces just the `require(...)` call, leaving `const tf = tf` which is a JavaScript Temporal Dead Zone error.
 
-1. **State Persistence** — Already correctly implemented in `Studio.tsx` (lines 338–365). All views use `display: activeView === "..." ? "flex" : "none"` so components stay mounted. This is working correctly; no fix needed.
+**Fix:** Change the replacement to also strip the full `const/let/var X = require('@tensorflow/tfjs')` assignment, since `tf` is already a global in the worker. Add a new regex **before** the existing one:
 
-2. **Model Builder** — The JSON export/import, code generation, and connection logic all exist and appear correct. The main remaining pain points are:
-   - Connecting nodes is still fiddly because when you start dragging from an output port, the `mouseup` on `window` in the `useEffect` (line 317–321) fires and cancels `pendingConnection` before the canvas-level snap fires. We need to fix this race condition.
-   - The minimap is completely absent.
+```js
+// NEW line to add first:
+.replace(/(?:const|let|var)\s+(\w+)\s*=\s*require\(['"]@tensorflow\/tfjs['"]\)\s*;?/g, "// tf is available globally as $1 alias\nconst $1 = (typeof tf !== 'undefined') ? tf : undefined;")
+// Then keep the existing:
+.replace(/require\(['"]@tensorflow\/tfjs['"]\)/g, "tf")
+```
 
-3. **Live Training Chart** — Not yet built at all. The `runTFJSCode` function at line 1059 streams every line into `terminalLines` as a string. We need to parse those strings for epoch data and render a Recharts chart inline in the terminal.
+Wait — the cleanest fix is to detect `const X = require('@tensorflow/tfjs')` and replace the whole statement with `const X = tf;`:
+
+```js
+.replace(/(?:const|let|var)\s+(\w+)\s*=\s*require\(['"](?:@tensorflow\/tfjs|@tensorflow\/tfjs-core)['"]\)\s*;?/gm, "const $1 = tf;")
+```
+
+This must be added **before** the existing require replacement line so it runs first on the full statement pattern. The existing `.replace(/require\(['"]\@tensorflow\/tfjs['"]\)/g, "tf")` can stay as a fallback for bare `require()` calls not in assignment context.
+
+**File:** `public/tfjs-worker.js` — add the new regex on line ~149 (before the existing ones).
 
 ---
 
-## Feature 1: Live Training Progress Chart in Terminal
+## Issue 2: Training Chart — Add Validation Loss + Val Accuracy Lines with Toggles
 
-### Where the data flows
-When TF.js trains a model, the `onOutput` callback in `runTFJSCode` receives text lines like:
-```
-Epoch 1/5 — loss: 2.3026 — accuracy: 0.11%
-Epoch 2/5 — loss: 2.1142 — accuracy: 23.45%
-...
-```
-These come from the `onEpochEnd` callback in user training code.
+**Current state:** `TrainingChart` (in `CodeEditor.tsx` lines 600-641) shows only `loss` and `accuracy`. The default `train.js` already logs `val_loss` and `val_acc`.
 
-### Implementation
-
-**New state in `CodeEditorView`:**
+**Data model change:** Expand `EpochDataPoint` interface (line 591):
 ```typescript
-interface EpochDataPoint { epoch: number; loss: number; accuracy: number; }
-const [trainingData, setTrainingData] = useState<EpochDataPoint[]>([]);
-const [showTrainingChart, setShowTrainingChart] = useState(false);
-```
-
-**Parse epoch lines in `runTFJSCode`'s `onOutput`:**
-```typescript
-onOutput: (text, _level) => {
-  // Parse: "Epoch 3/10 — loss: 1.2345 — accuracy: 67.89%"
-  const epochMatch = text.match(/Epoch\s+(\d+)\/\d+.*?loss:\s*([\d.]+).*?acc(?:uracy)?:\s*([\d.]+)/i);
-  if (epochMatch) {
-    const point = {
-      epoch: parseInt(epochMatch[1]),
-      loss: parseFloat(epochMatch[2]),
-      accuracy: parseFloat(epochMatch[3]),
-    };
-    setTrainingData(prev => [...prev, point]);
-    setShowTrainingChart(true);
-  }
-  // ...rest of terminal line appending
+interface EpochDataPoint {
+  epoch: number;
+  loss: number;
+  accuracy: number;
+  valLoss?: number;
+  valAccuracy?: number;
 }
 ```
 
-Reset training data when a new run starts:
+**Parser change** in `runTFJSCode` `onOutput` (line 1133). Current regex only captures 3 groups. Extend it:
 ```typescript
-// At the top of runTFJSCode:
-setTrainingData([]);
-setShowTrainingChart(false);
+// Before:
+const epochMatch = text.match(/Epoch\s+(\d+)\/\d+.*?loss:\s*([\d.]+).*?acc(?:uracy)?:\s*([\d.]+)/i);
+
+// After:
+const epochMatch = text.match(/Epoch\s+(\d+)\/\d+/i);
+const lossMatch = text.match(/\bloss:\s*([\d.]+)/i);
+const accMatch = text.match(/\bacc(?:uracy)?:\s*([\d.]+)/i);
+const valLossMatch = text.match(/val_loss:\s*([\d.]+)/i);
+const valAccMatch = text.match(/val_acc(?:uracy)?:\s*([\d.]+)/i);
+if (epochMatch && lossMatch) {
+  const point: EpochDataPoint = {
+    epoch: parseInt(epochMatch[1]),
+    loss: parseFloat(lossMatch[1]),
+    accuracy: accMatch ? parseFloat(accMatch[1]) : 0,
+    valLoss: valLossMatch ? parseFloat(valLossMatch[1]) : undefined,
+    valAccuracy: valAccMatch ? parseFloat(valAccMatch[1]) : undefined,
+  };
+  ...
+}
 ```
 
-**New `TrainingChart` component** (defined inside or alongside `CodeEditor.tsx`):
-- Uses Recharts `ResponsiveContainer`, `LineChart`, dual Y-axes
-- Left Y-axis: Loss (red line)
-- Right Y-axis: Accuracy (green line)
-- X-axis: Epoch number
-- Animated with `isAnimationActive`
-- Shown inline in the terminal area, between the scroll area and the input bar, when `showTrainingChart && trainingData.length > 0`
-- Has a close/collapse button (×) to dismiss it
-
-**Layout in terminal:**
-```
-┌── Terminal ──────────────────────────────────────────┐
-│ $ node src/train.js                                  │
-│ ✓ WebGPU backend initialized                         │
-│ Epoch 1/5 — loss: 2.302 — accuracy: 10.43%          │
-│ Epoch 2/5 — loss: 1.981 — accuracy: 24.12%          │
-├── Live Training Chart (collapses/dismissible) ───────┤
-│  [Loss ──]  [Acc --]                                 │
-│  2.5 ┤╲                                              │
-│  1.5 ┤  ╲  acc rising                                │
-│  0.5 ┤    ─────                                      │
-│       1    2    3    4    5  (epoch)                  │
-└──────────────────────────────────────────────────────┘
-│ $ _  (terminal input)                                │
-```
+**TrainingChart component changes:**
+- Add `lineToggles` state: `{ loss: true, accuracy: true, valLoss: true, valAccuracy: true }`
+- Add toggle buttons in the header next to each legend item (click to show/hide that line)
+- Add two new `<Line>` entries for val_loss (dashed red) and val_acc (dashed green):
+  ```tsx
+  {lineToggles.valLoss && (
+    <Line yAxisId="loss" type="monotone" dataKey="valLoss" stroke="#f87171"
+      strokeWidth={1.5} strokeDasharray="4 2" dot={false} isAnimationActive={false} />
+  )}
+  {lineToggles.valAccuracy && (
+    <Line yAxisId="acc" type="monotone" dataKey="valAccuracy" stroke="#4ade80"
+      strokeWidth={1.5} strokeDasharray="4 2" dot={false} isAnimationActive={false} />
+  )}
+  ```
+- Legend entries become clickable toggle buttons with opacity 0.4 when disabled
 
 **File:** `src/components/studio/CodeEditor.tsx`
-- Add `trainingData`, `showTrainingChart` state (lines after line 654)
-- Add `TrainingChart` component (before `CodeEditorView` function or as a named function inside it)
-- Modify `runTFJSCode` `onOutput` to parse and set training data (line ~1075)
-- Render chart in `renderTerminal()` between `ScrollArea` and input bar (around line 1880)
+- Line 591: expand `EpochDataPoint` interface
+- Lines 600-641: update `TrainingChart` component (add `lineToggles` state, add val lines, add toggle buttons)
+- Lines 1133-1141: update epoch parsing regex in `runTFJSCode`
 
 ---
 
-## Feature 2: Model Builder Minimap Overlay
+## Issue 3: Minimap Drag Support (Drag Viewport Rectangle)
 
-### Design
-A minimap is a small thumbnail of the entire canvas, fixed to the bottom-right corner of the canvas area. It shows all nodes as tiny colored rectangles, connections as lines, and a viewport rectangle showing the current visible area.
+**Current state:** `BuilderMinimap` in `BuilderCanvas.tsx` (lines 58-139) only has a click handler (`handleClick` on the SVG element) that centers the canvas on the clicked point. No drag support.
 
-**Size:** 200×140px panel, semi-transparent background, rounded corners, subtle border.
+**Design:** When the user mousedowns on the viewport indicator rectangle (the blue rect), they should be able to drag it around the minimap to pan the canvas. Dragging anywhere else on the minimap still does click-to-center.
 
-**Elements:**
-- Background: `bg-studio-panel/90 border border-studio-border`
-- Node rectangles: colored blocks (using def.color class → extract to a plain hex or use primary hue)
-- Connection lines: thin SVG lines
-- Viewport indicator: white/primary semi-transparent rectangle showing what's visible
-- Click to navigate: clicking a position on the minimap centers the canvas view there
+**Implementation:**
 
-### Implementation — new `BuilderMinimap` component
-
-**Where it goes:** Inside `BuilderCanvas.tsx`, rendered as an `absolute bottom-4 right-4` overlay on the canvas div.
-
-**Props it needs:**
+Add `isDraggingVP` and `dragOffset` refs to `BuilderMinimap`:
 ```typescript
-interface MinimapProps {
-  nodes: BuilderNodeData[];
-  connections: Connection[];
-  pan: { x: number; y: number };
-  zoom: number;
-  canvasSize: { w: number; h: number };
-  onNavigate: (dx: number, dy: number) => void;
+const isDraggingVP = useRef(false);
+const dragStartWorld = useRef({ x: 0, y: 0 });
+const dragStartPan = useRef({ x: 0, y: 0 });
+```
+
+On the viewport `<rect>`:
+```tsx
+<rect
+  x={vpX} y={vpY} width={vpW} height={vpH}
+  fill="hsl(var(--primary))" fillOpacity="0.07"
+  stroke="hsl(var(--primary))" strokeWidth="1.5" strokeOpacity="0.8"
+  rx="1"
+  style={{ cursor: "grab" }}
+  onMouseDown={(e) => {
+    e.stopPropagation(); // prevent SVG's onClick
+    isDraggingVP.current = true;
+    dragStartWorld.current = { x: e.clientX, y: e.clientY };
+    dragStartPan.current = { x: pan.x, y: pan.y };
+  }}
+/>
+```
+
+On the SVG element, add `onMouseMove` and `onMouseUp`:
+```tsx
+onMouseMove={(e) => {
+  if (!isDraggingVP.current) return;
+  const dx = e.clientX - dragStartWorld.current.x;
+  const dy = e.clientY - dragStartWorld.current.y;
+  // dx in minimap pixels → world pixels = dx / scaleX → canvas pan delta = -worldDelta * zoom
+  const newPanX = dragStartPan.current.x - (dx / scaleX) * zoom;
+  const newPanY = dragStartPan.current.y - (dy / scaleY) * zoom;
+  setPan({ x: newPanX, y: newPanY });
+}}
+onMouseUp={() => { isDraggingVP.current = false; }}
+onMouseLeave={() => { isDraggingVP.current = false; }}
+```
+
+Change the `onClick` handler on the SVG to `onMouseDown` (not onClick) so the click-to-center only fires when NOT dragging the viewport rect:
+```tsx
+onMouseDown={(e) => {
+  if (isDraggingVP.current) return;
+  // ... existing click-to-center logic, but now on mousedown for better feel
+}}
+// Replace onClick with onMouseUp that checks if a drag happened
+```
+
+Actually cleanest approach: keep `onClick` for click-to-center but add `e.stopPropagation()` in the viewport rect's `onMouseDown` so click events on the viewport rect don't propagate to the SVG's `onClick`.
+
+**File:** `src/components/studio/builder/BuilderCanvas.tsx` — update `BuilderMinimap` function (lines 58-139)
+
+---
+
+## Issue 4: Separate Terminal (Interactive) from Output (Read-only)
+
+**Current state:** The terminal tabs at line 1917 are `["Terminal", "npm", "Output", "Problems", "GitLens"]`. All text output from running `node src/train.js` goes into `terminalLines` (shown in "Terminal" tab). The "Output" tab just shows a static placeholder string.
+
+**Desired behavior:**
+- **Output tab**: Shows stdout/stderr from running scripts (what `terminalLines` currently shows minus the `$ command` lines and prompts)
+- **Terminal tab**: Interactive command-line (where the user types commands) — this is actually what the current "Terminal" tab already does, it's just that the output is mixed in with the prompts
+
+**Approach:** Rather than a full split, the cleanest UX (minimal complexity) is:
+
+1. **Keep Terminal tab** exactly as-is (interactive with command input + history of all lines including output)
+2. **Change Output tab** to show a separate `outputLines` state — pure stdout/stderr output without the `$ command` prompts and `$ _` cursor lines, populated whenever a script runs
+
+Add new state: `const [outputLines, setOutputLines] = useState<string[]>(["No output yet. Run a file (▶) to see output here."]);`
+
+In `runTFJSCode`'s `onOutput` callback, also push to `outputLines`:
+```typescript
+onOutput: (text, _level) => {
+  // existing terminalLines update ...
+  setOutputLines(prev => [...prev, text]); // pure output, no prompts
+},
+onDone: () => {
+  setOutputLines(prev => [...prev, "─── Run complete ───"]);
+  // ...existing
 }
 ```
 
-**Computing the minimap scale:**
-1. Find the bounding box of all nodes: minX, maxX, minY, maxY (plus 80px padding)
-2. Map node positions into a 200×140 minimap coordinate space
-3. Compute where the current viewport rectangle sits in that coordinate space
+Similarly in `runJavaScript`, push outputs to `outputLines`.
 
-```typescript
-// In BuilderMinimap:
-const MINI_W = 200, MINI_H = 140;
-
-// Compute bounding box of all nodes
-const padding = 80;
-const minX = Math.min(...nodes.map(n => n.x)) - padding;
-const maxX = Math.max(...nodes.map(n => n.x + 180)) + padding;
-const minY = Math.min(...nodes.map(n => n.y)) - padding;
-const maxY = Math.max(...nodes.map(n => n.y + 64)) + padding;
-const worldW = maxX - minX || 800;
-const worldH = maxY - minY || 600;
-
-const scaleX = MINI_W / worldW;
-const scaleY = MINI_H / worldH;
-
-// Project node position
-const miniX = (node.x - minX) * scaleX;
-const miniY = (node.y - minY) * scaleY;
-const miniNodeW = Math.max(180 * scaleX, 4);
-const miniNodeH = Math.max(64 * scaleY, 3);
+In `renderTerminal`, the "Output" tab renders:
+```tsx
+activeTermTab === "Output" ? (
+  <ScrollArea className="flex-1 p-3">
+    <pre className="font-mono text-xs leading-5 whitespace-pre-wrap">
+      {outputLines.map((line, i) => (
+        <div key={i} className={getTermLineClass(line)}>{renderTermLine(line) || "\u00A0"}</div>
+      ))}
+    </pre>
+  </ScrollArea>
+) : (/* current terminal content */)
 ```
 
-**Viewport rectangle** (what portion of the world is visible):
-```typescript
-// The canvas shows world coordinates from:
-// worldVisibleMinX = -pan.x / zoom
-// worldVisibleMinY = -pan.y / zoom
-// worldVisibleW = canvasSize.w / zoom
-// worldVisibleH = canvasSize.h / zoom
-const vpX = (-pan.x / zoom - minX) * scaleX;
-const vpY = (-pan.y / zoom - minY) * scaleY;
-const vpW = (canvasSize.w / zoom) * scaleX;
-const vpH = (canvasSize.h / zoom) * scaleY;
-```
+Add a "Clear Output" button in the Output tab header.
 
-**Click to navigate:**
-```typescript
-const handleMinimapClick = (e: React.MouseEvent<SVGSVGElement>) => {
-  const rect = e.currentTarget.getBoundingClientRect();
-  const mx = e.clientX - rect.left; // minimap coords
-  const my = e.clientY - rect.top;
-  // Convert to world coords
-  const worldX = mx / scaleX + minX;
-  const worldY = my / scaleY + minY;
-  // Set pan so this world point is centered on canvas
-  const newPanX = canvasSize.w / 2 - worldX * zoom;
-  const newPanY = canvasSize.h / 2 - worldY * zoom;
-  setPan({ x: newPanX, y: newPanY });
-};
-```
+Also fix the npm tab: add a message explaining that npm installs are simulated and packages load from CDN at runtime. This sets correct expectations.
 
-**Minimap toggle button:** A small map icon in the canvas toolbar to show/hide the minimap.
-
-**Minimap visibility state:**
-```typescript
-const [showMinimap, setShowMinimap] = useState(true);
-```
-
-**Canvas size tracking:** Use a `ResizeObserver` on `canvasRef` to keep `canvasSize` state updated.
-
-**File:** `src/components/studio/builder/BuilderCanvas.tsx`
-- Add `showMinimap`, `canvasSize` state
-- Add minimap toggle button to toolbar (Map icon from lucide-react)
-- Add `BuilderMinimap` as an inline function component or a new file
-- Pass `canvasRef` size via ResizeObserver
-- Render `<BuilderMinimap />` as absolute overlay in canvas div
-
-### Fix the Connection Drag Race Condition
-
-The `useEffect` at line 317–321 adds a global `window.mouseup` handler that calls `setPendingConnection(null)`. This fires before `handleCanvasMouseUp` gets a chance to do the snap-to-port. We need to remove this effect — the canvas `onMouseUp` and the individual port `onMouseUp` handlers already cover all cases. The global handler was added "just in case" but it's causing the bug.
-
-**Fix:** Remove the `useEffect` that adds `window.addEventListener("mouseup", handleUp)` and instead rely on the canvas `onMouseUp` + port `onPortMouseUp` properly.
-
-Actually looking more carefully — the `handlePortMouseUp` already handles connection on port, and `handleCanvasMouseUp` handles the snap-to-nearest. The global window handler just cleans up if the user releases the mouse outside the canvas entirely (e.g. over a browser tab). We can make it smarter: instead of always canceling, only cancel if mouse is released truly outside the canvas bounds.
-
-**Better fix:** Keep the global handler but check if the mouse is inside the canvas bounds:
-```typescript
-useEffect(() => {
-  const handleUp = (e: MouseEvent) => {
-    const rect = canvasRef.current?.getBoundingClientRect();
-    if (rect && (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom)) {
-      setPendingConnection(null);
-    }
-  };
-  window.addEventListener("mouseup", handleUp);
-  return () => window.removeEventListener("mouseup", handleUp);
-}, []);
-```
-
-This way, releasing inside the canvas goes through `handleCanvasMouseUp` (with snap), and releasing truly outside the browser window cancels the drag cleanly.
+**File:** `src/components/studio/CodeEditor.tsx`
+- Add `outputLines` state (~line 706)
+- Add `setOutputLines` calls in `runTFJSCode` and `runJavaScript`
+- Update `renderTerminal` Output tab section (~line 1939-1963)
 
 ---
 
-## Files to Modify
+## Issue 5: D3 Code Editor in the Dashboard
+
+**Design:** Add a "Code" mode toggle to the Dashboard. When toggled, the Marks panel area (right sidebar) is replaced by a Monaco editor where users write D3.js visualization code. The `ChartArea` is replaced by an `<svg>` element rendered by the D3 code. A "Run" button executes the code and renders the D3 output in the chart area.
+
+**Why D3 in a browser iframe:** D3 manipulates the DOM directly — it can't work inside a `new Function()` sandbox the same way. The cleanest approach:
+- Render a sandboxed `<iframe>` with `srcdoc` containing an HTML page that loads D3 from CDN and runs the user's code
+- The iframe has a fixed `width` and `height` matching the chart area
+- The user's D3 code targets `d3.select('#chart')` and the iframe's body contains `<svg id="chart" width="100%" height="100%">`
+
+**UI layout in "Code" mode:**
+```
+┌─────────────────────────────────────────────┬──────────────────┐
+│  [Drag-Drop Mode] [Code Mode ●]             │  Run ▶           │
+├────────────────────────┬────────────────────┤                  │
+│  Monaco Editor         │  D3 Canvas (iframe)│                  │
+│  (write D3 code here)  │  <svg output>      │                  │
+│                        │                    │                  │
+└────────────────────────┴────────────────────┘
+```
+
+**Actually simpler layout** — keep the existing shelf/marks layout but replace the chart area with the split Monaco+iframe view:
+
+```
+┌── Columns shelf ────────────────────────────────────────────┐
+├── Rows shelf ───────────────────────────────────────────────┤
+├── Chart Title bar  [Drag] [Code ●]                          ┤
+├── Left: Monaco (D3 code)  │  Right: iframe D3 render ───────┤
+└─────────────────────────────────────────────────────────────┘
+```
+
+**Implementation:**
+
+In `Dashboard.tsx`:
+1. Add `dashMode: "visual" | "code"` state (default `"visual"`)
+2. Add `d3Code` state with a default D3 starter:
+```typescript
+const DEFAULT_D3_CODE = `// D3.js Visualization
+// Available: d3, svg (your canvas element)
+// Width/height available as: width, height
+
+const margin = { top: 20, right: 30, bottom: 40, left: 50 };
+const w = width - margin.left - margin.right;
+const h = height - margin.top - margin.bottom;
+
+const g = d3.select(svg)
+  .append('g')
+  .attr('transform', \`translate(\${margin.left},\${margin.top})\`);
+
+// Sample dataset
+const data = [
+  { label: 'A', value: 30 },
+  { label: 'B', value: 80 },
+  { label: 'C', value: 45 },
+  { label: 'D', value: 60 },
+  { label: 'E', value: 20 },
+  { label: 'F', value: 90 },
+  { label: 'G', value: 55 },
+];
+
+const x = d3.scaleBand().domain(data.map(d => d.label)).range([0, w]).padding(0.3);
+const y = d3.scaleLinear().domain([0, d3.max(data, d => d.value)]).nice().range([h, 0]);
+
+g.append('g').attr('transform', \`translate(0,\${h})\`).call(d3.axisBottom(x));
+g.append('g').call(d3.axisLeft(y));
+
+g.selectAll('.bar')
+  .data(data)
+  .join('rect')
+  .attr('class', 'bar')
+  .attr('x', d => x(d.label))
+  .attr('y', d => y(d.value))
+  .attr('width', x.bandwidth())
+  .attr('height', d => h - y(d.value))
+  .attr('fill', '#6366f1')
+  .attr('rx', 4);
+`;
+```
+
+3. Add `d3Output` state and `runD3Code` function that builds an iframe `srcdoc`:
+```typescript
+const buildIframeSrc = (code: string, width: number, height: number) => `
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: transparent; overflow: hidden; }
+    svg { display: block; }
+    text { font-family: system-ui, sans-serif; font-size: 11px; fill: #94a3b8; }
+    .domain, .tick line { stroke: #334155; }
+  </style>
+</head>
+<body>
+  <svg id="chart" width="${width}" height="${height}"></svg>
+  <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+  <script>
+    const svg = document.getElementById('chart');
+    const width = ${width};
+    const height = ${height};
+    try {
+      ${code}
+    } catch(e) {
+      d3.select('body').append('div').style('color','#f87171').style('padding','16px').style('font-family','monospace').style('font-size','12px').text('Error: ' + e.message);
+    }
+  </script>
+</body>
+</html>
+`;
+```
+
+4. In the chart area, when `dashMode === "code"`, render:
+   - Left half: Monaco editor (`<Editor>` from `@monaco-editor/react`) with the D3 code
+   - Right half: `<iframe>` with `srcDoc={iframeSrc}` + a "Run ▶" button that rebuilds `iframeSrc`
+   - The iframe rerenders only when user clicks "Run" (not live, to avoid thrashing D3)
+
+5. Add mode toggle buttons in the Chart Title bar area.
+
+**File:** `src/components/studio/Dashboard.tsx` — add `dashMode`, `d3Code`, `iframeSrc` state; add mode toggle; conditionally render the code+preview split view.
+
+---
+
+## Summary of Files to Modify
 
 | File | Changes |
 |---|---|
-| `src/components/studio/CodeEditor.tsx` | Add `trainingData`/`showTrainingChart` state; add `TrainingChart` component; modify `runTFJSCode` onOutput to parse epoch data; add chart to `renderTerminal()` |
-| `src/components/studio/builder/BuilderCanvas.tsx` | Add `showMinimap`/`canvasSize` state; fix global mouseup handler; add minimap toggle to toolbar; add `BuilderMinimap` component; wire canvas size via ResizeObserver; render minimap overlay |
+| `public/tfjs-worker.js` | Fix `const tf = require(...)` → `const tf = tf` TDZ bug |
+| `src/components/studio/CodeEditor.tsx` | Expand `EpochDataPoint`; update `TrainingChart` with val lines + toggles; update epoch regex; add `outputLines` state; wire Output tab |
+| `src/components/studio/builder/BuilderCanvas.tsx` | Add minimap drag support for viewport rectangle |
+| `src/components/studio/Dashboard.tsx` | Add "Code" mode with Monaco + D3 iframe sandbox |
+
+## Files to Create
+
+None — all changes to existing files.
 
 ## Implementation Order
 
-1. Fix connection drag race condition in `BuilderCanvas.tsx` (small targeted fix)
-2. Add minimap in `BuilderCanvas.tsx`
-3. Add live training chart in `CodeEditor.tsx`
-
-## Technical Notes
-
-- **Minimap with CSS color classes:** Node `def.color` is a Tailwind class string like `"bg-blue-500/20 border-blue-500/50"`. We can't use CSS class names to get actual colors in SVG. Instead we'll use a fixed color palette keyed by node category (e.g., all conv nodes → blue, all activation nodes → green, etc.) with hardcoded hex values for the minimap rects.
-- **Training chart pattern match:** The default `train.js` logs `Epoch N/M — loss: X — accuracy: Y%`. The regex `Epoch\s+(\d+).*?loss:\s*([\d.]+).*?acc(?:uracy)?:\s*([\d.]+)` matches this. For TF.js which logs `acc` not `accuracy`, both patterns are handled.
-- **Chart height:** The training chart panel is `h-48` (192px), shown only when `showTrainingChart && trainingData.length >= 1`. It animates in smoothly.
-- **Recharts is already installed** (version 2.15.4) — no new dependencies needed.
-- **State persistence is confirmed working** — the CSS display:none approach in Studio.tsx is correct and already implemented. Switching between Code Editor and Model Builder preserves state.
+1. `public/tfjs-worker.js` — fix TF.js TDZ bug (unblocks training)
+2. `src/components/studio/CodeEditor.tsx` — val loss/acc lines + toggles in chart; separate Output tab
+3. `src/components/studio/builder/BuilderCanvas.tsx` — minimap drag
+4. `src/components/studio/Dashboard.tsx` — D3 code mode
