@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect, useRef, useMemo } from "react";
 import { Link } from "react-router-dom";
 import { useTheme } from "@/hooks/use-theme";
 import {
@@ -101,7 +101,7 @@ const bottomIcons: { id: StudioView; icon: typeof User; label: string }[] = [
   { id: "settings", icon: Settings, label: "Settings (⌘,)" },
 ];
 
-// ─── Shared dataset type (lifted to Studio level for DataHub → Dashboard sharing) ───
+// ─── Shared dataset type ────────────────────────────────────────────────────
 export interface SharedDataset {
   name: string;
   headers: string[];
@@ -109,9 +109,26 @@ export interface SharedDataset {
   records: Record<string, string | number>[];
 }
 
+// ─── Data source: a single loaded file with metadata ────────────────────────
+export interface DataSource extends SharedDataset {
+  id: string;           // unique per source
+  folderPath?: string;  // folder label if from a folder
+  addedAt: number;      // Date.now()
+}
+
+// ─── Registry: all loaded data sources + the active one ─────────────────────
+export interface DataRegistry {
+  sources: DataSource[];
+  activeId: string | null;
+}
+
 const Studio = () => {
   const [activeView, setActiveView] = useState<StudioView>("code");
-  const [sharedDataset, setSharedDataset] = useState<SharedDataset | null>(null);
+  const [dataRegistry, setDataRegistry] = useState<DataRegistry>({ sources: [], activeId: null });
+  const activeDataset = useMemo<DataSource | null>(
+    () => dataRegistry.sources.find(s => s.id === dataRegistry.activeId) ?? null,
+    [dataRegistry]
+  );
   const { theme, setTheme, resolvedTheme } = useTheme();
   const [editorInfo, setEditorInfo] = useState({ line: 1, col: 1, language: "Python" });
   const [generatedCode, setGeneratedCode] = useState<string | null>(null);
@@ -356,16 +373,17 @@ const Studio = () => {
               editorSettings={editorSettings}
               onEditorSettingsChange={setEditorSettings}
               showCopilot={activeView === "copilot"}
+              sharedDataset={activeDataset}
             />
           </div>
           <div style={{ display: activeView === "model" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
-            <ModelBuilderView onGenerateCode={handleGenerateCode} />
+            <ModelBuilderView onGenerateCode={handleGenerateCode} sharedDataset={activeDataset} />
           </div>
           <div style={{ display: activeView === "data" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
-            <DataHubView onDatasetChange={setSharedDataset} />
+            <DataHubView dataRegistry={dataRegistry} onDataRegistryChange={setDataRegistry} />
           </div>
           <div style={{ display: activeView === "dashboard" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
-            <DashboardView sharedDataset={sharedDataset} />
+            <DashboardView sharedDataset={activeDataset} />
           </div>
           <div style={{ display: activeView === "deploy" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
             <DeploymentView />
