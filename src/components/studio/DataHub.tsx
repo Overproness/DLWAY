@@ -219,20 +219,29 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
     setIsLoading(false);
   };
 
-  // ─── Open folder picker ───────────────────────────────────────────────────
+  // ─── Open folder picker (recursive, 2 levels deep) ─────────────────────
   const handleOpenFolder = async () => {
     setIsLoading(true);
     try {
       if ("showDirectoryPicker" in window) {
         const dirHandle = await (window as any).showDirectoryPicker();
         let firstLoaded: LoadedFile | null = null;
-        for await (const [, handle] of dirHandle.entries()) {
-          if (handle.kind === "file") {
-            const file = await handle.getFile();
-            const { loaded } = await addFile(file, dirHandle.name);
-            if (loaded && !firstLoaded) firstLoaded = loaded;
+
+        const scanDir = async (handle: any, folderPath: string, depth: number) => {
+          if (depth > 2) return;
+          for await (const [name, entry] of handle.entries()) {
+            if (entry.kind === "file") {
+              const file = await entry.getFile();
+              const { loaded } = await addFile(file, folderPath);
+              if (loaded && !firstLoaded) firstLoaded = loaded;
+            } else if (entry.kind === "directory" && depth < 2) {
+              await scanDir(entry, `${folderPath}/${name}`, depth + 1);
+            }
           }
-        }
+        };
+
+        await scanDir(dirHandle, dirHandle.name, 0);
+
         if (firstLoaded) {
           setSelectedInternalFile(firstLoaded);
           if (firstLoaded.parsed) {

@@ -13,7 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import {
   ZoomIn, ZoomOut, Maximize, Grid3X3, Lock, Unlock,
   Code, CheckCircle, LayoutGrid, Undo2, Redo2, Trash2,
-  Upload, Download, X, Map as MapIcon, Database
+  Upload, Download, X, Map as MapIcon, Database, Play
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -211,6 +211,7 @@ interface BuilderCanvasProps {
 }
 
 export function BuilderCanvas({ onGenerateCode, sharedDataset }: BuilderCanvasProps) {
+  const [hoveredInputNode, setHoveredInputNode] = useState<string | null>(null);
   const [nodes, setNodes] = useState<BuilderNodeData[]>([]);
   const [connections, setConnections] = useState<Connection[]>([]);
   const [selectedNodes, setSelectedNodes] = useState<Set<string>>(new Set());
@@ -793,6 +794,20 @@ export function BuilderCanvas({ onGenerateCode, sharedDataset }: BuilderCanvasPr
             <Button size="sm" className="h-7 text-xs gap-1 bg-primary text-primary-foreground" onClick={handleGenerateCode}>
               <Code className="h-3 w-3" /> Generate Code
             </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 text-xs gap-1 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10"
+              onClick={() => {
+                const code = generateTFJSCode(nodes, connections, sharedDataset);
+                onGenerateCode?.(code);
+                window.dispatchEvent(new CustomEvent("studio:runCode"));
+                toast.success("Training started — check terminal for output");
+              }}
+              disabled={nodes.length === 0}
+            >
+              <Play className="h-3 w-3" /> Train
+            </Button>
             <Badge variant="outline" className="text-[10px] h-5 ml-1">
               {nodes.length} nodes · {connections.length} edges
             </Badge>
@@ -898,15 +913,64 @@ export function BuilderCanvas({ onGenerateCode, sharedDataset }: BuilderCanvasPr
 
             {/* Nodes */}
             {nodes.map(node => (
-              <BuilderNode
+              <div
                 key={node.id}
-                node={node}
-                selected={selectedNodes.has(node.id)}
-                isPendingConnection={!!pendingConnection}
-                onMouseDown={(e) => handleNodeMouseDown(e, node.id)}
-                onPortMouseDown={(portIdx, isOutput) => (e: React.MouseEvent) => handlePortMouseDown(e, node.id, portIdx, isOutput)}
-                onPortMouseUp={(portIdx, isOutput) => handlePortMouseUp(node.id, portIdx, isOutput)}
-              />
+                className="relative"
+                onMouseEnter={() => { if (node.type === "input") setHoveredInputNode(node.id); }}
+                onMouseLeave={() => setHoveredInputNode(null)}
+              >
+                <BuilderNode
+                  node={node}
+                  selected={selectedNodes.has(node.id)}
+                  isPendingConnection={!!pendingConnection}
+                  onMouseDown={(e) => handleNodeMouseDown(e, node.id)}
+                  onPortMouseDown={(portIdx, isOutput) => (e: React.MouseEvent) => handlePortMouseDown(e, node.id, portIdx, isOutput)}
+                  onPortMouseUp={(portIdx, isOutput) => handlePortMouseUp(node.id, portIdx, isOutput)}
+                />
+                {/* Data preview tooltip on Input node hover */}
+                {hoveredInputNode === node.id && node.type === "input" && sharedDataset && (
+                  <div
+                    className="absolute z-50 bg-popover border border-studio-border rounded-lg shadow-xl p-3 pointer-events-none"
+                    style={{ left: 190, top: -10, width: 320, maxHeight: 220 }}
+                  >
+                    <div className="flex items-center gap-1.5 mb-2">
+                      <Database className="h-3 w-3 text-primary" />
+                      <span className="text-xs font-semibold text-foreground">{sharedDataset.name}</span>
+                      <span className="text-[10px] text-muted-foreground ml-auto">
+                        {sharedDataset.records.length} rows × {sharedDataset.headers.length} cols
+                      </span>
+                    </div>
+                    <div className="overflow-x-auto rounded border border-studio-border/50" style={{ maxHeight: 140 }}>
+                      <table className="w-full text-[9px] font-mono" style={{ minWidth: "max-content" }}>
+                        <thead>
+                          <tr className="bg-muted/30">
+                            {sharedDataset.headers.slice(0, 6).map(h => (
+                              <th key={h} className="px-1.5 py-0.5 text-left text-muted-foreground whitespace-nowrap border-r border-studio-border/30 last:border-r-0">{h}</th>
+                            ))}
+                            {sharedDataset.headers.length > 6 && (
+                              <th className="px-1.5 py-0.5 text-muted-foreground/50">+{sharedDataset.headers.length - 6}</th>
+                            )}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {sharedDataset.records.slice(0, 3).map((row, i) => (
+                            <tr key={i} className="border-t border-studio-border/20">
+                              {sharedDataset.headers.slice(0, 6).map(h => (
+                                <td key={h} className="px-1.5 py-0.5 text-muted-foreground/70 whitespace-nowrap max-w-[60px] truncate border-r border-studio-border/20 last:border-r-0">
+                                  {String(row[h] ?? "")}
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <div className="mt-1.5 text-[9px] text-muted-foreground/60">
+                      Input shape: [{sharedDataset.headers.length}]
+                    </div>
+                  </div>
+                )}
+              </div>
             ))}
           </div>
 
