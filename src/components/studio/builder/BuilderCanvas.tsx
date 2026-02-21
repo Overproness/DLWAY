@@ -1,19 +1,23 @@
 // Core types and main canvas component for N8N-style model builder
 
-import { useState, useCallback, useRef, useEffect } from "react";
+import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { getLayerDef, getDefaultConfig } from "./layerRegistry";
 import { BuilderNode } from "./BuilderNode";
 import { ConnectionLine } from "./ConnectionLine";
 import { LayerPalette } from "./LayerPalette";
 import { PropertiesPanel } from "./PropertiesPanel";
 import { generateTFJSCode } from "./tfCodeGenerator";
+import { estimateModelResources, formatNumber, formatBytes, getResourceStatus, type ModelEstimate } from "./resourceEstimator";
 import { TEMPLATES, instantiateTemplate } from "./templates";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter
+} from "@/components/ui/dialog";
+import {
   ZoomIn, ZoomOut, Maximize, Grid3X3, Lock, Unlock,
   Code, CheckCircle, LayoutGrid, Undo2, Redo2, Trash2,
-  Upload, Download, X, Map as MapIcon, Database, Play
+  Upload, Download, X, Map as MapIcon, Database, Play, AlertTriangle
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -678,6 +682,15 @@ export function BuilderCanvas({ onGenerateCode, sharedDataset }: BuilderCanvasPr
     }
   }, [nodes, connections]);
 
+  // ─── Resource estimation (recalculated on graph changes) ─────────────────
+  const modelEstimate = useMemo<ModelEstimate | null>(() => {
+    if (nodes.length === 0) return null;
+    return estimateModelResources(nodes, connections);
+  }, [nodes, connections]);
+
+  // Pre-train warning dialog state
+  const [showResourceWarning, setShowResourceWarning] = useState(false);
+
   // ─── Auto-generate TF.js code whenever nodes/connections change ──────────
   useEffect(() => {
     if (nodes.length === 0) return;
@@ -799,6 +812,11 @@ export function BuilderCanvas({ onGenerateCode, sharedDataset }: BuilderCanvasPr
               variant="outline"
               className="h-7 text-xs gap-1 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10"
               onClick={() => {
+                // Pre-train resource check
+                if (modelEstimate && modelEstimate.warnings.length > 0) {
+                  setShowResourceWarning(true);
+                  return;
+                }
                 const code = generateTFJSCode(nodes, connections, sharedDataset);
                 onGenerateCode?.(code);
                 window.dispatchEvent(new CustomEvent("studio:runCode"));
@@ -808,6 +826,21 @@ export function BuilderCanvas({ onGenerateCode, sharedDataset }: BuilderCanvasPr
             >
               <Play className="h-3 w-3" /> Train
             </Button>
+            {/* Resource estimate summary */}
+            {modelEstimate && modelEstimate.totalParams > 0 && (
+              <Badge
+                variant="outline"
+                className={`text-[10px] h-5 ml-1 gap-1 ${
+                  getResourceStatus(modelEstimate.estimatedVRAMBytes, 0) === "red"
+                    ? "border-red-500/40 text-red-400"
+                    : getResourceStatus(modelEstimate.estimatedVRAMBytes, 0) === "yellow"
+                    ? "border-yellow-500/40 text-yellow-400"
+                    : "border-emerald-500/40 text-emerald-400"
+                }`}
+              >
+                {formatNumber(modelEstimate.totalParams)} params · ~{formatBytes(modelEstimate.estimatedVRAMBytes)}
+              </Badge>
+            )}
             <Badge variant="outline" className="text-[10px] h-5 ml-1">
               {nodes.length} nodes · {connections.length} edges
             </Badge>
@@ -1004,6 +1037,7 @@ export function BuilderCanvas({ onGenerateCode, sharedDataset }: BuilderCanvasPr
           node={selectedNode}
           onUpdateConfig={(key, value) => updateNodeConfig(selectedNode.id, key, value)}
           onDelete={() => removeNodes(new Set([selectedNode.id]))}
+          layerEstimate={modelEstimate?.perLayerParams.get(selectedNode.id) ?? null}
         />
       )}
 
@@ -1051,6 +1085,66 @@ export function BuilderCanvas({ onGenerateCode, sharedDataset }: BuilderCanvasPr
           </div>
         </div>
       )}
+
+      {/* Pre-train resource warning dialog */}
+      <Dialog open={showResourceWarning} onOpenChange={setShowResourceWarning}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <AlertTriangle className="h-5 w-5 text-yellow-400" />
+              Resource Warning
+            </DialogTitle>
+            <DialogDescription>
+              This model may require significant resources to train in the browser.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 text-sm">
+            {modelEstimate && (
+              <>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <span className="text-muted-foreground">Parameters:</span>
+                  <span className="font-mono">{formatNumber(modelEstimate.totalParams)}</span>
+                  <span className="text-muted-foreground">Est. VRAM:</span>
+                  <span className="font-mono">{formatBytes(modelEstimate.estimatedVRAMBytes)}</span>
+                </div>
+                {modelEstimate.warnings.length > 0 && (
+                  <div className="bg-yellow-500/10 border border-yellow-500/20 rounded-md p-2.5 space-y-1">
+                    {modelEstimate.warnings.map((w, i) => (
+                      <p key={i} className="text-[11px] text-yellow-400">⚠ {w}</p>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+            <div className="text-[11px] text-muted-foreground space-y-1">
+              <p>Suggestions to reduce resource usage:</p>
+              <ul className="list-disc pl-4 space-y-0.5">
+                <li>Reduce layer sizes (fewer units/filters)</li>
+                <li>Use a smaller batch size</li>
+                <li>Remove or simplify layers</li>
+                <li>Use a simpler model architecture</li>
+              </ul>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" size="sm" onClick={() => setShowResourceWarning(false)}>Cancel</Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="border-yellow-500/30 text-yellow-400 hover:bg-yellow-500/10"
+              onClick={() => {
+                setShowResourceWarning(false);
+                const code = generateTFJSCode(nodes, connections, sharedDataset);
+                onGenerateCode?.(code);
+                window.dispatchEvent(new CustomEvent("studio:runCode"));
+                toast.success("Training started — check terminal for output");
+              }}
+            >
+              Run Anyway
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
