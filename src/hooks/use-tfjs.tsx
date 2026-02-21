@@ -2,6 +2,17 @@ import { useRef, useState, useCallback, useEffect } from "react";
 
 export type TFJSStatus = "loading" | "ready" | "running" | "error";
 
+export interface ResourceStats {
+  numTensors: number;
+  numBytes: number;
+  numDataBuffers: number;
+  numBytesInGPU: number;
+  numBytesInGPUAllocated: number;
+  numBytesInGPUFree: number;
+  backend: string;
+  unreliable: boolean;
+}
+
 interface RunOptions {
   onOutput: (text: string, level?: string) => void;
   onError: (text: string) => void;
@@ -14,6 +25,7 @@ export function useTFJS() {
   const callbacksRef = useRef<Map<string, RunOptions>>(new Map());
   const runIdCounter = useRef(0);
   const [backendInfo, setBackendInfo] = useState<string>("");
+  const [resourceStats, setResourceStats] = useState<ResourceStats | null>(null);
 
   useEffect(() => {
     let worker: Worker;
@@ -22,7 +34,7 @@ export function useTFJS() {
       workerRef.current = worker;
 
       worker.onmessage = (e) => {
-        const { type, text, id, level } = e.data;
+        const { type, text, id, level, data } = e.data;
 
         if (type === "ready") {
           setStatus("ready");
@@ -36,6 +48,10 @@ export function useTFJS() {
           setBackendInfo(text);
           return;
         }
+        if (type === "resource-stats") {
+          setResourceStats(data as ResourceStats);
+          return;
+        }
 
         const cb = id ? callbacksRef.current.get(id) : null;
 
@@ -43,7 +59,6 @@ export function useTFJS() {
           if (cb) {
             cb.onOutput(text, level);
           } else {
-            // Broadcast to all active callbacks (for status/init messages)
             callbacksRef.current.forEach((callbacks) => {
               callbacks.onOutput(text, level);
             });
@@ -94,5 +109,5 @@ export function useTFJS() {
     setStatus("loading");
   }, []);
 
-  return { status, runCode, backendInfo, terminate };
+  return { status, runCode, backendInfo, resourceStats, terminate };
 }
