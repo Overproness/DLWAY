@@ -1,232 +1,156 @@
 
-# Plan: Fix 6 Issues Across Code Editor, Data Hub, and Model Builder
 
-## Issue Analysis
+# Plan: Fix 5 Bugs + Add Data Preview Overlay + Train Button + Dashboard Data Awareness
 
-### Bug 1: `ReferenceError: Cannot access 'tf' before initialization`
-**Root cause**: In `public/tfjs-worker.js` line 151, the regex replacement for `const tf = require('@tensorflow/tfjs')` produces:
-```js
-const tf = (typeof tf !== 'undefined' ? tf : globalThis.tf);
-```
-This is a **Temporal Dead Zone (TDZ)** bug — `const tf` is being declared, but the initializer immediately references `tf` in the same statement. The TDZ means `tf` is in scope but not yet initialized, so `typeof tf` throws `ReferenceError` before the check even runs.
+## Issues to Fix
 
-**Fix**: Change the replacement so it doesn't redeclare `tf` at all — just reference the global `tf` directly:
-```js
-.replace(
-  /(?:const|let|var)\s+(\w+)\s*=\s*require\(['"](?:@tensorflow\/tfjs|@tensorflow\/tfjs-core)['"]\)\s*;?/gm,
-  "/* tf is available globally */\nconst $1 = globalThis.tf;"
-)
-```
-Using `globalThis.tf` directly is TDZ-safe since it doesn't reference the variable being declared.
+### 1. Model Builder auto-switches to Code Editor on every node change
+**Root cause**: `handleGenerateCode` in `Studio.tsx` (line 152-155) calls `setActiveView("code")` every time code is generated. The `useEffect` in `BuilderCanvas` calls `onGenerateCode` on every node/connection change, which triggers the view switch.
 
-Also, the code file is `.js` but the content has `import torch` (PyTorch). That's the **Model Builder code generation** issue — separate fix.
+**Fix**: Remove `setActiveView("code")` from `handleGenerateCode`. The generated code should silently update the file without switching views. Only show a toast on manual "Generate Code" button click.
+
+**File**: `src/pages/Studio.tsx` line 152-155
 
 ---
 
-### Bug 2: TF.js template should auto-install & run on selection
-**Current behavior**: User clicks "TensorFlow.js + WebGPU" on the welcome screen → files are loaded → nothing else happens. The user has to manually open terminal and type commands.
+### 2. `require is not defined` when running `node src/train.js`
+**Root cause**: The JS sandbox's `require` function resolves `./model` by stripping `./` to get `model`, then looks up `fileContents["model"]`. But the file is stored as `src/model.js`. The require resolver doesn't account for:
+- The calling file's directory (e.g., `src/`)
+- File extension resolution (`.js`, `.ts`)
 
-**Fix**: In `loadTemplate("tensorflow")`, immediately after loading files, fire off a simulated `npm install` and show progress in the terminal. Open the terminal automatically, run the install sequence, then show a "Ready to train" message. This way the user sees installation progress while they explore the files.
+**Fix**: Update the `require` function in `runJavaScript` to:
+1. Resolve paths relative to the currently executing file's directory
+2. Try appending `.js`, `.ts`, `/index.js` if exact match fails
 
 ```typescript
-const loadTemplate = (key) => {
-  // ... existing file loading ...
-  setProjectOpened(true);
-  
-  if (key === "tensorflow") {
-    // Auto-install and show progress
-    setTerminalOpen(true);
-    setActiveTermTab("Terminal");
-    simulateTFJSInstall(); // fires npm install @tensorflow/tfjs sequence
+require: (mod: string) => {
+  if (mod.startsWith("./") || mod.startsWith("../")) {
+    // Resolve relative to the executing file's directory
+    const dir = filename.includes("/") ? filename.substring(0, filename.lastIndexOf("/")) : "";
+    const candidates = [
+      dir ? `${dir}/${mod.replace(/^\.\//, "")}` : mod.replace(/^\.\//, ""),
+    ];
+    // Try with extensions
+    const base = candidates[0];
+    const tries = [base, `${base}.js`, `${base}.ts`, `${base}/index.js`];
+    for (const path of tries) {
+      if (fileContents[path]) {
+        // execute module...
+      }
+    }
   }
-};
-```
-
-The install simulation uses the existing `handleNpmCommand` machinery.
-
----
-
-### Bug 3: Open Folder shows no files
-**Root cause**: In `openFolder()` (CodeEditor.tsx line 843), the loop reads the folder using `dir.entries()` and pushes files into `files: FileItem[]` and `contents: Record<string, string>`. However, for files directly in the folder root, the key in `contents` is just `name` (e.g. `"model.js"`). But for nested files, it's `"src/model.js"`. The `activeFile` is set to the first key of `contents` — this might be `"model.js"` — but the `fileTree` uses `name` without the folder prefix, so the explorer can't find it.
-
-**Real bug**: The `fileTree` is not structured as a proper tree from the folder scan. Files in subfolders are stored in `fileTree` as a flat `FileItem` without path info. The explorer renders based on `fileTree`, but the `fileContents` uses the full path as key. The disconnect means files show in `fileContents` but the explorer tree is wrong.
-
-**Fix**: Restructure `openFolder` to build the `fileTree` properly from the scanned directory, ensuring that `item.name` in the tree matches the keys used in `fileContents`. Also ensure the first file displayed is actually a real file with content.
-
-Additionally add a `webkitdirectory` attribute for the folder fallback input, and recursively scan 2 levels deep (not just 1).
-
----
-
-### Bug 4: Large `.txt` file crashes Data Hub (the SIGILL / "Aw Snap")
-**Root cause**: The GloVe `.txt` file is likely hundreds of MB. `addFile()` in DataHub.tsx calls `file.text()` synchronously on any `.txt` extension (line 168-172). This reads the entire file into a JS string in memory, which for a 800MB GloVe file, immediately exhausts the browser tab's memory → SIGILL (illegal instruction, OOM kill by OS).
-
-**Fix**: Add a **file size guard** in `addFile()`. If the file is > 50MB, skip reading its text content and mark it as `"binary"` type regardless of extension. Show a warning toast.
-
-```typescript
-const MAX_READ_SIZE = 50 * 1024 * 1024; // 50 MB
-
-if ((isCsv || isTsv || isJson || isTxt) && file.size <= MAX_READ_SIZE) {
-  const text = await file.text();
-  // ... parse etc
-} else if (file.size > MAX_READ_SIZE) {
-  toast({ title: "File too large", description: `${file.name} (${formatBytes(file.size)}) is too large to preview. Max 50 MB.` });
 }
 ```
 
+**File**: `src/components/studio/CodeEditor.tsx` lines 1064-1081
+
 ---
 
-### Bug 5: Model Builder generates PyTorch (Python) code, not TF.js, and the file is `.js`
-**Two sub-issues**:
-1. **Wrong language**: `codeGenerator.ts` generates PyTorch Python code (`import torch`, `nn.Module`, etc.) but the file is named `generated_model.js`.
-2. **Manual button press**: User wants live code generation as they drag nodes.
+### 3. Data Hub folder open only shows root files, not subfolders
+**Root cause**: `handleOpenFolder` in `DataHub.tsx` (line 229) only iterates `dirHandle.entries()` one level deep — it skips entries with `handle.kind === "directory"`.
 
-**Fix for language**: Create a **new `tfCodeGenerator.ts`** that generates TensorFlow.js code using `tf.sequential`, `tf.layers.dense`, etc. Replace the `generatePyTorchCode` call in `BuilderCanvas.tsx` with `generateTFJSCode`. The file will correctly be `.js` with proper TF.js syntax.
-
-**Fix for live generation**: Add a `useEffect` in `BuilderCanvas.tsx` that fires whenever `nodes` or `connections` change, generates the code, and calls `onGenerateCode`. This creates the `generated_model.js` file in the editor automatically without pressing a button. Keep the "Generate Code" button for explicit manual trigger + toast feedback.
+**Fix**: Add recursive scanning for subdirectories (2 levels deep):
 
 ```typescript
-// Auto-generate on every change
-useEffect(() => {
-  if (nodes.length === 0) return;
-  const code = generateTFJSCode(nodes, connections, sharedDataset);
-  onGenerateCode?.(code);
-}, [nodes, connections]);
+for await (const [name, handle] of dirHandle.entries()) {
+  if (handle.kind === "file") {
+    // ... existing file handling
+  } else if (handle.kind === "directory") {
+    // Recurse into subdirectory
+    for await (const [subName, subHandle] of handle.entries()) {
+      if (subHandle.kind === "file") {
+        const file = await subHandle.getFile();
+        await addFile(file, `${dirHandle.name}/${name}`);
+      }
+    }
+  }
+}
 ```
 
-The `generated_model.js` file gets created/updated in CodeEditor via the existing `generatedCode` effect.
+**File**: `src/components/studio/DataHub.tsx` lines 222-248
 
 ---
 
-### Bug 6: Welcome screen lacks "Recent Projects" — user has to re-open folder every time
-**Current state**: `ProjectOpenScreen` renders Open Folder / Open File(s) / 4 templates. No recent projects.
+### 4. Dashboard field list always shows hardcoded mock data dimensions/measures
+**Root cause**: Line 478 passes `dimensions` and `measures` from `mockData.ts` to `FieldList`, regardless of whether a `sharedDataset` is loaded.
 
-**Fix**: Use `localStorage` to persist recently opened template choices and opened project names. On the welcome screen, show a "Recent" section above the templates. Since we can't re-open actual local folders (File System Access API doesn't persist handles across page reloads without explicit permission), we persist templates and their configurations.
-
-**Implementation**:
-- On `loadTemplate(key)`, save `{ key, name, timestamp }` to `localStorage` under `"studio:recentProjects"`.
-- `ProjectOpenScreen` reads this on mount and shows up to 3 recent items.
-- Clicking a recent item calls `onTemplate(key)` with the saved key.
-- For folder opens: persist `projectName` and the template key `"folder"`, show it in recents with a folder icon.
+**Fix**: When `sharedDataset` is present, derive dimensions and measures from the dataset columns instead of using mock data. Numeric columns become measures, string columns become dimensions. Show a notice when the dataset has no visualizable data (all text, etc.).
 
 ```typescript
-// In ProjectOpenScreen:
-const [recents, setRecents] = useState<RecentProject[]>(() => {
-  try { return JSON.parse(localStorage.getItem("studio:recentProjects") || "[]"); }
-  catch { return []; }
-});
+const { activeDimensions, activeMeasures } = useMemo(() => {
+  if (!sharedDataset) return { activeDimensions: dimensions, activeMeasures: measures };
+  const dims: Field[] = [];
+  const meas: Field[] = [];
+  sharedDataset.headers.forEach(h => {
+    const type = detectColType(sharedDataset, h);
+    if (type === "float64") {
+      meas.push({ name: h, type: "measure", id: h });
+    } else {
+      dims.push({ name: h, type: "dimension", id: h });
+    }
+  });
+  return { activeDimensions: dims, activeMeasures: meas };
+}, [sharedDataset]);
 ```
+
+Also update the chart data aggregation to use `sharedDataset.records` instead of `rawData` when a dataset is active. Show a fallback message when data isn't chartable.
+
+**File**: `src/components/studio/Dashboard.tsx` lines 448-478
 
 ---
 
-## Files to Modify
+### 5. Add data preview tooltip on Input node hover in Model Builder
+When hovering over an Input node and `sharedDataset` is present, show a floating tooltip with:
+- Dataset name and shape
+- First 3 rows as a mini table
+- Column names with types
+
+Implementation: Add hover state tracking in `BuilderCanvas` and render a positioned tooltip div near the hovered Input node.
+
+**File**: `src/components/studio/builder/BuilderCanvas.tsx`
+
+---
+
+### 6. Add "Train" button in Model Builder toolbar
+Add a button next to "Generate Code" that:
+1. Generates TF.js code
+2. Dispatches `studio:runCode` event (or calls a new callback prop)
+3. Does NOT switch views — training output streams to Code Editor terminal in background
+
+This requires a new `onRunCode` callback prop from Studio, or we can use the existing event system.
+
+**Files**: `src/components/studio/builder/BuilderCanvas.tsx`, `src/pages/Studio.tsx`
+
+---
+
+### 7. Add data usage guide in Dashboard code mode
+When in Code mode with a dataset loaded, show a collapsible "How to use your data" guide panel explaining:
+- `hubData` is an array of objects, one per row
+- `dataHeaders` lists column names
+- Example: `hubData.map(d => d.column_name)`
+- How to aggregate, filter, map data for D3 charts
+
+**File**: `src/components/studio/Dashboard.tsx`
+
+---
+
+## Summary of Changes
 
 | File | Changes |
 |---|---|
-| `public/tfjs-worker.js` | Fix TDZ bug in `require('@tensorflow/tfjs')` regex replacement |
-| `src/components/studio/CodeEditor.tsx` | 1. Auto-run `npm install` after TF template load; 2. Fix `openFolder` to build correct fileTree with paths; 3. Add localStorage recent projects to `ProjectOpenScreen`; 4. Save recents on template load / folder open |
-| `src/components/studio/DataHub.tsx` | Add 50MB file size guard in `addFile()` |
-| `src/components/studio/builder/codeGenerator.ts` | Rename to keep (or keep as PyTorch reference) |
-| `src/components/studio/builder/tfCodeGenerator.ts` | **New file**: Generate TF.js `tf.sequential` code |
-| `src/components/studio/builder/BuilderCanvas.tsx` | 1. Import `generateTFJSCode` instead of `generatePyTorchCode`; 2. Add `useEffect` for live auto-generation on node/connection changes; 3. Remove or repurpose the "Generate Code" button |
+| `src/pages/Studio.tsx` | Remove `setActiveView("code")` from `handleGenerateCode`; add `onRunCode` callback for Train button |
+| `src/components/studio/CodeEditor.tsx` | Fix `require()` path resolution to handle directory-relative imports and extension resolution |
+| `src/components/studio/DataHub.tsx` | Add recursive subdirectory scanning in `handleOpenFolder` |
+| `src/components/studio/Dashboard.tsx` | Derive fields from `sharedDataset` when active; show guide in code mode; handle non-chartable data |
+| `src/components/studio/builder/BuilderCanvas.tsx` | Add data preview tooltip on Input node hover; add Train button in toolbar |
 
----
+## Implementation Order
 
-## Technical Details
+1. Fix view-switching bug (Studio.tsx) -- highest impact, 1 line
+2. Fix require resolution (CodeEditor.tsx) -- fixes "require is not defined"
+3. Fix Data Hub folder recursion (DataHub.tsx)
+4. Fix Dashboard field list (Dashboard.tsx) -- derives from dataset
+5. Add data preview overlay (BuilderCanvas.tsx)
+6. Add Train button (BuilderCanvas.tsx + Studio.tsx)
+7. Add data guide in Dashboard code mode (Dashboard.tsx)
 
-### TF.js Code Generator (`tfCodeGenerator.ts`)
-
-The new generator maps node types to `tf.layers.*` calls:
-
-```typescript
-export function generateTFJSCode(nodes, connections, dataset?) {
-  const sorted = topoSort(nodes, connections);
-  const lines = [];
-  
-  lines.push("// Auto-generated TensorFlow.js model");
-  lines.push("// hubData is pre-injected from Data Hub");
-  lines.push("const tf = require('@tensorflow/tfjs');");
-  lines.push("");
-  lines.push("const model = tf.sequential({");
-  lines.push("  layers: [");
-  
-  moduleNodes.forEach((node, i) => {
-    lines.push(`    ${tfLayer(node)},`);
-  });
-  
-  lines.push("  ]");
-  lines.push("});");
-  lines.push("");
-  lines.push("model.compile({");
-  lines.push("  optimizer: tf.train.adam(0.001),");
-  lines.push("  loss: 'categoricalCrossentropy',");
-  lines.push("  metrics: ['accuracy'],");
-  lines.push("});");
-  lines.push("");
-  lines.push("model.summary();");
-  
-  if (dataset) {
-    lines.push(`\n// Dataset: ${dataset.name} (${dataset.records.length} rows)`);
-    lines.push(`// Columns: ${dataset.headers.join(', ')}`);
-  }
-  
-  return lines.join("\n");
-}
-```
-
-Layer mapping for TF.js:
-- `dense` → `tf.layers.dense({ units: N, activation: 'relu' })`
-- `conv2d` → `tf.layers.conv2d({ filters: N, kernelSize: K, activation: 'relu' })`
-- `lstm` → `tf.layers.lstm({ units: N, returnSequences: false })`
-- `dropout` → `tf.layers.dropout({ rate: 0.5 })`
-- `flatten` → `tf.layers.flatten()`
-- `batch_norm` → `tf.layers.batchNormalization()`
-- `embedding` → `tf.layers.embedding({ inputDim: N, outputDim: D })`
-- `max_pool2d` → `tf.layers.maxPooling2d({ poolSize: [2, 2] })`
-- `gru` → `tf.layers.gru({ units: N })`
-
-### Fix for `openFolder` file path resolution
-
-Current code at lines 862-869 stores children with `{ name: cname }` and content at `contents[fullPath]` where `fullPath = "${name}/${cname}"`. But when the explorer renders, it uses `item.name` (= `cname`, e.g. `"model.js"`) for display but the `fileContents` lookup uses the full path. The lookup fails.
-
-Fix: store `fullPath` in the FileItem as a `path` field, or restructure the tree to use full paths as display names. The cleanest fix is to set `setActiveFile(firstFilePath)` where `firstFilePath` is the actual key in `contents`, not just `Object.keys(contents)[0]`.
-
-Looking at the current code more carefully at line 877:
-```typescript
-const firstFile = Object.keys(contents)[0] || "";
-```
-This IS the full path key. The real problem is that `files.length > 0` check might be false if the folder had no non-hidden non-node_modules files, OR the `fileTree` doesn't match the `fileContents` keys.
-
-The actual bug: the explorer renders `item.name` (the short filename), but when you click a file in the explorer, it probably passes `item.name` as the key to look up in `fileContents`. If the content is stored as `"src/model.js"` but the explorer passes `"model.js"`, the lookup fails and the editor shows empty.
-
-Fix: Ensure `FileItem.name` for files inside folders is stored as the full relative path (or add a `path` property that's used for content lookup). Update the explorer click handler to use the full path.
-
-### npm auto-install for TF.js template
-
-After `loadTemplate("tensorflow")` sets `projectOpened(true)`, call:
-```typescript
-setTimeout(() => {
-  // Parse package.json for dependencies
-  handleNpmCommand("npm install");
-}, 300); // small delay to let state settle
-```
-
-This triggers the existing npm install simulation with progress logging.
-
-### Recent projects in localStorage
-
-```typescript
-interface RecentProject {
-  key: keyof typeof TEMPLATES | "folder";
-  name: string;
-  timestamp: number;
-}
-
-function saveRecent(key: string, name: string) {
-  const recents: RecentProject[] = JSON.parse(localStorage.getItem("studio:recentProjects") || "[]");
-  const filtered = recents.filter(r => r.key !== key);
-  const updated = [{ key, name, timestamp: Date.now() }, ...filtered].slice(0, 5);
-  localStorage.setItem("studio:recentProjects", JSON.stringify(updated));
-}
-```
-
-In `ProjectOpenScreen`, render recents above templates when `recents.length > 0`.
