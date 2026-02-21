@@ -4,6 +4,7 @@
 let tfReady = false;
 let tsReady = false;
 let backendName = "cpu";
+let activeRunId = null;
 
 // ── Intercept console in the worker scope ──────────────────────────────────
 const originalConsole = {
@@ -14,8 +15,45 @@ const originalConsole = {
 };
 
 function postOutput(text, level = "log") {
-  self.postMessage({ type: "output", text: String(text), level });
+  self.postMessage({ type: "output", text: String(text), level, id: activeRunId });
 }
+
+// Override global console so TF.js internal calls (model.summary, fit progress) are captured
+self.console = {
+  log: (...args) => {
+    const text = args.map(a => (typeof a === "object" ? JSON.stringify(a, null, 2) : String(a))).join(" ");
+    if (activeRunId) {
+      self.postMessage({ type: "output", text, id: activeRunId });
+    }
+    originalConsole.log(...args);
+  },
+  error: (...args) => {
+    const text = "[error] " + args.map(String).join(" ");
+    if (activeRunId) {
+      self.postMessage({ type: "output", text, id: activeRunId, level: "error" });
+    }
+    originalConsole.error(...args);
+  },
+  warn: (...args) => {
+    const text = "[warn] " + args.map(String).join(" ");
+    if (activeRunId) {
+      self.postMessage({ type: "output", text, id: activeRunId, level: "warn" });
+    }
+    originalConsole.warn(...args);
+  },
+  info: (...args) => {
+    const text = "[info] " + args.map(String).join(" ");
+    if (activeRunId) {
+      self.postMessage({ type: "output", text, id: activeRunId, level: "info" });
+    }
+    originalConsole.info(...args);
+  },
+  group: (...args) => self.console.log(...args),
+  groupEnd: () => {},
+  time: (label) => self.console.log(`timer: ${label}`),
+  timeEnd: (label) => self.console.log(`timer end: ${label}`),
+  table: (data) => self.console.log(JSON.stringify(data, null, 2)),
+};
 
 // ── Load dependencies ──────────────────────────────────────────────────────
 async function init() {
@@ -91,35 +129,7 @@ async function init() {
 
 // ── Run user code ──────────────────────────────────────────────────────────
 async function runUserCode(code, id, isTypeScript, filename) {
-  // Intercept console for this run
-  const outputs = [];
-  const patchedConsole = {
-    log: (...args) => {
-      const text = args.map(a => (typeof a === "object" ? JSON.stringify(a, null, 2) : String(a))).join(" ");
-      outputs.push(text);
-      self.postMessage({ type: "output", text, id });
-    },
-    error: (...args) => {
-      const text = "[error] " + args.map(String).join(" ");
-      outputs.push(text);
-      self.postMessage({ type: "output", text, id, level: "error" });
-    },
-    warn: (...args) => {
-      const text = "[warn] " + args.map(String).join(" ");
-      outputs.push(text);
-      self.postMessage({ type: "output", text, id, level: "warn" });
-    },
-    info: (...args) => {
-      const text = "[info] " + args.map(String).join(" ");
-      outputs.push(text);
-      self.postMessage({ type: "output", text, id, level: "info" });
-    },
-    group: (...args) => patchedConsole.log(...args),
-    groupEnd: () => {},
-    time: (label) => patchedConsole.log(`timer: ${label}`),
-    timeEnd: (label) => patchedConsole.log(`timer end: ${label}`),
-    table: (data) => patchedConsole.log(JSON.stringify(data, null, 2)),
-  };
+  activeRunId = id;
 
   let jsCode = code;
 
@@ -140,14 +150,14 @@ async function runUserCode(code, id, isTypeScript, filename) {
     } catch (e) {
       self.postMessage({ type: "output", text: `TypeScript error: ${e.message}`, id, level: "error" });
       self.postMessage({ type: "done", id });
+      activeRunId = null;
       return;
     }
   }
 
   // Rewrite ES module imports to work in eval context
-  // import * as tf from '@tensorflow/tfjs' → tf is already available globally
+  // NOTE: We do NOT strip generic require() calls — the bundled code provides its own require function
   jsCode = jsCode
-    // Fix TDZ: const tf = require('@tensorflow/tfjs') → use globalThis.tf to avoid self-reference in const initializer
     .replace(/(?:const|let|var)\s+(\w+)\s*=\s*require\(['"](?:@tensorflow\/tfjs|@tensorflow\/tfjs-core)['"]\)\s*;?/gm, "const $1 = globalThis.tf;")
     .replace(/import\s+\*\s+as\s+(\w+)\s+from\s+['"]@tensorflow\/tfjs['"]/g, "const $1 = tf;")
     .replace(/import\s+\*\s+as\s+(\w+)\s+from\s+['"]@tensorflow\/tfjs-core['"]/g, "const $1 = tf;")
@@ -158,11 +168,9 @@ async function runUserCode(code, id, isTypeScript, filename) {
         return `const ${parts[1] || parts[0]} = tf.${parts[0].trim()};`;
       }).join("\n");
     })
-    .replace(/require\(['"]@tensorflow\/tfjs['"]\)/g, "tf")
     .replace(/import\s+.*?\s+from\s+['"][^'"]+['"]\s*;?/g, "// import removed (not available in worker sandbox)")
     .replace(/export\s+(default\s+)?/g, "");
 
-  // Wrap in async IIFE so top-level await works
   const wrapped = `
 (async function __userScript__() {
   ${jsCode}
@@ -172,20 +180,25 @@ async function runUserCode(code, id, isTypeScript, filename) {
   try {
     const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
     const fn = new AsyncFunction(
-      "console", "tf", "process", "__filename", "__dirname",
+      "console", "tf", "process", "__filename", "__dirname", "module", "exports",
       wrapped
     );
+    const moduleStub = { exports: {} };
     await fn(
-      patchedConsole,
+      self.console,
       typeof tf !== "undefined" ? tf : undefined,
       { env: { NODE_ENV: "development" }, argv: ["node", filename || "script.js"], exit: () => {} },
       filename || "script.js",
-      "/workspace"
+      "/workspace",
+      moduleStub,
+      moduleStub.exports
     );
     self.postMessage({ type: "done", id });
   } catch (e) {
     self.postMessage({ type: "output", text: String(e), id, level: "error" });
     self.postMessage({ type: "done", id });
+  } finally {
+    activeRunId = null;
   }
 }
 
