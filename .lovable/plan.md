@@ -1,156 +1,156 @@
 
+# Plan: Fix `require is not defined` Once and For All
 
-# Plan: Fix 5 Bugs + Add Data Preview Overlay + Train Button + Dashboard Data Awareness
+## Root Cause
 
-## Issues to Fix
+When you run `node src/train.js`, the code contains `require('@tensorflow/tfjs')`, so it routes to `runTFJSCode` which sends the code to the **TF.js Web Worker**. The worker runs in a completely isolated context -- it has NO access to `fileContents` from the editor. 
 
-### 1. Model Builder auto-switches to Code Editor on every node change
-**Root cause**: `handleGenerateCode` in `Studio.tsx` (line 152-155) calls `setActiveView("code")` every time code is generated. The `useEffect` in `BuilderCanvas` calls `onGenerateCode` on every node/connection change, which triggers the view switch.
+The worker handles `require('@tensorflow/tfjs')` via regex replacement (replacing it with `globalThis.tf`), but `require('./model')` and `require('./data')` are **not handled** -- the worker has no file system. So they hit the browser's actual `require` which doesn't exist, hence `ReferenceError: require is not defined`.
 
-**Fix**: Remove `setActiveView("code")` from `handleGenerateCode`. The generated code should silently update the file without switching views. Only show a toast on manual "Generate Code" button click.
+## The Fix: Bundle Modules Before Sending to Worker
 
-**File**: `src/pages/Studio.tsx` line 152-155
+Before sending code to the worker, resolve all `require('./...')` calls on the main thread by **inlining** the required module code. This is essentially a mini-bundler.
 
----
+### How it works
 
-### 2. `require is not defined` when running `node src/train.js`
-**Root cause**: The JS sandbox's `require` function resolves `./model` by stripping `./` to get `model`, then looks up `fileContents["model"]`. But the file is stored as `src/model.js`. The require resolver doesn't account for:
-- The calling file's directory (e.g., `src/`)
-- File extension resolution (`.js`, `.ts`)
+In `runTFJSCode` (CodeEditor.tsx), before calling `tfjsRunCode(fullCode, ...)`:
 
-**Fix**: Update the `require` function in `runJavaScript` to:
-1. Resolve paths relative to the currently executing file's directory
-2. Try appending `.js`, `.ts`, `/index.js` if exact match fails
+1. Scan the code for `require('./model')`, `require('./data')`, etc.
+2. Look up each path in `fileContents` (with extension resolution)
+3. Wrap each module's code in a factory function
+4. Prepend a mini module registry + `require` function to the code
+5. Send the bundled code to the worker
 
-```typescript
-require: (mod: string) => {
-  if (mod.startsWith("./") || mod.startsWith("../")) {
-    // Resolve relative to the executing file's directory
-    const dir = filename.includes("/") ? filename.substring(0, filename.lastIndexOf("/")) : "";
-    const candidates = [
-      dir ? `${dir}/${mod.replace(/^\.\//, "")}` : mod.replace(/^\.\//, ""),
-    ];
-    // Try with extensions
-    const base = candidates[0];
-    const tries = [base, `${base}.js`, `${base}.ts`, `${base}/index.js`];
-    for (const path of tries) {
-      if (fileContents[path]) {
-        // execute module...
-      }
-    }
-  }
+```
+// Before (sent to worker as-is -- worker can't resolve these):
+const tf = require('@tensorflow/tfjs');
+const { createModel } = require('./model');
+
+// After bundling (all modules inlined):
+const __modules = {};
+const __moduleCache = {};
+function require(id) {
+  if (id === '@tensorflow/tfjs' || id === '@tensorflow/tfjs-core') return globalThis.tf;
+  if (__moduleCache[id]) return __moduleCache[id].exports;
+  const mod = { exports: {} };
+  __moduleCache[id] = mod;
+  __modules[id](mod, mod.exports, require);
+  return mod.exports;
 }
+__modules['./model'] = function(module, exports, require) {
+  // ... inlined content of src/model.js ...
+};
+__modules['./data'] = function(module, exports, require) {
+  // ... inlined content of src/data.js ...
+};
+
+// --- entry point ---
+const tf = require('@tensorflow/tfjs');
+const { createModel } = require('./model');
+...
 ```
 
-**File**: `src/components/studio/CodeEditor.tsx` lines 1064-1081
+### Worker-side change
 
----
+Update the worker's regex replacements to **not strip** `require` calls (since our bundled code provides its own `require` function). Specifically, remove the catch-all regex that strips non-TF requires, and let the bundled `require` handle everything.
 
-### 3. Data Hub folder open only shows root files, not subfolders
-**Root cause**: `handleOpenFolder` in `DataHub.tsx` (line 229) only iterates `dirHandle.entries()` one level deep — it skips entries with `handle.kind === "directory"`.
+### Changes
 
-**Fix**: Add recursive scanning for subdirectories (2 levels deep):
-
-```typescript
-for await (const [name, handle] of dirHandle.entries()) {
-  if (handle.kind === "file") {
-    // ... existing file handling
-  } else if (handle.kind === "directory") {
-    // Recurse into subdirectory
-    for await (const [subName, subHandle] of handle.entries()) {
-      if (subHandle.kind === "file") {
-        const file = await subHandle.getFile();
-        await addFile(file, `${dirHandle.name}/${name}`);
-      }
-    }
-  }
-}
-```
-
-**File**: `src/components/studio/DataHub.tsx` lines 222-248
-
----
-
-### 4. Dashboard field list always shows hardcoded mock data dimensions/measures
-**Root cause**: Line 478 passes `dimensions` and `measures` from `mockData.ts` to `FieldList`, regardless of whether a `sharedDataset` is loaded.
-
-**Fix**: When `sharedDataset` is present, derive dimensions and measures from the dataset columns instead of using mock data. Numeric columns become measures, string columns become dimensions. Show a notice when the dataset has no visualizable data (all text, etc.).
-
-```typescript
-const { activeDimensions, activeMeasures } = useMemo(() => {
-  if (!sharedDataset) return { activeDimensions: dimensions, activeMeasures: measures };
-  const dims: Field[] = [];
-  const meas: Field[] = [];
-  sharedDataset.headers.forEach(h => {
-    const type = detectColType(sharedDataset, h);
-    if (type === "float64") {
-      meas.push({ name: h, type: "measure", id: h });
-    } else {
-      dims.push({ name: h, type: "dimension", id: h });
-    }
-  });
-  return { activeDimensions: dims, activeMeasures: meas };
-}, [sharedDataset]);
-```
-
-Also update the chart data aggregation to use `sharedDataset.records` instead of `rawData` when a dataset is active. Show a fallback message when data isn't chartable.
-
-**File**: `src/components/studio/Dashboard.tsx` lines 448-478
-
----
-
-### 5. Add data preview tooltip on Input node hover in Model Builder
-When hovering over an Input node and `sharedDataset` is present, show a floating tooltip with:
-- Dataset name and shape
-- First 3 rows as a mini table
-- Column names with types
-
-Implementation: Add hover state tracking in `BuilderCanvas` and render a positioned tooltip div near the hovered Input node.
-
-**File**: `src/components/studio/builder/BuilderCanvas.tsx`
-
----
-
-### 6. Add "Train" button in Model Builder toolbar
-Add a button next to "Generate Code" that:
-1. Generates TF.js code
-2. Dispatches `studio:runCode` event (or calls a new callback prop)
-3. Does NOT switch views — training output streams to Code Editor terminal in background
-
-This requires a new `onRunCode` callback prop from Studio, or we can use the existing event system.
-
-**Files**: `src/components/studio/builder/BuilderCanvas.tsx`, `src/pages/Studio.tsx`
-
----
-
-### 7. Add data usage guide in Dashboard code mode
-When in Code mode with a dataset loaded, show a collapsible "How to use your data" guide panel explaining:
-- `hubData` is an array of objects, one per row
-- `dataHeaders` lists column names
-- Example: `hubData.map(d => d.column_name)`
-- How to aggregate, filter, map data for D3 charts
-
-**File**: `src/components/studio/Dashboard.tsx`
-
----
-
-## Summary of Changes
-
-| File | Changes |
+| File | Change |
 |---|---|
-| `src/pages/Studio.tsx` | Remove `setActiveView("code")` from `handleGenerateCode`; add `onRunCode` callback for Train button |
-| `src/components/studio/CodeEditor.tsx` | Fix `require()` path resolution to handle directory-relative imports and extension resolution |
-| `src/components/studio/DataHub.tsx` | Add recursive subdirectory scanning in `handleOpenFolder` |
-| `src/components/studio/Dashboard.tsx` | Derive fields from `sharedDataset` when active; show guide in code mode; handle non-chartable data |
-| `src/components/studio/builder/BuilderCanvas.tsx` | Add data preview tooltip on Input node hover; add Train button in toolbar |
+| `src/components/studio/CodeEditor.tsx` | Add `bundleForWorker(code, filename, fileContents)` function that resolves all relative requires into a self-contained bundle. Call it in `runTFJSCode` before sending to worker. |
+| `public/tfjs-worker.js` | Update regex replacements: keep TF.js-specific ones, but stop stripping generic `require` calls since the bundled code provides its own `require`. |
 
-## Implementation Order
+### The bundler function (new, in CodeEditor.tsx)
 
-1. Fix view-switching bug (Studio.tsx) -- highest impact, 1 line
-2. Fix require resolution (CodeEditor.tsx) -- fixes "require is not defined"
-3. Fix Data Hub folder recursion (DataHub.tsx)
-4. Fix Dashboard field list (Dashboard.tsx) -- derives from dataset
-5. Add data preview overlay (BuilderCanvas.tsx)
-6. Add Train button (BuilderCanvas.tsx + Studio.tsx)
-7. Add data guide in Dashboard code mode (Dashboard.tsx)
+```typescript
+function bundleForWorker(
+  entryCode: string,
+  entryFile: string,
+  allFiles: Record<string, string>
+): string {
+  const resolved = new Map<string, string>(); // moduleId -> code
+  
+  function resolveModule(moduleId: string, fromFile: string): string | null {
+    const dir = fromFile.includes("/") 
+      ? fromFile.substring(0, fromFile.lastIndexOf("/")) 
+      : "";
+    const rawPath = moduleId.replace(/^\.\//, "").replace(/^\.\.\//, "../");
+    const base = dir ? `${dir}/${rawPath}` : rawPath;
+    const candidates = [base, `${base}.js`, `${base}.ts`, `${base}/index.js`];
+    for (const c of candidates) {
+      if (allFiles[c]) return c;
+    }
+    return null;
+  }
+  
+  // Recursively collect all required modules
+  function collect(code: string, currentFile: string) {
+    const requireRegex = /require\(['"](\.[^'"]+)['"]\)/g;
+    let match;
+    while ((match = requireRegex.exec(code)) !== null) {
+      const modId = match[1];
+      if (resolved.has(modId)) continue;
+      const resolvedPath = resolveModule(modId, currentFile);
+      if (resolvedPath && allFiles[resolvedPath]) {
+        resolved.set(modId, allFiles[resolvedPath]);
+        collect(allFiles[resolvedPath], resolvedPath); // recurse
+      }
+    }
+  }
+  
+  collect(entryCode, entryFile);
+  
+  if (resolved.size === 0) return entryCode; // no local requires
+  
+  // Build bundled output
+  const lines: string[] = [];
+  lines.push("// === Auto-bundled modules ===");
+  lines.push("const __modules = {};");
+  lines.push("const __moduleCache = {};");
+  lines.push("const __require = (typeof require !== 'undefined') ? require : function(){};");
+  lines.push("function require(id) {");
+  lines.push("  if (id === '@tensorflow/tfjs' || id === '@tensorflow/tfjs-core') return globalThis.tf;");
+  lines.push("  if (__moduleCache[id]) return __moduleCache[id].exports;");
+  lines.push("  if (!__modules[id]) throw new Error('Module not found: ' + id);");
+  lines.push("  const mod = { exports: {} };");
+  lines.push("  __moduleCache[id] = mod;");
+  lines.push("  __modules[id](mod, mod.exports, require);");
+  lines.push("  return mod.exports;");
+  lines.push("}");
+  lines.push("");
+  
+  for (const [modId, modCode] of resolved) {
+    // Strip the module's own require('@tensorflow/tfjs') since our require handles it
+    lines.push(`__modules['${modId}'] = function(module, exports, require) {`);
+    lines.push(modCode);
+    lines.push("};");
+    lines.push("");
+  }
+  
+  lines.push("// === Entry point ===");
+  lines.push(entryCode);
+  
+  return lines.join("\n");
+}
+```
 
+### Worker regex update
+
+Current problematic lines in `tfjs-worker.js`:
+```js
+.replace(/require\(['"]@tensorflow\/tfjs['"]\)/g, "tf")
+```
+This only catches bare `require(...)` expressions (not `const tf = require(...)` which is handled above). But there's no handler for `require('./model')` -- the worker just leaves it, and since `require` isn't defined in the worker scope, it crashes.
+
+With our bundler, the code sent to the worker already has its own `require` function defined. So in the worker, we need to:
+1. Keep the `const $1 = globalThis.tf` replacement for TF.js requires (avoids TDZ)
+2. **Remove** the catch-all `require(...)` → `tf` replacement since it would break our bundled `require`
+3. Keep the import/export strippers
+
+### Implementation Order
+
+1. Add `bundleForWorker` function in CodeEditor.tsx
+2. Call it in `runTFJSCode` before `tfjsRunCode`  
+3. Update worker regex to not clobber non-TF requires
+4. Test by navigating to Studio, loading TF template, running `node src/train.js`
