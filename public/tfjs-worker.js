@@ -22,30 +22,22 @@ function postOutput(text, level = "log") {
 self.console = {
   log: (...args) => {
     const text = args.map(a => (typeof a === "object" ? JSON.stringify(a, null, 2) : String(a))).join(" ");
-    if (activeRunId) {
-      self.postMessage({ type: "output", text, id: activeRunId });
-    }
+    self.postMessage({ type: "output", text, id: activeRunId });
     originalConsole.log(...args);
   },
   error: (...args) => {
     const text = "[error] " + args.map(String).join(" ");
-    if (activeRunId) {
-      self.postMessage({ type: "output", text, id: activeRunId, level: "error" });
-    }
+    self.postMessage({ type: "output", text, id: activeRunId, level: "error" });
     originalConsole.error(...args);
   },
   warn: (...args) => {
     const text = "[warn] " + args.map(String).join(" ");
-    if (activeRunId) {
-      self.postMessage({ type: "output", text, id: activeRunId, level: "warn" });
-    }
+    self.postMessage({ type: "output", text, id: activeRunId, level: "warn" });
     originalConsole.warn(...args);
   },
   info: (...args) => {
     const text = "[info] " + args.map(String).join(" ");
-    if (activeRunId) {
-      self.postMessage({ type: "output", text, id: activeRunId, level: "info" });
-    }
+    self.postMessage({ type: "output", text, id: activeRunId, level: "info" });
     originalConsole.info(...args);
   },
   group: (...args) => self.console.log(...args),
@@ -73,6 +65,21 @@ async function init() {
         self.postMessage({ type: "output", text: "✓ WebGPU backend initialized — GPU acceleration active", level: "info" });
       } catch (e) {
         originalConsole.warn("WebGPU unavailable:", e);
+        self.postMessage({ 
+          type: "output", 
+          text: [
+            "┌─ WebGPU Not Available ──────────────────────────────────────┐",
+            "│ To enable WebGPU (fastest GPU acceleration):                │",
+            "│  Chrome 113+:  chrome://flags/#enable-unsafe-webgpu         │",
+            "│  Edge 113+:    edge://flags/#enable-unsafe-webgpu           │",
+            "│  Firefox:      about:config → dom.webgpu.enabled = true     │",
+            "│  Safari 18+:   Develop → Feature Flags → WebGPU             │",
+            "│                                                              │",
+            "│ Falling back to next available backend.                     │",
+            "└──────────────────────────────────────────────────────────────┘"
+          ].join("\n"),
+          level: "warn"
+        });
       }
     }
 
@@ -171,11 +178,7 @@ async function runUserCode(code, id, isTypeScript, filename) {
     .replace(/import\s+.*?\s+from\s+['"][^'"]+['"]\s*;?/g, "// import removed (not available in worker sandbox)")
     .replace(/export\s+(default\s+)?/g, "");
 
-  const wrapped = `
-(async function __userScript__() {
-  ${jsCode}
-})().catch(function(e) { console.error(String(e)); });
-`;
+  const wrapped = jsCode;
 
   try {
     const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
