@@ -62,7 +62,7 @@ const defaultFileContents: Record<string, string> = {
 // Make sure to run 'npm install' first
 
 const { train } = require('./src/train');
-train().catch(console.error);
+await train();
 `,
 
   "src/model.js": `const tf = require('@tensorflow/tfjs');
@@ -186,6 +186,9 @@ async function train() {
 
   console.log(\`\\nMemory: \${JSON.stringify(tf.memory())}\`);
 }
+
+// Auto-run when executed directly
+await train();
 
 module.exports = { train };
 `,
@@ -1245,6 +1248,65 @@ export function CodeEditorView({
     }
   }, [activeFile, fileContents]);
 
+  // ─── Mini-bundler: inline local requires before sending to worker ────────
+  const bundleForWorker = useCallback((entryCode: string, entryFile: string): string => {
+    const resolved = new Map<string, string>();
+
+    function resolveModule(moduleId: string, fromFile: string): string | null {
+      const dir = fromFile.includes("/") ? fromFile.substring(0, fromFile.lastIndexOf("/")) : "";
+      const rawPath = moduleId.replace(/^\.\//, "").replace(/^\.\.\//, "../");
+      const base = dir ? `${dir}/${rawPath}` : rawPath;
+      const candidates = [base, `${base}.js`, `${base}.ts`, `${base}/index.js`];
+      for (const c of candidates) {
+        if (fileContents[c]) return c;
+      }
+      return null;
+    }
+
+    function collect(code: string, currentFile: string) {
+      const requireRegex = /require\(['"](\.[^'"]+)['"]\)/g;
+      let match;
+      while ((match = requireRegex.exec(code)) !== null) {
+        const modId = match[1];
+        if (resolved.has(modId)) continue;
+        const resolvedPath = resolveModule(modId, currentFile);
+        if (resolvedPath && fileContents[resolvedPath]) {
+          resolved.set(modId, fileContents[resolvedPath]);
+          collect(fileContents[resolvedPath], resolvedPath);
+        }
+      }
+    }
+
+    collect(entryCode, entryFile);
+    if (resolved.size === 0) return entryCode;
+
+    const lines: string[] = [];
+    lines.push("// === Auto-bundled modules ===");
+    lines.push("const __modules = {};");
+    lines.push("const __moduleCache = {};");
+    lines.push("function require(id) {");
+    lines.push("  if (id === '@tensorflow/tfjs' || id === '@tensorflow/tfjs-core') return globalThis.tf;");
+    lines.push("  if (__moduleCache[id]) return __moduleCache[id].exports;");
+    lines.push("  if (!__modules[id]) throw new Error('Module not found: ' + id);");
+    lines.push("  const mod = { exports: {} };");
+    lines.push("  __moduleCache[id] = mod;");
+    lines.push("  __modules[id](mod, mod.exports, require);");
+    lines.push("  return mod.exports;");
+    lines.push("}");
+    lines.push("");
+
+    for (const [modId, modCode] of resolved) {
+      lines.push(`__modules['${modId}'] = function(module, exports, require) {`);
+      lines.push(modCode);
+      lines.push("};");
+      lines.push("");
+    }
+
+    lines.push("// === Entry point ===");
+    lines.push(entryCode);
+    return lines.join("\n");
+  }, [fileContents]);
+
   // ─── TF.js code runner ────────────────────────────────────────────────────
   const runTFJSCode = useCallback((code: string, cmd: string, isTS = false, filename = "script.js") => {
     if (tfjsStatus === "loading") {
@@ -1266,11 +1328,14 @@ export function CodeEditorView({
     // Reset output tab
     setOutputLines([`$ ${cmd}`]);
 
+    // Bundle local requires before sending to worker
+    const bundledCode = bundleForWorker(code, filename);
+
     // Inject hubData preamble so user code can reference it globally
     const preamble = sharedDataset
       ? `// === hubData preamble (4 lines) — Data Hub: ${sharedDataset.name} ===\nconst hubData = ${JSON.stringify(sharedDataset.records)};\nconst dataHeaders = ${JSON.stringify(sharedDataset.headers)};\nconst dataName = "${sharedDataset.name}";\n\n`
       : `const hubData = [];\nconst dataHeaders = [];\nconst dataName = "";\n\n`;
-    const fullCode = preamble + code;
+    const fullCode = preamble + bundledCode;
 
     if (sharedDataset) {
       setTerminalLines(prev => {
@@ -1324,7 +1389,7 @@ export function CodeEditorView({
         });
       },
     }, isTS, filename);
-  }, [tfjsRunCode, tfjsStatus, sharedDataset]);
+  }, [tfjsRunCode, tfjsStatus, sharedDataset, bundleForWorker]);
 
   // ─── Run active file ──────────────────────────────────────────────────────
   const runActiveFile = useCallback(() => {
