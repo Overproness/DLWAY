@@ -5,6 +5,42 @@ let tfReady = false;
 let tsReady = false;
 let backendName = "cpu";
 let activeRunId = null;
+let resourceInterval = null;
+
+// ── Resource stats reporting ───────────────────────────────────────────────
+function startResourceReporting(id) {
+  stopResourceReporting();
+  resourceInterval = setInterval(() => {
+    if (typeof tf !== "undefined") {
+      try {
+        const mem = tf.memory();
+        self.postMessage({
+          type: "resource-stats",
+          id,
+          data: {
+            numTensors: mem.numTensors,
+            numBytes: mem.numBytes,
+            numDataBuffers: mem.numDataBuffers,
+            numBytesInGPU: mem.numBytesInGPU || 0,
+            numBytesInGPUAllocated: mem.numBytesInGPUAllocated || 0,
+            numBytesInGPUFree: mem.numBytesInGPUFree || 0,
+            backend: tf.getBackend(),
+            unreliable: mem.unreliable || false,
+          },
+        });
+      } catch (e) {
+        // ignore
+      }
+    }
+  }, 1000);
+}
+
+function stopResourceReporting() {
+  if (resourceInterval) {
+    clearInterval(resourceInterval);
+    resourceInterval = null;
+  }
+}
 
 // ── Intercept console in the worker scope ──────────────────────────────────
 const originalConsole = {
@@ -137,6 +173,7 @@ async function init() {
 // ── Run user code ──────────────────────────────────────────────────────────
 async function runUserCode(code, id, isTypeScript, filename) {
   activeRunId = id;
+  startResourceReporting(id);
 
   let jsCode = code;
 
@@ -201,6 +238,7 @@ async function runUserCode(code, id, isTypeScript, filename) {
     self.postMessage({ type: "output", text: String(e), id, level: "error" });
     self.postMessage({ type: "done", id });
   } finally {
+    stopResourceReporting();
     activeRunId = null;
   }
 }
