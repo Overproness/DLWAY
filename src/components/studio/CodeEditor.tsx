@@ -1,6 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { usePyodide } from "@/hooks/use-pyodide";
 import { useTFJS } from "@/hooks/use-tfjs";
+import { useJSSandbox } from "@/hooks/use-js-sandbox";
 import { ResourceMonitor } from "@/components/studio/ResourceMonitor";
 import type { EditorSettings } from "@/pages/Studio";
 import Editor, { type OnMount } from "@monaco-editor/react";
@@ -814,6 +815,7 @@ export function CodeEditorView({
   // ── Runtimes ──────────────────────────────────────────────────────────────
   const { runCode: pyodideRunCode } = usePyodide();
   const { status: tfjsStatus, runCode: tfjsRunCode, resourceStats } = useTFJS();
+  const { runCode: jsSandboxRunCode } = useJSSandbox();
 
   // ── Search state ──────────────────────────────────────────────────────────
   const [searchQuery, setSearchQuery] = useState("");
@@ -1037,108 +1039,51 @@ export function CodeEditorView({
     }
   };
 
-  // ─── JavaScript sandbox runner ────────────────────────────────────────────
+  // ─── JavaScript sandbox runner (offloaded to Web Worker) ──────────────────
   const runJavaScript = useCallback((code: string, cmd: string, filename = "script.js") => {
     setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`]);
     setTerminalOpen(true);
     setActiveTermTab("Terminal");
+    setIsRunning(true);
 
-    const outputs: string[] = [];
-    const sandbox = {
-      hubData: sharedDataset?.records ?? [],
-      dataHeaders: sharedDataset?.headers ?? [],
-      dataName: sharedDataset?.name ?? "",
-      console: {
-        log: (...args: unknown[]) => {
-          const text = args.map(v => typeof v === "object" ? JSON.stringify(v, null, 2) : String(v)).join(" ");
-          outputs.push(text);
+    // Strip ES module import/export syntax before sending to worker
+    const processedCode = code
+      .replace(/^import\s+.*?from\s+['"][^'"]+['"]\s*;?\s*$/gm, (m) => `// ${m}`)
+      .replace(/^export\s+(default\s+)?/gm, "");
+
+    jsSandboxRunCode(
+      processedCode,
+      {
+        onOutput: (text) => {
+          setTerminalLines(prev => {
+            const last = prev[prev.length - 1];
+            const withoutPrompt = last === "$ _" ? prev.slice(0, -1) : prev;
+            return [...withoutPrompt, text];
+          });
         },
-        error: (...args: unknown[]) => outputs.push("[error] " + args.map(String).join(" ")),
-        warn: (...args: unknown[]) => outputs.push("[warn] " + args.map(String).join(" ")),
-        info: (...args: unknown[]) => outputs.push("[info] " + args.map(String).join(" ")),
-        dir: (obj: unknown) => outputs.push(JSON.stringify(obj, null, 2)),
-        table: (data: unknown) => outputs.push(JSON.stringify(data, null, 2)),
+        onError: (text) => {
+          setTerminalLines(prev => {
+            const last = prev[prev.length - 1];
+            const withoutPrompt = last === "$ _" ? prev.slice(0, -1) : prev;
+            return [...withoutPrompt, `[error] ${text}`];
+          });
+        },
+        onDone: () => {
+          setIsRunning(false);
+          setTerminalLines(prev => {
+            const last = prev[prev.length - 1];
+            if (last === "$ _") return prev;
+            return [...prev, "$ _"];
+          });
+        },
       },
-      process: {
-        env: { NODE_ENV: "development" },
-        argv: ["node", filename],
-        exit: (code: number) => { throw new Error(`process.exit(${code})`); },
-        cwd: () => "/workspace",
-      },
-      require: (mod: string) => {
-        // Resolve relative paths to file contents
-        if (mod.startsWith("./") || mod.startsWith("../")) {
-          // Resolve relative to the executing file's directory
-          const dir = filename.includes("/") ? filename.substring(0, filename.lastIndexOf("/")) : "";
-          const rawPath = mod.replace(/^\.\//, "");
-          const base = dir ? `${dir}/${rawPath}` : rawPath;
-          // Try multiple candidates: exact, .js, .ts, /index.js
-          const candidates = [base, `${base}.js`, `${base}.ts`, `${base}/index.js`, rawPath, `${rawPath}.js`, `${rawPath}.ts`];
-          for (const path of candidates) {
-            if (fileContents[path]) {
-              try {
-                const modExports: Record<string, unknown> = {};
-                const modFn = new Function("module", "exports", "require", "console", "process",
-                  fileContents[path]);
-                const modModule = { exports: modExports };
-                modFn(modModule, modExports, sandbox.require, sandbox.console, sandbox.process);
-                return modModule.exports;
-              } catch (e) {
-                throw new Error(`Error in module '${mod}' (resolved: ${path}): ${e}`);
-              }
-            }
-          }
-        }
-        // Handle @tensorflow/tfjs require - return the global tf object if available
-        if (mod === "@tensorflow/tfjs" || mod === "@tensorflow/tfjs-core") {
-          return (globalThis as any).tf || {};
-        }
-        throw new Error(`Cannot require '${mod}' in browser sandbox. Use CDN imports for external packages.`);
-      },
-      __filename: filename,
-      __dirname: "/workspace",
-      setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms),
-      clearTimeout,
-      setInterval: (fn: () => void, ms: number) => setInterval(fn, ms),
-      clearInterval,
-      Promise,
-      JSON,
-      Math,
-      Date,
-      Array,
-      Object,
-      String,
-      Number,
-      Boolean,
-      Error,
-      Map,
-      Set,
-      Symbol,
-      Proxy,
-      Reflect,
-    };
-
-    try {
-      // Strip ES module import/export syntax for browser compat
-      const processedCode = code
-        .replace(/^import\s+.*?from\s+['"][^'"]+['"]\s*;?\s*$/gm, (m) => `// ${m}`)
-        .replace(/^export\s+(default\s+)?/gm, "");
-
-      const fn = new Function(...Object.keys(sandbox), processedCode);
-      const result = fn(...Object.values(sandbox));
-      if (result instanceof Promise) {
-        result.then(() => {
-          setTerminalLines(prev => [...prev.slice(0, -1), ...outputs, "$ _"]);
-        }).catch((e: Error) => {
-          setTerminalLines(prev => [...prev.slice(0, -1), ...outputs, `[error] ${String(e)}`, "$ _"]);
-        });
-      } else {
-        setTerminalLines(prev => [...prev.slice(0, -1), ...outputs, "$ _"]);
-      }
-    } catch (e) {
-      setTerminalLines(prev => [...prev.slice(0, -1), ...outputs, `[error] ${String(e)}`, "$ _"]);
-    }
-  }, [fileContents, sharedDataset]);
+      fileContents,
+      filename,
+      sharedDataset?.records,
+      sharedDataset?.headers,
+      sharedDataset?.name
+    );
+  }, [fileContents, sharedDataset, jsSandboxRunCode]);
 
   // ─── npm command handler ──────────────────────────────────────────────────
   const handleNpmCommand = useCallback((cmd: string) => {

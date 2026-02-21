@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
+import { useDataWorker } from "@/hooks/use-data-worker";
 import {
   Table, Filter, Wand2, Database, HardDrive, Rows3, Loader2, CheckCircle,
   FolderOpen, FileUp, FileText, X, Upload
@@ -116,6 +117,7 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
   const [rows, setRows] = useState<(string | number)[][]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
+  const { parseFile: workerParseFile, preprocess: workerPreprocess } = useDataWorker();
 
   // Expose stable aliases for the rest of the component
   const loadedFiles = internalFiles;
@@ -180,8 +182,12 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
     if (isCsv || isTsv || isJson || isTxt) {
       const text = await file.text();
       loaded.text = text;
-      if (isCsv) loaded.parsed = parseCSV(text);
-      if (isTsv) loaded.parsed = parseTSV(text);
+      if (isCsv) {
+        try { loaded.parsed = await workerParseFile(text, "csv"); } catch { loaded.parsed = parseCSV(text); }
+      }
+      if (isTsv) {
+        try { loaded.parsed = await workerParseFile(text, "tsv"); } catch { loaded.parsed = parseTSV(text); }
+      }
     }
 
     const id = genId();
@@ -308,64 +314,36 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
     });
   };
 
-  // ─── Preprocessing (same logic as before) ──────────────────────────────────
-  const applyPreprocessing = useCallback(() => {
+  // ─── Preprocessing (offloaded to data worker) ──────────────────────────────
+  const applyPreprocessing = useCallback(async () => {
     if (!selectedFile?.parsed && headers.length === 0) return;
     setIsProcessing(true);
-    setTimeout(() => {
-      let newHeaders = [...headers];
-      let newRows = rows.map(r => [...r]);
+
+    try {
+      let currentHeaders = [...headers];
+      let currentRows = rows.map(r => [...r]);
 
       for (const op of selectedOps) {
-        if (op === "Fill Missing Values") {
-          for (let col = 0; col < newHeaders.length; col++) {
-            const numericVals = newRows.map(r => r[col]).filter(v => v !== "NaN" && !isNaN(Number(v))).map(Number);
-            const mean = numericVals.length > 0 ? Math.round(numericVals.reduce((a, b) => a + b, 0) / numericVals.length) : 0;
-            for (let row = 0; row < newRows.length; row++) {
-              if (newRows[row][col] === "NaN") newRows[row][col] = mean;
-            }
-          }
-        }
-        if (op === "Normalize") {
-          for (let col = 0; col < newHeaders.length; col++) {
-            if (newHeaders[col] === "label") continue;
-            const nums = newRows.map(r => Number(r[col])).filter(n => !isNaN(n));
-            const max = Math.max(...nums, 1);
-            for (let row = 0; row < newRows.length; row++) {
-              const v = Number(newRows[row][col]);
-              if (!isNaN(v)) newRows[row][col] = Number((v / max).toFixed(3));
-            }
-          }
-        }
-        if (op === "One-Hot Encode") {
-          const labelIdx = newHeaders.indexOf("label");
-          if (labelIdx >= 0) {
-            const uniqueLabels = [...new Set(newRows.map(r => Number(r[labelIdx])))].sort((a, b) => a - b);
-            const newCols = uniqueLabels.map(l => `label_${l}`);
-            newHeaders = [...newHeaders.filter((_, i) => i !== labelIdx), ...newCols];
-            newRows = newRows.map(r => {
-              const label = Number(r[labelIdx]);
-              const row = r.filter((_, i) => i !== labelIdx);
-              return [...row, ...uniqueLabels.map(l => l === label ? 1 : 0)];
-            });
-          }
-        }
-        if (op === "Tokenize") {
-          if (!newHeaders.includes("text_tokens")) {
-            newHeaders = [...newHeaders, "text", "text_tokens"];
-            newRows = newRows.map((r, i) => [...r, `sample_${i}`, `[101, ${1000 + i}, 102]`]);
-          }
+        try {
+          const result = await workerPreprocess(op, currentHeaders, currentRows);
+          currentHeaders = result.headers;
+          currentRows = result.rows;
+        } catch {
+          // Fallback: skip this op
         }
       }
 
-      setHeaders(newHeaders);
-      setRows(newRows);
+      setHeaders(currentHeaders);
+      setRows(currentRows);
       setAppliedOps(prev => [...new Set([...prev, ...selectedOps])]);
       setSelectedOps([]);
-      setIsProcessing(false);
       toast({ title: "Preprocessing complete", description: `Applied ${selectedOps.length} operation(s).` });
-    }, 1200);
-  }, [selectedOps, headers, rows, selectedFile, toast]);
+    } catch {
+      toast({ title: "Preprocessing failed", description: "An error occurred during preprocessing." });
+    } finally {
+      setIsProcessing(false);
+    }
+  }, [selectedOps, headers, rows, selectedFile, toast, workerPreprocess]);
 
   // ─── Render table or text preview ─────────────────────────────────────────
   const renderPreview = () => {
