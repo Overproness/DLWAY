@@ -1,6 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { usePyodide } from "@/hooks/use-pyodide";
 import { useTFJS } from "@/hooks/use-tfjs";
+import { ResourceMonitor } from "@/components/studio/ResourceMonitor";
 import type { EditorSettings } from "@/pages/Studio";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable";
@@ -12,7 +13,7 @@ import {
   ChevronRight, ChevronDown, Folder, FolderOpen,
   Play, Save, X, Loader2, Columns2, FileCode, FileJson, FileText,
   FileSpreadsheet, FileType, Plus, FolderPlus, CaseSensitive, WholeWord, Regex,
-  ChevronUp, Search, RefreshCw, FolderOpen as FolderOpenIcon, FileUp, Zap, Terminal, PackageOpen, Database
+  ChevronUp, Search, RefreshCw, FolderOpen as FolderOpenIcon, FileUp, Zap, Terminal, PackageOpen, Database, Activity
 } from "lucide-react";
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger
@@ -812,7 +813,7 @@ export function CodeEditorView({
 
   // ── Runtimes ──────────────────────────────────────────────────────────────
   const { runCode: pyodideRunCode } = usePyodide();
-  const { status: tfjsStatus, runCode: tfjsRunCode } = useTFJS();
+  const { status: tfjsStatus, runCode: tfjsRunCode, resourceStats } = useTFJS();
 
   // ── Search state ──────────────────────────────────────────────────────────
   const [searchQuery, setSearchQuery] = useState("");
@@ -2187,7 +2188,7 @@ except SyntaxError:
   };
 
   // ─── Terminal pane ────────────────────────────────────────────────────────
-  const termTabs = ["Terminal", "npm", "Output", "Problems", "GitLens"];
+  const termTabs = ["Terminal", "npm", "Output", "Resources", "Problems", "GitLens"];
 
   const renderTerminal = () => (
     <div className="h-full bg-studio-terminal flex flex-col border-t border-studio-border">
@@ -2200,6 +2201,7 @@ except SyntaxError:
               }`}>
               {tab === "Terminal" && <Terminal className="h-3 w-3" />}
               {tab === "npm" && <PackageOpen className="h-3 w-3" />}
+              {tab === "Resources" && <Activity className="h-3 w-3" />}
               {tab}
             </button>
           ))}
@@ -2238,6 +2240,8 @@ except SyntaxError:
             </pre>
           </ScrollArea>
         </>
+      ) : activeTermTab === "Resources" ? (
+        <ResourceMonitor resourceStats={resourceStats} tfjsStatus={tfjsStatus} />
       ) : (
         <>
           <ScrollArea className="flex-1 p-3">
