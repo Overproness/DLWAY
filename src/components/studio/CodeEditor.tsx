@@ -1064,19 +1064,30 @@ export function CodeEditorView({
       require: (mod: string) => {
         // Resolve relative paths to file contents
         if (mod.startsWith("./") || mod.startsWith("../")) {
-          const resolved = mod.replace(/^\.\//, "");
-          if (fileContents[resolved]) {
-            try {
-              const modExports: Record<string, unknown> = {};
-              const modFn = new Function("module", "exports", "require", "console", "process",
-                fileContents[resolved]);
-              const modModule = { exports: modExports };
-              modFn(modModule, modExports, sandbox.require, sandbox.console, sandbox.process);
-              return modModule.exports;
-            } catch (e) {
-              throw new Error(`Error in module '${mod}': ${e}`);
+          // Resolve relative to the executing file's directory
+          const dir = filename.includes("/") ? filename.substring(0, filename.lastIndexOf("/")) : "";
+          const rawPath = mod.replace(/^\.\//, "");
+          const base = dir ? `${dir}/${rawPath}` : rawPath;
+          // Try multiple candidates: exact, .js, .ts, /index.js
+          const candidates = [base, `${base}.js`, `${base}.ts`, `${base}/index.js`, rawPath, `${rawPath}.js`, `${rawPath}.ts`];
+          for (const path of candidates) {
+            if (fileContents[path]) {
+              try {
+                const modExports: Record<string, unknown> = {};
+                const modFn = new Function("module", "exports", "require", "console", "process",
+                  fileContents[path]);
+                const modModule = { exports: modExports };
+                modFn(modModule, modExports, sandbox.require, sandbox.console, sandbox.process);
+                return modModule.exports;
+              } catch (e) {
+                throw new Error(`Error in module '${mod}' (resolved: ${path}): ${e}`);
+              }
             }
           }
+        }
+        // Handle @tensorflow/tfjs require - return the global tf object if available
+        if (mod === "@tensorflow/tfjs" || mod === "@tensorflow/tfjs-core") {
+          return (globalThis as any).tf || {};
         }
         throw new Error(`Cannot require '${mod}' in browser sandbox. Use CDN imports for external packages.`);
       },
