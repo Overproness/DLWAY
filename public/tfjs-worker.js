@@ -165,7 +165,7 @@ async function runUserCode(code, id, isTypeScript, filename) {
   // Rewrite ES module imports to work in eval context
   // NOTE: We do NOT strip generic require() calls — the bundled code provides its own require function
   jsCode = jsCode
-    .replace(/(?:const|let|var)\s+(\w+)\s*=\s*require\(['"](?:@tensorflow\/tfjs|@tensorflow\/tfjs-core)['"]\)\s*;?/gm, "const $1 = globalThis.tf;")
+    .replace(/(?:const|let|var)\s+(\w+)\s*=\s*require\(['"](?:@tensorflow\/tfjs|@tensorflow\/tfjs-core)['"]\)\s*;?/gm, "$1 = globalThis.tf;")
     .replace(/import\s+\*\s+as\s+(\w+)\s+from\s+['"]@tensorflow\/tfjs['"]/g, "const $1 = tf;")
     .replace(/import\s+\*\s+as\s+(\w+)\s+from\s+['"]@tensorflow\/tfjs-core['"]/g, "const $1 = tf;")
     .replace(/import\s+\{([^}]+)\}\s+from\s+['"]@tensorflow\/tfjs['"]/g, (_, imports) => {
