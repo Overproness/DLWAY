@@ -151,7 +151,6 @@ const Studio = () => {
 
   const handleGenerateCode = useCallback((code: string) => {
     setGeneratedCode(code);
-    setActiveView("code");
   }, []);
 
   const handleEditorRef = useCallback((ref: Parameters<OnMount>[0] | null) => {

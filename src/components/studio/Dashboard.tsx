@@ -445,6 +445,25 @@ export function DashboardView({ sharedDataset }: DashboardViewProps) {
     setShelves(prev => ({ ...prev, [shelf]: prev[shelf].filter(f => f.id !== fieldId) }));
   }, []);
 
+  // ── Derive dimensions/measures from sharedDataset when active ──────────
+  const { activeDimensions, activeMeasures } = useMemo(() => {
+    if (!sharedDataset) return { activeDimensions: dimensions, activeMeasures: measures };
+    const dims: Field[] = [];
+    const meas: Field[] = [];
+    sharedDataset.headers.forEach(h => {
+      const colType = detectColType(sharedDataset, h);
+      if (colType === "float64") {
+        meas.push({ name: h, type: "measure", id: h });
+      } else {
+        dims.push({ name: h, type: "dimension", id: h });
+      }
+    });
+    if (dims.length === 0 && meas.length === 0) {
+      return { activeDimensions: dimensions, activeMeasures: measures };
+    }
+    return { activeDimensions: dims, activeMeasures: meas };
+  }, [sharedDataset]);
+
   const groupByField = shelves.columns.find(f => f.type === "dimension")?.id;
   const measureFields = [
     ...shelves.rows.filter(f => f.type === "measure").map(f => f.id),
@@ -453,9 +472,24 @@ export function DashboardView({ sharedDataset }: DashboardViewProps) {
 
   const chartData = useMemo(() => {
     if (!groupByField || measureFields.length === 0) return [];
+    // Use sharedDataset records when available
+    if (sharedDataset) {
+      const grouped = new Map<string, Record<string, number>>();
+      for (const row of sharedDataset.records) {
+        const key = String(row[groupByField] ?? "");
+        if (!grouped.has(key)) {
+          const init: Record<string, number> = {};
+          measureFields.forEach(m => { init[m] = 0; });
+          grouped.set(key, init);
+        }
+        const g = grouped.get(key)!;
+        measureFields.forEach(m => { g[m] += Number(row[m]) || 0; });
+      }
+      return Array.from(grouped.entries()).map(([name, vals]) => ({ name, ...vals }));
+    }
     const filtered = filterData(rawData, filters);
     return aggregateData(filtered, groupByField, measureFields);
-  }, [groupByField, measureFields.join(","), filters]);
+  }, [groupByField, measureFields.join(","), filters, sharedDataset]);
 
   const hasConfig = !!groupByField && measureFields.length > 0;
 
@@ -475,7 +509,7 @@ export function DashboardView({ sharedDataset }: DashboardViewProps) {
     <div className="flex-1 flex overflow-hidden">
       {/* Left: field list (visual mode only) */}
       {dashMode === "visual" && (
-        <FieldList dimensions={dimensions} measures={measures} onDragStart={() => {}} />
+        <FieldList dimensions={activeDimensions} measures={activeMeasures} onDragStart={() => {}} />
       )}
 
       <div className="flex-1 flex flex-col overflow-hidden">
@@ -617,7 +651,32 @@ export function DashboardView({ sharedDataset }: DashboardViewProps) {
               </div>
               {/* Schema preview panel */}
               {sharedDataset ? (
-                <DataSchemaPreview dataset={sharedDataset} />
+                <>
+                  <DataSchemaPreview dataset={sharedDataset} />
+                  {/* Data usage guide */}
+                  <Collapsible>
+                    <CollapsibleTrigger asChild>
+                      <button className="w-full flex items-center gap-1.5 px-3 py-1.5 border-b border-studio-border text-[10px] text-muted-foreground hover:bg-muted/20 transition-colors shrink-0">
+                        <Sparkles className="h-2.5 w-2.5 text-primary" />
+                        <span className="font-medium">How to use your data in D3</span>
+                        <ChevronDown className="h-2.5 w-2.5 ml-auto" />
+                      </button>
+                    </CollapsibleTrigger>
+                    <CollapsibleContent>
+                      <div className="px-3 py-2 border-b border-studio-border text-[10px] font-mono bg-muted/10 space-y-1.5 shrink-0">
+                        <p className="text-muted-foreground"><span className="text-primary">hubData</span> — array of row objects: <code className="bg-muted px-1 rounded">[{`{ ${sharedDataset.headers.slice(0, 3).join(", ")}${sharedDataset.headers.length > 3 ? ", ..." : ""} }`}]</code></p>
+                        <p className="text-muted-foreground"><span className="text-primary">dataHeaders</span> — column names: <code className="bg-muted px-1 rounded">["{sharedDataset.headers.slice(0, 3).join('", "')}"...]</code></p>
+                        <p className="text-muted-foreground"><span className="text-primary">dataName</span> — "{sharedDataset.name}"</p>
+                        <div className="border-t border-studio-border/30 pt-1.5 mt-1.5">
+                          <p className="text-foreground/70 font-semibold">Examples:</p>
+                          <p className="text-muted-foreground">Access column: <code className="bg-muted px-1 rounded">hubData.map(d =&gt; d.{sharedDataset.headers[0]})</code></p>
+                          <p className="text-muted-foreground">Filter: <code className="bg-muted px-1 rounded">hubData.filter(d =&gt; d.{sharedDataset.headers[0]} !== "")</code></p>
+                          <p className="text-muted-foreground">Aggregate: <code className="bg-muted px-1 rounded">d3.sum(hubData, d =&gt; +d.{sharedDataset.headers.find(h => detectColType(sharedDataset, h) === "float64") || sharedDataset.headers[0]})</code></p>
+                        </div>
+                      </div>
+                    </CollapsibleContent>
+                  </Collapsible>
+                </>
               ) : (
                 <div className="px-3 py-1.5 border-b border-studio-border shrink-0 flex items-center gap-1.5 text-[10px] text-muted-foreground/40">
                   <Database className="h-2.5 w-2.5" />
