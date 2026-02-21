@@ -1,156 +1,119 @@
 
-# Plan: Fix `require is not defined` Once and For All
+
+# Fix: Training Output Not Reaching Terminal + WebGPU Guidance
 
 ## Root Cause
 
-When you run `node src/train.js`, the code contains `require('@tensorflow/tfjs')`, so it routes to `runTFJSCode` which sends the code to the **TF.js Web Worker**. The worker runs in a completely isolated context -- it has NO access to `fileContents` from the editor. 
+In `public/tfjs-worker.js`, the user code wrapper creates an async IIFE with `.catch()` that **consumes** the returned promise without awaiting it. The outer AsyncFunction completes immediately, firing the `done` message and clearing `activeRunId` before training even starts. All subsequent `console.log` calls fail the `if (activeRunId)` check and never reach the terminal.
 
-The worker handles `require('@tensorflow/tfjs')` via regex replacement (replacing it with `globalThis.tf`), but `require('./model')` and `require('./data')` are **not handled** -- the worker has no file system. So they hit the browser's actual `require` which doesn't exist, hence `ReferenceError: require is not defined`.
+## Changes
 
-## The Fix: Bundle Modules Before Sending to Worker
+### 1. Fix the async wrapper in `tfjs-worker.js` (lines 174-178)
 
-Before sending code to the worker, resolve all `require('./...')` calls on the main thread by **inlining** the required module code. This is essentially a mini-bundler.
-
-### How it works
-
-In `runTFJSCode` (CodeEditor.tsx), before calling `tfjsRunCode(fullCode, ...)`:
-
-1. Scan the code for `require('./model')`, `require('./data')`, etc.
-2. Look up each path in `fileContents` (with extension resolution)
-3. Wrap each module's code in a factory function
-4. Prepend a mini module registry + `require` function to the code
-5. Send the bundled code to the worker
-
-```
-// Before (sent to worker as-is -- worker can't resolve these):
-const tf = require('@tensorflow/tfjs');
-const { createModel } = require('./model');
-
-// After bundling (all modules inlined):
-const __modules = {};
-const __moduleCache = {};
-function require(id) {
-  if (id === '@tensorflow/tfjs' || id === '@tensorflow/tfjs-core') return globalThis.tf;
-  if (__moduleCache[id]) return __moduleCache[id].exports;
-  const mod = { exports: {} };
-  __moduleCache[id] = mod;
-  __modules[id](mod, mod.exports, require);
-  return mod.exports;
-}
-__modules['./model'] = function(module, exports, require) {
-  // ... inlined content of src/model.js ...
-};
-__modules['./data'] = function(module, exports, require) {
-  // ... inlined content of src/data.js ...
-};
-
-// --- entry point ---
-const tf = require('@tensorflow/tfjs');
-const { createModel } = require('./model');
-...
+**Before:**
+```js
+(async function __userScript__() {
+  ${jsCode}
+})().catch(function(e) { console.error(String(e)); });
 ```
 
-### Worker-side change
+**After:**
+```js
+await (async function __userScript__() {
+  ${jsCode}
+})();
+```
 
-Update the worker's regex replacements to **not strip** `require` calls (since our bundled code provides its own `require` function). Specifically, remove the catch-all regex that strips non-TF requires, and let the bundled `require` handle everything.
+Adding `await` ensures the outer AsyncFunction waits for the user's training to complete before `done` is posted. Remove `.catch()` since the outer `try/catch` at line 197 already handles errors.
 
-### Changes
+### 2. Always post console messages, even without activeRunId (lines 23-50)
+
+Remove the `if (activeRunId)` guard from `self.console` overrides. Instead, always post output messages. This ensures init-phase messages (backend selection, TF.js version) also reach the terminal when a run is active. Use a fallback `id` of `null` which the main thread can broadcast.
+
+### 3. Add WebGPU guidance messages (lines 65-108)
+
+When WebGPU is unavailable, post a detailed guidance message explaining:
+- Why WebGPU isn't available (browser/OS support)
+- How to enable it (Chrome flags, browser switch)
+- What backend is being used instead and performance implications
+
+**Message content:**
+```
+WebGPU is not available in this browser.
+To enable WebGPU acceleration:
+  - Chrome 113+: navigate to chrome://flags/#enable-unsafe-webgpu and enable it
+  - Edge 113+: navigate to edge://flags/#enable-unsafe-webgpu and enable it
+  - Firefox Nightly: set dom.webgpu.enabled in about:config
+  - Safari 18+: Enable in Develop > Feature Flags > WebGPU
+Falling back to WebGL (still GPU-accelerated, ~2-5x slower than WebGPU).
+```
+
+### 4. Post backend info during init even without a run active
+
+Currently init messages use `self.postMessage` with no `id`, so the main thread broadcasts them to all active callbacks. This works. But the backend fallback warning during user code (from `setupBackend` in the template's `train.js`) uses `console.warn` which requires `activeRunId`. With fix #2, this is resolved.
+
+## Files to Change
 
 | File | Change |
 |---|---|
-| `src/components/studio/CodeEditor.tsx` | Add `bundleForWorker(code, filename, fileContents)` function that resolves all relative requires into a self-contained bundle. Call it in `runTFJSCode` before sending to worker. |
-| `public/tfjs-worker.js` | Update regex replacements: keep TF.js-specific ones, but stop stripping generic `require` calls since the bundled code provides its own `require`. |
+| `public/tfjs-worker.js` | (a) Fix async wrapper to `await` the IIFE; (b) Remove `activeRunId` guard from console overrides so all logs are posted; (c) Add detailed WebGPU enablement guidance when falling back |
 
-### The bundler function (new, in CodeEditor.tsx)
+## Technical Details
 
-```typescript
-function bundleForWorker(
-  entryCode: string,
-  entryFile: string,
-  allFiles: Record<string, string>
-): string {
-  const resolved = new Map<string, string>(); // moduleId -> code
-  
-  function resolveModule(moduleId: string, fromFile: string): string | null {
-    const dir = fromFile.includes("/") 
-      ? fromFile.substring(0, fromFile.lastIndexOf("/")) 
-      : "";
-    const rawPath = moduleId.replace(/^\.\//, "").replace(/^\.\.\//, "../");
-    const base = dir ? `${dir}/${rawPath}` : rawPath;
-    const candidates = [base, `${base}.js`, `${base}.ts`, `${base}/index.js`];
-    for (const c of candidates) {
-      if (allFiles[c]) return c;
-    }
-    return null;
-  }
-  
-  // Recursively collect all required modules
-  function collect(code: string, currentFile: string) {
-    const requireRegex = /require\(['"](\.[^'"]+)['"]\)/g;
-    let match;
-    while ((match = requireRegex.exec(code)) !== null) {
-      const modId = match[1];
-      if (resolved.has(modId)) continue;
-      const resolvedPath = resolveModule(modId, currentFile);
-      if (resolvedPath && allFiles[resolvedPath]) {
-        resolved.set(modId, allFiles[resolvedPath]);
-        collect(allFiles[resolvedPath], resolvedPath); // recurse
-      }
-    }
-  }
-  
-  collect(entryCode, entryFile);
-  
-  if (resolved.size === 0) return entryCode; // no local requires
-  
-  // Build bundled output
-  const lines: string[] = [];
-  lines.push("// === Auto-bundled modules ===");
-  lines.push("const __modules = {};");
-  lines.push("const __moduleCache = {};");
-  lines.push("const __require = (typeof require !== 'undefined') ? require : function(){};");
-  lines.push("function require(id) {");
-  lines.push("  if (id === '@tensorflow/tfjs' || id === '@tensorflow/tfjs-core') return globalThis.tf;");
-  lines.push("  if (__moduleCache[id]) return __moduleCache[id].exports;");
-  lines.push("  if (!__modules[id]) throw new Error('Module not found: ' + id);");
-  lines.push("  const mod = { exports: {} };");
-  lines.push("  __moduleCache[id] = mod;");
-  lines.push("  __modules[id](mod, mod.exports, require);");
-  lines.push("  return mod.exports;");
-  lines.push("}");
-  lines.push("");
-  
-  for (const [modId, modCode] of resolved) {
-    // Strip the module's own require('@tensorflow/tfjs') since our require handles it
-    lines.push(`__modules['${modId}'] = function(module, exports, require) {`);
-    lines.push(modCode);
-    lines.push("};");
-    lines.push("");
-  }
-  
-  lines.push("// === Entry point ===");
-  lines.push(entryCode);
-  
-  return lines.join("\n");
-}
-```
+### The wrapper fix
 
-### Worker regex update
-
-Current problematic lines in `tfjs-worker.js`:
 ```js
-.replace(/require\(['"]@tensorflow\/tfjs['"]\)/g, "tf")
+// Line 174-178 — old:
+const wrapped = `
+(async function __userScript__() {
+  ${jsCode}
+})().catch(function(e) { console.error(String(e)); });
+`;
+
+// New:
+const wrapped = `
+  ${jsCode}
+`;
 ```
-This only catches bare `require(...)` expressions (not `const tf = require(...)` which is handled above). But there's no handler for `require('./model')` -- the worker just leaves it, and since `require` isn't defined in the worker scope, it crashes.
 
-With our bundler, the code sent to the worker already has its own `require` function defined. So in the worker, we need to:
-1. Keep the `const $1 = globalThis.tf` replacement for TF.js requires (avoids TDZ)
-2. **Remove** the catch-all `require(...)` → `tf` replacement since it would break our bundled `require`
-3. Keep the import/export strippers
+Since `fn` is already an AsyncFunction (created via `Object.getPrototypeOf(async function(){}).constructor`), the body is inherently async. There is no need for a nested IIFE at all. The `try/catch` on line 180 catches thrown errors, and the `await fn(...)` on line 187 properly waits for completion. This is the simplest and most correct approach.
 
-### Implementation Order
+### Console override fix
 
-1. Add `bundleForWorker` function in CodeEditor.tsx
-2. Call it in `runTFJSCode` before `tfjsRunCode`  
-3. Update worker regex to not clobber non-TF requires
-4. Test by navigating to Studio, loading TF template, running `node src/train.js`
+```js
+// Remove: if (activeRunId) { ... }
+// Replace with unconditional posting:
+self.console = {
+  log: (...args) => {
+    const text = args.map(a => (typeof a === "object" ? JSON.stringify(a, null, 2) : String(a))).join(" ");
+    self.postMessage({ type: "output", text, id: activeRunId });
+    originalConsole.log(...args);
+  },
+  // ... same pattern for error, warn, info
+};
+```
+
+By always posting (even with `id: null`), the main thread's `onmessage` handler in `use-tfjs.tsx` will broadcast to all active callbacks when `id` is null (line 46-49 already handles this case).
+
+### WebGPU guidance
+
+Add after the WebGPU attempt fails (line 74-76):
+
+```js
+self.postMessage({ 
+  type: "output", 
+  text: [
+    "┌─ WebGPU Not Available ──────────────────────────────────────┐",
+    "│ To enable WebGPU (fastest GPU acceleration):                │",
+    "│  Chrome 113+:  chrome://flags/#enable-unsafe-webgpu         │",
+    "│  Edge 113+:    edge://flags/#enable-unsafe-webgpu           │",
+    "│  Firefox:      about:config → dom.webgpu.enabled = true     │",
+    "│  Safari 18+:   Develop → Feature Flags → WebGPU             │",
+    "│                                                              │",
+    "│ Falling back to WebGL (still GPU-accelerated).              │",
+    "└──────────────────────────────────────────────────────────────┘"
+  ].join("\n"),
+  level: "warn"
+});
+```
+
