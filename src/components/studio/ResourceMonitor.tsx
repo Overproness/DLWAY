@@ -1,8 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef, useCallback } from "react";
 import { Progress } from "@/components/ui/progress";
 import type { ResourceStats } from "@/hooks/use-tfjs";
 import type { TFJSStatus } from "@/hooks/use-tfjs";
-import { Cpu, HardDrive, Activity, Layers, MemoryStick } from "lucide-react";
+import { Cpu, HardDrive, Activity, Layers, MemoryStick, MonitorSpeaker } from "lucide-react";
+import { LineChart, Line, ResponsiveContainer, YAxis } from "recharts";
+
+// ─── Helpers ────────────────────────────────────────────────────────────────
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) return "0 B";
@@ -24,6 +27,12 @@ function getProgressColor(pct: number): string {
   return "[&>div]:bg-green-400";
 }
 
+function getSparklineColor(pct: number): string {
+  if (pct >= 85) return "#f87171";
+  if (pct >= 60) return "#facc15";
+  return "#4ade80";
+}
+
 interface JSHeapInfo {
   usedJSHeapSize: number;
   totalJSHeapSize: number;
@@ -42,6 +51,39 @@ function getJSHeapInfo(): JSHeapInfo | null {
   return null;
 }
 
+interface HistoryPoint {
+  t: number;
+  heap: number;
+  gpu: number;
+}
+
+interface GPUAdapterInfo {
+  vendor: string;
+  architecture: string;
+  description: string;
+}
+
+// ─── Sparkline sub-component ────────────────────────────────────────────────
+
+function Sparkline({ data, dataKey, color, label }: { data: HistoryPoint[]; dataKey: "heap" | "gpu"; color: string; label: string }) {
+  if (data.length < 2) return null;
+  return (
+    <div className="pl-5 mt-1">
+      <span className="text-[9px] text-muted-foreground/60 uppercase tracking-wider">{label} (60s)</span>
+      <div className="h-8 w-full">
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart data={data}>
+            <YAxis domain={[0, 100]} hide />
+            <Line type="monotone" dataKey={dataKey} stroke={color} strokeWidth={1.5} dot={false} isAnimationActive={false} />
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+    </div>
+  );
+}
+
+// ─── Main Component ─────────────────────────────────────────────────────────
+
 export function ResourceMonitor({
   resourceStats,
   tfjsStatus,
@@ -50,9 +92,16 @@ export function ResourceMonitor({
   tfjsStatus: TFJSStatus;
 }) {
   const [heapInfo, setHeapInfo] = useState<JSHeapInfo | null>(null);
+  const [gpuAdapterInfo, setGpuAdapterInfo] = useState<GPUAdapterInfo | null>(null);
+  const [gpuChecked, setGpuChecked] = useState(false);
+  const [renderTick, setRenderTick] = useState(0);
   const cpuCores = navigator.hardwareConcurrency || 0;
   const isRunning = tfjsStatus === "running";
 
+  // Rolling history (ref to avoid re-renders every second)
+  const historyRef = useRef<HistoryPoint[]>([]);
+
+  // Update heap info every 1s
   useEffect(() => {
     const update = () => setHeapInfo(getJSHeapInfo());
     update();
@@ -60,11 +109,61 @@ export function ResourceMonitor({
     return () => clearInterval(id);
   }, []);
 
+  // Record history every 1s, trigger sparkline re-render every 5s
+  useEffect(() => {
+    const id = setInterval(() => {
+      const heap = heapInfo ? Math.round((heapInfo.usedJSHeapSize / heapInfo.jsHeapSizeLimit) * 100) : 0;
+      const gpuAllocated = resourceStats?.numBytesInGPUAllocated || 0;
+      const gpuUsed = resourceStats?.numBytesInGPU || 0;
+      const gpu = gpuAllocated > 0 ? Math.round((gpuUsed / gpuAllocated) * 100) : 0;
+
+      historyRef.current = [...historyRef.current.slice(-59), { t: Date.now(), heap, gpu }];
+    }, 1000);
+    return () => clearInterval(id);
+  }, [heapInfo, resourceStats]);
+
+  // Re-render sparklines every 5s
+  useEffect(() => {
+    const id = setInterval(() => setRenderTick(t => t + 1), 5000);
+    return () => clearInterval(id);
+  }, []);
+
+  // Query WebGPU adapter info
+  const queryGPUAdapter = useCallback(async () => {
+    if (gpuChecked) return;
+    setGpuChecked(true);
+    try {
+      if ("gpu" in navigator) {
+        const adapter = await (navigator as any).gpu.requestAdapter();
+        if (adapter?.info) {
+          setGpuAdapterInfo({
+            vendor: adapter.info.vendor || "Unknown",
+            architecture: adapter.info.architecture || "Unknown",
+            description: adapter.info.description || "Unknown",
+          });
+        }
+      }
+    } catch {
+      // WebGPU not available
+    }
+  }, [gpuChecked]);
+
+  // Try querying GPU adapter when backend is webgpu
+  useEffect(() => {
+    if (resourceStats?.backend === "webgpu" && !gpuChecked) {
+      queryGPUAdapter();
+    }
+  }, [resourceStats?.backend, gpuChecked, queryGPUAdapter]);
+
   const heapPct = heapInfo ? Math.round((heapInfo.usedJSHeapSize / heapInfo.jsHeapSizeLimit) * 100) : 0;
   const gpuAllocated = resourceStats?.numBytesInGPUAllocated || 0;
   const gpuUsed = resourceStats?.numBytesInGPU || 0;
   const gpuFree = resourceStats?.numBytesInGPUFree || 0;
   const gpuPct = gpuAllocated > 0 ? Math.round((gpuUsed / gpuAllocated) * 100) : 0;
+
+  // Snapshot for sparkline rendering (use renderTick to trigger)
+  const sparklineData = historyRef.current;
+  void renderTick; // consumed for reactivity
 
   return (
     <div className="flex-1 overflow-auto p-4 space-y-5">
@@ -104,6 +203,7 @@ export function ResourceMonitor({
               <Progress value={heapPct} className={`h-2 flex-1 bg-muted ${getProgressColor(heapPct)}`} />
               <span className={`text-[10px] font-mono w-8 text-right ${getColorClass(heapPct)}`}>{heapPct}%</span>
             </div>
+            <Sparkline data={sparklineData} dataKey="heap" color={getSparklineColor(heapPct)} label="Heap History" />
           </div>
         ) : (
           <div className="pl-5 text-[10px] text-muted-foreground/50 italic">
@@ -141,6 +241,7 @@ export function ResourceMonitor({
                 <Progress value={gpuPct} className={`h-2 flex-1 bg-muted ${getProgressColor(gpuPct)}`} />
                 <span className={`text-[10px] font-mono w-8 text-right ${getColorClass(gpuPct)}`}>{gpuPct}%</span>
               </div>
+              <Sparkline data={sparklineData} dataKey="gpu" color={getSparklineColor(gpuPct)} label="GPU History" />
             </div>
           </>
         ) : (
@@ -196,6 +297,28 @@ export function ResourceMonitor({
             </>
           )}
         </div>
+      </div>
+
+      {/* WebGPU Adapter Info */}
+      <div className="space-y-3">
+        <div className="flex items-center gap-2">
+          <MonitorSpeaker className="h-3.5 w-3.5 text-muted-foreground" />
+          <span className="text-[11px] font-medium text-foreground">GPU Adapter</span>
+        </div>
+        {gpuAdapterInfo ? (
+          <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs pl-5">
+            <span className="text-muted-foreground">Vendor</span>
+            <span className="font-mono text-foreground">{gpuAdapterInfo.vendor}</span>
+            <span className="text-muted-foreground">Architecture</span>
+            <span className="font-mono text-foreground">{gpuAdapterInfo.architecture}</span>
+            <span className="text-muted-foreground">Description</span>
+            <span className="font-mono text-foreground text-[10px]">{gpuAdapterInfo.description}</span>
+          </div>
+        ) : (
+          <div className="pl-5 text-[10px] text-muted-foreground/50 italic">
+            {gpuChecked ? "WebGPU adapter not available" : "Waiting for WebGPU backend…"}
+          </div>
+        )}
       </div>
     </div>
   );
