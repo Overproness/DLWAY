@@ -2,8 +2,10 @@ import { useEffect, useState, useRef, useCallback } from "react";
 import { Progress } from "@/components/ui/progress";
 import type { ResourceStats } from "@/hooks/use-tfjs";
 import type { TFJSStatus } from "@/hooks/use-tfjs";
-import { Cpu, HardDrive, Activity, Layers, MemoryStick, MonitorSpeaker } from "lucide-react";
+import type { ModelEstimate } from "@/components/studio/builder/resourceEstimator";
+import { Cpu, HardDrive, Activity, Layers, MemoryStick, MonitorSpeaker, Gauge } from "lucide-react";
 import { LineChart, Line, ResponsiveContainer, YAxis } from "recharts";
+import { toast } from "sonner";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -87,9 +89,11 @@ function Sparkline({ data, dataKey, color, label }: { data: HistoryPoint[]; data
 export function ResourceMonitor({
   resourceStats,
   tfjsStatus,
+  modelEstimate,
 }: {
   resourceStats: ResourceStats | null;
   tfjsStatus: TFJSStatus;
+  modelEstimate?: ModelEstimate | null;
 }) {
   const [heapInfo, setHeapInfo] = useState<JSHeapInfo | null>(null);
   const [gpuAdapterInfo, setGpuAdapterInfo] = useState<GPUAdapterInfo | null>(null);
@@ -97,6 +101,7 @@ export function ResourceMonitor({
   const [renderTick, setRenderTick] = useState(0);
   const cpuCores = navigator.hardwareConcurrency || 0;
   const isRunning = tfjsStatus === "running";
+  const warnedRef = useRef(false);
 
   // Rolling history (ref to avoid re-renders every second)
   const historyRef = useRef<HistoryPoint[]>([]);
@@ -127,6 +132,23 @@ export function ResourceMonitor({
     const id = setInterval(() => setRenderTick(t => t + 1), 5000);
     return () => clearInterval(id);
   }, []);
+
+  // Runtime threshold warning: if GPU > 90% or Heap > 85% during training, warn once
+  useEffect(() => {
+    if (!isRunning) { warnedRef.current = false; return; }
+    if (warnedRef.current) return;
+    const heapPctNow = heapInfo ? Math.round((heapInfo.usedJSHeapSize / heapInfo.jsHeapSizeLimit) * 100) : 0;
+    const gpuAllocNow = resourceStats?.numBytesInGPUAllocated || 0;
+    const gpuUsedNow = resourceStats?.numBytesInGPU || 0;
+    const gpuPctNow = gpuAllocNow > 0 ? Math.round((gpuUsedNow / gpuAllocNow) * 100) : 0;
+    if (heapPctNow > 85 || gpuPctNow > 90) {
+      warnedRef.current = true;
+      toast.warning(
+        `High resource usage during training: ${heapPctNow > 85 ? `Heap ${heapPctNow}%` : ""}${heapPctNow > 85 && gpuPctNow > 90 ? " / " : ""}${gpuPctNow > 90 ? `GPU ${gpuPctNow}%` : ""}. Consider stopping training.`,
+        { duration: 8000 }
+      );
+    }
+  }, [isRunning, heapInfo, resourceStats]);
 
   // Query WebGPU adapter info
   const queryGPUAdapter = useCallback(async () => {
@@ -298,6 +320,58 @@ export function ResourceMonitor({
           )}
         </div>
       </div>
+
+      {/* Model Requirements */}
+      {modelEstimate && modelEstimate.totalParams > 0 && (
+        <div className="space-y-3">
+          <div className="flex items-center gap-2">
+            <Gauge className="h-3.5 w-3.5 text-muted-foreground" />
+            <span className="text-[11px] font-medium text-foreground">Model Requirements</span>
+          </div>
+          <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs pl-5">
+            <span className="text-muted-foreground">Parameters</span>
+            <span className="font-mono text-foreground">{modelEstimate.totalParams.toLocaleString()}</span>
+            <span className="text-muted-foreground">Est. VRAM</span>
+            <span className="font-mono text-foreground">{formatBytes(modelEstimate.estimatedVRAMBytes)}</span>
+          </div>
+          {/* Comparison bar: estimated vs available */}
+          {heapInfo && (
+            <div className="pl-5 space-y-1.5">
+              <div className="flex items-center justify-between text-[10px]">
+                <span className="text-muted-foreground">Model vs. Available Memory</span>
+              </div>
+              <div className="relative h-3 w-full bg-muted rounded-full overflow-hidden">
+                {/* Available memory bar */}
+                <div className="absolute inset-0 bg-muted rounded-full" />
+                {/* Estimated usage */}
+                <div
+                  className={`absolute left-0 top-0 h-full rounded-full transition-all ${
+                    modelEstimate.estimatedVRAMBytes / heapInfo.jsHeapSizeLimit > 0.8
+                      ? "bg-red-400"
+                      : modelEstimate.estimatedVRAMBytes / heapInfo.jsHeapSizeLimit > 0.5
+                      ? "bg-yellow-400"
+                      : "bg-green-400"
+                  }`}
+                  style={{
+                    width: `${Math.min(100, (modelEstimate.estimatedVRAMBytes / heapInfo.jsHeapSizeLimit) * 100)}%`
+                  }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[9px] text-muted-foreground/60">
+                <span>{formatBytes(modelEstimate.estimatedVRAMBytes)} needed</span>
+                <span>{formatBytes(heapInfo.jsHeapSizeLimit)} available</span>
+              </div>
+            </div>
+          )}
+          {modelEstimate.warnings.length > 0 && (
+            <div className="pl-5 space-y-1">
+              {modelEstimate.warnings.map((w, i) => (
+                <p key={i} className="text-[10px] text-yellow-400">⚠ {w}</p>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* WebGPU Adapter Info */}
       <div className="space-y-3">

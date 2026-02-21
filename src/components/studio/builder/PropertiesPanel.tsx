@@ -2,22 +2,24 @@
 
 import { getLayerDef, type FieldDef } from "./layerRegistry";
 import type { BuilderNodeData } from "./BuilderCanvas";
+import type { LayerEstimate } from "./resourceEstimator";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Settings2, Trash2, HelpCircle } from "lucide-react";
+import { Settings2, Trash2, HelpCircle, Cpu } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 interface PropertiesPanelProps {
   node: BuilderNodeData;
   onUpdateConfig: (key: string, value: string | number) => void;
   onDelete: () => void;
+  layerEstimate?: LayerEstimate | null;
 }
 
-export function PropertiesPanel({ node, onUpdateConfig, onDelete }: PropertiesPanelProps) {
+export function PropertiesPanel({ node, onUpdateConfig, onDelete, layerEstimate }: PropertiesPanelProps) {
   const def = getLayerDef(node.type);
   if (!def) return null;
 
@@ -125,6 +127,24 @@ export function PropertiesPanel({ node, onUpdateConfig, onDelete }: PropertiesPa
               </div>
             );
           })}
+
+          {/* Per-layer resource estimate */}
+          {layerEstimate && (
+            <div className="pt-3 border-t border-studio-border">
+              <div className="flex items-center gap-1.5 mb-1.5">
+                <Cpu className="h-3 w-3 text-muted-foreground" />
+                <label className="text-[10px] text-muted-foreground/70 font-medium uppercase tracking-wider">Resource Estimate</label>
+              </div>
+              <div className="space-y-1 pl-4">
+                <p className="text-[10px] text-muted-foreground">
+                  Params: <span className="font-mono text-foreground">{layerEstimate.params.toLocaleString()}</span>
+                </p>
+                <p className="text-[10px] text-muted-foreground">
+                  Output: <span className="font-mono text-foreground">[{layerEstimate.outputShape.join(", ")}]</span>
+                </p>
+              </div>
+            </div>
+          )}
 
           {/* Position */}
           <div className="pt-3 border-t border-studio-border">
