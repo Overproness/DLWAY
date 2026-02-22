@@ -136,6 +136,7 @@ const Studio = () => {
   const [editorSettings, setEditorSettings] = useState<EditorSettings>(DEFAULT_SETTINGS);
   const [shortcuts, setShortcuts] = useState<EditorShortcut[]>(DEFAULT_SHORTCUTS);
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
+  const [_codeModelEstimate, setCodeModelEstimate] = useState<import("@/components/studio/builder/resourceEstimator").ModelEstimate | null>(null);
 
   const cycleTheme = () => {
     if (theme === "system") setTheme("dark");
@@ -391,6 +392,7 @@ const Studio = () => {
               onEditorSettingsChange={setEditorSettings}
               showCopilot={activeView === "copilot"}
               sharedDataset={activeDataset}
+              onModelEstimate={setCodeModelEstimate}
             />
           </div>
           <div style={{ display: activeView === "model" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
