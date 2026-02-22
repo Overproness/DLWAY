@@ -1,126 +1,107 @@
 
 
-# Resource Estimation and Pre-Training Warnings
+# Code Editor Improvements: File System, Run Logic, and Code-Based Resource Estimation
 
-## Overview
+## Three Problems to Fix
 
-Add a system that calculates model parameter counts and estimated VRAM requirements in real-time as the user builds a model (in the Model Builder or code editor), and warns the user **before** training if the model exceeds available resources. This prevents crashes, frozen tabs, and wasted time.
+### 1. Run button always runs default/hardcoded code
+When the user opens their own files, `fileContents` is merged on top of the default template contents using spread (`{ ...prev, ...contents }`). This means the default files (like `src/train.js`) still exist in the map. If the user's folder doesn't have a file matching the `activeFile` key, the editor may show stale content or the wrong file gets executed.
 
-## How it works
+**Fix**: When opening a folder, replace `fileContents` entirely (not merge). The `activeFile` state already points to the correct file, and `runActiveFile` already reads `fileContents[activeFile]`, so the run button will execute whatever is currently displayed -- but only if the contents map is clean.
 
-### 1. Real-time parameter estimation in Model Builder
+### 2. Folder structure not rendering properly (only 1 level deep)
+The current `openFolder` only iterates one level of subdirectories. Nested folders like `src/components/Header.tsx` are missed entirely. Real projects have deep nesting.
 
-As the user adds/modifies layers on the canvas, a new utility function `estimateModelResources` walks the node graph and calculates:
+**Fix**: Implement recursive directory scanning using an async recursive function that walks the full directory tree. Build a proper nested `FileItem[]` tree with correct `name` paths (e.g., `src/components/Header.tsx`).
 
-- **Total parameters** (weights + biases) for each layer
-- **Estimated VRAM** needed (parameters x 4 bytes for float32, x3 for gradients + optimizer state during training)
-- **Per-layer breakdown** shown in the Properties Panel
+### 3. Empty/new folders should show boilerplate as "unsaved"
+When opening an empty folder or creating a new project, the user should see starter files marked with a dot indicator (unsaved).
 
-The results display as a persistent summary bar at the bottom of the Model Builder toolbar, e.g.:
-```
-Parameters: 1,245,186 | Est. VRAM: ~14.3 MB | Status: OK
-```
+**Fix**: When an opened folder has zero files, populate with a minimal boilerplate (`index.js`, `package.json`) and mark them as unsaved by not adding them to `originalContents`.
 
-Color-coded status:
-- Green: estimated VRAM is under 50% of available
-- Yellow: estimated VRAM is 50-80% of available  
-- Red: estimated VRAM exceeds 80% of available or exceeds total system memory
+### 4. Code-based TF.js resource estimation
+When writing TF.js code directly (not using Model Builder), the system should parse the code to estimate parameters and warn before training.
 
-### 2. Pre-training resource check
+**Fix**: Create a lightweight static analysis function that parses `tf.layers.*` calls from code strings, extracts layer configs, and feeds them through the existing `resourceEstimator`.
 
-When the user clicks "Train" (in Model Builder) or runs a TF.js script via `node`, the system:
-
-1. Checks current resource stats from the ResourceMonitor (JS heap usage, GPU memory)
-2. If the model has an estimate, compares estimated VRAM against free resources
-3. If resources are insufficient, shows a warning dialog with:
-   - What the model needs vs. what's available
-   - Suggestions (reduce batch size, reduce layer sizes, use a simpler model)
-   - "Run Anyway" and "Cancel" buttons
-
-### 3. During-training safeguards
-
-The existing ResourceMonitor already tracks live stats. We add:
-
-- A threshold alert: if GPU memory usage exceeds 90% or JS heap exceeds 85% during training, show a non-blocking toast warning
-- The user can choose to stop training from the Resources tab
+---
 
 ## Technical Details
 
-### New file: `src/components/studio/builder/resourceEstimator.ts`
+### File: `src/components/studio/CodeEditor.tsx`
 
-A pure function that takes the node graph and calculates resource estimates:
+**A. Fix `openFolder` -- full recursive scan + clean state**
 
-```
-estimateModelResources(nodes, connections) => {
-  totalParams: number,
-  trainableParams: number,
-  estimatedVRAMBytes: number,   // params * 4 bytes * 3 (weights + gradients + optimizer)
-  perLayerParams: Map<nodeId, { params: number, outputShape: number[] }>,
-  warnings: string[]            // e.g. "Embedding layer has 2.5M params"
-}
-```
+Replace the current `openFolder` function:
+- Add a recursive `scanDirectory(dirHandle, basePath)` helper that walks all nested subdirectories
+- Build a properly nested `FileItem[]` tree where folder nodes use display names and file nodes use full paths as keys
+- Replace `fileContents` entirely instead of merging: `setFileContents(contents)` not `setFileContents(prev => ({ ...prev, ...contents }))`
+- Handle empty folders: if no files found, populate with boilerplate and set them as unsaved
 
-Parameter calculation logic per layer type:
-- **Dense**: `inputSize * units + units` (weights + bias)
-- **Conv2D**: `filters * (inputChannels * kernelH * kernelW) + filters`
-- **LSTM**: `4 * ((inputSize + hiddenSize) * hiddenSize + hiddenSize) * numLayers` (x2 if bidirectional)
-- **GRU**: `3 * ((inputSize + hiddenSize) * hiddenSize + hiddenSize) * numLayers`
-- **Embedding**: `vocabSize * embedDim`
-- **BatchNorm**: `4 * numFeatures` (gamma, beta, running mean/var)
-- **Transformer Encoder**: `numLayers * (4 * dModel^2 + 2 * dModel * dimFF + ...)` 
-- **Dropout, Flatten, Pooling, Activation**: 0 params
-- Shape propagation flows through the graph to infer input sizes for each layer
+**B. Fix `handleFolderInputChange` (fallback `<input>` path)**
 
-### Changes to `BuilderCanvas.tsx`
+Same recursive approach for the `webkitdirectory` input fallback -- properly reconstruct folder structure from `webkitRelativePath`.
 
-- Import and call `estimateModelResources` whenever `nodes` or `connections` change (same effect as the existing auto-code-gen)
-- Display the summary in the toolbar row (next to the existing "N nodes, M edges" badge)
-- In the "Train" button click handler, add a pre-flight check that compares the estimate against `resourceStats` from the parent component
-- If resources look tight, show an `AlertDialog` with details before proceeding
+**C. Track `originalContents` as state (not just initial)**
 
-### Changes to `PropertiesPanel.tsx`
+Currently `originalContents` is set once with `useState(defaultFileContents)` and never updated. This means:
+- User-opened files always show as "modified" (dot indicator) since they aren't in `originalContents`
+- Template files loaded after initial render aren't tracked
 
-- Accept and display per-layer parameter count for the selected node
-- Show as a small info line: "Params: 16,512 | Output: [batch, 128]"
+Change `originalContents` to a mutable state via `useState` + setter, and update it when:
+- A template is loaded
+- A folder is opened (set `originalContents` to the opened files' contents)
+- Boilerplate is injected into an empty folder (leave those OUT of `originalContents` so they show as unsaved)
 
-### Changes to `ResourceMonitor.tsx`
+**D. Fix `loadTemplate` to also reset `originalContents`**
 
-- Accept an optional `modelEstimate` prop
-- Display a "Model Requirements" section showing estimated VRAM alongside current usage
-- Add a visual comparison bar (estimated vs available)
-- During training, if memory exceeds 90%, emit a warning via toast
+When loading a template, set `originalContents` to match the template contents so those files don't show the unsaved dot.
 
-### Changes to `CodeEditor.tsx`
+### File: `src/components/studio/builder/resourceEstimator.ts`
 
-- Pass `resourceStats` to the Train button's pre-flight check
-- When `studio:runCode` is dispatched, check resource headroom first
-- Show warning toast during training if thresholds are exceeded
+**E. Add `estimateFromCode(code: string): ModelEstimate`**
 
-### Changes to `Studio.tsx`
+A new exported function that:
+1. Uses regex to find `tf.layers.dense({...})`, `tf.layers.conv2d({...})`, etc.
+2. Extracts config objects (units, filters, kernelSize, inputShape, etc.)
+3. Converts them into the same node/connection format used by `estimateModelResources`
+4. Returns a `ModelEstimate`
 
-- Thread `resourceStats` and `modelEstimate` through to BuilderCanvas and CodeEditor
+Pattern matching targets:
+- `tf.sequential({ layers: [...] })` -- ordered list
+- `tf.layers.dense({ units: N, inputShape: [M] })` -- individual calls
+- `model.add(tf.layers....)` -- sequential add pattern
 
-## Files to Create
+### File: `src/components/studio/CodeEditor.tsx`
 
-| File | Purpose |
-|---|---|
-| `src/components/studio/builder/resourceEstimator.ts` | Pure parameter counting and VRAM estimation logic |
+**F. Integrate code-based estimation**
+
+- When the active file contains TF.js code (`@tensorflow/tfjs`), run `estimateFromCode` on the file contents
+- Use `useMemo` to recompute only when `fileContents[activeFile]` changes and the file contains TF.js imports
+- Pass the estimate to `ResourceMonitor` via the existing `modelEstimate` prop pattern
+- Before running TF.js code (in `runTFJSCode`), check the estimate against available resources and show warning toast if needed
+
+### File: `src/pages/Studio.tsx`
+
+**G. Thread model estimate from CodeEditor to ResourceMonitor**
+
+- Add a `modelEstimate` state to Studio
+- Pass a callback `onModelEstimate` to `CodeEditorView`
+- Forward `modelEstimate` to `ResourceMonitor` (already accepts this prop)
+
+---
 
 ## Files to Modify
 
-| File | Change |
+| File | Changes |
 |---|---|
-| `src/components/studio/builder/BuilderCanvas.tsx` | Call estimator on graph changes, show summary bar, pre-train check |
-| `src/components/studio/builder/PropertiesPanel.tsx` | Show per-layer param count |
-| `src/components/studio/ResourceMonitor.tsx` | Add "Model Requirements" section with estimate vs available comparison |
-| `src/components/studio/CodeEditor.tsx` | Pre-train resource check, runtime threshold warnings |
-| `src/pages/Studio.tsx` | Thread resourceStats and model estimate through components |
+| `src/components/studio/CodeEditor.tsx` | Recursive folder scan, clean state on open, mutable originalContents, code-based estimation integration, pre-run resource check |
+| `src/components/studio/builder/resourceEstimator.ts` | Add `estimateFromCode()` for parsing TF.js code |
+| `src/pages/Studio.tsx` | Thread modelEstimate state between CodeEditor and ResourceMonitor |
 
 ## Implementation Order
 
-1. Create `resourceEstimator.ts` with parameter counting and shape propagation
-2. Integrate into `BuilderCanvas.tsx` -- summary bar and pre-train dialog
-3. Update `PropertiesPanel.tsx` with per-layer stats
-4. Update `ResourceMonitor.tsx` with model requirements section
-5. Update `CodeEditor.tsx` and `Studio.tsx` to thread data and add runtime warnings
+1. Fix `resourceEstimator.ts` -- add `estimateFromCode`
+2. Fix `CodeEditor.tsx` -- recursive folder scan, clean state, mutable originalContents, empty folder boilerplate, code estimation integration
+3. Update `Studio.tsx` -- thread model estimate
 
