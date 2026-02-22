@@ -1,8 +1,9 @@
-import { useState, useRef, useCallback, useEffect } from "react";
+import { useState, useRef, useCallback, useEffect, useMemo } from "react";
 import { usePyodide } from "@/hooks/use-pyodide";
 import { useTFJS } from "@/hooks/use-tfjs";
 import { useJSSandbox } from "@/hooks/use-js-sandbox";
 import { ResourceMonitor } from "@/components/studio/ResourceMonitor";
+import { estimateFromCode, type ModelEstimate } from "@/components/studio/builder/resourceEstimator";
 import type { EditorSettings } from "@/pages/Studio";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable";
@@ -750,6 +751,7 @@ export function CodeEditorView({
   onEditorSettingsChange,
   showCopilot = false,
   sharedDataset = null,
+  onModelEstimate,
 }: {
   showSearch?: boolean;
   onCursorChange?: (info: CodeEditorExports) => void;
@@ -759,6 +761,7 @@ export function CodeEditorView({
   onEditorSettingsChange?: (s: EditorSettings) => void;
   showCopilot?: boolean;
   sharedDataset?: { name: string; headers: string[]; rows: (string | number)[][]; records: Record<string, string | number>[] } | null;
+  onModelEstimate?: (estimate: ModelEstimate | null) => void;
 }) {
   const { resolvedTheme } = useTheme();
 
@@ -774,7 +777,7 @@ export function CodeEditorView({
   const [activeFile, setActiveFile] = useState("src/train.js");
   const [openTabs, setOpenTabs] = useState(["src/train.js", "src/model.js", "package.json"]);
   const [fileContents, setFileContents] = useState<Record<string, string>>(defaultFileContents);
-  const [originalContents] = useState<Record<string, string>>(defaultFileContents);
+  const [originalContents, setOriginalContents] = useState<Record<string, string>>(defaultFileContents);
 
   // ── Editor state ──────────────────────────────────────────────────────────
   const [cursorLine, setCursorLine] = useState(1);
@@ -854,6 +857,19 @@ export function CodeEditorView({
     }
   }, [generatedCode]);
 
+  // ── Code-based TF.js resource estimation ──────────────────────────────────
+  const codeEstimate = useMemo<ModelEstimate | null>(() => {
+    const code = fileContents[activeFile] || "";
+    const hasTF = code.includes("@tensorflow/tfjs") || code.includes("require('@tensorflow") || code.includes('require("@tensorflow');
+    if (!hasTF) return null;
+    const est = estimateFromCode(code);
+    return est.totalParams > 0 ? est : null;
+  }, [fileContents, activeFile]);
+
+  useEffect(() => {
+    onModelEstimate?.(codeEstimate);
+  }, [codeEstimate, onModelEstimate]);
+
   useEffect(() => {
     onCursorChange?.({ line: cursorLine, col: cursorCol, language: currentLang });
   }, [cursorLine, cursorCol, currentLang, onCursorChange]);
@@ -909,61 +925,78 @@ export function CodeEditorView({
   }, []);
 
   // ─── Project open via File System Access API ──────────────────────────────
+  // ─── Recursive directory scanner ─────────────────────────────────────────
+  const scanDirectory = async (
+    dirHandle: any,
+    basePath: string,
+    contents: Record<string, string>
+  ): Promise<FileItem[]> => {
+    const items: FileItem[] = [];
+    for await (const [name, handle] of dirHandle.entries()) {
+      if (name.startsWith(".") || name === "node_modules" || name === "__pycache__") continue;
+      const fullPath = basePath ? `${basePath}/${name}` : name;
+      if ((handle as any).kind === "file") {
+        const file = await (handle as any).getFile();
+        const text = await file.text().catch(() => "");
+        items.push({ name: fullPath, type: "file", language: guessLanguage(name) });
+        contents[fullPath] = text;
+      } else {
+        const children = await scanDirectory(handle, fullPath, contents);
+        items.push({ name: fullPath, type: "folder", children });
+      }
+    }
+    // Sort: folders first, then files, alphabetically
+    items.sort((a, b) => {
+      if (a.type !== b.type) return a.type === "folder" ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+    return items;
+  };
+
+  const EMPTY_BOILERPLATE_CONTENTS: Record<string, string> = {
+    "index.js": `// Start coding here\nconsole.log('Hello, World!');\n`,
+    "package.json": `{\n  "name": "my-project",\n  "version": "1.0.0"\n}\n`,
+  };
+  const EMPTY_BOILERPLATE_TREE: FileItem[] = [
+    { name: "index.js", type: "file", language: "javascript" },
+    { name: "package.json", type: "file", language: "json" },
+  ];
+
   const openFolder = async () => {
     if ("showDirectoryPicker" in window) {
       try {
         const dir = await (window as any).showDirectoryPicker({ mode: "readwrite" });
-        const files: FileItem[] = [];
         const contents: Record<string, string> = {};
+        const tree = await scanDirectory(dir, "", contents);
 
-        for await (const [name, handle] of dir.entries()) {
-          if (name.startsWith(".") || name === "node_modules") continue;
-          if ((handle as any).kind === "file") {
-            const file = await (handle as any).getFile();
-            const text = await file.text().catch(() => "");
-            // Key = name (root-level file), FileItem.name = same key so click → lookup matches
-            files.push({ name, type: "file", language: guessLanguage(name) });
-            contents[name] = text;
-          } else {
-            const children: FileItem[] = [];
-            for await (const [cname, chandle] of (handle as any).entries()) {
-              if (cname.startsWith(".") || cname === "node_modules") continue;
-              if ((chandle as any).kind === "file") {
-                const f = await (chandle as any).getFile();
-                const t = await f.text().catch(() => "");
-                const fullPath = `${name}/${cname}`;
-                // IMPORTANT: FileItem.name must equal the fullPath key used in fileContents
-                // so that the explorer click passes the correct key for content lookup
-                children.push({ name: fullPath, type: "file", language: guessLanguage(cname) });
-                contents[fullPath] = t;
-              }
-            }
-            if (children.length > 0) {
-              files.push({ name, type: "folder", children });
-            }
-          }
-        }
-
-        if (files.length > 0) {
-          setFileTree(files);
-          setFileContents(prev => ({ ...prev, ...contents }));
+        if (Object.keys(contents).length > 0) {
+          setFileTree(tree);
+          setFileContents(contents); // REPLACE, not merge
+          setOriginalContents({ ...contents }); // Track as saved
           setProjectName(dir.name);
-          // Pick first file that has non-empty content
           const firstFile = Object.entries(contents).find(([, v]) => v.trim().length > 0)?.[0]
-            ?? Object.keys(contents)[0]
-            ?? "";
+            ?? Object.keys(contents)[0] ?? "";
           if (firstFile) {
             setActiveFile(firstFile);
             setOpenTabs([firstFile]);
-            setExpandedFolders(files.filter(f => f.type === "folder").map(f => f.name));
           }
+          // Expand top-level folders
+          const topFolders = tree.filter(f => f.type === "folder").map(f => f.name);
+          setExpandedFolders(topFolders);
           setProjectOpened(true);
-          // Save to recents
           saveRecentProject("folder", dir.name);
           toast.success(`Opened folder: ${dir.name} (${Object.keys(contents).length} files)`);
         } else {
-          toast.error("No readable files found in that folder.");
+          // Empty folder → show boilerplate as unsaved
+          setFileTree(EMPTY_BOILERPLATE_TREE);
+          setFileContents(EMPTY_BOILERPLATE_CONTENTS);
+          setOriginalContents({}); // Leave empty so boilerplate shows as unsaved
+          setProjectName(dir.name);
+          setActiveFile("index.js");
+          setOpenTabs(["index.js"]);
           setProjectOpened(true);
+          saveRecentProject("folder", dir.name);
+          toast.info(`Empty folder "${dir.name}" — starter files added (unsaved)`);
         }
       } catch (e: any) {
         if (e.name !== "AbortError") {
@@ -983,19 +1016,57 @@ export function CodeEditorView({
     const fileList = e.target.files;
     if (!fileList || fileList.length === 0) return;
     const contents: Record<string, string> = {};
-    const fileItems: FileItem[] = [];
+
+    // Build a proper nested tree from webkitRelativePath
+    const rootChildren: FileItem[] = [];
+    const folderMap = new Map<string, FileItem>();
+
     for (const file of Array.from(fileList)) {
       const relativePath = (file as any).webkitRelativePath || file.name;
+      const parts = relativePath.split("/");
+      // Skip the root folder name (first part from webkitRelativePath)
+      const pathParts = parts.length > 1 ? parts.slice(1) : parts;
+      const filePath = pathParts.join("/");
+
+      if (filePath.startsWith(".") || filePath.includes("node_modules") || filePath.includes("__pycache__")) continue;
+
       const text = await file.text().catch(() => "");
-      contents[relativePath] = text;
-      fileItems.push({ name: file.name, type: "file", language: guessLanguage(file.name) });
+      contents[filePath] = text;
+
+      // Build tree structure
+      let currentChildren = rootChildren;
+      for (let i = 0; i < pathParts.length - 1; i++) {
+        const folderPath = pathParts.slice(0, i + 1).join("/");
+        let folder = folderMap.get(folderPath);
+        if (!folder) {
+          folder = { name: folderPath, type: "folder", children: [] };
+          folderMap.set(folderPath, folder);
+          currentChildren.push(folder);
+        }
+        currentChildren = folder.children!;
+      }
+      currentChildren.push({ name: filePath, type: "file", language: guessLanguage(file.name) });
     }
-    setFileContents(prev => ({ ...prev, ...contents }));
-    setFileTree(fileItems);
-    const firstFile = Object.keys(contents)[0] || "";
-    if (firstFile) { setActiveFile(firstFile); setOpenTabs([firstFile]); }
-    setProjectOpened(true);
-    toast.success(`Opened ${fileItems.length} file(s)`);
+
+    if (Object.keys(contents).length > 0) {
+      setFileTree(rootChildren);
+      setFileContents(contents); // REPLACE
+      setOriginalContents({ ...contents });
+      const firstFile = Object.keys(contents)[0] || "";
+      if (firstFile) { setActiveFile(firstFile); setOpenTabs([firstFile]); }
+      const topFolders = rootChildren.filter(f => f.type === "folder").map(f => f.name);
+      setExpandedFolders(topFolders);
+      setProjectOpened(true);
+      toast.success(`Opened ${Object.keys(contents).length} file(s)`);
+    } else {
+      setFileTree(EMPTY_BOILERPLATE_TREE);
+      setFileContents(EMPTY_BOILERPLATE_CONTENTS);
+      setOriginalContents({});
+      setActiveFile("index.js");
+      setOpenTabs(["index.js"]);
+      setProjectOpened(true);
+      toast.info("No readable files found — starter files added (unsaved)");
+    }
     e.target.value = "";
   };
 
@@ -1021,17 +1092,17 @@ export function CodeEditorView({
 
   const loadTemplate = (key: keyof typeof TEMPLATES) => {
     const tpl = TEMPLATES[key];
+    const contents = tpl.contents as Record<string, string>;
     setFileTree(tpl.fileTree);
-    setFileContents(tpl.contents as Record<string, string>);
+    setFileContents(contents);
+    setOriginalContents({ ...contents }); // Track template contents as "saved"
     setActiveFile(tpl.defaultFile);
     setOpenTabs(tpl.openTabs);
     setExpandedFolders(["src"]);
     const pName = key === "tensorflow" ? "tensorflow-starter" : key === "react" ? "react-ts-app" : key === "node" ? "node-cli" : "my-project";
     setProjectName(pName);
     setProjectOpened(true);
-    // Save to recents
     saveRecentProject(key, tpl.name);
-    // Auto-open terminal + run npm install for tensorflow template
     if (key === "tensorflow") {
       setTerminalOpen(true);
       setActiveTermTab("Terminal");
@@ -1348,6 +1419,16 @@ export function CodeEditorView({
     if (isJS || isTS) {
       const isTF = code.includes("@tensorflow/tfjs") || code.includes("require('@tensorflow") || code.includes('require("@tensorflow');
       const cmd = isTS ? `ts-node ${activeFile}` : `node ${activeFile}`;
+
+      // Pre-run resource check for TF.js code
+      if (isTF && codeEstimate && codeEstimate.warnings.length > 0) {
+        const vramMB = (codeEstimate.estimatedVRAMBytes / (1024 * 1024)).toFixed(1);
+        toast.warning(
+          `Model needs ~${vramMB} MB VRAM (${codeEstimate.totalParams.toLocaleString()} params). ${codeEstimate.warnings[0]}`,
+          { duration: 6000 }
+        );
+      }
+
       if (isTF) {
         runTFJSCode(code, cmd, isTS, activeFile);
       } else {
@@ -1360,7 +1441,7 @@ export function CodeEditorView({
     } else {
       toast.info(`No runner for .${ext} files. Try 'node' or 'python' in the terminal.`);
     }
-  }, [activeFile, fileContents, isRunning, runJavaScript, runTFJSCode]);
+  }, [activeFile, fileContents, isRunning, runJavaScript, runTFJSCode, codeEstimate]);
 
   // ─── Terminal command dispatcher ──────────────────────────────────────────
   const handleTerminalCommand = useCallback((cmd: string) => {
@@ -1901,7 +1982,9 @@ except SyntaxError:
 
   // ─── Render file tree ─────────────────────────────────────────────────────
   const renderTree = (items: FileItem[], depth = 0): React.ReactNode =>
-    items.map((item) => (
+    items.map((item) => {
+      const displayName = item.name.includes("/") ? item.name.split("/").pop()! : item.name;
+      return (
       <div key={item.name + depth}>
         {item.type === "folder" ? (
           <ContextMenu>
@@ -1924,7 +2007,7 @@ except SyntaxError:
                     onKeyDown={e => { if (e.key === "Enter") renameItem(item.name, renameValue); if (e.key === "Escape") setRenamingItem(null); }}
                     autoFocus onClick={e => e.stopPropagation()}
                   />
-                ) : <span className="truncate">{item.name}</span>}
+                ) : <span className="truncate">{displayName}</span>}
               </button>
             </ContextMenuTrigger>
             <ContextMenuContent className="text-xs w-48">
@@ -1961,7 +2044,7 @@ except SyntaxError:
                     onKeyDown={e => { if (e.key === "Enter") renameItem(item.name, renameValue); if (e.key === "Escape") setRenamingItem(null); }}
                     autoFocus onClick={e => e.stopPropagation()}
                   />
-                ) : <span className="truncate">{item.name}</span>}
+                ) : <span className="truncate">{displayName}</span>}
               </button>
             </ContextMenuTrigger>
             <ContextMenuContent className="text-xs w-48">
@@ -1992,7 +2075,7 @@ except SyntaxError:
         )}
         {item.type === "folder" && expandedFolders.includes(item.name) && item.children && renderTree(item.children, depth + 1)}
       </div>
-    ));
+    );});
 
   // ─── Editor pane ──────────────────────────────────────────────────────────
   const renderEditorPane = (file: string, isPrimary: boolean) => {
@@ -2186,7 +2269,7 @@ except SyntaxError:
           </ScrollArea>
         </>
       ) : activeTermTab === "Resources" ? (
-        <ResourceMonitor resourceStats={resourceStats} tfjsStatus={tfjsStatus} />
+        <ResourceMonitor resourceStats={resourceStats} tfjsStatus={tfjsStatus} modelEstimate={codeEstimate ?? undefined} />
       ) : (
         <>
           <ScrollArea className="flex-1 p-3">
