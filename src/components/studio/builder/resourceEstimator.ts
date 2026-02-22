@@ -436,6 +436,180 @@ export function estimateModelResources(
   };
 }
 
+// ─── Code-based estimation: parse TF.js code strings ─────────────────────────
+
+interface ParsedLayer {
+  type: string;
+  config: Record<string, string | number>;
+}
+
+/**
+ * Parse a JS object literal string like `{ units: 128, inputShape: [784] }`
+ * into a simple key-value map. Handles nested arrays for inputShape.
+ */
+function parseConfigObject(configStr: string): Record<string, string | number> {
+  const cfg: Record<string, string | number> = {};
+  // Match key: value pairs (handles arrays like [784], [28,28,1])
+  const pairRegex = /(\w+)\s*:\s*(\[[^\]]*\]|'[^']*'|"[^"]*"|\d+\.?\d*|true|false)/g;
+  let m;
+  while ((m = pairRegex.exec(configStr)) !== null) {
+    const key = m[1];
+    let val = m[2];
+    // Strip quotes
+    if ((val.startsWith("'") && val.endsWith("'")) || (val.startsWith('"') && val.endsWith('"'))) {
+      cfg[key] = val.slice(1, -1);
+    } else if (val.startsWith("[")) {
+      // Convert array to comma-separated string for parseShape compatibility
+      cfg[key] = val.replace(/[\[\]\s]/g, "");
+    } else if (val === "true" || val === "false") {
+      cfg[key] = val;
+    } else {
+      cfg[key] = parseFloat(val);
+    }
+  }
+  return cfg;
+}
+
+/**
+ * Extract TF.js layer calls from source code.
+ * Supports patterns:
+ *   tf.layers.dense({ units: 128, inputShape: [784] })
+ *   tf.sequential({ layers: [ tf.layers.dense({...}), ... ] })
+ *   model.add(tf.layers.dense({...}))
+ */
+function parseLayersFromCode(code: string): ParsedLayer[] {
+  const layers: ParsedLayer[] = [];
+
+  // Pattern: tf.layers.<type>({ ... })
+  const layerCallRegex = /tf\.layers\.(\w+)\s*\(\s*\{([^}]*)\}\s*\)/g;
+  let match;
+  while ((match = layerCallRegex.exec(code)) !== null) {
+    const type = match[1];
+    const config = parseConfigObject(match[2]);
+    layers.push({ type, config });
+  }
+
+  return layers;
+}
+
+/** Map TF.js layer API names to our internal node types */
+function mapTFLayerType(tfType: string): string {
+  const mapping: Record<string, string> = {
+    dense: "dense",
+    conv2d: "conv2d",
+    conv1d: "conv1d",
+    conv3d: "conv3d",
+    depthwiseConv2d: "depthwise_conv2d",
+    separableConv2d: "separable_conv2d",
+    conv2dTranspose: "conv2d_transpose",
+    lstm: "lstm",
+    gru: "gru",
+    simpleRNN: "simple_rnn",
+    bidirectional: "bidirectional",
+    batchNormalization: "batch_norm",
+    layerNormalization: "layer_norm",
+    dropout: "dropout",
+    flatten: "flatten",
+    reshape: "reshape",
+    embedding: "embedding",
+    maxPooling2d: "max_pool2d",
+    averagePooling2d: "avg_pool2d",
+    maxPooling1d: "max_pool1d",
+    averagePooling1d: "avg_pool1d",
+    globalAveragePooling2d: "global_avg_pool2d",
+    globalMaxPooling2d: "global_max_pool2d",
+    activation: "relu", // will be overridden if activation param exists
+    softmax: "softmax",
+    concatenate: "concatenate",
+    add: "add",
+    multiply: "multiply",
+  };
+  return mapping[tfType] || tfType;
+}
+
+/** Map TF.js config keys to our internal config keys */
+function mapTFConfig(tfType: string, tfConfig: Record<string, string | number>): Record<string, string | number> {
+  const cfg: Record<string, string | number> = {};
+
+  // units → units
+  if (tfConfig.units !== undefined) cfg.units = tfConfig.units;
+  // filters → out_channels
+  if (tfConfig.filters !== undefined) cfg.out_channels = tfConfig.filters;
+  // kernelSize → kernel_size
+  if (tfConfig.kernelSize !== undefined) cfg.kernel_size = tfConfig.kernelSize;
+  // inputShape → shape (for input-like layers)
+  if (tfConfig.inputShape !== undefined) cfg.shape = String(tfConfig.inputShape);
+  // strides → stride
+  if (tfConfig.strides !== undefined) cfg.stride = tfConfig.strides;
+  // rate → rate (dropout)
+  if (tfConfig.rate !== undefined) cfg.rate = tfConfig.rate;
+  // inputDim/outputDim for embedding
+  if (tfConfig.inputDim !== undefined) cfg.num_embeddings = tfConfig.inputDim;
+  if (tfConfig.outputDim !== undefined) cfg.embedding_dim = tfConfig.outputDim;
+  // useBias
+  if (tfConfig.useBias !== undefined) cfg.use_bias = String(tfConfig.useBias);
+  // recurrent layers
+  if (tfConfig.units !== undefined && (tfType === "lstm" || tfType === "gru" || tfType === "simpleRNN")) {
+    cfg.hidden_size = tfConfig.units;
+  }
+  // returnSequences doesn't affect params, skip
+
+  return cfg;
+}
+
+/**
+ * Estimate model resources from a TF.js code string.
+ * Parses layer calls, builds a synthetic sequential graph, and runs through estimateModelResources.
+ */
+export function estimateFromCode(code: string): ModelEstimate {
+  const parsedLayers = parseLayersFromCode(code);
+
+  if (parsedLayers.length === 0) {
+    return { totalParams: 0, trainableParams: 0, estimatedVRAMBytes: 0, perLayerParams: new Map(), warnings: [] };
+  }
+
+  // Build synthetic nodes and connections for a sequential model
+  const nodes: BuilderNodeData[] = [];
+  const connections: Connection[] = [];
+
+  // Find the inputShape from the first layer that has one
+  let inputShape = "784"; // default
+  for (const layer of parsedLayers) {
+    if (layer.config.inputShape !== undefined) {
+      inputShape = String(layer.config.inputShape);
+      break;
+    }
+  }
+
+  // Add an input node
+  const inputId = "__input__";
+  nodes.push({
+    id: inputId,
+    type: "input",
+    x: 0, y: 0,
+    config: { shape: inputShape },
+  } as BuilderNodeData);
+
+  let prevId = inputId;
+  parsedLayers.forEach((layer, i) => {
+    const nodeId = `__code_layer_${i}__`;
+    const internalType = mapTFLayerType(layer.type);
+    const internalConfig = mapTFConfig(layer.type, layer.config);
+
+    nodes.push({
+      id: nodeId,
+      type: internalType,
+      x: 0, y: (i + 1) * 80,
+      config: internalConfig,
+    } as BuilderNodeData);
+
+    connections.push({ id: `__conn_${i}__`, fromNode: prevId, toNode: nodeId, fromPort: 0, toPort: 0 });
+    prevId = nodeId;
+  });
+
+  return estimateModelResources(nodes, connections);
+}
+
 /** Format a number with commas: 1234567 → "1,234,567" */
 export function formatNumber(n: number): string {
   return n.toLocaleString();
