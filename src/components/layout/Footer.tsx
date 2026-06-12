@@ -1,7 +1,9 @@
 import { Link } from "react-router-dom";
+import { Logo } from "@/components/brand/Logo";
+import { Github, Twitter, Linkedin } from "lucide-react";
 
 const footerLinks = {
-  Platform: [
+  Product: [
     { label: "Code Editor", href: "/studio" },
     { label: "Model Builder", href: "/studio" },
     { label: "Data Hub", href: "/studio" },
@@ -20,24 +22,41 @@ const footerLinks = {
   ],
 };
 
+const socialLinks = [
+  { label: "GitHub", href: "https://github.com", icon: Github },
+  { label: "Twitter", href: "https://twitter.com", icon: Twitter },
+  { label: "LinkedIn", href: "https://linkedin.com", icon: Linkedin },
+];
+
 export function Footer() {
   return (
     <footer className="border-t border-border bg-background">
       <div className="container mx-auto px-6 py-16">
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-8">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-10">
           <div className="col-span-2 md:col-span-1">
-            <div className="flex items-center gap-2 mb-4">
-              <div className="h-8 w-8 rounded-lg bg-primary flex items-center justify-center">
-                <span className="text-primary-foreground font-bold text-sm font-mono">AI</span>
-              </div>
-              <span className="text-lg font-semibold">AI Studio</span>
-            </div>
-            <p className="text-sm text-muted-foreground mb-4 max-w-xs">
-              The browser-based AI/ML development environment for the next generation of developers.
+            <Link to="/" aria-label="DLWAY home" className="inline-block mb-4">
+              <Logo />
+            </Link>
+            <p className="text-sm text-muted-foreground mb-5 max-w-xs leading-relaxed">
+              Deep learning, your way. The professional ML workspace that runs entirely in your browser.
             </p>
-            <div className="flex items-center gap-2">
-              <div className="h-2 w-2 rounded-full bg-primary animate-pulse-glow" />
-              <span className="text-xs text-muted-foreground">All Systems Operational</span>
+            <div className="flex items-center gap-2 mb-5">
+              <div className="h-2 w-2 rounded-full bg-success animate-pulse-glow" />
+              <span className="text-xs text-muted-foreground">All systems operational</span>
+            </div>
+            <div className="flex items-center gap-1">
+              {socialLinks.map((s) => (
+                <a
+                  key={s.label}
+                  href={s.href}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label={`DLWAY on ${s.label}`}
+                  className="h-9 w-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                >
+                  <s.icon className="h-4 w-4" />
+                </a>
+              ))}
             </div>
           </div>
 
@@ -62,11 +81,11 @@ export function Footer() {
 
         <div className="border-t border-border mt-12 pt-8 flex flex-col md:flex-row items-center justify-between gap-4">
           <p className="text-xs text-muted-foreground">
-            © 2025 AI Studio. All rights reserved.
+            © {new Date().getFullYear()} DLWAY. All rights reserved.
           </p>
-          <div className="flex items-center gap-4">
-            <span className="text-xs text-muted-foreground">Built for developers, by developers.</span>
-          </div>
+          <span className="text-xs text-muted-foreground">
+            Built in the browser, for the browser.
+          </span>
         </div>
       </div>
     </footer>

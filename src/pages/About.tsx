@@ -33,7 +33,7 @@ const capabilities = [
 ];
 
 const milestones = [
-  { year: "2023", event: "AI Studio founded with a vision for browser-based ML" },
+  { year: "2023", event: "DLWAY founded with a vision for browser-based ML" },
   { year: "2023", event: "First public beta with 500 early adopters" },
   { year: "2024", event: "WebGPU training engine launched — 10x faster inference" },
   { year: "2024", event: "10,000+ developers building models in-browser" },
@@ -57,18 +57,18 @@ const About = () => (
               <Sparkles className="h-3 w-3" /> Our Story
             </span>
           </div>
-          <h1 className="text-5xl md:text-6xl lg:text-7xl font-bold tracking-tight mb-6 leading-[1.1]">
+          <h1 className="font-display text-5xl md:text-6xl lg:text-7xl font-bold tracking-tight mb-6 leading-[1.1]">
             Building the future of{" "}
             <span className="gradient-text">AI development.</span>
           </h1>
           <p className="text-lg md:text-xl text-muted-foreground leading-relaxed max-w-3xl mb-8">
             We believe the next breakthrough in AI shouldn't require a $10,000 GPU rig or a PhD in DevOps.
-            AI Studio brings professional-grade machine learning tools directly to your browser —
+            DLWAY brings professional-grade machine learning tools directly to your browser —
             completely free, forever.
           </p>
           <Link to="/studio">
             <Button size="lg" className="bg-primary text-primary-foreground hover:bg-primary/90 gap-2 h-12 px-6">
-              Try AI Studio Free <ArrowRight className="h-4 w-4" />
+              Try DLWAY Free <ArrowRight className="h-4 w-4" />
             </Button>
           </Link>
         </motion.div>
@@ -161,7 +161,7 @@ const About = () => (
           className="mb-12"
         >
           <h2 className="text-3xl md:text-4xl font-bold mb-4">Our Journey</h2>
-          <p className="text-muted-foreground">Key milestones in the AI Studio story.</p>
+          <p className="text-muted-foreground">Key milestones in the DLWAY story.</p>
         </motion.div>
         <div className="space-y-0">
           {milestones.map((m, i) => (
@@ -235,12 +235,12 @@ const About = () => (
           Ready to build with us?
         </h2>
         <p className="text-muted-foreground mb-8">
-          AI Studio is completely free. Start building your next model in seconds.
+          DLWAY is completely free. Start building your next model in seconds.
         </p>
         <div className="flex flex-wrap items-center justify-center gap-4">
           <Link to="/studio">
             <Button size="lg" className="bg-primary text-primary-foreground hover:bg-primary/90 gap-2 h-12 px-6">
-              Open AI Studio <ArrowRight className="h-4 w-4" />
+              Open DLWAY <ArrowRight className="h-4 w-4" />
             </Button>
           </Link>
           <Link to="/docs">

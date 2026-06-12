@@ -52,7 +52,7 @@ const positions: Position[] = [
     department: "Product",
     location: "Remote",
     type: "Full-time",
-    description: "Define the roadmap for AI Studio. Talk to users daily, distill insights into specs, and ship fast. ML background preferred.",
+    description: "Define the roadmap for DLWAY. Talk to users daily, distill insights into specs, and ship fast. ML background preferred.",
   },
   {
     title: "ML Researcher — Browser Runtimes",
@@ -82,7 +82,7 @@ export default function Careers() {
             <span className="h-1.5 w-1.5 rounded-full bg-green-400" />
             We're hiring
           </div>
-          <h1 className="text-5xl font-bold mb-4 max-w-2xl mx-auto leading-tight">
+          <h1 className="font-display text-5xl font-bold tracking-tight mb-4 max-w-2xl mx-auto leading-tight">
             Build the future of AI development
           </h1>
           <p className="text-lg text-muted-foreground max-w-xl mx-auto">
@@ -135,7 +135,7 @@ export default function Careers() {
                         </div>
                       </div>
                       <a
-                        href={`mailto:careers@ai-studio.dev?subject=Application: ${pos.title}`}
+                        href={`mailto:careers@dlway.dev?subject=Application: ${pos.title}`}
                         className="shrink-0 px-4 py-2 bg-primary text-primary-foreground text-xs font-medium rounded-md hover:bg-primary/90 transition-colors"
                       >
                         Apply
@@ -150,10 +150,10 @@ export default function Careers() {
             <p className="text-sm font-medium mb-1">Don't see a fit?</p>
             <p className="text-xs text-muted-foreground mb-3">We're always looking for exceptional people. Send us your story.</p>
             <a
-              href="mailto:careers@ai-studio.dev"
+              href="mailto:careers@dlway.dev"
               className="text-sm text-primary hover:underline"
             >
-              careers@ai-studio.dev
+              careers@dlway.dev
             </a>
           </div>
         </section>

@@ -1,118 +1,123 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
+/* ------------------------------------------------------------------
+   DLWAY Design Tokens
+   Brand: iris violet primary, orchid accent, near-black neutrals.
+   ------------------------------------------------------------------ */
+
 @layer base {
   :root {
     --background: 0 0% 100%;
-    --foreground: 222 47% 11%;
+    --foreground: 240 10% 9%;
 
     --card: 0 0% 100%;
-    --card-foreground: 222 47% 11%;
+    --card-foreground: 240 10% 9%;
 
     --popover: 0 0% 100%;
-    --popover-foreground: 222 47% 11%;
+    --popover-foreground: 240 10% 9%;
 
-    --primary: 163 100% 42%;
-    --primary-foreground: 222 47% 11%;
+    --primary: 252 78% 56%;
+    --primary-foreground: 0 0% 100%;
 
-    --secondary: 210 40% 96%;
-    --secondary-foreground: 222 47% 11%;
+    --secondary: 240 6% 96%;
+    --secondary-foreground: 240 10% 9%;
 
-    --muted: 210 40% 96%;
-    --muted-foreground: 215 16% 47%;
+    --muted: 240 6% 96%;
+    --muted-foreground: 240 5% 44%;
 
-    --accent: 199 89% 48%;
+    --accent: 292 70% 52%;
     --accent-foreground: 0 0% 100%;
 
-    --destructive: 0 84% 60%;
+    --destructive: 0 78% 56%;
     --destructive-foreground: 0 0% 100%;
 
-    --border: 214 32% 91%;
-    --input: 214 32% 91%;
-    --ring: 163 100% 42%;
+    --border: 240 6% 90%;
+    --input: 240 6% 90%;
+    --ring: 252 78% 56%;
 
-    --radius: 0.5rem;
+    --radius: 0.75rem;
 
-    --sidebar-background: 0 0% 98%;
-    --sidebar-foreground: 240 5% 26%;
-    --sidebar-primary: 163 100% 42%;
-    --sidebar-primary-foreground: 222 47% 11%;
-    --sidebar-accent: 210 40% 96%;
-    --sidebar-accent-foreground: 222 47% 11%;
-    --sidebar-border: 214 32% 91%;
-    --sidebar-ring: 163 100% 42%;
+    --sidebar-background: 240 8% 98%;
+    --sidebar-foreground: 240 6% 26%;
+    --sidebar-primary: 252 78% 56%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 240 6% 96%;
+    --sidebar-accent-foreground: 240 10% 9%;
+    --sidebar-border: 240 6% 90%;
+    --sidebar-ring: 252 78% 56%;
 
-    --studio-bg: 220 14% 96%;
+    --studio-bg: 240 8% 97%;
     --studio-sidebar: 0 0% 100%;
     --studio-panel: 0 0% 100%;
-    --studio-border: 220 13% 91%;
-    --studio-active: 163 100% 42%;
+    --studio-border: 240 6% 90%;
+    --studio-active: 252 78% 56%;
     --studio-tab-active: 0 0% 100%;
-    --studio-tab-inactive: 220 14% 96%;
-    --studio-terminal: 220 14% 96%;
-    --studio-icon: 215 16% 47%;
-    --studio-icon-active: 163 100% 42%;
-    --studio-line-highlight: 210 40% 96%;
-    --studio-line-number: 215 16% 70%;
-    --success: 163 100% 38%;
-    --success-foreground: 163 100% 15%;
+    --studio-tab-inactive: 240 8% 97%;
+    --studio-terminal: 240 8% 97%;
+    --studio-icon: 240 5% 48%;
+    --studio-icon-active: 252 78% 56%;
+    --studio-line-highlight: 240 6% 96%;
+    --studio-line-number: 240 5% 70%;
+    --success: 152 64% 38%;
+    --success-foreground: 152 70% 14%;
   }
 
   .dark {
-    --background: 222 47% 7%;
-    --foreground: 210 40% 98%;
+    --background: 240 10% 4%;
+    --foreground: 240 8% 97%;
 
-    --card: 222 47% 10%;
-    --card-foreground: 210 40% 98%;
+    --card: 240 8% 6%;
+    --card-foreground: 240 8% 97%;
 
-    --popover: 222 47% 10%;
-    --popover-foreground: 210 40% 98%;
+    --popover: 240 8% 6%;
+    --popover-foreground: 240 8% 97%;
 
-    --primary: 163 100% 42%;
-    --primary-foreground: 222 47% 7%;
+    --primary: 252 92% 70%;
+    --primary-foreground: 240 10% 5%;
 
-    --secondary: 217 33% 17%;
-    --secondary-foreground: 210 40% 98%;
+    --secondary: 240 6% 12%;
+    --secondary-foreground: 240 8% 97%;
 
-    --muted: 217 33% 17%;
-    --muted-foreground: 215 20% 65%;
+    --muted: 240 6% 12%;
+    --muted-foreground: 240 6% 64%;
 
-    --accent: 199 89% 48%;
-    --accent-foreground: 0 0% 100%;
+    --accent: 292 84% 70%;
+    --accent-foreground: 240 10% 5%;
 
-    --destructive: 0 63% 31%;
-    --destructive-foreground: 210 40% 98%;
+    --destructive: 0 70% 52%;
+    --destructive-foreground: 0 0% 100%;
 
-    --border: 217 33% 17%;
-    --input: 217 33% 17%;
-    --ring: 163 100% 42%;
+    --border: 240 6% 14%;
+    --input: 240 6% 14%;
+    --ring: 252 92% 70%;
 
-    --sidebar-background: 222 47% 7%;
-    --sidebar-foreground: 210 40% 98%;
-    --sidebar-primary: 163 100% 42%;
-    --sidebar-primary-foreground: 222 47% 7%;
-    --sidebar-accent: 217 33% 17%;
-    --sidebar-accent-foreground: 210 40% 98%;
-    --sidebar-border: 217 33% 17%;
-    --sidebar-ring: 163 100% 42%;
+    --sidebar-background: 240 10% 4%;
+    --sidebar-foreground: 240 8% 97%;
+    --sidebar-primary: 252 92% 70%;
+    --sidebar-primary-foreground: 240 10% 5%;
+    --sidebar-accent: 240 6% 12%;
+    --sidebar-accent-foreground: 240 8% 97%;
+    --sidebar-border: 240 6% 14%;
+    --sidebar-ring: 252 92% 70%;
 
-    --studio-bg: 222 47% 5%;
-    --studio-sidebar: 222 47% 8%;
-    --studio-panel: 222 47% 10%;
-    --studio-border: 217 33% 15%;
-    --studio-active: 163 100% 42%;
-    --studio-tab-active: 222 47% 10%;
-    --studio-tab-inactive: 222 47% 7%;
-    --studio-terminal: 222 47% 6%;
-    --studio-icon: 215 20% 50%;
-    --studio-icon-active: 163 100% 42%;
-    --studio-line-highlight: 217 33% 14%;
-    --studio-line-number: 215 20% 40%;
-    --success: 163 100% 38%;
-    --success-foreground: 163 60% 85%;
+    --studio-bg: 240 10% 3%;
+    --studio-sidebar: 240 9% 5%;
+    --studio-panel: 240 8% 7%;
+    --studio-border: 240 6% 12%;
+    --studio-active: 252 92% 70%;
+    --studio-tab-active: 240 8% 7%;
+    --studio-tab-inactive: 240 10% 4%;
+    --studio-terminal: 240 10% 3%;
+    --studio-icon: 240 5% 56%;
+    --studio-icon-active: 252 92% 70%;
+    --studio-line-highlight: 240 6% 10%;
+    --studio-line-number: 240 5% 36%;
+    --success: 152 60% 44%;
+    --success-foreground: 152 65% 82%;
   }
 }
 
@@ -124,6 +129,10 @@
   body {
     @apply bg-background text-foreground font-sans antialiased;
   }
+
+  ::selection {
+    background: hsl(var(--primary) / 0.25);
+  }
 }
 
 @layer utilities {
@@ -132,18 +141,35 @@
   }
 
   .glass-strong {
-    @apply bg-background/90 backdrop-blur-2xl border border-border/60;
+    @apply bg-background/85 backdrop-blur-2xl border-b border-border/60;
   }
 
   .gradient-text {
-    @apply bg-gradient-to-r from-primary to-accent bg-clip-text text-transparent;
+    @apply bg-gradient-to-r from-primary via-accent to-accent bg-clip-text text-transparent;
+  }
+
+  .gradient-brand {
+    @apply bg-gradient-to-br from-primary to-accent;
   }
 
   .glow-primary {
-    box-shadow: 0 0 20px hsl(163 100% 42% / 0.15), 0 0 60px hsl(163 100% 42% / 0.05);
+    box-shadow: 0 0 24px hsl(var(--primary) / 0.18), 0 0 80px hsl(var(--primary) / 0.06);
   }
 
   .glow-accent {
-    box-shadow: 0 0 20px hsl(199 89% 48% / 0.15), 0 0 60px hsl(199 89% 48% / 0.05);
+    box-shadow: 0 0 24px hsl(var(--accent) / 0.18), 0 0 80px hsl(var(--accent) / 0.06);
+  }
+
+  /* Subtle blueprint grid for hero sections */
+  .bg-grid {
+    background-image:
+      linear-gradient(to right, hsl(var(--border) / 0.6) 1px, transparent 1px),
+      linear-gradient(to bottom, hsl(var(--border) / 0.6) 1px, transparent 1px);
+    background-size: 56px 56px;
+  }
+
+  .bg-grid-fade {
+    -webkit-mask-image: radial-gradient(ellipse 80% 60% at 50% 0%, black 30%, transparent 75%);
+    mask-image: radial-gradient(ellipse 80% 60% at 50% 0%, black 30%, transparent 75%);
   }
 }

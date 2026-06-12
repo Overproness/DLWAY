@@ -1,12 +1,15 @@
 import { Link, useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
+import { Logo } from "@/components/brand/Logo";
 import { useTheme } from "@/hooks/use-theme";
-import { Sun, Moon, Monitor, Menu, X } from "lucide-react";
+import { Sun, Moon, Monitor, Menu, X, ArrowRight } from "lucide-react";
 import { useState } from "react";
 
 const navLinks = [
   { label: "Features", href: "/#features" },
-  { label: "Documentation", href: "/docs" },
+  { label: "Docs", href: "/docs" },
+  { label: "Tutorials", href: "/tutorials" },
+  { label: "Blog", href: "/blog" },
   { label: "About", href: "/about" },
 ];
 
@@ -25,39 +28,55 @@ export function Navbar() {
   };
 
   const ThemeIcon = theme === "system" ? Monitor : resolvedTheme === "dark" ? Moon : Sun;
+  const themeLabel = `Theme: ${theme}. Click to change.`;
 
   return (
     <header className="fixed top-0 left-0 right-0 z-50 glass-strong">
-      <nav className="container mx-auto flex h-16 items-center justify-between px-6">
-        <Link to="/" className="flex items-center gap-2">
-          <div className="h-8 w-8 rounded-lg bg-primary flex items-center justify-center">
-            <span className="text-primary-foreground font-bold text-sm font-mono">AI</span>
-          </div>
-          <span className="text-lg font-semibold tracking-tight">AI Studio</span>
+      <nav className="container mx-auto flex h-16 items-center justify-between px-6" aria-label="Main">
+        <Link to="/" aria-label="DLWAY home">
+          <Logo />
         </Link>
 
-        <div className="hidden md:flex items-center gap-8">
+        <div className="hidden md:flex items-center gap-7">
           {navLinks.map((link) => (
             <Link
               key={link.label}
               to={link.href}
-              className="text-sm text-muted-foreground hover:text-foreground transition-colors"
+              className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
             >
               {link.label}
             </Link>
           ))}
         </div>
 
-        <div className="flex items-center gap-3">
-          <Button variant="ghost" size="icon" onClick={cycleTheme} className="h-9 w-9">
+        <div className="flex items-center gap-2">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={cycleTheme}
+            className="h-9 w-9"
+            aria-label={themeLabel}
+          >
             <ThemeIcon className="h-4 w-4" />
           </Button>
-          <Link to="/login">
-            <Button variant="default" size="sm" className="hidden md:inline-flex bg-primary hover:bg-primary/90 text-primary-foreground">
-              Sign In
+          <Link to="/login" className="hidden md:block">
+            <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground">
+              Sign in
             </Button>
           </Link>
-          <Button variant="ghost" size="icon" className="md:hidden" onClick={() => setMobileOpen(!mobileOpen)}>
+          <Link to="/studio" className="hidden md:block">
+            <Button size="sm" className="gap-1.5">
+              Open Studio <ArrowRight className="h-3.5 w-3.5" />
+            </Button>
+          </Link>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="md:hidden"
+            onClick={() => setMobileOpen(!mobileOpen)}
+            aria-label={mobileOpen ? "Close menu" : "Open menu"}
+            aria-expanded={mobileOpen}
+          >
             {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </Button>
         </div>
@@ -65,20 +84,27 @@ export function Navbar() {
 
       {mobileOpen && (
         <div className="md:hidden glass-strong border-t border-border">
-          <div className="container mx-auto px-6 py-4 flex flex-col gap-3">
+          <div className="container mx-auto px-6 py-4 flex flex-col gap-1">
             {navLinks.map((link) => (
               <Link
                 key={link.label}
                 to={link.href}
-                className="text-sm text-muted-foreground hover:text-foreground py-2"
+                className="text-sm font-medium text-muted-foreground hover:text-foreground py-2.5"
                 onClick={() => setMobileOpen(false)}
               >
                 {link.label}
               </Link>
             ))}
-            <Link to="/login" onClick={() => setMobileOpen(false)}>
-              <Button className="w-full bg-primary text-primary-foreground">Sign In</Button>
-            </Link>
+            <div className="flex flex-col gap-2 pt-3 border-t border-border mt-2">
+              <Link to="/login" onClick={() => setMobileOpen(false)}>
+                <Button variant="outline" className="w-full">Sign in</Button>
+              </Link>
+              <Link to="/studio" onClick={() => setMobileOpen(false)}>
+                <Button className="w-full gap-1.5">
+                  Open Studio <ArrowRight className="h-3.5 w-3.5" />
+                </Button>
+              </Link>
+            </div>
           </div>
         </div>
       )}
