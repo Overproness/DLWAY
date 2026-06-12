@@ -18,7 +18,13 @@ function getSystemTheme(): "light" | "dark" {
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<Theme>(() => {
     if (typeof window === "undefined") return "system";
-    return (localStorage.getItem("ai-studio-theme") as Theme) || "system";
+    // Migrate preference saved under the pre-rebrand key
+    const legacy = localStorage.getItem("ai-studio-theme");
+    if (legacy && !localStorage.getItem("dlway-theme")) {
+      localStorage.setItem("dlway-theme", legacy);
+      localStorage.removeItem("ai-studio-theme");
+    }
+    return (localStorage.getItem("dlway-theme") as Theme) || "system";
   });
 
   const resolvedTheme = theme === "system" ? getSystemTheme() : theme;
@@ -27,7 +33,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     const root = document.documentElement;
     root.classList.remove("light", "dark");
     root.classList.add(resolvedTheme);
-    localStorage.setItem("ai-studio-theme", theme);
+    localStorage.setItem("dlway-theme", theme);
   }, [theme, resolvedTheme]);
 
   useEffect(() => {

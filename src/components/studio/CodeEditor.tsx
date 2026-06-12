@@ -15,13 +15,14 @@ import {
   ChevronRight, ChevronDown, Folder, FolderOpen,
   Play, Save, X, Loader2, Columns2, FileCode, FileJson, FileText,
   FileSpreadsheet, FileType, Plus, FolderPlus, CaseSensitive, WholeWord, Regex,
-  ChevronUp, Search, RefreshCw, FolderOpen as FolderOpenIcon, FileUp, Zap, Terminal, PackageOpen, Database, Activity
+  ChevronUp, Search, RefreshCw, FolderOpen as FolderOpenIcon, FileUp, Terminal, PackageOpen, Database, Activity
 } from "lucide-react";
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger
 } from "@/components/ui/context-menu";
 import { toast } from "sonner";
 import { useTheme } from "@/hooks/use-theme";
+import { LogoMark } from "@/components/brand/Logo";
 import { CopilotPanel } from "@/components/studio/CopilotPanel";
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
@@ -557,9 +558,9 @@ function ProjectOpenScreen({
     <div className="h-full flex items-center justify-center bg-studio-bg overflow-y-auto">
       <div className="w-full max-w-lg px-6 py-8">
         <div className="text-center mb-8">
-          <div className="inline-flex items-center gap-2 mb-4">
-            <Zap className="h-7 w-7 text-primary" />
-            <h1 className="text-2xl font-bold text-foreground tracking-tight">AI Studio</h1>
+          <div className="inline-flex items-center gap-2.5 mb-4">
+            <LogoMark className="h-8 w-8" />
+            <h1 className="font-display text-2xl font-bold text-foreground tracking-[0.08em]">DLWAY</h1>
           </div>
           <p className="text-sm text-muted-foreground">Open a project from your local machine or start with a template</p>
         </div>

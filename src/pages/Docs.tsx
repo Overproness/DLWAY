@@ -39,7 +39,7 @@ const sidebarNav = [
 ];
 
 const tocItems = [
-  "What is AI Studio?",
+  "What is DLWAY?",
   "Key Features",
   "Browser-Based Training",
   "Getting Started",
@@ -47,8 +47,8 @@ const tocItems = [
   "Next Steps",
 ];
 
-const codeBlock = `# Install the AI Studio SDK
-pip install ai-studio-sdk
+const codeBlock = `# Install the DLWAY SDK
+pip install dlway-sdk
 
 # Initialize a new project
 from ai_studio import Project
@@ -158,12 +158,12 @@ const Docs = () => {
               <span>Last updated: Feb 10, 2025</span>
             </div>
 
-            <h1 className="text-4xl font-bold mb-6">Introduction to AI Studio</h1>
+            <h1 className="font-display text-4xl font-bold tracking-tight mb-6">Introduction to DLWAY</h1>
 
             <div className="prose prose-neutral dark:prose-invert max-w-none">
-              <h2 id="what" className="text-2xl font-bold mt-10 mb-4">What is AI Studio?</h2>
+              <h2 id="what" className="text-2xl font-bold mt-10 mb-4">What is DLWAY?</h2>
               <p className="text-muted-foreground leading-relaxed mb-4">
-                AI Studio is a browser-based integrated development environment specifically designed
+                DLWAY is a browser-based integrated development environment specifically designed
                 for machine learning and artificial intelligence workflows. It combines a powerful
                 code editor, visual model builder, data preprocessing tools, and deployment
                 capabilities — all running directly in your web browser.
@@ -191,14 +191,14 @@ const Docs = () => {
 
               <h2 id="browser" className="text-2xl font-bold mt-10 mb-4">Browser-Based Training</h2>
               <p className="text-muted-foreground leading-relaxed mb-6">
-                Leveraging WebGPU and WebAssembly, AI Studio enables near-native performance
+                Leveraging WebGPU and WebAssembly, DLWAY enables near-native performance
                 for model training and inference. No GPU drivers, no CUDA installations — just
                 open your browser and start building.
               </p>
 
               <h2 id="getting-started" className="text-2xl font-bold mt-10 mb-4">Getting Started</h2>
               <p className="text-muted-foreground leading-relaxed mb-4">
-                The fastest way to get started is with the AI Studio SDK:
+                The fastest way to get started is with the DLWAY SDK:
               </p>
 
               {/* Code Block */}
@@ -221,7 +221,7 @@ const Docs = () => {
 
               <h2 id="prerequisites" className="text-2xl font-bold mt-10 mb-4">Prerequisites</h2>
               <p className="text-muted-foreground leading-relaxed mb-4">
-                AI Studio works best on modern browsers with WebGPU support:
+                DLWAY works best on modern browsers with WebGPU support:
               </p>
               <ul className="space-y-1 text-muted-foreground mb-6 ml-4">
                 <li>• Chrome 113+ (recommended)</li>

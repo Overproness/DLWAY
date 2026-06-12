@@ -18,15 +18,15 @@ interface Post {
 
 const posts: Post[] = [
   {
-    slug: "ai-studio-v2",
-    title: "AI Studio v2.0: Visual Model Builder is Here",
+    slug: "dlway-v2",
+    title: "DLWAY v2.0: Visual Model Builder is Here",
     excerpt: "We're thrilled to announce the launch of our drag-and-drop Visual Model Builder — the N8N for deep learning. Design entire architectures without writing a single line of code.",
     category: "Product",
-    author: "AI Studio Team",
+    author: "DLWAY Team",
     date: "Feb 15, 2026",
     readTime: "5 min read",
     featured: true,
-    content: `Today we're shipping the biggest update in AI Studio's history: the **Visual Model Builder**.
+    content: `Today we're shipping the biggest update in DLWAY's history: the **Visual Model Builder**.
 
 ## What is it?
 
@@ -34,7 +34,7 @@ The Visual Model Builder is a drag-and-drop canvas where you assemble neural net
 
 ## How it works
 
-1. Open the **Model Builder** tab in AI Studio
+1. Open the **Model Builder** tab in DLWAY
 2. Drag layers from the palette on the left
 3. Connect them by clicking the output port and dragging to an input
 4. Hit **Generate Code** to export a clean PyTorch model
@@ -46,12 +46,12 @@ The Visual Model Builder is a drag-and-drop canvas where you assemble neural net
 - **Live shape inference** — see tensor dimensions update as you connect layers
 - **One-click PyTorch export** with full training boilerplate
 
-We can't wait to see what you build. Share your architectures with us on Twitter @aistudio.`,
+We can't wait to see what you build. Share your architectures with us on Twitter @dlway.`,
   },
   {
     slug: "llms-webgpu",
     title: "Training LLMs in the Browser with WebGPU",
-    excerpt: "WebGPU is finally here. We explore what it means for browser-based ML and how AI Studio is preparing to leverage hardware-accelerated training directly in the browser.",
+    excerpt: "WebGPU is finally here. We explore what it means for browser-based ML and how DLWAY is preparing to leverage hardware-accelerated training directly in the browser.",
     category: "Research",
     author: "Dr. Sarah Chen",
     date: "Feb 8, 2026",
@@ -66,7 +66,7 @@ Until now, browser ML was limited to WebGL or WASM — neither of which was desi
 
 Early tests show WebGPU is **8–15x faster** than WebGL for matrix multiplications — the core operation in all neural networks.
 
-## What this means for AI Studio
+## What this means for DLWAY
 
 We're actively integrating WebGPU support. Once available, you'll be able to:
 - Train small to medium models (up to ~100M params) entirely in the browser
@@ -153,17 +153,17 @@ On a modern laptop, this runs at 3–5 FPS on a webcam feed — enough for inter
 
 ## Our bet
 
-We believe by 2027, training a 1B parameter model from scratch in a browser tab will be possible. AI Studio is built for that future.`,
+We believe by 2027, training a 1B parameter model from scratch in a browser tab will be possible. DLWAY is built for that future.`,
   },
   {
     slug: "community-showcase-jan",
     title: "Community Showcase: January 2026",
-    excerpt: "This month's best projects from the AI Studio community — from medical imaging classifiers to generative music models.",
+    excerpt: "This month's best projects from the DLWAY community — from medical imaging classifiers to generative music models.",
     category: "Community",
-    author: "AI Studio Team",
+    author: "DLWAY Team",
     date: "Jan 31, 2026",
     readTime: "4 min read",
-    content: `Every month we highlight the most impressive projects our community has built in AI Studio.
+    content: `Every month we highlight the most impressive projects our community has built in DLWAY.
 
 ## 🏆 Top Projects
 
@@ -178,17 +178,17 @@ Uses MediaPipe for hand landmark detection and a lightweight classifier for ASL 
 
 ## Share your project
 
-Build something cool? Tag us on Twitter @aistudio with #AIStudioBuilt.`,
+Build something cool? Tag us on Twitter @dlway with #BuiltWithDLWAY.`,
   },
   {
     slug: "pyodide-deep-dive",
     title: "How We Run Python in the Browser: A Pyodide Deep Dive",
-    excerpt: "Behind the scenes of AI Studio's Python execution engine — how Pyodide works, what's possible, and what the limitations are.",
+    excerpt: "Behind the scenes of DLWAY's Python execution engine — how Pyodide works, what's possible, and what the limitations are.",
     category: "Product",
     author: "Engineering Team",
     date: "Dec 18, 2025",
     readTime: "7 min read",
-    content: `AI Studio runs real Python — not a subset, not a transpilation. Here's how.
+    content: `DLWAY runs real Python — not a subset, not a transpilation. Here's how.
 
 ## Pyodide
 
@@ -209,7 +209,7 @@ Python execution happens in a Web Worker, keeping the UI thread completely free.
   },
   {
     slug: "reinforcement-learning-intro",
-    title: "Reinforcement Learning with Gymnasium in AI Studio",
+    title: "Reinforcement Learning with Gymnasium in DLWAY",
     excerpt: "Get started with reinforcement learning using the Gymnasium library, training a DQN agent to solve CartPole directly in your browser.",
     category: "Tutorial",
     author: "Alex Thompson",
@@ -307,8 +307,8 @@ export default function Blog() {
       <main className="flex-1 pt-24 pb-20">
         <div className="max-w-5xl mx-auto px-6">
           <div className="mb-10">
-            <h1 className="text-4xl font-bold mb-3">Blog</h1>
-            <p className="text-muted-foreground">Updates, research, and tutorials from the AI Studio team.</p>
+            <h1 className="font-display text-4xl font-bold tracking-tight mb-3">Blog</h1>
+            <p className="text-muted-foreground">Updates, research, and tutorials from the DLWAY team.</p>
           </div>
 
           {/* Featured */}

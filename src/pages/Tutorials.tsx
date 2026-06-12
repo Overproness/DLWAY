@@ -21,16 +21,16 @@ const tutorials: Tutorial[] = [
     category: "Getting Started",
     difficulty: "Beginner",
     time: "30 min",
-    description: "Learn to build, train, and evaluate a simple feedforward neural network from scratch using PyTorch in AI Studio.",
+    description: "Learn to build, train, and evaluate a simple feedforward neural network from scratch using PyTorch in DLWAY.",
     content: `## Build Your First Neural Network
 
 In this tutorial, you'll build a neural network that classifies handwritten digits from the MNIST dataset.
 
 ### Prerequisites
 - Basic Python knowledge
-- AI Studio account
+- DLWAY account
 
-### Step 1: Open AI Studio
+### Step 1: Open DLWAY
 Navigate to the Code Editor. You'll see the default MNIST classifier project is already set up for you.
 
 ### Step 2: Define the Model
@@ -87,14 +87,14 @@ Run the model on the test set and see your accuracy — typically 98%+ after 10 
   },
   {
     id: "pytorch-intro",
-    title: "Intro to PyTorch in AI Studio",
+    title: "Intro to PyTorch in DLWAY",
     category: "Getting Started",
     difficulty: "Beginner",
     time: "20 min",
-    description: "Get familiar with the PyTorch API within the browser-based AI Studio environment powered by Pyodide.",
-    content: `## Intro to PyTorch in AI Studio
+    description: "Get familiar with the PyTorch API within the browser-based DLWAY environment powered by Pyodide.",
+    content: `## Intro to PyTorch in DLWAY
 
-AI Studio runs PyTorch via Pyodide — a full Python runtime in the browser. This tutorial walks you through the basics.
+DLWAY runs PyTorch via Pyodide — a full Python runtime in the browser. This tutorial walks you through the basics.
 
 ### Tensors
 
@@ -264,7 +264,7 @@ from transformers import BertTokenizer, BertForSequenceClassification
 tokenizer = BertTokenizer.from_pretrained('bert-base-uncased')
 model = BertForSequenceClassification.from_pretrained('bert-base-uncased', num_labels=2)
 
-text = "AI Studio is amazing!"
+text = "DLWAY is amazing!"
 inputs = tokenizer(text, return_tensors='pt', truncation=True, max_length=128)
 outputs = model(**inputs)
 logits = outputs.logits
@@ -379,7 +379,7 @@ export default function Tutorials() {
                   <Clock className="h-3 w-3" /> {selectedTutorial.time}
                 </span>
               </div>
-              <h1 className="text-3xl font-bold mb-6">{selectedTutorial.title}</h1>
+              <h1 className="font-display text-3xl font-bold tracking-tight mb-6">{selectedTutorial.title}</h1>
               <div className="prose prose-sm dark:prose-invert max-w-none">
                 {selectedTutorial.content.split("\n").map((line, i) => {
                   if (line.startsWith("## ")) return <h2 key={i} className="text-xl font-bold mt-8 mb-3">{line.slice(3)}</h2>;
@@ -391,7 +391,7 @@ export default function Tutorials() {
                 })}
               </div>
               <div className="mt-10 p-4 rounded-lg border border-border bg-muted/30">
-                <p className="text-sm font-medium mb-1">Try it in AI Studio</p>
+                <p className="text-sm font-medium mb-1">Try it in DLWAY</p>
                 <p className="text-xs text-muted-foreground mb-3">Open the Code Editor and paste the snippets above to run them with real Python.</p>
                 <a href="/studio" className="inline-flex items-center gap-2 text-sm bg-primary text-primary-foreground px-4 py-2 rounded-md hover:bg-primary/90 transition-colors">
                   Open Studio <ChevronRight className="h-3.5 w-3.5" />
@@ -401,8 +401,8 @@ export default function Tutorials() {
           ) : (
             <div className="px-8 py-10">
               <div className="mb-8">
-                <h1 className="text-3xl font-bold mb-2">Tutorials</h1>
-                <p className="text-muted-foreground">Step-by-step guides to build real ML projects in AI Studio.</p>
+                <h1 className="font-display text-3xl font-bold tracking-tight mb-2">Tutorials</h1>
+                <p className="text-muted-foreground">Step-by-step guides to build real ML projects in DLWAY.</p>
               </div>
               {filtered.length === 0 ? (
                 <div className="text-center py-20 text-muted-foreground">No tutorials match your search.</div>

@@ -29,7 +29,7 @@ export default function Contact() {
       <main className="flex-1 pt-24 pb-20">
         <div className="max-w-5xl mx-auto px-6">
           <div className="mb-12 text-center">
-            <h1 className="text-4xl font-bold mb-3">Get in Touch</h1>
+            <h1 className="font-display text-4xl font-bold tracking-tight mb-3">Get in Touch</h1>
             <p className="text-muted-foreground">Have a question, idea, or partnership in mind? We'd love to hear from you.</p>
           </div>
 
@@ -100,8 +100,8 @@ export default function Contact() {
                   </div>
                   <div>
                     <p className="text-xs font-semibold">General Inquiries</p>
-                    <a href="mailto:hello@ai-studio.dev" className="text-xs text-muted-foreground hover:text-primary transition-colors">
-                      hello@ai-studio.dev
+                    <a href="mailto:hello@dlway.dev" className="text-xs text-muted-foreground hover:text-primary transition-colors">
+                      hello@dlway.dev
                     </a>
                   </div>
                 </div>
@@ -113,8 +113,8 @@ export default function Contact() {
                   </div>
                   <div>
                     <p className="text-xs font-semibold">Support</p>
-                    <a href="mailto:support@ai-studio.dev" className="text-xs text-muted-foreground hover:text-primary transition-colors">
-                      support@ai-studio.dev
+                    <a href="mailto:support@dlway.dev" className="text-xs text-muted-foreground hover:text-primary transition-colors">
+                      support@dlway.dev
                     </a>
                   </div>
                 </div>

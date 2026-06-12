@@ -96,7 +96,7 @@ export function CopilotPanel({ editorRef, activeFile, fileContent, onClose }: Co
     setIsLoading(true);
     setShowQuickActions(false);
 
-    const systemPrompt = `You are an AI coding assistant embedded in an AI Studio IDE for deep learning and ML.
+    const systemPrompt = `You are an AI coding assistant embedded in the DLWAY IDE for deep learning and ML.
 The user is working on: ${activeFile || "unknown file"}
 Current file content:
 \`\`\`python
@@ -112,11 +112,10 @@ Help the user understand, improve, or extend their code. When suggesting code, a
     ];
 
     try {
-      const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+      const response = await fetch("/api/v1/chat/completions", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          // The gateway allows unauthenticated requests from Lovable previews
         },
         body: JSON.stringify({
           model: "google/gemini-3-flash-preview",
@@ -170,7 +169,7 @@ Help the user understand, improve, or extend their code. When suggesting code, a
       }
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : "Unknown error";
-      setMessages(prev => [...prev, { role: "assistant", content: `❌ ${errMsg}\n\n*Connect Lovable Cloud to enable full AI Copilot functionality.*` }]);
+      setMessages(prev => [...prev, { role: "assistant", content: `❌ ${errMsg}\n\n*Configure an AI API endpoint in Settings to enable Copilot functionality.*` }]);
     } finally {
       setIsLoading(false);
     }
@@ -362,7 +361,7 @@ Help the user understand, improve, or extend their code. When suggesting code, a
           </Button>
         </div>
         <p className="text-[9px] text-muted-foreground/50 text-center mt-1">
-          Powered by Lovable AI · Press Enter to send
+          AI Copilot · Press Enter to send
         </p>
       </div>
     </div>
