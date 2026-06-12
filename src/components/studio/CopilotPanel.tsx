@@ -1,20 +1,23 @@
 import { useState, useRef, useCallback, useEffect } from "react";
-import { ScrollArea } from "@/components/ui/scroll-area";
+import Anthropic from "@anthropic-ai/sdk";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import {
   Send, Bot, Sparkles, X, Copy, Code2, Loader2,
-  FileCode, Zap, Bug, FileText, RotateCcw, ChevronDown, ChevronRight
+  FileCode, Zap, Bug, FileText, RotateCcw, Settings2
 } from "lucide-react";
 import { toast } from "sonner";
 import type { OnMount } from "@monaco-editor/react";
+import { getAISettings, saveAISettings, type AISettings } from "@/lib/account-store";
 
 interface Message {
   role: "user" | "assistant";
   content: string;
 }
+
+const DEFAULT_ANTHROPIC_MODEL = "claude-opus-4-8";
 
 interface CopilotPanelProps {
   editorRef?: React.MutableRefObject<Parameters<OnMount>[0] | null>;

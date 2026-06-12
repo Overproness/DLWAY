@@ -24,6 +24,9 @@ import { toast } from "sonner";
 import { useTheme } from "@/hooks/use-theme";
 import { LogoMark } from "@/components/brand/Logo";
 import { CopilotPanel } from "@/components/studio/CopilotPanel";
+import { publishWorkspace, setMonacoInstance } from "@/lib/workspace-store";
+import { logActivity, bumpCounter } from "@/lib/account-store";
+import { getActiveEditorTheme, applyExtensionEffects, areMaterialIconsEnabled } from "@/lib/extension-engine";
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
 } from "recharts";
@@ -259,7 +262,30 @@ with the same GPU used for gaming and professional workloads.
 };
 
 // ─── File icons ───────────────────────────────────────────────────────────────
+// Material badge style provided by the "Material File Icons" extension
+const MATERIAL_ICON_STYLES: Record<string, { label: string; bg: string; fg: string }> = {
+  python: { label: "PY", bg: "#3572A5", fg: "#ffffff" },
+  javascript: { label: "JS", bg: "#f1e05a", fg: "#323330" },
+  typescript: { label: "TS", bg: "#3178c6", fg: "#ffffff" },
+  json: { label: "{}", bg: "#cbb01a", fg: "#1e1e1e" },
+  csv: { label: "≡", bg: "#1d9655", fg: "#ffffff" },
+  markdown: { label: "M↓", bg: "#519aba", fg: "#ffffff" },
+  html: { label: "<>", bg: "#e34c26", fg: "#ffffff" },
+  css: { label: "#", bg: "#563d7c", fg: "#ffffff" },
+};
+
 function FileIcon({ language }: { language?: string }) {
+  if (areMaterialIconsEnabled()) {
+    const style = MATERIAL_ICON_STYLES[language || ""] || { label: "·", bg: "#6b7280", fg: "#ffffff" };
+    return (
+      <span
+        className="h-3.5 w-3.5 shrink-0 rounded-[3px] flex items-center justify-center font-bold"
+        style={{ backgroundColor: style.bg, color: style.fg, fontSize: 7, lineHeight: 1 }}
+      >
+        {style.label}
+      </span>
+    );
+  }
   switch (language) {
     case "python": return <FileCode className="h-3.5 w-3.5 text-yellow-400 shrink-0" />;
     case "javascript": return <FileCode className="h-3.5 w-3.5 text-yellow-300 shrink-0" />;
@@ -311,6 +337,70 @@ function buildLanguageMap(items: FileItem[]): Record<string, string> {
     map[item.name] = item.language || "text";
   }
   return map;
+}
+
+// ─── Tree path helpers ────────────────────────────────────────────────────────
+// Insert a file path (e.g. "src/utils/io.js") into the tree, creating folder
+// nodes along the way. No-op if the file already exists.
+function addPathToTree(items: FileItem[], path: string): FileItem[] {
+  const exists = flattenFileTree(items).some(f => f.name === path);
+  if (exists) return items;
+  const parts = path.split("/");
+
+  function insert(nodes: FileItem[], depth: number): FileItem[] {
+    const prefix = parts.slice(0, depth + 1).join("/");
+    if (depth === parts.length - 1) {
+      return [...nodes, { name: path, type: "file", language: guessLanguage(parts[depth]) }];
+    }
+    const idx = nodes.findIndex(n => n.type === "folder" && n.name === prefix);
+    if (idx >= 0) {
+      const folder = nodes[idx];
+      const updated = { ...folder, children: insert(folder.children || [], depth + 1) };
+      return nodes.map((n, i) => (i === idx ? updated : n));
+    }
+    return [...nodes, { name: prefix, type: "folder", children: insert([], depth + 1) }];
+  }
+
+  return insert(items, 0);
+}
+
+function removePathFromTree(items: FileItem[], path: string): FileItem[] {
+  return items.flatMap(item => {
+    if (item.name === path) return [];
+    if (item.children) return [{ ...item, children: removePathFromTree(item.children, path) }];
+    return [item];
+  });
+}
+
+// ─── Session persistence (survives refresh for in-memory projects) ───────────
+const SESSION_KEY = "studio:lastSession";
+const SESSION_MAX_BYTES = 4 * 1024 * 1024;
+
+interface SavedSession {
+  projectName: string;
+  fileTree: FileItem[];
+  fileContents: Record<string, string>;
+  openTabs: string[];
+  activeFile: string;
+  expandedFolders: string[];
+}
+
+function persistSession(session: SavedSession) {
+  try {
+    const json = JSON.stringify(session);
+    if (json.length > SESSION_MAX_BYTES) return; // too large for localStorage
+    localStorage.setItem(SESSION_KEY, json);
+  } catch { /* quota exceeded — skip */ }
+}
+
+function loadSession(): SavedSession | null {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const s = JSON.parse(raw) as SavedSession;
+    if (!s.fileContents || Object.keys(s.fileContents).length === 0) return null;
+    return s;
+  } catch { return null; }
 }
 
 // ─── Templates ────────────────────────────────────────────────────────────────
@@ -767,18 +857,23 @@ export function CodeEditorView({
   const { resolvedTheme } = useTheme();
 
   // ── Project open state ────────────────────────────────────────────────────
-  const [projectOpened, setProjectOpened] = useState(false);
-  const [projectName, setProjectName] = useState("my-project");
+  const restoredSession = useMemo(() => loadSession(), []);
+  const [projectOpened, setProjectOpened] = useState(!!restoredSession);
+  const [projectName, setProjectName] = useState(restoredSession?.projectName ?? "my-project");
   const folderInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // Real directory handle from the File System Access API (null = in-memory project)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const rootDirHandleRef = useRef<any>(null);
+  const [hasDiskAccess, setHasDiskAccess] = useState(false);
 
   // ── File system state ─────────────────────────────────────────────────────
-  const [fileTree, setFileTree] = useState<FileItem[]>(INITIAL_FILE_TREE);
-  const [expandedFolders, setExpandedFolders] = useState<string[]>(["src"]);
-  const [activeFile, setActiveFile] = useState("src/train.js");
-  const [openTabs, setOpenTabs] = useState(["src/train.js", "src/model.js", "package.json"]);
-  const [fileContents, setFileContents] = useState<Record<string, string>>(defaultFileContents);
-  const [originalContents, setOriginalContents] = useState<Record<string, string>>(defaultFileContents);
+  const [fileTree, setFileTree] = useState<FileItem[]>(restoredSession?.fileTree ?? INITIAL_FILE_TREE);
+  const [expandedFolders, setExpandedFolders] = useState<string[]>(restoredSession?.expandedFolders ?? ["src"]);
+  const [activeFile, setActiveFile] = useState(restoredSession?.activeFile ?? "src/train.js");
+  const [openTabs, setOpenTabs] = useState(restoredSession?.openTabs ?? ["src/train.js", "src/model.js", "package.json"]);
+  const [fileContents, setFileContents] = useState<Record<string, string>>(restoredSession?.fileContents ?? defaultFileContents);
+  const [originalContents, setOriginalContents] = useState<Record<string, string>>(restoredSession?.fileContents ?? defaultFileContents);
 
   // ── Editor state ──────────────────────────────────────────────────────────
   const [cursorLine, setCursorLine] = useState(1);
@@ -878,6 +973,7 @@ export function CodeEditorView({
   // ── Studio custom events ──────────────────────────────────────────────────
   useEffect(() => {
     const onSave = () => saveFile();
+    const onSaveAll = () => saveAllFiles();
     const onRun = () => runActiveFile();
     const onToggleTerm = () => setTerminalOpen(p => !p);
     const onClear = () => setTerminalLines(["$ _"]);
@@ -889,8 +985,41 @@ export function CodeEditorView({
       setOpenTabs(newTabs);
       setActiveFile(newTabs[newTabs.length - 1] || "");
     };
+    // External modules (quick-open, source control) ask to open a file
+    const onOpenFileEvt = (e: Event) => {
+      const path = (e as CustomEvent).detail?.path;
+      if (path && fileContents[path] !== undefined) openFile(path);
+    };
+    // Source control applies file changes (checkout / discard / pull)
+    const onApplyChanges = async (e: Event) => {
+      const { files, deletions } = (e as CustomEvent).detail as { files: Record<string, string>; deletions?: string[] };
+      let tree = fileTree;
+      const nextContents = { ...fileContents };
+      const nextOriginals = { ...originalContents };
+      for (const [path, content] of Object.entries(files || {})) {
+        nextContents[path] = content;
+        nextOriginals[path] = content;
+        tree = addPathToTree(tree, path);
+        await writeFileToDisk(path, content);
+      }
+      for (const path of deletions || []) {
+        delete nextContents[path];
+        delete nextOriginals[path];
+        tree = removePathFromTree(tree, path);
+        await deleteFromDisk(path);
+      }
+      setFileTree(tree);
+      setFileContents(nextContents);
+      setOriginalContents(nextOriginals);
+      setOpenTabs(prev => prev.filter(t => nextContents[t] !== undefined));
+      if (nextContents[activeFile] === undefined) {
+        const remaining = openTabs.filter(t => t !== activeFile && nextContents[t] !== undefined);
+        setActiveFile(remaining[remaining.length - 1] || Object.keys(nextContents)[0] || "");
+      }
+    };
 
     window.addEventListener("studio:saveFile", onSave);
+    window.addEventListener("studio:saveAll", onSaveAll);
     window.addEventListener("studio:runCode", onRun);
     window.addEventListener("studio:toggleTerminal", onToggleTerm);
     window.addEventListener("studio:clearTerminal", onClear);
@@ -898,8 +1027,11 @@ export function CodeEditorView({
     window.addEventListener("studio:newFile", onNewFile);
     window.addEventListener("studio:newFolder", onNewFolder);
     window.addEventListener("studio:closeTab", onCloseTab);
+    window.addEventListener("studio:openFile", onOpenFileEvt);
+    window.addEventListener("studio:applyFileChanges", onApplyChanges);
     return () => {
       window.removeEventListener("studio:saveFile", onSave);
+      window.removeEventListener("studio:saveAll", onSaveAll);
       window.removeEventListener("studio:runCode", onRun);
       window.removeEventListener("studio:toggleTerminal", onToggleTerm);
       window.removeEventListener("studio:clearTerminal", onClear);
@@ -907,8 +1039,10 @@ export function CodeEditorView({
       window.removeEventListener("studio:newFile", onNewFile);
       window.removeEventListener("studio:newFolder", onNewFolder);
       window.removeEventListener("studio:closeTab", onCloseTab);
+      window.removeEventListener("studio:openFile", onOpenFileEvt);
+      window.removeEventListener("studio:applyFileChanges", onApplyChanges);
     };
-  }, [openTabs, activeFile]);
+  }, [openTabs, activeFile, fileContents, originalContents, fileTree]);
 
   // ─── Global keyboard shortcuts ────────────────────────────────────────────
   useEffect(() => {
@@ -916,10 +1050,48 @@ export function CodeEditorView({
       if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); saveFile(); }
       if ((e.metaKey || e.ctrlKey) && e.key === "j") { e.preventDefault(); setTerminalOpen(p => !p); }
       if ((e.metaKey || e.ctrlKey) && e.key === "r") { e.preventDefault(); runActiveFile(); }
+      // Ctrl+W closes the active editor tab instead of the browser tab.
+      // (Chrome reserves Ctrl+W at the browser level; this works in Firefox,
+      // installed PWAs, and Electron. The beforeunload guard below protects
+      // unsaved work in browsers where Ctrl+W cannot be intercepted.)
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "w") {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent("studio:closeTab"));
+      }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [activeFile, fileContents]);
+
+  // ─── Warn before leaving with unsaved changes ─────────────────────────────
+  useEffect(() => {
+    const handler = (e: BeforeUnloadEvent) => {
+      const hasUnsaved = Object.keys(fileContents).some(f => fileContents[f] !== originalContents[f]);
+      if (hasUnsaved) { e.preventDefault(); e.returnValue = ""; }
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [fileContents, originalContents]);
+
+  // ─── Mirror file state into the shared workspace store ───────────────────
+  useEffect(() => {
+    publishWorkspace({
+      projectName,
+      projectOpened,
+      files: fileContents,
+      originals: originalContents,
+      hasDiskAccess,
+    });
+  }, [projectName, projectOpened, fileContents, originalContents, hasDiskAccess]);
+
+  // ─── Persist session to localStorage (debounced) ──────────────────────────
+  useEffect(() => {
+    if (!projectOpened) return;
+    const t = setTimeout(() => {
+      persistSession({ projectName, fileTree, fileContents, openTabs, activeFile, expandedFolders });
+    }, 800);
+    return () => clearTimeout(t);
+  }, [projectOpened, projectName, fileTree, fileContents, openTabs, activeFile, expandedFolders]);
 
   useEffect(() => {
     return () => { if (runIntervalRef.current) clearInterval(runIntervalRef.current); };
@@ -963,12 +1135,63 @@ export function CodeEditorView({
     { name: "package.json", type: "file", language: "json" },
   ];
 
+  // ─── Disk I/O via File System Access API ──────────────────────────────────
+  // All of these are no-ops (return false) for in-memory projects.
+  const getParentDirHandle = async (path: string, create = false) => {
+    const root = rootDirHandleRef.current;
+    if (!root) return null;
+    const parts = path.split("/");
+    let dir = root;
+    for (let i = 0; i < parts.length - 1; i++) {
+      dir = await dir.getDirectoryHandle(parts[i], { create });
+    }
+    return dir;
+  };
+
+  const writeFileToDisk = useCallback(async (path: string, content: string): Promise<boolean> => {
+    try {
+      if (!rootDirHandleRef.current) return false;
+      const dir = await getParentDirHandle(path, true);
+      const fileHandle = await dir.getFileHandle(path.split("/").pop()!, { create: true });
+      const writable = await fileHandle.createWritable();
+      await writable.write(content);
+      await writable.close();
+      return true;
+    } catch (e) {
+      console.error(`Failed to write ${path} to disk:`, e);
+      return false;
+    }
+  }, []);
+
+  const deleteFromDisk = useCallback(async (path: string, recursive = false): Promise<boolean> => {
+    try {
+      if (!rootDirHandleRef.current) return false;
+      const dir = await getParentDirHandle(path);
+      if (!dir) return false;
+      await dir.removeEntry(path.split("/").pop()!, { recursive });
+      return true;
+    } catch { return false; }
+  }, []);
+
+  const createFolderOnDisk = useCallback(async (path: string): Promise<boolean> => {
+    try {
+      if (!rootDirHandleRef.current) return false;
+      let dir = rootDirHandleRef.current;
+      for (const part of path.split("/")) {
+        dir = await dir.getDirectoryHandle(part, { create: true });
+      }
+      return true;
+    } catch { return false; }
+  }, []);
+
   const openFolder = async () => {
     if ("showDirectoryPicker" in window) {
       try {
         const dir = await (window as any).showDirectoryPicker({ mode: "readwrite" });
         const contents: Record<string, string> = {};
         const tree = await scanDirectory(dir, "", contents);
+        rootDirHandleRef.current = dir;
+        setHasDiskAccess(true);
 
         if (Object.keys(contents).length > 0) {
           setFileTree(tree);
@@ -1016,6 +1239,8 @@ export function CodeEditorView({
   const handleFolderInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const fileList = e.target.files;
     if (!fileList || fileList.length === 0) return;
+    rootDirHandleRef.current = null;
+    setHasDiskAccess(false);
     const contents: Record<string, string> = {};
 
     // Build a proper nested tree from webkitRelativePath
@@ -1093,6 +1318,8 @@ export function CodeEditorView({
 
   const loadTemplate = (key: keyof typeof TEMPLATES) => {
     const tpl = TEMPLATES[key];
+    rootDirHandleRef.current = null;
+    setHasDiskAccess(false);
     const contents = tpl.contents as Record<string, string>;
     setFileTree(tpl.fileTree);
     setFileContents(contents);
@@ -1363,6 +1590,7 @@ export function CodeEditorView({
       });
     }
 
+    let sawTraining = false;
     tfjsRunCode(fullCode, {
       onOutput: (text, _level) => {
         // Parse epoch training lines using individual matches so val_ fields are captured independently
@@ -1379,6 +1607,7 @@ export function CodeEditorView({
             valLoss: valLossMatch ? parseFloat(valLossMatch[1]) : undefined,
             valAccuracy: valAccMatch ? parseFloat(valAccMatch[1]) : undefined,
           };
+          sawTraining = true;
           setTrainingData(prev => [...prev, point]);
           setShowTrainingChart(true);
         }
@@ -1399,6 +1628,10 @@ export function CodeEditorView({
       },
       onDone: () => {
         setIsRunning(false);
+        if (sawTraining) {
+          bumpCounter("modelsTrained");
+          logActivity(`Trained a model (${filename})`);
+        }
         setOutputLines(prev => [...prev, "─── Run complete ───"]);
         setTerminalLines(prev => {
           const last = prev[prev.length - 1];
@@ -1412,6 +1645,7 @@ export function CodeEditorView({
   // ─── Run active file ──────────────────────────────────────────────────────
   const runActiveFile = useCallback(() => {
     if (isRunning) return;
+    bumpCounter("runs");
     const code = fileContents[activeFile] || "";
     const ext = activeFile.split(".").pop() || "";
     const isTS = ext === "ts" || ext === "tsx";
@@ -1782,52 +2016,91 @@ except SyntaxError:
     if (activeFile === name) setActiveFile(newTabs[newTabs.length - 1] || "");
   };
 
-  const saveFile = useCallback(() => {
-    setSavedFlash(true);
-    toast.success(`Saved ${activeFile}`);
-    setTimeout(() => setSavedFlash(false), 1500);
-  }, [activeFile]);
+  const saveFile = useCallback(async (fileName?: unknown) => {
+    const target = typeof fileName === "string" ? fileName : activeFile;
+    if (!target) return;
+    let content = fileContents[target] ?? "";
 
-  const deleteFile = (name: string) => {
-    const removeFromTree = (items: FileItem[]): FileItem[] =>
-      items.flatMap(item => {
-        if (item.name === name && item.type === "file") return [];
-        if (item.children) return [{ ...item, children: removeFromTree(item.children) }];
-        return [item];
-      });
-    setFileTree(removeFromTree(fileTree));
+    // For the active file, format (if enabled) and read directly from the
+    // editor model — React state may lag behind by one keystroke.
+    if (target === activeFile && primaryEditorRef.current) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const ed = primaryEditorRef.current as any;
+      if (editorSettings?.formatOnSave) {
+        try { await ed.getAction?.("editor.action.formatDocument")?.run(); } catch { /* no formatter for language */ }
+      }
+      content = ed.getValue?.() ?? content;
+      if (content !== fileContents[target]) {
+        setFileContents(prev => ({ ...prev, [target]: content }));
+      }
+    }
+
+    const wroteToDisk = await writeFileToDisk(target, content);
+    setOriginalContents(prev => ({ ...prev, [target]: content }));
+    setSavedFlash(true);
+    setTimeout(() => setSavedFlash(false), 1500);
+    toast.success(wroteToDisk ? `Saved ${target} to disk` : `Saved ${target} (browser session)`);
+    logActivity(`Saved ${target}`);
+  }, [activeFile, fileContents, editorSettings, writeFileToDisk]);
+
+  const saveAllFiles = useCallback(async () => {
+    const modified = Object.keys(fileContents).filter(f => fileContents[f] !== originalContents[f]);
+    if (modified.length === 0) { toast.info("No unsaved changes"); return; }
+    let wroteToDisk = false;
+    for (const f of modified) {
+      wroteToDisk = (await writeFileToDisk(f, fileContents[f])) || wroteToDisk;
+    }
+    setOriginalContents({ ...fileContents });
+    toast.success(`Saved ${modified.length} file(s)${wroteToDisk ? " to disk" : ""}`);
+    logActivity(`Saved ${modified.length} files`);
+  }, [fileContents, originalContents, writeFileToDisk]);
+
+  const deleteFile = async (name: string) => {
+    setFileTree(removePathFromTree(fileTree, name));
     setOpenTabs(prev => prev.filter(t => t !== name));
     if (activeFile === name) setActiveFile(openTabs.filter(t => t !== name)[0] || "");
     const newContents = { ...fileContents };
     delete newContents[name];
     setFileContents(newContents);
-    toast.success(`Deleted ${name}`);
+    setOriginalContents(prev => { const n = { ...prev }; delete n[name]; return n; });
+    const onDisk = await deleteFromDisk(name);
+    toast.success(`Deleted ${name}${onDisk ? " from disk" : ""}`);
+    logActivity(`Deleted ${name}`);
   };
 
-  const deleteFolder = (name: string) => {
-    const removeFromTree = (items: FileItem[]): FileItem[] =>
-      items.flatMap(item => {
-        if (item.name === name && item.type === "folder") return [];
-        if (item.children) return [{ ...item, children: removeFromTree(item.children) }];
-        return [item];
-      });
-    setFileTree(removeFromTree(fileTree));
-    toast.success(`Deleted folder ${name}`);
+  const deleteFolder = async (name: string) => {
+    setFileTree(removePathFromTree(fileTree, name));
+    // Drop all contained file contents/tabs as well
+    const prefix = `${name}/`;
+    setOpenTabs(prev => prev.filter(t => !t.startsWith(prefix)));
+    setFileContents(prev => Object.fromEntries(Object.entries(prev).filter(([k]) => !k.startsWith(prefix))));
+    setOriginalContents(prev => Object.fromEntries(Object.entries(prev).filter(([k]) => !k.startsWith(prefix))));
+    const onDisk = await deleteFromDisk(name, true);
+    toast.success(`Deleted folder ${name}${onDisk ? " from disk" : ""}`);
+    logActivity(`Deleted folder ${name}`);
   };
 
-  const renameItem = (oldName: string, newName: string) => {
+  const renameItem = async (oldName: string, newName: string) => {
     if (!newName.trim() || newName === oldName) { setRenamingItem(null); return; }
     const updateInTree = (items: FileItem[]): FileItem[] =>
       items.map(item => {
-        if (item.name === oldName) return { ...item, name: newName };
+        if (item.name === oldName) return { ...item, name: newName, language: item.type === "file" ? guessLanguage(newName) : undefined };
         if (item.children) return { ...item, children: updateInTree(item.children) };
         return item;
       });
     setFileTree(updateInTree(fileTree));
-    if (fileContents[oldName]) {
-      const newContents = { ...fileContents, [newName]: fileContents[oldName] };
+    if (fileContents[oldName] !== undefined) {
+      const content = fileContents[oldName];
+      const newContents = { ...fileContents, [newName]: content };
       delete newContents[oldName];
       setFileContents(newContents);
+      setOriginalContents(prev => {
+        const n = { ...prev, [newName]: prev[oldName] ?? content };
+        delete n[oldName];
+        return n;
+      });
+      // FS Access API has no portable rename — write new, delete old
+      if (await writeFileToDisk(newName, content)) await deleteFromDisk(oldName);
     }
     setOpenTabs(prev => prev.map(t => t === oldName ? newName : t));
     if (activeFile === oldName) setActiveFile(newName);
@@ -1837,8 +2110,9 @@ except SyntaxError:
 
   const createNewFile = (parentFolder: string | null, name: string) => {
     if (!name.trim()) { setNewItemParent(null); return; }
+    const fullPath = parentFolder ? `${parentFolder}/${name}` : name;
     const lang = guessLanguage(name);
-    const newFile: FileItem = { name, type: "file", language: lang };
+    const newFile: FileItem = { name: fullPath, type: "file", language: lang };
     if (!parentFolder) {
       setFileTree(prev => [...prev, newFile]);
     } else {
@@ -1850,8 +2124,13 @@ except SyntaxError:
         });
       setFileTree(addToTree(fileTree));
     }
-    setFileContents(prev => ({ ...prev, [name]: "" }));
-    openFile(name);
+    setFileContents(prev => ({ ...prev, [fullPath]: "" }));
+    // Write-through so the file exists on disk immediately
+    writeFileToDisk(fullPath, "").then(wrote => {
+      if (wrote) setOriginalContents(prev => ({ ...prev, [fullPath]: "" }));
+    });
+    logActivity(`Created ${fullPath}`);
+    openFile(fullPath);
     setNewItemParent(null);
     setNewItemName("");
     if (parentFolder) setExpandedFolders(prev => prev.includes(parentFolder) ? prev : [...prev, parentFolder]);
@@ -1859,7 +2138,8 @@ except SyntaxError:
 
   const createNewFolder = (parentFolder: string | null, name: string) => {
     if (!name.trim()) { setNewItemParent(null); return; }
-    const newFolder: FileItem = { name, type: "folder", children: [] };
+    const fullPath = parentFolder ? `${parentFolder}/${name}` : name;
+    const newFolder: FileItem = { name: fullPath, type: "folder", children: [] };
     if (!parentFolder) {
       setFileTree(prev => [...prev, newFolder]);
     } else {
@@ -1871,9 +2151,11 @@ except SyntaxError:
         });
       setFileTree(addToTree(fileTree));
     }
+    createFolderOnDisk(fullPath);
+    logActivity(`Created folder ${fullPath}`);
     setNewItemParent(null);
     setNewItemName("");
-    setExpandedFolders(prev => [...prev, name]);
+    setExpandedFolders(prev => [...prev, fullPath]);
   };
 
   // ─── Terminal colorizer ───────────────────────────────────────────────────
@@ -1944,7 +2226,31 @@ except SyntaxError:
   };
 
   // ─── Monaco config ────────────────────────────────────────────────────────
-  const monacoTheme = resolvedTheme === "dark" ? "vs-dark" : "light";
+  // Extension-provided themes (Extensions view) take precedence over the
+  // default light/dark pair.
+  const [extensionTheme, setExtensionTheme] = useState<string | null>(() => getActiveEditorTheme());
+  const [, setExtensionVersion] = useState(0);
+  useEffect(() => {
+    const handler = () => {
+      setExtensionTheme(getActiveEditorTheme());
+      setExtensionVersion(v => v + 1); // re-render for icon/format extension changes
+    };
+    window.addEventListener("studio:extensionsChanged", handler);
+    return () => window.removeEventListener("studio:extensionsChanged", handler);
+  }, []);
+
+  // ─── Auto Save extension support (silent flush, no toasts) ────────────────
+  useEffect(() => {
+    const onAutoSave = () => {
+      const modified = Object.keys(fileContents).filter(f => fileContents[f] !== originalContents[f]);
+      if (modified.length === 0) return;
+      modified.forEach(f => writeFileToDisk(f, fileContents[f]));
+      setOriginalContents({ ...fileContents });
+    };
+    window.addEventListener("studio:autoSave", onAutoSave);
+    return () => window.removeEventListener("studio:autoSave", onAutoSave);
+  }, [fileContents, originalContents, writeFileToDisk]);
+  const monacoTheme = extensionTheme ?? (resolvedTheme === "dark" ? "vs-dark" : "light");
   const monacoOptions = {
     fontSize: editorSettings?.fontSize ?? 13,
     fontFamily: editorSettings?.fontFamily ?? "'Fira Code', 'Cascadia Code', 'Consolas', monospace",
@@ -1972,9 +2278,13 @@ except SyntaxError:
     return extToMonacoLang[ext] || "plaintext";
   };
 
-  const handlePrimaryMount: OnMount = (editor) => {
+  const handlePrimaryMount: OnMount = (editor, monaco) => {
     primaryEditorRef.current = editor;
     editorRefCallback?.(editor);
+    // Share the monaco namespace so the extension system can register
+    // themes, formatters and tokenizers against it.
+    setMonacoInstance(monaco);
+    applyExtensionEffects(monaco);
     editor.onDidChangeCursorPosition((e) => {
       setCursorLine(e.position.lineNumber);
       setCursorCol(e.position.column);
@@ -2277,7 +2587,7 @@ except SyntaxError:
             <pre className="font-mono text-xs leading-5 whitespace-pre-wrap">
               {(activeTermTab === "Terminal" ? terminalLines : [
                 activeTermTab === "Problems" ? "No problems detected." :
-                activeTermTab === "GitLens" ? "Git history not available (no git integration in browser)." : ""
+                activeTermTab === "GitLens" ? "Open the Source Control view (⌘⇧G) for branches, commits and history." : ""
               ]).map((line, i) => (
                 <div key={i} className={`${getTermLineClass(line)} text-muted-foreground`}>{renderTermLine(line) || "\u00A0"}</div>
               ))}
