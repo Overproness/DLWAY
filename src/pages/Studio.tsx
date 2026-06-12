@@ -21,6 +21,8 @@ import { StatusBar } from "@/components/studio/StatusBar";
 import { SourceControlView } from "@/components/studio/SourceControl";
 import { ExtensionsView } from "@/components/studio/Extensions";
 import { CommandPalette } from "@/components/studio/editor/CommandPalette";
+import { openWorkspaceFile } from "@/lib/workspace-store";
+import { getProfile } from "@/lib/account-store";
 import type { OnMount } from "@monaco-editor/react";
 
 type StudioView = "code" | "search" | "model" | "data" | "dashboard" | "deploy" | "user" | "settings" | "git" | "extensions" | "copilot";
@@ -123,6 +125,29 @@ export interface DataRegistry {
   activeId: string | null;
 }
 
+const SETTINGS_KEY = "studio:editorSettings";
+const SHORTCUTS_KEY = "studio:shortcuts";
+
+function loadPersisted<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? { ...fallback, ...JSON.parse(raw) } : fallback;
+  } catch { return fallback; }
+}
+
+function loadPersistedShortcuts(): EditorShortcut[] {
+  try {
+    const raw = localStorage.getItem(SHORTCUTS_KEY);
+    if (!raw) return DEFAULT_SHORTCUTS;
+    const saved = JSON.parse(raw) as Partial<EditorShortcut>[];
+    // Merge over defaults so new shortcuts added in code still appear
+    return DEFAULT_SHORTCUTS.map(def => {
+      const s = saved.find(x => x.id === def.id);
+      return s?.keys && s?.keysRaw ? { ...def, keys: s.keys, keysRaw: s.keysRaw } : def;
+    });
+  } catch { return DEFAULT_SHORTCUTS; }
+}
+
 const Studio = () => {
   const [activeView, setActiveView] = useState<StudioView>("code");
   const [dataRegistry, setDataRegistry] = useState<DataRegistry>({ sources: [], activeId: null });
@@ -134,10 +159,30 @@ const Studio = () => {
   const [editorInfo, setEditorInfo] = useState({ line: 1, col: 1, language: "Python" });
   const [generatedCode, setGeneratedCode] = useState<string | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
-  const [editorSettings, setEditorSettings] = useState<EditorSettings>(DEFAULT_SETTINGS);
-  const [shortcuts, setShortcuts] = useState<EditorShortcut[]>(DEFAULT_SHORTCUTS);
+  const [editorSettings, setEditorSettings] = useState<EditorSettings>(() => loadPersisted(SETTINGS_KEY, DEFAULT_SETTINGS));
+  const [shortcuts, setShortcuts] = useState<EditorShortcut[]>(loadPersistedShortcuts);
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
   const [_codeModelEstimate, setCodeModelEstimate] = useState<import("@/components/studio/builder/resourceEstimator").ModelEstimate | null>(null);
+
+  // Persist settings + shortcuts so they survive reloads
+  useEffect(() => {
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(editorSettings)); } catch { /* quota */ }
+  }, [editorSettings]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(SHORTCUTS_KEY, JSON.stringify(shortcuts.map(s => ({ id: s.id, keys: s.keys, keysRaw: s.keysRaw }))));
+    } catch { /* quota */ }
+  }, [shortcuts]);
+
+  // Profile-driven header avatar
+  const [profile, setProfile] = useState(() => getProfile());
+  useEffect(() => {
+    const handler = () => setProfile(getProfile());
+    window.addEventListener("studio:profileChanged", handler);
+    return () => window.removeEventListener("studio:profileChanged", handler);
+  }, []);
+  const initials = (profile.name || "User")
+    .split(/\s+/).map(w => w[0]).join("").slice(0, 2).toUpperCase() || "U";
 
   const cycleTheme = () => {
     if (theme === "system") setTheme("dark");
@@ -160,8 +205,14 @@ const Studio = () => {
   }, []);
 
   // Command palette action handler
-  const handlePaletteAction = useCallback((actionId: string) => {
+  const handlePaletteAction = useCallback((actionId: string, payload?: unknown) => {
     switch (actionId) {
+      case "file.open":
+        if (typeof payload === "string") {
+          setActiveView("code");
+          openWorkspaceFile(payload);
+        }
+        break;
       case "file.save":
         window.dispatchEvent(new CustomEvent("studio:saveFile"));
         break;
@@ -209,7 +260,7 @@ const Studio = () => {
         window.dispatchEvent(new CustomEvent("studio:closeTab"));
         break;
       case "file.saveAll":
-        window.dispatchEvent(new CustomEvent("studio:saveFile"));
+        window.dispatchEvent(new CustomEvent("studio:saveAll"));
         break;
       default: break;
     }
@@ -294,7 +345,7 @@ const Studio = () => {
             onClick={() => setCommandPaletteOpen(true)}
           >
             <Search className="h-3 w-3 shrink-0" />
-            <span className="flex-1 text-left">Search commands...</span>
+            <span className="flex-1 text-left">Search files and commands...</span>
             <kbd className="text-[9px] font-mono bg-muted px-1 py-0.5 rounded">⌘⇧P</kbd>
           </button>
         </div>
@@ -324,9 +375,13 @@ const Studio = () => {
           <Button variant="ghost" size="icon" className="h-7 w-7" onClick={cycleTheme}>
             <ThemeIcon className="h-3.5 w-3.5" />
           </Button>
-          <div className="h-7 w-7 rounded-full bg-primary/10 flex items-center justify-center">
-            <span className="text-primary text-xs font-bold">JD</span>
-          </div>
+          <button
+            onClick={() => setActiveView("user")}
+            className="h-7 w-7 rounded-full bg-primary/10 flex items-center justify-center hover:bg-primary/20 transition-colors"
+            title={profile.name || "Account"}
+          >
+            <span className="text-primary text-xs font-bold">{initials}</span>
+          </button>
         </div>
       </header>
 

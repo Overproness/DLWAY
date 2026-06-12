@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import {
   CommandDialog, CommandInput, CommandList, CommandEmpty,
   CommandGroup, CommandItem, CommandSeparator
@@ -9,6 +9,7 @@ import {
   Settings, User, BarChart3, Database, Rocket, Boxes, Moon,
   Sun, Monitor, Hash, Type, Code, FilePlus, FolderPlus
 } from "lucide-react";
+import { getWorkspace, subscribeWorkspace } from "@/lib/workspace-store";
 
 interface CommandAction {
   id: string;
@@ -29,12 +30,23 @@ interface CommandPaletteProps {
 
 export function CommandPalette({ open, onOpenChange, editorRef, onAction }: CommandPaletteProps) {
   const [value, setValue] = useState("");
+  const [workspaceFiles, setWorkspaceFiles] = useState<string[]>(() => Object.keys(getWorkspace().files));
+
+  // Keep the quick-open file list in sync with the editor's workspace
+  useEffect(() => subscribeWorkspace(snap => setWorkspaceFiles(Object.keys(snap.files))), []);
 
   const trigger = useCallback((actionId: string, payload?: unknown) => {
     onOpenChange(false);
     onAction?.(actionId, payload);
     setValue("");
   }, [onOpenChange, onAction]);
+
+  // Quick-open: match project files by name/path
+  const fileMatches = value.trim()
+    ? workspaceFiles
+        .filter(f => f.toLowerCase().includes(value.trim().toLowerCase()))
+        .slice(0, 8)
+    : workspaceFiles.slice(0, 5);
 
   const triggerMonaco = useCallback((monacoAction: string) => {
     onOpenChange(false);
@@ -116,7 +128,24 @@ export function CommandPalette({ open, onOpenChange, editorRef, onAction }: Comm
         onValueChange={setValue}
       />
       <CommandList className="max-h-[500px]">
-        <CommandEmpty>No commands found.</CommandEmpty>
+        <CommandEmpty>No commands or files found.</CommandEmpty>
+        {fileMatches.length > 0 && (
+          <CommandGroup heading="Go to File">
+            {fileMatches.map(path => (
+              <CommandItem
+                key={`file:${path}`}
+                value={`file ${path}`}
+                onSelect={() => trigger("file.open", path)}
+                className="flex items-center gap-2 cursor-pointer"
+              >
+                <FileCode className="h-4 w-4 text-muted-foreground shrink-0" />
+                <span className="flex-1 truncate">{path}</span>
+                <span className="text-[10px] text-muted-foreground">open</span>
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        )}
+        {fileMatches.length > 0 && <CommandSeparator />}
         {Object.entries(groupedFiltered).map(([group, items], idx) => (
           <div key={group}>
             {idx > 0 && <CommandSeparator />}

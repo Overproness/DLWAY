@@ -84,44 +84,69 @@ self.console = {
 };
 
 // ── Load dependencies ──────────────────────────────────────────────────────
+const TFJS_VERSION = "4.17.0";
+
 async function init() {
   try {
     self.postMessage({ type: "status", text: "Loading TensorFlow.js…" });
-    importScripts("https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.17.0/dist/tf.min.js");
+    importScripts(`https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@${TFJS_VERSION}/dist/tf.min.js`);
     self.postMessage({ type: "status", text: "TensorFlow.js loaded. Setting up backend…" });
 
     // Try WebGPU → WebGL → WASM → CPU
     let backendSet = false;
+
+    // The core tf.min.js bundle only ships the webgl/cpu backends. WebGPU lives
+    // in a separate package that must be loaded to register the backend —
+    // otherwise tf.setBackend("webgpu") throws "not found in registry" even on
+    // browsers with full WebGPU support.
     if (typeof navigator !== "undefined" && navigator.gpu) {
       try {
-        await tf.setBackend("webgpu");
+        // Verify a real adapter is available before pulling in the backend.
+        const adapter = await navigator.gpu.requestAdapter();
+        if (!adapter) throw new Error("navigator.gpu present but no GPU adapter available");
+
+        importScripts(`https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-webgpu@${TFJS_VERSION}/dist/tf-backend-webgpu.min.js`);
+        const ok = await tf.setBackend("webgpu");
+        if (!ok) throw new Error("WebGPU backend failed to initialize");
         await tf.ready();
         backendName = "webgpu";
         backendSet = true;
-        self.postMessage({ type: "output", text: "✓ WebGPU backend initialized — GPU acceleration active", level: "info" });
+        const info = adapter.info || {};
+        const gpuDesc = [info.vendor, info.architecture].filter(Boolean).join(" / ");
+        self.postMessage({
+          type: "output",
+          text: `✓ WebGPU backend initialized — GPU acceleration active${gpuDesc ? ` (${gpuDesc})` : ""}`,
+          level: "info",
+        });
       } catch (e) {
         originalConsole.warn("WebGPU unavailable:", e);
-        self.postMessage({ 
-          type: "output", 
-          text: [
-            "┌─ WebGPU Not Available ──────────────────────────────────────┐",
-            "│ To enable WebGPU (fastest GPU acceleration):                │",
-            "│  Chrome 113+:  chrome://flags/#enable-unsafe-webgpu         │",
-            "│  Edge 113+:    edge://flags/#enable-unsafe-webgpu           │",
-            "│  Firefox:      about:config → dom.webgpu.enabled = true     │",
-            "│  Safari 18+:   Develop → Feature Flags → WebGPU             │",
-            "│                                                              │",
-            "│ Falling back to next available backend.                     │",
-            "└──────────────────────────────────────────────────────────────┘"
-          ].join("\n"),
-          level: "warn"
+        self.postMessage({
+          type: "output",
+          text: `[warn] WebGPU initialization failed (${e && e.message ? e.message : e}) — falling back to WebGL.`,
+          level: "warn",
         });
       }
+    } else {
+      self.postMessage({
+        type: "output",
+        text: [
+          "┌─ WebGPU Not Available ──────────────────────────────────────┐",
+          "│ Your browser does not expose WebGPU to Web Workers.         │",
+          "│  Chrome/Edge 113+: enabled by default; older versions:      │",
+          "│    chrome://flags/#enable-unsafe-webgpu                      │",
+          "│  Firefox:      about:config → dom.webgpu.enabled = true     │",
+          "│  Safari 18+:   Develop → Feature Flags → WebGPU             │",
+          "│ Falling back to next available backend.                     │",
+          "└──────────────────────────────────────────────────────────────┘"
+        ].join("\n"),
+        level: "warn"
+      });
     }
 
     if (!backendSet) {
       try {
-        await tf.setBackend("webgl");
+        const ok = await tf.setBackend("webgl");
+        if (!ok) throw new Error("WebGL backend failed to initialize");
         await tf.ready();
         backendName = "webgl";
         backendSet = true;
@@ -133,7 +158,11 @@ async function init() {
 
     if (!backendSet) {
       try {
-        await tf.setBackend("wasm");
+        // The WASM backend is also a separate package; load + point it at its .wasm binaries.
+        importScripts(`https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-wasm@${TFJS_VERSION}/dist/tf-backend-wasm.min.js`);
+        tf.wasm.setWasmPaths(`https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-wasm@${TFJS_VERSION}/dist/`);
+        const ok = await tf.setBackend("wasm");
+        if (!ok) throw new Error("WASM backend failed to initialize");
         await tf.ready();
         backendName = "wasm";
         backendSet = true;
