@@ -2,7 +2,7 @@
 
 <br/>
 
-<img src="public/favicon.svg" alt="DLWAY logo" width="64" height="64" />
+<img src="app/icon.svg" alt="DLWAY logo" width="64" height="64" />
 
 # DLWAY
 
