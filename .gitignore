@@ -19,7 +19,6 @@
 
 /.vscode
 
-package-lock.json
 AGENTS.md
 
 CLAUDE.md
