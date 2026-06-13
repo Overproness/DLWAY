@@ -10,7 +10,7 @@ import { ChartArea } from "./dashboard/ChartArea";
 import { MarksPanel } from "./dashboard/MarksPanel";
 import { dimensions, measures, rawData, aggregateData, filterData } from "./dashboard/mockData";
 import type { Field, ShelfState, DashboardFilters, MarksConfig } from "./dashboard/types";
-import type { SharedDataset } from "@/pages/Studio";
+import type { SharedDataset } from "@/app/studio/page";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 
 // ── D3 Templates ──────────────────────────────────────────────────────────────
@@ -500,9 +500,11 @@ export function DashboardView({ sharedDataset }: DashboardViewProps) {
   const insight = useMemo(() => {
     if (!hasConfig || chartData.length === 0) return null;
     const firstMeasure = measureFields[0];
-    const sorted = [...chartData].sort((a, b) => (b[firstMeasure] as number) - (a[firstMeasure] as number));
-    const top = sorted[0];
-    return `${top.name} leads in ${firstMeasure} with ${new Intl.NumberFormat().format(top[firstMeasure] as number)}. Try adding Segment to columns to reveal cross-segment patterns.`;
+    const sorted = [...chartData].sort(
+      (a, b) => ((b as Record<string, number>)[firstMeasure] ?? 0) - ((a as Record<string, number>)[firstMeasure] ?? 0)
+    );
+    const top = sorted[0] as Record<string, number> & { name: string };
+    return `${top.name} leads in ${firstMeasure} with ${new Intl.NumberFormat().format(top[firstMeasure])}. Try adding Segment to columns to reveal cross-segment patterns.`;
   }, [chartData, hasConfig]);
 
   return (

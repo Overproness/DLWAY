@@ -4,7 +4,7 @@ import { useTFJS } from "@/hooks/use-tfjs";
 import { useJSSandbox } from "@/hooks/use-js-sandbox";
 import { ResourceMonitor } from "@/components/studio/ResourceMonitor";
 import { estimateFromCode, type ModelEstimate } from "@/components/studio/builder/resourceEstimator";
-import type { EditorSettings } from "@/pages/Studio";
+import type { EditorSettings } from "@/app/studio/page";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -822,10 +822,18 @@ function TrainingChart({ data, onClose }: { data: EpochDataPoint[]; onClose: () 
             <Tooltip
               contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 6, fontSize: 11 }}
               labelFormatter={v => `Epoch ${v}`}
-              formatter={(value: number, name: string) => [
-                name === "accuracy" || name === "valAccuracy" ? `${value.toFixed(2)}%` : value.toFixed(4),
-                name === "loss" ? "Loss" : name === "accuracy" ? "Accuracy" : name === "valLoss" ? "Val Loss" : "Val Accuracy",
-              ]}
+              formatter={(value, name) => {
+                const num = typeof value === "number" ? value : Number(value ?? 0);
+                const label =
+                  name === "loss" ? "Loss" :
+                  name === "accuracy" ? "Accuracy" :
+                  name === "valLoss" ? "Val Loss" : "Val Accuracy";
+                const display =
+                  name === "accuracy" || name === "valAccuracy"
+                    ? `${num.toFixed(2)}%`
+                    : num.toFixed(4);
+                return [display, label];
+              }}
             />
             {lineToggles.loss && <Line yAxisId="loss" type="monotone" dataKey="loss" name="loss" stroke="#f87171" strokeWidth={2} dot={false} isAnimationActive={false} />}
             {lineToggles.accuracy && <Line yAxisId="acc" type="monotone" dataKey="accuracy" name="accuracy" stroke="#4ade80" strokeWidth={2} dot={false} isAnimationActive={false} />}
