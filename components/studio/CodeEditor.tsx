@@ -1,0 +1,2873 @@
+import { useState, useRef, useCallback, useEffect, useMemo } from "react";
+import { usePyodide } from "@/hooks/use-pyodide";
+import { useTFJS } from "@/hooks/use-tfjs";
+import { useJSSandbox } from "@/hooks/use-js-sandbox";
+import { ResourceMonitor } from "@/components/studio/ResourceMonitor";
+import { estimateFromCode, type ModelEstimate } from "@/components/studio/builder/resourceEstimator";
+import type { EditorSettings } from "@/pages/Studio";
+import Editor, { type OnMount } from "@monaco-editor/react";
+import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import {
+  ChevronRight, ChevronDown, Folder, FolderOpen,
+  Play, Save, X, Loader2, Columns2, FileCode, FileJson, FileText,
+  FileSpreadsheet, FileType, Plus, FolderPlus, CaseSensitive, WholeWord, Regex,
+  ChevronUp, Search, RefreshCw, FolderOpen as FolderOpenIcon, FileUp, Terminal, PackageOpen, Database, Activity
+} from "lucide-react";
+import {
+  ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger
+} from "@/components/ui/context-menu";
+import { toast } from "sonner";
+import { useTheme } from "@/hooks/use-theme";
+import { LogoMark } from "@/components/brand/Logo";
+import { CopilotPanel } from "@/components/studio/CopilotPanel";
+import { publishWorkspace, setMonacoInstance } from "@/lib/workspace-store";
+import { logActivity, bumpCounter } from "@/lib/account-store";
+import { getActiveEditorTheme, applyExtensionEffects, areMaterialIconsEnabled } from "@/lib/extension-engine";
+import {
+  ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
+} from "recharts";
+
+interface FileItem {
+  name: string;
+  type: "file" | "folder";
+  children?: FileItem[];
+  language?: string;
+}
+
+// ─── Guess language from filename ────────────────────────────────────────────
+function guessLanguage(name: string): string {
+  const ext = name.split(".").pop()?.toLowerCase() || "";
+  const map: Record<string, string> = {
+    js: "javascript", ts: "typescript", jsx: "javascript", tsx: "typescript",
+    json: "json", md: "markdown", html: "html", css: "css", scss: "css",
+    txt: "text", csv: "csv", py: "python", yaml: "yaml", yml: "yaml",
+    sh: "shell", bash: "shell", env: "text", gitignore: "text",
+  };
+  return map[ext] || "text";
+}
+
+// ─── JS/TS TensorFlow.js Default Project ─────────────────────────────────────
+const INITIAL_FILE_TREE: FileItem[] = [
+  {
+    name: "src", type: "folder", children: [
+      { name: "model.js", type: "file", language: "javascript" },
+      { name: "train.js", type: "file", language: "javascript" },
+      { name: "data.js", type: "file", language: "javascript" },
+    ]
+  },
+  { name: "index.js", type: "file", language: "javascript" },
+  { name: "package.json", type: "file", language: "json" },
+  { name: "README.md", type: "file", language: "markdown" },
+];
+
+const defaultFileContents: Record<string, string> = {
+  "index.js": `// Entry point — run this with: node index.js
+// Make sure to run 'npm install' first
+
+const { train } = require('./src/train');
+await train();
+`,
+
+  "src/model.js": `const tf = require('@tensorflow/tfjs');
+
+/**
+ * Build a simple dense neural network for MNIST-like classification.
+ * Input: 784 features (28x28 pixels flattened)
+ * Output: 10 classes (digits 0–9)
+ */
+function createModel() {
+  const model = tf.sequential({
+    layers: [
+      tf.layers.dense({ inputShape: [784], units: 128, activation: 'relu', name: 'hidden1' }),
+      tf.layers.dropout({ rate: 0.2 }),
+      tf.layers.dense({ units: 64, activation: 'relu', name: 'hidden2' }),
+      tf.layers.dropout({ rate: 0.1 }),
+      tf.layers.dense({ units: 10, activation: 'softmax', name: 'output' }),
+    ]
+  });
+
+  model.compile({
+    optimizer: tf.train.adam(0.001),
+    loss: 'categoricalCrossentropy',
+    metrics: ['accuracy'],
+  });
+
+  return model;
+}
+
+module.exports = { createModel };
+`,
+
+  "src/data.js": `const tf = require('@tensorflow/tfjs');
+
+/**
+ * Generate synthetic training data that mimics MNIST.
+ * In a real project, you'd load actual MNIST data here.
+ */
+function generateData(numSamples = 1000) {
+  // Random pixel values [0, 1] for each of 784 pixels
+  const xs = tf.randomUniform([numSamples, 784]);
+
+  // Random one-hot labels for 10 classes
+  const labelIndices = tf.floor(tf.mul(tf.randomUniform([numSamples]), 10)).toInt();
+  const ys = tf.oneHot(labelIndices, 10).toFloat();
+
+  return { xs, ys };
+}
+
+module.exports = { generateData };
+`,
+
+  "src/train.js": `const tf = require('@tensorflow/tfjs');
+const { createModel } = require('./model');
+const { generateData } = require('./data');
+
+async function setupBackend() {
+  // Try WebGPU first (Chrome 113+), then WebGL, then CPU
+  const backends = ['webgpu', 'webgl', 'cpu'];
+  for (const backend of backends) {
+    try {
+      await tf.setBackend(backend);
+      await tf.ready();
+      console.log(\`✓ Backend: \${tf.getBackend()}\`);
+      return;
+    } catch (e) {
+      console.warn(\`Backend \${backend} unavailable, trying next...\`);
+    }
+  }
+}
+
+async function train() {
+  await setupBackend();
+  console.log(\`TensorFlow.js v\${tf.version.tfjs}\`);
+
+  const model = createModel();
+  console.log('\\nModel architecture:');
+  model.summary();
+
+  const SAMPLES = 2000;
+  const EPOCHS = 5;
+  const BATCH_SIZE = 64;
+
+  console.log(\`\\nGenerating \${SAMPLES} synthetic training samples...\`);
+  const { xs, ys } = generateData(SAMPLES);
+
+  console.log('Starting training...\\n');
+  await model.fit(xs, ys, {
+    epochs: EPOCHS,
+    batchSize: BATCH_SIZE,
+    validationSplit: 0.1,
+    shuffle: true,
+    callbacks: {
+      onEpochEnd: (epoch, logs) => {
+        const loss = logs.loss.toFixed(4);
+        const acc = (logs.acc * 100).toFixed(2);
+        const valLoss = logs.val_loss?.toFixed(4) ?? 'N/A';
+        const valAcc = logs.val_acc ? (logs.val_acc * 100).toFixed(2) + '%' : 'N/A';
+        console.log(
+          \`Epoch \${epoch + 1}/\${EPOCHS}  \` +
+          \`loss: \${loss}  acc: \${acc}%  \` +
+          \`val_loss: \${valLoss}  val_acc: \${valAcc}\`
+        );
+      },
+    },
+  });
+
+  console.log('\\n✓ Training complete!');
+
+  // Quick inference test
+  const testInput = tf.randomUniform([1, 784]);
+  const prediction = model.predict(testInput);
+  const classIndex = prediction.argMax(-1).dataSync()[0];
+  console.log(\`Test prediction: class \${classIndex}\`);
+
+  // Clean up tensors
+  xs.dispose();
+  ys.dispose();
+  testInput.dispose();
+  prediction.dispose();
+
+  console.log(\`\\nMemory: \${JSON.stringify(tf.memory())}\`);
+}
+
+// Auto-run when executed directly
+await train();
+
+module.exports = { train };
+`,
+
+  "package.json": `{
+  "name": "tensorflow-js-starter",
+  "version": "1.0.0",
+  "description": "TensorFlow.js neural network with WebGPU acceleration",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "train": "node src/train.js",
+    "dev": "node --watch index.js"
+  },
+  "dependencies": {
+    "@tensorflow/tfjs": "^4.17.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
+`,
+
+  "README.md": `# TensorFlow.js Starter
+
+A neural network trained in your browser using TensorFlow.js with **WebGPU acceleration**.
+
+## Quick Start
+
+\`\`\`bash
+# Install dependencies (simulated — TF.js is loaded from CDN at runtime)
+npm install
+
+# Run the training script
+node src/train.js
+
+# Or run via entry point
+node index.js
+\`\`\`
+
+## Architecture
+
+- **Input**: 784 features (28×28 flattened pixels)
+- **Hidden layers**: 128 → 64 units (ReLU + Dropout)
+- **Output**: 10 classes (Softmax)
+- **Optimizer**: Adam (lr=0.001)
+- **Backend**: WebGPU > WebGL > CPU (auto-detected)
+
+## GPU Acceleration
+
+This project uses the **WebGPU** backend when available (Chrome 113+).
+WebGPU provides near-native GPU performance directly in the browser,
+with the same GPU used for gaming and professional workloads.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| \`src/model.js\` | Model architecture definition |
+| \`src/train.js\` | Training loop with backend setup |
+| \`src/data.js\` | Data generation / loading |
+| \`index.js\` | Entry point |
+`,
+};
+
+// ─── File icons ───────────────────────────────────────────────────────────────
+// Material badge style provided by the "Material File Icons" extension
+const MATERIAL_ICON_STYLES: Record<string, { label: string; bg: string; fg: string }> = {
+  python: { label: "PY", bg: "#3572A5", fg: "#ffffff" },
+  javascript: { label: "JS", bg: "#f1e05a", fg: "#323330" },
+  typescript: { label: "TS", bg: "#3178c6", fg: "#ffffff" },
+  json: { label: "{}", bg: "#cbb01a", fg: "#1e1e1e" },
+  csv: { label: "≡", bg: "#1d9655", fg: "#ffffff" },
+  markdown: { label: "M↓", bg: "#519aba", fg: "#ffffff" },
+  html: { label: "<>", bg: "#e34c26", fg: "#ffffff" },
+  css: { label: "#", bg: "#563d7c", fg: "#ffffff" },
+};
+
+function FileIcon({ language }: { language?: string }) {
+  if (areMaterialIconsEnabled()) {
+    const style = MATERIAL_ICON_STYLES[language || ""] || { label: "·", bg: "#6b7280", fg: "#ffffff" };
+    return (
+      <span
+        className="h-3.5 w-3.5 shrink-0 rounded-[3px] flex items-center justify-center font-bold"
+        style={{ backgroundColor: style.bg, color: style.fg, fontSize: 7, lineHeight: 1 }}
+      >
+        {style.label}
+      </span>
+    );
+  }
+  switch (language) {
+    case "python": return <FileCode className="h-3.5 w-3.5 text-yellow-400 shrink-0" />;
+    case "javascript": return <FileCode className="h-3.5 w-3.5 text-yellow-300 shrink-0" />;
+    case "typescript": return <FileCode className="h-3.5 w-3.5 text-blue-400 shrink-0" />;
+    case "json": return <FileJson className="h-3.5 w-3.5 text-amber-500 shrink-0" />;
+    case "csv": return <FileSpreadsheet className="h-3.5 w-3.5 text-green-500 shrink-0" />;
+    case "markdown": return <FileType className="h-3.5 w-3.5 text-blue-400 shrink-0" />;
+    default: return <FileText className="h-3.5 w-3.5 text-muted-foreground shrink-0" />;
+  }
+}
+
+const extToLang: Record<string, string> = {
+  py: "Python", json: "JSON", csv: "CSV", txt: "Plain Text", md: "Markdown",
+  js: "JavaScript", ts: "TypeScript", jsx: "JavaScript", tsx: "TypeScript",
+  html: "HTML", css: "CSS", sh: "Shell",
+};
+
+const extToMonacoLang: Record<string, string> = {
+  py: "python", json: "json", csv: "plaintext", txt: "plaintext",
+  md: "markdown", js: "javascript", ts: "typescript", jsx: "javascript",
+  tsx: "typescript", html: "html", css: "css", sh: "shell",
+};
+
+interface SearchMatch {
+  fileName: string;
+  lineNumber: number;
+  lineContent: string;
+  matchStart: number;
+  matchEnd: number;
+}
+
+interface SearchResults {
+  matches: SearchMatch[];
+  fileCount: number;
+}
+
+function flattenFileTree(items: FileItem[]): FileItem[] {
+  const result: FileItem[] = [];
+  for (const item of items) {
+    if (item.type === "file") result.push(item);
+    if (item.children) result.push(...flattenFileTree(item.children));
+  }
+  return result;
+}
+
+function buildLanguageMap(items: FileItem[]): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const item of flattenFileTree(items)) {
+    map[item.name] = item.language || "text";
+  }
+  return map;
+}
+
+// ─── Tree path helpers ────────────────────────────────────────────────────────
+// Insert a file path (e.g. "src/utils/io.js") into the tree, creating folder
+// nodes along the way. No-op if the file already exists.
+function addPathToTree(items: FileItem[], path: string): FileItem[] {
+  const exists = flattenFileTree(items).some(f => f.name === path);
+  if (exists) return items;
+  const parts = path.split("/");
+
+  function insert(nodes: FileItem[], depth: number): FileItem[] {
+    const prefix = parts.slice(0, depth + 1).join("/");
+    if (depth === parts.length - 1) {
+      return [...nodes, { name: path, type: "file", language: guessLanguage(parts[depth]) }];
+    }
+    const idx = nodes.findIndex(n => n.type === "folder" && n.name === prefix);
+    if (idx >= 0) {
+      const folder = nodes[idx];
+      const updated = { ...folder, children: insert(folder.children || [], depth + 1) };
+      return nodes.map((n, i) => (i === idx ? updated : n));
+    }
+    return [...nodes, { name: prefix, type: "folder", children: insert([], depth + 1) }];
+  }
+
+  return insert(items, 0);
+}
+
+function removePathFromTree(items: FileItem[], path: string): FileItem[] {
+  return items.flatMap(item => {
+    if (item.name === path) return [];
+    if (item.children) return [{ ...item, children: removePathFromTree(item.children, path) }];
+    return [item];
+  });
+}
+
+// ─── Session persistence (survives refresh for in-memory projects) ───────────
+const SESSION_KEY = "studio:lastSession";
+const SESSION_MAX_BYTES = 4 * 1024 * 1024;
+
+interface SavedSession {
+  projectName: string;
+  fileTree: FileItem[];
+  fileContents: Record<string, string>;
+  openTabs: string[];
+  activeFile: string;
+  expandedFolders: string[];
+}
+
+function persistSession(session: SavedSession) {
+  try {
+    const json = JSON.stringify(session);
+    if (json.length > SESSION_MAX_BYTES) return; // too large for localStorage
+    localStorage.setItem(SESSION_KEY, json);
+  } catch { /* quota exceeded — skip */ }
+}
+
+function loadSession(): SavedSession | null {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const s = JSON.parse(raw) as SavedSession;
+    if (!s.fileContents || Object.keys(s.fileContents).length === 0) return null;
+    return s;
+  } catch { return null; }
+}
+
+// ─── Templates ────────────────────────────────────────────────────────────────
+const TEMPLATES = {
+  tensorflow: {
+    name: "TensorFlow.js + WebGPU",
+    icon: "⚡",
+    fileTree: INITIAL_FILE_TREE,
+    contents: defaultFileContents,
+    defaultFile: "src/train.js",
+    openTabs: ["src/train.js", "src/model.js", "package.json"],
+  },
+  react: {
+    name: "React + TypeScript",
+    icon: "⚛️",
+    fileTree: [
+      {
+        name: "src", type: "folder" as const, children: [
+          { name: "App.tsx", type: "file" as const, language: "typescript" },
+          { name: "main.tsx", type: "file" as const, language: "typescript" },
+          { name: "index.css", type: "file" as const, language: "css" },
+        ]
+      },
+      { name: "package.json", type: "file" as const, language: "json" },
+      { name: "tsconfig.json", type: "file" as const, language: "json" },
+      { name: "README.md", type: "file" as const, language: "markdown" },
+    ],
+    contents: {
+      "src/App.tsx": `import React, { useState } from 'react';
+
+export default function App() {
+  const [count, setCount] = useState(0);
+
+  return (
+    <div className="app">
+      <h1>React + TypeScript App</h1>
+      <button onClick={() => setCount(c => c + 1)}>
+        Count: {count}
+      </button>
+    </div>
+  );
+}
+`,
+      "src/main.tsx": `import React from 'react';
+import ReactDOM from 'react-dom/client';
+import App from './App';
+import './index.css';
+
+ReactDOM.createRoot(document.getElementById('root')!).render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>
+);
+`,
+      "src/index.css": `body { margin: 0; font-family: sans-serif; }
+.app { padding: 2rem; text-align: center; }
+`,
+      "package.json": `{
+  "name": "react-typescript-app",
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build"
+  },
+  "dependencies": {
+    "react": "^18.3.0",
+    "react-dom": "^18.3.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.0",
+    "typescript": "^5.4.5",
+    "vite": "^5.0.0"
+  }
+}
+`,
+      "tsconfig.json": `{
+  "compilerOptions": {
+    "target": "ES2020",
+    "lib": ["ES2020", "DOM"],
+    "jsx": "react-jsx",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true
+  }
+}
+`,
+      "README.md": `# React + TypeScript App\n\n\`\`\`bash\nnpm install\nnpm run dev\n\`\`\`\n`,
+    },
+    defaultFile: "src/App.tsx",
+    openTabs: ["src/App.tsx", "src/main.tsx", "package.json"],
+  },
+  node: {
+    name: "Node.js CLI Tool",
+    icon: "🟢",
+    fileTree: [
+      { name: "index.js", type: "file" as const, language: "javascript" },
+      { name: "package.json", type: "file" as const, language: "json" },
+      { name: "README.md", type: "file" as const, language: "markdown" },
+    ],
+    contents: {
+      "index.js": `#!/usr/bin/env node
+// Node.js CLI Tool
+
+const args = process.argv.slice(2);
+
+function main() {
+  console.log('Hello from Node.js CLI!');
+  console.log('Arguments:', args);
+
+  if (args[0] === 'greet') {
+    const name = args[1] || 'World';
+    console.log(\`Hello, \${name}!\`);
+  } else {
+    console.log('Usage: node index.js greet [name]');
+  }
+}
+
+main();
+`,
+      "package.json": `{
+  "name": "node-cli-tool",
+  "version": "1.0.0",
+  "description": "A Node.js CLI tool",
+  "main": "index.js",
+  "bin": { "cli": "./index.js" },
+  "scripts": {
+    "start": "node index.js"
+  }
+}
+`,
+      "README.md": `# Node.js CLI Tool\n\n\`\`\`bash\nnode index.js greet World\n\`\`\`\n`,
+    },
+    defaultFile: "index.js",
+    openTabs: ["index.js", "package.json"],
+  },
+  empty: {
+    name: "Empty Project",
+    icon: "📄",
+    fileTree: [
+      { name: "index.js", type: "file" as const, language: "javascript" },
+      { name: "package.json", type: "file" as const, language: "json" },
+    ],
+    contents: {
+      "index.js": `// Start coding here\nconsole.log('Hello, World!');\n`,
+      "package.json": `{\n  "name": "my-project",\n  "version": "1.0.0"\n}\n`,
+    },
+    defaultFile: "index.js",
+    openTabs: ["index.js"],
+  },
+};
+
+// ─── Npm Packages Panel ───────────────────────────────────────────────────────
+interface PackageItem { name: string; version: string; }
+
+function NpmPanel({
+  installedPackages,
+  packageInput,
+  setPackageInput,
+  onInstall,
+  installing,
+}: {
+  installedPackages: PackageItem[];
+  packageInput: string;
+  setPackageInput: (v: string) => void;
+  onInstall: (pkg: string) => void;
+  installing: boolean;
+}) {
+  return (
+    <div className="flex-1 flex flex-col overflow-hidden p-4 gap-4">
+      <div className="text-[10px] text-muted-foreground">
+        Simulated npm registry — packages are loaded from CDN at runtime.
+      </div>
+      <div className="flex gap-2">
+        <input
+          value={packageInput}
+          onChange={e => setPackageInput(e.target.value)}
+          onKeyDown={e => { if (e.key === "Enter" && packageInput.trim()) onInstall(packageInput.trim()); }}
+          placeholder="Package name (e.g. lodash)"
+          className="flex-1 bg-studio-bg border border-studio-border rounded px-3 py-1.5 text-xs font-mono text-foreground outline-none focus:border-primary placeholder:text-muted-foreground/40"
+          disabled={installing}
+        />
+        <button
+          onClick={() => { if (packageInput.trim()) onInstall(packageInput.trim()); }}
+          disabled={installing || !packageInput.trim()}
+          className="px-3 py-1.5 text-xs bg-primary text-primary-foreground rounded hover:bg-primary/90 disabled:opacity-50 flex items-center gap-1.5"
+        >
+          {installing ? <><Loader2 className="h-3 w-3 animate-spin" /> Installing…</> : "Install"}
+        </button>
+      </div>
+      <div className="space-y-1.5">
+        <div className="text-[10px] font-semibold uppercase text-muted-foreground tracking-wider">Installed</div>
+        {installedPackages.length === 0 && (
+          <div className="text-xs text-muted-foreground/50 italic">No packages installed yet</div>
+        )}
+        {installedPackages.map(pkg => (
+          <div key={pkg.name} className="flex items-center justify-between text-xs py-1 border-b border-studio-border last:border-0">
+            <span className="font-mono text-foreground">{pkg.name}</span>
+            <span className="text-muted-foreground">{pkg.version}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ─── Recent Projects helpers (localStorage) ──────────────────────────────────
+interface RecentProject { key: string; name: string; timestamp: number; }
+const RECENTS_KEY = "studio:recentProjects";
+
+function saveRecentProject(key: string, name: string) {
+  try {
+    const prev: RecentProject[] = JSON.parse(localStorage.getItem(RECENTS_KEY) || "[]");
+    const filtered = prev.filter(r => r.key !== key);
+    const updated = [{ key, name, timestamp: Date.now() }, ...filtered].slice(0, 5);
+    localStorage.setItem(RECENTS_KEY, JSON.stringify(updated));
+  } catch { /* ignore */ }
+}
+
+function loadRecentProjects(): RecentProject[] {
+  try { return JSON.parse(localStorage.getItem(RECENTS_KEY) || "[]"); }
+  catch { return []; }
+}
+
+function formatTimeAgo(ts: number): string {
+  const sec = Math.floor((Date.now() - ts) / 1000);
+  if (sec < 60) return "just now";
+  if (sec < 3600) return `${Math.floor(sec / 60)}m ago`;
+  if (sec < 86400) return `${Math.floor(sec / 3600)}h ago`;
+  return `${Math.floor(sec / 86400)}d ago`;
+}
+
+// ─── Welcome / Project Open Screen ───────────────────────────────────────────
+function ProjectOpenScreen({
+  onOpenFolder,
+  onOpenFiles,
+  onTemplate,
+}: {
+  onOpenFolder: () => void;
+  onOpenFiles: () => void;
+  onTemplate: (key: keyof typeof TEMPLATES) => void;
+}) {
+  
+  const [recents, setRecents] = useState<RecentProject[]>([]);
+
+  useEffect(() => {
+    setRecents(loadRecentProjects());
+  }, []);
+
+  return (
+    <div className="h-full flex items-center justify-center bg-studio-bg overflow-y-auto">
+      <div className="w-full max-w-lg px-6 py-8">
+        <div className="text-center mb-8">
+          <div className="inline-flex items-center gap-2.5 mb-4">
+            <LogoMark className="h-8 w-8" />
+            <h1 className="font-display text-2xl font-bold text-foreground tracking-[0.08em]">DLWAY</h1>
+          </div>
+          <p className="text-sm text-muted-foreground">Open a project from your local machine or start with a template</p>
+        </div>
+
+        {/* Recent projects */}
+        {recents.length > 0 && (
+          <div className="mb-7">
+            <div className="flex items-center gap-2 mb-3">
+              <RefreshCw className="h-3.5 w-3.5 text-muted-foreground" />
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Recent</span>
+            </div>
+            <div className="space-y-1.5">
+              {recents.map(r => {
+                const icon = r.key === "folder" ? "📁" :
+                  r.key === "tensorflow" ? "⚡" :
+                  r.key === "react" ? "⚛️" :
+                  r.key === "node" ? "🟢" : "📄";
+                return (
+                  <button
+                    key={r.key + r.timestamp}
+                    onClick={() => {
+                      if (r.key === "folder") { onOpenFolder(); }
+                      else { onTemplate(r.key as keyof typeof TEMPLATES); }
+                    }}
+                    className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg border border-studio-border bg-studio-panel hover:border-primary/40 hover:bg-primary/5 transition-all text-left group"
+                  >
+                    <span className="text-base shrink-0">{icon}</span>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-xs font-medium text-foreground truncate">{r.name}</div>
+                      <div className="text-[10px] text-muted-foreground">{formatTimeAgo(r.timestamp)}</div>
+                    </div>
+                    <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/40 group-hover:text-primary transition-colors shrink-0" />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Open buttons */}
+        <div className="grid grid-cols-2 gap-3 mb-7">
+          <button
+            onClick={onOpenFolder}
+            className="flex flex-col items-center gap-2.5 p-5 rounded-lg border border-studio-border bg-studio-panel hover:border-primary/50 hover:bg-primary/5 transition-all group"
+          >
+            <FolderOpenIcon className="h-8 w-8 text-muted-foreground group-hover:text-primary transition-colors" />
+            <div>
+              <div className="text-sm font-medium text-foreground">Open Folder</div>
+              <div className="text-[11px] text-muted-foreground mt-0.5">Load a project directory</div>
+            </div>
+          </button>
+          <button
+            onClick={onOpenFiles}
+            className="flex flex-col items-center gap-2.5 p-5 rounded-lg border border-studio-border bg-studio-panel hover:border-primary/50 hover:bg-primary/5 transition-all group"
+          >
+            <FileUp className="h-8 w-8 text-muted-foreground group-hover:text-primary transition-colors" />
+            <div>
+              <div className="text-sm font-medium text-foreground">Open File(s)</div>
+              <div className="text-[11px] text-muted-foreground mt-0.5">Pick individual files</div>
+            </div>
+          </button>
+        </div>
+
+        {/* Divider */}
+        <div className="flex items-center gap-3 mb-5">
+          <div className="flex-1 h-px bg-studio-border" />
+          <span className="text-[11px] text-muted-foreground uppercase tracking-wider">Or start with a template</span>
+          <div className="flex-1 h-px bg-studio-border" />
+        </div>
+
+        {/* Template grid */}
+        <div className="grid grid-cols-2 gap-2.5">
+          {(Object.entries(TEMPLATES) as [keyof typeof TEMPLATES, typeof TEMPLATES[keyof typeof TEMPLATES]][]).map(([key, tpl]) => (
+            <button
+              key={key}
+              onClick={() => onTemplate(key)}
+              className={`flex items-center gap-3 px-4 py-3 rounded-lg border transition-all text-left
+                ${key === "tensorflow"
+                  ? "border-primary/40 bg-primary/5 hover:bg-primary/10 hover:border-primary/70"
+                  : "border-studio-border bg-studio-panel hover:border-primary/30 hover:bg-muted/30"
+                }`}
+            >
+              <span className="text-xl">{tpl.icon}</span>
+              <div>
+                <div className="text-xs font-medium text-foreground">{tpl.name}</div>
+                {key === "tensorflow" && (
+                  <div className="text-[10px] text-primary mt-0.5">Recommended · Auto-installs</div>
+                )}
+              </div>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface EpochDataPoint {
+  epoch: number;
+  loss: number;
+  accuracy: number;
+  valLoss?: number;
+  valAccuracy?: number;
+}
+
+interface CodeEditorExports {
+  line: number;
+  col: number;
+  language: string;
+}
+
+// ─── Live Training Chart ──────────────────────────────────────────────────────
+const LINE_DEFS = [
+  { key: "loss",        label: "Loss",     color: "#f87171", yAxis: "loss", dashed: false },
+  { key: "accuracy",    label: "Acc",      color: "#4ade80", yAxis: "acc",  dashed: false },
+  { key: "valLoss",     label: "Val Loss", color: "#fca5a5", yAxis: "loss", dashed: true  },
+  { key: "valAccuracy", label: "Val Acc",  color: "#86efac", yAxis: "acc",  dashed: true  },
+] as const;
+
+function TrainingChart({ data, onClose }: { data: EpochDataPoint[]; onClose: () => void }) {
+  const [lineToggles, setLineToggles] = useState<Record<string, boolean>>({
+    loss: true, accuracy: true, valLoss: true, valAccuracy: true,
+  });
+  const toggleLine = (key: string) => setLineToggles(prev => ({ ...prev, [key]: !prev[key] }));
+  const hasValData = data.some(d => d.valLoss !== undefined || d.valAccuracy !== undefined);
+
+  return (
+    <div className="border-t border-studio-border bg-studio-panel shrink-0" style={{ height: 212 }}>
+      <div className="flex items-center justify-between px-3 py-1.5 border-b border-studio-border">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="text-[11px] font-semibold text-foreground mr-1">Live Training</span>
+          {LINE_DEFS.filter(l => (l.key === "loss" || l.key === "accuracy") || hasValData).map(def => (
+            <button
+              key={def.key}
+              onClick={() => toggleLine(def.key)}
+              title={lineToggles[def.key] ? `Hide ${def.label}` : `Show ${def.label}`}
+              className={`flex items-center gap-1 text-[10px] rounded px-1.5 py-0.5 border transition-all ${
+                lineToggles[def.key]
+                  ? "border-transparent bg-muted/50"
+                  : "border-transparent opacity-40"
+              }`}
+            >
+              <svg width="16" height="8" viewBox="0 0 16 8">
+                {def.dashed
+                  ? <line x1="0" y1="4" x2="16" y2="4" stroke={def.color} strokeWidth="2" strokeDasharray="4 2" />
+                  : <line x1="0" y1="4" x2="16" y2="4" stroke={def.color} strokeWidth="2" />
+                }
+              </svg>
+              <span className="text-muted-foreground">{def.label}</span>
+            </button>
+          ))}
+        </div>
+        <button onClick={onClose} className="h-5 w-5 flex items-center justify-center rounded hover:bg-muted transition-colors ml-2">
+          <X className="h-3 w-3 text-muted-foreground" />
+        </button>
+      </div>
+      <div style={{ height: 164 }}>
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart data={data} margin={{ top: 6, right: 24, left: -20, bottom: 4 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" opacity={0.3} />
+            <XAxis dataKey="epoch" tick={{ fontSize: 9, fill: "hsl(var(--muted-foreground))" }} tickLine={false} />
+            <YAxis yAxisId="loss" orientation="left" tick={{ fontSize: 9, fill: "hsl(var(--muted-foreground))" }} tickLine={false} axisLine={false} />
+            <YAxis yAxisId="acc" orientation="right" tickFormatter={v => `${v.toFixed(0)}%`} tick={{ fontSize: 9, fill: "hsl(var(--muted-foreground))" }} tickLine={false} axisLine={false} />
+            <Tooltip
+              contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 6, fontSize: 11 }}
+              labelFormatter={v => `Epoch ${v}`}
+              formatter={(value: number, name: string) => [
+                name === "accuracy" || name === "valAccuracy" ? `${value.toFixed(2)}%` : value.toFixed(4),
+                name === "loss" ? "Loss" : name === "accuracy" ? "Accuracy" : name === "valLoss" ? "Val Loss" : "Val Accuracy",
+              ]}
+            />
+            {lineToggles.loss && <Line yAxisId="loss" type="monotone" dataKey="loss" name="loss" stroke="#f87171" strokeWidth={2} dot={false} isAnimationActive={false} />}
+            {lineToggles.accuracy && <Line yAxisId="acc" type="monotone" dataKey="accuracy" name="accuracy" stroke="#4ade80" strokeWidth={2} dot={false} isAnimationActive={false} />}
+            {hasValData && lineToggles.valLoss && <Line yAxisId="loss" type="monotone" dataKey="valLoss" name="valLoss" stroke="#fca5a5" strokeWidth={1.5} strokeDasharray="4 2" dot={false} isAnimationActive={false} />}
+            {hasValData && lineToggles.valAccuracy && <Line yAxisId="acc" type="monotone" dataKey="valAccuracy" name="valAccuracy" stroke="#86efac" strokeWidth={1.5} strokeDasharray="4 2" dot={false} isAnimationActive={false} />}
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+    </div>
+  );
+}
+
+export function CodeEditorView({
+  showSearch = false,
+  onCursorChange,
+  generatedCode,
+  editorRefCallback,
+  editorSettings,
+  onEditorSettingsChange,
+  showCopilot = false,
+  sharedDataset = null,
+  onModelEstimate,
+}: {
+  showSearch?: boolean;
+  onCursorChange?: (info: CodeEditorExports) => void;
+  generatedCode?: string | null;
+  editorRefCallback?: (ref: Parameters<OnMount>[0] | null) => void;
+  editorSettings?: EditorSettings;
+  onEditorSettingsChange?: (s: EditorSettings) => void;
+  showCopilot?: boolean;
+  sharedDataset?: { name: string; headers: string[]; rows: (string | number)[][]; records: Record<string, string | number>[] } | null;
+  onModelEstimate?: (estimate: ModelEstimate | null) => void;
+}) {
+  const { resolvedTheme } = useTheme();
+
+  // ── Project open state ────────────────────────────────────────────────────
+  const [projectOpened, setProjectOpened] = useState(false);
+  const [projectName, setProjectName] = useState("my-project");
+  const folderInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  // Real directory handle from the File System Access API (null = in-memory project)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const rootDirHandleRef = useRef<any>(null);
+  const [hasDiskAccess, setHasDiskAccess] = useState(false);
+
+  // ── File system state ─────────────────────────────────────────────────────
+  const [fileTree, setFileTree] = useState<FileItem[]>(INITIAL_FILE_TREE);
+  const [expandedFolders, setExpandedFolders] = useState<string[]>(["src"]);
+  const [activeFile, setActiveFile] = useState("src/train.js");
+  const [openTabs, setOpenTabs] = useState(["src/train.js", "src/model.js", "package.json"]);
+  const [fileContents, setFileContents] = useState<Record<string, string>>(defaultFileContents);
+  const [originalContents, setOriginalContents] = useState<Record<string, string>>(defaultFileContents);
+
+  // ── Editor state ──────────────────────────────────────────────────────────
+  const [cursorLine, setCursorLine] = useState(1);
+  const [cursorCol, setCursorCol] = useState(1);
+  const [splitMode, setSplitMode] = useState(false);
+  const [splitFile, setSplitFile] = useState<string | null>(null);
+  const [savedFlash, setSavedFlash] = useState(false);
+
+  // ── Terminal state ────────────────────────────────────────────────────────
+  const [terminalOpen, setTerminalOpen] = useState(true);
+  const [activeTermTab, setActiveTermTab] = useState("Terminal");
+  const [terminalLines, setTerminalLines] = useState<string[]>(["$ _"]);
+  const [terminalInput, setTerminalInput] = useState("");
+  const [termHistory, setTermHistory] = useState<string[]>([]);
+  const [termHistoryIndex, setTermHistoryIndex] = useState(-1);
+  const [isRunning, setIsRunning] = useState(false);
+  const termInputRef = useRef<HTMLInputElement>(null);
+
+  // ── Python REPL state ─────────────────────────────────────────────────────
+  const [replMode, setReplMode] = useState(false);
+  const [replPendingBlock, setReplPendingBlock] = useState<string[]>([]);
+  const [replContinuation, setReplContinuation] = useState(false);
+  const [replHistory, setReplHistory] = useState<string[]>([]);
+  const [replHistoryIndex, setReplHistoryIndex] = useState<number>(-1);
+
+  // ── npm state ─────────────────────────────────────────────────────────────
+  const [installedNpmPackages, setInstalledNpmPackages] = useState<PackageItem[]>([]);
+  const [npmInstalling, setNpmInstalling] = useState(false);
+  const [npmPackageInput, setNpmPackageInput] = useState("");
+
+  // ── Training chart state ───────────────────────────────────────────────────
+  const [trainingData, setTrainingData] = useState<EpochDataPoint[]>([]);
+  const [showTrainingChart, setShowTrainingChart] = useState(false);
+
+  // ── Output tab state (pure stdout/stderr, no prompts) ──────────────────────
+  const [outputLines, setOutputLines] = useState<string[]>([]);
+
+  // ── Runtimes ──────────────────────────────────────────────────────────────
+  const { runCode: pyodideRunCode } = usePyodide();
+  const { status: tfjsStatus, runCode: tfjsRunCode, resourceStats } = useTFJS();
+  const { runCode: jsSandboxRunCode } = useJSSandbox();
+
+  // ── Search state ──────────────────────────────────────────────────────────
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchReplace, setSearchReplace] = useState("");
+  const [matchCase, setMatchCase] = useState(false);
+  const [matchWholeWord, setMatchWholeWord] = useState(false);
+  const [useRegex, setUseRegex] = useState(false);
+  const [searchResults, setSearchResults] = useState<SearchResults | null>(null);
+  const [collapsedSearchFiles, setCollapsedSearchFiles] = useState<Set<string>>(new Set());
+  const [searchReplaceMode, setSearchReplaceMode] = useState(false);
+
+  // ── Explorer rename / new ─────────────────────────────────────────────────
+  const [renamingItem, setRenamingItem] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [newItemParent, setNewItemParent] = useState<string | null>(null);
+  const [newItemType, setNewItemType] = useState<"file" | "folder">("file");
+  const [newItemName, setNewItemName] = useState("");
+
+  // ── Monaco refs ───────────────────────────────────────────────────────────
+  const primaryEditorRef = useRef<Parameters<OnMount>[0] | null>(null);
+  const splitEditorRef = useRef<Parameters<OnMount>[0] | null>(null);
+  const runIntervalRef = useRef<number | null>(null);
+
+  const languageMap = buildLanguageMap(fileTree);
+  const currentLang = extToLang[activeFile.split(".").pop() || ""] || "Plain Text";
+  const isModified = (name: string) => fileContents[name] !== originalContents[name];
+  useEffect(() => {
+    const s = loadSession();
+    if (!s) return;
+    setProjectOpened(true);
+    setProjectName(s.projectName);
+    setFileTree(s.fileTree);
+    setExpandedFolders(s.expandedFolders);
+    setActiveFile(s.activeFile);
+    setOpenTabs(s.openTabs);
+    setFileContents(s.fileContents);
+    setOriginalContents(s.fileContents);
+  }, []);
+  
+  // ── Generated code from Model Builder ────────────────────────────────────
+  useEffect(() => {
+    if (generatedCode) {
+      const filename = "generated_model.js";
+      setFileContents(prev => ({ ...prev, [filename]: generatedCode }));
+      if (!openTabs.includes(filename)) setOpenTabs(prev => [...prev, filename]);
+      setActiveFile(filename);
+      setProjectOpened(true);
+    }
+  }, [generatedCode]);
+
+  // ── Code-based TF.js resource estimation ──────────────────────────────────
+  const codeEstimate = useMemo<ModelEstimate | null>(() => {
+    const code = fileContents[activeFile] || "";
+    const hasTF = code.includes("@tensorflow/tfjs") || code.includes("require('@tensorflow") || code.includes('require("@tensorflow');
+    if (!hasTF) return null;
+    const est = estimateFromCode(code);
+    return est.totalParams > 0 ? est : null;
+  }, [fileContents, activeFile]);
+
+  useEffect(() => {
+    onModelEstimate?.(codeEstimate);
+  }, [codeEstimate, onModelEstimate]);
+
+  useEffect(() => {
+    onCursorChange?.({ line: cursorLine, col: cursorCol, language: currentLang });
+  }, [cursorLine, cursorCol, currentLang, onCursorChange]);
+
+  // ── Studio custom events ──────────────────────────────────────────────────
+  useEffect(() => {
+    const onSave = () => saveFile();
+    const onSaveAll = () => saveAllFiles();
+    const onRun = () => runActiveFile();
+    const onToggleTerm = () => setTerminalOpen(p => !p);
+    const onClear = () => setTerminalLines(["$ _"]);
+    const onSplit = () => { setSplitMode(p => !p); setSplitFile(prev => prev || openTabs.find(t => t !== activeFile) || activeFile); };
+    const onNewFile = () => { setNewItemParent(null); setNewItemType("file"); setNewItemName("__root__"); };
+    const onNewFolder = () => { setNewItemParent(null); setNewItemType("folder"); setNewItemName("__root__folder__"); };
+    const onCloseTab = () => {
+      const newTabs = openTabs.filter(t => t !== activeFile);
+      setOpenTabs(newTabs);
+      setActiveFile(newTabs[newTabs.length - 1] || "");
+    };
+    // External modules (quick-open, source control) ask to open a file
+    const onOpenFileEvt = (e: Event) => {
+      const path = (e as CustomEvent).detail?.path;
+      if (path && fileContents[path] !== undefined) openFile(path);
+    };
+    // Source control applies file changes (checkout / discard / pull)
+    const onApplyChanges = async (e: Event) => {
+      const { files, deletions } = (e as CustomEvent).detail as { files: Record<string, string>; deletions?: string[] };
+      let tree = fileTree;
+      const nextContents = { ...fileContents };
+      const nextOriginals = { ...originalContents };
+      for (const [path, content] of Object.entries(files || {})) {
+        nextContents[path] = content;
+        nextOriginals[path] = content;
+        tree = addPathToTree(tree, path);
+        await writeFileToDisk(path, content);
+      }
+      for (const path of deletions || []) {
+        delete nextContents[path];
+        delete nextOriginals[path];
+        tree = removePathFromTree(tree, path);
+        await deleteFromDisk(path);
+      }
+      setFileTree(tree);
+      setFileContents(nextContents);
+      setOriginalContents(nextOriginals);
+      setOpenTabs(prev => prev.filter(t => nextContents[t] !== undefined));
+      if (nextContents[activeFile] === undefined) {
+        const remaining = openTabs.filter(t => t !== activeFile && nextContents[t] !== undefined);
+        setActiveFile(remaining[remaining.length - 1] || Object.keys(nextContents)[0] || "");
+      }
+    };
+
+    window.addEventListener("studio:saveFile", onSave);
+    window.addEventListener("studio:saveAll", onSaveAll);
+    window.addEventListener("studio:runCode", onRun);
+    window.addEventListener("studio:toggleTerminal", onToggleTerm);
+    window.addEventListener("studio:clearTerminal", onClear);
+    window.addEventListener("studio:toggleSplit", onSplit);
+    window.addEventListener("studio:newFile", onNewFile);
+    window.addEventListener("studio:newFolder", onNewFolder);
+    window.addEventListener("studio:closeTab", onCloseTab);
+    window.addEventListener("studio:openFile", onOpenFileEvt);
+    window.addEventListener("studio:applyFileChanges", onApplyChanges);
+    return () => {
+      window.removeEventListener("studio:saveFile", onSave);
+      window.removeEventListener("studio:saveAll", onSaveAll);
+      window.removeEventListener("studio:runCode", onRun);
+      window.removeEventListener("studio:toggleTerminal", onToggleTerm);
+      window.removeEventListener("studio:clearTerminal", onClear);
+      window.removeEventListener("studio:toggleSplit", onSplit);
+      window.removeEventListener("studio:newFile", onNewFile);
+      window.removeEventListener("studio:newFolder", onNewFolder);
+      window.removeEventListener("studio:closeTab", onCloseTab);
+      window.removeEventListener("studio:openFile", onOpenFileEvt);
+      window.removeEventListener("studio:applyFileChanges", onApplyChanges);
+    };
+  }, [openTabs, activeFile, fileContents, originalContents, fileTree]);
+
+  // ─── Global keyboard shortcuts ────────────────────────────────────────────
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); saveFile(); }
+      if ((e.metaKey || e.ctrlKey) && e.key === "j") { e.preventDefault(); setTerminalOpen(p => !p); }
+      if ((e.metaKey || e.ctrlKey) && e.key === "r") { e.preventDefault(); runActiveFile(); }
+      // Ctrl+W closes the active editor tab instead of the browser tab.
+      // (Chrome reserves Ctrl+W at the browser level; this works in Firefox,
+      // installed PWAs, and Electron. The beforeunload guard below protects
+      // unsaved work in browsers where Ctrl+W cannot be intercepted.)
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "w") {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent("studio:closeTab"));
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [activeFile, fileContents]);
+
+  // ─── Warn before leaving with unsaved changes ─────────────────────────────
+  useEffect(() => {
+    const handler = (e: BeforeUnloadEvent) => {
+      const hasUnsaved = Object.keys(fileContents).some(f => fileContents[f] !== originalContents[f]);
+      if (hasUnsaved) { e.preventDefault(); e.returnValue = ""; }
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [fileContents, originalContents]);
+
+  // ─── Mirror file state into the shared workspace store ───────────────────
+  useEffect(() => {
+    publishWorkspace({
+      projectName,
+      projectOpened,
+      files: fileContents,
+      originals: originalContents,
+      hasDiskAccess,
+    });
+  }, [projectName, projectOpened, fileContents, originalContents, hasDiskAccess]);
+
+  // ─── Persist session to localStorage (debounced) ──────────────────────────
+  useEffect(() => {
+    if (!projectOpened) return;
+    const t = setTimeout(() => {
+      persistSession({ projectName, fileTree, fileContents, openTabs, activeFile, expandedFolders });
+    }, 800);
+    return () => clearTimeout(t);
+  }, [projectOpened, projectName, fileTree, fileContents, openTabs, activeFile, expandedFolders]);
+
+  useEffect(() => {
+    return () => { if (runIntervalRef.current) clearInterval(runIntervalRef.current); };
+  }, []);
+
+  // ─── Project open via File System Access API ──────────────────────────────
+  // ─── Recursive directory scanner ─────────────────────────────────────────
+  const scanDirectory = async (
+    dirHandle: any,
+    basePath: string,
+    contents: Record<string, string>
+  ): Promise<FileItem[]> => {
+    const items: FileItem[] = [];
+    for await (const [name, handle] of dirHandle.entries()) {
+      if (name.startsWith(".") || name === "node_modules" || name === "__pycache__") continue;
+      const fullPath = basePath ? `${basePath}/${name}` : name;
+      if ((handle as any).kind === "file") {
+        const file = await (handle as any).getFile();
+        const text = await file.text().catch(() => "");
+        items.push({ name: fullPath, type: "file", language: guessLanguage(name) });
+        contents[fullPath] = text;
+      } else {
+        const children = await scanDirectory(handle, fullPath, contents);
+        items.push({ name: fullPath, type: "folder", children });
+      }
+    }
+    // Sort: folders first, then files, alphabetically
+    items.sort((a, b) => {
+      if (a.type !== b.type) return a.type === "folder" ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+    return items;
+  };
+
+  const EMPTY_BOILERPLATE_CONTENTS: Record<string, string> = {
+    "index.js": `// Start coding here\nconsole.log('Hello, World!');\n`,
+    "package.json": `{\n  "name": "my-project",\n  "version": "1.0.0"\n}\n`,
+  };
+  const EMPTY_BOILERPLATE_TREE: FileItem[] = [
+    { name: "index.js", type: "file", language: "javascript" },
+    { name: "package.json", type: "file", language: "json" },
+  ];
+
+  // ─── Disk I/O via File System Access API ──────────────────────────────────
+  // All of these are no-ops (return false) for in-memory projects.
+  const getParentDirHandle = async (path: string, create = false) => {
+    const root = rootDirHandleRef.current;
+    if (!root) return null;
+    const parts = path.split("/");
+    let dir = root;
+    for (let i = 0; i < parts.length - 1; i++) {
+      dir = await dir.getDirectoryHandle(parts[i], { create });
+    }
+    return dir;
+  };
+
+  const writeFileToDisk = useCallback(async (path: string, content: string): Promise<boolean> => {
+    try {
+      if (!rootDirHandleRef.current) return false;
+      const dir = await getParentDirHandle(path, true);
+      const fileHandle = await dir.getFileHandle(path.split("/").pop()!, { create: true });
+      const writable = await fileHandle.createWritable();
+      await writable.write(content);
+      await writable.close();
+      return true;
+    } catch (e) {
+      console.error(`Failed to write ${path} to disk:`, e);
+      return false;
+    }
+  }, []);
+
+  const deleteFromDisk = useCallback(async (path: string, recursive = false): Promise<boolean> => {
+    try {
+      if (!rootDirHandleRef.current) return false;
+      const dir = await getParentDirHandle(path);
+      if (!dir) return false;
+      await dir.removeEntry(path.split("/").pop()!, { recursive });
+      return true;
+    } catch { return false; }
+  }, []);
+
+  const createFolderOnDisk = useCallback(async (path: string): Promise<boolean> => {
+    try {
+      if (!rootDirHandleRef.current) return false;
+      let dir = rootDirHandleRef.current;
+      for (const part of path.split("/")) {
+        dir = await dir.getDirectoryHandle(part, { create: true });
+      }
+      return true;
+    } catch { return false; }
+  }, []);
+
+  const openFolder = async () => {
+    if ("showDirectoryPicker" in window) {
+      try {
+        const dir = await (window as any).showDirectoryPicker({ mode: "readwrite" });
+        const contents: Record<string, string> = {};
+        const tree = await scanDirectory(dir, "", contents);
+        rootDirHandleRef.current = dir;
+        setHasDiskAccess(true);
+
+        if (Object.keys(contents).length > 0) {
+          setFileTree(tree);
+          setFileContents(contents); // REPLACE, not merge
+          setOriginalContents({ ...contents }); // Track as saved
+          setProjectName(dir.name);
+          const firstFile = Object.entries(contents).find(([, v]) => v.trim().length > 0)?.[0]
+            ?? Object.keys(contents)[0] ?? "";
+          if (firstFile) {
+            setActiveFile(firstFile);
+            setOpenTabs([firstFile]);
+          }
+          // Expand top-level folders
+          const topFolders = tree.filter(f => f.type === "folder").map(f => f.name);
+          setExpandedFolders(topFolders);
+          setProjectOpened(true);
+          saveRecentProject("folder", dir.name);
+          toast.success(`Opened folder: ${dir.name} (${Object.keys(contents).length} files)`);
+        } else {
+          // Empty folder → show boilerplate as unsaved
+          setFileTree(EMPTY_BOILERPLATE_TREE);
+          setFileContents(EMPTY_BOILERPLATE_CONTENTS);
+          setOriginalContents({}); // Leave empty so boilerplate shows as unsaved
+          setProjectName(dir.name);
+          setActiveFile("index.js");
+          setOpenTabs(["index.js"]);
+          setProjectOpened(true);
+          saveRecentProject("folder", dir.name);
+          toast.info(`Empty folder "${dir.name}" — starter files added (unsaved)`);
+        }
+      } catch (e: any) {
+        if (e.name !== "AbortError") {
+          folderInputRef.current?.click();
+        }
+      }
+    } else {
+      folderInputRef.current?.click();
+    }
+  };
+
+  const openFiles = () => {
+    fileInputRef.current?.click();
+  };
+
+  const handleFolderInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+    rootDirHandleRef.current = null;
+    setHasDiskAccess(false);
+    const contents: Record<string, string> = {};
+
+    // Build a proper nested tree from webkitRelativePath
+    const rootChildren: FileItem[] = [];
+    const folderMap = new Map<string, FileItem>();
+
+    for (const file of Array.from(fileList)) {
+      const relativePath = (file as any).webkitRelativePath || file.name;
+      const parts = relativePath.split("/");
+      // Skip the root folder name (first part from webkitRelativePath)
+      const pathParts = parts.length > 1 ? parts.slice(1) : parts;
+      const filePath = pathParts.join("/");
+
+      if (filePath.startsWith(".") || filePath.includes("node_modules") || filePath.includes("__pycache__")) continue;
+
+      const text = await file.text().catch(() => "");
+      contents[filePath] = text;
+
+      // Build tree structure
+      let currentChildren = rootChildren;
+      for (let i = 0; i < pathParts.length - 1; i++) {
+        const folderPath = pathParts.slice(0, i + 1).join("/");
+        let folder = folderMap.get(folderPath);
+        if (!folder) {
+          folder = { name: folderPath, type: "folder", children: [] };
+          folderMap.set(folderPath, folder);
+          currentChildren.push(folder);
+        }
+        currentChildren = folder.children!;
+      }
+      currentChildren.push({ name: filePath, type: "file", language: guessLanguage(file.name) });
+    }
+
+    if (Object.keys(contents).length > 0) {
+      setFileTree(rootChildren);
+      setFileContents(contents); // REPLACE
+      setOriginalContents({ ...contents });
+      const firstFile = Object.keys(contents)[0] || "";
+      if (firstFile) { setActiveFile(firstFile); setOpenTabs([firstFile]); }
+      const topFolders = rootChildren.filter(f => f.type === "folder").map(f => f.name);
+      setExpandedFolders(topFolders);
+      setProjectOpened(true);
+      toast.success(`Opened ${Object.keys(contents).length} file(s)`);
+    } else {
+      setFileTree(EMPTY_BOILERPLATE_TREE);
+      setFileContents(EMPTY_BOILERPLATE_CONTENTS);
+      setOriginalContents({});
+      setActiveFile("index.js");
+      setOpenTabs(["index.js"]);
+      setProjectOpened(true);
+      toast.info("No readable files found — starter files added (unsaved)");
+    }
+    e.target.value = "";
+  };
+
+  const handleFileInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+    const contents: Record<string, string> = {};
+    const fileItems: FileItem[] = [];
+    for (const file of Array.from(fileList)) {
+      const text = await file.text().catch(() => "");
+      contents[file.name] = text;
+      fileItems.push({ name: file.name, type: "file", language: guessLanguage(file.name) });
+    }
+    setFileContents(prev => ({ ...prev, ...contents }));
+    setFileTree(prev => [...prev, ...fileItems]);
+    const tabs = Object.keys(contents);
+    setOpenTabs(prev => [...new Set([...prev, ...tabs])]);
+    setActiveFile(tabs[0]);
+    setProjectOpened(true);
+    toast.success(`Opened ${fileItems.length} file(s)`);
+    e.target.value = "";
+  };
+
+  const loadTemplate = (key: keyof typeof TEMPLATES) => {
+    const tpl = TEMPLATES[key];
+    rootDirHandleRef.current = null;
+    setHasDiskAccess(false);
+    const contents = tpl.contents as Record<string, string>;
+    setFileTree(tpl.fileTree);
+    setFileContents(contents);
+    setOriginalContents({ ...contents }); // Track template contents as "saved"
+    setActiveFile(tpl.defaultFile);
+    setOpenTabs(tpl.openTabs);
+    setExpandedFolders(["src"]);
+    const pName = key === "tensorflow" ? "tensorflow-starter" : key === "react" ? "react-ts-app" : key === "node" ? "node-cli" : "my-project";
+    setProjectName(pName);
+    setProjectOpened(true);
+    saveRecentProject(key, tpl.name);
+    if (key === "tensorflow") {
+      setTerminalOpen(true);
+      setActiveTermTab("Terminal");
+      setTimeout(() => handleNpmCommand("npm install"), 400);
+    }
+  };
+
+  // ─── JavaScript sandbox runner (offloaded to Web Worker) ──────────────────
+  const runJavaScript = useCallback((code: string, cmd: string, filename = "script.js") => {
+    setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`]);
+    setTerminalOpen(true);
+    setActiveTermTab("Terminal");
+    setIsRunning(true);
+
+    // Strip ES module import/export syntax before sending to worker
+    const processedCode = code
+      .replace(/^import\s+.*?from\s+['"][^'"]+['"]\s*;?\s*$/gm, (m) => `// ${m}`)
+      .replace(/^export\s+(default\s+)?/gm, "");
+
+    jsSandboxRunCode(
+      processedCode,
+      {
+        onOutput: (text) => {
+          setTerminalLines(prev => {
+            const last = prev[prev.length - 1];
+            const withoutPrompt = last === "$ _" ? prev.slice(0, -1) : prev;
+            return [...withoutPrompt, text];
+          });
+        },
+        onError: (text) => {
+          setTerminalLines(prev => {
+            const last = prev[prev.length - 1];
+            const withoutPrompt = last === "$ _" ? prev.slice(0, -1) : prev;
+            return [...withoutPrompt, `[error] ${text}`];
+          });
+        },
+        onDone: () => {
+          setIsRunning(false);
+          setTerminalLines(prev => {
+            const last = prev[prev.length - 1];
+            if (last === "$ _") return prev;
+            return [...prev, "$ _"];
+          });
+        },
+      },
+      fileContents,
+      filename,
+      sharedDataset?.records,
+      sharedDataset?.headers,
+      sharedDataset?.name
+    );
+  }, [fileContents, sharedDataset, jsSandboxRunCode]);
+
+  // ─── npm command handler ──────────────────────────────────────────────────
+  const handleNpmCommand = useCallback((cmd: string) => {
+    const parts = cmd.trim().split(/\s+/);
+    const sub = parts[1];
+
+    if (sub === "install" || sub === "i") {
+      let packages = parts.slice(2).filter(p => !p.startsWith("-") && p);
+      if (packages.length === 0) {
+        try {
+          const pkg = JSON.parse(fileContents["package.json"] || "{}");
+          packages = [...Object.keys(pkg.dependencies || {}), ...Object.keys(pkg.devDependencies || {})];
+        } catch { /* ignore */ }
+      }
+
+      if (packages.length === 0) {
+        setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, "up to date, audited 0 packages", "$ _"]);
+        return;
+      }
+
+      setNpmInstalling(true);
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, `npm: Resolving ${packages.length} package(s)...`]);
+
+      const TOTAL_TIME = packages.length * 300 + 1000;
+      packages.forEach((pkg, i) => {
+        setTimeout(() => {
+          setTerminalLines(prev => {
+            const filtered = prev.filter(l => l !== "$ _");
+            return [...filtered, `  ✚ ${pkg}@latest`];
+          });
+          setInstalledNpmPackages(prev => {
+            const exists = prev.find(p => p.name === pkg);
+            if (exists) return prev;
+            return [...prev, { name: pkg, version: "latest" }];
+          });
+        }, i * 300 + 300);
+      });
+
+      setTimeout(() => {
+        setNpmInstalling(false);
+        setTerminalLines(prev => {
+          const filtered = prev.filter(l => l !== "$ _");
+          return [
+            ...filtered,
+            `added ${packages.length} package${packages.length > 1 ? "s" : ""}, and audited ${packages.length + 3} packages in 2.3s`,
+            `${packages.length} package${packages.length > 1 ? "s" : ""} are looking for funding`,
+            "  run `npm fund` for details",
+            "found 0 vulnerabilities",
+            "$ _",
+          ];
+        });
+      }, TOTAL_TIME);
+
+    } else if (sub === "run") {
+      const scriptName = parts[2];
+      if (!scriptName) {
+        setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, `npm error Missing script name`, "$ _"]);
+        return;
+      }
+      try {
+        const pkg = JSON.parse(fileContents["package.json"] || "{}");
+        const script = pkg?.scripts?.[scriptName];
+        if (script) {
+          setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, `> ${pkg.name || "project"}@${pkg.version || "1.0.0"} ${scriptName}`, `> ${script}`]);
+          setTimeout(() => handleTerminalCommand(script), 100);
+        } else {
+          setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, `npm error Missing script: "${scriptName}"`, "$ _"]);
+        }
+      } catch {
+        setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, `npm error Could not parse package.json`, "$ _"]);
+      }
+    } else if (sub === "list" || sub === "ls") {
+      const pkgLines = installedNpmPackages.map(p => `├── ${p.name}@${p.version}`);
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, projectName, ...pkgLines, "$ _"]);
+    } else if (sub === "fund") {
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, "0 packages are looking for funding", "$ _"]);
+    } else if (sub === "init") {
+      const defaultPkg = `{\n  "name": "${projectName}",\n  "version": "1.0.0",\n  "main": "index.js",\n  "scripts": {\n    "start": "node index.js"\n  }\n}`;
+      setFileContents(prev => ({ ...prev, "package.json": defaultPkg }));
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, `Wrote to /workspace/package.json`, "$ _"]);
+    } else {
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, `npm: Unknown command "${sub || ""}"`, "$ _"]);
+    }
+  }, [fileContents, installedNpmPackages, projectName]);
+
+  // ─── npx command handler ──────────────────────────────────────────────────
+  const handleNpxCommand = useCallback((cmd: string) => {
+    const parts = cmd.trim().split(/\s+/);
+    const tool = parts[1];
+
+    if (tool === "tsc") {
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, "TypeScript compilation simulated (running in worker via ts.transpileModule)", "$ _"]);
+    } else if (tool === "ts-node") {
+      const filename = parts[2] || activeFile;
+      const code = fileContents[filename] || fileContents[activeFile] || "";
+      if (!code) {
+        setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, `ts-node: Cannot find '${filename}'`, "$ _"]);
+        return;
+      }
+      const isTF = code.includes("@tensorflow/tfjs") || code.includes("require('tf')") || code.includes('require("@tensorflow');
+      if (isTF) {
+        runTFJSCode(code, cmd, true, filename);
+      } else {
+        runJavaScript(code, cmd, filename);
+      }
+    } else {
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, `npx: Running ${tool}...`, "$ _"]);
+    }
+  }, [activeFile, fileContents]);
+
+  // ─── Mini-bundler: inline local requires before sending to worker ────────
+  const bundleForWorker = useCallback((entryCode: string, entryFile: string): string => {
+    const resolved = new Map<string, string>();
+
+    function resolveModule(moduleId: string, fromFile: string): string | null {
+      const dir = fromFile.includes("/") ? fromFile.substring(0, fromFile.lastIndexOf("/")) : "";
+      const rawPath = moduleId.replace(/^\.\//, "").replace(/^\.\.\//, "../");
+      const base = dir ? `${dir}/${rawPath}` : rawPath;
+      const candidates = [base, `${base}.js`, `${base}.ts`, `${base}/index.js`];
+      for (const c of candidates) {
+        if (fileContents[c]) return c;
+      }
+      return null;
+    }
+
+    function collect(code: string, currentFile: string) {
+      const requireRegex = /require\(['"](\.[^'"]+)['"]\)/g;
+      let match;
+      while ((match = requireRegex.exec(code)) !== null) {
+        const modId = match[1];
+        if (resolved.has(modId)) continue;
+        const resolvedPath = resolveModule(modId, currentFile);
+        if (resolvedPath && fileContents[resolvedPath]) {
+          resolved.set(modId, fileContents[resolvedPath]);
+          collect(fileContents[resolvedPath], resolvedPath);
+        }
+      }
+    }
+
+    collect(entryCode, entryFile);
+    if (resolved.size === 0) return entryCode;
+
+    const lines: string[] = [];
+    lines.push("// === Auto-bundled modules ===");
+    lines.push("const __modules = {};");
+    lines.push("const __moduleCache = {};");
+    lines.push("function require(id) {");
+    lines.push("  if (id === '@tensorflow/tfjs' || id === '@tensorflow/tfjs-core') return globalThis.tf;");
+    lines.push("  if (__moduleCache[id]) return __moduleCache[id].exports;");
+    lines.push("  if (!__modules[id]) throw new Error('Module not found: ' + id);");
+    lines.push("  const mod = { exports: {} };");
+    lines.push("  __moduleCache[id] = mod;");
+    lines.push("  __modules[id](mod, mod.exports, require);");
+    lines.push("  return mod.exports;");
+    lines.push("}");
+    lines.push("");
+
+    for (const [modId, modCode] of resolved) {
+      lines.push(`__modules['${modId}'] = function(module, exports, require) {`);
+      lines.push(modCode);
+      lines.push("};");
+      lines.push("");
+    }
+
+    lines.push("// === Entry point ===");
+    lines.push(entryCode);
+    return lines.join("\n");
+  }, [fileContents]);
+
+  // ─── TF.js code runner ────────────────────────────────────────────────────
+  const runTFJSCode = useCallback((code: string, cmd: string, isTS = false, filename = "script.js") => {
+    if (tfjsStatus === "loading") {
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, "⏳ TF.js worker is loading, please wait…", "$ _"]);
+      return;
+    }
+    if (tfjsStatus === "error") {
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`, "[error] TF.js worker failed to initialize", "$ _"]);
+      return;
+    }
+
+    setTerminalLines(prev => [...prev.slice(0, -1), `$ ${cmd}`]);
+    setTerminalOpen(true);
+    setActiveTermTab("Terminal");
+    setIsRunning(true);
+    // Reset training chart for new run
+    setTrainingData([]);
+    setShowTrainingChart(false);
+    // Reset output tab
+    setOutputLines([`$ ${cmd}`]);
+
+    // Bundle local requires before sending to worker
+    const bundledCode = bundleForWorker(code, filename);
+
+    // Inject hubData preamble so user code can reference it globally
+    const preamble = sharedDataset
+      ? `// === hubData preamble (4 lines) — Data Hub: ${sharedDataset.name} ===\nconst hubData = ${JSON.stringify(sharedDataset.records)};\nconst dataHeaders = ${JSON.stringify(sharedDataset.headers)};\nconst dataName = "${sharedDataset.name}";\n\n`
+      : `const hubData = [];\nconst dataHeaders = [];\nconst dataName = "";\n\n`;
+    const fullCode = preamble + bundledCode;
+
+    if (sharedDataset) {
+      setTerminalLines(prev => {
+        const last = prev[prev.length - 1];
+        const withoutPrompt = last === "$ _" ? prev.slice(0, -1) : prev;
+        return [...withoutPrompt, `[info] hubData loaded: ${sharedDataset.records.length} rows · ${sharedDataset.headers.length} columns from "${sharedDataset.name}"`];
+      });
+    }
+
+    let sawTraining = false;
+    tfjsRunCode(fullCode, {
+      onOutput: (text, _level) => {
+        // Parse epoch training lines using individual matches so val_ fields are captured independently
+        const epochMatch = text.match(/Epoch\s+(\d+)\/\d+/i);
+        const lossMatch = text.match(/(?<![_\w])loss:\s*([\d.]+)/i);
+        const accMatch = text.match(/(?<![_\w])acc(?:uracy)?:\s*([\d.]+)/i);
+        const valLossMatch = text.match(/val_loss:\s*([\d.]+)/i);
+        const valAccMatch = text.match(/val_acc(?:uracy)?:\s*([\d.]+)/i);
+        if (epochMatch && lossMatch) {
+          const point: EpochDataPoint = {
+            epoch: parseInt(epochMatch[1]),
+            loss: parseFloat(lossMatch[1]),
+            accuracy: accMatch ? parseFloat(accMatch[1]) : 0,
+            valLoss: valLossMatch ? parseFloat(valLossMatch[1]) : undefined,
+            valAccuracy: valAccMatch ? parseFloat(valAccMatch[1]) : undefined,
+          };
+          sawTraining = true;
+          setTrainingData(prev => [...prev, point]);
+          setShowTrainingChart(true);
+        }
+        setOutputLines(prev => [...prev, text]);
+        setTerminalLines(prev => {
+          const last = prev[prev.length - 1];
+          const withoutPrompt = last === "$ _" ? prev.slice(0, -1) : prev;
+          return [...withoutPrompt, text];
+        });
+      },
+      onError: (text) => {
+        setOutputLines(prev => [...prev, `[error] ${text}`]);
+        setTerminalLines(prev => {
+          const last = prev[prev.length - 1];
+          const withoutPrompt = last === "$ _" ? prev.slice(0, -1) : prev;
+          return [...withoutPrompt, `[error] ${text}`];
+        });
+      },
+      onDone: () => {
+        setIsRunning(false);
+        if (sawTraining) {
+          bumpCounter("modelsTrained");
+          logActivity(`Trained a model (${filename})`);
+        }
+        setOutputLines(prev => [...prev, "─── Run complete ───"]);
+        setTerminalLines(prev => {
+          const last = prev[prev.length - 1];
+          if (last === "$ _") return prev;
+          return [...prev, "$ _"];
+        });
+      },
+    }, isTS, filename);
+  }, [tfjsRunCode, tfjsStatus, sharedDataset, bundleForWorker]);
+
+  // ─── Run active file ──────────────────────────────────────────────────────
+  const runActiveFile = useCallback(() => {
+    if (isRunning) return;
+    bumpCounter("runs");
+    const code = fileContents[activeFile] || "";
+    const ext = activeFile.split(".").pop() || "";
+    const isTS = ext === "ts" || ext === "tsx";
+    const isJS = ext === "js" || ext === "jsx";
+
+    if (isJS || isTS) {
+      const isTF = code.includes("@tensorflow/tfjs") || code.includes("require('@tensorflow") || code.includes('require("@tensorflow');
+      const cmd = isTS ? `ts-node ${activeFile}` : `node ${activeFile}`;
+
+      // Pre-run resource check for TF.js code
+      if (isTF && codeEstimate && codeEstimate.warnings.length > 0) {
+        const vramMB = (codeEstimate.estimatedVRAMBytes / (1024 * 1024)).toFixed(1);
+        toast.warning(
+          `Model needs ~${vramMB} MB VRAM (${codeEstimate.totalParams.toLocaleString()} params). ${codeEstimate.warnings[0]}`,
+          { duration: 6000 }
+        );
+      }
+
+      if (isTF) {
+        runTFJSCode(code, cmd, isTS, activeFile);
+      } else {
+        runJavaScript(code, cmd, activeFile);
+      }
+    } else if (ext === "py") {
+      setReplMode(false);
+      setTerminalLines(["$ python " + activeFile, "Running…"]);
+      setTerminalOpen(true);
+    } else {
+      toast.info(`No runner for .${ext} files. Try 'node' or 'python' in the terminal.`);
+    }
+  }, [activeFile, fileContents, isRunning, runJavaScript, runTFJSCode, codeEstimate]);
+
+  // ─── Terminal command dispatcher ──────────────────────────────────────────
+  const handleTerminalCommand = useCallback((cmd: string) => {
+    const c = cmd.trim();
+    if (!c) { setTerminalInput(""); return; }
+
+    // Push to terminal history
+    setTermHistory(prev => [c, ...prev.slice(0, 99)]);
+    setTermHistoryIndex(-1);
+
+    if (c === "clear" || c === "cls") {
+      setTerminalLines(["$ _"]);
+
+    } else if (c === "python" || c === "python3") {
+      setReplMode(true);
+      setReplPendingBlock([]);
+      setReplContinuation(false);
+      setReplHistory([]);
+      setReplHistoryIndex(-1);
+      setTerminalLines(prev => [
+        ...prev.slice(0, -1),
+        `$ ${c}`,
+        "Python 3.11.3 (Pyodide 0.26.4, WebAssembly)",
+        'Type "help", "copyright", "credits" or "license" for more information.',
+        ">>> ",
+      ]);
+
+    } else if (c.startsWith("python ") || c.startsWith("python3 ")) {
+      const filename = c.split(" ").slice(1).join(" ").trim();
+      const code = fileContents[filename];
+      if (!code && filename) {
+        setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, `python: can't open file '${filename}': No such file`, "$ _"]);
+      } else {
+        setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`]);
+        pyodideRunCode(code || "", {
+          onOutput: (text) => setTerminalLines(prev => {
+            const last = prev[prev.length - 1];
+            return [...(last === "$ _" ? prev.slice(0, -1) : prev), text];
+          }),
+          onError: (text) => setTerminalLines(prev => [...prev.slice(0, -1), text]),
+          onDone: () => setTerminalLines(prev => [...prev, "$ _"]),
+        });
+      }
+
+    } else if (c === "node" || c === "ts-node") {
+      // Run active file
+      runActiveFile();
+
+    } else if (c.startsWith("node ")) {
+      const parts = c.split(/\s+/);
+      const filename = parts[1];
+      // Support path resolution: try exact match, then src/ prefix
+      const code = fileContents[filename] || fileContents[`src/${filename}`];
+      if (!code) {
+        setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, `node: cannot find '${filename}'`, "$ _"]);
+      } else {
+        const resolvedFile = fileContents[filename] ? filename : `src/${filename}`;
+        const isTF = code.includes("@tensorflow/tfjs") || code.includes("require('@tensorflow") || code.includes('require("@tensorflow');
+        if (isTF) {
+          runTFJSCode(code, c, false, resolvedFile);
+        } else {
+          runJavaScript(code, c, resolvedFile);
+        }
+      }
+
+    } else if (c.startsWith("ts-node ")) {
+      const filename = c.split(/\s+/)[1];
+      const code = fileContents[filename] || fileContents[`src/${filename}`];
+      if (!code) {
+        setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, `ts-node: cannot find '${filename}'`, "$ _"]);
+      } else {
+        const resolvedFile = fileContents[filename] ? filename : `src/${filename}`;
+        const isTF = code.includes("@tensorflow/tfjs") || code.includes("require('@tensorflow") || code.includes('require("@tensorflow');
+        if (isTF) {
+          runTFJSCode(code, c, true, resolvedFile);
+        } else {
+          runJavaScript(code, c, resolvedFile);
+        }
+      }
+
+    } else if (c.startsWith("npm ") || c === "npm") {
+      handleNpmCommand(c);
+
+    } else if (c.startsWith("npx ")) {
+      handleNpxCommand(c);
+
+    } else if (c === "ls" || c === "dir") {
+      const entries: string[] = [];
+      const renderItems = (items: FileItem[], prefix = "") => {
+        items.forEach(item => {
+          entries.push(prefix + item.name + (item.type === "folder" ? "/" : ""));
+          if (item.type === "folder" && item.children) renderItems(item.children, prefix + "  ");
+        });
+      };
+      renderItems(fileTree);
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, ...entries, "$ _"]);
+
+    } else if (c.startsWith("cat ")) {
+      const fn = c.substring(4).trim();
+      const content = fileContents[fn];
+      if (content !== undefined) {
+        setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, content, "$ _"]);
+      } else {
+        setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, `cat: ${fn}: No such file`, "$ _"]);
+      }
+
+    } else if (c === "pwd") {
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, `/workspace/${projectName}`, "$ _"]);
+
+    } else if (c.startsWith("echo ")) {
+      const text = c.slice(5);
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, text, "$ _"]);
+
+    } else if (c === "help") {
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`,
+        "Available commands:",
+        "  node <file>     — Run a JavaScript file",
+        "  ts-node <file>  — Run a TypeScript file (auto-transpiled)",
+        "  npm install     — Install packages from package.json",
+        "  npm install <pkg> — Install a specific package",
+        "  npm run <script> — Run a package.json script",
+        "  python          — Start Python REPL (Pyodide)",
+        "  python <file>   — Run a Python file",
+        "  ls              — List files",
+        "  cat <file>      — Show file contents",
+        "  pwd             — Show current directory",
+        "  clear           — Clear terminal",
+        "$ _"
+      ]);
+
+    } else if (c === "version" || c === "node --version" || c === "node -v") {
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, "v20.11.0 (browser sandbox)", "$ _"]);
+
+    } else if (c === "npm --version" || c === "npm -v") {
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, "10.2.4", "$ _"]);
+
+    } else if (c === "tsc --version") {
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, "Version 5.4.5", "$ _"]);
+
+    } else {
+      setTerminalLines(prev => [...prev.slice(0, -1), `$ ${c}`, `bash: ${c.split(" ")[0]}: command not found. Type 'help' for available commands.`, "$ _"]);
+    }
+
+    setTerminalInput("");
+  }, [fileContents, fileTree, handleNpmCommand, handleNpxCommand, projectName, pyodideRunCode, runActiveFile, runJavaScript, runTFJSCode]);
+
+  // ─── Python REPL line runner ──────────────────────────────────────────────
+  const runReplLine = useCallback((line: string) => {
+    const trimmed = line.trim();
+
+    if (trimmed === "exit()" || trimmed === "quit()") {
+      setReplMode(false);
+      setReplPendingBlock([]);
+      setReplContinuation(false);
+      setTerminalLines(prev => [...prev.slice(0, -1), `>>> ${line}`, "$ _"]);
+      setTerminalInput("");
+      return;
+    }
+
+    if (trimmed) {
+      setReplHistory(prev => [trimmed, ...prev.slice(0, 99)]);
+      setReplHistoryIndex(-1);
+    }
+
+    const prompt = replContinuation ? "..." : ">>>";
+    setTerminalLines(prev => [...prev.slice(0, -1), `${prompt} ${line}`]);
+    setTerminalInput("");
+
+    if (replContinuation) {
+      if (trimmed === "") {
+        const fullCode = replPendingBlock.join("\n");
+        setReplPendingBlock([]);
+        setReplContinuation(false);
+        if (fullCode.trim()) {
+          pyodideRunCode(fullCode, {
+            onOutput: (text) => setTerminalLines(prev => {
+              const last = prev[prev.length - 1];
+              const base = (last === ">>>" || last === "...") ? prev.slice(0, -1) : prev;
+              return [...base, text, ">>>"];
+            }),
+            onError: (text) => setTerminalLines(prev => {
+              const last = prev[prev.length - 1];
+              const base = (last === ">>>" || last === "...") ? prev.slice(0, -1) : prev;
+              return [...base, text, ">>>"];
+            }),
+            onDone: () => {
+              setTerminalLines(prev => {
+                const last = prev[prev.length - 1];
+                if (last === ">>>" || last === "...") return prev;
+                return [...prev, ">>>"];
+              });
+            },
+          });
+        } else {
+          setTerminalLines(prev => [...prev, ">>>"]);
+        }
+      } else {
+        setReplPendingBlock(prev => [...prev, line]);
+        setTerminalLines(prev => [...prev, "..."]);
+      }
+      return;
+    }
+
+    if (!trimmed) {
+      setTerminalLines(prev => [...prev, ">>>"]);
+      return;
+    }
+
+    const startsBlock = trimmed.endsWith(":") && (
+      trimmed.startsWith("def ") || trimmed.startsWith("class ") ||
+      trimmed.startsWith("if ") || trimmed.startsWith("elif ") ||
+      trimmed.startsWith("else") || trimmed.startsWith("for ") ||
+      trimmed.startsWith("while ") || trimmed.startsWith("with ") ||
+      trimmed.startsWith("try") || trimmed.startsWith("except") ||
+      trimmed.startsWith("finally") || trimmed.startsWith("async ")
+    );
+    if (startsBlock) {
+      setReplPendingBlock([line]);
+      setReplContinuation(true);
+      setTerminalLines(prev => [...prev, "..."]);
+      return;
+    }
+
+    // Wrap expression in try/except to auto-repr the result (like a real Python REPL)
+    const wrappedLine = `
+try:
+    _repl_result = ${line}
+    if _repl_result is not None:
+        print(repr(_repl_result))
+except SyntaxError:
+    exec(compile(${JSON.stringify(line)}, "<stdin>", "exec"))
+`.trim();
+
+    pyodideRunCode(wrappedLine, {
+      onOutput: (text) => setTerminalLines(prev => {
+        const last = prev[prev.length - 1];
+        const base = (last === ">>>" || last === "...") ? prev.slice(0, -1) : prev;
+        return [...base, text, ">>>"];
+      }),
+      onError: (text) => setTerminalLines(prev => {
+        const last = prev[prev.length - 1];
+        const base = (last === ">>>" || last === "...") ? prev.slice(0, -1) : prev;
+        return [...base, text, ">>>"];
+      }),
+      onDone: () => {
+        setTerminalLines(prev => {
+          const last = prev[prev.length - 1];
+          if (last === ">>>" || last === "...") return prev;
+          return [...prev, ">>>"];
+        });
+      },
+    });
+  }, [pyodideRunCode, replContinuation, replPendingBlock]);
+
+  // ─── Codebase search ──────────────────────────────────────────────────────
+  const runSearch = useCallback(() => {
+    if (!searchQuery.trim()) { setSearchResults(null); return; }
+    const matches: SearchMatch[] = [];
+    const fileSet = new Set<string>();
+
+    for (const [fileName, content] of Object.entries(fileContents)) {
+      const lines = content.split("\n");
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        let regex: RegExp;
+        try {
+          const flags = matchCase ? "g" : "gi";
+          let pattern = useRegex ? searchQuery : searchQuery.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          if (matchWholeWord) pattern = `\\b${pattern}\\b`;
+          regex = new RegExp(pattern, flags);
+        } catch { continue; }
+        let match: RegExpExecArray | null;
+        while ((match = regex.exec(line)) !== null) {
+          matches.push({ fileName, lineNumber: i + 1, lineContent: line, matchStart: match.index, matchEnd: match.index + match[0].length });
+          fileSet.add(fileName);
+          if (!useRegex) break;
+        }
+      }
+    }
+    setSearchResults({ matches, fileCount: fileSet.size });
+  }, [searchQuery, fileContents, matchCase, matchWholeWord, useRegex]);
+
+  useEffect(() => { if (showSearch) runSearch(); }, [searchQuery, matchCase, matchWholeWord, useRegex, showSearch, runSearch]);
+
+  const handleReplaceAll = () => {
+    if (!searchQuery.trim()) return;
+    let count = 0;
+    const newContents = { ...fileContents };
+    for (const [fileName, content] of Object.entries(newContents)) {
+      const flags = matchCase ? "g" : "gi";
+      let pattern = useRegex ? searchQuery : searchQuery.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      if (matchWholeWord) pattern = `\\b${pattern}\\b`;
+      try {
+        const regex = new RegExp(pattern, flags);
+        const newContent = content.replace(regex, () => { count++; return searchReplace; });
+        newContents[fileName] = newContent;
+      } catch { /* invalid regex */ }
+    }
+    setFileContents(newContents);
+    toast.success(`Replaced ${count} occurrence(s) across ${searchResults?.fileCount ?? 0} file(s)`);
+    runSearch();
+  };
+
+  const jumpToMatch = (match: SearchMatch) => {
+    openFile(match.fileName);
+    setTimeout(() => {
+      const editor = primaryEditorRef.current as any;
+      if (editor) {
+        editor.revealLineInCenter?.(match.lineNumber);
+        editor.setPosition?.({ lineNumber: match.lineNumber, column: match.matchStart + 1 });
+      }
+    }, 200);
+  };
+
+  const groupedResults = searchResults
+    ? searchResults.matches.reduce<Record<string, SearchMatch[]>>((acc, m) => {
+        if (!acc[m.fileName]) acc[m.fileName] = [];
+        acc[m.fileName].push(m);
+        return acc;
+      }, {})
+    : {};
+
+  // ─── Explorer file operations ─────────────────────────────────────────────
+  const toggleFolder = (name: string) => {
+    setExpandedFolders(prev => prev.includes(name) ? prev.filter(f => f !== name) : [...prev, name]);
+  };
+
+  const openFile = useCallback((name: string) => {
+    setActiveFile(name);
+    if (!openTabs.includes(name)) setOpenTabs(prev => [...prev, name]);
+  }, [openTabs]);
+
+  const closeTab = (name: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const newTabs = openTabs.filter(t => t !== name);
+    setOpenTabs(newTabs);
+    if (activeFile === name) setActiveFile(newTabs[newTabs.length - 1] || "");
+  };
+
+  const saveFile = useCallback(async (fileName?: unknown) => {
+    const target = typeof fileName === "string" ? fileName : activeFile;
+    if (!target) return;
+    let content = fileContents[target] ?? "";
+
+    // For the active file, format (if enabled) and read directly from the
+    // editor model — React state may lag behind by one keystroke.
+    if (target === activeFile && primaryEditorRef.current) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const ed = primaryEditorRef.current as any;
+      if (editorSettings?.formatOnSave) {
+        try { await ed.getAction?.("editor.action.formatDocument")?.run(); } catch { /* no formatter for language */ }
+      }
+      content = ed.getValue?.() ?? content;
+      if (content !== fileContents[target]) {
+        setFileContents(prev => ({ ...prev, [target]: content }));
+      }
+    }
+
+    const wroteToDisk = await writeFileToDisk(target, content);
+    setOriginalContents(prev => ({ ...prev, [target]: content }));
+    setSavedFlash(true);
+    setTimeout(() => setSavedFlash(false), 1500);
+    toast.success(wroteToDisk ? `Saved ${target} to disk` : `Saved ${target} (browser session)`);
+    logActivity(`Saved ${target}`);
+  }, [activeFile, fileContents, editorSettings, writeFileToDisk]);
+
+  const saveAllFiles = useCallback(async () => {
+    const modified = Object.keys(fileContents).filter(f => fileContents[f] !== originalContents[f]);
+    if (modified.length === 0) { toast.info("No unsaved changes"); return; }
+    let wroteToDisk = false;
+    for (const f of modified) {
+      wroteToDisk = (await writeFileToDisk(f, fileContents[f])) || wroteToDisk;
+    }
+    setOriginalContents({ ...fileContents });
+    toast.success(`Saved ${modified.length} file(s)${wroteToDisk ? " to disk" : ""}`);
+    logActivity(`Saved ${modified.length} files`);
+  }, [fileContents, originalContents, writeFileToDisk]);
+
+  const deleteFile = async (name: string) => {
+    setFileTree(removePathFromTree(fileTree, name));
+    setOpenTabs(prev => prev.filter(t => t !== name));
+    if (activeFile === name) setActiveFile(openTabs.filter(t => t !== name)[0] || "");
+    const newContents = { ...fileContents };
+    delete newContents[name];
+    setFileContents(newContents);
+    setOriginalContents(prev => { const n = { ...prev }; delete n[name]; return n; });
+    const onDisk = await deleteFromDisk(name);
+    toast.success(`Deleted ${name}${onDisk ? " from disk" : ""}`);
+    logActivity(`Deleted ${name}`);
+  };
+
+  const deleteFolder = async (name: string) => {
+    setFileTree(removePathFromTree(fileTree, name));
+    // Drop all contained file contents/tabs as well
+    const prefix = `${name}/`;
+    setOpenTabs(prev => prev.filter(t => !t.startsWith(prefix)));
+    setFileContents(prev => Object.fromEntries(Object.entries(prev).filter(([k]) => !k.startsWith(prefix))));
+    setOriginalContents(prev => Object.fromEntries(Object.entries(prev).filter(([k]) => !k.startsWith(prefix))));
+    const onDisk = await deleteFromDisk(name, true);
+    toast.success(`Deleted folder ${name}${onDisk ? " from disk" : ""}`);
+    logActivity(`Deleted folder ${name}`);
+  };
+
+  const renameItem = async (oldName: string, newName: string) => {
+    if (!newName.trim() || newName === oldName) { setRenamingItem(null); return; }
+    const updateInTree = (items: FileItem[]): FileItem[] =>
+      items.map(item => {
+        if (item.name === oldName) return { ...item, name: newName, language: item.type === "file" ? guessLanguage(newName) : undefined };
+        if (item.children) return { ...item, children: updateInTree(item.children) };
+        return item;
+      });
+    setFileTree(updateInTree(fileTree));
+    if (fileContents[oldName] !== undefined) {
+      const content = fileContents[oldName];
+      const newContents = { ...fileContents, [newName]: content };
+      delete newContents[oldName];
+      setFileContents(newContents);
+      setOriginalContents(prev => {
+        const n = { ...prev, [newName]: prev[oldName] ?? content };
+        delete n[oldName];
+        return n;
+      });
+      // FS Access API has no portable rename — write new, delete old
+      if (await writeFileToDisk(newName, content)) await deleteFromDisk(oldName);
+    }
+    setOpenTabs(prev => prev.map(t => t === oldName ? newName : t));
+    if (activeFile === oldName) setActiveFile(newName);
+    setRenamingItem(null);
+    toast.success(`Renamed to ${newName}`);
+  };
+
+  const createNewFile = (parentFolder: string | null, name: string) => {
+    if (!name.trim()) { setNewItemParent(null); return; }
+    const fullPath = parentFolder ? `${parentFolder}/${name}` : name;
+    const lang = guessLanguage(name);
+    const newFile: FileItem = { name: fullPath, type: "file", language: lang };
+    if (!parentFolder) {
+      setFileTree(prev => [...prev, newFile]);
+    } else {
+      const addToTree = (items: FileItem[]): FileItem[] =>
+        items.map(item => {
+          if (item.name === parentFolder && item.type === "folder") return { ...item, children: [...(item.children || []), newFile] };
+          if (item.children) return { ...item, children: addToTree(item.children) };
+          return item;
+        });
+      setFileTree(addToTree(fileTree));
+    }
+    setFileContents(prev => ({ ...prev, [fullPath]: "" }));
+    // Write-through so the file exists on disk immediately
+    writeFileToDisk(fullPath, "").then(wrote => {
+      if (wrote) setOriginalContents(prev => ({ ...prev, [fullPath]: "" }));
+    });
+    logActivity(`Created ${fullPath}`);
+    openFile(fullPath);
+    setNewItemParent(null);
+    setNewItemName("");
+    if (parentFolder) setExpandedFolders(prev => prev.includes(parentFolder) ? prev : [...prev, parentFolder]);
+  };
+
+  const createNewFolder = (parentFolder: string | null, name: string) => {
+    if (!name.trim()) { setNewItemParent(null); return; }
+    const fullPath = parentFolder ? `${parentFolder}/${name}` : name;
+    const newFolder: FileItem = { name: fullPath, type: "folder", children: [] };
+    if (!parentFolder) {
+      setFileTree(prev => [...prev, newFolder]);
+    } else {
+      const addToTree = (items: FileItem[]): FileItem[] =>
+        items.map(item => {
+          if (item.name === parentFolder && item.type === "folder") return { ...item, children: [...(item.children || []), newFolder] };
+          if (item.children) return { ...item, children: addToTree(item.children) };
+          return item;
+        });
+      setFileTree(addToTree(fileTree));
+    }
+    createFolderOnDisk(fullPath);
+    logActivity(`Created folder ${fullPath}`);
+    setNewItemParent(null);
+    setNewItemName("");
+    setExpandedFolders(prev => [...prev, fullPath]);
+  };
+
+  // ─── Terminal colorizer ───────────────────────────────────────────────────
+  // Returns a base CSS class for overall line styling
+  const getTermLineClass = (line: string): string => {
+    if (line === "$ _") return "text-primary animate-blink";
+    if (line.startsWith("$ ")) return "text-muted-foreground/70";
+    if (line.startsWith(">>> ") || line === ">>>") return "text-green-400";
+    if (line.startsWith("... ") || line === "...") return "text-yellow-400/80";
+    if (line.startsWith("Traceback") || /^(TypeError|ValueError|SyntaxError|NameError|AttributeError|IndexError|KeyError|RuntimeError|ZeroDivisionError|Exception|ModuleNotFoundError|ImportError|OSError|FileNotFoundError):/.test(line)) return "text-red-400";
+    if (/^\s+File "/.test(line)) return "text-red-400/70";
+    if (line.includes("Error:") || line.startsWith("[error]")) return "text-red-400";
+    if (line.includes("Python 3.") || line.startsWith('Type "help"')) return "text-muted-foreground/60 italic";
+    if (line.includes("✓") || line.includes("Training complete")) return "text-green-400";
+    if (line.includes("⚠") || line.includes("[warn]")) return "text-yellow-400";
+    if (line.includes("[info]")) return "text-blue-400";
+    if (line.includes("Epoch ") && line.includes("loss:")) return "text-primary";
+    if (line.startsWith("  ✚ ")) return "text-green-400";
+    if (line.startsWith("added ") || line.includes("packages in")) return "text-muted-foreground";
+    if (line.startsWith("TensorFlow.js") || line.includes("Backend:")) return "text-cyan-400";
+    return "";
+  };
+
+  // Colorize Python output tokens (numbers, strings, booleans, None)
+  const colorizeOutput = (line: string): React.ReactNode => {
+    const tokens: { text: string; cls: string }[] = [];
+    let remaining = line;
+    while (remaining.length > 0) {
+      // Python string literals (single or double quoted)
+      const strMatch = remaining.match(/^('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")/);
+      if (strMatch) { tokens.push({ text: strMatch[0], cls: "text-yellow-300" }); remaining = remaining.slice(strMatch[0].length); continue; }
+      // Numbers (int, float, complex, hex)
+      const numMatch = remaining.match(/^-?(?:0x[\da-fA-F]+|\d+\.?\d*(?:[eE][+-]?\d+)?)/);
+      if (numMatch) { tokens.push({ text: numMatch[0], cls: "text-cyan-300" }); remaining = remaining.slice(numMatch[0].length); continue; }
+      // Booleans and None
+      const boolMatch = remaining.match(/^(True|False|None)\b/);
+      if (boolMatch) { tokens.push({ text: boolMatch[0], cls: "text-purple-400" }); remaining = remaining.slice(boolMatch[0].length); continue; }
+      // Brackets/braces/parens color
+      if ("[]{}()".includes(remaining[0])) { tokens.push({ text: remaining[0], cls: "text-muted-foreground/70" }); remaining = remaining.slice(1); continue; }
+      tokens.push({ text: remaining[0], cls: "" });
+      remaining = remaining.slice(1);
+    }
+    return <>{tokens.map((t, i) => t.cls ? <span key={i} className={t.cls}>{t.text}</span> : t.text)}</>;
+  };
+
+  // Rich terminal line renderer with per-token colorization
+  const renderTermLine = (line: string): React.ReactNode => {
+    // Traceback / error type lines: red
+    if (line.startsWith("Traceback") || /^(TypeError|ValueError|SyntaxError|NameError|AttributeError|IndexError|KeyError|RuntimeError|ZeroDivisionError|Exception|ModuleNotFoundError|ImportError|OSError|FileNotFoundError):/.test(line)) {
+      return <span className="text-red-400">{line}</span>;
+    }
+    // Indented traceback context
+    if (/^\s+File "/.test(line) || (/^\s+\^+/.test(line))) {
+      return <span className="text-red-400/70">{line}</span>;
+    }
+    // Error lines
+    if (line.includes("Error:") || line.startsWith("[error]")) {
+      return <span className="text-red-400">{line}</span>;
+    }
+    // REPL output lines (not prompts, not $ commands) — tokenize
+    if (!line.startsWith(">>>") && !line.startsWith("...") && !line.startsWith("$") && line !== "$ _") {
+      return colorizeOutput(line);
+    }
+    // Prompts
+    if (line.startsWith(">>>")) return <span className="text-green-400">{line}</span>;
+    if (line.startsWith("...")) return <span className="text-yellow-400/80">{line}</span>;
+    return <>{line}</>;
+  };
+
+  // ─── Monaco config ────────────────────────────────────────────────────────
+  // Extension-provided themes (Extensions view) take precedence over the
+  // default light/dark pair.
+  const [extensionTheme, setExtensionTheme] = useState<string | null>(null);
+
+  useEffect(() => {
+    setExtensionTheme(getActiveEditorTheme());
+  }, []);
+
+  const [, setExtensionVersion] = useState(0);
+  useEffect(() => {
+    const handler = () => {
+      setExtensionTheme(getActiveEditorTheme());
+      setExtensionVersion(v => v + 1); // re-render for icon/format extension changes
+    };
+    window.addEventListener("studio:extensionsChanged", handler);
+    return () => window.removeEventListener("studio:extensionsChanged", handler);
+  }, []);
+
+  // ─── Auto Save extension support (silent flush, no toasts) ────────────────
+  useEffect(() => {
+    const onAutoSave = () => {
+      const modified = Object.keys(fileContents).filter(f => fileContents[f] !== originalContents[f]);
+      if (modified.length === 0) return;
+      modified.forEach(f => writeFileToDisk(f, fileContents[f]));
+      setOriginalContents({ ...fileContents });
+    };
+    window.addEventListener("studio:autoSave", onAutoSave);
+    return () => window.removeEventListener("studio:autoSave", onAutoSave);
+  }, [fileContents, originalContents, writeFileToDisk]);
+  const monacoTheme = extensionTheme ?? (resolvedTheme === "dark" ? "vs-dark" : "light");
+  const monacoOptions = {
+    fontSize: editorSettings?.fontSize ?? 13,
+    fontFamily: editorSettings?.fontFamily ?? "'Fira Code', 'Cascadia Code', 'Consolas', monospace",
+    fontLigatures: true,
+    minimap: { enabled: editorSettings?.minimap ?? true },
+    scrollBeyondLastLine: false,
+    lineNumbers: (editorSettings?.lineNumbers ?? "on") as "on" | "off",
+    tabSize: editorSettings?.tabSize ?? 2,
+    wordWrap: (editorSettings?.wordWrap ?? "off") as "on" | "off",
+    renderWhitespace: "selection" as const,
+    cursorStyle: "line" as const,
+    cursorBlinking: "smooth" as const,
+    smoothScrolling: true,
+    cursorSmoothCaretAnimation: "on" as const,
+    bracketPairColorization: { enabled: true },
+    formatOnPaste: editorSettings?.formatOnPaste ?? true,
+    quickSuggestions: editorSettings?.autoComplete ?? true,
+    suggest: { showKeywords: true, showSnippets: true },
+    parameterHints: { enabled: editorSettings?.autoComplete ?? true },
+    codeLens: true,
+  };
+
+  const getMonacoLanguage = (filename: string) => {
+    const ext = filename.split(".").pop() || "";
+    return extToMonacoLang[ext] || "plaintext";
+  };
+
+  const handlePrimaryMount: OnMount = (editor, monaco) => {
+    primaryEditorRef.current = editor;
+    editorRefCallback?.(editor);
+    // Share the monaco namespace so the extension system can register
+    // themes, formatters and tokenizers against it.
+    setMonacoInstance(monaco);
+    applyExtensionEffects(monaco);
+    editor.onDidChangeCursorPosition((e) => {
+      setCursorLine(e.position.lineNumber);
+      setCursorCol(e.position.column);
+    });
+  };
+
+  // ─── Render file tree ─────────────────────────────────────────────────────
+  const renderTree = (items: FileItem[], depth = 0): React.ReactNode =>
+    items.map((item) => {
+      const displayName = item.name.includes("/") ? item.name.split("/").pop()! : item.name;
+      return (
+      <div key={item.name + depth}>
+        {item.type === "folder" ? (
+          <ContextMenu>
+            <ContextMenuTrigger>
+              <button
+                onClick={() => toggleFolder(item.name)}
+                className="flex items-center gap-1.5 w-full text-left py-1 px-2 text-xs hover:bg-muted/50 transition-colors rounded-sm text-muted-foreground"
+                style={{ paddingLeft: `${depth * 12 + 8}px` }}
+              >
+                {expandedFolders.includes(item.name)
+                  ? <><ChevronDown className="h-3 w-3 shrink-0" /><FolderOpen className="h-3.5 w-3.5 text-accent shrink-0" /></>
+                  : <><ChevronRight className="h-3 w-3 shrink-0" /><Folder className="h-3.5 w-3.5 text-accent shrink-0" /></>
+                }
+                {renamingItem === item.name ? (
+                  <input
+                    className="bg-studio-bg border border-primary rounded px-1 text-xs text-foreground outline-none flex-1"
+                    value={renameValue}
+                    onChange={e => setRenameValue(e.target.value)}
+                    onBlur={() => renameItem(item.name, renameValue)}
+                    onKeyDown={e => { if (e.key === "Enter") renameItem(item.name, renameValue); if (e.key === "Escape") setRenamingItem(null); }}
+                    autoFocus onClick={e => e.stopPropagation()}
+                  />
+                ) : <span className="truncate">{displayName}</span>}
+              </button>
+            </ContextMenuTrigger>
+            <ContextMenuContent className="text-xs w-48">
+              <ContextMenuItem onClick={() => { setNewItemParent(item.name); setNewItemType("file"); setNewItemName(""); setExpandedFolders(p => p.includes(item.name) ? p : [...p, item.name]); }}>
+                <Plus className="h-3.5 w-3.5 mr-2" /> New File
+              </ContextMenuItem>
+              <ContextMenuItem onClick={() => { setNewItemParent(item.name); setNewItemType("folder"); setNewItemName(""); }}>
+                <FolderPlus className="h-3.5 w-3.5 mr-2" /> New Folder
+              </ContextMenuItem>
+              <ContextMenuSeparator />
+              <ContextMenuItem onClick={() => { setRenamingItem(item.name); setRenameValue(item.name); }}>Rename</ContextMenuItem>
+              <ContextMenuItem className="text-destructive focus:text-destructive" onClick={() => deleteFolder(item.name)}>Delete Folder</ContextMenuItem>
+              <ContextMenuSeparator />
+              <ContextMenuItem onClick={() => { navigator.clipboard.writeText(item.name); toast.success("Path copied"); }}>Copy Path</ContextMenuItem>
+            </ContextMenuContent>
+          </ContextMenu>
+        ) : (
+          <ContextMenu>
+            <ContextMenuTrigger>
+              <button
+                onClick={() => openFile(item.name)}
+                className={`flex items-center gap-1.5 w-full text-left py-1 px-2 text-xs hover:bg-muted/50 transition-colors rounded-sm ${
+                  activeFile === item.name ? "bg-primary/10 text-primary" : "text-muted-foreground"
+                }`}
+                style={{ paddingLeft: `${depth * 12 + 8 + 14}px` }}
+              >
+                <FileIcon language={item.language} />
+                {renamingItem === item.name ? (
+                  <input
+                    className="bg-studio-bg border border-primary rounded px-1 text-xs text-foreground outline-none flex-1"
+                    value={renameValue}
+                    onChange={e => setRenameValue(e.target.value)}
+                    onBlur={() => renameItem(item.name, renameValue)}
+                    onKeyDown={e => { if (e.key === "Enter") renameItem(item.name, renameValue); if (e.key === "Escape") setRenamingItem(null); }}
+                    autoFocus onClick={e => e.stopPropagation()}
+                  />
+                ) : <span className="truncate">{displayName}</span>}
+              </button>
+            </ContextMenuTrigger>
+            <ContextMenuContent className="text-xs w-48">
+              <ContextMenuItem onClick={() => openFile(item.name)}>Open</ContextMenuItem>
+              <ContextMenuItem onClick={() => { setSplitMode(true); setSplitFile(item.name); }}>Open to the Side</ContextMenuItem>
+              <ContextMenuSeparator />
+              <ContextMenuItem onClick={() => { setRenamingItem(item.name); setRenameValue(item.name); }}>Rename</ContextMenuItem>
+              <ContextMenuItem className="text-destructive focus:text-destructive" onClick={() => deleteFile(item.name)}>Delete</ContextMenuItem>
+              <ContextMenuSeparator />
+              <ContextMenuItem onClick={() => { navigator.clipboard.writeText(item.name); toast.success("Path copied"); }}>Copy Path</ContextMenuItem>
+              <ContextMenuItem onClick={() => { navigator.clipboard.writeText(fileContents[item.name] || ""); toast.success("Content copied"); }}>Copy Content</ContextMenuItem>
+            </ContextMenuContent>
+          </ContextMenu>
+        )}
+
+        {newItemParent === item.name && item.type === "folder" && (
+          <div style={{ paddingLeft: `${(depth + 1) * 12 + 8}px` }} className="pr-2 py-0.5">
+            <input
+              className="w-full bg-studio-bg border border-primary rounded px-2 py-0.5 text-xs text-foreground outline-none"
+              placeholder={newItemType === "file" ? "filename.js" : "folder name"}
+              value={newItemName}
+              onChange={e => setNewItemName(e.target.value)}
+              onBlur={() => { if (newItemName.trim()) { if (newItemType === "file") createNewFile(item.name, newItemName); else createNewFolder(item.name, newItemName); } else { setNewItemParent(null); } }}
+              onKeyDown={e => { if (e.key === "Enter") { if (newItemType === "file") createNewFile(item.name, newItemName); else createNewFolder(item.name, newItemName); } if (e.key === "Escape") { setNewItemParent(null); setNewItemName(""); } }}
+              autoFocus
+            />
+          </div>
+        )}
+        {item.type === "folder" && expandedFolders.includes(item.name) && item.children && renderTree(item.children, depth + 1)}
+      </div>
+    );});
+
+  // ─── Editor pane ──────────────────────────────────────────────────────────
+  const renderEditorPane = (file: string, isPrimary: boolean) => {
+    const paneCode = fileContents[file] || "";
+    const monacoLang = getMonacoLanguage(file);
+
+    return (
+      <div className="h-full flex flex-col bg-studio-panel">
+        <div className="flex items-center border-b border-studio-border bg-studio-tab-inactive shrink-0">
+          <div className="flex-1 flex overflow-x-auto">
+            {openTabs.map((tab) => (
+              <button
+                key={tab}
+                onClick={() => isPrimary ? setActiveFile(tab) : setSplitFile(tab)}
+                className={`group flex items-center gap-2 px-3 py-1.5 text-xs border-r border-studio-border whitespace-nowrap transition-colors ${
+                  (isPrimary ? activeFile : splitFile) === tab
+                    ? "bg-studio-tab-active text-foreground border-t-2 border-t-primary"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <FileIcon language={languageMap[tab]} />
+                {tab}
+                {isModified(tab) && <span className="w-2 h-2 rounded-full bg-primary/60" />}
+                <X className="h-3 w-3 opacity-0 group-hover:opacity-50 hover:!opacity-100 hover:text-destructive transition-opacity" onClick={(e) => closeTab(tab, e)} />
+              </button>
+            ))}
+          </div>
+          {isPrimary && (
+            <div className="flex items-center gap-1 px-2 shrink-0">
+              {/* TF.js status indicator */}
+              <div className="flex items-center gap-1 mr-1">
+                <span className={`h-1.5 w-1.5 rounded-full ${tfjsStatus === "ready" ? "bg-green-400" : tfjsStatus === "loading" ? "bg-yellow-400 animate-pulse" : tfjsStatus === "running" ? "bg-primary animate-pulse" : "bg-red-400"}`} />
+                <span className="text-[9px] text-muted-foreground/60 font-mono hidden lg:block">
+                  {tfjsStatus === "loading" ? "TF.js loading…" : tfjsStatus === "ready" ? "TF.js ready" : tfjsStatus === "running" ? "Running…" : "TF.js error"}
+                </span>
+              </div>
+              {savedFlash && <span className="text-[10px] text-primary animate-fade-in">Saved ✓</span>}
+              <Button variant="ghost" size="icon" className="h-7 w-7" onClick={saveFile} title="Save (⌘S)">
+                <Save className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                variant="ghost" size="icon" className="h-7 w-7"
+                onClick={() => { setSplitMode(p => !p); if (!splitFile) setSplitFile(openTabs.find(t => t !== activeFile) || activeFile); }}
+                title="Split Editor"
+              >
+                <Columns2 className="h-3.5 w-3.5" />
+              </Button>
+              {sharedDataset && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 gap-1.5 text-xs px-2 text-primary border border-primary/20 hover:bg-primary/10"
+                  title={`Insert hubData snippet (${sharedDataset.name})`}
+                  onClick={() => {
+                    const numericHeaders = sharedDataset.headers.filter(h => {
+                      const vals = sharedDataset.records.map(r => r[h]);
+                      return vals.every(v => typeof v === "number" || !isNaN(Number(v)));
+                    });
+                    const featureHeaders = numericHeaders.slice(0, -1);
+                    const labelHeader = numericHeaders[numericHeaders.length - 1] || sharedDataset.headers[sharedDataset.headers.length - 1];
+                    const snippet = [
+                      `// Data Hub: ${sharedDataset.name} (${sharedDataset.records.length} rows × ${sharedDataset.headers.length} cols)`,
+                      `// hubData is pre-injected — available globally`,
+                      `// Columns: ${sharedDataset.headers.join(", ")}`,
+                      ``,
+                      `const xs = tf.tensor2d(hubData.map(d => [${featureHeaders.map(h => `d["${h}"]`).join(", ")}]));`,
+                      `const ys = tf.tensor1d(hubData.map(d => +d["${labelHeader}"]));`,
+                      `console.log('Dataset shape — xs:', xs.shape, 'ys:', ys.shape);`,
+                    ].join("\n");
+                    const editor = primaryEditorRef.current as { getPosition?: () => { lineNumber: number; column: number }; executeEdits?: (source: string, edits: object[]) => void; focus?: () => void } | null;
+                    if (editor?.getPosition && editor?.executeEdits) {
+                      const position = editor.getPosition()!;
+                      editor.executeEdits("insert-data-snippet", [{
+                        range: {
+                          startLineNumber: position.lineNumber,
+                          startColumn: position.column,
+                          endLineNumber: position.lineNumber,
+                          endColumn: position.column,
+                        },
+                        text: snippet,
+                      }]);
+                      editor.focus?.();
+                      toast.success(`Data snippet inserted — ${sharedDataset.records.length} rows ready as hubData`);
+                    } else {
+                      navigator.clipboard.writeText(snippet);
+                      toast.success("Snippet copied to clipboard");
+                    }
+                  }}
+                >
+                  <Database className="h-3 w-3" />
+                  Insert Data
+                </Button>
+              )}
+              <Button
+                size="sm"
+                className="h-7 gap-1.5 bg-primary text-primary-foreground hover:bg-primary/90 text-xs px-3"
+                onClick={runActiveFile}
+                disabled={isRunning}
+              >
+                {isRunning ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
+                {isRunning ? "Running…" : "RUN"}
+              </Button>
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5 px-4 py-1 text-[11px] text-muted-foreground border-b border-studio-border bg-studio-panel shrink-0">
+          <span>{projectName}</span>
+          <ChevronRight className="h-3 w-3" />
+          <span className="text-foreground">{file}</span>
+        </div>
+
+        <div className="flex-1 overflow-hidden">
+          {file ? (
+            <Editor
+              height="100%"
+              language={monacoLang}
+              value={paneCode}
+              theme={monacoTheme}
+              options={monacoOptions}
+              onChange={(value) => {
+                if (isPrimary) setFileContents(prev => ({ ...prev, [activeFile]: value ?? "" }));
+                else if (splitFile) setFileContents(prev => ({ ...prev, [splitFile]: value ?? "" }));
+              }}
+              onMount={isPrimary ? handlePrimaryMount : (editor) => { splitEditorRef.current = editor; }}
+              loading={
+                <div className="h-full flex items-center justify-center text-muted-foreground text-sm bg-studio-panel">
+                  <Loader2 className="h-4 w-4 animate-spin mr-2" />Loading editor...
+                </div>
+              }
+            />
+          ) : (
+            <div className="flex-1 flex items-center justify-center text-muted-foreground text-sm">No file open</div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  // ─── Terminal pane ────────────────────────────────────────────────────────
+  const termTabs = ["Terminal", "npm", "Output", "Resources", "Problems", "GitLens"];
+
+  const renderTerminal = () => (
+    <div className="h-full bg-studio-terminal flex flex-col border-t border-studio-border">
+      <div className="flex items-center justify-between border-b border-studio-border shrink-0">
+        <div className="flex">
+          {termTabs.map((tab) => (
+            <button key={tab} onClick={() => setActiveTermTab(tab)}
+              className={`px-3 py-1.5 text-[11px] border-b-2 transition-colors flex items-center gap-1.5 ${
+                activeTermTab === tab ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"
+              }`}>
+              {tab === "Terminal" && <Terminal className="h-3 w-3" />}
+              {tab === "npm" && <PackageOpen className="h-3 w-3" />}
+              {tab === "Resources" && <Activity className="h-3 w-3" />}
+              {tab}
+            </button>
+          ))}
+        </div>
+        <Button variant="ghost" size="icon" className="h-6 w-6 mr-1" onClick={() => setTerminalOpen(false)}>
+          <X className="h-3 w-3" />
+        </Button>
+      </div>
+
+      {activeTermTab === "npm" ? (
+        <NpmPanel
+          installedPackages={installedNpmPackages}
+          packageInput={npmPackageInput}
+          setPackageInput={setNpmPackageInput}
+          onInstall={(pkg) => { handleNpmCommand(`npm install ${pkg}`); setNpmPackageInput(""); }}
+          installing={npmInstalling}
+        />
+      ) : activeTermTab === "Output" ? (
+        <>
+          <div className="flex items-center justify-between px-3 py-1 border-b border-studio-border shrink-0">
+            <span className="text-[10px] text-muted-foreground">stdout / stderr from last run</span>
+            <button
+              onClick={() => setOutputLines([])}
+              className="text-[10px] text-muted-foreground hover:text-foreground transition-colors px-1.5 py-0.5 rounded hover:bg-muted"
+            >
+              Clear
+            </button>
+          </div>
+          <ScrollArea className="flex-1 p-3">
+            <pre className="font-mono text-xs leading-5 whitespace-pre-wrap">
+              {outputLines.length === 0 ? (
+                <div className="text-muted-foreground/50">No output yet. Run a file (▶) to see output here.</div>
+              ) : outputLines.map((line, i) => (
+                <div key={i} className={getTermLineClass(line)}>{renderTermLine(line) || "\u00A0"}</div>
+              ))}
+            </pre>
+          </ScrollArea>
+        </>
+      ) : activeTermTab === "Resources" ? (
+        <ResourceMonitor resourceStats={resourceStats} tfjsStatus={tfjsStatus} modelEstimate={codeEstimate ?? undefined} />
+      ) : (
+        <>
+          <ScrollArea className="flex-1 p-3">
+            <pre className="font-mono text-xs leading-5 whitespace-pre-wrap">
+              {(activeTermTab === "Terminal" ? terminalLines : [
+                activeTermTab === "Problems" ? "No problems detected." :
+                activeTermTab === "GitLens" ? "Open the Source Control view (⌘⇧G) for branches, commits and history." : ""
+              ]).map((line, i) => (
+                <div key={i} className={`${getTermLineClass(line)} text-muted-foreground`}>{renderTermLine(line) || "\u00A0"}</div>
+              ))}
+            </pre>
+          </ScrollArea>
+          {activeTermTab === "Terminal" && showTrainingChart && trainingData.length > 0 && (
+            <TrainingChart data={trainingData} onClose={() => setShowTrainingChart(false)} />
+          )}
+        </>
+      )}
+
+      {activeTermTab === "Terminal" && (
+        <div className="flex items-center border-t border-studio-border px-3 py-1.5 gap-2 shrink-0">
+          <span className={`text-xs font-mono shrink-0 ${replMode ? "text-green-400" : "text-primary"}`}>
+            {replMode ? (replContinuation ? "..." : ">>>") : "$"}
+          </span>
+          <input
+            ref={termInputRef}
+            value={terminalInput}
+            onChange={e => setTerminalInput(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === "Enter") {
+                if (replMode) runReplLine(terminalInput);
+                else handleTerminalCommand(terminalInput);
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                if (replMode) {
+                  const idx = Math.min(replHistoryIndex + 1, replHistory.length - 1);
+                  setReplHistoryIndex(idx);
+                  setTerminalInput(replHistory[idx] ?? "");
+                } else {
+                  const idx = Math.min(termHistoryIndex + 1, termHistory.length - 1);
+                  setTermHistoryIndex(idx);
+                  setTerminalInput(termHistory[idx] ?? "");
+                }
+              } else if (e.key === "ArrowDown") {
+                e.preventDefault();
+                if (replMode) {
+                  const idx = Math.max(replHistoryIndex - 1, -1);
+                  setReplHistoryIndex(idx);
+                  setTerminalInput(idx === -1 ? "" : replHistory[idx] ?? "");
+                } else {
+                  const idx = Math.max(termHistoryIndex - 1, -1);
+                  setTermHistoryIndex(idx);
+                  setTerminalInput(idx === -1 ? "" : termHistory[idx] ?? "");
+                }
+              } else if (e.key === "d" && e.ctrlKey && replMode) {
+                setReplMode(false);
+                setReplContinuation(false);
+                setReplPendingBlock([]);
+                setTerminalLines(prev => [...prev.slice(0, -1), "$ _"]);
+              } else if (e.key === "c" && e.ctrlKey) {
+                setTerminalInput("");
+                if (isRunning) {
+                  setIsRunning(false);
+                  setTerminalLines(prev => [...prev.slice(0, -1), "^C", "$ _"]);
+                }
+              }
+            }}
+            className="flex-1 bg-transparent text-xs font-mono text-foreground outline-none placeholder:text-muted-foreground/40"
+            placeholder={replMode ? "" : "Type a command… (try: node src/train.js)"}
+            spellCheck={false}
+            autoComplete="off"
+          />
+        </div>
+      )}
+    </div>
+  );
+
+  // ─── Sidebar ──────────────────────────────────────────────────────────────
+  const renderSidebar = () => (
+    <div className="h-full bg-studio-sidebar border-r border-studio-border flex flex-col">
+      {showSearch ? (
+        <>
+          <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border shrink-0 flex items-center justify-between">
+            Search
+            <div className="flex gap-1">
+              <button className={`h-5 w-5 flex items-center justify-center rounded text-[10px] font-bold ${searchReplaceMode ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`} onClick={() => setSearchReplaceMode(p => !p)} title="Toggle Replace">↕</button>
+              <button className="h-5 w-5 flex items-center justify-center rounded hover:bg-muted" onClick={runSearch} title="Refresh"><RefreshCw className="h-3 w-3 text-muted-foreground" /></button>
+            </div>
+          </div>
+          <div className="p-2 space-y-1 shrink-0">
+            <div className="relative">
+              <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-muted-foreground" />
+              <Input placeholder="Search..." className="h-7 text-xs pl-7 pr-16 bg-studio-bg border-studio-border" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} onKeyDown={e => { if (e.key === "Enter") runSearch(); }} autoFocus />
+              <div className="absolute right-1 top-1/2 -translate-y-1/2 flex gap-0.5">
+                <button className={`h-5 w-5 flex items-center justify-center rounded text-[9px] font-bold ${matchCase ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`} onClick={() => setMatchCase(p => !p)} title="Match Case"><CaseSensitive className="h-3 w-3" /></button>
+                <button className={`h-5 w-5 flex items-center justify-center rounded text-[9px] font-bold ${matchWholeWord ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`} onClick={() => setMatchWholeWord(p => !p)} title="Match Whole Word"><WholeWord className="h-3 w-3" /></button>
+                <button className={`h-5 w-5 flex items-center justify-center rounded text-[9px] font-bold ${useRegex ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`} onClick={() => setUseRegex(p => !p)} title="Use Regex"><Regex className="h-3 w-3" /></button>
+              </div>
+            </div>
+            {searchReplaceMode && (
+              <div className="flex gap-1">
+                <Input placeholder="Replace..." className="h-7 text-xs flex-1 bg-studio-bg border-studio-border" value={searchReplace} onChange={e => setSearchReplace(e.target.value)} />
+                <Button size="sm" variant="outline" className="h-7 px-2 text-xs shrink-0" onClick={handleReplaceAll}>Replace All</Button>
+              </div>
+            )}
+            {searchResults && (
+              <div className="text-[10px] text-muted-foreground">{searchResults.matches.length} result{searchResults.matches.length !== 1 ? "s" : ""} in {searchResults.fileCount} file{searchResults.fileCount !== 1 ? "s" : ""}</div>
+            )}
+          </div>
+          <ScrollArea className="flex-1 px-1">
+            {searchQuery && !searchResults && <div className="p-4 text-xs text-muted-foreground text-center">Press Enter to search</div>}
+            {searchResults && searchResults.matches.length === 0 && <div className="p-4 text-xs text-muted-foreground text-center">No results for "{searchQuery}"</div>}
+            {Object.entries(groupedResults).map(([fileName, matches]) => (
+              <div key={fileName}>
+                <button className="flex items-center gap-1.5 w-full text-left py-1 px-2 hover:bg-muted/50 rounded-sm" onClick={() => setCollapsedSearchFiles(prev => { const s = new Set(prev); if (s.has(fileName)) s.delete(fileName); else s.add(fileName); return s; })}>
+                  {collapsedSearchFiles.has(fileName) ? <ChevronRight className="h-3 w-3 text-muted-foreground shrink-0" /> : <ChevronDown className="h-3 w-3 text-muted-foreground shrink-0" />}
+                  <FileIcon language={languageMap[fileName]} />
+                  <span className="text-xs text-foreground truncate flex-1">{fileName}</span>
+                  <Badge variant="secondary" className="text-[9px] h-4 px-1 ml-auto shrink-0">{matches.length}</Badge>
+                </button>
+                {!collapsedSearchFiles.has(fileName) && matches.map((match, idx) => (
+                  <button key={idx} className="w-full text-left py-0.5 pl-8 pr-2 hover:bg-muted/30 rounded-sm" onClick={() => jumpToMatch(match)}>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] text-muted-foreground font-mono w-6 shrink-0 text-right">{match.lineNumber}</span>
+                      <span className="text-[10px] text-muted-foreground font-mono truncate">
+                        {match.lineContent.substring(0, match.matchStart)}
+                        <mark className="bg-primary/30 text-foreground rounded-sm">{match.lineContent.substring(match.matchStart, match.matchEnd)}</mark>
+                        {match.lineContent.substring(match.matchEnd)}
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            ))}
+            {!searchQuery && <div className="p-4 text-xs text-muted-foreground text-center">Search across all files in the project.</div>}
+          </ScrollArea>
+        </>
+      ) : (
+        <>
+          <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border shrink-0 flex items-center justify-between">
+            Explorer
+            <div className="flex gap-0.5">
+              <button className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded" onClick={() => { setNewItemParent(null); setNewItemType("file"); setNewItemName("__root__"); }} title="New File"><Plus className="h-3.5 w-3.5 text-muted-foreground" /></button>
+              <button className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded" onClick={() => { setNewItemParent(null); setNewItemType("folder"); setNewItemName("__root__folder__"); }} title="New Folder"><FolderPlus className="h-3.5 w-3.5 text-muted-foreground" /></button>
+              <button className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded" onClick={openFolder} title="Open Folder"><FolderOpenIcon className="h-3.5 w-3.5 text-muted-foreground" /></button>
+            </div>
+          </div>
+
+          <div className="px-3 py-1.5 text-[10px] font-semibold uppercase text-muted-foreground/60 tracking-wider">Open Editors</div>
+          <div className="px-1 mb-2">
+            {openTabs.map(tab => (
+              <button key={tab} onClick={() => setActiveFile(tab)} className={`flex items-center gap-1.5 w-full text-left py-1 px-2 text-xs rounded-sm ${activeFile === tab ? "text-primary" : "text-muted-foreground"}`}>
+                <FileIcon language={languageMap[tab]} />
+                <span className="truncate">{tab}</span>
+                {isModified(tab) && <span className="w-1.5 h-1.5 rounded-full bg-primary/60 ml-auto" />}
+              </button>
+            ))}
+          </div>
+
+          <div className="px-3 py-1.5 text-[10px] font-semibold uppercase text-muted-foreground/60 tracking-wider border-t border-studio-border flex items-center justify-between">
+            <span>{projectName}</span>
+          </div>
+
+          <ScrollArea className="flex-1 px-1">
+            {newItemName === "__root__" && (
+              <div className="px-2 py-0.5">
+                <input className="w-full bg-studio-bg border border-primary rounded px-2 py-0.5 text-xs text-foreground outline-none" placeholder="filename.js"
+                  onChange={e => setNewItemName(e.target.value)}
+                  onBlur={() => { setNewItemParent(null); setNewItemName(""); }}
+                  onKeyDown={e => { if (e.key === "Enter") createNewFile(null, (e.target as HTMLInputElement).value); if (e.key === "Escape") { setNewItemParent(null); setNewItemName(""); } }}
+                  autoFocus
+                />
+              </div>
+            )}
+            {newItemName === "__root__folder__" && (
+              <div className="px-2 py-0.5">
+                <input className="w-full bg-studio-bg border border-primary rounded px-2 py-0.5 text-xs text-foreground outline-none" placeholder="folder name"
+                  onBlur={() => { setNewItemParent(null); setNewItemName(""); }}
+                  onKeyDown={e => { if (e.key === "Enter") createNewFolder(null, (e.target as HTMLInputElement).value); if (e.key === "Escape") { setNewItemParent(null); setNewItemName(""); } }}
+                  autoFocus
+                />
+              </div>
+            )}
+            {renderTree(fileTree)}
+          </ScrollArea>
+
+          <div className="border-t border-studio-border">
+            <button className="flex items-center gap-1.5 w-full px-3 py-2 text-[10px] font-semibold uppercase text-muted-foreground/60 tracking-wider">
+              <ChevronUp className="h-3 w-3" /> Outline
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+
+  // ─── Hidden file inputs ───────────────────────────────────────────────────
+  const hiddenInputs = (
+    <>
+      <input ref={folderInputRef} type="file" {...{ webkitdirectory: "" }} multiple className="hidden" onChange={handleFolderInputChange} />
+      <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleFileInputChange} />
+    </>
+  );
+
+  // ─── Show welcome screen if no project opened ─────────────────────────────
+  if (!projectOpened) {
+    return (
+      <>
+        {hiddenInputs}
+        <ProjectOpenScreen
+          onOpenFolder={openFolder}
+          onOpenFiles={openFiles}
+          onTemplate={loadTemplate}
+        />
+      </>
+    );
+  }
+
+  // ─── Main editor layout ───────────────────────────────────────────────────
+  return (
+    <>
+      {hiddenInputs}
+      <ResizablePanelGroup direction="horizontal" className="flex-1">
+        <ResizablePanel defaultSize={18} minSize={12} maxSize={30}>
+          {renderSidebar()}
+        </ResizablePanel>
+
+        <ResizableHandle />
+
+        <ResizablePanel defaultSize={82}>
+          {showCopilot ? (
+            <ResizablePanelGroup direction="horizontal" className="h-full">
+              <ResizablePanel defaultSize={65} minSize={40}>
+                <ResizablePanelGroup direction="vertical">
+                  <ResizablePanel defaultSize={terminalOpen ? 65 : 100}>
+                    {splitMode && splitFile
+                      ? <ResizablePanelGroup direction="horizontal"><ResizablePanel defaultSize={50}>{renderEditorPane(activeFile, true)}</ResizablePanel><ResizableHandle /><ResizablePanel defaultSize={50}>{renderEditorPane(splitFile, false)}</ResizablePanel></ResizablePanelGroup>
+                      : renderEditorPane(activeFile, true)
+                    }
+                  </ResizablePanel>
+                  {terminalOpen && (
+                    <><ResizableHandle withHandle /><ResizablePanel defaultSize={35} minSize={10}>{renderTerminal()}</ResizablePanel></>
+                  )}
+                </ResizablePanelGroup>
+              </ResizablePanel>
+              <ResizableHandle />
+              <ResizablePanel defaultSize={35} minSize={24} maxSize={50}>
+                <CopilotPanel editorRef={primaryEditorRef} activeFile={activeFile} fileContent={fileContents[activeFile]} />
+              </ResizablePanel>
+            </ResizablePanelGroup>
+          ) : (
+            <ResizablePanelGroup direction="vertical">
+              <ResizablePanel defaultSize={terminalOpen ? 65 : 100}>
+                {splitMode && splitFile
+                  ? <ResizablePanelGroup direction="horizontal"><ResizablePanel defaultSize={50}>{renderEditorPane(activeFile, true)}</ResizablePanel><ResizableHandle /><ResizablePanel defaultSize={50}>{renderEditorPane(splitFile, false)}</ResizablePanel></ResizablePanelGroup>
+                  : renderEditorPane(activeFile, true)
+                }
+              </ResizablePanel>
+              {terminalOpen && (
+                <><ResizableHandle withHandle /><ResizablePanel defaultSize={35} minSize={10}>{renderTerminal()}</ResizablePanel></>
+              )}
+            </ResizablePanelGroup>
+          )}
+        </ResizablePanel>
+      </ResizablePanelGroup>
+    </>
+  );
+}
+
+export type { CodeEditorExports };

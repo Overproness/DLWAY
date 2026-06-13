@@ -1,0 +1,516 @@
+"use client";
+
+import { useState, useCallback, useEffect, useRef, useMemo } from "react";
+import Link from "next/link";
+import { useTheme } from "@/hooks/use-theme";
+import { LogoMark } from "@/components/brand/Logo";
+import {
+  Code, Search, Boxes, Database, BarChart3, Rocket,
+  User, Settings, Sun, Moon, Monitor, ChevronLeft, GitBranch, Puzzle,
+  Sparkles
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { CodeEditorView } from "@/components/studio/CodeEditor";
+import { ModelBuilderView } from "@/components/studio/ModelBuilder";
+import { DataHubView } from "@/components/studio/DataHub";
+import { DashboardView } from "@/components/studio/Dashboard";
+import { DeploymentView } from "@/components/studio/Deployment";
+import { AccountPanel } from "@/components/studio/AccountPanel";
+import { SettingsPanel } from "@/components/studio/SettingsPanel";
+import { StatusBar } from "@/components/studio/StatusBar";
+import { SourceControlView } from "@/components/studio/SourceControl";
+import { ExtensionsView } from "@/components/studio/Extensions";
+import { CommandPalette } from "@/components/studio/editor/CommandPalette";
+import { openWorkspaceFile } from "@/lib/workspace-store";
+import { getProfile } from "@/lib/account-store";
+import type { OnMount } from "@monaco-editor/react";
+
+type StudioView = "code" | "search" | "model" | "data" | "dashboard" | "deploy" | "user" | "settings" | "git" | "extensions" | "copilot";
+
+export interface EditorSettings {
+  fontSize: number;
+  tabSize: number;
+  wordWrap: "on" | "off";
+  minimap: boolean;
+  lineNumbers: "on" | "off";
+  autoComplete: boolean;
+  suggestionDelay: number;
+  fontFamily: string;
+  cursorBlinking: "smooth" | "blink" | "solid";
+  renderLineHighlight: "none" | "gutter" | "line" | "all";
+  formatOnPaste: boolean;
+  formatOnSave: boolean;
+}
+
+export interface EditorShortcut {
+  id: string;
+  action: string;
+  keys: string;
+  keysRaw: string;
+  defaultKeys: string;
+  defaultKeysRaw: string;
+}
+
+const DEFAULT_SETTINGS: EditorSettings = {
+  fontSize: 13,
+  tabSize: 4,
+  wordWrap: "off",
+  minimap: true,
+  lineNumbers: "on",
+  autoComplete: true,
+  suggestionDelay: 300,
+  fontFamily: "'Fira Code', 'Cascadia Code', 'Consolas', monospace",
+  cursorBlinking: "smooth",
+  renderLineHighlight: "line",
+  formatOnPaste: true,
+  formatOnSave: false,
+};
+
+const DEFAULT_SHORTCUTS: EditorShortcut[] = [
+  { id: "file.save", action: "Save File", keys: "⌘ + S", keysRaw: "meta+s", defaultKeys: "⌘ + S", defaultKeysRaw: "meta+s" },
+  { id: "run.code", action: "Run Code", keys: "⌘ + R", keysRaw: "meta+r", defaultKeys: "⌘ + R", defaultKeysRaw: "meta+r" },
+  { id: "view.terminal", action: "Toggle Terminal", keys: "⌘ + J", keysRaw: "meta+j", defaultKeys: "⌘ + J", defaultKeysRaw: "meta+j" },
+  { id: "palette.open", action: "Open Command Palette", keys: "⌘ + ⇧ + P", keysRaw: "meta+shift+p", defaultKeys: "⌘ + ⇧ + P", defaultKeysRaw: "meta+shift+p" },
+  { id: "view.search", action: "Search in Files", keys: "⌘ + ⇧ + F", keysRaw: "meta+shift+f", defaultKeys: "⌘ + ⇧ + F", defaultKeysRaw: "meta+shift+f" },
+  { id: "view.git", action: "Source Control", keys: "⌘ + ⇧ + G", keysRaw: "meta+shift+g", defaultKeys: "⌘ + ⇧ + G", defaultKeysRaw: "meta+shift+g" },
+  { id: "view.extensions", action: "Extensions", keys: "⌘ + ⇧ + X", keysRaw: "meta+shift+x", defaultKeys: "⌘ + ⇧ + X", defaultKeysRaw: "meta+shift+x" },
+  { id: "view.explorer", action: "Explorer", keys: "⌘ + ⇧ + E", keysRaw: "meta+shift+e", defaultKeys: "⌘ + ⇧ + E", defaultKeysRaw: "meta+shift+e" },
+  { id: "settings.open", action: "Open Settings", keys: "⌘ + ,", keysRaw: "meta+comma", defaultKeys: "⌘ + ,", defaultKeysRaw: "meta+comma" },
+  { id: "copilot.toggle", action: "Toggle AI Copilot", keys: "⌘ + ⇧ + A", keysRaw: "meta+shift+a", defaultKeys: "⌘ + ⇧ + A", defaultKeysRaw: "meta+shift+a" },
+  { id: "view.split", action: "Split Editor", keys: "⌘ + \\", keysRaw: "meta+backslash", defaultKeys: "⌘ + \\", defaultKeysRaw: "meta+backslash" },
+  { id: "editor.formatDocument", action: "Format Document", keys: "⇧ + ⌥ + F", keysRaw: "shift+alt+f", defaultKeys: "⇧ + ⌥ + F", defaultKeysRaw: "shift+alt+f" },
+  { id: "editor.toggleComment", action: "Toggle Comment", keys: "⌘ + /", keysRaw: "meta+slash", defaultKeys: "⌘ + /", defaultKeysRaw: "meta+slash" },
+  { id: "editor.find", action: "Find in File", keys: "⌘ + F", keysRaw: "meta+f", defaultKeys: "⌘ + F", defaultKeysRaw: "meta+f" },
+  { id: "editor.goToLine", action: "Go to Line", keys: "⌘ + G", keysRaw: "meta+g", defaultKeys: "⌘ + G", defaultKeysRaw: "meta+g" },
+  { id: "view.wordWrap", action: "Toggle Word Wrap", keys: "⌥ + Z", keysRaw: "alt+z", defaultKeys: "⌥ + Z", defaultKeysRaw: "alt+z" },
+  { id: "view.minimap", action: "Toggle Minimap", keys: "⌘ + ⇧ + M", keysRaw: "meta+shift+m", defaultKeys: "⌘ + ⇧ + M", defaultKeysRaw: "meta+shift+m" },
+  { id: "view.lineNumbers", action: "Toggle Line Numbers", keys: "⌘ + ⇧ + L", keysRaw: "meta+shift+l", defaultKeys: "⌘ + ⇧ + L", defaultKeysRaw: "meta+shift+l" },
+];
+
+const sidebarIcons: { id: StudioView; icon: typeof Code; label: string }[] = [
+  { id: "code", icon: Code, label: "Explorer (⌘⇧E)" },
+  { id: "search", icon: Search, label: "Search (⌘⇧F)" },
+  { id: "git", icon: GitBranch, label: "Source Control (⌘⇧G)" },
+  { id: "extensions", icon: Puzzle, label: "Extensions (⌘⇧X)" },
+  { id: "model", icon: Boxes, label: "Model Builder" },
+  { id: "data", icon: Database, label: "Data Hub" },
+  { id: "dashboard", icon: BarChart3, label: "Dashboard" },
+  { id: "deploy", icon: Rocket, label: "Deployment" },
+];
+
+const bottomIcons: { id: StudioView; icon: typeof User; label: string }[] = [
+  { id: "copilot", icon: Sparkles, label: "AI Copilot (⌘⇧A)" },
+  { id: "user", icon: User, label: "Account" },
+  { id: "settings", icon: Settings, label: "Settings (⌘,)" },
+];
+
+// ─── Shared dataset type ────────────────────────────────────────────────────
+export interface SharedDataset {
+  name: string;
+  headers: string[];
+  rows: (string | number)[][];
+  records: Record<string, string | number>[];
+}
+
+// ─── Data source: a single loaded file with metadata ────────────────────────
+export interface DataSource extends SharedDataset {
+  id: string;           // unique per source
+  folderPath?: string;  // folder label if from a folder
+  addedAt: number;      // Date.now()
+}
+
+// ─── Registry: all loaded data sources + the active one ─────────────────────
+export interface DataRegistry {
+  sources: DataSource[];
+  activeId: string | null;
+}
+
+const SETTINGS_KEY = "studio:editorSettings";
+const SHORTCUTS_KEY = "studio:shortcuts";
+
+function loadPersisted<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? { ...fallback, ...JSON.parse(raw) } : fallback;
+  } catch { return fallback; }
+}
+
+function loadPersistedShortcuts(): EditorShortcut[] {
+  try {
+    const raw = localStorage.getItem(SHORTCUTS_KEY);
+    if (!raw) return DEFAULT_SHORTCUTS;
+    const saved = JSON.parse(raw) as Partial<EditorShortcut>[];
+    // Merge over defaults so new shortcuts added in code still appear
+    return DEFAULT_SHORTCUTS.map(def => {
+      const s = saved.find(x => x.id === def.id);
+      return s?.keys && s?.keysRaw ? { ...def, keys: s.keys, keysRaw: s.keysRaw } : def;
+    });
+  } catch { return DEFAULT_SHORTCUTS; }
+}
+
+const Studio = () => {
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  const [activeView, setActiveView] = useState<StudioView>("code");
+  const [dataRegistry, setDataRegistry] = useState<DataRegistry>({ sources: [], activeId: null });
+  const activeDataset = useMemo<DataSource | null>(
+    () => dataRegistry.sources.find(s => s.id === dataRegistry.activeId) ?? null,
+    [dataRegistry]
+  );
+  const { theme, setTheme, resolvedTheme } = useTheme();
+  const [editorInfo, setEditorInfo] = useState({ line: 1, col: 1, language: "Python" });
+  const [generatedCode, setGeneratedCode] = useState<string | null>(null);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [editorSettings, setEditorSettings] = useState(DEFAULT_SETTINGS);
+  useEffect(() => {
+    setEditorSettings(loadPersisted(SETTINGS_KEY, DEFAULT_SETTINGS));
+  }, []);
+
+  const [shortcuts, setShortcuts] = useState(DEFAULT_SHORTCUTS);
+
+  useEffect(() => {
+    setShortcuts(loadPersistedShortcuts());
+  }, []);
+  
+  const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
+  const [_codeModelEstimate, setCodeModelEstimate] = useState<import("@/components/studio/builder/resourceEstimator").ModelEstimate | null>(null);
+
+  // Persist settings + shortcuts so they survive reloads
+  useEffect(() => {
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(editorSettings)); } catch { /* quota */ }
+  }, [editorSettings]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(SHORTCUTS_KEY, JSON.stringify(shortcuts.map(s => ({ id: s.id, keys: s.keys, keysRaw: s.keysRaw }))));
+    } catch { /* quota */ }
+  }, [shortcuts]);
+
+  // Profile-driven header avatar
+  const [profile, setProfile] = useState(() => getProfile());
+  useEffect(() => {
+    const handler = () => setProfile(getProfile());
+    window.addEventListener("studio:profileChanged", handler);
+    return () => window.removeEventListener("studio:profileChanged", handler);
+  }, []);
+  const initials = (profile.name || "User")
+    .split(/\s+/).map(w => w[0]).join("").slice(0, 2).toUpperCase() || "U";
+
+  const cycleTheme = () => {
+    if (theme === "system") setTheme("dark");
+    else if (theme === "dark") setTheme("light");
+    else setTheme("system");
+  };
+
+  const ThemeIcon = useMemo(() => {
+    if (!mounted) return Monitor;
+    if (theme === "system") return Monitor;
+    return resolvedTheme === "dark" ? Moon : Sun;
+  }, [theme, resolvedTheme, mounted]);
+
+  const handleCursorChange = useCallback((info: { line: number; col: number; language: string }) => {
+    setEditorInfo(info);
+  }, []);
+
+  const handleGenerateCode = useCallback((code: string) => {
+    setGeneratedCode(code);
+  }, []);
+
+  const handleEditorRef = useCallback((ref: Parameters<OnMount>[0] | null) => {
+    editorRef.current = ref;
+  }, []);
+
+  // Command palette action handler
+  const handlePaletteAction = useCallback((actionId: string, payload?: unknown) => {
+    switch (actionId) {
+      case "file.open":
+        if (typeof payload === "string") {
+          setActiveView("code");
+          openWorkspaceFile(payload);
+        }
+        break;
+      case "file.save":
+        window.dispatchEvent(new CustomEvent("studio:saveFile"));
+        break;
+      case "view.terminal":
+        window.dispatchEvent(new CustomEvent("studio:toggleTerminal"));
+        break;
+      case "view.search": setActiveView("search"); break;
+      case "view.git": setActiveView("git"); break;
+      case "view.extensions": setActiveView("extensions"); break;
+      case "view.explorer": setActiveView("code"); break;
+      case "run.code":
+        window.dispatchEvent(new CustomEvent("studio:runCode"));
+        break;
+      case "run.clearTerminal":
+        window.dispatchEvent(new CustomEvent("studio:clearTerminal"));
+        break;
+      case "nav.modelBuilder": setActiveView("model"); break;
+      case "nav.dataHub": setActiveView("data"); break;
+      case "nav.dashboard": setActiveView("dashboard"); break;
+      case "nav.deploy": setActiveView("deploy"); break;
+      case "settings.open": setActiveView("settings"); break;
+      case "account.open": setActiveView("user"); break;
+      case "theme.dark": setTheme("dark"); break;
+      case "theme.light": setTheme("light"); break;
+      case "theme.system": setTheme("system"); break;
+      case "view.minimap":
+        setEditorSettings(prev => ({ ...prev, minimap: !prev.minimap }));
+        break;
+      case "view.wordWrap":
+        setEditorSettings(prev => ({ ...prev, wordWrap: prev.wordWrap === "off" ? "on" : "off" }));
+        break;
+      case "view.lineNumbers":
+        setEditorSettings(prev => ({ ...prev, lineNumbers: prev.lineNumbers === "on" ? "off" : "on" }));
+        break;
+      case "view.split":
+        window.dispatchEvent(new CustomEvent("studio:toggleSplit"));
+        break;
+      case "file.new":
+        window.dispatchEvent(new CustomEvent("studio:newFile"));
+        break;
+      case "file.newFolder":
+        window.dispatchEvent(new CustomEvent("studio:newFolder"));
+        break;
+      case "file.closeTab":
+        window.dispatchEvent(new CustomEvent("studio:closeTab"));
+        break;
+      case "file.saveAll":
+        window.dispatchEvent(new CustomEvent("studio:saveAll"));
+        break;
+      default: break;
+    }
+  }, [setTheme]);
+
+  // Matches a KeyboardEvent against a shortcut's keysRaw string
+  const matchShortcut = useCallback((e: KeyboardEvent, keysRaw: string): boolean => {
+    const parts = keysRaw.split("+");
+    const needsMeta = parts.includes("meta");
+    const needsShift = parts.includes("shift");
+    const needsAlt = parts.includes("alt");
+    const needsCtrl = parts.includes("ctrl");
+    const key = parts[parts.length - 1];
+    const eKey = e.key === "," ? "comma" : e.key === "\\" ? "backslash" : e.key === "/" ? "slash" : e.key.toLowerCase();
+    return (
+      (needsMeta ? (e.metaKey || e.ctrlKey) : !e.metaKey && !e.ctrlKey) &&
+      (needsShift ? e.shiftKey : !e.shiftKey) &&
+      (needsAlt ? e.altKey : !e.altKey) &&
+      (needsCtrl ? e.ctrlKey : true) &&
+      eKey === key
+    );
+  }, []);
+
+  // Dynamic keyboard handler driven by shortcuts state
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      // Always open command palette on F1
+      if (e.key === "F1") { e.preventDefault(); setCommandPaletteOpen(true); return; }
+
+      for (const sc of shortcuts) {
+        if (matchShortcut(e, sc.keysRaw)) {
+          e.preventDefault();
+          switch (sc.id) {
+            case "palette.open": setCommandPaletteOpen(true); break;
+            case "view.search": setActiveView("search"); break;
+            case "view.git": setActiveView("git"); break;
+            case "view.extensions": setActiveView("extensions"); break;
+            case "view.explorer": setActiveView("code"); break;
+            case "settings.open": setActiveView("settings"); break;
+            case "copilot.toggle": setActiveView(prev => prev === "copilot" ? "code" : "copilot"); break;
+            case "view.minimap": setEditorSettings(p => ({ ...p, minimap: !p.minimap })); break;
+            case "view.wordWrap": setEditorSettings(p => ({ ...p, wordWrap: p.wordWrap === "off" ? "on" : "off" })); break;
+            case "view.lineNumbers": setEditorSettings(p => ({ ...p, lineNumbers: p.lineNumbers === "on" ? "off" : "on" })); break;
+            default:
+              // Delegate others to the CodeEditor via custom events
+              window.dispatchEvent(new CustomEvent(`studio:shortcut:${sc.id}`));
+          }
+          return;
+        }
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [shortcuts, matchShortcut]);
+
+  const isCodeView = activeView === "code" || activeView === "search" || activeView === "copilot";
+
+  return (
+    <div className="h-screen flex flex-col bg-studio-bg overflow-hidden">
+      {/* Command Palette */}
+      <CommandPalette
+        open={commandPaletteOpen}
+        onOpenChange={setCommandPaletteOpen}
+        editorRef={editorRef}
+        onAction={handlePaletteAction}
+      />
+
+      {/* Top Bar */}
+      <header className="h-12 bg-studio-panel border-b border-studio-border flex items-center justify-between px-3 shrink-0">
+        <div className="flex items-center gap-3">
+          <Link href="/" className="flex items-center gap-1.5" aria-label="DLWAY home">
+            <LogoMark className="h-6 w-6" />
+          </Link>
+          <span className="text-xs font-display font-semibold tracking-[0.08em] text-muted-foreground hidden sm:inline">DLWAY</span>
+          <ChevronLeft className="h-3 w-3 text-muted-foreground/40 hidden sm:inline" />
+          <span className="text-xs text-muted-foreground hidden sm:inline">my-project</span>
+        </div>
+
+        <div className="flex-1 max-w-md mx-4">
+          <button
+            className="w-full h-7 text-xs bg-studio-bg border border-studio-border rounded-md text-muted-foreground hover:border-primary/50 hover:text-foreground transition-colors flex items-center px-3 gap-2"
+            onClick={() => setCommandPaletteOpen(true)}
+          >
+            <Search className="h-3 w-3 shrink-0" />
+            <span className="flex-1 text-left">Search files and commands...</span>
+            <kbd className="text-[9px] font-mono bg-muted px-1 py-0.5 rounded">⌘⇧P</kbd>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Badge variant="outline" className="text-[10px] h-5 border-primary/30 text-primary hidden sm:inline-flex">
+            v2.0
+          </Badge>
+          {activeDataset && (
+            <Tooltip delayDuration={300}>
+              <TooltipTrigger asChild>
+                <button
+                  onClick={() => setActiveView("data")}
+                  className="hidden sm:flex items-center gap-1.5 h-6 px-2 rounded-md border border-success/30 bg-success/10 text-success hover:bg-success/20 transition-colors text-[10px] font-medium"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-success shrink-0 animate-pulse" />
+                  <Database className="h-2.5 w-2.5 shrink-0" />
+                  <span className="max-w-[100px] truncate">{activeDataset.name}</span>
+                  <span className="text-success/60 shrink-0">· {activeDataset.records.length.toLocaleString()} rows</span>
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom" className="text-xs">
+                Active dataset — click to open Data Hub
+              </TooltipContent>
+            </Tooltip>
+          )}
+          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={cycleTheme}>
+            {mounted && <ThemeIcon className="h-3.5 w-3.5" />}
+          </Button>
+          <button
+            onClick={() => setActiveView("user")}
+            className="h-7 w-7 rounded-full bg-primary/10 flex items-center justify-center hover:bg-primary/20 transition-colors"
+            title={profile.name || "Account"}
+          >
+            <span className="text-primary text-xs font-bold">{initials}</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main Area */}
+      <div className="flex-1 flex overflow-hidden">
+        {/* Icon Sidebar */}
+        <aside className="w-12 bg-studio-sidebar border-r border-studio-border flex flex-col items-center py-2 justify-between shrink-0">
+          <div className="space-y-1">
+            {sidebarIcons.map((item) => (
+              <Tooltip key={item.id} delayDuration={300}>
+                <TooltipTrigger asChild>
+                  <button
+                    onClick={() => setActiveView(item.id)}
+                    className={`h-10 w-10 flex items-center justify-center rounded-lg transition-colors relative ${
+                      activeView === item.id
+                        ? "text-studio-icon-active bg-primary/10 border-l-2 border-primary"
+                        : "text-studio-icon hover:text-foreground hover:bg-muted"
+                    }`}
+                  >
+                    <item.icon className="h-5 w-5" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="right" className="text-xs">
+                  {item.label}
+                </TooltipContent>
+              </Tooltip>
+            ))}
+          </div>
+          <div className="space-y-1">
+            {bottomIcons.map((item) => (
+              <Tooltip key={item.id} delayDuration={300}>
+                <TooltipTrigger asChild>
+                  <button
+                    onClick={() => setActiveView(prev => prev === item.id ? "code" : item.id)}
+                    className={`h-10 w-10 flex items-center justify-center rounded-lg transition-colors ${
+                      activeView === item.id
+                        ? "text-studio-icon-active bg-primary/10"
+                        : "text-studio-icon hover:text-foreground hover:bg-muted"
+                    }`}
+                  >
+                    <item.icon className="h-5 w-5" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="right" className="text-xs">
+                  {item.label}
+                </TooltipContent>
+              </Tooltip>
+            ))}
+          </div>
+        </aside>
+
+        {/* View Content — all views always mounted, hidden via CSS for state persistence */}
+        <div className="flex-1 flex flex-col overflow-hidden relative">
+          {/* Code / Search / Copilot views share the same CodeEditorView */}
+          <div style={{ display: (activeView === "code" || activeView === "search" || activeView === "copilot") ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
+            <CodeEditorView
+              showSearch={activeView === "search"}
+              onCursorChange={handleCursorChange}
+              generatedCode={generatedCode}
+              editorRefCallback={handleEditorRef}
+              editorSettings={editorSettings}
+              onEditorSettingsChange={setEditorSettings}
+              showCopilot={activeView === "copilot"}
+              sharedDataset={activeDataset}
+              onModelEstimate={setCodeModelEstimate}
+            />
+          </div>
+          <div style={{ display: activeView === "model" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
+            <ModelBuilderView onGenerateCode={handleGenerateCode} sharedDataset={activeDataset} />
+          </div>
+          <div style={{ display: activeView === "data" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
+            <DataHubView dataRegistry={dataRegistry} onDataRegistryChange={setDataRegistry} />
+          </div>
+          <div style={{ display: activeView === "dashboard" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
+            <DashboardView sharedDataset={activeDataset} />
+          </div>
+          <div style={{ display: activeView === "deploy" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
+            <DeploymentView />
+          </div>
+          <div style={{ display: activeView === "user" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
+            <AccountPanel />
+          </div>
+          <div style={{ display: activeView === "settings" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
+            <SettingsPanel
+              settings={editorSettings}
+              onSettingsChange={setEditorSettings}
+              shortcuts={shortcuts}
+              onShortcutsChange={setShortcuts}
+              defaultShortcuts={DEFAULT_SHORTCUTS}
+            />
+          </div>
+          <div style={{ display: activeView === "git" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
+            <SourceControlView />
+          </div>
+          <div style={{ display: activeView === "extensions" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
+            <ExtensionsView />
+          </div>
+        </div>
+      </div>
+
+      {/* Status Bar */}
+      <StatusBar
+        line={isCodeView ? editorInfo.line : 1}
+        col={isCodeView ? editorInfo.col : 1}
+        language={isCodeView ? editorInfo.language : "Python"}
+      />
+    </div>
+  );
+};
+
+export default Studio;
