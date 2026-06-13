@@ -1,10 +1,10 @@
-name: Touch README
+name: Update Version
 
 on:
   push:
 
 jobs:
-  update-readme:
+  versioning:
     if: github.actor != 'github-actions[bot]'
     runs-on: ubuntu-latest
 
@@ -13,18 +13,36 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Configure Git
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      - name: Add dot to README
+      - name: Generate version.json
         run: |
-          echo "." >> README.md
+          mkdir -p public
+
+          COMMITS=$(git rev-list --count HEAD)
+
+          MAJOR=1
+          MINOR=$((COMMITS / 10))
+          PATCH=$((COMMITS % 10))
+
+          VERSION="$MAJOR.$MINOR.$PATCH"
+          COMMIT=$(git rev-parse --short HEAD)
+          TIME=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
+
+          echo "{
+            \"version\": \"$VERSION\",
+            \"commit\": \"$COMMIT\",
+            \"buildTime\": \"$TIME\"
+          }" > public/version.json
 
       - name: Commit and Push
         run: |
-          git add README.md
-          git commit -m "trigger redeploy" || exit 0
+          git add public/version.json
+          git commit -m "chore: update version" || exit 0
           git push

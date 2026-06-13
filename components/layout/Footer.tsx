@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { Logo } from "@/components/brand/Logo";
 import { Github, Twitter, Linkedin } from "lucide-react";
+import { timeAgo } from "@/lib/timeAgo";
+import version from "@/public/version.json";
 
 const footerLinks = {
   Product: [
@@ -33,15 +35,22 @@ export function Footer() {
       <div className="container mx-auto px-6 py-16">
         <div className="grid grid-cols-2 md:grid-cols-4 gap-10">
           <div className="col-span-2 md:col-span-1">
-            <Link href="/" aria-label="DLWAY home" className="inline-block mb-4">
+            <Link
+              href="/"
+              aria-label="DLWAY home"
+              className="inline-block mb-4"
+            >
               <Logo />
             </Link>
             <p className="text-sm text-muted-foreground mb-5 max-w-xs leading-relaxed">
-              Deep learning, your way. The professional ML workspace that runs entirely in your browser.
+              Deep learning, your way. The professional ML workspace that runs
+              entirely in your browser.
             </p>
             <div className="flex items-center gap-2 mb-5">
               <div className="h-2 w-2 rounded-full bg-success animate-pulse-glow" />
-              <span className="text-xs text-muted-foreground">All systems operational</span>
+              <span className="text-xs text-muted-foreground">
+                Last updated: {timeAgo(version.buildTime)}
+              </span>
             </div>
             <div className="flex items-center gap-1">
               {socialLinks.map((s) => (
@@ -83,7 +92,7 @@ export function Footer() {
             © {new Date().getFullYear()} DLWAY. All rights reserved.
           </p>
           <span className="text-xs text-muted-foreground">
-            Built in the browser, for the browser.
+            Version v{version.version} • {version.commit}
           </span>
         </div>
       </div>
