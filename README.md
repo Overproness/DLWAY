@@ -6,7 +6,7 @@
 
 # DLWAY
 
-**Deep learning, your way. A professional-grade AI/ML workspace — entirely in your browser.**
+**Deep learning, your way. A professional-grade AI/ML workspace - entirely in your browser.**
 
 [![React](https://img.shields.io/badge/React-18.3-61DAFB?style=flat-square&logo=react)](https://reactjs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&logo=typescript)](https://www.typescriptlang.org/)
