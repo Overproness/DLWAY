@@ -1,13 +1,30 @@
-name: Force Vercel Redeploy (Deploy Hook)
+name: Touch README
 
 on:
   push:
-    branches:
-      - main
 
 jobs:
-  trigger-vercel:
+  update-readme:
+    if: github.actor != 'github-actions[bot]'
     runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+
     steps:
-      - name: Trigger Vercel Build
-        run: curl -X POST ${{ secrets.VERCEL_DEPLOY_HOOK_URL }}
+      - uses: actions/checkout@v4
+
+      - name: Configure Git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Add dot to README
+        run: |
+          echo "." >> README.md
+
+      - name: Commit and Push
+        run: |
+          git add README.md
+          git commit -m "trigger redeploy" || exit 0
+          git push
