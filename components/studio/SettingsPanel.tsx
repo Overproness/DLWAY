@@ -6,7 +6,7 @@ import { Slider } from "@/components/ui/slider";
 import { Button } from "@/components/ui/button";
 import { useTheme } from "@/hooks/use-theme";
 import { Sun, Moon, Monitor, Pencil, X, RotateCcw } from "lucide-react";
-import type { EditorSettings, EditorShortcut } from "@/pages/Studio";
+import type { EditorSettings, EditorShortcut } from "@/app/studio/page";
 
 const FONT_FAMILIES = [
   { label: "Fira Code", value: "'Fira Code', monospace" },

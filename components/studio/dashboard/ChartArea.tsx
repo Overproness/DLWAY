@@ -63,7 +63,9 @@ export function ChartArea({ data, measureKeys, chartType, barSize, opacity, show
     const grid = <CartesianGrid strokeDasharray="3 3" className="opacity-20" stroke="currentColor" />;
     const tooltip = showTooltip ? (
       <RechartsTooltip
-        formatter={(value: number) => formatValue(value)}
+        formatter={(value) =>
+          typeof value === "number" ? formatValue(value) : String(value)
+        }
         contentStyle={tooltipStyle}
         labelStyle={{ color: "hsl(var(--foreground))" }}
       />

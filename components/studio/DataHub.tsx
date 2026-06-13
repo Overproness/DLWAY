@@ -231,7 +231,7 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
     try {
       if ("showDirectoryPicker" in window) {
         const dirHandle = await (window as any).showDirectoryPicker();
-        let firstLoaded: LoadedFile | null = null;
+        const loadedResults: LoadedFile[] = [];
 
         const scanDir = async (handle: any, folderPath: string, depth: number) => {
           if (depth > 2) return;
@@ -239,7 +239,7 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
             if (entry.kind === "file") {
               const file = await entry.getFile();
               const { loaded } = await addFile(file, folderPath);
-              if (loaded && !firstLoaded) firstLoaded = loaded;
+              if (loaded) loadedResults.push(loaded);
             } else if (entry.kind === "directory" && depth < 2) {
               await scanDir(entry, `${folderPath}/${name}`, depth + 1);
             }
@@ -248,6 +248,7 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
 
         await scanDir(dirHandle, dirHandle.name, 0);
 
+        const firstLoaded = loadedResults[0];
         if (firstLoaded) {
           setSelectedInternalFile(firstLoaded);
           if (firstLoaded.parsed) {
@@ -266,11 +267,12 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
   const handleInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     setIsLoading(true);
-  let firstLoaded: LoadedFile | null = null;
+    const loadedResults: LoadedFile[] = [];
     for (const file of files) {
       const { loaded } = await addFile(file);
-      if (loaded && !firstLoaded) firstLoaded = loaded;
+      if (loaded) loadedResults.push(loaded);
     }
+    const firstLoaded = loadedResults[0];
     if (firstLoaded) {
       setSelectedInternalFile(firstLoaded);
       if (firstLoaded.parsed) {
