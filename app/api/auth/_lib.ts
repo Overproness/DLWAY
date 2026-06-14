@@ -25,7 +25,6 @@ export interface StoredUser {
   passwordHash: string;
 }
 
-
 // ─── Environment ──────────────────────────────────────────────────────────────
 
 function requireEnv(key: string): string {
@@ -52,14 +51,13 @@ const ACCESS_TTL_S  = 15 * 60;           // 15 minutes
 const REFRESH_TTL_S = 7 * 24 * 60 * 60;  // 7 days
 
 function b64url(buf: ArrayBuffer): string {
-  return btoa(String.fromCharCode(...new Uint8Array(buf)))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
+  const base64 = Buffer.from(new Uint8Array(buf)).toString("base64");
+  return base64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 function b64urlStr(str: string): string {
-  return b64url(new TextEncoder().encode(str).buffer as ArrayBuffer);
+  // Fix: convert Uint8Array to ArrayBuffer via .buffer
+  return b64url(new TextEncoder().encode(str).buffer);
 }
 
 async function importKey(secret: string): Promise<CryptoKey> {
@@ -88,35 +86,33 @@ async function signJwt(payload: object, secret: string, ttlSeconds: number): Pro
 
 async function verifyJwt(token: string, secret: string): Promise<Record<string, unknown> | null> {
   try {
-    const [header, body, sigB64] = token.split(".");
-    if (!header || !body || !sigB64) return null;
-
-    const key = await importKey(secret);
-
-    // FIX 3: decode sigB64 → Uint8Array → .buffer cast to ArrayBuffer
-    const sigBytes = Uint8Array.from(
-      atob(sigB64.replace(/-/g, "+").replace(/_/g, "/")),
-      (c) => c.charCodeAt(0),
-    );
-
-    const valid = await crypto.subtle.verify(
-      "HMAC",
-      key,
-      sigBytes.buffer as ArrayBuffer,  // ← cast needed for TS strict ArrayBuffer
-      new TextEncoder().encode(`${header}.${body}`).buffer as ArrayBuffer,
-    );
-    if (!valid) return null;
-
-    const payload = JSON.parse(
-      atob(body.replace(/-/g, "+").replace(/_/g, "/")),
-    ) as Record<string, unknown>;
-
-    if (typeof payload.exp === "number" && payload.exp < Date.now() / 1000) {
+    console.log("🔍 verifyJwt - token received:", token.substring(0, 50) + "...");
+    const parts = token.split(".");
+    if (parts.length !== 3) {
+      console.error("❌ Invalid token parts:", parts.length);
       return null;
     }
+    const [headerB64, bodyB64, sigB64] = parts;
 
+    const key = await importKey(secret);
+    console.log("✅ Key imported");
+
+    const sigBytes = Buffer.from(sigB64.replace(/-/g, "+").replace(/_/g, "/"), "base64");
+    const message = new TextEncoder().encode(`${headerB64}.${bodyB64}`);
+    const valid = await crypto.subtle.verify("HMAC", key, sigBytes.buffer, message.buffer);
+    console.log("🔐 Signature valid:", valid);
+    if (!valid) return null;
+
+    const bodyJson = Buffer.from(bodyB64.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf-8");
+    const payload = JSON.parse(bodyJson);
+    console.log("📦 Payload:", payload);
+    if (payload.exp < Date.now() / 1000) {
+      console.log("⏰ Token expired");
+      return null;
+    }
     return payload;
-  } catch {
+  } catch (err) {
+    console.error("💥 verifyJwt error:", err);
     return null;
   }
 }
@@ -135,7 +131,6 @@ export interface IssuedTokens {
   expiresAt: number; // unix ms
 }
 
-// FIX 1: signTokens is async → callers must await it
 export async function signTokens(claims: TokenClaims): Promise<IssuedTokens> {
   const [accessToken, refreshToken] = await Promise.all([
     signJwt(claims, requireEnv("JWT_SECRET"), ACCESS_TTL_S),
@@ -151,7 +146,6 @@ export async function signTokens(claims: TokenClaims): Promise<IssuedTokens> {
   };
 }
 
-// FIX 2: cast through unknown first to satisfy TS strict overlap check
 export async function verifyAccessToken(
   token: string,
 ): Promise<(TokenClaims & { iat: number; exp: number }) | null> {
