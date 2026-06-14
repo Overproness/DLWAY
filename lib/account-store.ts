@@ -43,11 +43,11 @@ export interface UsageCounters {
   datasetsLoaded: number;
 }
 
-const PROFILE_KEY  = "studio:profile";
+const PROFILE_KEY = "studio:profile";
 const ACTIVITY_KEY = "studio:activity";
 const COUNTERS_KEY = "studio:usage";
-const GITHUB_KEY   = "studio:github";
-const AI_KEY       = "studio:ai";
+const GITHUB_KEY = "studio:github";
+const AI_KEY = "studio:ai";
 
 function readJSON<T>(key: string, fallback: T): T {
   try {
@@ -69,7 +69,11 @@ function writeJSON(key: string, value: unknown): void {
 // ── Profile ──────────────────────────────────────────────────────────────────
 
 export function getProfile(): UserProfile {
-  return readJSON<UserProfile>(PROFILE_KEY, { name: "", email: "", plan: "Free" });
+  return readJSON<UserProfile>(PROFILE_KEY, {
+    name: "",
+    email: "",
+    plan: "Free",
+  });
 }
 
 export function saveProfile(p: UserProfile): void {
@@ -82,8 +86,12 @@ export function saveProfile(p: UserProfile): void {
 export function logActivity(action: string): void {
   const raw = localStorage.getItem(ACTIVITY_KEY);
   let log: ActivityEntry[] = [];
-  try { log = JSON.parse(raw ?? "[]"); } catch { log = []; }
-  if (!Array.isArray(log)) log = [];  // ← guard against corrupt data
+  try {
+    log = JSON.parse(raw ?? "[]");
+  } catch {
+    log = [];
+  }
+  if (!Array.isArray(log)) log = []; // ← guard against corrupt data
   const updated = [{ action, at: Date.now() }, ...log].slice(0, 50);
   writeJSON(ACTIVITY_KEY, updated);
   window.dispatchEvent(new CustomEvent("studio:activityLogged"));
@@ -181,7 +189,7 @@ interface AuthState {
   // ── state ──────────────────────────────────────────────────────────────────
   user: AuthUser | null;
   accessToken: string | null;
-  expiresAt: number | null;   // unix ms when access token expires
+  expiresAt: number | null; // unix ms when access token expires
   loading: boolean;
   error: string | null;
 
@@ -210,17 +218,22 @@ interface AuthState {
 
 let _refreshTimer: ReturnType<typeof setTimeout> | null = null;
 
-function scheduleRefresh(expiresAt: number, refresh: () => Promise<void>): void {
+function scheduleRefresh(
+  expiresAt: number,
+  refresh: () => Promise<void>,
+): void {
   if (_refreshTimer) clearTimeout(_refreshTimer);
   const delay = expiresAt - Date.now() - 60_000; // 1 min early
   if (delay > 0) {
-    _refreshTimer = setTimeout(() => { void refresh(); }, delay);
+    _refreshTimer = setTimeout(() => {
+      void refresh();
+    }, delay);
   }
 }
 
 function applyTokens(
   set: (partial: Partial<AuthState>) => void,
-  tokens: AuthTokens
+  tokens: AuthTokens,
 ): void {
   const user = userFromToken(tokens.accessToken);
   set({
@@ -289,12 +302,20 @@ export const useAccountStore = create<AuthState>((set, get) => ({
   },
 
   rehydrate: async () => {
+    const { authenticated } = await fetch("/api/auth/status").then((r) =>
+      r.json(),
+    );
+
+    if (!authenticated) {
+      set({ user: null, accessToken: null, expiresAt: null, loading: false });
+      return;
+    }
+
     try {
       const tokens = await refreshAccessToken();
       applyTokens(set, tokens);
       scheduleRefresh(tokens.expiresAt, get().rehydrate);
     } catch {
-      // Cookie missing or expired — user is simply not logged in
       set({ user: null, accessToken: null, expiresAt: null, loading: false });
     }
   },
