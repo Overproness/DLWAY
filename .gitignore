@@ -27,6 +27,8 @@ SUMMARY.md
 # production
 /build
 
+worker.py 
+
 # misc
 .DS_Store
 *.pem

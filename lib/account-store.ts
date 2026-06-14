@@ -1,5 +1,29 @@
-// Account, activity-log and credential persistence (localStorage-backed).
-// All data is local to the browser — there is no backend.
+/**
+ * lib/account-store.ts
+ *
+ * Two responsibilities:
+ *   1. localStorage-backed profile / activity / counters / credentials (unchanged)
+ *   2. Zustand auth store — access token in memory, refresh via httpOnly cookie
+ *
+ * Import the auth hook anywhere:
+ *   const user   = useAccountStore(s => s.user)
+ *   const signIn = useAccountStore(s => s.signIn)
+ */
+
+import { create } from "zustand";
+import {
+  signIn as authSignIn,
+  signUp as authSignUp,
+  signOut as authSignOut,
+  refreshAccessToken,
+  userFromToken,
+  type AuthUser,
+  type AuthTokens,
+} from "./auth";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Section 1 — localStorage utilities (unchanged from original)
+// ─────────────────────────────────────────────────────────────────────────────
 
 export interface UserProfile {
   name: string;
@@ -19,11 +43,11 @@ export interface UsageCounters {
   datasetsLoaded: number;
 }
 
-const PROFILE_KEY = "studio:profile";
+const PROFILE_KEY  = "studio:profile";
 const ACTIVITY_KEY = "studio:activity";
 const COUNTERS_KEY = "studio:usage";
-const GITHUB_KEY = "studio:github";
-const AI_KEY = "studio:ai";
+const GITHUB_KEY   = "studio:github";
+const AI_KEY       = "studio:ai";
 
 function readJSON<T>(key: string, fallback: T): T {
   try {
@@ -34,23 +58,32 @@ function readJSON<T>(key: string, fallback: T): T {
   }
 }
 
-function writeJSON(key: string, value: unknown) {
-  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* quota */ }
+function writeJSON(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* quota */
+  }
 }
 
 // ── Profile ──────────────────────────────────────────────────────────────────
+
 export function getProfile(): UserProfile {
   return readJSON<UserProfile>(PROFILE_KEY, { name: "", email: "", plan: "Free" });
 }
 
-export function saveProfile(p: UserProfile) {
+export function saveProfile(p: UserProfile): void {
   writeJSON(PROFILE_KEY, p);
   window.dispatchEvent(new CustomEvent("studio:profileChanged"));
 }
 
 // ── Activity log ─────────────────────────────────────────────────────────────
-export function logActivity(action: string) {
-  const log = readJSON<ActivityEntry[]>(ACTIVITY_KEY, []);
+
+export function logActivity(action: string): void {
+  const raw = localStorage.getItem(ACTIVITY_KEY);
+  let log: ActivityEntry[] = [];
+  try { log = JSON.parse(raw ?? "[]"); } catch { log = []; }
+  if (!Array.isArray(log)) log = [];  // ← guard against corrupt data
   const updated = [{ action, at: Date.now() }, ...log].slice(0, 50);
   writeJSON(ACTIVITY_KEY, updated);
   window.dispatchEvent(new CustomEvent("studio:activityLogged"));
@@ -61,25 +94,32 @@ export function getActivity(): ActivityEntry[] {
 }
 
 // ── Usage counters ───────────────────────────────────────────────────────────
+
 export function getCounters(): UsageCounters {
-  return readJSON<UsageCounters>(COUNTERS_KEY, { runs: 0, modelsTrained: 0, commits: 0, datasetsLoaded: 0 });
+  return readJSON<UsageCounters>(COUNTERS_KEY, {
+    runs: 0,
+    modelsTrained: 0,
+    commits: 0,
+    datasetsLoaded: 0,
+  });
 }
 
-export function bumpCounter(key: keyof UsageCounters, by = 1) {
+export function bumpCounter(key: keyof UsageCounters, by = 1): void {
   const c = getCounters();
   c[key] += by;
   writeJSON(COUNTERS_KEY, c);
   window.dispatchEvent(new CustomEvent("studio:activityLogged"));
 }
 
-// ── GitHub credentials (used by Source Control push/pull) ────────────────────
+// ── GitHub credentials ────────────────────────────────────────────────────────
+
 export interface GitHubCredentials {
   username: string;
-  token: string;       // fine-grained PAT or classic token with repo scope
-  authorName: string;  // git commit author
+  token: string;
+  authorName: string;
   authorEmail: string;
-  remoteUrl: string;   // e.g. https://github.com/user/repo.git
-  corsProxy: string;   // proxy for browser git http (default isomorphic-git's)
+  remoteUrl: string;
+  corsProxy: string;
 }
 
 export function getGitHubCredentials(): GitHubCredentials {
@@ -93,18 +133,18 @@ export function getGitHubCredentials(): GitHubCredentials {
   });
 }
 
-export function saveGitHubCredentials(c: GitHubCredentials) {
+export function saveGitHubCredentials(c: GitHubCredentials): void {
   writeJSON(GITHUB_KEY, c);
   window.dispatchEvent(new CustomEvent("studio:githubChanged"));
 }
 
-// ── AI provider settings (used by Copilot Chat) ──────────────────────────────
+// ── AI provider settings ──────────────────────────────────────────────────────
+
 export type AIProvider = "anthropic" | "openai-compatible";
 
 export interface AISettings {
   provider: AIProvider;
   apiKey: string;
-  /** For openai-compatible: full base URL, e.g. https://api.openai.com/v1 or http://localhost:11434/v1 */
   baseUrl: string;
   model: string;
 }
@@ -118,12 +158,13 @@ export function getAISettings(): AISettings {
   });
 }
 
-export function saveAISettings(s: AISettings) {
+export function saveAISettings(s: AISettings): void {
   writeJSON(AI_KEY, s);
   window.dispatchEvent(new CustomEvent("studio:aiSettingsChanged"));
 }
 
-// ── Shared time formatting ───────────────────────────────────────────────────
+// ── Shared time formatting ────────────────────────────────────────────────────
+
 export function timeAgo(ts: number): string {
   const sec = Math.floor((Date.now() - ts) / 1000);
   if (sec < 60) return "just now";
@@ -131,3 +172,142 @@ export function timeAgo(ts: number): string {
   if (sec < 86400) return `${Math.floor(sec / 3600)}h ago`;
   return `${Math.floor(sec / 86400)}d ago`;
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Section 2 — Zustand auth store
+// ─────────────────────────────────────────────────────────────────────────────
+
+interface AuthState {
+  // ── state ──────────────────────────────────────────────────────────────────
+  user: AuthUser | null;
+  accessToken: string | null;
+  expiresAt: number | null;   // unix ms when access token expires
+  loading: boolean;
+  error: string | null;
+
+  // ── actions ────────────────────────────────────────────────────────────────
+  signIn: (email: string, password: string) => Promise<void>;
+  signUp: (name: string, email: string, password: string) => Promise<void>;
+  signOut: () => Promise<void>;
+
+  /**
+   * Call once on app boot (inside AuthProvider).
+   * Silently exchanges the httpOnly refresh cookie for a fresh access token.
+   * Clears auth state if the cookie is absent or expired.
+   */
+  rehydrate: () => Promise<void>;
+
+  /**
+   * Returns a valid access token, refreshing first if it's about to expire.
+   * Use this in fetch helpers instead of reading `accessToken` directly.
+   */
+  getValidToken: () => Promise<string | null>;
+
+  clearError: () => void;
+}
+
+// ── Internal helpers ──────────────────────────────────────────────────────────
+
+let _refreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleRefresh(expiresAt: number, refresh: () => Promise<void>): void {
+  if (_refreshTimer) clearTimeout(_refreshTimer);
+  const delay = expiresAt - Date.now() - 60_000; // 1 min early
+  if (delay > 0) {
+    _refreshTimer = setTimeout(() => { void refresh(); }, delay);
+  }
+}
+
+function applyTokens(
+  set: (partial: Partial<AuthState>) => void,
+  tokens: AuthTokens
+): void {
+  const user = userFromToken(tokens.accessToken);
+  set({
+    user,
+    accessToken: tokens.accessToken,
+    expiresAt: tokens.expiresAt,
+    loading: false,
+    error: null,
+  });
+
+  // Sync name + email into the localStorage profile so AccountPanel
+  // can read them without needing the Zustand store.
+  if (user) {
+    const current = getProfile();
+    saveProfile({
+      name: user.name || current.name,
+      email: user.email || current.email,
+      plan: current.plan,
+    });
+  }
+}
+
+// ── Store ─────────────────────────────────────────────────────────────────────
+
+export const useAccountStore = create<AuthState>((set, get) => ({
+  user: null,
+  accessToken: null,
+  expiresAt: null,
+  loading: false,
+  error: null,
+
+  signIn: async (email, password) => {
+    set({ loading: true, error: null });
+    try {
+      const tokens = await authSignIn(email, password);
+      applyTokens(set, tokens);
+      scheduleRefresh(tokens.expiresAt, get().rehydrate);
+      logActivity("Signed in");
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Sign in failed.";
+      set({ loading: false, error: message });
+      throw err;
+    }
+  },
+
+  signUp: async (name, email, password) => {
+    set({ loading: true, error: null });
+    try {
+      const tokens = await authSignUp(name, email, password);
+      applyTokens(set, tokens);
+      scheduleRefresh(tokens.expiresAt, get().rehydrate);
+      logActivity("Created account");
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Sign up failed.";
+      set({ loading: false, error: message });
+      throw err;
+    }
+  },
+
+  signOut: async () => {
+    if (_refreshTimer) clearTimeout(_refreshTimer);
+    set({ loading: true, error: null });
+    await authSignOut();
+    logActivity("Signed out");
+    set({ user: null, accessToken: null, expiresAt: null, loading: false });
+  },
+
+  rehydrate: async () => {
+    try {
+      const tokens = await refreshAccessToken();
+      applyTokens(set, tokens);
+      scheduleRefresh(tokens.expiresAt, get().rehydrate);
+    } catch {
+      // Cookie missing or expired — user is simply not logged in
+      set({ user: null, accessToken: null, expiresAt: null, loading: false });
+    }
+  },
+
+  getValidToken: async () => {
+    const { accessToken, expiresAt, rehydrate } = get();
+    if (!accessToken || !expiresAt) return null;
+    // Still valid with 30-second buffer
+    if (expiresAt - Date.now() > 30_000) return accessToken;
+    // Expired — refresh and return new token
+    await rehydrate();
+    return get().accessToken;
+  },
+
+  clearError: () => set({ error: null }),
+}));

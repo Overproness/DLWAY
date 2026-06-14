@@ -12,28 +12,28 @@ const sections = [
 
 **Account Information:** When you create an account, we collect your name, email address, and password.
 
-**Usage Data:** We collect information about how you use DLWAY, including the features you use, the actions you take, and the time, frequency, and duration of your activities.
+**Usage Data:** We collect information about how you use DLWΛY, including the features you use, the actions you take, and the time, frequency, and duration of your activities.
 
-**Device Information:** We collect information about the device you use to access DLWAY, including the hardware model, operating system and version, and browser type.
+**Device Information:** We collect information about the device you use to access DLWΛY, including the hardware model, operating system and version, and browser type.
 
-**Code and Project Data:** Files, code, and project data you create or upload in DLWAY are processed locally in your browser. We do not store your code on our servers unless you explicitly use our cloud save feature.
+**Code and Project Data:** Files, code, and project data you create or upload in DLWΛY are processed locally in your browser. We do not store your code on our servers unless you explicitly use our cloud save feature.
 
 **Communications:** If you contact us for support or other inquiries, we collect the content of those communications.`,
   },
   {
     id: "how-we-use",
     title: "How We Use Your Information",
-    content: `We use the information we collect to provide, maintain, and improve DLWAY, as well as to communicate with you.
+    content: `We use the information we collect to provide, maintain, and improve DLWΛY, as well as to communicate with you.
 
-**Service Delivery:** To operate, maintain, and provide the features and functionality of DLWAY.
+**Service Delivery:** To operate, maintain, and provide the features and functionality of DLWΛY.
 
-**Product Improvement:** To understand how users interact with DLWAY, identify bugs, and improve performance and usability.
+**Product Improvement:** To understand how users interact with DLWΛY, identify bugs, and improve performance and usability.
 
 **Communications:** To send you technical notices, updates, security alerts, and support messages. With your consent, we may also send promotional communications.
 
-**Analytics:** To monitor and analyze trends, usage, and activities in connection with DLWAY.
+**Analytics:** To monitor and analyze trends, usage, and activities in connection with DLWΛY.
 
-**Security:** To detect, investigate, and prevent fraudulent transactions and other illegal activities and protect the rights and property of DLWAY and others.
+**Security:** To detect, investigate, and prevent fraudulent transactions and other illegal activities and protect the rights and property of DLWΛY and others.
 
 **Legal Compliance:** To comply with applicable laws and regulations.`,
   },
@@ -44,13 +44,13 @@ const sections = [
 
 **Service Providers:** We may share your information with third-party vendors and service providers that perform services on our behalf, such as hosting, analytics, customer support, and marketing. These providers are authorized to use your personal information only as necessary to provide these services.
 
-**Business Transfers:** If DLWAY is involved in a merger, acquisition, or sale of all or a portion of its assets, your information may be transferred as part of that transaction.
+**Business Transfers:** If DLWΛY is involved in a merger, acquisition, or sale of all or a portion of its assets, your information may be transferred as part of that transaction.
 
 **Legal Requirements:** We may disclose your information if required to do so by law or in response to valid requests by public authorities (e.g., a court or government agency).
 
 **Protection of Rights:** We may disclose information where we believe it's necessary to investigate, prevent, or take action regarding illegal activities, fraud, or threats to the safety of any person.
 
-**Aggregated Data:** We may share aggregated, non-personally identifiable information publicly and with our partners — for example, we may share information publicly to show trends about the general use of DLWAY.`,
+**Aggregated Data:** We may share aggregated, non-personally identifiable information publicly and with our partners — for example, we may share information publicly to show trends about the general use of DLWΛY.`,
   },
   {
     id: "security",
@@ -61,7 +61,7 @@ const sections = [
 
 **Access Controls:** We restrict access to personal information to employees, contractors, and agents who need that information in order to process it on our behalf.
 
-**Local Execution:** DLWAY is designed so that your Python code and model training runs locally in your browser via Pyodide (WebAssembly). Your code does not leave your device unless you explicitly share it.
+**Local Execution:** DLWΛY is designed so that your Python code and model training runs locally in your browser via Pyodide (WebAssembly). Your code does not leave your device unless you explicitly share it.
 
 **Incident Response:** We have procedures in place to respond to security incidents, including notifying affected users when required by applicable law.
 
@@ -70,13 +70,13 @@ Despite our safeguards, no method of transmission over the Internet or electroni
   {
     id: "cookies",
     title: "Cookies",
-    content: `We use cookies and similar tracking technologies to track activity on DLWAY and hold certain information.
+    content: `We use cookies and similar tracking technologies to track activity on DLWΛY and hold certain information.
 
-**Essential Cookies:** These cookies are necessary for DLWAY to function and cannot be switched off. They are usually only set in response to actions made by you such as logging in or setting your preferences.
+**Essential Cookies:** These cookies are necessary for DLWΛY to function and cannot be switched off. They are usually only set in response to actions made by you such as logging in or setting your preferences.
 
-**Analytics Cookies:** We use analytics cookies to understand how visitors interact with DLWAY. The information collected is aggregated and anonymous.
+**Analytics Cookies:** We use analytics cookies to understand how visitors interact with DLWΛY. The information collected is aggregated and anonymous.
 
-**Preference Cookies:** These cookies allow DLWAY to remember choices you make (such as your preferred theme — light or dark mode) and provide enhanced, personalized features.
+**Preference Cookies:** These cookies allow DLWΛY to remember choices you make (such as your preferred theme — light or dark mode) and provide enhanced, personalized features.
 
 **How to Control Cookies:** Most web browsers allow some control of most cookies through the browser settings. To find out more about cookies and how to manage them, visit www.aboutcookies.org.`,
   },
@@ -97,18 +97,18 @@ Despite our safeguards, no method of transmission over the Internet or electroni
 
 **Withdrawal of Consent:** Where we process your personal information based on your consent, you have the right to withdraw that consent at any time.
 
-To exercise any of these rights, please contact us at privacy@dlway.dev. We will respond to your request within 30 days.`,
+To exercise any of these rights, please contact us at privacy@DLWΛY.dev. We will respond to your request within 30 days.`,
   },
   {
     id: "contact-us",
     title: "Contact Us",
     content: `If you have any questions about this Privacy Policy or our privacy practices, please contact us at:
 
-**DLWAY Privacy Team**
-Email: privacy@dlway.dev
-Address: DLWAY, Inc., Remote-first Company
+**DLWΛY Privacy Team**
+Email: privacy@DLWΛY.dev
+Address: DLWΛY, Inc., Remote-first Company
 
-For general support, reach out at support@dlway.dev.
+For general support, reach out at support@DLWΛY.dev.
 
 For GDPR-related inquiries (EU residents), please indicate this in your subject line and we will assign a dedicated privacy contact.`,
   },
@@ -119,7 +119,7 @@ For GDPR-related inquiries (EU residents), please indicate this in your subject 
 
 For significant changes, we will provide more prominent notice, such as an email notification to the address associated with your account.
 
-Your continued use of DLWAY after the posting of changes constitutes your acceptance of such changes. We encourage you to review this Privacy Policy periodically to stay informed about how we are protecting your information.`,
+Your continued use of DLWΛY after the posting of changes constitutes your acceptance of such changes. We encourage you to review this Privacy Policy periodically to stay informed about how we are protecting your information.`,
   },
 ];
 
@@ -157,7 +157,7 @@ export default function Privacy() {
               <p className="text-xs text-muted-foreground">Last updated: February 20, 2026</p>
             </div>
             <p className="text-sm text-muted-foreground leading-relaxed mb-10">
-              At DLWAY, we take your privacy seriously. This Privacy Policy explains how we collect, use, disclose, and safeguard your information when you use our browser-based AI development environment.
+              At DLWΛY, we take your privacy seriously. This Privacy Policy explains how we collect, use, disclose, and safeguard your information when you use our browser-based AI development environment.
             </p>
 
             <div className="space-y-12">

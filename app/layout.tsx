@@ -3,7 +3,7 @@ import Providers from "./providers";
 import { Metadata } from 'next';
  
 export const metadata: Metadata = {
-  title: 'DLWAY - Deep Learning, Your Way',
+  title: 'DLWΛY - Deep Learning, Your Way',
 };
  
 

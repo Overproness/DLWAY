@@ -72,7 +72,7 @@ const workflow = [
     step: "01",
     icon: Terminal,
     title: "Write or design",
-    desc: "Code in Python or JavaScript, or sketch your architecture visually and let DLWAY generate the code.",
+    desc: "Code in Python or JavaScript, or sketch your architecture visually and let DLWΛY generate the code.",
   },
   {
     step: "02",
@@ -114,7 +114,7 @@ export default function Home() {
           >
             <div className="flex items-center justify-center gap-3 mb-8">
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-primary/10 text-primary border border-primary/20">
-                <Sparkles className="h-3 w-3" /> DLWAY 2.0 is here
+                <Sparkles className="h-3 w-3" /> Introducing DLWΛY
               </span>
               <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-muted text-muted-foreground border border-border">
                 <Cpu className="h-3 w-3" /> WebGPU ready
@@ -127,7 +127,7 @@ export default function Home() {
             </h1>
 
             <p className="text-lg md:text-xl text-muted-foreground mb-10 max-w-2xl mx-auto leading-relaxed">
-              DLWAY is a professional-grade ML workspace that lives in your browser.
+              DLWΛY is a professional-grade ML workspace that lives in your browser.
               Write code, design architectures, train on GPU, and ship models — with zero setup.
             </p>
 
@@ -145,7 +145,7 @@ export default function Home() {
             </div>
 
             <p className="text-sm text-muted-foreground">
-              Free to use · No account required · Your code never leaves your machine
+              Free for trial · No account required · Your code never leaves your machine
             </p>
           </motion.div>
 
@@ -154,7 +154,7 @@ export default function Home() {
             initial={{ opacity: 0, y: 32 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.7, delay: 0.2 }}
-            className="relative max-w-4xl mx-auto mt-16"
+            className="relative max-w-4xl mx-auto mt-16 cursor-pointer select-none"
           >
             <div
               className="absolute -inset-x-8 -top-8 h-40 bg-gradient-to-r from-primary/20 via-accent/20 to-primary/20 blur-3xl pointer-events-none"
@@ -167,7 +167,7 @@ export default function Home() {
                   <div className="h-3 w-3 rounded-full bg-yellow-500/50" />
                   <div className="h-3 w-3 rounded-full bg-success/50" />
                 </div>
-                <span className="text-xs text-muted-foreground font-mono ml-2">train_model.py — DLWAY Studio</span>
+                <span className="text-xs text-muted-foreground font-mono ml-2">train_model.py — DLWΛY Studio</span>
               </div>
               <div className="p-5 font-mono text-sm leading-relaxed overflow-hidden max-h-[420px] text-left">
                 {codePreview.split("\n").map((line, i) => (
@@ -231,7 +231,7 @@ export default function Home() {
               The whole ML workflow, one tab
             </h2>
             <p className="text-lg text-muted-foreground leading-relaxed">
-              From raw data to a deployed model — DLWAY replaces the notebook, the IDE,
+              From raw data to a deployed model — DLWΛY replaces the notebook, the IDE,
               the dashboard, and the deploy script.
             </p>
           </motion.div>
@@ -325,7 +325,7 @@ export default function Home() {
               <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
                 <Link href="/studio">
                   <Button size="lg" className="h-12 px-8 text-base gap-2 glow-primary">
-                    Launch DLWAY Studio <ArrowRight className="h-4 w-4" />
+                    Launch DLWΛY Studio <ArrowRight className="h-4 w-4" />
                   </Button>
                 </Link>
                 <Link href="/tutorials">
