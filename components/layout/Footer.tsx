@@ -37,7 +37,7 @@ export function Footer() {
           <div className="col-span-2 md:col-span-1">
             <Link
               href="/"
-              aria-label="DLWAY home"
+              aria-label="DLWΛY home"
               className="inline-block mb-4"
             >
               <Logo />
@@ -59,7 +59,7 @@ export function Footer() {
                   href={s.href}
                   target="_blank"
                   rel="noreferrer"
-                  aria-label={`DLWAY on ${s.label}`}
+                  aria-label={`DLWΛY on ${s.label}`}
                   className="h-9 w-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
                 >
                   <s.icon className="h-4 w-4" />
@@ -89,7 +89,7 @@ export function Footer() {
 
         <div className="border-t border-border mt-12 pt-8 flex flex-col md:flex-row items-center justify-between gap-4">
           <p className="text-xs text-muted-foreground">
-            © {new Date().getFullYear()} DLWAY. All rights reserved.
+            © {new Date().getFullYear()} DLWΛY. All rights reserved.
           </p>
           <span className="text-xs text-muted-foreground">
             Version v{version.version} • {version.commit}

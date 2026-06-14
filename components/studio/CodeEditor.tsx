@@ -655,7 +655,7 @@ function ProjectOpenScreen({
         <div className="text-center mb-8">
           <div className="inline-flex items-center gap-2.5 mb-4">
             <LogoMark className="h-8 w-8" />
-            <h1 className="font-display text-2xl font-bold text-foreground tracking-[0.08em]">DLWAY</h1>
+            <h1 className="font-display text-2xl font-bold text-foreground tracking-[0.08em]">DLWΛY</h1>
           </div>
           <p className="text-sm text-muted-foreground">Open a project from your local machine or start with a template</p>
         </div>

@@ -12,17 +12,25 @@ import {
 } from "lucide-react";
 
 const team = [
-  { name: "Dr. Sarah Chen", role: "CEO & Co-Founder", bg: "Former Google Brain researcher with 12+ years in deep learning and neural architecture search.", initials: "SC" },
-  { name: "Marcus Rodriguez", role: "CTO & Co-Founder", bg: "Ex-Meta AI infrastructure lead. Built distributed training systems serving millions of models.", initials: "MR" },
-  { name: "Emily Nakamura", role: "Head of Product", bg: "Previously VP Product at Databricks. Expert in developer tools and data platform UX.", initials: "EN" },
-  { name: "David Okonkwo", role: "Lead Engineer", bg: "WebGPU contributor, ex-NVIDIA. Pioneered browser-based GPU compute for ML workloads.", initials: "DO" },
+  {
+    name: "Muhammad Wasif Shakeel",
+    role: "Co-Founder",
+    bg: "Data Science student and full-stack developer with experience in machine learning, web development, and AI-powered applications.",
+    initials: "MWS"
+  },
+  {
+    name: "Muhammad Muntazar",
+    role: "Co-Founder",
+    bg: "Data science student passionate about AI, software engineering, and building accessible developer tools.",
+    initials: "MM"
+  },
 ];
 
 const values = [
   { icon: Target, title: "Mission-Driven", desc: "We're on a mission to democratize AI development by removing infrastructure barriers that hold back innovation." },
   { icon: Lightbulb, title: "Innovation First", desc: "Pushing browser-based ML capabilities to their absolute limits — from WebGPU training to in-browser model deployment." },
   { icon: Users, title: "Community-Centric", desc: "Built with and for the open-source ML community. Every feature is shaped by real developer feedback." },
-  { icon: Globe, title: "Accessible Globally", desc: "No GPU? No problem. Train, fine-tune, and deploy models from any device, anywhere in the world." },
+  { icon: Globe, title: "Accessible Globally", desc: "Train, fine-tune, and deploy models from any device, anywhere in the world." },
 ];
 
 const capabilities = [
@@ -35,11 +43,8 @@ const capabilities = [
 ];
 
 const milestones = [
-  { year: "2023", event: "DLWAY founded with a vision for browser-based ML" },
-  { year: "2023", event: "First public beta with 500 early adopters" },
-  { year: "2024", event: "WebGPU training engine launched — 10x faster inference" },
-  { year: "2024", event: "10,000+ developers building models in-browser" },
-  { year: "2025", event: "v2.0 released with Visual Model Builder & Data Hub" },
+  { year: "2026", event: "DLWΛY founded with a vision for browser-based ML" },
+  { year: "2026", event: "Expanded the platform with a desktop IDE to unlock the full power of CUDA-accelerated training and inference" },
 ];
 
 const About = () => (
@@ -64,13 +69,13 @@ const About = () => (
             <span className="gradient-text">AI development.</span>
           </h1>
           <p className="text-lg md:text-xl text-muted-foreground leading-relaxed max-w-3xl mb-8">
-            We believe the next breakthrough in AI shouldn't require a $10,000 GPU rig or a PhD in DevOps.
-            DLWAY brings professional-grade machine learning tools directly to your browser —
-            completely free, forever.
+            We believe experimenting with AI shouldn't require complex setup, expensive infrastructure,
+            or hours spent configuring tools. DLWΛY makes machine learning workflows accessible directly
+            from the browser while leveraging modern computing resources behind the scenes.
           </p>
           <Link href="/studio">
             <Button size="lg" className="bg-primary text-primary-foreground hover:bg-primary/90 gap-2 h-12 px-6">
-              Try DLWAY Free <ArrowRight className="h-4 w-4" />
+              Try DLWΛY Free <ArrowRight className="h-4 w-4" />
             </Button>
           </Link>
         </motion.div>
@@ -163,7 +168,7 @@ const About = () => (
           className="mb-12"
         >
           <h2 className="text-3xl md:text-4xl font-bold mb-4">Our Journey</h2>
-          <p className="text-muted-foreground">Key milestones in the DLWAY story.</p>
+          <p className="text-muted-foreground">Key milestones in the DLWΛY story.</p>
         </motion.div>
         <div className="space-y-0">
           {milestones.map((m, i) => (
@@ -200,7 +205,7 @@ const About = () => (
         >
           <h2 className="text-3xl md:text-4xl font-bold mb-4">The Team</h2>
           <p className="text-muted-foreground max-w-2xl">
-            A small team of researchers, engineers, and product thinkers building the tools we wish we had.
+            Two students passionate about AI and software development, building the tools we wish we had.
           </p>
         </motion.div>
         <div className="grid md:grid-cols-2 gap-6">
@@ -237,12 +242,12 @@ const About = () => (
           Ready to build with us?
         </h2>
         <p className="text-muted-foreground mb-8">
-          DLWAY is completely free. Start building your next model in seconds.
+          Try DLWΛY for free. Start building your next model in seconds.
         </p>
         <div className="flex flex-wrap items-center justify-center gap-4">
           <Link href="/studio">
             <Button size="lg" className="bg-primary text-primary-foreground hover:bg-primary/90 gap-2 h-12 px-6">
-              Open DLWAY <ArrowRight className="h-4 w-4" />
+              Open DLWΛY <ArrowRight className="h-4 w-4" />
             </Button>
           </Link>
           <Link href="/docs">
