@@ -4,7 +4,9 @@ export interface IUser extends Document {
   userId: string;
   name: string;
   email: string;
-  passwordHash: string;
+  passwordHash: string | null;
+  provider: string;
+  providerId:  string | null;
 }
 
 export interface IRefreshToken extends Document {
@@ -18,7 +20,9 @@ export const User = mongoose.models.User ?? mongoose.model<IUser>("User",
     userId:       { type: String, required: true, unique: true }, 
     name:         { type: String, required: true },
     email:        { type: String, required: true, unique: true, lowercase: true },
-    passwordHash: { type: String, required: true },
+    passwordHash: { type: String, default: null },
+    provider:     { type: String, default: "email" },
+    providerId:   { type: String, default: null },
   })
 );
 
