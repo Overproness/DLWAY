@@ -13,12 +13,13 @@ import { Label } from "@/components/ui/label";
 import { AuthShell } from "@/components/auth/AuthShell";
 import { ArrowRight, Github, Chrome, Loader2 } from "lucide-react";
 import { useAccountStore } from "@/lib/account-store";
+import { signInWithGoogle } from "@/lib/firebase";
 
 const Login = () => {
   const router = useRouter();
-  const signIn     = useAccountStore((s) => s.signIn);
-  const loading    = useAccountStore((s) => s.loading);
-  const error      = useAccountStore((s) => s.error);
+  const signIn = useAccountStore((s) => s.signIn);
+  const loading = useAccountStore((s) => s.loading);
+  const error = useAccountStore((s) => s.error);
   const clearError = useAccountStore((s) => s.clearError);
 
   const [email, setEmail] = useState("");
@@ -30,7 +31,7 @@ const Login = () => {
     try {
       await signIn(email, password);
       router.push("/studio");
-    } catch (err){
+    } catch (err) {
       console.error("login failed:", err);
     }
   };
@@ -40,7 +41,9 @@ const Login = () => {
       <h1 className="font-display text-2xl font-bold tracking-tight mb-2">
         Welcome back
       </h1>
-      <p className="text-muted-foreground mb-8">Sign in to continue to DLWΛY.</p>
+      <p className="text-muted-foreground mb-8">
+        Sign in to continue to DLWΛY.
+      </p>
 
       {error && (
         <div className="mb-5 rounded-md bg-destructive/10 border border-destructive/20 px-4 py-3 text-sm text-destructive">
@@ -115,17 +118,29 @@ const Login = () => {
           variant="outline"
           className="h-11 gap-2"
           type="button"
-          disabled
+          onClick={() => (window.location.href = "/api/auth/oauth/github")}
           title="Coming soon"
         >
           <Github className="h-4 w-4" /> GitHub
         </Button>
         <Button
           variant="outline"
-          className="h-11 gap-2"
+          className="h-11 gap-2 w-full"
           type="button"
-          disabled
-          title="Coming soon"
+          onClick={async () => {
+            try {
+              const { idToken } = await signInWithGoogle();
+              const res = await fetch("/api/auth/google", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ idToken }),
+                credentials: "include",
+              });
+              if (res.ok) router.push("/studio");
+            } catch (err) {
+              console.error("Google sign in failed:", err);
+            }
+          }}
         >
           <Chrome className="h-4 w-4" /> Google
         </Button>

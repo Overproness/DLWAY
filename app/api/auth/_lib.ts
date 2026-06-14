@@ -1,9 +1,5 @@
 /**
  * app/api/auth/_lib.ts
- *
- * Internal helpers shared across all auth route handlers.
- * This file is NOT a route — the underscore prefix prevents Next.js from
- * treating it as a handler.
  */
 
 import { NextResponse } from "next/server";
@@ -16,13 +12,13 @@ import {
 export { findUserByEmail, findUserById, createUser,
          saveRefreshToken, deleteRefreshToken, isRefreshTokenValid };
 
-// ─── In-memory stores (replace with Prisma / Drizzle / etc.) ─────────────────
+// ─── Types ────────────────────────────────────────────────────────────────────
 
 export interface StoredUser {
-  id: string;
-  name: string;
-  email: string;
-  passwordHash: string;
+  id:           string;
+  name:         string;
+  email:        string;
+  passwordHash: string | null;  // null for OAuth users
 }
 
 // ─── Environment ──────────────────────────────────────────────────────────────
@@ -47,8 +43,15 @@ export async function verifyPassword(plain: string, hash: string): Promise<boole
 
 // ─── JWT (Web Crypto) ─────────────────────────────────────────────────────────
 
-const ACCESS_TTL_S  = 15 * 60;           // 15 minutes
-const REFRESH_TTL_S = 7 * 24 * 60 * 60;  // 7 days
+const ACCESS_TTL_S  = 15 * 60;
+const REFRESH_TTL_S = 7 * 24 * 60 * 60;
+
+function toArrayBuffer(encoded: Uint8Array): ArrayBuffer {
+  return encoded.buffer.slice(
+    encoded.byteOffset,
+    encoded.byteOffset + encoded.byteLength
+  ) as ArrayBuffer;
+}
 
 function b64url(buf: ArrayBuffer): string {
   return Buffer.from(buf).toString("base64")
@@ -58,17 +61,13 @@ function b64url(buf: ArrayBuffer): string {
 }
 
 function b64urlStr(str: string): string {
-  const encoded = new TextEncoder().encode(str);
-  return b64url(encoded.buffer.slice(
-    encoded.byteOffset,
-    encoded.byteOffset + encoded.byteLength
-  ) as ArrayBuffer);
+  return b64url(toArrayBuffer(new TextEncoder().encode(str)));
 }
 
 async function importKey(secret: string): Promise<CryptoKey> {
   return crypto.subtle.importKey(
     "raw",
-    new TextEncoder().encode(secret).buffer as ArrayBuffer,
+    toArrayBuffer(new TextEncoder().encode(secret)),  // ← fixed
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign", "verify"]
@@ -84,7 +83,7 @@ async function signJwt(payload: object, secret: string, ttlSeconds: number): Pro
   const sig    = await crypto.subtle.sign(
     "HMAC",
     key,
-    new TextEncoder().encode(`${header}.${body}`).buffer as ArrayBuffer,
+    toArrayBuffer(new TextEncoder().encode(`${header}.${body}`)),  // ← fixed
   );
   return `${header}.${body}.${b64url(sig)}`;
 }
@@ -92,38 +91,33 @@ async function signJwt(payload: object, secret: string, ttlSeconds: number): Pro
 async function verifyJwt(token: string, secret: string): Promise<Record<string, unknown> | null> {
   try {
     const parts = token.split(".");
-    if (parts.length !== 3) {
-      console.error("❌ Invalid token parts:", parts.length);
-      return null;
-    }
+    if (parts.length !== 3) return null;
 
     const [headerB64, bodyB64, sigB64] = parts;
-
     const key = await importKey(secret);
 
-    const sigBytes = Buffer.from(
-      sigB64.replace(/-/g, "+").replace(/_/g, "/"),
-      "base64"
-    );
-
-    const message = new TextEncoder().encode(`${headerB64}.${bodyB64}`);
+    const sigBytes = Buffer.from(sigB64.replace(/-/g, "+").replace(/_/g, "/"), "base64");
+    const message  = new TextEncoder().encode(`${headerB64}.${bodyB64}`);
 
     const valid = await crypto.subtle.verify(
       "HMAC",
       key,
-      sigBytes.buffer.slice(sigBytes.byteOffset, sigBytes.byteOffset + sigBytes.byteLength),
-      message.buffer.slice(message.byteOffset, message.byteOffset + message.byteLength)
+      toArrayBuffer(sigBytes),   // ← fixed
+      toArrayBuffer(message),    // ← fixed
     );
 
     if (!valid) return null;
 
-    const bodyJson = Buffer.from(bodyB64.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf-8");
+    const bodyJson = Buffer.from(
+      bodyB64.replace(/-/g, "+").replace(/_/g, "/"),
+      "base64"
+    ).toString("utf-8");
+
     const payload = JSON.parse(bodyJson);
-    if (payload.exp < Date.now() / 1000) {
-      return null;
-    }
+    if (payload.exp < Date.now() / 1000) return null;
+
     return payload;
-  } catch (err) {
+  } catch {
     return null;
   }
 }
@@ -131,24 +125,22 @@ async function verifyJwt(token: string, secret: string): Promise<Record<string, 
 // ─── Token pair ───────────────────────────────────────────────────────────────
 
 interface TokenClaims {
-  sub: string;
+  sub:   string;
   email: string;
-  name: string;
+  name:  string;
 }
 
 export interface IssuedTokens {
-  accessToken: string;
+  accessToken:  string;
   refreshToken: string;
-  expiresAt: number; // unix ms
+  expiresAt:    number;
 }
 
 export async function signTokens(claims: TokenClaims): Promise<IssuedTokens> {
   const [accessToken, refreshToken] = await Promise.all([
-    signJwt(claims, requireEnv("JWT_SECRET"), ACCESS_TTL_S),
+    signJwt(claims,           requireEnv("JWT_SECRET"),         ACCESS_TTL_S),
     signJwt({ sub: claims.sub }, requireEnv("JWT_REFRESH_SECRET"), REFRESH_TTL_S),
   ]);
-
-  const refreshSecret = requireEnv("JWT_REFRESH_SECRET");
 
   await saveRefreshToken(refreshToken, claims.sub);
 
@@ -174,6 +166,7 @@ export async function verifyRefreshToken(
   if (!payload) return null;
   return payload as unknown as { sub: string };
 }
+
 // ─── Cookie helper ────────────────────────────────────────────────────────────
 
 const COOKIE_NAME = "dlway_refresh";
@@ -181,27 +174,26 @@ const COOKIE_NAME = "dlway_refresh";
 export function setRefreshCookie(res: NextResponse, token: string): void {
   res.cookies.set(COOKIE_NAME, token, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure:   process.env.NODE_ENV === "production",
     sameSite: "lax",
-    path: "/",
-    maxAge: REFRESH_TTL_S,
+    path:     "/",
+    maxAge:   REFRESH_TTL_S,
   });
 }
 
 // ─── Validation ───────────────────────────────────────────────────────────────
 
 interface SignUpBody {
-  name: string;
-  email: string;
+  name:     string;
+  email:    string;
   password: string;
 }
 
 type ValidationResult<T> =
-  | { ok: true; data: T }
+  | { ok: true;  data:  T }
   | { ok: false; error: string };
 
-
-  export function validateSignUpBody(body: unknown): ValidationResult<SignUpBody> {
+export function validateSignUpBody(body: unknown): ValidationResult<SignUpBody> {
   if (!body || typeof body !== "object") {
     return { ok: false, error: "Invalid request body." };
   }
