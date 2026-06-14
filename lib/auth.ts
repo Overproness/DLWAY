@@ -40,8 +40,14 @@ export interface AuthUser {
 export function decodeToken(token: string): JWTPayload | null {
   try {
     const [, payloadB64] = token.split(".");
-    const json = atob(payloadB64.replace(/-/g, "+").replace(/_/g, "/"));
-    return JSON.parse(json) as JWTPayload;
+    const base64 = payloadB64.replace(/-/g, "+").replace(/_/g, "/");
+    let json: string;
+    if (typeof atob === "function") {
+      json = atob(base64);
+    } else {
+      json = Buffer.from(base64, "base64").toString("utf-8");
+    }
+    return JSON.parse(json);
   } catch {
     return null;
   }
