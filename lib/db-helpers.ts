@@ -23,6 +23,46 @@ export async function createUser(user: Omit<StoredUser, "id"> & { id?: string })
   return { id: u.userId as string, name: u.name as string, email: u.email as string, passwordHash: u.passwordHash as string };
 }
 
+// ─── OAuth ────────────────────────────────────────────────────────────────────
+
+interface OAuthUserInput {
+  email:      string;
+  name:       string;
+  provider:   string;
+  providerId: string;
+}
+
+export async function findOrCreateOAuthUser(
+  input: OAuthUserInput
+): Promise<{ id: string; name: string; email: string }> {
+  await connectDB();
+
+  // Existing user with this email?
+  const existing = await User.findOne({ email: input.email.toLowerCase() })
+    .lean<{ userId: string; name: string; email: string }>();
+
+  if (existing) {
+    return { id: existing.userId, name: existing.name, email: existing.email };
+  }
+
+  // Create new OAuth user — no passwordHash
+  const userId  = crypto.randomUUID();
+  const created = await User.create({
+    userId,
+    name:         input.name,
+    email:        input.email.toLowerCase(),
+    passwordHash: null,
+    provider:     input.provider,
+    providerId:   input.providerId,
+  });
+
+  return {
+    id:    created.userId as string,
+    name:  created.name   as string,
+    email: created.email  as string,
+  };
+}
+
 const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
 
 export async function saveRefreshToken(token: string, userId: string): Promise<void> {

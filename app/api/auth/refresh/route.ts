@@ -16,7 +16,7 @@ import {
   setRefreshCookie,
   isRefreshTokenValid,
   findUserById,
-  deleteRefreshToken
+  deleteRefreshToken,
 } from "@/app/api/auth/_lib";
 
 const COOKIE = "dlway_refresh";
@@ -32,11 +32,17 @@ export async function POST(req: NextRequest) {
     const payload = await verifyRefreshToken(token);
 
     if (!payload) {
-      return NextResponse.json({ error: "Invalid or expired refresh token." }, { status: 401 });
+      return NextResponse.json(
+        { error: "Invalid or expired refresh token." },
+        { status: 401 },
+      );
     }
 
-    if (!isRefreshTokenValid(token)) {
-      return NextResponse.json({ error: "Refresh token already used." }, { status: 401 });
+    if (!(await isRefreshTokenValid(token))) {
+      return NextResponse.json(
+        { error: "Refresh token already used." },
+        { status: 401 },
+      );
     }
 
     const user = await findUserById(payload.sub);
@@ -51,13 +57,14 @@ export async function POST(req: NextRequest) {
       name: user.name,
     });
 
-
     const res = NextResponse.json({ accessToken, expiresAt });
     setRefreshCookie(res, refreshToken);
     return res;
-
   } catch (err) {
     console.error("refresh error:", err);
-    return NextResponse.json({ error: "Internal server error." }, { status: 500 });
+    return NextResponse.json(
+      { error: "Internal server error." },
+      { status: 500 },
+    );
   }
 }

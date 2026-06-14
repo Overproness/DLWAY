@@ -38,9 +38,18 @@ export async function POST(req: NextRequest) {
   // to avoid leaking which emails are registered.
   const INVALID = "Invalid email or password.";
 
+
+
   if (!user) {
     return NextResponse.json({ error: INVALID }, { status: 401 });
   }
+
+  // After finding the user, add this check:
+  if (!user.passwordHash) {
+    // This account was created via OAuth — no password set
+    return NextResponse.json({ error: INVALID }, { status: 401 });
+  }
+
 
   const valid = await verifyPassword(password, user.passwordHash);
   if (!valid) {
