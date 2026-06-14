@@ -45,7 +45,7 @@ export async function GET(req: NextRequest) {
 
     // 4. Issue tokens (same as email login)
     const tokens = await signTokens({ sub: user.id, email: user.email, name: user.name });
-    const res = NextResponse.redirect(`${process.env.NEXT_PUBLIC_APP_URL}/dashboard`);
+    const res = NextResponse.redirect(`${process.env.NEXT_PUBLIC_APP_URL}/studio`);
     setRefreshCookie(res, tokens.refreshToken);
     res.cookies.set("dlway_access", tokens.accessToken, {
       httpOnly: true,
