@@ -24,14 +24,12 @@ const COOKIE = "dlway_refresh";
 export async function POST(req: NextRequest) {
   try {
     const token = req.cookies.get(COOKIE)?.value;
-    console.log("Refresh token from cookie:", token ? "present" : "missing");
 
     if (!token) {
       return NextResponse.json({ error: "No refresh token." }, { status: 401 });
     }
 
     const payload = await verifyRefreshToken(token);
-    console.log("verifyRefreshToken payload:", payload);
 
     if (!payload) {
       return NextResponse.json({ error: "Invalid or expired refresh token." }, { status: 401 });
@@ -52,6 +50,7 @@ export async function POST(req: NextRequest) {
       email: user.email,
       name: user.name,
     });
+
 
     const res = NextResponse.json({ accessToken, expiresAt });
     setRefreshCookie(res, refreshToken);
