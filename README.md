@@ -2,9 +2,9 @@
 
 <br/>
 
-<img src="app/icon.svg" alt="DLWAY logo" width="64" height="64" />
+<img src="app/icon.svg" alt="DLWΛY logo" width="64" height="64" />
 
-# DLWAY
+# DLWΛY
 
 **Deep learning, your way. A professional-grade AI/ML workspace - entirely in your browser.**
 
@@ -21,9 +21,9 @@
 
 ---
 
-## What is DLWAY?
+## What is DLWΛY?
 
-DLWAY is a **fully in-browser deep learning workspace** — think VS Code meets Google Colab, but with zero setup and no server dependencies. It combines a Monaco-powered code editor, a visual neural network builder, an interactive data hub, and real-time training dashboards into a single, cohesive application that runs entirely client-side.
+DLWΛY is a **fully in-browser deep learning workspace** — think VS Code meets Google Colab, but with zero setup and no server dependencies. It combines a Monaco-powered code editor, a visual neural network builder, an interactive data hub, and real-time training dashboards into a single, cohesive application that runs entirely client-side.
 
 ### Why browser-native?
 
@@ -162,9 +162,9 @@ Fully customisable editor experience:
 ## Architecture
 
 ```
-dlway/
+DLWΛY/
 +-- public/
-|   +-- favicon.svg            # DLWAY brand mark
+|   +-- favicon.svg            # DLWΛY brand mark
 |   +-- pyodide-worker.js      # Pyodide (Python/WASM) Web Worker
 |   +-- tfjs-worker.js         # TensorFlow.js training Web Worker
 |   +-- js-sandbox-worker.js   # Isolated JS execution sandbox Worker
@@ -190,7 +190,7 @@ dlway/
     |
     +-- components/
     |   +-- brand/
-    |   |   +-- Logo.tsx              # DLWAY logo mark + wordmark
+    |   |   +-- Logo.tsx              # DLWΛY logo mark + wordmark
     |   |
     |   +-- auth/
     |   |   +-- AuthShell.tsx         # Shared two-panel auth layout
@@ -237,7 +237,7 @@ dlway/
 
 ## Runtime Architecture
 
-DLWAY uses a **Web Worker-per-runtime** architecture to keep the UI thread responsive during heavy computation:
+DLWΛY uses a **Web Worker-per-runtime** architecture to keep the UI thread responsive during heavy computation:
 
 ```
 Main Thread (React UI)
@@ -261,7 +261,7 @@ The **Copilot panel** streams AI responses using the Fetch API + ReadableStream 
 
 ## Brand & Design System
 
-DLWAY ships with a token-driven design system defined in [`src/index.css`](src/index.css):
+DLWΛY ships with a token-driven design system defined in [`src/index.css`](src/index.css):
 
 | Token | Role |
 |---|---|
@@ -310,8 +310,8 @@ The logo mark — a white "W" stroke reading as a gradient-descent trajectory on
 
 ```bash
 # Clone the repository
-git clone https://github.com/Overproness/dlway.git
-cd dlway
+git clone https://github.com/Overproness/DLWΛY.git
+cd DLWΛY
 
 # Install dependencies
 npm install
@@ -392,7 +392,7 @@ The app supports three themes:
 - **Dark** — near-black UI optimised for long coding sessions
 - **Light** — clean light mode
 
-Toggle with the theme button in the navbar (marketing pages) or the top-right corner of the Studio. The preference is persisted to `localStorage` under the `dlway-theme` key (legacy preferences are migrated automatically).
+Toggle with the theme button in the navbar (marketing pages) or the top-right corner of the Studio. The preference is persisted to `localStorage` under the `DLWΛY-theme` key (legacy preferences are migrated automatically).
 
 CSS custom properties for the full design token set are defined in `src/index.css`, with Studio-specific tokens (sidebar, panel, border colours) scoped under the `.dark` and `html` selectors.
 

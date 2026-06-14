@@ -47,7 +47,7 @@ export function Navbar() {
 return (
     <header className="fixed top-0 left-0 right-0 z-50 glass-strong">
       <nav className="container mx-auto flex h-16 items-center justify-between px-6" aria-label="Main">
-        <Link href="/" aria-label="DLWAY home">
+        <Link href="/" aria-label="DLWΛY home">
           <Logo />
         </Link>
 

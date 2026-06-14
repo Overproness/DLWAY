@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 
 /**
- * DLWAY brand mark — a "W" stroke that doubles as a gradient-descent
+ * DLWΛY brand mark — a "W" stroke that doubles as a gradient-descent
  * trajectory, set on an iris→orchid gradient tile.
  */
 export function LogoMark({ className }: { className?: string }) {
@@ -14,12 +14,12 @@ export function LogoMark({ className }: { className?: string }) {
       aria-hidden="true"
     >
       <defs>
-        <linearGradient id="dlway-mark-gradient" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+        <linearGradient id="DLWΛY-mark-gradient" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
           <stop stopColor="#6C47FF" />
           <stop offset="1" stopColor="#C84BE7" />
         </linearGradient>
       </defs>
-      <rect width="32" height="32" rx="8" fill="url(#dlway-mark-gradient)" />
+      <rect width="32" height="32" rx="8" fill="url(#DLWΛY-mark-gradient)" />
       <path
         d="M8.5 11L12.25 21L16 13.5L19.75 21L23.5 11"
         stroke="white"
@@ -50,7 +50,7 @@ export function Logo({ className, markClassName, wordClassName, markOnly = false
             wordClassName
           )}
         >
-          DLWAY
+          DLWΛY
         </span>
       )}
     </span>

@@ -102,8 +102,8 @@ export default function Contact() {
                   </div>
                   <div>
                     <p className="text-xs font-semibold">General Inquiries</p>
-                    <a href="mailto:hello@dlway.dev" className="text-xs text-muted-foreground hover:text-primary transition-colors">
-                      hello@dlway.dev
+                    <a href="mailto:hello@DLWΛY.dev" className="text-xs text-muted-foreground hover:text-primary transition-colors">
+                      hello@DLWΛY.dev
                     </a>
                   </div>
                 </div>
@@ -115,8 +115,8 @@ export default function Contact() {
                   </div>
                   <div>
                     <p className="text-xs font-semibold">Support</p>
-                    <a href="mailto:support@dlway.dev" className="text-xs text-muted-foreground hover:text-primary transition-colors">
-                      support@dlway.dev
+                    <a href="mailto:support@DLWΛY.dev" className="text-xs text-muted-foreground hover:text-primary transition-colors">
+                      support@DLWΛY.dev
                     </a>
                   </div>
                 </div>

@@ -139,14 +139,14 @@ export const EXTENSION_REGISTRY: StudioExtension[] = [
     readme: "# Prettier\n\nLoads the Prettier standalone bundle and registers it as the document formatting provider for JS, TS, JSON, CSS and Markdown.\n\n- Run **Format Document** (⇧⌥F or the command palette)\n- Or enable **Format on Save** in Settings → Editor\n\nThe formatter runs entirely in your browser.",
   },
   {
-    id: "studio.material-file-icons", name: "Material File Icons", publisher: "DLWAY",
+    id: "studio.material-file-icons", name: "Material File Icons", publisher: "DLWΛY",
     description: "Colorful material-style file icons for the Explorer tree.",
     version: "1.2.0", category: "Other", tags: ["icons", "theme", "explorer"],
     kind: "icons",
     readme: "# Material File Icons\n\nReplaces the default monochrome Explorer icons with colorful material-style badges per file type. Takes effect immediately in the Explorer and editor tabs.",
   },
   {
-    id: "studio.auto-save", name: "Auto Save", publisher: "DLWAY",
+    id: "studio.auto-save", name: "Auto Save", publisher: "DLWΛY",
     description: "Automatically saves modified files every 15 seconds (writes to disk when a real folder is open).",
     version: "1.0.0", category: "Other", tags: ["save", "productivity"],
     kind: "utility",

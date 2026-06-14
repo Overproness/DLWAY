@@ -20,11 +20,11 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     if (typeof window === "undefined") return "system";
     // Migrate preference saved under the pre-rebrand key
     const legacy = localStorage.getItem("ai-studio-theme");
-    if (legacy && !localStorage.getItem("dlway-theme")) {
-      localStorage.setItem("dlway-theme", legacy);
+    if (legacy && !localStorage.getItem("DLWΛY-theme")) {
+      localStorage.setItem("DLWΛY-theme", legacy);
       localStorage.removeItem("ai-studio-theme");
     }
-    return (localStorage.getItem("dlway-theme") as Theme) || "system";
+    return (localStorage.getItem("DLWΛY-theme") as Theme) || "system";
   });
 
   const resolvedTheme = theme === "system" ? getSystemTheme() : theme;
@@ -33,7 +33,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     const root = document.documentElement;
     root.classList.remove("light", "dark");
     root.classList.add(resolvedTheme);
-    localStorage.setItem("dlway-theme", theme);
+    localStorage.setItem("DLWΛY-theme", theme);
   }, [theme, resolvedTheme]);
 
   useEffect(() => {
