@@ -352,10 +352,10 @@ const Studio = () => {
       {/* Top Bar */}
       <header className="h-12 bg-studio-panel border-b border-studio-border flex items-center justify-between px-3 shrink-0">
         <div className="flex items-center gap-3">
-          <Link href="/" className="flex items-center gap-1.5" aria-label="DLWAY home">
+          <Link href="/" className="flex items-center gap-1.5" aria-label="DLWΛY home">
             <LogoMark className="h-6 w-6" />
           </Link>
-          <span className="text-xs font-display font-semibold tracking-[0.08em] text-muted-foreground hidden sm:inline">DLWAY</span>
+          <span className="text-xs font-display font-semibold tracking-[0.08em] text-muted-foreground hidden sm:inline">DLWΛY</span>
           <ChevronLeft className="h-3 w-3 text-muted-foreground/40 hidden sm:inline" />
           <span className="text-xs text-muted-foreground hidden sm:inline">my-project</span>
         </div>

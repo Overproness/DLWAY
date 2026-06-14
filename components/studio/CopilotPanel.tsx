@@ -99,7 +99,7 @@ export function CopilotPanel({ editorRef, activeFile, fileContent, onClose }: Co
     setIsLoading(true);
     setShowQuickActions(false);
 
-    const systemPrompt = `You are an AI coding assistant embedded in the DLWAY IDE for deep learning and ML.
+    const systemPrompt = `You are an AI coding assistant embedded in the DLWΛY IDE for deep learning and ML.
 The user is working on: ${activeFile || "unknown file"}
 Current file content:
 \`\`\`python

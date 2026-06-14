@@ -22,7 +22,7 @@ const Login = () => {
   return (
     <AuthShell>
       <h1 className="font-display text-2xl font-bold tracking-tight mb-2">Welcome back</h1>
-      <p className="text-muted-foreground mb-8">Sign in to continue to DLWAY.</p>
+      <p className="text-muted-foreground mb-8">Sign in to continue to DLWΛY.</p>
 
       <form onSubmit={handleLogin} className="space-y-5">
         <div className="space-y-2">
@@ -78,7 +78,7 @@ const Login = () => {
       </div>
 
       <p className="text-center text-sm text-muted-foreground mt-8">
-        New to DLWAY?{" "}
+        New to DLWΛY?{" "}
         <Link href="/signup" className="text-primary hover:underline font-medium">Create an account</Link>
       </p>
     </AuthShell>

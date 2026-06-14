@@ -100,7 +100,7 @@ function predict(){document.getElementById('result').textContent='Predicted: 7 (
         const tfjs = {
           modelTopology: mockModelArchitecture,
           format: "layers-model",
-          generatedBy: "DLWAY v2.0",
+          generatedBy: "DLWΛY v2.0",
           convertedBy: "TensorFlow.js Converter v4.0",
         };
         downloadFile(JSON.stringify(tfjs, null, 2), "model.json", "application/json");
