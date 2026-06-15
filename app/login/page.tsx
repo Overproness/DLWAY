@@ -130,13 +130,13 @@ const Login = () => {
           onClick={async () => {
             try {
               const { idToken } = await signInWithGoogle();
-              const res = await fetch("/api/auth/google", {
+              await fetch("/api/auth/google", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ idToken }),
                 credentials: "include",
               });
-              if (res.ok) router.push("/studio");
+              window.location.href = "/studio";
             } catch (err) {
               console.error("Google sign in failed:", err);
             }
