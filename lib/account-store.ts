@@ -228,6 +228,7 @@ interface AuthState {
 // ── Internal helpers ──────────────────────────────────────────────────────────
 
 let _refreshTimer: ReturnType<typeof setTimeout> | null = null;
+let _rehydrating: Promise<void> | null = null;
 
 function scheduleRefresh(
   expiresAt: number,
@@ -302,6 +303,9 @@ export const useAccountStore = create<AuthState>((set, get) => ({
       applyTokens(set, tokens);
       scheduleRefresh(tokens.expiresAt, get().rehydrate);
       logActivity("Signed in");
+      // Fetch the full profile (plan, usage, connected services) so the
+      // AccountPanel has data to display without waiting for a re-mount.
+      await get().fetchProfile();
     } catch (err) {
       const message = err instanceof Error ? err.message : "Sign in failed.";
       set({ loading: false, error: message });
@@ -316,6 +320,7 @@ export const useAccountStore = create<AuthState>((set, get) => ({
       applyTokens(set, tokens);
       scheduleRefresh(tokens.expiresAt, get().rehydrate);
       logActivity("Created account");
+      await get().fetchProfile();
     } catch (err) {
       const message = err instanceof Error ? err.message : "Sign up failed.";
       set({ loading: false, error: message });
@@ -332,22 +337,34 @@ export const useAccountStore = create<AuthState>((set, get) => ({
   },
 
   rehydrate: async () => {
-    try {
-      const res = await fetch("/api/auth/status");
-      if (!res.ok) throw new Error("status check failed");
-      const { authenticated } = await res.json();
+    // Deduplicate concurrent rehydrate calls — if one is already in flight,
+    // every caller shares the same promise so the refresh token rotates once.
+    if (_rehydrating) return _rehydrating;
 
-      if (!authenticated) {
+    _rehydrating = (async () => {
+      try {
+        const res = await fetch("/api/auth/status", { credentials: "include" });
+        if (!res.ok) throw new Error("status check failed");
+        const { authenticated } = await res.json();
+
+        if (!authenticated) {
+          set({ user: null, accessToken: null, expiresAt: null, loading: false });
+          return;
+        }
+
+        const tokens = await refreshAccessToken();
+        applyTokens(set, tokens);
+        scheduleRefresh(tokens.expiresAt, get().rehydrate);
+        // Fetch full profile after successful rehydration
+        await get().fetchProfile();
+      } catch {
         set({ user: null, accessToken: null, expiresAt: null, loading: false });
-        return;
+      } finally {
+        _rehydrating = null;
       }
+    })();
 
-      const tokens = await refreshAccessToken();
-      applyTokens(set, tokens);
-      scheduleRefresh(tokens.expiresAt, get().rehydrate);
-    } catch {
-      set({ user: null, accessToken: null, expiresAt: null, loading: false });
-    }
+    return _rehydrating;
   },
 
   getValidToken: async () => {

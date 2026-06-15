@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { verifyRefreshToken, isRefreshTokenValid } from "@/app/api/auth/_lib";
 import { logger } from "@/lib/logger";
 
 export async function GET(req: NextRequest) {
@@ -10,17 +11,34 @@ export async function GET(req: NextRequest) {
       "Auth status check",
     );
 
-    const hasRefresh = req.cookies.has("dlway_refresh");
+    const token = req.cookies.get("dlway_refresh")?.value;
+
+    if (!token) {
+      return NextResponse.json({ authenticated: false });
+    }
+
+    // Verify JWT signature + expiry
+    const payload = await verifyRefreshToken(token);
+    if (!payload) {
+      return NextResponse.json({ authenticated: false });
+    }
+
+    // Verify it's still in the DB (not rotated/reused)
+    const valid = await isRefreshTokenValid(token);
+    if (!valid) {
+      return NextResponse.json({ authenticated: false });
+    }
 
     logger.info(
       {
-        authenticated: hasRefresh,
+        userId: payload.sub,
+        authenticated: true,
         durationMs: Date.now() - start,
       },
       "Auth status resolved",
     );
 
-    return NextResponse.json({ authenticated: hasRefresh });
+    return NextResponse.json({ authenticated: true });
   } catch (err) {
     logger.error(
       { err, route: "/api/auth/status" },
