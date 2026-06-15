@@ -56,7 +56,8 @@ export async function POST(req: NextRequest) {
     // 4. Persist user
     const id = crypto.randomUUID();
 
-    const user = await createUser({
+    await createUser({
+      id,
       name,
       email,
       passwordHash,
