@@ -1,18 +1,3 @@
-    /**
- * app/api/auth/signup/route.ts
- *
- * POST /api/auth/signup
- * Body: { name, email, password }
- *
- * - Validates input
- * - Checks for duplicate email
- * - Hashes password with bcrypt
- * - Issues access token (JWT, 15 min) + refresh token (JWT, 7 days, httpOnly cookie)
- *
- * Storage: uses a simple in-memory Map for now — swap `userDb` and
- * `refreshTokenDb` for your real database (Prisma, Drizzle, etc.).
- */
-
 import { NextRequest, NextResponse } from "next/server";
 import {
   hashPassword,
@@ -22,42 +7,102 @@ import {
   createUser,
   findUserByEmail
 } from "@/app/api/auth/_lib";
+import { logger } from "@/lib/logger";
 
 export async function POST(req: NextRequest) {
-  // 1. Parse + validate body
-  const body = await req.json().catch(() => null);
-  const validation = validateSignUpBody(body);
-  if (!validation.ok) {
-    return NextResponse.json({ error: validation.error }, { status: 400 });
-  }
+  const start = Date.now();
 
-  const { name, email, password } = validation.data;
+  try {
+    logger.info({ route: "/api/auth/signup" }, "Signup request received");
 
-  // 2. Duplicate check
-  const existing = await findUserByEmail(email);
-  if (existing) {
+    // 1. Parse + validate body
+    const body = await req.json().catch(() => null);
+
+    const validation = validateSignUpBody(body);
+    if (!validation.ok) {
+      logger.warn(
+        { error: validation.error },
+        "Signup validation failed"
+      );
+
+      return NextResponse.json(
+        { error: validation.error },
+        { status: 400 }
+      );
+    }
+
+    const { name, email, password } = validation.data;
+
+    logger.info({ email }, "Signup payload validated");
+
+    // 2. Duplicate check
+    const existing = await findUserByEmail(email);
+
+    if (existing) {
+      logger.warn({ email }, "Signup blocked - email already exists");
+
+      return NextResponse.json(
+        { error: "An account with this email already exists." },
+        { status: 409 }
+      );
+    }
+
+    logger.info({ email }, "Email is available");
+
+    // 3. Hash password
+    const passwordHash = await hashPassword(password);
+    logger.debug({ email }, "Password hashed");
+
+    // 4. Persist user
+    const id = crypto.randomUUID();
+
+    const user = await createUser({
+      name,
+      email,
+      passwordHash,
+    });
+
+    logger.info(
+      { userId: id, email },
+      "User created successfully"
+    );
+
+    // 5. Issue tokens
+    const { accessToken, refreshToken, expiresAt } =
+      await signTokens({
+        sub: id,
+        email,
+        name,
+      });
+
+    logger.debug({ userId: id }, "Tokens generated");
+
+    // 6. Set cookie
+    const res = NextResponse.json(
+      { accessToken, expiresAt },
+      { status: 201 }
+    );
+
+    setRefreshCookie(res, refreshToken);
+
+    logger.info(
+      {
+        userId: id,
+        durationMs: Date.now() - start,
+      },
+      "Signup completed"
+    );
+
+    return res;
+  } catch (err) {
+    logger.error(
+      { err, route: "/api/auth/signup" },
+      "Unexpected signup error"
+    );
+
     return NextResponse.json(
-      { error: "An account with this email already exists." },
-      { status: 409 }
+      { error: "Internal server error" },
+      { status: 500 }
     );
   }
-
-  // 3. Hash password
-  const passwordHash = await hashPassword(password);
-
-  // 4. Persist user (replace with your DB call)
-  const id = crypto.randomUUID();
-  const user = await createUser({ name, email, passwordHash });
-
-  // 5. Issue tokens
-  const { accessToken, refreshToken, expiresAt } = await signTokens({
-    sub: id,
-    email,
-    name,
-  });
-
-  // 6. Set refresh token as httpOnly cookie + return access token
-  const res = NextResponse.json({ accessToken, expiresAt }, { status: 201 });
-  setRefreshCookie(res, refreshToken);
-  return res;
 }
