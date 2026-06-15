@@ -56,7 +56,6 @@
     "framer-motion": "^12.40.0",
     "input-otp": "^1.4.2",
     "isomorphic-git": "^1.38.4",
-    "jose": "^4.15.5",
     "lucide-react": "^0.462.0",
     "mongoose": "^9.7.0",
     "next": "16.2.9",
