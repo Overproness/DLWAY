@@ -42,6 +42,7 @@ import { CommandPalette } from "@/components/studio/editor/CommandPalette";
 import { openWorkspaceFile } from "@/lib/workspace-store";
 import { getProfile } from "@/lib/account-store";
 import type { OnMount } from "@monaco-editor/react";
+import { useAccountStore } from "@/lib/account-store";
 
 type StudioView =
   | "code"
@@ -376,22 +377,18 @@ const Studio = () => {
   }, [shortcuts]);
 
   // Profile-driven header avatar
-  const [profile, setProfile] = useState({ name: "" });
-  useEffect(() => {
-    setProfile(getProfile());
-    const handler = () => setProfile(getProfile());
-    window.addEventListener("studio:profileChanged", handler);
-    return () => window.removeEventListener("studio:profileChanged", handler);
-  }, []);
+  const user    = useAccountStore((s) => s.user);
+  const profile = useAccountStore((s) => s.profile);
+
   const initials = mounted
-    ? (profile.name || "User")
+    ? (user?.name || "User")
         .split(/\s+/)
         .map((w) => w[0])
         .join("")
         .slice(0, 2)
         .toUpperCase() || "U"
     : "U";
-
+    
   const cycleTheme = () => {
     if (theme === "system") setTheme("dark");
     else if (theme === "dark") setTheme("light");
@@ -699,7 +696,7 @@ const Studio = () => {
           <button
             onClick={() => setActiveView("user")}
             className="h-7 w-7 rounded-full bg-primary/10 flex items-center justify-center hover:bg-primary/20 transition-colors"
-            title={mounted ? profile.name || "Account" : "Account"}
+            title={mounted ? user?.name || "Account" : "Account"}
             suppressHydrationWarning
           >
             <span
@@ -824,7 +821,7 @@ const Studio = () => {
             style={{ display: activeView === "user" ? "flex" : "none" }}
             className="flex-1 flex-col overflow-hidden h-full"
           >
-            <AccountPanel />
+            <AccountPanel  />
           </div>
           <div
             style={{ display: activeView === "settings" ? "flex" : "none" }}
