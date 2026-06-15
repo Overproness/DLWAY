@@ -1,14 +1,18 @@
 import mongoose, { Schema, Document } from "mongoose";
-import type { PlanType, IPlan } from "./plans";
+import type { PlanType } from "./plans";
 
 export interface IUser extends Document {
   userId: string;
   name: string;
   email: string;
   passwordHash: string | null;
+  passwordSetAt: Date | null;
   provider: string;
   providerId: string | null;
   plan: PlanType;
+  twoFactorEnabled: boolean;
+  twoFactorMethod: "authenticator" | "email" | null;
+  twoFactorSecret: string | null;
   usage: {
     apiCalls: number;
     storageGb: number;
@@ -31,9 +35,13 @@ const UserSchema = new Schema<IUser>({
   name:         { type: String, required: true },
   email:        { type: String, required: true, unique: true, lowercase: true },
   passwordHash: { type: String, default: null },
+  passwordSetAt:{ type: Date, default: null },
   provider:     { type: String, default: "email" },
   providerId:   { type: String, default: null },
   plan:         { type: String, enum: ["free", "pro", "max"], default: "free" },
+  twoFactorEnabled:  { type: Boolean, default: false },
+  twoFactorMethod:   { type: String, enum: ["authenticator", "email", null], default: null },
+  twoFactorSecret:   { type: String, default: null },
   usage: {
     apiCalls:      { type: Number, default: 0 },
     storageGb:     { type: Number, default: 0 },
@@ -70,5 +78,18 @@ export const RefreshToken =
         expiresAt: { type: Date,   required: true },
       },
       { expireAfterSeconds: 0 },
+    ),
+  );
+
+export const PasswordResetToken =
+  mongoose.models.PasswordResetToken ??
+  mongoose.model(
+    "PasswordResetToken",
+    new Schema(
+      {
+        token:     { type: String, required: true, unique: true },
+        userId:    { type: String, required: true },
+        expiresAt: { type: Date,   required: true },
+      },
     ),
   );

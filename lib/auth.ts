@@ -97,8 +97,26 @@ export async function signUp(
 export async function signIn(
   email: string,
   password: string
+): Promise<AuthTokens & { requiresTwoFactor?: boolean; twoFactorToken?: string; method?: string }> {
+  return post<AuthTokens & { requiresTwoFactor?: boolean; twoFactorToken?: string; method?: string }>("/login", { email, password });
+}
+
+/** Submit a 2FA verification code. Returns tokens on success. */
+export async function verifyTwoFactor(
+  twoFactorToken: string,
+  code: string
 ): Promise<AuthTokens> {
-  return post<AuthTokens>("/login", { email, password });
+  return post<AuthTokens>("/2fa/verify", { twoFactorToken, code });
+}
+
+/** Request a password reset email. */
+export async function forgotPassword(email: string): Promise<{ ok: boolean; message: string }> {
+  return post("/forgot-password", { email });
+}
+
+/** Reset password with a token. */
+export async function resetPassword(token: string, password: string): Promise<{ ok: boolean; message: string }> {
+  return post("/reset-password", { token, password });
 }
 
 /**
