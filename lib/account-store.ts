@@ -195,6 +195,10 @@ interface AuthState {
   error: string | null;
   profile: {
     plan: PlanType;
+    provider: string;
+    hasPassword: boolean;
+    twoFactorEnabled: boolean;
+    twoFactorMethod: "authenticator" | "email" | null;
     usage: { apiCalls: number; storageGb: number; modelsTrained: number };
     activity: { action: string; at: number }[];
     connectedServices: {
@@ -205,7 +209,16 @@ interface AuthState {
 
   fetchProfile: () => Promise<void>;
   // ── actions ────────────────────────────────────────────────────────────────
-  signIn: (email: string, password: string) => Promise<void>;
+  signIn: (
+    email: string,
+    password: string,
+  ) => Promise<
+    AuthTokens & {
+      requiresTwoFactor?: boolean;
+      twoFactorToken?: string;
+      method?: string;
+    }
+  >;
   signUp: (name: string, email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
 
@@ -299,13 +312,19 @@ export const useAccountStore = create<AuthState>((set, get) => ({
   signIn: async (email, password) => {
     set({ loading: true, error: null });
     try {
-      const tokens = await authSignIn(email, password);
-      applyTokens(set, tokens);
-      scheduleRefresh(tokens.expiresAt, get().rehydrate);
+      const result = await authSignIn(email, password);
+
+      // If 2FA is required, don't apply tokens yet — return challenge to caller
+      if (result.requiresTwoFactor) {
+        set({ loading: false });
+        return result;
+      }
+
+      applyTokens(set, result);
+      scheduleRefresh(result.expiresAt, get().rehydrate);
       logActivity("Signed in");
-      // Fetch the full profile (plan, usage, connected services) so the
-      // AccountPanel has data to display without waiting for a re-mount.
       await get().fetchProfile();
+      return result;
     } catch (err) {
       const message = err instanceof Error ? err.message : "Sign in failed.";
       set({ loading: false, error: message });

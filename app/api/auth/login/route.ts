@@ -4,8 +4,14 @@ import {
   signTokens,
   setRefreshCookie,
   findUserByEmail,
+  signTwoFactorChallenge,
+  getUserTwoFactorInfo,
+  getTwoFactorSecret,
+  setTwoFactorSecret,
 } from "../_lib";
 import { logger } from "@/lib/logger";
+import { generateEmailCode } from "@/lib/2fa";
+import { sendTwoFactorCode } from "@/lib/email";
 
 export async function POST(req: NextRequest) {
   const start = Date.now();
@@ -55,6 +61,29 @@ export async function POST(req: NextRequest) {
 
     logger.info({ email, userId: user.id }, "Credentials verified");
 
+    // Check if 2FA is enabled for this user
+    const twoFactorInfo = await getUserTwoFactorInfo(user.id);
+
+    if (twoFactorInfo?.enabled) {
+      logger.info({ userId: user.id, method: twoFactorInfo.method }, "2FA required");
+
+      const challengeToken = await signTwoFactorChallenge(user.id);
+
+      // If email 2FA, generate + send the code now
+      if (twoFactorInfo.method === "email") {
+        const code = generateEmailCode();
+        await setTwoFactorSecret(user.id, code); // store code temporarily as "secret"
+        await sendTwoFactorCode(user.email, code);
+      }
+
+      return NextResponse.json({
+        requiresTwoFactor: true,
+        twoFactorToken: challengeToken,
+        method: twoFactorInfo.method,
+      });
+    }
+
+    // No 2FA — issue tokens directly
     const { accessToken, refreshToken, expiresAt } = await signTokens({
       sub: user.id,
       email: user.email,

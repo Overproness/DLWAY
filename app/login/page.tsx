@@ -11,30 +11,146 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { AuthShell } from "@/components/auth/AuthShell";
-import { ArrowRight, Github, Chrome, Loader2 } from "lucide-react";
+import { ArrowRight, Github, Chrome, Loader2, ShieldCheck } from "lucide-react";
 import { useAccountStore } from "@/lib/account-store";
 import { signInWithGoogle } from "@/lib/firebase";
+import { verifyTwoFactor, userFromToken } from "@/lib/auth";
+import { toast } from "sonner";
 
 const Login = () => {
   const router = useRouter();
-  const signIn = useAccountStore((s) => s.signIn);
-  const loading = useAccountStore((s) => s.loading);
-  const error = useAccountStore((s) => s.error);
-  const clearError = useAccountStore((s) => s.clearError);
-
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // 2FA state
+  const [twoFactorToken, setTwoFactorToken] = useState<string | null>(null);
+  const [twoFactorMethod, setTwoFactorMethod] = useState<"authenticator" | "email" | null>(null);
+  const [twoFactorCode, setTwoFactorCode] = useState("");
+  const [twoFactorLoading, setTwoFactorLoading] = useState(false);
+  const [twoFactorError, setTwoFactorError] = useState<string | null>(null);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    clearError();
+    setError(null);
+    setLoading(true);
     try {
-      await signIn(email, password);
+      const signIn = useAccountStore.getState().signIn;
+      const result = await signIn(email, password);
+
+      if (result.requiresTwoFactor) {
+        setTwoFactorToken(result.twoFactorToken!);
+        setTwoFactorMethod(result.method as "authenticator" | "email");
+        setLoading(false);
+        return;
+      }
+
       router.push("/studio");
     } catch (err) {
-      console.error("login failed:", err);
+      setError(err instanceof Error ? err.message : "Login failed.");
+      setLoading(false);
     }
   };
+
+  const handleTwoFactorSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!twoFactorToken || !twoFactorCode) return;
+
+    setTwoFactorLoading(true);
+    setTwoFactorError(null);
+
+    try {
+      const tokens = await verifyTwoFactor(twoFactorToken, twoFactorCode);
+
+      // Apply tokens + user to the store
+      const user = userFromToken(tokens.accessToken);
+      useAccountStore.setState({
+        user,
+        accessToken: tokens.accessToken,
+        expiresAt: tokens.expiresAt,
+        loading: false,
+        error: null,
+      });
+      // Fetch full profile
+      await useAccountStore.getState().fetchProfile();
+
+      toast.success("Signed in successfully");
+      router.push("/studio");
+    } catch (err) {
+      setTwoFactorError(
+        err instanceof Error ? err.message : "Invalid verification code.",
+      );
+    } finally {
+      setTwoFactorLoading(false);
+    }
+  };
+
+  // ── 2FA code input view ────────────────────────────────────────────────────────
+  if (twoFactorToken) {
+    return (
+      <AuthShell>
+        <h1 className="font-display text-2xl font-bold tracking-tight mb-2">
+          Two-factor authentication
+        </h1>
+        <p className="text-muted-foreground mb-8">
+          {twoFactorMethod === "authenticator"
+            ? "Enter the 6-digit code from your authenticator app."
+            : "Enter the 6-digit code sent to your email."}
+        </p>
+
+        {twoFactorError && (
+          <div className="mb-5 rounded-md bg-destructive/10 border border-destructive/20 px-4 py-3 text-sm text-destructive">
+            {twoFactorError}
+          </div>
+        )}
+
+        <form onSubmit={handleTwoFactorSubmit} className="space-y-5">
+          <div className="space-y-2">
+            <Label htmlFor="code">Verification Code</Label>
+            <Input
+              id="code"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              placeholder="000000"
+              maxLength={6}
+              value={twoFactorCode}
+              onChange={(e) => setTwoFactorCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+              className="h-11 text-center text-2xl tracking-[0.5em] font-mono"
+              disabled={twoFactorLoading}
+              required
+              autoFocus
+            />
+          </div>
+          <Button type="submit" className="w-full h-11 gap-2" disabled={twoFactorLoading || twoFactorCode.length < 6}>
+            {twoFactorLoading ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <>
+                Verify <ShieldCheck className="h-4 w-4" />
+              </>
+            )}
+          </Button>
+        </form>
+
+        <p className="text-center text-sm text-muted-foreground mt-6">
+          <button
+            type="button"
+            className="text-primary hover:underline"
+            onClick={() => {
+              setTwoFactorToken(null);
+              setTwoFactorMethod(null);
+              setTwoFactorCode("");
+              setTwoFactorError(null);
+            }}
+          >
+            Back to sign in
+          </button>
+        </p>
+      </AuthShell>
+    );
+  }
 
   return (
     <AuthShell>
@@ -69,15 +185,12 @@ const Login = () => {
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <Label htmlFor="password">Password</Label>
-            <button
-              type="button"
+            <Link
+              href="/forgot-password"
               className="text-xs text-primary hover:underline"
-              onClick={() => {
-                // TODO: wire up forgot-password flow
-              }}
             >
               Forgot password?
-            </button>
+            </Link>
           </div>
           <Input
             id="password"
