@@ -52,6 +52,7 @@
     "embla-carousel-react": "^8.6.0",
     "fflate": "^0.8.3",
     "firebase": "^12.14.0",
+    "firebase-admin": "^11.11.1",
     "framer-motion": "^12.40.0",
     "input-otp": "^1.4.2",
     "isomorphic-git": "^1.38.4",
