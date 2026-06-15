@@ -20,13 +20,16 @@ interface AuthProviderProps {
 }
 
 export function AuthProvider({ children }: AuthProviderProps) {
-  const rehydrate = useAccountStore((s) => s.rehydrate);
+  const rehydrate     = useAccountStore((s) => s.rehydrate);
+  const fetchProfile  = useAccountStore((s) => s.fetchProfile);
 
   useEffect(() => {
-    // Runs once on mount — tries to get a fresh access token from
-    // the httpOnly refresh-token cookie. Silently fails if not logged in.
-    rehydrate();
-  }, [rehydrate]);
+    rehydrate().then(() => {
+      const { accessToken } = useAccountStore.getState();
+      console.log(accessToken);
+      if (accessToken) fetchProfile();
+    });
+  }, []);
 
   return <>{children}</>;
 }

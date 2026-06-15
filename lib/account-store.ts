@@ -20,6 +20,7 @@ import {
   type AuthUser,
   type AuthTokens,
 } from "./auth";
+import { PlanType } from "./plans";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Section 1 — localStorage utilities (unchanged from original)
@@ -192,7 +193,17 @@ interface AuthState {
   expiresAt: number | null; // unix ms when access token expires
   loading: boolean;
   error: string | null;
+  profile: {
+    plan: PlanType;
+    usage: { apiCalls: number; storageGb: number; modelsTrained: number };
+    activity: { action: string; at: number }[];
+    connectedServices: {
+      github?: { username: string };
+      google?: { email: string };
+    };
+  } | null;
 
+  fetchProfile: () => Promise<void>;
   // ── actions ────────────────────────────────────────────────────────────────
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (name: string, email: string, password: string) => Promise<void>;
@@ -264,6 +275,25 @@ export const useAccountStore = create<AuthState>((set, get) => ({
   expiresAt: null,
   loading: false,
   error: null,
+  profile: null,
+
+  fetchProfile: async () => {
+    try {
+      const token = await get().getValidToken();
+
+      const res = await fetch("/api/user/me", {
+        credentials: "include",
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+      if (!res.ok) return;
+
+      const data = await res.json();
+      set({ profile: data });
+    } catch {}
+  },
 
   signIn: async (email, password) => {
     set({ loading: true, error: null });
@@ -302,16 +332,16 @@ export const useAccountStore = create<AuthState>((set, get) => ({
   },
 
   rehydrate: async () => {
-    const { authenticated } = await fetch("/api/auth/status").then((r) =>
-      r.json(),
-    );
-
-    if (!authenticated) {
-      set({ user: null, accessToken: null, expiresAt: null, loading: false });
-      return;
-    }
-
     try {
+      const res = await fetch("/api/auth/status");
+      if (!res.ok) throw new Error("status check failed");
+      const { authenticated } = await res.json();
+
+      if (!authenticated) {
+        set({ user: null, accessToken: null, expiresAt: null, loading: false });
+        return;
+      }
+
       const tokens = await refreshAccessToken();
       applyTokens(set, tokens);
       scheduleRefresh(tokens.expiresAt, get().rehydrate);
