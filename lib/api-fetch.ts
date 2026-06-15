@@ -2,30 +2,24 @@
 
 import { useAccountStore } from "./account-store";
 
-let refreshPromise: Promise<boolean> | null = null;
+let _ensuring: Promise<boolean> | null = null;
 
 async function ensureFreshToken(): Promise<boolean> {
-  if (!refreshPromise) {
-    refreshPromise = fetch("/api/auth/refresh", { method: "POST" })
-      .then((r) => {
-        if (!r.ok) {
-          // If the refresh endpoint itself returns 401,
-          // the session is dead – sign the user out.
-          if (r.status === 401) {
-            // Defer the state update so we don't cause a render
-            // inside an already running render cycle.
-            setTimeout(() => useAccountStore.getState().signOut(), 0);
-          }
-          return false;
-        }
-        return true;
-      })
-      .catch(() => false)
-      .finally(() => {
-        refreshPromise = null;
-      });
+  if (!_ensuring) {
+    _ensuring = (async () => {
+      try {
+        // Use the store's rehydrate() so all refresh paths share the
+        // same client-side lock — no racing requests with the same cookie.
+        await useAccountStore.getState().rehydrate();
+        return !!useAccountStore.getState().accessToken;
+      } catch {
+        return false;
+      } finally {
+        _ensuring = null;
+      }
+    })();
   }
-  return refreshPromise;
+  return _ensuring;
 }
 
 async function request(url: string, init?: RequestInit): Promise<Response> {
