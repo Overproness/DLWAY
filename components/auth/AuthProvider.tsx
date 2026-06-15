@@ -20,15 +20,12 @@ interface AuthProviderProps {
 }
 
 export function AuthProvider({ children }: AuthProviderProps) {
-  const rehydrate     = useAccountStore((s) => s.rehydrate);
-  const fetchProfile  = useAccountStore((s) => s.fetchProfile);
+  const rehydrate = useAccountStore((s) => s.rehydrate);
 
   useEffect(() => {
-    rehydrate().then(() => {
-      const { accessToken } = useAccountStore.getState();
-      console.log(accessToken);
-      if (accessToken) fetchProfile();
-    });
+    // rehydrate() now calls fetchProfile() internally after a successful
+    // token refresh, so no extra .then() chaining is needed here.
+    rehydrate();
   }, []);
 
   return <>{children}</>;
