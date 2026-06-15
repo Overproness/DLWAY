@@ -7,10 +7,14 @@ import bcrypt from "bcryptjs";
 import {
   findUserByEmail, findUserById, createUser,
   saveRefreshToken, deleteRefreshToken, isRefreshTokenValid,
+  getUserTwoFactorInfo, getTwoFactorSecret, setTwoFactorSecret,
+  enableTwoFactor, disableTwoFactor,
 } from "@/lib/db-helpers";
 
 export { findUserByEmail, findUserById, createUser,
-         saveRefreshToken, deleteRefreshToken, isRefreshTokenValid };
+         saveRefreshToken, deleteRefreshToken, isRefreshTokenValid,
+         getUserTwoFactorInfo, getTwoFactorSecret, setTwoFactorSecret,
+         enableTwoFactor, disableTwoFactor };
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -179,6 +183,22 @@ export function setRefreshCookie(res: NextResponse, token: string): void {
     path:     "/",
     maxAge:   REFRESH_TTL_S,
   });
+}
+
+// ─── 2FA Challenge token ───────────────────────────────────────────────────────
+
+const TWO_FACTOR_CHALLENGE_TTL = 5 * 60; // 5 minutes
+
+export async function signTwoFactorChallenge(sub: string): Promise<string> {
+  return signJwt({ sub }, requireEnv("JWT_SECRET"), TWO_FACTOR_CHALLENGE_TTL);
+}
+
+export async function verifyTwoFactorChallenge(
+  token: string,
+): Promise<{ sub: string } | null> {
+  const payload = await verifyJwt(token, requireEnv("JWT_SECRET"));
+  if (!payload) return null;
+  return payload as unknown as { sub: string };
 }
 
 // ─── Validation ───────────────────────────────────────────────────────────────
