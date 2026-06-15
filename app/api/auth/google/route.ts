@@ -5,13 +5,12 @@ import { findOrCreateOAuthUser } from "@/lib/db-helpers";
 import { initializeApp, getApps, cert } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 
-// Init Firebase Admin (server-side verification)
 if (!getApps().length) {
   const privateKey = process.env.FIREBASE_PRIVATE_KEY
-    ?.replace(/^"|"$/g, "")   // strip wrapping quotes if Vercel added them
-    ?.replace(/\\n/g, "\n");  // convert literal \n to real newlines
+    ?.replace(/^"|"$/g, "")
+    ?.replace(/\\n/g, "\n");
 
-  if (!process.env.FIREBASE_PROJECT_ID)  throw new Error("Missing FIREBASE_PROJECT_ID");
+  if (!process.env.FIREBASE_PROJECT_ID)   throw new Error("Missing FIREBASE_PROJECT_ID");
   if (!process.env.FIREBASE_CLIENT_EMAIL) throw new Error("Missing FIREBASE_CLIENT_EMAIL");
   if (!privateKey)                        throw new Error("Missing FIREBASE_PRIVATE_KEY");
 
@@ -44,12 +43,26 @@ export async function POST(req: NextRequest) {
     });
 
     const tokens = await signTokens({ sub: user.id, email: user.email, name: user.name });
-    const res = NextResponse.json({ accessToken: tokens.accessToken, expiresAt: tokens.expiresAt });
+    
+    // Redirect to studio instead of returning JSON
+    const res = NextResponse.redirect(
+      new URL("/studio", process.env.NEXT_PUBLIC_APP_URL)
+    );
+    res.cookies.set("dlway_access", tokens.accessToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/",
+      maxAge: 15 * 60,
+    });
     setRefreshCookie(res, tokens.refreshToken);
     return res;
 
   } catch (err) {
     console.error("Google auth error:", err instanceof Error ? err.message : err);
-    return NextResponse.json({ error: "Authentication failed" }, { status: 500 });
+    const res = NextResponse.redirect(
+      new URL("/login?error=auth_failed", process.env.NEXT_PUBLIC_APP_URL)
+    );
+    return res;
   }
 }
