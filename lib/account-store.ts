@@ -39,7 +39,7 @@ export interface ActivityEntry {
 
 export interface UsageCounters {
   runs: number;
-  modelsTrained: number;
+  modelsDeployed: number;
   commits: number;
   datasetsLoaded: number;
 }
@@ -107,7 +107,7 @@ export function getActivity(): ActivityEntry[] {
 export function getCounters(): UsageCounters {
   return readJSON<UsageCounters>(COUNTERS_KEY, {
     runs: 0,
-    modelsTrained: 0,
+    modelsDeployed: 0,
     commits: 0,
     datasetsLoaded: 0,
   });
@@ -192,6 +192,7 @@ interface AuthState {
   accessToken: string | null;
   expiresAt: number | null; // unix ms when access token expires
   loading: boolean;
+  rehydrated: boolean;
   error: string | null;
   profile: {
     plan: PlanType;
@@ -199,7 +200,7 @@ interface AuthState {
     hasPassword: boolean;
     twoFactorEnabled: boolean;
     twoFactorMethod: "authenticator" | "email" | null;
-    usage: { apiCalls: number; storageGb: number; modelsTrained: number };
+    usage: { apiCalls: number; storageGb: number; modelsDeployed: number };
     activity: { action: string; at: number }[];
     connectedServices: {
       github?: { username: string };
@@ -288,6 +289,7 @@ export const useAccountStore = create<AuthState>((set, get) => ({
   accessToken: null,
   expiresAt: null,
   loading: false,
+  rehydrated: false,
   error: null,
   profile: null,
 
@@ -352,7 +354,7 @@ export const useAccountStore = create<AuthState>((set, get) => ({
     set({ loading: true, error: null });
     await authSignOut();
     logActivity("Signed out");
-    set({ user: null, accessToken: null, expiresAt: null, loading: false });
+    set({ user: null, accessToken: null, expiresAt: null, loading: false, rehydrated: true });
   },
 
   rehydrate: async () => {
@@ -367,7 +369,7 @@ export const useAccountStore = create<AuthState>((set, get) => ({
         const { authenticated } = await res.json();
 
         if (!authenticated) {
-          set({ user: null, accessToken: null, expiresAt: null, loading: false });
+          set({ user: null, accessToken: null, expiresAt: null, loading: false, rehydrated: true });
           return;
         }
 
@@ -376,8 +378,9 @@ export const useAccountStore = create<AuthState>((set, get) => ({
         scheduleRefresh(tokens.expiresAt, get().rehydrate);
         // Fetch full profile after successful rehydration
         await get().fetchProfile();
+        set({ rehydrated: true });
       } catch {
-        set({ user: null, accessToken: null, expiresAt: null, loading: false });
+        set({ user: null, accessToken: null, expiresAt: null, loading: false, rehydrated: true });
       } finally {
         _rehydrating = null;
       }
