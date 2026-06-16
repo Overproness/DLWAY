@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Logo } from "@/components/brand/Logo";
 import { useTheme } from "@/hooks/use-theme";
-import { Sun, Moon, Monitor, Menu, X, ArrowRight } from "lucide-react";
+import { Sun, Moon, Monitor, Menu, X, ArrowRight, User } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useAccountStore } from "@/lib/account-store";
 
 const navLinks = [
   { label: "Features", href: "/#features" },
@@ -14,6 +15,7 @@ const navLinks = [
   { label: "Tutorials", href: "/tutorials" },
   { label: "Blog", href: "/blog" },
   { label: "About", href: "/about" },
+  // { label: "Pricing", href: "/pricing" }, // COMMENTED: not yet live (free launch)
 ];
 
 export function Navbar() {
@@ -21,6 +23,10 @@ export function Navbar() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const pathname = usePathname();
+  const router = useRouter();
+
+  const user = useAccountStore((s) => s.user);
+  const rehydrated = useAccountStore((s) => s.rehydrated);
 
   useEffect(() => {
     setMounted(true);
@@ -44,7 +50,14 @@ export function Navbar() {
     : Sun;
   const themeLabel = mounted ? `Theme: ${theme}. Click to change.` : "Theme";
 
-return (
+  const isAuthenticated = !!user;
+  const authReady = rehydrated;
+
+  const initials = user?.name
+    ? user.name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase()
+    : "U";
+
+  return (
     <header className="fixed top-0 left-0 right-0 z-50 glass-strong">
       <nav className="container mx-auto flex h-16 items-center justify-between px-6" aria-label="Main">
         <Link href="/" aria-label="DLWΛY home">
@@ -73,16 +86,31 @@ return (
           >
             <ThemeIcon className="h-4 w-4" />
           </Button>
-          <Link href="/login" className="hidden md:block">
-            <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground">
-              Sign in
-            </Button>
-          </Link>
-          <Link href="/studio" className="hidden md:block">
-            <Button size="sm" className="gap-1.5">
-              Open Studio <ArrowRight className="h-3.5 w-3.5" />
-            </Button>
-          </Link>
+
+          {!authReady ? null : isAuthenticated ? (
+            <>
+              {/* Desktop: user avatar + studio link */}
+              <Link href="/studio" className="hidden md:flex items-center gap-2">
+                <div className="h-8 w-8 rounded-full bg-primary/10 flex items-center justify-center hover:bg-primary/20 transition-colors">
+                  <span className="text-primary text-xs font-bold">{initials}</span>
+                </div>
+              </Link>
+            </>
+          ) : (
+            <>
+              <Link href="/login" className="hidden md:block">
+                <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground">
+                  Sign in
+                </Button>
+              </Link>
+              <Link href="/studio" className="hidden md:block">
+                <Button size="sm" className="gap-1.5">
+                  Open Studio <ArrowRight className="h-3.5 w-3.5" />
+                </Button>
+              </Link>
+            </>
+          )}
+
           <Button
             variant="ghost"
             size="icon"
@@ -110,14 +138,35 @@ return (
               </Link>
             ))}
             <div className="flex flex-col gap-2 pt-3 border-t border-border mt-2">
-              <Link href="/login" onClick={() => setMobileOpen(false)}>
-                <Button variant="outline" className="w-full">Sign in</Button>
-              </Link>
-              <Link href="/studio" onClick={() => setMobileOpen(false)}>
-                <Button className="w-full gap-1.5">
-                  Open Studio <ArrowRight className="h-3.5 w-3.5" />
-                </Button>
-              </Link>
+              {isAuthenticated ? (
+                <>
+                  <div className="flex items-center gap-3 py-2 px-1">
+                    <div className="h-10 w-10 rounded-full bg-primary/10 flex items-center justify-center">
+                      <span className="text-primary text-sm font-bold">{initials}</span>
+                    </div>
+                    <div>
+                      <div className="text-sm font-medium">{user?.name}</div>
+                      <div className="text-xs text-muted-foreground">{user?.email}</div>
+                    </div>
+                  </div>
+                  <Link href="/studio" onClick={() => setMobileOpen(false)}>
+                    <Button className="w-full gap-1.5">
+                      Open Studio <ArrowRight className="h-3.5 w-3.5" />
+                    </Button>
+                  </Link>
+                </>
+              ) : (
+                <>
+                  <Link href="/login" onClick={() => setMobileOpen(false)}>
+                    <Button variant="outline" className="w-full">Sign in</Button>
+                  </Link>
+                  <Link href="/studio" onClick={() => setMobileOpen(false)}>
+                    <Button className="w-full gap-1.5">
+                      Open Studio <ArrowRight className="h-3.5 w-3.5" />
+                    </Button>
+                  </Link>
+                </>
+              )}
             </div>
           </div>
         </div>
