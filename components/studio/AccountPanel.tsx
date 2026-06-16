@@ -29,6 +29,7 @@ import {
   Shield,
   Smartphone,
   KeyRound,
+  User,
 } from "lucide-react";
 import { useAccountStore } from "@/lib/account-store";
 import { PLANS } from "@/lib/plans";
@@ -571,6 +572,7 @@ export function AccountPanel() {
   const authUser = useAccountStore((s) => s.user);
   const profile = useAccountStore((s) => s.profile);
   const signOut = useAccountStore((s) => s.signOut);
+  const rehydrated = useAccountStore((s) => s.rehydrated);
 
   const [twoFactorSetupOpen, setTwoFactorSetupOpen] = useState(false);
   const [twoFactorDisableOpen, setTwoFactorDisableOpen] = useState(false);
@@ -601,10 +603,26 @@ export function AccountPanel() {
         <div className="h-10 border-b border-studio-border bg-studio-panel flex items-center px-4">
           <span className="text-xs font-semibold">Account</span>
         </div>
-        <div className="flex-1 flex flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
-          <Loader2 className="h-6 w-6 animate-spin" />
-          <span>Loading account...</span>
-        </div>
+        {rehydrated ? (
+          <div className="flex-1 flex flex-col items-center justify-center gap-4 text-sm text-muted-foreground">
+            <User className="h-10 w-10 text-muted-foreground/40" />
+            <div className="text-center">
+              <p className="font-medium text-foreground">Not signed in</p>
+              <p className="text-xs mt-1">Sign in to access your account and profile.</p>
+            </div>
+            <a
+              href="/login"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
+            >
+              <LogOut className="h-3.5 w-3.5" /> Sign in
+            </a>
+          </div>
+        ) : (
+          <div className="flex-1 flex flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
+            <Loader2 className="h-6 w-6 animate-spin" />
+            <span>Loading account...</span>
+          </div>
+        )}
       </div>
     );
   }
@@ -620,20 +638,20 @@ export function AccountPanel() {
   const usageStats = [
     {
       label: "API Calls",
-      used: user.usage.apiCalls,
+      used: user.usage.apiCalls ?? 0,
       total: user.limits.apiCallsLimit,
       icon: Activity,
     },
     {
       label: "Storage Used",
-      used: user.usage.storageGb,
+      used: user.usage.storageGb ?? 0,
       total: user.limits.storageGb,
       unit: "GB",
       icon: HardDrive,
     },
     {
-      label: "Models Trained",
-      used: user.usage.modelsTrained,
+      label: "Models Deployed",
+      used: user.usage.modelsDeployed ?? 0,
       total: user.limits.modelsLimit,
       icon: Boxes,
     },
