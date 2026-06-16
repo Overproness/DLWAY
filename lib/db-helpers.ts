@@ -196,3 +196,27 @@ export async function findUserByEmailFull(email: string) {
   await connectDB();
   return User.findOne({ email: email.toLowerCase() }).lean();
 }
+
+// ─── Stripe Subscription ───────────────────────────────────────────────────────
+
+export async function updateUserPlan(
+  userId: string,
+  plan: "free" | "pro" | "max",
+  stripeData?: {
+    stripeCustomerId?: string;
+    subscriptionId?: string;
+    subscriptionStatus?: "active" | "canceled" | "past_due" | "incomplete" | null;
+  },
+): Promise<void> {
+  await connectDB();
+  const update: Record<string, unknown> = { plan };
+  if (stripeData?.stripeCustomerId) update.stripeCustomerId = stripeData.stripeCustomerId;
+  if (stripeData?.subscriptionId) update.subscriptionId = stripeData.subscriptionId;
+  if (stripeData?.subscriptionStatus !== undefined) update.subscriptionStatus = stripeData.subscriptionStatus;
+  await User.updateOne({ userId }, { $set: update });
+}
+
+export async function getUserByStripeCustomerId(customerId: string) {
+  await connectDB();
+  return User.findOne({ stripeCustomerId: customerId }).lean();
+}

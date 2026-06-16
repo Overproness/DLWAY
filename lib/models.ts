@@ -16,7 +16,7 @@ export interface IUser extends Document {
   usage: {
     apiCalls: number;
     storageGb: number;
-    modelsTrained: number;
+    modelsDeployed: number;
     usageResetAt: Date;
   };
   activity: {
@@ -27,6 +27,9 @@ export interface IUser extends Document {
     github?: { username: string; connectedAt: Date };
     google?: { email: string; connectedAt: Date };
   };
+  stripeCustomerId?: string | null;
+  subscriptionId?: string | null;
+  subscriptionStatus?: "active" | "canceled" | "past_due" | "incomplete" | null;
   createdAt: Date;
 }
 
@@ -45,7 +48,7 @@ const UserSchema = new Schema<IUser>({
   usage: {
     apiCalls:      { type: Number, default: 0 },
     storageGb:     { type: Number, default: 0 },
-    modelsTrained: { type: Number, default: 0 },
+    modelsDeployed: { type: Number, default: 0 },
     usageResetAt:  { type: Date, default: () => new Date() },
   },
   activity: [{
@@ -62,6 +65,9 @@ const UserSchema = new Schema<IUser>({
       connectedAt: Date,
     },
   },
+  stripeCustomerId:     { type: String, default: null },
+  subscriptionId:       { type: String, default: null },
+  subscriptionStatus:   { type: String, enum: ["active", "canceled", "past_due", "incomplete", null], default: null },
 }, { timestamps: true });
 
 export const User =

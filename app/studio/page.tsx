@@ -44,6 +44,14 @@ import { getProfile } from "@/lib/account-store";
 import type { OnMount } from "@monaco-editor/react";
 import { useAccountStore } from "@/lib/account-store";
 
+const isMac =
+  typeof window !== "undefined"
+    ? /Mac|iPod|iPhone|iPad/.test(navigator.platform)
+    : true;
+const cmdKey = isMac ? "⌘" : "Ctrl";
+const shiftKey = "⇧";
+const altKey = isMac ? "⌥" : "Alt";
+
 type StudioView =
   | "code"
   | "search"
@@ -100,145 +108,145 @@ const DEFAULT_SHORTCUTS: EditorShortcut[] = [
   {
     id: "file.save",
     action: "Save File",
-    keys: "⌘ + S",
+    keys: `${cmdKey} + S`,
     keysRaw: "meta+s",
-    defaultKeys: "⌘ + S",
+    defaultKeys: `${cmdKey} + S`,
     defaultKeysRaw: "meta+s",
   },
   {
     id: "run.code",
     action: "Run Code",
-    keys: "⌘ + R",
+    keys: `${cmdKey} + R`,
     keysRaw: "meta+r",
-    defaultKeys: "⌘ + R",
+    defaultKeys: `${cmdKey} + R`,
     defaultKeysRaw: "meta+r",
   },
   {
     id: "view.terminal",
     action: "Toggle Terminal",
-    keys: "⌘ + J",
+    keys: `${cmdKey} + J`,
     keysRaw: "meta+j",
-    defaultKeys: "⌘ + J",
+    defaultKeys: `${cmdKey} + J`,
     defaultKeysRaw: "meta+j",
   },
   {
     id: "palette.open",
     action: "Open Command Palette",
-    keys: "⌘ + ⇧ + P",
+    keys: `${cmdKey} + ${shiftKey} + P`,
     keysRaw: "meta+shift+p",
-    defaultKeys: "⌘ + ⇧ + P",
+    defaultKeys: `${cmdKey} + ${shiftKey} + P`,
     defaultKeysRaw: "meta+shift+p",
   },
   {
     id: "view.search",
     action: "Search in Files",
-    keys: "⌘ + ⇧ + F",
+    keys: `${cmdKey} + ${shiftKey} + F`,
     keysRaw: "meta+shift+f",
-    defaultKeys: "⌘ + ⇧ + F",
+    defaultKeys: `${cmdKey} + ${shiftKey} + F`,
     defaultKeysRaw: "meta+shift+f",
   },
   {
     id: "view.git",
     action: "Source Control",
-    keys: "⌘ + ⇧ + G",
+    keys: `${cmdKey} + ${shiftKey} + G`,
     keysRaw: "meta+shift+g",
-    defaultKeys: "⌘ + ⇧ + G",
+    defaultKeys: `${cmdKey} + ${shiftKey} + G`,
     defaultKeysRaw: "meta+shift+g",
   },
   {
     id: "view.extensions",
     action: "Extensions",
-    keys: "⌘ + ⇧ + X",
+    keys: `${cmdKey} + ${shiftKey} + X`,
     keysRaw: "meta+shift+x",
-    defaultKeys: "⌘ + ⇧ + X",
+    defaultKeys: `${cmdKey} + ${shiftKey} + X`,
     defaultKeysRaw: "meta+shift+x",
   },
   {
     id: "view.explorer",
     action: "Explorer",
-    keys: "⌘ + ⇧ + E",
+    keys: `${cmdKey} + ${shiftKey} + E`,
     keysRaw: "meta+shift+e",
-    defaultKeys: "⌘ + ⇧ + E",
+    defaultKeys: `${cmdKey} + ${shiftKey} + E`,
     defaultKeysRaw: "meta+shift+e",
   },
   {
     id: "settings.open",
     action: "Open Settings",
-    keys: "⌘ + ,",
+    keys: `${cmdKey} + ,`,
     keysRaw: "meta+comma",
-    defaultKeys: "⌘ + ,",
+    defaultKeys: `${cmdKey} + ,`,
     defaultKeysRaw: "meta+comma",
   },
   {
     id: "copilot.toggle",
     action: "Toggle AI Copilot",
-    keys: "⌘ + ⇧ + A",
+    keys: `${cmdKey} + ${shiftKey} + A`,
     keysRaw: "meta+shift+a",
-    defaultKeys: "⌘ + ⇧ + A",
+    defaultKeys: `${cmdKey} + ${shiftKey} + A`,
     defaultKeysRaw: "meta+shift+a",
   },
   {
     id: "view.split",
     action: "Split Editor",
-    keys: "⌘ + \\",
+    keys: `${cmdKey} + \\`,
     keysRaw: "meta+backslash",
-    defaultKeys: "⌘ + \\",
+    defaultKeys: `${cmdKey} + \\`,
     defaultKeysRaw: "meta+backslash",
   },
   {
     id: "editor.formatDocument",
     action: "Format Document",
-    keys: "⇧ + ⌥ + F",
+    keys: `${shiftKey} + ${altKey} + F`,
     keysRaw: "shift+alt+f",
-    defaultKeys: "⇧ + ⌥ + F",
+    defaultKeys: `${shiftKey} + ${altKey} + F`,
     defaultKeysRaw: "shift+alt+f",
   },
   {
     id: "editor.toggleComment",
     action: "Toggle Comment",
-    keys: "⌘ + /",
+    keys: `${cmdKey} + /`,
     keysRaw: "meta+slash",
-    defaultKeys: "⌘ + /",
+    defaultKeys: `${cmdKey} + /`,
     defaultKeysRaw: "meta+slash",
   },
   {
     id: "editor.find",
     action: "Find in File",
-    keys: "⌘ + F",
+    keys: `${cmdKey} + F`,
     keysRaw: "meta+f",
-    defaultKeys: "⌘ + F",
+    defaultKeys: `${cmdKey} + F`,
     defaultKeysRaw: "meta+f",
   },
   {
     id: "editor.goToLine",
     action: "Go to Line",
-    keys: "⌘ + G",
+    keys: `${cmdKey} + G`,
     keysRaw: "meta+g",
-    defaultKeys: "⌘ + G",
+    defaultKeys: `${cmdKey} + G`,
     defaultKeysRaw: "meta+g",
   },
   {
     id: "view.wordWrap",
     action: "Toggle Word Wrap",
-    keys: "⌥ + Z",
+    keys: `${altKey} + Z`,
     keysRaw: "alt+z",
-    defaultKeys: "⌥ + Z",
+    defaultKeys: `${altKey} + Z`,
     defaultKeysRaw: "alt+z",
   },
   {
     id: "view.minimap",
     action: "Toggle Minimap",
-    keys: "⌘ + ⇧ + M",
+    keys: `${cmdKey} + ${shiftKey} + M`,
     keysRaw: "meta+shift+m",
-    defaultKeys: "⌘ + ⇧ + M",
+    defaultKeys: `${cmdKey} + ${shiftKey} + M`,
     defaultKeysRaw: "meta+shift+m",
   },
   {
     id: "view.lineNumbers",
     action: "Toggle Line Numbers",
-    keys: "⌘ + ⇧ + L",
+    keys: `${cmdKey} + ${shiftKey} + L`,
     keysRaw: "meta+shift+l",
-    defaultKeys: "⌘ + ⇧ + L",
+    defaultKeys: `${cmdKey} + ${shiftKey} + L`,
     defaultKeysRaw: "meta+shift+l",
   },
 ];
@@ -377,7 +385,7 @@ const Studio = () => {
   }, [shortcuts]);
 
   // Profile-driven header avatar
-  const user    = useAccountStore((s) => s.user);
+  const user = useAccountStore((s) => s.user);
   const profile = useAccountStore((s) => s.profile);
 
   const initials = mounted
@@ -388,7 +396,7 @@ const Studio = () => {
         .slice(0, 2)
         .toUpperCase() || "U"
     : "U";
-    
+
   const cycleTheme = () => {
     if (theme === "system") setTheme("dark");
     else if (theme === "dark") setTheme("light");
@@ -542,7 +550,20 @@ const Studio = () => {
     [],
   );
 
-  // Dynamic keyboard handler driven by shortcuts state
+  // Set of shortcut IDs that are handled natively by Monaco or the CodeEditor
+  // The page handler must NOT intercept these – they are passed through.
+  const EDITOR_NATIVE_IDS = new Set([
+    "file.save",
+    "run.code",
+    "view.terminal",
+    "view.split",
+    "editor.find",
+    "editor.toggleComment",
+    "editor.formatDocument",
+    "editor.goToLine",
+    // "file.new", "file.newFolder", "file.closeTab" – not in DEFAULT_SHORTCUTS
+  ]);
+
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       // Always open command palette on F1
@@ -554,7 +575,13 @@ const Studio = () => {
 
       for (const sc of shortcuts) {
         if (matchShortcut(e, sc.keysRaw)) {
-          e.preventDefault();
+          // ⚡ Editor‑native shortcuts: let Monaco/CodeEditor handle them
+          if (EDITOR_NATIVE_IDS.has(sc.id)) {
+            return; // do NOT preventDefault, event bubbles to Monaco
+          }
+
+          e.preventDefault(); // Studio‑handled shortcuts
+
           switch (sc.id) {
             case "palette.open":
               setCommandPaletteOpen(true);
@@ -595,13 +622,14 @@ const Studio = () => {
               }));
               break;
             default:
-              // Delegate others to the CodeEditor via custom events
+              // For any other future Studio‑handled shortcut, dispatch custom event
               window.dispatchEvent(new CustomEvent(`studio:shortcut:${sc.id}`));
           }
-          return;
+          return; // only one shortcut match per keydown
         }
       }
     };
+
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [shortcuts, matchShortcut]);
@@ -821,7 +849,7 @@ const Studio = () => {
             style={{ display: activeView === "user" ? "flex" : "none" }}
             className="flex-1 flex-col overflow-hidden h-full"
           >
-            <AccountPanel  />
+            <AccountPanel />
           </div>
           <div
             style={{ display: activeView === "settings" ? "flex" : "none" }}
