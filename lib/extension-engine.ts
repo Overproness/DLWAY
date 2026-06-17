@@ -248,12 +248,12 @@ async function loadPrettier() {
   if (prettierModules) return prettierModules;
   const base = "https://unpkg.com/prettier@3.3.3";
   const [prettier, babel, estree, postcss, markdown, typescript] = await Promise.all([
-    import(/* @vite-ignore */ `${base}/standalone.mjs`),
-    import(/* @vite-ignore */ `${base}/plugins/babel.mjs`),
-    import(/* @vite-ignore */ `${base}/plugins/estree.mjs`),
-    import(/* @vite-ignore */ `${base}/plugins/postcss.mjs`),
-    import(/* @vite-ignore */ `${base}/plugins/markdown.mjs`),
-    import(/* @vite-ignore */ `${base}/plugins/typescript.mjs`),
+    import(/* webpackIgnore: true */ `${base}/standalone.mjs`),
+    import(/* webpackIgnore: true */ `${base}/plugins/babel.mjs`),
+    import(/* webpackIgnore: true */ `${base}/plugins/estree.mjs`),
+    import(/* webpackIgnore: true */ `${base}/plugins/postcss.mjs`),
+    import(/* webpackIgnore: true */ `${base}/plugins/markdown.mjs`),
+    import(/* webpackIgnore: true */ `${base}/plugins/typescript.mjs`),
   ]);
   prettierModules = {
     prettier,

@@ -114,6 +114,14 @@ const DEFAULT_SHORTCUTS: EditorShortcut[] = [
     defaultKeysRaw: "meta+s",
   },
   {
+    id: "file.closeTab",
+    action: "Close Editor Tab",
+    keys: `${cmdKey} + W`,
+    keysRaw: "meta+w",
+    defaultKeys: `${cmdKey} + W`,
+    defaultKeysRaw: "meta+w",
+  },
+  {
     id: "run.code",
     action: "Run Code",
     keys: `${cmdKey} + R`,
@@ -597,6 +605,9 @@ const Studio = () => {
               break;
             case "view.explorer":
               setActiveView("code");
+              break;
+            case "file.closeTab":
+              window.dispatchEvent(new CustomEvent("studio:closeTab"));
               break;
             case "settings.open":
               setActiveView("settings");

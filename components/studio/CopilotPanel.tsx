@@ -1,23 +1,23 @@
 import { useState, useRef, useCallback, useEffect } from "react";
-import Anthropic from "@anthropic-ai/sdk";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import {
   Send, Bot, Sparkles, X, Copy, Code2, Loader2,
-  FileCode, Zap, Bug, FileText, RotateCcw, Settings2
+  FileCode, Zap, Bug, FileText, RotateCcw
 } from "lucide-react";
 import { toast } from "sonner";
 import type { OnMount } from "@monaco-editor/react";
-import { getAISettings, saveAISettings, type AISettings } from "@/lib/account-store";
+import { getAISettings } from "@/lib/account-store";
 
 interface Message {
   role: "user" | "assistant";
   content: string;
 }
 
-const DEFAULT_ANTHROPIC_MODEL = "claude-opus-4-8";
+const DEFAULT_ANTHROPIC_MODEL = "claude-3-5-sonnet-latest";
+const DEFAULT_OPENAI_COMPAT_MODEL = "gpt-4.1-mini";
 
 interface CopilotPanelProps {
   editorRef?: React.MutableRefObject<Parameters<OnMount>[0] | null>;
@@ -115,15 +115,24 @@ Help the user understand, improve, or extend their code. When suggesting code, a
     ];
 
     try {
-      const response = await fetch("/api/v1/chat/completions", {
+      const settings = getAISettings();
+      const model =
+        settings.model.trim() ||
+        (settings.provider === "anthropic"
+          ? DEFAULT_ANTHROPIC_MODEL
+          : DEFAULT_OPENAI_COMPAT_MODEL);
+      if (!settings.apiKey.trim()) {
+        throw new Error("Copilot is not configured. Add an API key in Settings > Copilot Provider.");
+      }
+
+      const response = await fetch("/api/studio/copilot", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          model: "google/gemini-3-flash-preview",
+          settings: { ...settings, model },
           messages: apiMessages,
-          stream: true,
         }),
       });
 
@@ -172,7 +181,7 @@ Help the user understand, improve, or extend their code. When suggesting code, a
       }
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : "Unknown error";
-      setMessages(prev => [...prev, { role: "assistant", content: `❌ ${errMsg}\n\n*Configure an AI API endpoint in Settings to enable Copilot functionality.*` }]);
+      setMessages(prev => [...prev, { role: "assistant", content: `${errMsg}\n\nConfigure the provider in Settings > Copilot Provider, then try again.` }]);
     } finally {
       setIsLoading(false);
     }

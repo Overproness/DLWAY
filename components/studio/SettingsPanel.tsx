@@ -7,6 +7,14 @@ import { Button } from "@/components/ui/button";
 import { useTheme } from "@/hooks/use-theme";
 import { Sun, Moon, Monitor, Pencil, X, RotateCcw } from "lucide-react";
 import type { EditorSettings, EditorShortcut } from "@/app/studio/page";
+import {
+  getAISettings,
+  getGitHubCredentials,
+  saveAISettings,
+  saveGitHubCredentials,
+  type AISettings,
+  type GitHubCredentials,
+} from "@/lib/account-store";
 
 const FONT_FAMILIES = [
   { label: "Fira Code", value: "'Fira Code', monospace" },
@@ -15,6 +23,22 @@ const FONT_FAMILIES = [
   { label: "Consolas", value: "Consolas, monospace" },
   { label: "Monospace", value: "monospace" },
 ];
+
+const DEFAULT_GITHUB_SETTINGS: GitHubCredentials = {
+  username: "",
+  token: "",
+  authorName: "",
+  authorEmail: "",
+  remoteUrl: "",
+  corsProxy: "https://cors.isomorphic-git.org",
+};
+
+const DEFAULT_AI_SETTINGS: AISettings = {
+  provider: "anthropic",
+  apiKey: "",
+  baseUrl: "https://api.openai.com/v1",
+  model: "",
+};
 
 // Platform-aware modifier symbols (same logic as in page.tsx)
 function getModifierSymbols() {
@@ -87,14 +111,21 @@ export function SettingsPanel({
 }) {
   const { theme, setTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [pendingKeys, setPendingKeys] = useState<string>("");
   const [pendingRaw, setPendingRaw] = useState<string>("");
   const captureRef = useRef<HTMLDivElement>(null);
+  const [gitSettings, setGitSettings] = useState<GitHubCredentials>(
+    DEFAULT_GITHUB_SETTINGS,
+  );
+  const [aiSettings, setAiSettings] =
+    useState<AISettings>(DEFAULT_AI_SETTINGS);
+  const [savedSection, setSavedSection] = useState<"git" | "ai" | null>(null);
   
   useEffect(() => {
     setMounted(true);
+    setGitSettings(getGitHubCredentials());
+    setAiSettings(getAISettings());
   }, []);
 
   if (!mounted) {
@@ -104,8 +135,33 @@ export function SettingsPanel({
     key: K,
     value: EditorSettings[K],
   ) => {
-    onSettingsChange({ ...settings, key: value } as EditorSettings);
     onSettingsChange({ ...settings, [key]: value });
+  };
+
+  const updateGitSetting = <K extends keyof GitHubCredentials>(
+    key: K,
+    value: GitHubCredentials[K],
+  ) => {
+    setGitSettings((prev) => ({ ...prev, [key]: value }));
+    setSavedSection(null);
+  };
+
+  const updateAISetting = <K extends keyof AISettings>(
+    key: K,
+    value: AISettings[K],
+  ) => {
+    setAiSettings((prev) => ({ ...prev, [key]: value }));
+    setSavedSection(null);
+  };
+
+  const saveGitSettings = () => {
+    saveGitHubCredentials(gitSettings);
+    setSavedSection("git");
+  };
+
+  const saveAIProviderSettings = () => {
+    saveAISettings(aiSettings);
+    setSavedSection("ai");
   };
 
   const themeOptions: { value: string; label: string; icon: typeof Sun }[] = [
@@ -347,6 +403,181 @@ export function SettingsPanel({
                   onValueChange={([v]) => set("suggestionDelay", v)}
                 />
               </div>
+            </div>
+          </Card>
+
+          {/* Integrations */}
+          <Card className="p-6">
+            <div className="flex items-center justify-between mb-5">
+              <h3 className="text-sm font-semibold">Source Control</h3>
+              {savedSection === "git" && (
+                <span className="text-[10px] text-primary">Saved</span>
+              )}
+            </div>
+            <div className="grid gap-3">
+              <div>
+                <label className="text-[10px] text-muted-foreground uppercase tracking-wider">
+                  Remote URL
+                </label>
+                <input
+                  value={gitSettings.remoteUrl}
+                  onChange={(e) => updateGitSetting("remoteUrl", e.target.value)}
+                  placeholder="https://github.com/user/repo.git"
+                  className="mt-1 w-full h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
+                />
+              </div>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[10px] text-muted-foreground uppercase tracking-wider">
+                    GitHub Username
+                  </label>
+                  <input
+                    value={gitSettings.username}
+                    onChange={(e) =>
+                      updateGitSetting("username", e.target.value)
+                    }
+                    placeholder="octocat"
+                    className="mt-1 w-full h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-muted-foreground uppercase tracking-wider">
+                    Personal Access Token
+                  </label>
+                  <input
+                    type="password"
+                    value={gitSettings.token}
+                    onChange={(e) => updateGitSetting("token", e.target.value)}
+                    placeholder="ghp_..."
+                    className="mt-1 w-full h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
+                  />
+                </div>
+              </div>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[10px] text-muted-foreground uppercase tracking-wider">
+                    Commit Author
+                  </label>
+                  <input
+                    value={gitSettings.authorName}
+                    onChange={(e) =>
+                      updateGitSetting("authorName", e.target.value)
+                    }
+                    placeholder="Your Name"
+                    className="mt-1 w-full h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-muted-foreground uppercase tracking-wider">
+                    Author Email
+                  </label>
+                  <input
+                    type="email"
+                    value={gitSettings.authorEmail}
+                    onChange={(e) =>
+                      updateGitSetting("authorEmail", e.target.value)
+                    }
+                    placeholder="you@example.com"
+                    className="mt-1 w-full h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="text-[10px] text-muted-foreground uppercase tracking-wider">
+                  Git CORS Proxy
+                </label>
+                <input
+                  value={gitSettings.corsProxy}
+                  onChange={(e) => updateGitSetting("corsProxy", e.target.value)}
+                  placeholder="https://cors.isomorphic-git.org"
+                  className="mt-1 w-full h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
+                />
+              </div>
+              <Button
+                size="sm"
+                className="h-8 text-xs justify-self-start"
+                onClick={saveGitSettings}
+              >
+                Save Source Control Settings
+              </Button>
+            </div>
+          </Card>
+
+          <Card className="p-6">
+            <div className="flex items-center justify-between mb-5">
+              <h3 className="text-sm font-semibold">Copilot Provider</h3>
+              {savedSection === "ai" && (
+                <span className="text-[10px] text-primary">Saved</span>
+              )}
+            </div>
+            <div className="grid gap-3">
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[10px] text-muted-foreground uppercase tracking-wider">
+                    Provider
+                  </label>
+                  <select
+                    value={aiSettings.provider}
+                    onChange={(e) =>
+                      updateAISetting(
+                        "provider",
+                        e.target.value as AISettings["provider"],
+                      )
+                    }
+                    className="mt-1 w-full h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
+                  >
+                    <option value="anthropic">Anthropic</option>
+                    <option value="openai-compatible">OpenAI-compatible</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[10px] text-muted-foreground uppercase tracking-wider">
+                    Model
+                  </label>
+                  <input
+                    value={aiSettings.model}
+                    onChange={(e) => updateAISetting("model", e.target.value)}
+                    placeholder={
+                      aiSettings.provider === "anthropic"
+                        ? "claude-3-5-sonnet-latest"
+                        : "gpt-4.1-mini"
+                    }
+                    className="mt-1 w-full h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="text-[10px] text-muted-foreground uppercase tracking-wider">
+                  API Key
+                </label>
+                <input
+                  type="password"
+                  value={aiSettings.apiKey}
+                  onChange={(e) => updateAISetting("apiKey", e.target.value)}
+                  placeholder="Stored locally in this browser"
+                  className="mt-1 w-full h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
+                />
+              </div>
+              {aiSettings.provider === "openai-compatible" && (
+                <div>
+                  <label className="text-[10px] text-muted-foreground uppercase tracking-wider">
+                    Base URL
+                  </label>
+                  <input
+                    value={aiSettings.baseUrl}
+                    onChange={(e) => updateAISetting("baseUrl", e.target.value)}
+                    placeholder="https://api.openai.com/v1"
+                    className="mt-1 w-full h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
+                  />
+                </div>
+              )}
+              <Button
+                size="sm"
+                className="h-8 text-xs justify-self-start"
+                onClick={saveAIProviderSettings}
+              >
+                Save Copilot Settings
+              </Button>
             </div>
           </Card>
 

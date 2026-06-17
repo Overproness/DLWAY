@@ -486,6 +486,34 @@ function removePathFromTree(items: FileItem[], path: string): FileItem[] {
   });
 }
 
+function renamePathInTree(
+  items: FileItem[],
+  oldPath: string,
+  newPath: string,
+): FileItem[] {
+  const prefix = `${oldPath}/`;
+  return items.map((item) => {
+    const renamedName =
+      item.name === oldPath
+        ? newPath
+        : item.name.startsWith(prefix)
+          ? `${newPath}/${item.name.slice(prefix.length)}`
+          : item.name;
+
+    return {
+      ...item,
+      name: renamedName,
+      language:
+        item.type === "file"
+          ? guessLanguage(renamedName.split("/").pop() || renamedName)
+          : item.language,
+      children: item.children
+        ? renamePathInTree(item.children, oldPath, newPath)
+        : undefined,
+    };
+  });
+}
+
 // ─── Session persistence (survives refresh for in-memory projects) ───────────
 const SESSION_KEY = "studio:lastSession";
 const SESSION_MAX_BYTES = 4 * 1024 * 1024;
@@ -1500,7 +1528,7 @@ export function CodeEditorView({
         (e.metaKey || e.ctrlKey) &&
         !e.shiftKey &&
         !e.altKey &&
-        e.key.toLowerCase() === "y"
+        e.key.toLowerCase() === "w"
       ) {
         e.preventDefault();
         window.dispatchEvent(new CustomEvent("studio:closeTab"));
@@ -2966,41 +2994,104 @@ except SyntaxError:
   };
 
   const renameItem = async (oldName: string, newName: string) => {
-    if (!newName.trim() || newName === oldName) {
+    const trimmed = newName.trim().replace(/\\/g, "/").replace(/^\/+/, "");
+    const parentPath = oldName.includes("/")
+      ? oldName.slice(0, oldName.lastIndexOf("/"))
+      : "";
+    const resolvedName = trimmed.includes("/")
+      ? trimmed
+      : parentPath
+        ? `${parentPath}/${trimmed}`
+        : trimmed;
+
+    if (!resolvedName || resolvedName === oldName) {
       setRenamingItem(null);
       return;
     }
-    const updateInTree = (items: FileItem[]): FileItem[] =>
-      items.map((item) => {
-        if (item.name === oldName)
-          return {
-            ...item,
-            name: newName,
-            language: item.type === "file" ? guessLanguage(newName) : undefined,
-          };
-        if (item.children)
-          return { ...item, children: updateInTree(item.children) };
-        return item;
-      });
-    setFileTree(updateInTree(fileTree));
-    if (fileContents[oldName] !== undefined) {
+
+    const existing = flattenFileTree(fileTree).some(
+      (item) => item.name === resolvedName,
+    );
+    if (existing || fileContents[resolvedName] !== undefined) {
+      toast.error(`${resolvedName} already exists`);
+      setRenamingItem(null);
+      return;
+    }
+
+    setFileTree(renamePathInTree(fileTree, oldName, resolvedName));
+
+    const isFolder = fileTree.some((item) => {
+      const stack = [item];
+      while (stack.length) {
+        const current = stack.pop()!;
+        if (current.name === oldName) return current.type === "folder";
+        stack.push(...(current.children || []));
+      }
+      return false;
+    });
+
+    if (isFolder) {
+      const oldPrefix = `${oldName}/`;
+      const newPrefix = `${resolvedName}/`;
+      const newContents: Record<string, string> = {};
+      const newOriginals: Record<string, string> = {};
+
+      for (const [path, content] of Object.entries(fileContents)) {
+        const nextPath = path.startsWith(oldPrefix)
+          ? `${newPrefix}${path.slice(oldPrefix.length)}`
+          : path;
+        newContents[nextPath] = content;
+      }
+      for (const [path, content] of Object.entries(originalContents)) {
+        const nextPath = path.startsWith(oldPrefix)
+          ? `${newPrefix}${path.slice(oldPrefix.length)}`
+          : path;
+        newOriginals[nextPath] = content;
+      }
+
+      setFileContents(newContents);
+      setOriginalContents(newOriginals);
+      setOpenTabs((prev) =>
+        prev.map((t) =>
+          t.startsWith(oldPrefix) ? `${newPrefix}${t.slice(oldPrefix.length)}` : t,
+        ),
+      );
+      if (activeFile.startsWith(oldPrefix)) {
+        setActiveFile(`${newPrefix}${activeFile.slice(oldPrefix.length)}`);
+      }
+      setExpandedFolders((prev) =>
+        prev.map((f) =>
+          f === oldName
+            ? resolvedName
+            : f.startsWith(oldPrefix)
+              ? `${newPrefix}${f.slice(oldPrefix.length)}`
+              : f,
+        ),
+      );
+
+      for (const [path, content] of Object.entries(newContents)) {
+        if (path.startsWith(newPrefix)) await writeFileToDisk(path, content);
+      }
+      await deleteFromDisk(oldName, true);
+    } else if (fileContents[oldName] !== undefined) {
       const content = fileContents[oldName];
-      const newContents = { ...fileContents, [newName]: content };
+      const newContents = { ...fileContents, [resolvedName]: content };
       delete newContents[oldName];
       setFileContents(newContents);
       setOriginalContents((prev) => {
-        const n = { ...prev, [newName]: prev[oldName] ?? content };
+        const n = { ...prev, [resolvedName]: prev[oldName] ?? content };
         delete n[oldName];
         return n;
       });
-      // FS Access API has no portable rename — write new, delete old
-      if (await writeFileToDisk(newName, content))
+      // FS Access API has no portable rename — write new, delete old.
+      if (await writeFileToDisk(resolvedName, content))
         await deleteFromDisk(oldName);
+      setOpenTabs((prev) => prev.map((t) => (t === oldName ? resolvedName : t)));
+      if (activeFile === oldName) setActiveFile(resolvedName);
     }
-    setOpenTabs((prev) => prev.map((t) => (t === oldName ? newName : t)));
-    if (activeFile === oldName) setActiveFile(newName);
+
     setRenamingItem(null);
-    toast.success(`Renamed to ${newName}`);
+    toast.success(`Renamed to ${resolvedName}`);
   };
 
   const createNewFile = (parentFolder: string | null, name: string) => {
@@ -3008,7 +3099,14 @@ except SyntaxError:
       setNewItemParent(null);
       return;
     }
-    const fullPath = parentFolder ? `${parentFolder}/${name}` : name;
+    const cleanName = name.trim().replace(/\\/g, "/").replace(/^\/+/, "");
+    const fullPath = parentFolder ? `${parentFolder}/${cleanName}` : cleanName;
+    if (fileContents[fullPath] !== undefined) {
+      toast.error(`${fullPath} already exists`);
+      setNewItemParent(null);
+      setNewItemName("");
+      return;
+    }
     const lang = guessLanguage(name);
     const newFile: FileItem = { name: fullPath, type: "file", language: lang };
     if (!parentFolder) {
@@ -3076,7 +3174,15 @@ except SyntaxError:
       setNewItemParent(null);
       return;
     }
-    const fullPath = parentFolder ? `${parentFolder}/${name}` : name;
+    const cleanName = name.trim().replace(/\\/g, "/").replace(/^\/+/, "");
+    const fullPath = parentFolder ? `${parentFolder}/${cleanName}` : cleanName;
+    const exists = flattenFileTree(fileTree).some((item) => item.name === fullPath);
+    if (exists) {
+      toast.error(`${fullPath} already exists`);
+      setNewItemParent(null);
+      setNewItemName("");
+      return;
+    }
     const newFolder: FileItem = {
       name: fullPath,
       type: "folder",

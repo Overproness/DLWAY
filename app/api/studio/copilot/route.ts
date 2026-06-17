@@ -1,0 +1,185 @@
+import { NextRequest } from "next/server";
+import type { AISettings } from "@/lib/account-store";
+
+export const runtime = "nodejs";
+
+interface ChatMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+function streamChunk(text: string): string {
+  return `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`;
+}
+
+function streamDone(): string {
+  return "data: [DONE]\n\n";
+}
+
+function cleanBaseUrl(url: string): string {
+  return (url || "https://api.openai.com/v1").replace(/\/+$/, "");
+}
+
+async function readError(response: Response): Promise<string> {
+  try {
+    const text = await response.text();
+    return text.slice(0, 1000);
+  } catch {
+    return response.statusText;
+  }
+}
+
+async function openAICompatible(settings: AISettings, messages: ChatMessage[]) {
+  const endpoint = `${cleanBaseUrl(settings.baseUrl)}/chat/completions`;
+  const upstream = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${settings.apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: settings.model,
+      messages,
+      stream: true,
+      temperature: 0.2,
+    }),
+  });
+
+  if (!upstream.ok) {
+    return Response.json(
+      { error: await readError(upstream) },
+      { status: upstream.status },
+    );
+  }
+
+  return new Response(upstream.body, {
+    headers: {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+    },
+  });
+}
+
+async function anthropic(settings: AISettings, messages: ChatMessage[]) {
+  const system = messages
+    .filter((message) => message.role === "system")
+    .map((message) => message.content)
+    .join("\n\n");
+  const chatMessages = messages
+    .filter((message) => message.role !== "system")
+    .map((message) => ({
+      role: message.role,
+      content: message.content,
+    }));
+
+  const upstream = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "x-api-key": settings.apiKey,
+      "anthropic-version": "2023-06-01",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: settings.model,
+      system,
+      messages: chatMessages,
+      max_tokens: 2048,
+      stream: true,
+      temperature: 0.2,
+    }),
+  });
+
+  if (!upstream.ok || !upstream.body) {
+    return Response.json(
+      { error: await readError(upstream) },
+      { status: upstream.status || 502 },
+    );
+  }
+
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  const stream = new ReadableStream({
+    async start(controller) {
+      const reader = upstream.body!.getReader();
+      let buffer = "";
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+
+          let boundary = buffer.indexOf("\n\n");
+          while (boundary !== -1) {
+            const event = buffer.slice(0, boundary);
+            buffer = buffer.slice(boundary + 2);
+
+            for (const line of event.split(/\r?\n/)) {
+              if (!line.startsWith("data:")) continue;
+              const raw = line.slice(5).trim();
+              if (!raw || raw === "[DONE]") continue;
+
+              try {
+                const parsed = JSON.parse(raw);
+                const text =
+                  parsed.type === "content_block_delta" &&
+                  parsed.delta?.type === "text_delta"
+                    ? parsed.delta.text
+                    : "";
+                if (text) controller.enqueue(encoder.encode(streamChunk(text)));
+              } catch {
+                // Ignore malformed partial provider events.
+              }
+            }
+
+            boundary = buffer.indexOf("\n\n");
+          }
+        }
+        controller.enqueue(encoder.encode(streamDone()));
+      } catch (error) {
+        controller.enqueue(
+          encoder.encode(
+            streamChunk(
+              `\n\nCopilot stream failed: ${
+                error instanceof Error ? error.message : String(error)
+              }`,
+            ),
+          ),
+        );
+        controller.enqueue(encoder.encode(streamDone()));
+      } finally {
+        controller.close();
+      }
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+    },
+  });
+}
+
+export async function POST(request: NextRequest) {
+  const body = (await request.json()) as {
+    settings?: AISettings;
+    messages?: ChatMessage[];
+  };
+  const settings = body.settings;
+  const messages = body.messages ?? [];
+
+  if (!settings?.apiKey?.trim()) {
+    return Response.json({ error: "Missing AI API key" }, { status: 400 });
+  }
+  if (!settings.model?.trim()) {
+    return Response.json({ error: "Missing AI model" }, { status: 400 });
+  }
+
+  if (settings.provider === "anthropic") {
+    return anthropic(settings, messages);
+  }
+  return openAICompatible(settings, messages);
+}
