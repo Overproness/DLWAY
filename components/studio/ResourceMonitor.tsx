@@ -311,7 +311,7 @@ export function ResourceMonitor({
           <span className="text-muted-foreground">Backend</span>
           <span className="font-mono text-foreground">{resourceStats?.backend || "—"}</span>
           <span className="text-muted-foreground">TF.js</span>
-          <span className="font-mono text-foreground">v4.17.0</span>
+          <span className="font-mono text-foreground">v4.22.0</span>
           {resourceStats?.unreliable && (
             <>
               <span className="text-muted-foreground">Note</span>

@@ -1,0 +1,310 @@
+import { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
+import { FolderKanban, Plus, Pencil, Trash2, Search } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogCancel,
+  AlertDialogAction,
+} from "@/components/ui/alert-dialog";
+import {
+  loadSavedProjects,
+  getActiveProjectId,
+  deleteProject,
+  renameProject,
+  formatTimeAgo,
+  type SavedSession,
+} from "@/lib/project-store";
+import { TEMPLATES } from "@/components/studio/CodeEditor";
+
+export function ProjectsView({
+  onNavigateToCode,
+}: {
+  onNavigateToCode: () => void;
+}) {
+  const [projects, setProjects] = useState<SavedSession[]>(() =>
+    loadSavedProjects(),
+  );
+  const [activeId, setActiveId] = useState<string | null>(() =>
+    getActiveProjectId(),
+  );
+  const [search, setSearch] = useState("");
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<SavedSession | null>(null);
+  const [newOpen, setNewOpen] = useState(false);
+  const [newName, setNewName] = useState("my-project");
+
+  const refresh = useCallback(() => {
+    setProjects(loadSavedProjects());
+    setActiveId(getActiveProjectId());
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener("studio:projectsChanged", refresh);
+    return () =>
+      window.removeEventListener("studio:projectsChanged", refresh);
+  }, [refresh]);
+
+  const filtered = projects.filter((project) =>
+    project.projectName.toLowerCase().includes(search.toLowerCase()),
+  );
+
+  const openProject = (id: string) => {
+    window.dispatchEvent(
+      new CustomEvent("studio:openProject", { detail: { projectId: id } }),
+    );
+    onNavigateToCode();
+  };
+
+  const startRename = (project: SavedSession) => {
+    setRenamingId(project.id || null);
+    setRenameValue(project.projectName);
+  };
+
+  const commitRename = (id: string) => {
+    const name = renameValue.trim();
+    setRenamingId(null);
+    if (!name) return;
+    const updated = renameProject(id, name);
+    if (updated) {
+      window.dispatchEvent(
+        new CustomEvent("studio:projectRenamed", {
+          detail: { projectId: id, name },
+        }),
+      );
+      toast.success(`Renamed to "${name}"`);
+    }
+  };
+
+  const confirmDelete = () => {
+    const target = deleteTarget;
+    if (!target?.id) return;
+    deleteProject(target.id);
+    window.dispatchEvent(
+      new CustomEvent("studio:projectDeleted", {
+        detail: { projectId: target.id },
+      }),
+    );
+    toast.info(`Deleted "${target.projectName}"`);
+    setDeleteTarget(null);
+  };
+
+  const createFromTemplate = (key: keyof typeof TEMPLATES) => {
+    const name = newName.trim() || "my-project";
+    window.dispatchEvent(
+      new CustomEvent("studio:newProjectFromTemplate", {
+        detail: { key, projectName: name },
+      }),
+    );
+    setNewOpen(false);
+    setNewName("my-project");
+    onNavigateToCode();
+  };
+
+  return (
+    <div className="h-full flex flex-col bg-studio-bg overflow-hidden">
+      <div className="border-b border-studio-border px-6 py-4 flex items-center justify-between gap-4 shrink-0">
+        <div className="flex items-center gap-2.5">
+          <FolderKanban className="h-5 w-5 text-primary" />
+          <h1 className="text-base font-semibold text-foreground">
+            Projects
+          </h1>
+          <span className="text-xs text-muted-foreground">
+            {projects.length} saved
+          </span>
+        </div>
+        <Button size="sm" onClick={() => setNewOpen(true)} className="gap-1.5">
+          <Plus className="h-4 w-4" /> New Project
+        </Button>
+      </div>
+
+      <div className="px-6 py-3 border-b border-studio-border shrink-0">
+        <div className="relative max-w-sm">
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search projects..."
+            className="h-9 pl-8 text-sm"
+          />
+        </div>
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-6 py-5">
+        {filtered.length === 0 ? (
+          <div className="h-full flex flex-col items-center justify-center text-center gap-3 text-muted-foreground">
+            <FolderKanban className="h-10 w-10 opacity-40" />
+            {projects.length === 0 ? (
+              <>
+                <p className="text-sm">No projects yet</p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setNewOpen(true)}
+                >
+                  Create your first project
+                </Button>
+              </>
+            ) : (
+              <p className="text-sm">No projects match &quot;{search}&quot;</p>
+            )}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {filtered.map((project) => {
+              const isActive = project.id === activeId;
+              const isRenaming = renamingId === project.id;
+              return (
+                <div
+                  key={project.id}
+                  onClick={() =>
+                    !isRenaming && project.id && openProject(project.id)
+                  }
+                  className={`group relative rounded-lg border p-4 transition-all cursor-pointer ${
+                    isActive
+                      ? "border-primary/50 bg-primary/5"
+                      : "border-studio-border bg-studio-panel hover:border-primary/40 hover:bg-primary/5"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2 mb-2">
+                    <span className="text-xl shrink-0">📁</span>
+                    <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          startRename(project);
+                        }}
+                        className="h-6 w-6 flex items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground"
+                        title="Rename"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeleteTarget(project);
+                        }}
+                        className="h-6 w-6 flex items-center justify-center rounded hover:bg-destructive/20 text-muted-foreground hover:text-destructive"
+                        title="Delete"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {isRenaming ? (
+                    <input
+                      className="bg-studio-bg border border-primary rounded px-1.5 py-0.5 text-sm text-foreground outline-none w-full mb-1"
+                      value={renameValue}
+                      onChange={(e) => setRenameValue(e.target.value)}
+                      onBlur={() => project.id && commitRename(project.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && project.id)
+                          commitRename(project.id);
+                        if (e.key === "Escape") setRenamingId(null);
+                      }}
+                      autoFocus
+                      onClick={(e) => e.stopPropagation()}
+                    />
+                  ) : (
+                    <div className="text-sm font-medium text-foreground truncate mb-1">
+                      {project.projectName}
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                    <span>{formatTimeAgo(project.updatedAt ?? 0)}</span>
+                    {isActive && (
+                      <span className="text-primary font-medium">
+                        · Currently open
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* New Project dialog */}
+      <Dialog open={newOpen} onOpenChange={setNewOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>New Project</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div>
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Project name
+              </label>
+              <Input
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="my-project"
+                className="mt-2"
+                autoFocus
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              {Object.entries(TEMPLATES).map(([key, tpl]) => (
+                <button
+                  key={key}
+                  onClick={() =>
+                    createFromTemplate(key as keyof typeof TEMPLATES)
+                  }
+                  className="flex items-center gap-2.5 p-3 rounded-lg border border-studio-border bg-studio-panel hover:border-primary/50 hover:bg-primary/5 transition-all text-left"
+                >
+                  <span className="text-lg shrink-0">{tpl.icon}</span>
+                  <span className="text-sm font-medium text-foreground">
+                    {tpl.name}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete confirmation */}
+      <AlertDialog
+        open={!!deleteTarget}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Delete &quot;{deleteTarget?.projectName}&quot;?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              This can&apos;t be undone. The project and all its files will
+              be removed from this browser.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={confirmDelete}
+              className={buttonVariants({ variant: "destructive" })}
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}
