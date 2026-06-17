@@ -1646,6 +1646,7 @@ export function CodeEditorView({
     window.addEventListener("studio:closeTab", onCloseTab);
     window.addEventListener("studio:openFile", onOpenFileEvt);
     window.addEventListener("studio:applyFileChanges", onApplyChanges);
+    window.addEventListener("studio:closeProject", closeProject);
     return () => {
       window.removeEventListener("studio:saveFile", onSave);
       window.removeEventListener("studio:saveAll", onSaveAll);
@@ -1658,6 +1659,7 @@ export function CodeEditorView({
       window.removeEventListener("studio:closeTab", onCloseTab);
       window.removeEventListener("studio:openFile", onOpenFileEvt);
       window.removeEventListener("studio:applyFileChanges", onApplyChanges);
+      window.removeEventListener("studio:closeProject", closeProject);
     };
   }, [openTabs, activeFile, fileContents, originalContents, fileTree, currentProjectId]);
 
@@ -1682,7 +1684,7 @@ export function CodeEditorView({
       // unsaved work in browsers where Ctrl+W cannot be intercepted.)
       if (
         (e.metaKey || e.ctrlKey) &&
-        !e.shiftKey &&
+        e.shiftKey &&
         !e.altKey &&
         e.key.toLowerCase() === "w"
       ) {
@@ -1719,7 +1721,7 @@ export function CodeEditorView({
 
       if (
         (e.metaKey || e.ctrlKey) &&
-        !e.shiftKey &&
+        e.shiftKey &&
         !e.altKey &&
         e.key === "\\"
       ) {
@@ -1843,14 +1845,13 @@ export function CodeEditorView({
   ];
 
   // ─── Disk I/O via File System Access API ──────────────────────────────────
-  // All of these are no-ops (return false) for in-memory projects.
-  const getParentDirHandle = async (path: string, create = false) => {
+  const getParentDirHandle = async (path: string, create = true) => {  // ← default true
     const root = rootDirHandleRef.current;
     if (!root) return null;
     const parts = path.split("/");
     let dir = root;
     for (let i = 0; i < parts.length - 1; i++) {
-      dir = await dir.getDirectoryHandle(parts[i], { create });
+      dir = await dir.getDirectoryHandle(parts[i], { create });  // always create
     }
     return dir;
   };
@@ -2000,38 +2001,36 @@ export function CodeEditorView({
       const pathParts = parts.length > 1 ? parts.slice(1) : parts;
       const filePath = pathParts.join("/");
 
-      if (
-        filePath.startsWith(".") ||
-        filePath.includes("node_modules") ||
-        filePath.includes("__pycache__")
-      )
-        continue;
+    if (
+      filePath.startsWith(".") ||
+      filePath.includes("node_modules") ||
+      filePath.includes("__pycache__")
+    ) continue;
 
-      const text = await file.text().catch(() => "");
-      contents[filePath] = text;
+    const text = await file.text().catch(() => "");
+    contents[filePath] = text;
 
-      // Build tree structure
-      let currentChildren = rootChildren;
-      for (let i = 0; i < pathParts.length - 1; i++) {
-        const folderPath = pathParts.slice(0, i + 1).join("/");
-        let folder = folderMap.get(folderPath);
-        if (!folder) {
-          folder = { name: folderPath, type: "folder", children: [] };
-          folderMap.set(folderPath, folder);
-          currentChildren.push(folder);
-        }
-        currentChildren = folder.children!;
+    let currentChildren = rootChildren;
+    for (let i = 0; i < pathParts.length - 1; i++) {
+      const folderPath = pathParts.slice(0, i + 1).join("/");
+      let folder = folderMap.get(folderPath);
+      if (!folder) {
+        folder = { name: folderPath, type: "folder", children: [] };
+        folderMap.set(folderPath, folder);
+        currentChildren.push(folder);
       }
-      currentChildren.push({
-        name: filePath,
-        type: "file",
-        language: guessLanguage(file.name),
-      });
+      currentChildren = folder.children!;
     }
+    currentChildren.push({
+      name: filePath,
+      type: "file",
+      language: guessLanguage(file.name),
+    });
+  }
 
     if (Object.keys(contents).length > 0) {
       setFileTree(rootChildren);
-      setFileContents(contents); // REPLACE
+      setFileContents(contents);
       setOriginalContents({ ...contents });
       setProjectName(uploadedRootName);
       const firstFile = Object.keys(contents)[0] || "";
