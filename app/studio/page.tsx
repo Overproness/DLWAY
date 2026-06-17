@@ -47,7 +47,13 @@ import { useAccountStore } from "@/lib/account-store";
 const isMac =
   typeof window !== "undefined"
     ? /Mac|iPod|iPhone|iPad/.test(navigator.platform)
-    : true;
+    : false;
+const isLinux =
+  typeof window !== "undefined"
+    ? /Linux/.test(navigator.platform)
+    : false;
+
+// Icon labels per platform
 const cmdKey = isMac ? "⌘" : "Ctrl";
 const shiftKey = "⇧";
 const altKey = isMac ? "⌥" : "Alt";
@@ -108,154 +114,156 @@ const DEFAULT_SHORTCUTS: EditorShortcut[] = [
   {
     id: "file.save",
     action: "Save File",
-    keys: `${cmdKey} + S`,
+    keys: `${cmdKey}+S`,
     keysRaw: "meta+s",
-    defaultKeys: `${cmdKey} + S`,
+    defaultKeys: `${cmdKey}+S`,
     defaultKeysRaw: "meta+s",
   },
   {
     id: "run.code",
     action: "Run Code",
-    keys: `${cmdKey} + R`,
-    keysRaw: "meta+r",
-    defaultKeys: `${cmdKey} + R`,
-    defaultKeysRaw: "meta+r",
+    // Ctrl+R conflicts with browser refresh on Win/Linux — use Ctrl+Shift+R instead
+    keys: isMac ? `⌘+R` : `Ctrl+⇧+R`,
+    keysRaw: isMac ? "meta+r" : "ctrl+shift+r",
+    defaultKeys: isMac ? `⌘+R` : `Ctrl+⇧+R`,
+    defaultKeysRaw: isMac ? "meta+r" : "ctrl+shift+r",
   },
   {
     id: "view.terminal",
+    // Ctrl+J opens Downloads in Chrome — use Ctrl+` (backtick) like VS Code
     action: "Toggle Terminal",
-    keys: `${cmdKey} + J`,
-    keysRaw: "meta+j",
-    defaultKeys: `${cmdKey} + J`,
-    defaultKeysRaw: "meta+j",
+    keys: `${cmdKey}+\``,
+    keysRaw: "meta+backtick",
+    defaultKeys: `${cmdKey}+\``,
+    defaultKeysRaw: "meta+backtick",
   },
   {
     id: "palette.open",
     action: "Open Command Palette",
-    keys: `${cmdKey} + ${shiftKey} + P`,
+    keys: `${cmdKey}+${shiftKey}+P`,
     keysRaw: "meta+shift+p",
-    defaultKeys: `${cmdKey} + ${shiftKey} + P`,
+    defaultKeys: `${cmdKey}+${shiftKey}+P`,
     defaultKeysRaw: "meta+shift+p",
   },
   {
     id: "view.search",
     action: "Search in Files",
-    keys: `${cmdKey} + ${shiftKey} + F`,
+    keys: `${cmdKey}+${shiftKey}+F`,
     keysRaw: "meta+shift+f",
-    defaultKeys: `${cmdKey} + ${shiftKey} + F`,
+    defaultKeys: `${cmdKey}+${shiftKey}+F`,
     defaultKeysRaw: "meta+shift+f",
   },
   {
     id: "view.git",
     action: "Source Control",
-    keys: `${cmdKey} + ${shiftKey} + G`,
+    keys: `${cmdKey}+${shiftKey}+G`,
     keysRaw: "meta+shift+g",
-    defaultKeys: `${cmdKey} + ${shiftKey} + G`,
+    defaultKeys: `${cmdKey}+${shiftKey}+G`,
     defaultKeysRaw: "meta+shift+g",
   },
   {
     id: "view.extensions",
     action: "Extensions",
-    keys: `${cmdKey} + ${shiftKey} + X`,
+    keys: `${cmdKey}+${shiftKey}+X`,
     keysRaw: "meta+shift+x",
-    defaultKeys: `${cmdKey} + ${shiftKey} + X`,
+    defaultKeys: `${cmdKey}+${shiftKey}+X`,
     defaultKeysRaw: "meta+shift+x",
   },
   {
     id: "view.explorer",
     action: "Explorer",
-    keys: `${cmdKey} + ${shiftKey} + E`,
+    keys: `${cmdKey}+${shiftKey}+E`,
     keysRaw: "meta+shift+e",
-    defaultKeys: `${cmdKey} + ${shiftKey} + E`,
+    defaultKeys: `${cmdKey}+${shiftKey}+E`,
     defaultKeysRaw: "meta+shift+e",
   },
   {
     id: "settings.open",
     action: "Open Settings",
-    keys: `${cmdKey} + ,`,
+    keys: `${cmdKey}+,`,
     keysRaw: "meta+comma",
-    defaultKeys: `${cmdKey} + ,`,
+    defaultKeys: `${cmdKey}+,`,
     defaultKeysRaw: "meta+comma",
   },
   {
     id: "copilot.toggle",
     action: "Toggle AI Copilot",
-    keys: `${cmdKey} + ${shiftKey} + A`,
+    keys: `${cmdKey}+${shiftKey}+A`,
     keysRaw: "meta+shift+a",
-    defaultKeys: `${cmdKey} + ${shiftKey} + A`,
+    defaultKeys: `${cmdKey}+${shiftKey}+A`,
     defaultKeysRaw: "meta+shift+a",
   },
   {
     id: "view.split",
     action: "Split Editor",
-    keys: `${cmdKey} + \\`,
+    keys: `${cmdKey}+\\`,
     keysRaw: "meta+backslash",
-    defaultKeys: `${cmdKey} + \\`,
+    defaultKeys: `${cmdKey}+\\`,
     defaultKeysRaw: "meta+backslash",
   },
   {
     id: "editor.formatDocument",
     action: "Format Document",
-    keys: `${shiftKey} + ${altKey} + F`,
+    keys: `${shiftKey}+${altKey}+F`,
     keysRaw: "shift+alt+f",
-    defaultKeys: `${shiftKey} + ${altKey} + F`,
+    defaultKeys: `${shiftKey}+${altKey}+F`,
     defaultKeysRaw: "shift+alt+f",
   },
   {
     id: "editor.toggleComment",
     action: "Toggle Comment",
-    keys: `${cmdKey} + /`,
+    keys: `${cmdKey}+/`,
     keysRaw: "meta+slash",
-    defaultKeys: `${cmdKey} + /`,
+    defaultKeys: `${cmdKey}+/`,
     defaultKeysRaw: "meta+slash",
   },
   {
     id: "editor.find",
     action: "Find in File",
-    keys: `${cmdKey} + F`,
+    keys: `${cmdKey}+F`,
     keysRaw: "meta+f",
-    defaultKeys: `${cmdKey} + F`,
+    defaultKeys: `${cmdKey}+F`,
     defaultKeysRaw: "meta+f",
   },
   {
     id: "editor.goToLine",
     action: "Go to Line",
-    keys: `${cmdKey} + G`,
+    // Ctrl+G is browser default "go to line" in some, safe to reuse
+    keys: `${cmdKey}+G`,
     keysRaw: "meta+g",
-    defaultKeys: `${cmdKey} + G`,
+    defaultKeys: `${cmdKey}+G`,
     defaultKeysRaw: "meta+g",
   },
   {
     id: "view.wordWrap",
     action: "Toggle Word Wrap",
-    keys: `${altKey} + Z`,
+    keys: `${altKey}+Z`,
     keysRaw: "alt+z",
-    defaultKeys: `${altKey} + Z`,
+    defaultKeys: `${altKey}+Z`,
     defaultKeysRaw: "alt+z",
   },
   {
     id: "view.minimap",
     action: "Toggle Minimap",
-    keys: `${cmdKey} + ${shiftKey} + M`,
+    keys: `${cmdKey}+${shiftKey}+M`,
     keysRaw: "meta+shift+m",
-    defaultKeys: `${cmdKey} + ${shiftKey} + M`,
+    defaultKeys: `${cmdKey}+${shiftKey}+M`,
     defaultKeysRaw: "meta+shift+m",
   },
   {
     id: "view.lineNumbers",
     action: "Toggle Line Numbers",
-    keys: `${cmdKey} + ${shiftKey} + L`,
+    keys: `${cmdKey}+${shiftKey}+L`,
     keysRaw: "meta+shift+l",
-    defaultKeys: `${cmdKey} + ${shiftKey} + L`,
+    defaultKeys: `${cmdKey}+${shiftKey}+L`,
     defaultKeysRaw: "meta+shift+l",
   },
 ];
-
 const sidebarIcons: { id: StudioView; icon: typeof Code; label: string }[] = [
-  { id: "code", icon: Code, label: "Explorer (⌘⇧E)" },
-  { id: "search", icon: Search, label: "Search (⌘⇧F)" },
-  { id: "git", icon: GitBranch, label: "Source Control (⌘⇧G)" },
-  { id: "extensions", icon: Puzzle, label: "Extensions (⌘⇧X)" },
+  { id: "code", icon: Code, label: `Explorer (${cmdKey}⇧E)` },
+  { id: "search", icon: Search, label: `Search (${cmdKey}⇧F)` },
+  { id: "git", icon: GitBranch, label: `Source Control (${cmdKey}⇧G)` },
+  { id: "extensions", icon: Puzzle, label: `Extensions (${cmdKey}⇧X)` },
   { id: "model", icon: Boxes, label: "Model Builder" },
   { id: "data", icon: Database, label: "Data Hub" },
   { id: "dashboard", icon: BarChart3, label: "Dashboard" },
@@ -263,9 +271,9 @@ const sidebarIcons: { id: StudioView; icon: typeof Code; label: string }[] = [
 ];
 
 const bottomIcons: { id: StudioView; icon: typeof User; label: string }[] = [
-  { id: "copilot", icon: Sparkles, label: "AI Copilot (⌘⇧A)" },
+  { id: "copilot", icon: Sparkles, label: `AI Copilot (${cmdKey}⇧A)` },
   { id: "user", icon: User, label: "Account" },
-  { id: "settings", icon: Settings, label: "Settings (⌘,)" },
+  { id: "settings", icon: Settings, label: `Settings (${cmdKey},)` },
 ];
 
 // ─── Shared dataset type ────────────────────────────────────────────────────
@@ -515,6 +523,9 @@ const Studio = () => {
         case "file.saveAll":
           window.dispatchEvent(new CustomEvent("studio:saveAll"));
           break;
+        case "project.close":
+          window.dispatchEvent(new CustomEvent("studio:closeProject"));
+          break;
         default:
           break;
       }
@@ -526,24 +537,27 @@ const Studio = () => {
   const matchShortcut = useCallback(
     (e: KeyboardEvent, keysRaw: string): boolean => {
       const parts = keysRaw.split("+");
-      const needsMeta = parts.includes("meta");
+      const needsMeta = parts.includes("meta");   // means Cmd on Mac, Ctrl on Win/Linux
       const needsShift = parts.includes("shift");
       const needsAlt = parts.includes("alt");
-      const needsCtrl = parts.includes("ctrl");
+      const needsCtrl = parts.includes("ctrl");   // explicit Ctrl (used in non-Mac combos)
       const key = parts[parts.length - 1];
+
       const eKey =
-        e.key === ","
-          ? "comma"
-          : e.key === "\\"
-            ? "backslash"
-            : e.key === "/"
-              ? "slash"
-              : e.key.toLowerCase();
+        e.key === ","        ? "comma"
+        : e.key === "\\"     ? "backslash"
+        : e.key === "/"      ? "slash"
+        : e.key === "`"      ? "backtick"
+        : e.key.toLowerCase();
+
+      // "meta" in keysRaw means Cmd on Mac, Ctrl on Win/Linux
+      const metaPressed = isMac ? e.metaKey : e.ctrlKey;
+
       return (
-        (needsMeta ? e.metaKey || e.ctrlKey : !e.metaKey && !e.ctrlKey) &&
-        (needsShift ? e.shiftKey : !e.shiftKey) &&
-        (needsAlt ? e.altKey : !e.altKey) &&
-        (needsCtrl ? e.ctrlKey : true) &&
+        (needsMeta   ? metaPressed         : !e.metaKey && (isMac || !e.ctrlKey)) &&
+        (needsShift  ? e.shiftKey          : !e.shiftKey) &&
+        (needsAlt    ? e.altKey            : !e.altKey) &&
+        (needsCtrl   ? e.ctrlKey           : true) &&
         eKey === key
       );
     },
@@ -678,7 +692,7 @@ const Studio = () => {
               Search files and commands...
             </span>
             <kbd className="text-[9px] font-mono bg-muted px-1 py-0.5 rounded">
-              ⌘⇧P
+              {`${cmdKey}⇧P`}
             </kbd>
           </button>
         </div>
