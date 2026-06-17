@@ -13,7 +13,7 @@
 // "studio:extensionsChanged" so the editor and Extensions view re-render.
 const isBrowser = typeof window !== "undefined";
 
-export type ExtensionKind = "theme" | "formatter" | "icons" | "utility";
+export type ExtensionKind = "theme" | "formatter" | "icons" | "utility" | "marketplace";
 
 export interface StudioExtension {
   id: string;
@@ -27,6 +27,11 @@ export interface StudioExtension {
   readme: string;
   /** Monaco theme id for kind === "theme" */
   themeId?: string;
+  source?: "native" | "vscode-marketplace";
+  marketplaceUrl?: string;
+  downloadUrl?: string;
+  installCount?: number;
+  iconUrl?: string;
 }
 
 interface InstalledState {
@@ -35,6 +40,7 @@ interface InstalledState {
 }
 
 const INSTALLED_KEY = "studio:extensions";
+const EXTERNAL_EXTENSIONS_KEY = "studio:externalExtensions";
 const ACTIVE_THEME_KEY = "studio:activeEditorTheme";
 
 // ── Monaco theme definitions ─────────────────────────────────────────────────
@@ -189,6 +195,39 @@ export const EXTENSION_REGISTRY: StudioExtension[] = [
   },
 ];
 
+export function getExternalExtensions(): StudioExtension[] {
+  if (!isBrowser) return [];
+
+  try {
+    const parsed = JSON.parse(
+      localStorage.getItem(EXTERNAL_EXTENSIONS_KEY) || "[]",
+    ) as StudioExtension[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveExternalExtensions(extensions: StudioExtension[]) {
+  try {
+    localStorage.setItem(EXTERNAL_EXTENSIONS_KEY, JSON.stringify(extensions));
+  } catch {
+    /* quota */
+  }
+}
+
+export function getExtensionCatalog(): StudioExtension[] {
+  const external = getExternalExtensions();
+  const nativeIds = new Set(EXTENSION_REGISTRY.map((extension) => extension.id));
+  return [
+    ...EXTENSION_REGISTRY.map((extension) => ({
+      ...extension,
+      source: extension.source || "native" as const,
+    })),
+    ...external.filter((extension) => !nativeIds.has(extension.id)),
+  ];
+}
+
 // ── Persistence ──────────────────────────────────────────────────────────────
 export function getInstalledMap(): Record<string, InstalledState> {
   if (!isBrowser) return {};
@@ -248,12 +287,12 @@ async function loadPrettier() {
   if (prettierModules) return prettierModules;
   const base = "https://unpkg.com/prettier@3.3.3";
   const [prettier, babel, estree, postcss, markdown, typescript] = await Promise.all([
-    import(/* @vite-ignore */ `${base}/standalone.mjs`),
-    import(/* @vite-ignore */ `${base}/plugins/babel.mjs`),
-    import(/* @vite-ignore */ `${base}/plugins/estree.mjs`),
-    import(/* @vite-ignore */ `${base}/plugins/postcss.mjs`),
-    import(/* @vite-ignore */ `${base}/plugins/markdown.mjs`),
-    import(/* @vite-ignore */ `${base}/plugins/typescript.mjs`),
+    import(/* webpackIgnore: true */ `${base}/standalone.mjs`),
+    import(/* webpackIgnore: true */ `${base}/plugins/babel.mjs`),
+    import(/* webpackIgnore: true */ `${base}/plugins/estree.mjs`),
+    import(/* webpackIgnore: true */ `${base}/plugins/postcss.mjs`),
+    import(/* webpackIgnore: true */ `${base}/plugins/markdown.mjs`),
+    import(/* webpackIgnore: true */ `${base}/plugins/typescript.mjs`),
   ]);
   prettierModules = {
     prettier,
@@ -318,7 +357,7 @@ export async function installExtension(id: string) {
   const map = getInstalledMap();
   map[id] = { enabled: true, installedAt: Date.now() };
   saveInstalledMap(map);
-  const ext = EXTENSION_REGISTRY.find(e => e.id === id);
+  const ext = getExtensionCatalog().find(e => e.id === id);
   if (ext?.kind === "formatter") {
     // Pre-warm the prettier bundle so the first Format Document is instant
     loadPrettier().catch(() => { /* offline — will retry on format */ });
@@ -326,6 +365,24 @@ export async function installExtension(id: string) {
   if (!isBrowser) return;
   syncAutoSave();
   notifyChanged();
+}
+
+export async function installExternalExtension(extension: StudioExtension) {
+  const normalized: StudioExtension = {
+    ...extension,
+    kind: extension.kind || "marketplace",
+    category: extension.category || "Other",
+    source: "vscode-marketplace",
+    readme:
+      extension.readme ||
+      "Installed from the VS Code Marketplace. Browser runtime support depends on whether DLWΛY has a compatible adapter for this extension type.",
+  };
+  const external = getExternalExtensions();
+  saveExternalExtensions([
+    normalized,
+    ...external.filter((ext) => ext.id !== normalized.id),
+  ]);
+  await installExtension(normalized.id);
 }
 
 export function uninstallExtension(id: string) {
@@ -336,6 +393,7 @@ export function uninstallExtension(id: string) {
   if (ext?.themeId && localStorage.getItem(ACTIVE_THEME_KEY) === ext.themeId) {
     localStorage.removeItem(ACTIVE_THEME_KEY);
   }
+  saveExternalExtensions(getExternalExtensions().filter((extension) => extension.id !== id));
   syncAutoSave();
   notifyChanged();
 }

@@ -6,7 +6,15 @@ export interface Field {
   id: string;
 }
 
-export type ChartType = "bar" | "line" | "scatter" | "area";
+export type ChartType =
+  | "bar"
+  | "stacked-bar"
+  | "line"
+  | "area"
+  | "scatter"
+  | "pie"
+  | "radar"
+  | "composed";
 
 export interface ShelfState {
   columns: Field[];

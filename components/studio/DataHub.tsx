@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import { useDataWorker } from "@/hooks/use-data-worker";
+import { bumpCounter, logActivity } from "@/lib/account-store";
 import {
   Table, Filter, Wand2, Database, HardDrive, Rows3, Loader2, CheckCircle,
   FolderOpen, FileUp, FileText, X, Upload
@@ -46,6 +47,34 @@ function parseTSV(text: string): { headers: string[]; rows: (string | number)[][
       const n = Number(cell.trim());
       return isNaN(n) || cell.trim() === "" ? cell.trim() : n;
     })
+  );
+  return { headers, rows };
+}
+
+function parseJSONTable(text: string): { headers: string[]; rows: (string | number)[][] } {
+  const parsed = JSON.parse(text);
+  const source = Array.isArray(parsed)
+    ? parsed
+    : Object.values(parsed || {}).find((value) => Array.isArray(value)) ||
+      [parsed];
+  const records = (source as unknown[])
+    .filter((value) => value && typeof value === "object" && !Array.isArray(value))
+    .slice(0, 5000) as Record<string, unknown>[];
+  const headers = Array.from(
+    new Set(records.flatMap((record) => Object.keys(record))),
+  );
+  const rows = records.map((record) =>
+    headers.map((header) => {
+      const value = record[header];
+      if (typeof value === "number") return value;
+      if (typeof value === "string") {
+        const n = Number(value);
+        return Number.isNaN(n) || value.trim() === "" ? value : n;
+      }
+      if (typeof value === "boolean") return value ? "true" : "false";
+      if (value == null) return "";
+      return JSON.stringify(value);
+    }),
   );
   return { headers, rows };
 }
@@ -188,6 +217,9 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
       if (isTsv) {
         try { loaded.parsed = await workerParseFile(text, "tsv"); } catch { loaded.parsed = parseTSV(text); }
       }
+      if (isJson) {
+        try { loaded.parsed = parseJSONTable(text); } catch { /* show as text only */ }
+      }
     }
 
     const id = genId();
@@ -195,9 +227,13 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
       if (prev.find(f => f.name === file.name && f.folder === folder)) return prev;
       return [...prev, loaded];
     });
-    if (loaded.parsed) emitToRegistry(loaded, id);
+    if (loaded.parsed) {
+      emitToRegistry(loaded, id);
+      bumpCounter("datasetsLoaded");
+      logActivity(`Loaded dataset ${file.name}`);
+    }
     return { loaded, id };
-  }, [emitToRegistry]);
+  }, [emitToRegistry, toast, workerParseFile]);
 
   // ─── Open files picker ────────────────────────────────────────────────────
   const handleOpenFiles = async () => {
@@ -351,7 +387,11 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
   const renderPreview = () => {
     if (!selectedFile) return null;
 
-    if (selectedFile.type === "csv" || selectedFile.type === "tsv") {
+    if (
+      selectedFile.type === "csv" ||
+      selectedFile.type === "tsv" ||
+      (selectedFile.type === "json" && selectedFile.parsed)
+    ) {
       const displayHeaders = headers.length ? headers : (selectedFile.parsed?.headers ?? []);
       const displayRows = headers.length ? rows : (selectedFile.parsed?.rows ?? []);
       return (
@@ -431,7 +471,7 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
             </div>
             <h2 className="text-base font-semibold">Connect Your Data</h2>
             <p className="text-xs text-muted-foreground text-center max-w-xs">
-              Open local files or an entire folder. Supports CSV, TSV, JSON, TXT, Excel, NPZ, Parquet, and more.
+              Open local files or an entire folder. CSV, TSV, and JSON become shared datasets for dashboards and model code.
             </p>
           </div>
           <div className="flex gap-3">
@@ -445,7 +485,7 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
             </Button>
           </div>
           <div className="flex flex-wrap gap-1.5 justify-center max-w-sm">
-            {["CSV", "TSV", "JSON", "TXT", "Excel", "NPZ", "Parquet"].map(t => (
+            {["CSV", "TSV", "JSON", "TXT", "Markdown", "Python"].map(t => (
               <Badge key={t} variant="outline" className="text-[10px] h-5">{t}</Badge>
             ))}
           </div>
