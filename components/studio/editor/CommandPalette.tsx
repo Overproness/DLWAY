@@ -7,7 +7,7 @@ import {
   FileCode, Save, X, Columns2, Terminal, Search, GitBranch,
   Puzzle, Play, RotateCcw, FileText, AlignLeft, Eye,
   Settings, User, BarChart3, Database, Rocket, Boxes, Moon,
-  Sun, Monitor, Hash, Type, Code, FilePlus, FolderPlus
+  Sun, Monitor, Hash, Type, Code, FilePlus, FolderPlus, FolderKanban
 } from "lucide-react";
 import { getWorkspace, subscribeWorkspace } from "@/lib/workspace-store";
 
@@ -90,6 +90,7 @@ export function CommandPalette({ open, onOpenChange, editorRef, onAction }: Comm
     { id: "run.code", label: "Run Code", icon: <Play className="h-4 w-4" />, group: "Run", shortcut: "⌘R", action: () => trigger("run.code") },
     { id: "run.clearTerminal", label: "Clear Terminal", icon: <RotateCcw className="h-4 w-4" />, group: "Run", action: () => trigger("run.clearTerminal") },
     // Navigate
+    { id: "nav.projects", label: "Go to Projects", icon: <FolderKanban className="h-4 w-4" />, group: "Navigate", action: () => trigger("nav.projects") },
     { id: "nav.modelBuilder", label: "Go to Model Builder", icon: <Boxes className="h-4 w-4" />, group: "Navigate", action: () => trigger("nav.modelBuilder") },
     { id: "nav.dataHub", label: "Go to Data Hub", icon: <Database className="h-4 w-4" />, group: "Navigate", action: () => trigger("nav.dataHub") },
     { id: "nav.dashboard", label: "Go to Dashboard", icon: <BarChart3 className="h-4 w-4" />, group: "Navigate", action: () => trigger("nav.dashboard") },

@@ -84,7 +84,7 @@ self.console = {
 };
 
 // ── Load dependencies ──────────────────────────────────────────────────────
-const TFJS_VERSION = "4.17.0";
+const TFJS_VERSION = "4.22.0";
 
 async function init() {
   try {

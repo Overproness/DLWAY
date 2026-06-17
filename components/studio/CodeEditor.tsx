@@ -67,6 +67,18 @@ import { useTheme } from "@/hooks/use-theme";
 import { LogoMark } from "@/components/brand/Logo";
 import { CopilotPanel } from "@/components/studio/CopilotPanel";
 import { publishWorkspace, setMonacoInstance } from "@/lib/workspace-store";
+import {
+  type SavedSession,
+  type RecentProject,
+  createProjectId,
+  getActiveProjectId,
+  setActiveProjectId,
+  loadSavedProjects,
+  upsertProject,
+  saveRecentProject,
+  loadRecentProjects,
+  formatTimeAgo,
+} from "@/lib/project-store";
 import { logActivity, bumpCounter } from "@/lib/account-store";
 import {
   getActiveEditorTheme,
@@ -83,7 +95,7 @@ import {
   Tooltip,
 } from "recharts";
 
-interface FileItem {
+export interface FileItem {
   name: string;
   type: "file" | "folder";
   children?: FileItem[];
@@ -292,7 +304,7 @@ module.exports = { train };
     "dev": "node --watch index.js"
   },
   "dependencies": {
-    "@tensorflow/tfjs": "^4.17.0"
+    "@tensorflow/tfjs": "^4.22.0"
   },
   "engines": {
     "node": ">=18.0.0"
@@ -536,21 +548,7 @@ function renamePathInTree(
 
 // ─── Session persistence (survives refresh for in-memory projects) ───────────
 const SESSION_KEY = "studio:lastSession";
-const PROJECTS_KEY = "studio:projects";
-const ACTIVE_PROJECT_KEY = "studio:activeProjectId";
 const SESSION_MAX_BYTES = 4 * 1024 * 1024;
-
-interface SavedSession {
-  id?: string;
-  projectName: string;
-  fileTree: FileItem[];
-  fileContents: Record<string, string>;
-  openTabs: string[];
-  activeFile: string;
-  expandedFolders: string[];
-  updatedAt?: number;
-  sourceKey?: string;
-}
 
 function persistSession(session: SavedSession) {
   try {
@@ -601,7 +599,7 @@ function loadSession(): SavedSession | null {
 }
 
 // ─── Templates ────────────────────────────────────────────────────────────────
-const TEMPLATES = {
+export const TEMPLATES = {
   tensorflow: {
     name: "TensorFlow.js + WebGPU",
     icon: "⚡",
@@ -923,125 +921,19 @@ function extractPipInstallPackages(
   return packages;
 }
 
-// ─── Recent Projects helpers (localStorage) ──────────────────────────────────
-interface RecentProject {
-  key: string;
-  name: string;
-  timestamp: number;
-  projectId?: string;
-}
-const RECENTS_KEY = "studio:recentProjects";
-
-function createProjectId(name: string): string {
-  const slug =
-    name
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 40) || "project";
-  const suffix =
-    typeof crypto !== "undefined" && "randomUUID" in crypto
-      ? crypto.randomUUID().slice(0, 8)
-      : String(Date.now()).slice(-8);
-  return `${slug}-${suffix}`;
-}
-
-function getActiveProjectId(): string | null {
-  try {
-    return localStorage.getItem(ACTIVE_PROJECT_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function setActiveProjectId(id: string | null) {
-  try {
-    if (id) localStorage.setItem(ACTIVE_PROJECT_KEY, id);
-    else localStorage.removeItem(ACTIVE_PROJECT_KEY);
-  } catch {
-    /* ignore */
-  }
-}
-
-function loadSavedProjects(): SavedSession[] {
-  try {
-    const projects = JSON.parse(
-      localStorage.getItem(PROJECTS_KEY) || "[]",
-    ) as SavedSession[];
-    return Array.isArray(projects)
-      ? projects
-          .filter((project) => project.id && project.fileContents)
-          .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
-      : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveProjectList(projects: SavedSession[]) {
-  try {
-    localStorage.setItem(PROJECTS_KEY, JSON.stringify(projects.slice(0, 20)));
-  } catch {
-    /* quota */
-  }
-}
-
-function upsertProject(session: SavedSession) {
-  const id = session.id || createProjectId(session.projectName);
-  const projects = loadSavedProjects();
-  const next = [
-    { ...session, id, updatedAt: session.updatedAt || Date.now() },
-    ...projects.filter((project) => project.id !== id),
-  ];
-  saveProjectList(next);
-}
-
-function saveRecentProject(key: string, name: string, projectId?: string) {
-  try {
-    const prev: RecentProject[] = JSON.parse(
-      localStorage.getItem(RECENTS_KEY) || "[]",
-    );
-    const filtered = prev.filter((r) =>
-      projectId ? r.projectId !== projectId : r.key !== key,
-    );
-    const updated = [
-      { key, name, projectId, timestamp: Date.now() },
-      ...filtered,
-    ].slice(0, 8);
-    localStorage.setItem(RECENTS_KEY, JSON.stringify(updated));
-  } catch {
-    /* ignore */
-  }
-}
-
-function loadRecentProjects(): RecentProject[] {
-  try {
-    return JSON.parse(localStorage.getItem(RECENTS_KEY) || "[]");
-  } catch {
-    return [];
-  }
-}
-
-function formatTimeAgo(ts: number): string {
-  const sec = Math.floor((Date.now() - ts) / 1000);
-  if (sec < 60) return "just now";
-  if (sec < 3600) return `${Math.floor(sec / 60)}m ago`;
-  if (sec < 86400) return `${Math.floor(sec / 3600)}h ago`;
-  return `${Math.floor(sec / 86400)}d ago`;
-}
-
 // ─── Welcome / Project Open Screen ───────────────────────────────────────────
 function ProjectOpenScreen({
   onOpenFolder,
   onOpenFiles,
   onTemplate,
   onOpenProject,
+  onOpenProjectsView,
 }: {
   onOpenFolder: () => void;
   onOpenFiles: () => void;
   onTemplate: (key: keyof typeof TEMPLATES, projectName: string) => void;
   onOpenProject: (projectId: string) => void;
+  onOpenProjectsView?: () => void;
 }) {
   const [recents, setRecents] = useState<RecentProject[]>([]);
   const [projects, setProjects] = useState<SavedSession[]>([]);
@@ -1070,11 +962,21 @@ function ProjectOpenScreen({
         {/* Saved projects */}
         {projects.length > 0 && (
           <div className="mb-7">
-            <div className="flex items-center gap-2 mb-3">
-              <RefreshCw className="h-3.5 w-3.5 text-muted-foreground" />
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Projects
-              </span>
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <div className="flex items-center gap-2">
+                <RefreshCw className="h-3.5 w-3.5 text-muted-foreground" />
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Projects
+                </span>
+              </div>
+              {onOpenProjectsView && (
+                <button
+                  onClick={onOpenProjectsView}
+                  className="text-[11px] font-medium text-primary hover:underline"
+                >
+                  Manage all projects →
+                </button>
+              )}
             </div>
             <div className="space-y-1.5">
               {projects.slice(0, 6).map((project) => {
@@ -1487,6 +1389,7 @@ export function CodeEditorView({
   showCopilot = false,
   sharedDataset = null,
   onModelEstimate,
+  onOpenProjectsView,
 }: {
   showSearch?: boolean;
   onCursorChange?: (info: CodeEditorExports) => void;
@@ -1502,6 +1405,7 @@ export function CodeEditorView({
     records: Record<string, string | number>[];
   } | null;
   onModelEstimate?: (estimate: ModelEstimate | null) => void;
+  onOpenProjectsView?: () => void;
 }) {
   const { resolvedTheme } = useTheme();
 
@@ -2386,6 +2290,52 @@ export function CodeEditorView({
     }
   };
 
+  // ─── Commands from the Projects panel (separate activity-bar view) ────────
+  useEffect(() => {
+    const onOpenProjectEvt = (e: Event) => {
+      const { projectId } = (e as CustomEvent).detail || {};
+      if (projectId) openSavedProject(projectId);
+    };
+    const onNewProjectEvt = (e: Event) => {
+      const { key, projectName: name } = (e as CustomEvent).detail || {};
+      if (key) loadTemplate(key, name);
+    };
+    const onProjectDeleted = (e: Event) => {
+      const { projectId } = (e as CustomEvent).detail || {};
+      if (projectId !== currentProjectId) return;
+      // Same reset as closeProject, but skip persisting (it's gone) and its toast
+      // (the Projects panel already confirms the deletion).
+      setProjectOpened(false);
+      setCurrentProjectId(null);
+      setProjectName("my-project");
+      setFileTree(INITIAL_FILE_TREE);
+      setFileContents(defaultFileContents);
+      setOriginalContents(defaultFileContents);
+      setOpenTabs(["src/train.js"]);
+      setActiveFile("src/train.js");
+      setExpandedFolders(["src"]);
+      rootDirHandleRef.current = null;
+      setHasDiskAccess(false);
+    };
+    const onProjectRenamed = (e: Event) => {
+      const { projectId, name } = (e as CustomEvent).detail || {};
+      if (projectId === currentProjectId && name) setProjectName(name);
+    };
+
+    window.addEventListener("studio:openProject", onOpenProjectEvt);
+    window.addEventListener("studio:newProjectFromTemplate", onNewProjectEvt);
+    window.addEventListener("studio:projectDeleted", onProjectDeleted);
+    window.addEventListener("studio:projectRenamed", onProjectRenamed);
+    return () => {
+      window.removeEventListener("studio:openProject", onOpenProjectEvt);
+      window.removeEventListener(
+        "studio:newProjectFromTemplate",
+        onNewProjectEvt,
+      );
+      window.removeEventListener("studio:projectDeleted", onProjectDeleted);
+      window.removeEventListener("studio:projectRenamed", onProjectRenamed);
+    };
+  }, [currentProjectId, setFileContents, setOriginalContents]);
 
   // ─── JavaScript sandbox runner (offloaded to Web Worker) ──────────────────
   const runJavaScript = useCallback(
@@ -5033,6 +4983,7 @@ except SyntaxError:
           onOpenFiles={openFiles}
           onTemplate={loadTemplate}
           onOpenProject={openSavedProject}
+          onOpenProjectsView={onOpenProjectsView}
         />
       </>
     );

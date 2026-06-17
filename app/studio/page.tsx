@@ -20,6 +20,7 @@ import {
   GitBranch,
   Puzzle,
   Sparkles,
+  FolderKanban,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -29,6 +30,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { CodeEditorView } from "@/components/studio/CodeEditor";
+import { ProjectsView } from "@/components/studio/Projects";
 import { ModelBuilderView } from "@/components/studio/ModelBuilder";
 import { DataHubView } from "@/components/studio/DataHub";
 import { DashboardView } from "@/components/studio/Dashboard";
@@ -63,6 +65,7 @@ const shiftKey = "⇧";
 const altKey = isMac ? "⌥" : "Alt";
 
 type StudioView =
+  | "projects"
   | "code"
   | "search"
   | "model"
@@ -272,6 +275,7 @@ const DEFAULT_SHORTCUTS: EditorShortcut[] = [
   },
 ];
 const sidebarIcons: { id: StudioView; icon: typeof Code; label: string }[] = [
+  { id: "projects", icon: FolderKanban, label: "Projects" },
   { id: "code", icon: Code, label: `Explorer (${cmdKey}⇧E)` },
   { id: "search", icon: Search, label: `Search (${cmdKey}⇧F)` },
   { id: "git", icon: GitBranch, label: `Source Control (${cmdKey}⇧G)` },
@@ -491,6 +495,9 @@ const Studio = () => {
           break;
         case "run.clearTerminal":
           window.dispatchEvent(new CustomEvent("studio:clearTerminal"));
+          break;
+        case "nav.projects":
+          setActiveView("projects");
           break;
         case "nav.modelBuilder":
           setActiveView("model");
@@ -834,6 +841,12 @@ const Studio = () => {
 
         {/* View Content — all views always mounted, hidden via CSS for state persistence */}
         <div className="flex-1 flex flex-col overflow-hidden relative">
+          <div
+            style={{ display: activeView === "projects" ? "flex" : "none" }}
+            className="flex-1 flex-col overflow-hidden h-full"
+          >
+            <ProjectsView onNavigateToCode={() => setActiveView("code")} />
+          </div>
           {/* Code / Search / Copilot views share the same CodeEditorView */}
           <div
             style={{
@@ -856,6 +869,7 @@ const Studio = () => {
               showCopilot={activeView === "copilot"}
               sharedDataset={activeDataset}
               onModelEstimate={setCodeModelEstimate}
+              onOpenProjectsView={() => setActiveView("projects")}
             />
           </div>
           <div
