@@ -102,7 +102,9 @@ async function init() {
     if (typeof navigator !== "undefined" && navigator.gpu) {
       try {
         // Verify a real adapter is available before pulling in the backend.
-        const adapter = await navigator.gpu.requestAdapter();
+        const adapter = await navigator.gpu.requestAdapter({
+          powerPreference: "high-performance",
+        });
         if (!adapter) throw new Error("navigator.gpu present but no GPU adapter available");
 
         importScripts(`https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-webgpu@${TFJS_VERSION}/dist/tf-backend-webgpu.min.js`);
@@ -111,7 +113,14 @@ async function init() {
         await tf.ready();
         backendName = "webgpu";
         backendSet = true;
-        const info = adapter.info || {};
+        let info = adapter.info || {};
+        try {
+          if ((!info || Object.keys(info).length === 0) && adapter.requestAdapterInfo) {
+            info = await adapter.requestAdapterInfo();
+          }
+        } catch (infoError) {
+          originalConsole.warn("Unable to read WebGPU adapter info:", infoError);
+        }
         const gpuDesc = [info.vendor, info.architecture].filter(Boolean).join(" / ");
         self.postMessage({
           type: "output",
@@ -132,6 +141,8 @@ async function init() {
         text: [
           "┌─ WebGPU Not Available ──────────────────────────────────────┐",
           "│ Your browser does not expose WebGPU to Web Workers.         │",
+          "│ DLWAY runs training in a Worker, so main-window WebGPU alone│",
+          "│ is not enough for GPU acceleration in the Studio terminal.  │",
           "│  Chrome/Edge 113+: enabled by default; older versions:      │",
           "│    chrome://flags/#enable-unsafe-webgpu                      │",
           "│  Firefox:      about:config → dom.webgpu.enabled = true     │",

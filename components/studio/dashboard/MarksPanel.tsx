@@ -13,9 +13,13 @@ interface MarksPanelProps {
 
 const chartTypes: { value: ChartType; label: string }[] = [
   { value: "bar", label: "Bar" },
+  { value: "stacked-bar", label: "Stacked Bar" },
   { value: "line", label: "Line" },
   { value: "area", label: "Area" },
   { value: "scatter", label: "Scatter" },
+  { value: "pie", label: "Pie" },
+  { value: "radar", label: "Radar" },
+  { value: "composed", label: "Composed" },
 ];
 
 export function MarksPanel({ marks, filters, onMarksChange, onFiltersChange }: MarksPanelProps) {
@@ -45,7 +49,7 @@ export function MarksPanel({ marks, filters, onMarksChange, onFiltersChange }: M
           </div>
 
           {/* Bar Size */}
-          {marks.chartType === "bar" && (
+          {(marks.chartType === "bar" || marks.chartType === "stacked-bar") && (
             <div>
               <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">
                 Bar Size <span className="text-primary">{marks.barSize}</span>
