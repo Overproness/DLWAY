@@ -50,6 +50,10 @@ export function ExtensionsView() {
     useState<ExtCategory>("All");
   const [selectedExt, setSelectedExt] = useState<StudioExtension | null>(null);
   const [installingIds, setInstallingIds] = useState<Set<string>>(new Set());
+  const [brokenIconIds, setBrokenIconIds] = useState<Set<string>>(new Set());
+
+  const markIconBroken = (id: string) =>
+    setBrokenIconIds((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
 
   const refresh = () => {
     setInstalled(getInstalledMap());
@@ -163,10 +167,13 @@ export function ExtensionsView() {
         onClick={() => setSelectedExt(ext)}
       >
         <div className="flex items-start gap-2">
-          {ext.iconUrl ? (
+          {ext.iconUrl && !brokenIconIds.has(ext.id) ? (
             <img
               src={ext.iconUrl}
               alt=""
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              onError={() => markIconBroken(ext.id)}
               className="h-10 w-10 rounded bg-primary/10 object-cover shrink-0"
             />
           ) : (
@@ -289,10 +296,13 @@ export function ExtensionsView() {
         <ScrollArea className="flex-1">
           <div className="p-3 space-y-3">
             <div className="flex items-start gap-3">
-              {selectedExt.iconUrl ? (
+              {selectedExt.iconUrl && !brokenIconIds.has(selectedExt.id) ? (
                 <img
                   src={selectedExt.iconUrl}
                   alt=""
+                  loading="lazy"
+                  referrerPolicy="no-referrer"
+                  onError={() => markIconBroken(selectedExt.id)}
                   className="h-14 w-14 rounded-lg bg-primary/10 object-cover shrink-0"
                 />
               ) : (
