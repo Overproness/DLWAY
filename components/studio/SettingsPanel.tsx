@@ -4,6 +4,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
 import { Slider } from "@/components/ui/slider";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import { useTheme } from "@/hooks/use-theme";
 import { Sun, Moon, Monitor, Pencil, X, RotateCcw } from "lucide-react";
 import type { EditorSettings, EditorShortcut } from "@/app/studio/page";
@@ -38,6 +39,13 @@ const DEFAULT_AI_SETTINGS: AISettings = {
   apiKey: "",
   baseUrl: "https://api.openai.com/v1",
   model: "",
+  maxTokens: 2048,
+  temperature: 0.2,
+  requestsPerMinute: 12,
+  dailyMessageLimit: 200,
+  customSystemPrompt: "",
+  includeFileContext: true,
+  includeConversationHistory: true,
 };
 
 // Platform-aware modifier symbols (same logic as in page.tsx)
@@ -571,6 +579,120 @@ export function SettingsPanel({
                   />
                 </div>
               )}
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[10px] text-muted-foreground uppercase tracking-wider">
+                    Max Output Tokens
+                  </label>
+                  <input
+                    type="number"
+                    min={256}
+                    max={32000}
+                    value={aiSettings.maxTokens}
+                    onChange={(e) =>
+                      updateAISetting(
+                        "maxTokens",
+                        Math.max(256, Number(e.target.value) || 2048),
+                      )
+                    }
+                    className="mt-1 w-full h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-muted-foreground uppercase tracking-wider">
+                    Temperature
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={2}
+                    step={0.1}
+                    value={aiSettings.temperature}
+                    onChange={(e) =>
+                      updateAISetting(
+                        "temperature",
+                        Math.min(2, Math.max(0, Number(e.target.value) || 0)),
+                      )
+                    }
+                    className="mt-1 w-full h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
+                  />
+                </div>
+              </div>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[10px] text-muted-foreground uppercase tracking-wider">
+                    Requests Per Minute
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={120}
+                    value={aiSettings.requestsPerMinute}
+                    onChange={(e) =>
+                      updateAISetting(
+                        "requestsPerMinute",
+                        Math.max(1, Number(e.target.value) || 12),
+                      )
+                    }
+                    className="mt-1 w-full h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-muted-foreground uppercase tracking-wider">
+                    Daily Message Limit
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={10000}
+                    value={aiSettings.dailyMessageLimit}
+                    onChange={(e) =>
+                      updateAISetting(
+                        "dailyMessageLimit",
+                        Math.max(1, Number(e.target.value) || 200),
+                      )
+                    }
+                    className="mt-1 w-full h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
+                  />
+                </div>
+              </div>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <label className="flex items-center justify-between gap-3 rounded border border-studio-border bg-muted px-3 py-2">
+                  <span className="text-xs text-muted-foreground">
+                    Include active file context
+                  </span>
+                  <Switch
+                    checked={aiSettings.includeFileContext}
+                    onCheckedChange={(value) =>
+                      updateAISetting("includeFileContext", value)
+                    }
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-3 rounded border border-studio-border bg-muted px-3 py-2">
+                  <span className="text-xs text-muted-foreground">
+                    Include chat history
+                  </span>
+                  <Switch
+                    checked={aiSettings.includeConversationHistory}
+                    onCheckedChange={(value) =>
+                      updateAISetting("includeConversationHistory", value)
+                    }
+                  />
+                </label>
+              </div>
+              <div>
+                <label className="text-[10px] text-muted-foreground uppercase tracking-wider">
+                  Custom System Prompt
+                </label>
+                <Textarea
+                  value={aiSettings.customSystemPrompt}
+                  onChange={(e) =>
+                    updateAISetting("customSystemPrompt", e.target.value)
+                  }
+                  placeholder="Add tone, coding style, constraints, or project-specific rules for Copilot."
+                  className="mt-1 min-h-[112px] bg-muted border-studio-border text-xs"
+                />
+              </div>
               <Button
                 size="sm"
                 className="h-8 text-xs justify-self-start"

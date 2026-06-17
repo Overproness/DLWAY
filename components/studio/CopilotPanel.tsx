@@ -18,12 +18,75 @@ interface Message {
 
 const DEFAULT_ANTHROPIC_MODEL = "claude-3-5-sonnet-latest";
 const DEFAULT_OPENAI_COMPAT_MODEL = "gpt-4.1-mini";
+const COPILOT_USAGE_KEY = "studio:copilotUsage";
 
 interface CopilotPanelProps {
   editorRef?: React.MutableRefObject<Parameters<OnMount>[0] | null>;
   activeFile?: string;
   fileContent?: string;
   onClose?: () => void;
+}
+
+interface CopilotUsage {
+  requestTimestamps: number[];
+  dailyCounts: Record<string, number>;
+}
+
+function todayKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function readCopilotUsage(): CopilotUsage {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(COPILOT_USAGE_KEY) || "{}");
+    return {
+      requestTimestamps: Array.isArray(parsed.requestTimestamps)
+        ? parsed.requestTimestamps
+        : [],
+      dailyCounts:
+        parsed.dailyCounts && typeof parsed.dailyCounts === "object"
+          ? parsed.dailyCounts
+          : {},
+    };
+  } catch {
+    return { requestTimestamps: [], dailyCounts: {} };
+  }
+}
+
+function writeCopilotUsage(usage: CopilotUsage) {
+  try {
+    localStorage.setItem(COPILOT_USAGE_KEY, JSON.stringify(usage));
+  } catch {
+    /* quota */
+  }
+}
+
+function getLimitError(settings: ReturnType<typeof getAISettings>): string | null {
+  const usage = readCopilotUsage();
+  const now = Date.now();
+  const recent = usage.requestTimestamps.filter((ts) => now - ts < 60_000);
+  const rpm = Math.max(1, settings.requestsPerMinute || 1);
+  const dailyLimit = Math.max(1, settings.dailyMessageLimit || 1);
+  const usedToday = usage.dailyCounts[todayKey()] || 0;
+
+  if (recent.length >= rpm) {
+    return `Copilot rate limit reached (${rpm} requests/minute). Wait a moment or increase the limit in Settings.`;
+  }
+  if (usedToday >= dailyLimit) {
+    return `Copilot daily message limit reached (${dailyLimit}). Raise the limit in Settings to continue.`;
+  }
+  return null;
+}
+
+function recordCopilotRequest() {
+  const usage = readCopilotUsage();
+  const now = Date.now();
+  const day = todayKey();
+  const next: CopilotUsage = {
+    requestTimestamps: [...usage.requestTimestamps.filter((ts) => now - ts < 60_000), now],
+    dailyCounts: { [day]: (usage.dailyCounts[day] || 0) + 1 },
+  };
+  writeCopilotUsage(next);
 }
 
 function extractCodeBlocks(text: string): string[] {
@@ -93,29 +156,40 @@ export function CopilotPanel({ editorRef, activeFile, fileContent, onClose }: Co
   const sendMessage = useCallback(async (userContent: string) => {
     if (!userContent.trim() || isLoading) return;
 
+    const settings = getAISettings();
+    const limitError = getLimitError(settings);
+    if (limitError) {
+      setMessages(prev => [...prev, { role: "assistant", content: limitError }]);
+      setShowQuickActions(false);
+      return;
+    }
+
     const userMsg: Message = { role: "user", content: userContent };
     setMessages(prev => [...prev, userMsg]);
     setInput("");
     setIsLoading(true);
     setShowQuickActions(false);
 
-    const systemPrompt = `You are an AI coding assistant embedded in the DLWΛY IDE for deep learning and ML.
-The user is working on: ${activeFile || "unknown file"}
+    const fileContext = settings.includeFileContext
+      ? `The user is working on: ${activeFile || "unknown file"}
 Current file content:
-\`\`\`python
-${fileContent || "(empty file)"}
 \`\`\`
+${fileContent || "(empty file)"}
+\`\`\``
+      : "The user has disabled active file context for this Copilot request.";
+    const customPrompt = settings.customSystemPrompt.trim();
+    const systemPrompt = `${customPrompt ? `${customPrompt}\n\n` : ""}You are an AI coding assistant embedded in the DLWΛY IDE for deep learning and ML.
+${fileContext}
 
-Help the user understand, improve, or extend their code. When suggesting code, always use proper Python/PyTorch syntax. Format code in markdown code blocks. Keep answers concise and practical.`;
+Help the user understand, improve, or extend their code. Format code in markdown code blocks when code is useful. Keep answers concise and practical.`;
 
     const apiMessages = [
       { role: "system", content: systemPrompt },
-      ...messages,
+      ...(settings.includeConversationHistory ? messages : []),
       userMsg,
     ];
 
     try {
-      const settings = getAISettings();
       const model =
         settings.model.trim() ||
         (settings.provider === "anthropic"
@@ -124,6 +198,7 @@ Help the user understand, improve, or extend their code. When suggesting code, a
       if (!settings.apiKey.trim()) {
         throw new Error("Copilot is not configured. Add an API key in Settings > Copilot Provider.");
       }
+      recordCopilotRequest();
 
       const response = await fetch("/api/studio/copilot", {
         method: "POST",

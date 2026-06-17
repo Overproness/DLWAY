@@ -41,7 +41,8 @@ async function openAICompatible(settings: AISettings, messages: ChatMessage[]) {
       model: settings.model,
       messages,
       stream: true,
-      temperature: 0.2,
+      temperature: settings.temperature ?? 0.2,
+      max_tokens: settings.maxTokens ?? 2048,
     }),
   });
 
@@ -84,9 +85,9 @@ async function anthropic(settings: AISettings, messages: ChatMessage[]) {
       model: settings.model,
       system,
       messages: chatMessages,
-      max_tokens: 2048,
+      max_tokens: settings.maxTokens ?? 2048,
       stream: true,
-      temperature: 0.2,
+      temperature: settings.temperature ?? 0.2,
     }),
   });
 

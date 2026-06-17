@@ -8,7 +8,6 @@ import { FieldList } from "./dashboard/FieldList";
 import { Shelf } from "./dashboard/Shelf";
 import { ChartArea } from "./dashboard/ChartArea";
 import { MarksPanel } from "./dashboard/MarksPanel";
-import { dimensions, measures, rawData, aggregateData, filterData } from "./dashboard/mockData";
 import type { Field, ShelfState, DashboardFilters, MarksConfig } from "./dashboard/types";
 import type { SharedDataset } from "@/app/studio/page";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -268,12 +267,27 @@ sim.on("tick", () => {
 `;
 
 const D3_TEMPLATES: Record<string, { label: string; code: string }> = {
+  blank:  { label: "Blank Slate",      code: "" },
   bar:    { label: "Bar Chart",        code: BAR_CHART_CODE },
   line:   { label: "Line Chart",       code: LINE_CHART_CODE },
   pie:    { label: "Pie / Donut",      code: PIE_CHART_CODE },
   scatter:{ label: "Scatter Plot",     code: SCATTER_CHART_CODE },
   area:   { label: "Area Chart",       code: AREA_CHART_CODE },
   force:  { label: "Force Graph",      code: FORCE_GRAPH_CODE },
+};
+
+const DEFAULT_MARKS: MarksConfig = {
+  chartType: "bar",
+  barSize: 40,
+  opacity: 90,
+  showLabels: false,
+  showTooltip: true,
+};
+
+const DEFAULT_FILTERS: DashboardFilters = {
+  segments: {},
+  regions: {},
+  dateRange: [0, 100],
 };
 
 // ── iframe builder ────────────────────────────────────────────────────────────
@@ -401,20 +415,14 @@ export function DashboardView({ sharedDataset }: DashboardViewProps) {
 
   // ── Visual mode state ──────────────────────────────────────────────────────
   const [shelves, setShelves] = useState<ShelfState>({ columns: [], rows: [] });
-  const [marks, setMarks] = useState<MarksConfig>({
-    chartType: "bar", barSize: 40, opacity: 90, showLabels: false, showTooltip: true,
-  });
-  const [filters, setFilters] = useState<DashboardFilters>({
-    segments: { Consumer: true, Corporate: true, "Home Office": true },
-    regions: { East: true, West: true, Central: true, South: true },
-    dateRange: [0, 100],
-  });
+  const [marks, setMarks] = useState<MarksConfig>(DEFAULT_MARKS);
+  const [filters, setFilters] = useState<DashboardFilters>(DEFAULT_FILTERS);
 
   // ── Code mode state ────────────────────────────────────────────────────────
   const [dashMode, setDashMode] = useState<"visual" | "code">("visual");
-  const [selectedTemplate, setSelectedTemplate] = useState("bar");
-  const [d3Code, setD3Code] = useState(BAR_CHART_CODE);
-  const [iframeSrc, setIframeSrc] = useState(() => buildIframeSrc(BAR_CHART_CODE, isDark, null));
+  const [selectedTemplate, setSelectedTemplate] = useState("blank");
+  const [d3Code, setD3Code] = useState("");
+  const [iframeSrc, setIframeSrc] = useState(() => buildIframeSrc("", isDark, null));
   const [d3Error, setD3Error] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
@@ -433,6 +441,16 @@ export function DashboardView({ sharedDataset }: DashboardViewProps) {
     setD3Code(D3_TEMPLATES[key].code);
   }, []);
 
+  const clearDashboard = useCallback(() => {
+    setShelves({ columns: [], rows: [] });
+    setMarks(DEFAULT_MARKS);
+    setFilters(DEFAULT_FILTERS);
+    setSelectedTemplate("blank");
+    setD3Code("");
+    setIframeSrc(buildIframeSrc("", isDark, sharedDataset));
+    setD3Error(null);
+  }, [isDark, sharedDataset]);
+
   // ── Visual mode logic ──────────────────────────────────────────────────────
   const handleShelfDrop = useCallback((shelf: "columns" | "rows", field: Field) => {
     setShelves(prev => {
@@ -447,7 +465,7 @@ export function DashboardView({ sharedDataset }: DashboardViewProps) {
 
   // ── Derive dimensions/measures from sharedDataset when active ──────────
   const { activeDimensions, activeMeasures } = useMemo(() => {
-    if (!sharedDataset) return { activeDimensions: dimensions, activeMeasures: measures };
+    if (!sharedDataset) return { activeDimensions: [], activeMeasures: [] };
     const dims: Field[] = [];
     const meas: Field[] = [];
     sharedDataset.headers.forEach(h => {
@@ -459,7 +477,7 @@ export function DashboardView({ sharedDataset }: DashboardViewProps) {
       }
     });
     if (dims.length === 0 && meas.length === 0) {
-      return { activeDimensions: dimensions, activeMeasures: measures };
+      return { activeDimensions: [], activeMeasures: [] };
     }
     return { activeDimensions: dims, activeMeasures: meas };
   }, [sharedDataset]);
@@ -487,9 +505,8 @@ export function DashboardView({ sharedDataset }: DashboardViewProps) {
       }
       return Array.from(grouped.entries()).map(([name, vals]) => ({ name, ...vals }));
     }
-    const filtered = filterData(rawData, filters);
-    return aggregateData(filtered, groupByField, measureFields);
-  }, [groupByField, measureFields.join(","), filters, sharedDataset]);
+    return [];
+  }, [groupByField, measureFields.join(","), sharedDataset]);
 
   const hasConfig = !!groupByField && measureFields.length > 0;
 
@@ -500,11 +517,13 @@ export function DashboardView({ sharedDataset }: DashboardViewProps) {
   const insight = useMemo(() => {
     if (!hasConfig || chartData.length === 0) return null;
     const firstMeasure = measureFields[0];
+    const measureValue = (row: Record<string, unknown>) =>
+      Number(row[firstMeasure]) || 0;
     const sorted = [...chartData].sort(
-      (a, b) => ((b as Record<string, number>)[firstMeasure] ?? 0) - ((a as Record<string, number>)[firstMeasure] ?? 0)
+      (a, b) => measureValue(b) - measureValue(a)
     );
-    const top = sorted[0] as Record<string, number> & { name: string };
-    return `${top.name} leads in ${firstMeasure} with ${new Intl.NumberFormat().format(top[firstMeasure])}. Try adding Segment to columns to reveal cross-segment patterns.`;
+    const top = sorted[0] as Record<string, unknown> & { name: string };
+    return `${top.name} leads in ${firstMeasure} with ${new Intl.NumberFormat().format(measureValue(top))}. Try adding another field to columns to reveal cross-segment patterns.`;
   }, [chartData, hasConfig]);
 
   return (
@@ -564,17 +583,37 @@ export function DashboardView({ sharedDataset }: DashboardViewProps) {
             </div>
 
             {dashMode === "visual" ? (
-              <Button size="sm" className="h-7 text-xs bg-primary text-primary-foreground gap-1.5">
-                <Upload className="h-3 w-3" /> Publish
-              </Button>
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 text-xs gap-1.5"
+                  onClick={clearDashboard}
+                >
+                  <RefreshCw className="h-3 w-3" /> Clear
+                </Button>
+                <Button size="sm" className="h-7 text-xs bg-primary text-primary-foreground gap-1.5">
+                  <Upload className="h-3 w-3" /> Publish
+                </Button>
+              </>
             ) : (
-              <Button
-                size="sm"
-                className="h-7 text-xs bg-primary text-primary-foreground gap-1.5"
-                onClick={runD3Code}
-              >
-                <Play className="h-3 w-3" /> Run
-              </Button>
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 text-xs gap-1.5"
+                  onClick={clearDashboard}
+                >
+                  <RefreshCw className="h-3 w-3" /> Clear
+                </Button>
+                <Button
+                  size="sm"
+                  className="h-7 text-xs bg-primary text-primary-foreground gap-1.5"
+                  onClick={runD3Code}
+                >
+                  <Play className="h-3 w-3" /> Run
+                </Button>
+              </>
             )}
           </div>
         </div>
