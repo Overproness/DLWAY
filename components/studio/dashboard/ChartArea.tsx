@@ -1,6 +1,8 @@
 import {
   BarChart, Bar, LineChart, Line, AreaChart, Area, ScatterChart, Scatter,
-  XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, Legend, LabelList
+  XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, Legend, LabelList,
+  PieChart, Pie, Cell, RadarChart, Radar, PolarGrid, PolarAngleAxis, PolarRadiusAxis,
+  ComposedChart
 } from "recharts";
 import { BarChart3 } from "lucide-react";
 import type { ChartType } from "./types";
@@ -70,8 +72,33 @@ export function ChartArea({ data, measureKeys, chartType, barSize, opacity, show
         labelStyle={{ color: "hsl(var(--foreground))" }}
       />
     ) : null;
+    const firstMeasure = measureKeys[0];
 
     switch (chartType) {
+      case "stacked-bar":
+        return (
+          <BarChart {...commonProps}>
+            {grid}
+            <XAxis {...xAxisProps} />
+            <YAxis {...yAxisProps} />
+            {tooltip}
+            <Legend wrapperStyle={{ fontSize: "12px" }} />
+            {measureKeys.map((key, i) => (
+              <Bar
+                key={key}
+                dataKey={key}
+                name={key}
+                stackId="total"
+                fill={COLORS[i % COLORS.length]}
+                radius={i === measureKeys.length - 1 ? [4, 4, 0, 0] : [0, 0, 0, 0]}
+                barSize={barSize}
+                opacity={opacity / 100}
+              >
+                {showLabels && <LabelList formatter={formatValue} position="top" style={{ fontSize: 10 }} />}
+              </Bar>
+            ))}
+          </BarChart>
+        );
       case "line":
         return (
           <LineChart {...commonProps}>
@@ -121,6 +148,86 @@ export function ChartArea({ data, measureKeys, chartType, barSize, opacity, show
               <Scatter key={key} dataKey={key} name={key} fill={COLORS[i % COLORS.length]} opacity={opacity / 100} />
             ))}
           </ScatterChart>
+        );
+      case "pie":
+        return (
+          <PieChart {...commonProps}>
+            {tooltip}
+            <Legend wrapperStyle={{ fontSize: "12px" }} />
+            <Pie
+              data={data}
+              dataKey={firstMeasure}
+              nameKey="name"
+              cx="50%"
+              cy="50%"
+              outerRadius="72%"
+              label={showLabels}
+              opacity={opacity / 100}
+            >
+              {data.map((_, i) => (
+                <Cell key={`slice-${i}`} fill={COLORS[i % COLORS.length]} />
+              ))}
+            </Pie>
+          </PieChart>
+        );
+      case "radar":
+        return (
+          <RadarChart data={data} margin={{ top: 20, right: 40, left: 40, bottom: 20 }}>
+            <PolarGrid stroke="hsl(var(--muted-foreground))" opacity={0.25} />
+            <PolarAngleAxis dataKey="name" tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }} />
+            <PolarRadiusAxis tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }} tickFormatter={formatValue} />
+            {tooltip}
+            <Legend wrapperStyle={{ fontSize: "12px" }} />
+            {measureKeys.map((key, i) => (
+              <Radar
+                key={key}
+                dataKey={key}
+                name={key}
+                stroke={COLORS[i % COLORS.length]}
+                fill={COLORS[i % COLORS.length]}
+                fillOpacity={(opacity / 100) * 0.25}
+              />
+            ))}
+          </RadarChart>
+        );
+      case "composed":
+        return (
+          <ComposedChart {...commonProps}>
+            {grid}
+            <XAxis {...xAxisProps} />
+            <YAxis {...yAxisProps} />
+            {tooltip}
+            <Legend wrapperStyle={{ fontSize: "12px" }} />
+            {measureKeys[0] && (
+              <Bar
+                dataKey={measureKeys[0]}
+                name={measureKeys[0]}
+                fill={COLORS[0]}
+                barSize={barSize}
+                opacity={opacity / 100}
+              />
+            )}
+            {measureKeys[1] && (
+              <Line
+                dataKey={measureKeys[1]}
+                name={measureKeys[1]}
+                stroke={COLORS[1]}
+                strokeWidth={2}
+                dot={{ r: 3 }}
+                opacity={opacity / 100}
+              />
+            )}
+            {measureKeys.slice(2).map((key, i) => (
+              <Area
+                key={key}
+                dataKey={key}
+                name={key}
+                stroke={COLORS[(i + 2) % COLORS.length]}
+                fill={COLORS[(i + 2) % COLORS.length]}
+                fillOpacity={(opacity / 100) * 0.2}
+              />
+            ))}
+          </ComposedChart>
         );
       default:
         return (

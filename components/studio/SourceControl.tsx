@@ -62,6 +62,7 @@ export function SourceControlView() {
   const [stagedExpanded, setStagedExpanded] = useState(true);
   const [busy, setBusy] = useState<string | null>(null); // current long-running op
   const [cloneUrl, setCloneUrl] = useState("");
+  const [, setGitSettingsVersion] = useState(0);
   const refreshTimer = useRef<number | null>(null);
 
   const staged = statuses.filter(s => s.staged);
@@ -94,6 +95,13 @@ export function SourceControlView() {
       if (refreshTimer.current) clearTimeout(refreshTimer.current);
     };
   }, [refresh]);
+
+  useEffect(() => {
+    const onGitSettingsChanged = () => setGitSettingsVersion((v) => v + 1);
+    window.addEventListener("studio:githubChanged", onGitSettingsChanged);
+    return () =>
+      window.removeEventListener("studio:githubChanged", onGitSettingsChanged);
+  }, []);
 
   const runOp = useCallback(async (label: string, fn: () => Promise<void>) => {
     setBusy(label);
