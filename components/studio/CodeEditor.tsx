@@ -347,11 +347,11 @@ function FileIcon({ language }: { language?: string }) {
     };
     return (
       <span
-        className="h-3.5 w-3.5 shrink-0 rounded-[3px] flex items-center justify-center font-bold"
+        className="h-4 w-4 shrink-0 rounded-[3px] flex items-center justify-center font-bold"
         style={{
           backgroundColor: style.bg,
           color: style.fg,
-          fontSize: 7,
+          fontSize: 8,
           lineHeight: 1,
         }}
       >
@@ -361,22 +361,22 @@ function FileIcon({ language }: { language?: string }) {
   }
   switch (language) {
     case "python":
-      return <FileCode className="h-3.5 w-3.5 text-yellow-400 shrink-0" />;
+      return <FileCode className="h-4 w-4 text-yellow-400 shrink-0" />;
     case "javascript":
-      return <FileCode className="h-3.5 w-3.5 text-yellow-300 shrink-0" />;
+      return <FileCode className="h-4 w-4 text-yellow-300 shrink-0" />;
     case "typescript":
-      return <FileCode className="h-3.5 w-3.5 text-blue-400 shrink-0" />;
+      return <FileCode className="h-4 w-4 text-blue-400 shrink-0" />;
     case "json":
-      return <FileJson className="h-3.5 w-3.5 text-amber-500 shrink-0" />;
+      return <FileJson className="h-4 w-4 text-amber-500 shrink-0" />;
     case "csv":
       return (
-        <FileSpreadsheet className="h-3.5 w-3.5 text-green-500 shrink-0" />
+        <FileSpreadsheet className="h-4 w-4 text-green-500 shrink-0" />
       );
     case "markdown":
-      return <FileType className="h-3.5 w-3.5 text-blue-400 shrink-0" />;
+      return <FileType className="h-4 w-4 text-blue-400 shrink-0" />;
     default:
       return (
-        <FileText className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+        <FileText className="h-4 w-4 text-muted-foreground shrink-0" />
       );
   }
 }
@@ -516,22 +516,36 @@ function renamePathInTree(
 
 // ─── Session persistence (survives refresh for in-memory projects) ───────────
 const SESSION_KEY = "studio:lastSession";
+const PROJECTS_KEY = "studio:projects";
+const ACTIVE_PROJECT_KEY = "studio:activeProjectId";
 const SESSION_MAX_BYTES = 4 * 1024 * 1024;
 
 interface SavedSession {
+  id?: string;
   projectName: string;
   fileTree: FileItem[];
   fileContents: Record<string, string>;
   openTabs: string[];
   activeFile: string;
   expandedFolders: string[];
+  updatedAt?: number;
+  sourceKey?: string;
 }
 
 function persistSession(session: SavedSession) {
   try {
-    const json = JSON.stringify(session);
+    const activeId = getActiveProjectId();
+    const id = session.id || activeId || createProjectId(session.projectName);
+    const saved: SavedSession = {
+      ...session,
+      id,
+      updatedAt: Date.now(),
+    };
+    const json = JSON.stringify(saved);
     if (json.length > SESSION_MAX_BYTES) return; // too large for localStorage
     localStorage.setItem(SESSION_KEY, json);
+    upsertProject(saved);
+    setActiveProjectId(id);
   } catch {
     /* quota exceeded — skip */
   }
@@ -539,12 +553,28 @@ function persistSession(session: SavedSession) {
 
 function loadSession(): SavedSession | null {
   try {
+    const projects = loadSavedProjects();
+    const activeId = getActiveProjectId();
+    const activeProject =
+      (activeId && projects.find((project) => project.id === activeId)) ||
+      projects[0];
+    if (activeProject?.fileContents && Object.keys(activeProject.fileContents).length > 0) {
+      setActiveProjectId(activeProject.id!);
+      return activeProject;
+    }
+
     const raw = localStorage.getItem(SESSION_KEY);
     if (!raw) return null;
     const s = JSON.parse(raw) as SavedSession;
     if (!s.fileContents || Object.keys(s.fileContents).length === 0)
       return null;
-    return s;
+    const migrated = {
+      ...s,
+      id: s.id || createProjectId(s.projectName),
+      updatedAt: s.updatedAt || Date.now(),
+    };
+    persistSession(migrated);
+    return migrated;
   } catch {
     return null;
   }
@@ -781,19 +811,87 @@ interface RecentProject {
   key: string;
   name: string;
   timestamp: number;
+  projectId?: string;
 }
 const RECENTS_KEY = "studio:recentProjects";
 
-function saveRecentProject(key: string, name: string) {
+function createProjectId(name: string): string {
+  const slug =
+    name
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 40) || "project";
+  const suffix =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID().slice(0, 8)
+      : String(Date.now()).slice(-8);
+  return `${slug}-${suffix}`;
+}
+
+function getActiveProjectId(): string | null {
+  try {
+    return localStorage.getItem(ACTIVE_PROJECT_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function setActiveProjectId(id: string | null) {
+  try {
+    if (id) localStorage.setItem(ACTIVE_PROJECT_KEY, id);
+    else localStorage.removeItem(ACTIVE_PROJECT_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+function loadSavedProjects(): SavedSession[] {
+  try {
+    const projects = JSON.parse(
+      localStorage.getItem(PROJECTS_KEY) || "[]",
+    ) as SavedSession[];
+    return Array.isArray(projects)
+      ? projects
+          .filter((project) => project.id && project.fileContents)
+          .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveProjectList(projects: SavedSession[]) {
+  try {
+    localStorage.setItem(PROJECTS_KEY, JSON.stringify(projects.slice(0, 20)));
+  } catch {
+    /* quota */
+  }
+}
+
+function upsertProject(session: SavedSession) {
+  const id = session.id || createProjectId(session.projectName);
+  const projects = loadSavedProjects();
+  const next = [
+    { ...session, id, updatedAt: session.updatedAt || Date.now() },
+    ...projects.filter((project) => project.id !== id),
+  ];
+  saveProjectList(next);
+}
+
+function saveRecentProject(key: string, name: string, projectId?: string) {
   try {
     const prev: RecentProject[] = JSON.parse(
       localStorage.getItem(RECENTS_KEY) || "[]",
     );
-    const filtered = prev.filter((r) => r.key !== key);
-    const updated = [{ key, name, timestamp: Date.now() }, ...filtered].slice(
-      0,
-      5,
+    const filtered = prev.filter((r) =>
+      projectId ? r.projectId !== projectId : r.key !== key,
     );
+    const updated = [
+      { key, name, projectId, timestamp: Date.now() },
+      ...filtered,
+    ].slice(0, 8);
     localStorage.setItem(RECENTS_KEY, JSON.stringify(updated));
   } catch {
     /* ignore */
@@ -821,15 +919,20 @@ function ProjectOpenScreen({
   onOpenFolder,
   onOpenFiles,
   onTemplate,
+  onOpenProject,
 }: {
   onOpenFolder: () => void;
   onOpenFiles: () => void;
-  onTemplate: (key: keyof typeof TEMPLATES) => void;
+  onTemplate: (key: keyof typeof TEMPLATES, projectName: string) => void;
+  onOpenProject: (projectId: string) => void;
 }) {
   const [recents, setRecents] = useState<RecentProject[]>([]);
+  const [projects, setProjects] = useState<SavedSession[]>([]);
+  const [projectName, setProjectName] = useState("my-project");
 
   useEffect(() => {
     setRecents(loadRecentProjects());
+    setProjects(loadSavedProjects());
   }, []);
 
   return (
@@ -847,52 +950,85 @@ function ProjectOpenScreen({
           </p>
         </div>
 
-        {/* Recent projects */}
-        {recents.length > 0 && (
+        {/* Saved projects */}
+        {projects.length > 0 && (
           <div className="mb-7">
             <div className="flex items-center gap-2 mb-3">
               <RefreshCw className="h-3.5 w-3.5 text-muted-foreground" />
               <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Recent
+                Projects
               </span>
             </div>
             <div className="space-y-1.5">
-              {recents.map((r) => {
-                const icon =
-                  r.key === "folder"
-                    ? "📁"
-                    : r.key === "tensorflow"
-                      ? "⚡"
-                      : r.key === "react"
-                        ? "⚛️"
-                        : r.key === "node"
-                          ? "🟢"
-                          : "📄";
+              {projects.slice(0, 6).map((project) => {
                 return (
                   <button
-                    key={r.key + r.timestamp}
-                    onClick={() => {
-                      if (r.key === "folder") {
-                        onOpenFolder();
-                      } else {
-                        onTemplate(r.key as keyof typeof TEMPLATES);
-                      }
-                    }}
+                    key={project.id}
+                    onClick={() => project.id && onOpenProject(project.id)}
                     className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg border border-studio-border bg-studio-panel hover:border-primary/40 hover:bg-primary/5 transition-all text-left group"
                   >
-                    <span className="text-base shrink-0">{icon}</span>
+                    <span className="text-base shrink-0">📁</span>
                     <div className="flex-1 min-w-0">
                       <div className="text-xs font-medium text-foreground truncate">
-                        {r.name}
+                        {project.projectName}
                       </div>
                       <div className="text-[10px] text-muted-foreground">
-                        {formatTimeAgo(r.timestamp)}
+                        {formatTimeAgo(project.updatedAt || Date.now())}
                       </div>
                     </div>
                     <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/40 group-hover:text-primary transition-colors shrink-0" />
                   </button>
                 );
               })}
+            </div>
+          </div>
+        )}
+
+        {/* Recent shortcuts from older sessions */}
+        {recents.some((recent) => !recent.projectId) && (
+          <div className="mb-7">
+            <div className="flex items-center gap-2 mb-3">
+              <RefreshCw className="h-3.5 w-3.5 text-muted-foreground" />
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Recent Shortcuts
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {recents
+                .filter((recent) => !recent.projectId)
+                .map((r) => {
+                  const icon =
+                    r.key === "folder"
+                      ? "📁"
+                      : r.key === "tensorflow"
+                        ? "⚡"
+                        : r.key === "react"
+                          ? "⚛️"
+                          : r.key === "node"
+                            ? "🟢"
+                            : "📄";
+                  return (
+                    <button
+                      key={r.key + r.timestamp}
+                      onClick={() => {
+                        if (r.key === "folder") onOpenFolder();
+                        else onTemplate(r.key as keyof typeof TEMPLATES, r.name);
+                      }}
+                      className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg border border-studio-border bg-studio-panel hover:border-primary/40 hover:bg-primary/5 transition-all text-left group"
+                    >
+                      <span className="text-base shrink-0">{icon}</span>
+                      <div className="flex-1 min-w-0">
+                        <div className="text-xs font-medium text-foreground truncate">
+                          {r.name}
+                        </div>
+                        <div className="text-[10px] text-muted-foreground">
+                          {formatTimeAgo(r.timestamp)}
+                        </div>
+                      </div>
+                      <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/40 group-hover:text-primary transition-colors shrink-0" />
+                    </button>
+                  );
+                })}
             </div>
           </div>
         )}
@@ -938,6 +1074,18 @@ function ProjectOpenScreen({
           <div className="flex-1 h-px bg-studio-border" />
         </div>
 
+        <div className="mb-4">
+          <label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            Project name
+          </label>
+          <input
+            value={projectName}
+            onChange={(event) => setProjectName(event.target.value)}
+            className="mt-2 h-10 w-full rounded-md border border-studio-border bg-studio-panel px-3 text-sm text-foreground outline-none focus:border-primary"
+            placeholder="my-project"
+          />
+        </div>
+
         {/* Template grid */}
         <div className="grid grid-cols-2 gap-2.5">
           {(
@@ -948,7 +1096,7 @@ function ProjectOpenScreen({
           ).map(([key, tpl]) => (
             <button
               key={key}
-              onClick={() => onTemplate(key)}
+              onClick={() => onTemplate(key, projectName.trim() || tpl.name)}
               className={`flex items-center gap-3 px-4 py-3 rounded-lg border transition-all text-left
                 ${
                   key === "tensorflow"
@@ -1243,6 +1391,7 @@ export function CodeEditorView({
   // ── Project open state ────────────────────────────────────────────────────
   const [projectOpened, setProjectOpened] = useState(false);
   const [projectName, setProjectName] = useState("my-project");
+  const [currentProjectId, setCurrentProjectId] = useState<string | null>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // Real directory handle from the File System Access API (null = in-memory project)
@@ -1326,6 +1475,7 @@ export function CodeEditorView({
   const [renameValue, setRenameValue] = useState("");
   const [newItemParent, setNewItemParent] = useState<string | null>(null);
   const [newItemType, setNewItemType] = useState<"file" | "folder">("file");
+  const [newRootItemType, setNewRootItemType] = useState<"file" | "folder" | null>(null);
   const [newItemName, setNewItemName] = useState("");
 
   // ── Monaco refs ───────────────────────────────────────────────────────────
@@ -1342,6 +1492,7 @@ export function CodeEditorView({
     const s = loadSession();
     if (!s) return;
     setProjectOpened(true);
+    setCurrentProjectId(s.id || null);
     setProjectName(s.projectName);
     setFileTree(s.fileTree);
     setExpandedFolders(s.expandedFolders);
@@ -1390,6 +1541,7 @@ export function CodeEditorView({
   const closeProject = () => {
     // Save current session before closing so recent tab is up-to-date
     persistSession({
+      id: currentProjectId || undefined,
       projectName,
       fileTree,
       fileContents,
@@ -1399,6 +1551,8 @@ export function CodeEditorView({
     });
     // Reset all project state
     setProjectOpened(false);
+    setCurrentProjectId(null);
+    setActiveProjectId(null);
     setProjectName("my-project");
     setFileTree(INITIAL_FILE_TREE);
     setFileContents(defaultFileContents);
@@ -1427,12 +1581,14 @@ export function CodeEditorView({
     const onNewFile = () => {
       setNewItemParent(null);
       setNewItemType("file");
-      setNewItemName("__root__");
+      setNewRootItemType("file");
+      setNewItemName("");
     };
     const onNewFolder = () => {
       setNewItemParent(null);
       setNewItemType("folder");
-      setNewItemName("__root__folder__");
+      setNewRootItemType("folder");
+      setNewItemName("");
     };
     const onCloseTab = () => {
       const newTabs = openTabs.filter((t) => t !== activeFile);
@@ -1503,7 +1659,7 @@ export function CodeEditorView({
       window.removeEventListener("studio:openFile", onOpenFileEvt);
       window.removeEventListener("studio:applyFileChanges", onApplyChanges);
     };
-  }, [openTabs, activeFile, fileContents, originalContents, fileTree]);
+  }, [openTabs, activeFile, fileContents, originalContents, fileTree, currentProjectId]);
 
   // ─── Global keyboard shortcuts ────────────────────────────────────────────
   useEffect(() => {
@@ -1612,6 +1768,7 @@ export function CodeEditorView({
     if (!projectOpened) return;
     const t = setTimeout(() => {
       persistSession({
+        id: currentProjectId || undefined,
         projectName,
         fileTree,
         fileContents,
@@ -1629,6 +1786,7 @@ export function CodeEditorView({
     openTabs,
     activeFile,
     expandedFolders,
+    currentProjectId,
   ]);
 
   useEffect(() => {
@@ -1756,8 +1914,11 @@ export function CodeEditorView({
         });
         const contents: Record<string, string> = {};
         const tree = await scanDirectory(dir, "", contents);
+        const projectId = createProjectId(dir.name);
         rootDirHandleRef.current = dir;
         setHasDiskAccess(true);
+        setCurrentProjectId(projectId);
+        setActiveProjectId(projectId);
 
         if (Object.keys(contents).length > 0) {
           setFileTree(tree);
@@ -1780,7 +1941,7 @@ export function CodeEditorView({
             .map((f) => f.name);
           setExpandedFolders(topFolders);
           setProjectOpened(true);
-          saveRecentProject("folder", dir.name);
+          saveRecentProject("folder", dir.name, projectId);
           toast.success(
             `Opened folder: ${dir.name} (${Object.keys(contents).length} files)`,
           );
@@ -1793,7 +1954,7 @@ export function CodeEditorView({
           setActiveFile("index.js");
           setOpenTabs(["index.js"]);
           setProjectOpened(true);
-          saveRecentProject("folder", dir.name);
+          saveRecentProject("folder", dir.name, projectId);
           toast.info(
             `Empty folder "${dir.name}" — starter files added (unsaved)`,
           );
@@ -1820,6 +1981,13 @@ export function CodeEditorView({
     rootDirHandleRef.current = null;
     setHasDiskAccess(false);
     const contents: Record<string, string> = {};
+    const firstRelativePath = (Array.from(fileList)[0] as any)
+      .webkitRelativePath as string | undefined;
+    const uploadedRootName =
+      firstRelativePath?.split("/")[0] || "uploaded-project";
+    const projectId = createProjectId(uploadedRootName);
+    setCurrentProjectId(projectId);
+    setActiveProjectId(projectId);
 
     // Build a proper nested tree from webkitRelativePath
     const rootChildren: FileItem[] = [];
@@ -1865,6 +2033,7 @@ export function CodeEditorView({
       setFileTree(rootChildren);
       setFileContents(contents); // REPLACE
       setOriginalContents({ ...contents });
+      setProjectName(uploadedRootName);
       const firstFile = Object.keys(contents)[0] || "";
       if (firstFile) {
         setActiveFile(firstFile);
@@ -1882,6 +2051,7 @@ export function CodeEditorView({
       setOriginalContents({});
       setActiveFile("index.js");
       setOpenTabs(["index.js"]);
+      setProjectName(uploadedRootName);
       setProjectOpened(true);
       toast.info("No readable files found — starter files added (unsaved)");
     }
@@ -1893,6 +2063,12 @@ export function CodeEditorView({
   ) => {
     const fileList = e.target.files;
     if (!fileList || fileList.length === 0) return;
+    const projectId = createProjectId("selected-files");
+    rootDirHandleRef.current = null;
+    setHasDiskAccess(false);
+    setCurrentProjectId(projectId);
+    setActiveProjectId(projectId);
+    setProjectName("selected-files");
     const contents: Record<string, string> = {};
     const fileItems: FileItem[] = [];
     for (const file of Array.from(fileList)) {
@@ -1904,28 +2080,44 @@ export function CodeEditorView({
         language: guessLanguage(file.name),
       });
     }
-    setFileContents((prev) => ({ ...prev, ...contents }));
-    setFileTree((prev) => [...prev, ...fileItems]);
+    setFileContents(contents);
+    setOriginalContents({ ...contents });
+    setFileTree(fileItems);
     const tabs = Object.keys(contents);
-    setOpenTabs((prev) => [...new Set([...prev, ...tabs])]);
+    setOpenTabs(tabs);
     setActiveFile(tabs[0]);
     setProjectOpened(true);
+    saveRecentProject("files", "selected-files", projectId);
     toast.success(`Opened ${fileItems.length} file(s)`);
     e.target.value = "";
   };
 
-  const loadTemplate = (key: keyof typeof TEMPLATES) => {
+  const openSavedProject = (projectId: string) => {
+    const saved = loadSavedProjects().find((project) => project.id === projectId);
+    if (!saved) {
+      toast.error("Project not found");
+      return;
+    }
+    rootDirHandleRef.current = null;
+    setHasDiskAccess(false);
+    setCurrentProjectId(saved.id || projectId);
+    setActiveProjectId(saved.id || projectId);
+    setProjectName(saved.projectName);
+    setFileTree(saved.fileTree);
+    setFileContents(saved.fileContents);
+    setOriginalContents({ ...saved.fileContents });
+    setActiveFile(saved.activeFile);
+    setOpenTabs(saved.openTabs);
+    setExpandedFolders(saved.expandedFolders);
+    setProjectOpened(true);
+    saveRecentProject(saved.sourceKey || "project", saved.projectName, saved.id);
+  };
+
+  const loadTemplate = (key: keyof typeof TEMPLATES, preferredName?: string) => {
     const tpl = TEMPLATES[key];
     rootDirHandleRef.current = null;
     setHasDiskAccess(false);
-    const contents = tpl.contents as Record<string, string>;
-    setFileTree(tpl.fileTree);
-    setFileContents(contents);
-    setOriginalContents({ ...contents }); // Track template contents as "saved"
-    setActiveFile(tpl.defaultFile);
-    setOpenTabs(tpl.openTabs);
-    setExpandedFolders(["src"]);
-    const pName =
+    const fallbackName =
       key === "tensorflow"
         ? "tensorflow-starter"
         : key === "react"
@@ -1933,9 +2125,20 @@ export function CodeEditorView({
           : key === "node"
             ? "node-cli"
             : "my-project";
+    const pName = (preferredName || fallbackName).trim() || fallbackName;
+    const projectId = createProjectId(pName);
+    setCurrentProjectId(projectId);
+    setActiveProjectId(projectId);
+    const contents = tpl.contents as Record<string, string>;
+    setFileTree(tpl.fileTree);
+    setFileContents(contents);
+    setOriginalContents({ ...contents }); // Track template contents as "saved"
+    setActiveFile(tpl.defaultFile);
+    setOpenTabs(tpl.openTabs);
+    setExpandedFolders(["src"]);
     setProjectName(pName);
     setProjectOpened(true);
-    saveRecentProject(key, tpl.name);
+    saveRecentProject(key, pName, projectId);
     if (key === "tensorflow") {
       setTerminalOpen(true);
       setActiveTermTab("Terminal");
@@ -3097,6 +3300,7 @@ except SyntaxError:
   const createNewFile = (parentFolder: string | null, name: string) => {
     if (!name.trim()) {
       setNewItemParent(null);
+      setNewRootItemType(null);
       return;
     }
     const cleanName = name.trim().replace(/\\/g, "/").replace(/^\/+/, "");
@@ -3104,6 +3308,7 @@ except SyntaxError:
     if (fileContents[fullPath] !== undefined) {
       toast.error(`${fullPath} already exists`);
       setNewItemParent(null);
+      setNewRootItemType(null);
       setNewItemName("");
       return;
     }
@@ -3162,6 +3367,7 @@ except SyntaxError:
     logActivity(`Created ${fullPath}`);
     openFile(fullPath);
     setNewItemParent(null);
+    setNewRootItemType(null);
     setNewItemName("");
     if (parentFolder)
       setExpandedFolders((prev) =>
@@ -3172,6 +3378,7 @@ except SyntaxError:
   const createNewFolder = (parentFolder: string | null, name: string) => {
     if (!name.trim()) {
       setNewItemParent(null);
+      setNewRootItemType(null);
       return;
     }
     const cleanName = name.trim().replace(/\\/g, "/").replace(/^\/+/, "");
@@ -3180,6 +3387,7 @@ except SyntaxError:
     if (exists) {
       toast.error(`${fullPath} already exists`);
       setNewItemParent(null);
+      setNewRootItemType(null);
       setNewItemName("");
       return;
     }
@@ -3236,6 +3444,7 @@ except SyntaxError:
     });
     logActivity(`Created folder ${fullPath}`);
     setNewItemParent(null);
+    setNewRootItemType(null);
     setNewItemName("");
     setExpandedFolders((prev) => [...prev, fullPath]);
   };
@@ -3399,7 +3608,8 @@ except SyntaxError:
   const monacoTheme =
     extensionTheme ?? (resolvedTheme === "dark" ? "vs-dark" : "light");
   const monacoOptions = {
-    fontSize: editorSettings?.fontSize ?? 13,
+    fontSize: editorSettings?.fontSize ?? 16,
+    lineHeight: 24,
     fontFamily:
       editorSettings?.fontFamily ??
       "'Fira Code', 'Cascadia Code', 'Consolas', monospace",
@@ -3464,23 +3674,23 @@ except SyntaxError:
               <ContextMenuTrigger>
                 <button
                   onClick={() => toggleFolder(item.name)}
-                  className="flex items-center gap-1.5 w-full text-left py-1 px-2 text-xs hover:bg-muted/50 transition-colors rounded-sm text-muted-foreground"
+                  className="flex items-center gap-2 w-full text-left py-1.5 px-2 text-sm hover:bg-muted/50 transition-colors rounded-sm text-muted-foreground"
                   style={{ paddingLeft: `${depth * 12 + 8}px` }}
                 >
                   {expandedFolders.includes(item.name) ? (
                     <>
-                      <ChevronDown className="h-3 w-3 shrink-0" />
-                      <FolderOpen className="h-3.5 w-3.5 text-accent shrink-0" />
+                      <ChevronDown className="h-4 w-4 shrink-0" />
+                      <FolderOpen className="h-4 w-4 text-accent shrink-0" />
                     </>
                   ) : (
                     <>
-                      <ChevronRight className="h-3 w-3 shrink-0" />
-                      <Folder className="h-3.5 w-3.5 text-accent shrink-0" />
+                      <ChevronRight className="h-4 w-4 shrink-0" />
+                      <Folder className="h-4 w-4 text-accent shrink-0" />
                     </>
                   )}
                   {renamingItem === item.name ? (
                     <input
-                      className="bg-studio-bg border border-primary rounded px-1 text-xs text-foreground outline-none flex-1"
+                      className="bg-studio-bg border border-primary rounded px-1.5 py-0.5 text-sm text-foreground outline-none flex-1"
                       value={renameValue}
                       onChange={(e) => setRenameValue(e.target.value)}
                       onBlur={() => renameItem(item.name, renameValue)}
@@ -3497,27 +3707,29 @@ except SyntaxError:
                   )}
                 </button>
               </ContextMenuTrigger>
-              <ContextMenuContent className="text-xs w-48">
+              <ContextMenuContent className="text-sm w-56">
                 <ContextMenuItem
                   onClick={() => {
                     setNewItemParent(item.name);
                     setNewItemType("file");
+                    setNewRootItemType(null);
                     setNewItemName("");
                     setExpandedFolders((p) =>
                       p.includes(item.name) ? p : [...p, item.name],
                     );
                   }}
                 >
-                  <Plus className="h-3.5 w-3.5 mr-2" /> New File
+                  <Plus className="h-4 w-4 mr-2" /> New File
                 </ContextMenuItem>
                 <ContextMenuItem
                   onClick={() => {
                     setNewItemParent(item.name);
                     setNewItemType("folder");
+                    setNewRootItemType(null);
                     setNewItemName("");
                   }}
                 >
-                  <FolderPlus className="h-3.5 w-3.5 mr-2" /> New Folder
+                  <FolderPlus className="h-4 w-4 mr-2" /> New Folder
                 </ContextMenuItem>
                 <ContextMenuSeparator />
                 <ContextMenuItem
@@ -3550,7 +3762,7 @@ except SyntaxError:
               <ContextMenuTrigger>
                 <button
                   onClick={() => openFile(item.name)}
-                  className={`flex items-center gap-1.5 w-full text-left py-1 px-2 text-xs hover:bg-muted/50 transition-colors rounded-sm ${
+                  className={`flex items-center gap-2 w-full text-left py-1.5 px-2 text-sm hover:bg-muted/50 transition-colors rounded-sm ${
                     activeFile === item.name
                       ? "bg-primary/10 text-primary"
                       : "text-muted-foreground"
@@ -3560,7 +3772,7 @@ except SyntaxError:
                   <FileIcon language={item.language} />
                   {renamingItem === item.name ? (
                     <input
-                      className="bg-studio-bg border border-primary rounded px-1 text-xs text-foreground outline-none flex-1"
+                      className="bg-studio-bg border border-primary rounded px-1.5 py-0.5 text-sm text-foreground outline-none flex-1"
                       value={renameValue}
                       onChange={(e) => setRenameValue(e.target.value)}
                       onBlur={() => renameItem(item.name, renameValue)}
@@ -3577,7 +3789,7 @@ except SyntaxError:
                   )}
                 </button>
               </ContextMenuTrigger>
-              <ContextMenuContent className="text-xs w-48">
+              <ContextMenuContent className="text-sm w-56">
                 <ContextMenuItem onClick={() => openFile(item.name)}>
                   Open
                 </ContextMenuItem>
@@ -3630,10 +3842,10 @@ except SyntaxError:
           {newItemParent === item.name && item.type === "folder" && (
             <div
               style={{ paddingLeft: `${(depth + 1) * 12 + 8}px` }}
-              className="pr-2 py-0.5"
+              className="pr-2 py-1"
             >
               <input
-                className="w-full bg-studio-bg border border-primary rounded px-2 py-0.5 text-xs text-foreground outline-none"
+                className="w-full bg-studio-bg border border-primary rounded px-2 py-1 text-sm text-foreground outline-none"
                 placeholder={
                   newItemType === "file" ? "filename.js" : "folder name"
                 }
@@ -3686,7 +3898,7 @@ except SyntaxError:
                 onClick={() =>
                   isPrimary ? setActiveFile(tab) : setSplitFile(tab)
                 }
-                className={`group flex items-center gap-2 px-3 py-1.5 text-xs border-r border-studio-border whitespace-nowrap transition-colors ${
+                className={`group flex items-center gap-2.5 px-4 py-2.5 text-sm border-r border-studio-border whitespace-nowrap transition-colors ${
                   (isPrimary ? activeFile : splitFile) === tab
                     ? "bg-studio-tab-active text-foreground border-t-2 border-t-primary"
                     : "text-muted-foreground hover:text-foreground"
@@ -3695,10 +3907,10 @@ except SyntaxError:
                 <FileIcon language={languageMap[tab]} />
                 {tab}
                 {isModified(tab) && (
-                  <span className="w-2 h-2 rounded-full bg-primary/60" />
+                  <span className="w-2.5 h-2.5 rounded-full bg-primary/60" />
                 )}
                 <X
-                  className="h-3 w-3 opacity-0 group-hover:opacity-50 hover:!opacity-100 hover:text-destructive transition-opacity"
+                  className="h-4 w-4 opacity-0 group-hover:opacity-50 hover:!opacity-100 hover:text-destructive transition-opacity"
                   onClick={(e) => closeTab(tab, e)}
                 />
               </button>
@@ -3707,11 +3919,11 @@ except SyntaxError:
           {isPrimary && (
             <div className="flex items-center gap-1 px-2 shrink-0">
               {/* TF.js status indicator */}
-              <div className="flex items-center gap-1 mr-1">
+              <div className="flex items-center gap-1.5 mr-1">
                 <span
-                  className={`h-1.5 w-1.5 rounded-full ${tfjsStatus === "ready" ? "bg-green-400" : tfjsStatus === "loading" ? "bg-yellow-400 animate-pulse" : tfjsStatus === "running" ? "bg-primary animate-pulse" : "bg-red-400"}`}
+                  className={`h-2 w-2 rounded-full ${tfjsStatus === "ready" ? "bg-green-400" : tfjsStatus === "loading" ? "bg-yellow-400 animate-pulse" : tfjsStatus === "running" ? "bg-primary animate-pulse" : "bg-red-400"}`}
                 />
-                <span className="text-[9px] text-muted-foreground/60 font-mono hidden lg:block">
+                <span className="text-xs text-muted-foreground/60 font-mono hidden lg:block">
                   {tfjsStatus === "loading"
                     ? "TF.js loading…"
                     : tfjsStatus === "ready"
@@ -3722,23 +3934,23 @@ except SyntaxError:
                 </span>
               </div>
               {savedFlash && (
-                <span className="text-[10px] text-primary animate-fade-in">
+                <span className="text-xs text-primary animate-fade-in">
                   Saved ✓
                 </span>
               )}
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7"
+                className="h-9 w-9"
                 onClick={saveFile}
                 title="Save (⌘S)"
               >
-                <Save className="h-3.5 w-3.5" />
+                <Save className="h-4 w-4" />
               </Button>
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7"
+                className="h-9 w-9"
                 onClick={() => {
                   setSplitMode((p) => !p);
                   if (!splitFile)
@@ -3748,13 +3960,13 @@ except SyntaxError:
                 }}
                 title="Split Editor"
               >
-                <Columns2 className="h-3.5 w-3.5" />
+                <Columns2 className="h-4 w-4" />
               </Button>
               {sharedDataset && (
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="h-7 gap-1.5 text-xs px-2 text-primary border border-primary/20 hover:bg-primary/10"
+                  className="h-9 gap-2 text-sm px-3 text-primary border border-primary/20 hover:bg-primary/10"
                   title={`Insert hubData snippet (${sharedDataset.name})`}
                   onClick={() => {
                     const numericHeaders = sharedDataset.headers.filter((h) => {
@@ -3807,20 +4019,20 @@ except SyntaxError:
                     }
                   }}
                 >
-                  <Database className="h-3 w-3" />
+                  <Database className="h-4 w-4" />
                   Insert Data
                 </Button>
               )}
               <Button
                 size="sm"
-                className="h-7 gap-1.5 bg-primary text-primary-foreground hover:bg-primary/90 text-xs px-3"
+                className="h-9 gap-2 bg-primary text-primary-foreground hover:bg-primary/90 text-sm px-4"
                 onClick={runActiveFile}
                 disabled={isRunning}
               >
                 {isRunning ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
+                  <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
-                  <Play className="h-3 w-3" />
+                  <Play className="h-4 w-4" />
                 )}
                 {isRunning ? "Running…" : "RUN"}
               </Button>
@@ -3828,9 +4040,9 @@ except SyntaxError:
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 px-4 py-1 text-[11px] text-muted-foreground border-b border-studio-border bg-studio-panel shrink-0">
+        <div className="flex items-center gap-2 px-4 py-2 text-sm text-muted-foreground border-b border-studio-border bg-studio-panel shrink-0">
           <span>{projectName}</span>
-          <ChevronRight className="h-3 w-3" />
+          <ChevronRight className="h-4 w-4" />
           <span className="text-foreground">{file}</span>
         </div>
 
@@ -3896,15 +4108,15 @@ except SyntaxError:
             <button
               key={tab}
               onClick={() => setActiveTermTab(tab)}
-              className={`px-3 py-1.5 text-[11px] border-b-2 transition-colors flex items-center gap-1.5 ${
+              className={`px-4 py-2 text-sm border-b-2 transition-colors flex items-center gap-2 ${
                 activeTermTab === tab
                   ? "border-primary text-foreground"
                   : "border-transparent text-muted-foreground hover:text-foreground"
               }`}
             >
-              {tab === "Terminal" && <Terminal className="h-3 w-3" />}
-              {tab === "npm" && <PackageOpen className="h-3 w-3" />}
-              {tab === "Resources" && <Activity className="h-3 w-3" />}
+              {tab === "Terminal" && <Terminal className="h-4 w-4" />}
+              {tab === "npm" && <PackageOpen className="h-4 w-4" />}
+              {tab === "Resources" && <Activity className="h-4 w-4" />}
               {tab}
             </button>
           ))}
@@ -3912,10 +4124,10 @@ except SyntaxError:
         <Button
           variant="ghost"
           size="icon"
-          className="h-6 w-6 mr-1"
+          className="h-8 w-8 mr-1"
           onClick={() => setTerminalOpen(false)}
         >
-          <X className="h-3 w-3" />
+          <X className="h-4 w-4" />
         </Button>
       </div>
 
@@ -3932,19 +4144,19 @@ except SyntaxError:
         />
       ) : activeTermTab === "Output" ? (
         <>
-          <div className="flex items-center justify-between px-3 py-1 border-b border-studio-border shrink-0">
-            <span className="text-[10px] text-muted-foreground">
+          <div className="flex items-center justify-between px-3 py-2 border-b border-studio-border shrink-0">
+            <span className="text-xs text-muted-foreground">
               stdout / stderr from last run
             </span>
             <button
               onClick={() => setOutputLines([])}
-              className="text-[10px] text-muted-foreground hover:text-foreground transition-colors px-1.5 py-0.5 rounded hover:bg-muted"
+              className="text-xs text-muted-foreground hover:text-foreground transition-colors px-2 py-1 rounded hover:bg-muted"
             >
               Clear
             </button>
           </div>
           <ScrollArea className="flex-1 p-3">
-            <pre className="font-mono text-xs leading-5 whitespace-pre-wrap">
+            <pre className="font-mono text-sm leading-6 whitespace-pre-wrap">
               {outputLines.length === 0 ? (
                 <div className="text-muted-foreground/50">
                   No output yet. Run a file (▶) to see output here.
@@ -3968,7 +4180,7 @@ except SyntaxError:
       ) : (
         <>
           <ScrollArea className="flex-1 p-3">
-            <pre className="font-mono text-xs leading-5 whitespace-pre-wrap">
+            <pre className="font-mono text-sm leading-6 whitespace-pre-wrap">
               {(activeTermTab === "Terminal"
                 ? terminalLines
                 : [
@@ -4000,9 +4212,9 @@ except SyntaxError:
       )}
 
       {activeTermTab === "Terminal" && (
-        <div className="flex items-center border-t border-studio-border px-3 py-1.5 gap-2 shrink-0">
+        <div className="flex items-center border-t border-studio-border px-3 py-2 gap-2 shrink-0">
           <span
-            className={`text-xs font-mono shrink-0 ${replMode ? "text-green-400" : "text-primary"}`}
+            className={`text-sm font-mono shrink-0 ${replMode ? "text-green-400" : "text-primary"}`}
           >
             {replMode ? (replContinuation ? "..." : ">>>") : "$"}
           </span>
@@ -4059,7 +4271,7 @@ except SyntaxError:
                 }
               }
             }}
-            className="flex-1 bg-transparent text-xs font-mono text-foreground outline-none placeholder:text-muted-foreground/40"
+            className="flex-1 bg-transparent text-sm font-mono text-foreground outline-none placeholder:text-muted-foreground/40"
             placeholder={
               replMode ? "" : "Type a command… (try: node src/train.js)"
             }
@@ -4076,31 +4288,31 @@ except SyntaxError:
     <div className="h-full bg-studio-sidebar border-r border-studio-border flex flex-col">
       {showSearch ? (
         <>
-          <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border shrink-0 flex items-center justify-between">
+          <div className="px-4 py-3 text-sm font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border shrink-0 flex items-center justify-between">
             Search
             <div className="flex gap-1">
               <button
-                className={`h-5 w-5 flex items-center justify-center rounded text-[10px] font-bold ${searchReplaceMode ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}
+                className={`h-7 w-7 flex items-center justify-center rounded text-xs font-bold ${searchReplaceMode ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}
                 onClick={() => setSearchReplaceMode((p) => !p)}
                 title="Toggle Replace"
               >
                 ↕
               </button>
               <button
-                className="h-5 w-5 flex items-center justify-center rounded hover:bg-muted"
+                className="h-7 w-7 flex items-center justify-center rounded hover:bg-muted"
                 onClick={runSearch}
                 title="Refresh"
               >
-                <RefreshCw className="h-3 w-3 text-muted-foreground" />
+                <RefreshCw className="h-4 w-4 text-muted-foreground" />
               </button>
             </div>
           </div>
-          <div className="p-2 space-y-1 shrink-0">
+          <div className="p-3 space-y-2 shrink-0">
             <div className="relative">
-              <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-muted-foreground" />
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
                 placeholder="Search..."
-                className="h-7 text-xs pl-7 pr-16 bg-studio-bg border-studio-border"
+                className="h-9 text-sm pl-8 pr-20 bg-studio-bg border-studio-border"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onKeyDown={(e) => {
@@ -4110,25 +4322,25 @@ except SyntaxError:
               />
               <div className="absolute right-1 top-1/2 -translate-y-1/2 flex gap-0.5">
                 <button
-                  className={`h-5 w-5 flex items-center justify-center rounded text-[9px] font-bold ${matchCase ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+                  className={`h-6 w-6 flex items-center justify-center rounded text-xs font-bold ${matchCase ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
                   onClick={() => setMatchCase((p) => !p)}
                   title="Match Case"
                 >
-                  <CaseSensitive className="h-3 w-3" />
+                  <CaseSensitive className="h-4 w-4" />
                 </button>
                 <button
-                  className={`h-5 w-5 flex items-center justify-center rounded text-[9px] font-bold ${matchWholeWord ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+                  className={`h-6 w-6 flex items-center justify-center rounded text-xs font-bold ${matchWholeWord ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
                   onClick={() => setMatchWholeWord((p) => !p)}
                   title="Match Whole Word"
                 >
-                  <WholeWord className="h-3 w-3" />
+                  <WholeWord className="h-4 w-4" />
                 </button>
                 <button
-                  className={`h-5 w-5 flex items-center justify-center rounded text-[9px] font-bold ${useRegex ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+                  className={`h-6 w-6 flex items-center justify-center rounded text-xs font-bold ${useRegex ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
                   onClick={() => setUseRegex((p) => !p)}
                   title="Use Regex"
                 >
-                  <Regex className="h-3 w-3" />
+                  <Regex className="h-4 w-4" />
                 </button>
               </div>
             </div>
@@ -4136,14 +4348,14 @@ except SyntaxError:
               <div className="flex gap-1">
                 <Input
                   placeholder="Replace..."
-                  className="h-7 text-xs flex-1 bg-studio-bg border-studio-border"
+                  className="h-9 text-sm flex-1 bg-studio-bg border-studio-border"
                   value={searchReplace}
                   onChange={(e) => setSearchReplace(e.target.value)}
                 />
                 <Button
                   size="sm"
                   variant="outline"
-                  className="h-7 px-2 text-xs shrink-0"
+                  className="h-9 px-3 text-sm shrink-0"
                   onClick={handleReplaceAll}
                 >
                   Replace All
@@ -4234,42 +4446,44 @@ except SyntaxError:
         </>
       ) : (
         <>
-          <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border shrink-0 flex items-center justify-between">
+          <div className="px-4 py-3 text-sm font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border shrink-0 flex items-center justify-between">
             Explorer
-            <div className="flex gap-0.5">
+            <div className="flex gap-1">
               <button
-                className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
+                className="h-7 w-7 flex items-center justify-center hover:bg-muted rounded"
                 onClick={() => {
                   setNewItemParent(null);
                   setNewItemType("file");
-                  setNewItemName("__root__");
+                  setNewRootItemType("file");
+                  setNewItemName("");
                 }}
                 title="New File"
               >
-                <Plus className="h-3.5 w-3.5 text-muted-foreground" />
+                <Plus className="h-4 w-4 text-muted-foreground" />
               </button>
               <button
-                className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
+                className="h-7 w-7 flex items-center justify-center hover:bg-muted rounded"
                 onClick={() => {
                   setNewItemParent(null);
                   setNewItemType("folder");
-                  setNewItemName("__root__folder__");
+                  setNewRootItemType("folder");
+                  setNewItemName("");
                 }}
                 title="New Folder"
               >
-                <FolderPlus className="h-3.5 w-3.5 text-muted-foreground" />
+                <FolderPlus className="h-4 w-4 text-muted-foreground" />
               </button>
               <button
-                className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
+                className="h-7 w-7 flex items-center justify-center hover:bg-muted rounded"
                 onClick={openFolder}
                 title="Open Folder"
               >
-                <FolderOpenIcon className="h-3.5 w-3.5 text-muted-foreground" />
+                <FolderOpenIcon className="h-4 w-4 text-muted-foreground" />
               </button>
             </div>
           </div>
 
-          <div className="px-3 py-1.5 text-[10px] font-semibold uppercase text-muted-foreground/60 tracking-wider">
+          <div className="px-4 py-2 text-xs font-semibold uppercase text-muted-foreground/60 tracking-wider">
             Open Editors
           </div>
           <div className="px-1 mb-2">
@@ -4277,44 +4491,49 @@ except SyntaxError:
               <button
                 key={tab}
                 onClick={() => setActiveFile(tab)}
-                className={`flex items-center gap-1.5 w-full text-left py-1 px-2 text-xs rounded-sm ${activeFile === tab ? "text-primary" : "text-muted-foreground"}`}
+                className={`flex items-center gap-2 w-full text-left py-1.5 px-2 text-sm rounded-sm ${activeFile === tab ? "text-primary" : "text-muted-foreground"}`}
               >
                 <FileIcon language={languageMap[tab]} />
                 <span className="truncate">{tab}</span>
                 {isModified(tab) && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-primary/60 ml-auto" />
+                  <span className="w-2 h-2 rounded-full bg-primary/60 ml-auto" />
                 )}
               </button>
             ))}
           </div>
 
-          <div className="px-3 py-1.5 text-[10px] font-semibold uppercase text-muted-foreground/60 tracking-wider border-t border-studio-border flex items-center justify-between">
+          <div className="px-4 py-2 text-xs font-semibold uppercase text-muted-foreground/60 tracking-wider border-t border-studio-border flex items-center justify-between">
             <span>{projectName}</span>
             <button
-              className="h-5 w-5 flex items-center justify-center hover:bg-destructive/20 rounded text-muted-foreground hover:text-destructive transition-colors"
+              className="h-7 w-7 flex items-center justify-center hover:bg-destructive/20 rounded text-muted-foreground hover:text-destructive transition-colors"
               onClick={closeProject}
               title="Close Project"
             >
-              <X className="h-3 w-3" />
+              <X className="h-4 w-4" />
             </button>
           </div>
 
           <ScrollArea className="flex-1 px-1">
-            {newItemName === "__root__" && (
+            {newRootItemType === "file" && (
               <div className="px-2 py-0.5">
                 <input
-                  className="w-full bg-studio-bg border border-primary rounded px-2 py-0.5 text-xs text-foreground outline-none"
+                  className="w-full bg-studio-bg border border-primary rounded px-2 py-1 text-sm text-foreground outline-none"
                   placeholder="filename.js"
+                  value={newItemName}
                   onChange={(e) => setNewItemName(e.target.value)}
                   onBlur={() => {
-                    setNewItemParent(null);
-                    setNewItemName("");
+                    if (newItemName.trim()) createNewFile(null, newItemName);
+                    else {
+                      setNewRootItemType(null);
+                      setNewItemName("");
+                    }
                   }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter")
-                      createNewFile(null, (e.target as HTMLInputElement).value);
+                      createNewFile(null, newItemName);
                     if (e.key === "Escape") {
                       setNewItemParent(null);
+                      setNewRootItemType(null);
                       setNewItemName("");
                     }
                   }}
@@ -4322,23 +4541,26 @@ except SyntaxError:
                 />
               </div>
             )}
-            {newItemName === "__root__folder__" && (
+            {newRootItemType === "folder" && (
               <div className="px-2 py-0.5">
                 <input
-                  className="w-full bg-studio-bg border border-primary rounded px-2 py-0.5 text-xs text-foreground outline-none"
+                  className="w-full bg-studio-bg border border-primary rounded px-2 py-1 text-sm text-foreground outline-none"
                   placeholder="folder name"
+                  value={newItemName}
+                  onChange={(e) => setNewItemName(e.target.value)}
                   onBlur={() => {
-                    setNewItemParent(null);
-                    setNewItemName("");
+                    if (newItemName.trim()) createNewFolder(null, newItemName);
+                    else {
+                      setNewRootItemType(null);
+                      setNewItemName("");
+                    }
                   }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter")
-                      createNewFolder(
-                        null,
-                        (e.target as HTMLInputElement).value,
-                      );
+                      createNewFolder(null, newItemName);
                     if (e.key === "Escape") {
                       setNewItemParent(null);
+                      setNewRootItemType(null);
                       setNewItemName("");
                     }
                   }}
@@ -4389,6 +4611,7 @@ except SyntaxError:
           onOpenFolder={openFolder}
           onOpenFiles={openFiles}
           onTemplate={loadTemplate}
+          onOpenProject={openSavedProject}
         />
       </>
     );
@@ -4399,13 +4622,13 @@ except SyntaxError:
     <>
       {hiddenInputs}
       <ResizablePanelGroup direction="horizontal" className="flex-1">
-        <ResizablePanel defaultSize={18} minSize={12} maxSize={30}>
+        <ResizablePanel defaultSize={24} minSize={18} maxSize={36}>
           {renderSidebar()}
         </ResizablePanel>
 
         <ResizableHandle />
 
-        <ResizablePanel defaultSize={82}>
+        <ResizablePanel defaultSize={76}>
           {showCopilot ? (
             <ResizablePanelGroup direction="horizontal" className="h-full">
               <ResizablePanel defaultSize={65} minSize={40}>
@@ -4436,7 +4659,7 @@ except SyntaxError:
                 </ResizablePanelGroup>
               </ResizablePanel>
               <ResizableHandle />
-              <ResizablePanel defaultSize={35} minSize={24} maxSize={50}>
+              <ResizablePanel defaultSize={38} minSize={28} maxSize={55}>
                 <CopilotPanel
                   editorRef={primaryEditorRef}
                   activeFile={activeFile}

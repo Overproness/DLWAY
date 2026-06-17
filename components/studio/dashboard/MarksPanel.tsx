@@ -23,6 +23,9 @@ const chartTypes: { value: ChartType; label: string }[] = [
 ];
 
 export function MarksPanel({ marks, filters, onMarksChange, onFiltersChange }: MarksPanelProps) {
+  const segmentEntries = Object.entries(filters.segments);
+  const regionEntries = Object.entries(filters.regions);
+
   return (
     <aside className="w-56 bg-studio-sidebar border-l border-studio-border flex flex-col shrink-0">
       <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border">
@@ -109,45 +112,49 @@ export function MarksPanel({ marks, filters, onMarksChange, onFiltersChange }: M
           </div>
 
           {/* Filters */}
-          <div className="border-t border-studio-border pt-4">
-            <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">Segment Filter</label>
-            <div className="space-y-1">
-              {Object.entries(filters.segments).map(([key, checked]) => (
-                <div key={key} className="flex items-center gap-2">
-                  <Checkbox
-                    checked={checked}
-                    onCheckedChange={(c) =>
-                      onFiltersChange({
-                        ...filters,
-                        segments: { ...filters.segments, [key]: !!c },
-                      })
-                    }
-                  />
-                  <span className="text-xs">{key}</span>
-                </div>
-              ))}
+          {segmentEntries.length > 0 && (
+            <div className="border-t border-studio-border pt-4">
+              <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">Segment Filter</label>
+              <div className="space-y-1">
+                {segmentEntries.map(([key, checked]) => (
+                  <div key={key} className="flex items-center gap-2">
+                    <Checkbox
+                      checked={checked}
+                      onCheckedChange={(c) =>
+                        onFiltersChange({
+                          ...filters,
+                          segments: { ...filters.segments, [key]: !!c },
+                        })
+                      }
+                    />
+                    <span className="text-xs">{key}</span>
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
-          <div className="border-t border-studio-border pt-4">
-            <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">Region Filter</label>
-            <div className="space-y-1">
-              {Object.entries(filters.regions).map(([key, checked]) => (
-                <div key={key} className="flex items-center gap-2">
-                  <Checkbox
-                    checked={checked}
-                    onCheckedChange={(c) =>
-                      onFiltersChange({
-                        ...filters,
-                        regions: { ...filters.regions, [key]: !!c },
-                      })
-                    }
-                  />
-                  <span className="text-xs">{key}</span>
-                </div>
-              ))}
+          {regionEntries.length > 0 && (
+            <div className="border-t border-studio-border pt-4">
+              <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">Region Filter</label>
+              <div className="space-y-1">
+                {regionEntries.map(([key, checked]) => (
+                  <div key={key} className="flex items-center gap-2">
+                    <Checkbox
+                      checked={checked}
+                      onCheckedChange={(c) =>
+                        onFiltersChange({
+                          ...filters,
+                          regions: { ...filters.regions, [key]: !!c },
+                        })
+                      }
+                    />
+                    <span className="text-xs">{key}</span>
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </ScrollArea>
     </aside>

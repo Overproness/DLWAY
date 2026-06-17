@@ -156,6 +156,13 @@ export interface AISettings {
   apiKey: string;
   baseUrl: string;
   model: string;
+  maxTokens: number;
+  temperature: number;
+  requestsPerMinute: number;
+  dailyMessageLimit: number;
+  customSystemPrompt: string;
+  includeFileContext: boolean;
+  includeConversationHistory: boolean;
 }
 
 export function getAISettings(): AISettings {
@@ -164,6 +171,13 @@ export function getAISettings(): AISettings {
     apiKey: "",
     baseUrl: "https://api.openai.com/v1",
     model: "",
+    maxTokens: 2048,
+    temperature: 0.2,
+    requestsPerMinute: 12,
+    dailyMessageLimit: 200,
+    customSystemPrompt: "",
+    includeFileContext: true,
+    includeConversationHistory: true,
   });
 }
 

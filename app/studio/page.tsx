@@ -39,7 +39,11 @@ import { StatusBar } from "@/components/studio/StatusBar";
 import { SourceControlView } from "@/components/studio/SourceControl";
 import { ExtensionsView } from "@/components/studio/Extensions";
 import { CommandPalette } from "@/components/studio/editor/CommandPalette";
-import { openWorkspaceFile } from "@/lib/workspace-store";
+import {
+  getWorkspace,
+  openWorkspaceFile,
+  subscribeWorkspace,
+} from "@/lib/workspace-store";
 import { getProfile } from "@/lib/account-store";
 import type { OnMount } from "@monaco-editor/react";
 import { useAccountStore } from "@/lib/account-store";
@@ -90,7 +94,7 @@ export interface EditorShortcut {
 }
 
 const DEFAULT_SETTINGS: EditorSettings = {
-  fontSize: 13,
+  fontSize: 16,
   tabSize: 4,
   wordWrap: "off",
   minimap: true,
@@ -334,6 +338,10 @@ const Studio = () => {
   }, []);
 
   const [activeView, setActiveView] = useState<StudioView>("code");
+  const [workspaceName, setWorkspaceName] = useState(() => {
+    const workspace = getWorkspace();
+    return workspace.projectOpened ? workspace.projectName : "No project";
+  });
   const [dataRegistry, setDataRegistry] = useState<DataRegistry>({
     sources: [],
     activeId: null,
@@ -342,6 +350,16 @@ const Studio = () => {
     () =>
       dataRegistry.sources.find((s) => s.id === dataRegistry.activeId) ?? null,
     [dataRegistry],
+  );
+
+  useEffect(
+    () =>
+      subscribeWorkspace((workspace) => {
+        setWorkspaceName(
+          workspace.projectOpened ? workspace.projectName : "No project",
+        );
+      }),
+    [],
   );
   const { theme, setTheme, resolvedTheme } = useTheme();
   const [editorInfo, setEditorInfo] = useState({
@@ -661,34 +679,34 @@ const Studio = () => {
       />
 
       {/* Top Bar */}
-      <header className="h-12 bg-studio-panel border-b border-studio-border flex items-center justify-between px-3 shrink-0">
-        <div className="flex items-center gap-3">
+      <header className="h-16 bg-studio-panel border-b border-studio-border flex items-center justify-between px-4 shrink-0">
+        <div className="flex items-center gap-3.5">
           <Link
             href="/"
-            className="flex items-center gap-1.5"
+            className="flex items-center gap-2"
             aria-label="DLWΛY home"
           >
-            <LogoMark className="h-6 w-6" />
+            <LogoMark className="h-8 w-8" />
           </Link>
-          <span className="text-xs font-display font-semibold tracking-[0.08em] text-muted-foreground hidden sm:inline">
+          <span className="text-sm font-display font-semibold tracking-[0.08em] text-muted-foreground hidden sm:inline">
             DLWΛY
           </span>
-          <ChevronLeft className="h-3 w-3 text-muted-foreground/40 hidden sm:inline" />
-          <span className="text-xs text-muted-foreground hidden sm:inline">
-            my-project
+          <ChevronLeft className="h-4 w-4 text-muted-foreground/40 hidden sm:inline" />
+          <span className="text-sm text-muted-foreground hidden sm:inline max-w-[180px] truncate">
+            {workspaceName}
           </span>
         </div>
 
-        <div className="flex-1 max-w-md mx-4">
+        <div className="flex-1 max-w-xl mx-5">
           <button
-            className="w-full h-7 text-xs bg-studio-bg border border-studio-border rounded-md text-muted-foreground hover:border-primary/50 hover:text-foreground transition-colors flex items-center px-3 gap-2"
+            className="w-full h-10 text-sm bg-studio-bg border border-studio-border rounded-md text-muted-foreground hover:border-primary/50 hover:text-foreground transition-colors flex items-center px-3.5 gap-2.5"
             onClick={() => setCommandPaletteOpen(true)}
           >
-            <Search className="h-3 w-3 shrink-0" />
+            <Search className="h-4 w-4 shrink-0" />
             <span className="flex-1 text-left">
               Search files and commands...
             </span>
-            <kbd className="text-[9px] font-mono bg-muted px-1 py-0.5 rounded">
+            <kbd className="text-[11px] font-mono bg-muted px-1.5 py-0.5 rounded">
               ⌘⇧P
             </kbd>
           </button>
@@ -697,7 +715,7 @@ const Studio = () => {
         <div className="flex items-center gap-2">
           <Badge
             variant="outline"
-            className="text-[10px] h-5 border-primary/30 text-primary hidden sm:inline-flex"
+            className="text-xs h-6 border-primary/30 text-primary hidden sm:inline-flex"
           >
             v2.0
           </Badge>
@@ -706,11 +724,11 @@ const Studio = () => {
               <TooltipTrigger asChild>
                 <button
                   onClick={() => setActiveView("data")}
-                  className="hidden sm:flex items-center gap-1.5 h-6 px-2 rounded-md border border-success/30 bg-success/10 text-success hover:bg-success/20 transition-colors text-[10px] font-medium"
+                  className="hidden sm:flex items-center gap-2 h-8 px-2.5 rounded-md border border-success/30 bg-success/10 text-success hover:bg-success/20 transition-colors text-xs font-medium"
                 >
-                  <span className="h-1.5 w-1.5 rounded-full bg-success shrink-0 animate-pulse" />
-                  <Database className="h-2.5 w-2.5 shrink-0" />
-                  <span className="max-w-[100px] truncate">
+                  <span className="h-2 w-2 rounded-full bg-success shrink-0 animate-pulse" />
+                  <Database className="h-3.5 w-3.5 shrink-0" />
+                  <span className="max-w-[140px] truncate">
                     {activeDataset.name}
                   </span>
                   <span className="text-success/60 shrink-0">
@@ -726,20 +744,20 @@ const Studio = () => {
           <Button
             variant="ghost"
             size="icon"
-            className="h-7 w-7"
+            className="h-10 w-10"
             onClick={cycleTheme}
             suppressHydrationWarning
           >
-            {mounted && <ThemeIcon className="h-3.5 w-3.5" />}
+            {mounted && <ThemeIcon className="h-5 w-5" />}
           </Button>
           <button
             onClick={() => setActiveView("user")}
-            className="h-7 w-7 rounded-full bg-primary/10 flex items-center justify-center hover:bg-primary/20 transition-colors"
+            className="h-10 w-10 rounded-full bg-primary/10 flex items-center justify-center hover:bg-primary/20 transition-colors"
             title={mounted ? user?.name || "Account" : "Account"}
             suppressHydrationWarning
           >
             <span
-              className="text-primary text-xs font-bold"
+              className="text-primary text-sm font-bold"
               suppressHydrationWarning
             >
               {initials}
@@ -751,20 +769,20 @@ const Studio = () => {
       {/* Main Area */}
       <div className="flex-1 flex overflow-hidden">
         {/* Icon Sidebar */}
-        <aside className="w-12 bg-studio-sidebar border-r border-studio-border flex flex-col items-center py-2 justify-between shrink-0">
-          <div className="space-y-1">
+        <aside className="w-16 bg-studio-sidebar border-r border-studio-border flex flex-col items-center py-3 justify-between shrink-0">
+          <div className="space-y-2">
             {sidebarIcons.map((item) => (
               <Tooltip key={item.id} delayDuration={300}>
                 <TooltipTrigger asChild>
                   <button
                     onClick={() => setActiveView(item.id)}
-                    className={`h-10 w-10 flex items-center justify-center rounded-lg transition-colors relative ${
+                    className={`h-12 w-12 flex items-center justify-center rounded-lg transition-colors relative ${
                       activeView === item.id
                         ? "text-studio-icon-active bg-primary/10 border-l-2 border-primary"
                         : "text-studio-icon hover:text-foreground hover:bg-muted"
                     }`}
                   >
-                    <item.icon className="h-5 w-5" />
+                    <item.icon className="h-6 w-6" />
                   </button>
                 </TooltipTrigger>
                 <TooltipContent side="right" className="text-xs">
@@ -773,7 +791,7 @@ const Studio = () => {
               </Tooltip>
             ))}
           </div>
-          <div className="space-y-1">
+          <div className="space-y-2">
             {bottomIcons.map((item) => (
               <Tooltip key={item.id} delayDuration={300}>
                 <TooltipTrigger asChild>
@@ -783,13 +801,13 @@ const Studio = () => {
                         prev === item.id ? "code" : item.id,
                       )
                     }
-                    className={`h-10 w-10 flex items-center justify-center rounded-lg transition-colors ${
+                    className={`h-12 w-12 flex items-center justify-center rounded-lg transition-colors ${
                       activeView === item.id
                         ? "text-studio-icon-active bg-primary/10"
                         : "text-studio-icon hover:text-foreground hover:bg-muted"
                     }`}
                   >
-                    <item.icon className="h-5 w-5" />
+                    <item.icon className="h-6 w-6" />
                   </button>
                 </TooltipTrigger>
                 <TooltipContent side="right" className="text-xs">
