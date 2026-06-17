@@ -1,4 +1,11 @@
-import { useState, useRef, useCallback, useEffect, useMemo } from "react";
+import {
+  useState,
+  useRef,
+  useCallback,
+  useEffect,
+  useMemo,
+  type SetStateAction,
+} from "react";
 import { usePyodide } from "@/hooks/use-pyodide";
 import { useTFJS } from "@/hooks/use-tfjs";
 import { useJSSandbox } from "@/hooks/use-js-sandbox";
@@ -81,6 +88,19 @@ interface FileItem {
   type: "file" | "folder";
   children?: FileItem[];
   language?: string;
+}
+
+type FileContentsMap = Record<string, string>;
+
+function buildModifiedFileSet(
+  contents: FileContentsMap,
+  originals: FileContentsMap,
+): Set<string> {
+  const modified = new Set<string>();
+  for (const [fileName, content] of Object.entries(contents)) {
+    if (content !== originals[fileName]) modified.add(fileName);
+  }
+  return modified;
 }
 
 // ─── Guess language from filename ────────────────────────────────────────────
@@ -590,6 +610,59 @@ const TEMPLATES = {
     defaultFile: "src/train.js",
     openTabs: ["src/train.js", "src/model.js", "package.json"],
   },
+  python: {
+    name: "Python Data Science",
+    icon: "PY",
+    fileTree: [
+      { name: "main.py", type: "file" as const, language: "python" },
+      { name: "requirements.txt", type: "file" as const, language: "text" },
+      { name: "README.md", type: "file" as const, language: "markdown" },
+    ],
+    contents: {
+      "main.py": `import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+
+values = np.array([12, 18, 25, 32, 46, 58], dtype=float)
+growth = pd.Series(values).pct_change().fillna(0)
+
+df = pd.DataFrame({
+    "week": np.arange(1, len(values) + 1),
+    "users": values,
+    "growth": growth,
+})
+
+print(df)
+print("\\nMean users:", round(df["users"].mean(), 2))
+print("Best growth week:", int(df.loc[df["growth"].idxmax(), "week"]))
+
+plt.plot(df["week"], df["users"], marker="o")
+plt.title("Weekly users")
+plt.xlabel("Week")
+plt.ylabel("Users")
+plt.show()
+`,
+      "requirements.txt": `numpy
+pandas
+matplotlib
+scipy
+scikit-learn
+`,
+      "README.md": `# Python Data Science
+
+Run \`python main.py\` or press Run. Packages are loaded in the browser with Pyodide.
+
+You can install pure-Python or Pyodide-supported packages with:
+
+\`\`\`bash
+pip install numpy pandas matplotlib scikit-learn
+pip install -r requirements.txt
+\`\`\`
+`,
+    },
+    defaultFile: "main.py",
+    openTabs: ["main.py", "requirements.txt"],
+  },
   react: {
     name: "React + TypeScript",
     icon: "⚛️",
@@ -804,6 +877,50 @@ function NpmPanel({
       </div>
     </div>
   );
+}
+
+function extractPipInstallPackages(
+  command: string,
+  files: FileContentsMap,
+): string[] | null {
+  const parts = command.trim().split(/\s+/);
+  let packageStart = -1;
+
+  if ((parts[0] === "pip" || parts[0] === "pip3") && parts[1] === "install") {
+    packageStart = 2;
+  }
+
+  if (
+    (parts[0] === "python" || parts[0] === "python3") &&
+    parts[1] === "-m" &&
+    parts[2] === "pip" &&
+    parts[3] === "install"
+  ) {
+    packageStart = 4;
+  }
+
+  if (packageStart < 0) return null;
+
+  const packages: string[] = [];
+  for (let i = packageStart; i < parts.length; i++) {
+    const part = parts[i];
+    if (!part) continue;
+    if (part === "-r" || part === "--requirement") {
+      const requirementsPath = parts[i + 1];
+      i++;
+      const requirements = requirementsPath ? files[requirementsPath] : "";
+      requirements
+        ?.split(/\r?\n/)
+        .map((line) => line.split("#")[0].trim())
+        .filter(Boolean)
+        .forEach((line) => packages.push(line));
+      continue;
+    }
+    if (part.startsWith("-")) continue;
+    packages.push(part);
+  }
+
+  return packages;
 }
 
 // ─── Recent Projects helpers (localStorage) ──────────────────────────────────
@@ -1408,10 +1525,48 @@ export function CodeEditorView({
     "src/model.js",
     "package.json",
   ]);
-  const [fileContents, setFileContents] =
-    useState<Record<string, string>>(defaultFileContents);
-  const [originalContents, setOriginalContents] =
-    useState<Record<string, string>>(defaultFileContents);
+  const [fileContents, setFileContentsState] =
+    useState<FileContentsMap>(defaultFileContents);
+  const [originalContents, setOriginalContentsState] =
+    useState<FileContentsMap>(defaultFileContents);
+  const fileContentsRef = useRef<FileContentsMap>(defaultFileContents);
+  const originalContentsRef = useRef<FileContentsMap>(defaultFileContents);
+  const fileContentsSyncTimerRef = useRef<number | null>(null);
+  const [modifiedFiles, setModifiedFiles] = useState<Set<string>>(
+    () => buildModifiedFileSet(defaultFileContents, defaultFileContents),
+  );
+
+  const setFileContents = useCallback(
+    (value: SetStateAction<FileContentsMap>) => {
+      const next =
+        typeof value === "function"
+          ? (value as (prevState: FileContentsMap) => FileContentsMap)(
+              fileContentsRef.current,
+            )
+          : value;
+      fileContentsRef.current = next;
+      setFileContentsState(next);
+      setModifiedFiles(
+        buildModifiedFileSet(next, originalContentsRef.current),
+      );
+    },
+    [],
+  );
+
+  const setOriginalContents = useCallback(
+    (value: SetStateAction<FileContentsMap>) => {
+      const next =
+        typeof value === "function"
+          ? (value as (prevState: FileContentsMap) => FileContentsMap)(
+              originalContentsRef.current,
+            )
+          : value;
+      originalContentsRef.current = next;
+      setOriginalContentsState(next);
+      setModifiedFiles(buildModifiedFileSet(fileContentsRef.current, next));
+    },
+    [],
+  );
 
   // ── Editor state ──────────────────────────────────────────────────────────
   const [cursorLine, setCursorLine] = useState(1);
@@ -1452,7 +1607,11 @@ export function CodeEditorView({
   const [outputLines, setOutputLines] = useState<string[]>([]);
 
   // ── Runtimes ──────────────────────────────────────────────────────────────
-  const { runCode: pyodideRunCode } = usePyodide();
+  const {
+    status: pyodideStatus,
+    runCode: pyodideRunCode,
+    installPackages: pyodideInstallPackages,
+  } = usePyodide();
   const { status: tfjsStatus, runCode: tfjsRunCode, resourceStats } = useTFJS();
   const { runCode: jsSandboxRunCode } = useJSSandbox();
 
@@ -1483,11 +1642,80 @@ export function CodeEditorView({
   const splitEditorRef = useRef<Parameters<OnMount>[0] | null>(null);
   const runIntervalRef = useRef<number | null>(null);
 
-  const languageMap = buildLanguageMap(fileTree);
+  const syncEditorBuffers = useCallback((): FileContentsMap => {
+    if (fileContentsSyncTimerRef.current) {
+      clearTimeout(fileContentsSyncTimerRef.current);
+      fileContentsSyncTimerRef.current = null;
+    }
+
+    let next = fileContentsRef.current;
+    const primaryValue = primaryEditorRef.current?.getValue?.();
+    if (
+      activeFile &&
+      typeof primaryValue === "string" &&
+      next[activeFile] !== primaryValue
+    ) {
+      next = { ...next, [activeFile]: primaryValue };
+    }
+
+    const splitValue = splitEditorRef.current?.getValue?.();
+    if (
+      splitFile &&
+      typeof splitValue === "string" &&
+      next[splitFile] !== splitValue
+    ) {
+      next = { ...next, [splitFile]: splitValue };
+    }
+
+    fileContentsRef.current = next;
+    setFileContentsState(next);
+    setModifiedFiles(
+      buildModifiedFileSet(next, originalContentsRef.current),
+    );
+    return next;
+  }, [activeFile, splitFile]);
+
+  const scheduleEditorStateSync = useCallback(() => {
+    if (fileContentsSyncTimerRef.current) {
+      clearTimeout(fileContentsSyncTimerRef.current);
+    }
+    fileContentsSyncTimerRef.current = window.setTimeout(() => {
+      const next = { ...fileContentsRef.current };
+      fileContentsRef.current = next;
+      setFileContentsState(next);
+      setModifiedFiles(
+        buildModifiedFileSet(next, originalContentsRef.current),
+      );
+      fileContentsSyncTimerRef.current = null;
+    }, 500);
+  }, []);
+
+  const updateEditorBuffer = useCallback(
+    (fileName: string, value: string) => {
+      fileContentsRef.current = {
+        ...fileContentsRef.current,
+        [fileName]: value,
+      };
+      const isNowModified = value !== originalContentsRef.current[fileName];
+      setModifiedFiles((prev) => {
+        if (prev.has(fileName) === isNowModified) return prev;
+        const next = new Set(prev);
+        if (isNowModified) next.add(fileName);
+        else next.delete(fileName);
+        return next;
+      });
+      scheduleEditorStateSync();
+    },
+    [scheduleEditorStateSync],
+  );
+
+  const languageMap = useMemo(() => buildLanguageMap(fileTree), [fileTree]);
   const currentLang =
     extToLang[activeFile.split(".").pop() || ""] || "Plain Text";
-  const isModified = (name: string) =>
-    fileContents[name] !== originalContents[name];
+  const isModified = useCallback(
+    (name: string) => modifiedFiles.has(name),
+    [modifiedFiles],
+  );
   useEffect(() => {
     const s = loadSession();
     if (!s) return;
@@ -1538,13 +1766,14 @@ export function CodeEditorView({
     });
   }, [cursorLine, cursorCol, currentLang, onCursorChange]);
 
-  const closeProject = () => {
+  const closeProject = useCallback(() => {
+    const latestContents = syncEditorBuffers();
     // Save current session before closing so recent tab is up-to-date
     persistSession({
       id: currentProjectId || undefined,
       projectName,
       fileTree,
-      fileContents,
+      fileContents: latestContents,
       openTabs,
       activeFile,
       expandedFolders,
@@ -1563,7 +1792,17 @@ export function CodeEditorView({
     rootDirHandleRef.current = null;
     setHasDiskAccess(false);
     toast.info("Project closed — recent projects preserved");
-  };
+  }, [
+    activeFile,
+    currentProjectId,
+    expandedFolders,
+    fileTree,
+    openTabs,
+    projectName,
+    setFileContents,
+    setOriginalContents,
+    syncEditorBuffers,
+  ]);
 
   // ── Studio custom events ──────────────────────────────────────────────────
   useEffect(() => {
@@ -1734,17 +1973,14 @@ export function CodeEditorView({
   // ─── Warn before leaving with unsaved changes ─────────────────────────────
   useEffect(() => {
     const handler = (e: BeforeUnloadEvent) => {
-      const hasUnsaved = Object.keys(fileContents).some(
-        (f) => fileContents[f] !== originalContents[f],
-      );
-      if (hasUnsaved) {
+      if (modifiedFiles.size > 0) {
         e.preventDefault();
         e.returnValue = "";
       }
     };
     window.addEventListener("beforeunload", handler);
     return () => window.removeEventListener("beforeunload", handler);
-  }, [fileContents, originalContents]);
+  }, [modifiedFiles]);
 
   // ─── Mirror file state into the shared workspace store ───────────────────
   useEffect(() => {
@@ -1792,6 +2028,9 @@ export function CodeEditorView({
   useEffect(() => {
     return () => {
       if (runIntervalRef.current) clearInterval(runIntervalRef.current);
+      if (fileContentsSyncTimerRef.current) {
+        clearTimeout(fileContentsSyncTimerRef.current);
+      }
     };
   }, []);
 
@@ -2120,6 +2359,8 @@ export function CodeEditorView({
     const fallbackName =
       key === "tensorflow"
         ? "tensorflow-starter"
+        : key === "python"
+          ? "python-data-lab"
         : key === "react"
           ? "react-ts-app"
           : key === "node"
@@ -2150,6 +2391,7 @@ export function CodeEditorView({
   // ─── JavaScript sandbox runner (offloaded to Web Worker) ──────────────────
   const runJavaScript = useCallback(
     (code: string, cmd: string, filename = "script.js") => {
+      const latestFiles = syncEditorBuffers();
       setTerminalLines((prev) => [...prev.slice(0, -1), `$ ${cmd}`]);
       setTerminalOpen(true);
       setActiveTermTab("Terminal");
@@ -2189,19 +2431,20 @@ export function CodeEditorView({
             });
           },
         },
-        fileContents,
+        latestFiles,
         filename,
         sharedDataset?.records,
         sharedDataset?.headers,
         sharedDataset?.name,
       );
     },
-    [fileContents, sharedDataset, jsSandboxRunCode],
+    [sharedDataset, jsSandboxRunCode, syncEditorBuffers],
   );
 
   // ─── npm command handler ──────────────────────────────────────────────────
   const handleNpmCommand = useCallback(
     (cmd: string) => {
+      const latestFiles = syncEditorBuffers();
       const parts = cmd.trim().split(/\s+/);
       const sub = parts[1];
 
@@ -2209,7 +2452,7 @@ export function CodeEditorView({
         let packages = parts.slice(2).filter((p) => !p.startsWith("-") && p);
         if (packages.length === 0) {
           try {
-            const pkg = JSON.parse(fileContents["package.json"] || "{}");
+            const pkg = JSON.parse(latestFiles["package.json"] || "{}");
             packages = [
               ...Object.keys(pkg.dependencies || {}),
               ...Object.keys(pkg.devDependencies || {}),
@@ -2280,7 +2523,7 @@ export function CodeEditorView({
           return;
         }
         try {
-          const pkg = JSON.parse(fileContents["package.json"] || "{}");
+            const pkg = JSON.parse(latestFiles["package.json"] || "{}");
           const script = pkg?.scripts?.[scriptName];
           if (script) {
             setTerminalLines((prev) => [
@@ -2342,12 +2585,13 @@ export function CodeEditorView({
         ]);
       }
     },
-    [fileContents, installedNpmPackages, projectName],
+    [installedNpmPackages, projectName, syncEditorBuffers],
   );
 
   // ─── npx command handler ──────────────────────────────────────────────────
   const handleNpxCommand = useCallback(
     (cmd: string) => {
+      const latestFiles = syncEditorBuffers();
       const parts = cmd.trim().split(/\s+/);
       const tool = parts[1];
 
@@ -2360,7 +2604,7 @@ export function CodeEditorView({
         ]);
       } else if (tool === "ts-node") {
         const filename = parts[2] || activeFile;
-        const code = fileContents[filename] || fileContents[activeFile] || "";
+        const code = latestFiles[filename] || latestFiles[activeFile] || "";
         if (!code) {
           setTerminalLines((prev) => [
             ...prev.slice(0, -1),
@@ -2388,12 +2632,13 @@ export function CodeEditorView({
         ]);
       }
     },
-    [activeFile, fileContents],
+    [activeFile, syncEditorBuffers],
   );
 
   // ─── Mini-bundler: inline local requires before sending to worker ────────
   const bundleForWorker = useCallback(
     (entryCode: string, entryFile: string): string => {
+      const files = fileContentsRef.current;
       const resolved = new Map<string, string>();
 
       function resolveModule(
@@ -2412,7 +2657,7 @@ export function CodeEditorView({
           `${base}/index.js`,
         ];
         for (const c of candidates) {
-          if (fileContents[c]) return c;
+          if (files[c]) return c;
         }
         return null;
       }
@@ -2424,9 +2669,9 @@ export function CodeEditorView({
           const modId = match[1];
           if (resolved.has(modId)) continue;
           const resolvedPath = resolveModule(modId, currentFile);
-          if (resolvedPath && fileContents[resolvedPath]) {
-            resolved.set(modId, fileContents[resolvedPath]);
-            collect(fileContents[resolvedPath], resolvedPath);
+          if (resolvedPath && files[resolvedPath]) {
+            resolved.set(modId, files[resolvedPath]);
+            collect(files[resolvedPath], resolvedPath);
           }
         }
       }
@@ -2466,7 +2711,7 @@ export function CodeEditorView({
       lines.push(entryCode);
       return lines.join("\n");
     },
-    [fileContents],
+    [],
   );
 
   // ─── TF.js code runner ────────────────────────────────────────────────────
@@ -2582,11 +2827,174 @@ export function CodeEditorView({
     [tfjsRunCode, tfjsStatus, sharedDataset, bundleForWorker],
   );
 
+  // ─── Python runner (Pyodide in a Web Worker) ──────────────────────────────
+  const runPythonCode = useCallback(
+    (code: string, cmd: string, filename = "script.py") => {
+      if (pyodideStatus === "loading") {
+        setTerminalLines((prev) => [
+          ...prev.slice(0, -1),
+          `$ ${cmd}`,
+          "Python runtime is loading. Try again in a moment.",
+          "$ _",
+        ]);
+        setTerminalOpen(true);
+        return;
+      }
+
+      if (pyodideStatus === "error") {
+        setTerminalLines((prev) => [
+          ...prev.slice(0, -1),
+          `$ ${cmd}`,
+          "[error] Python runtime failed to initialize",
+          "$ _",
+        ]);
+        setTerminalOpen(true);
+        return;
+      }
+
+      setTerminalLines((prev) => [...prev.slice(0, -1), `$ ${cmd}`]);
+      setTerminalOpen(true);
+      setActiveTermTab("Terminal");
+      setIsRunning(true);
+      setOutputLines([`$ ${cmd}`]);
+
+      const dataPreamble = sharedDataset
+        ? [
+            "import json as __dlway_json",
+            `hubData = __dlway_json.loads(${JSON.stringify(
+              JSON.stringify(sharedDataset.records),
+            )})`,
+            `dataHeaders = __dlway_json.loads(${JSON.stringify(
+              JSON.stringify(sharedDataset.headers),
+            )})`,
+            `dataName = ${JSON.stringify(sharedDataset.name)}`,
+            "",
+          ].join("\n")
+        : [
+            "hubData = []",
+            "dataHeaders = []",
+            "dataName = \"\"",
+            "",
+          ].join("\n");
+
+      if (sharedDataset) {
+        setTerminalLines((prev) => [
+          ...prev,
+          `[info] hubData loaded: ${sharedDataset.records.length} rows from "${sharedDataset.name}"`,
+        ]);
+      }
+
+      pyodideRunCode(dataPreamble + code, {
+        onOutput: (text) => {
+          setOutputLines((prev) => [...prev, text]);
+          setTerminalLines((prev) => {
+            const last = prev[prev.length - 1];
+            const withoutPrompt = last === "$ _" ? prev.slice(0, -1) : prev;
+            return [...withoutPrompt, text];
+          });
+        },
+        onError: (text) => {
+          setOutputLines((prev) => [...prev, text]);
+          setTerminalLines((prev) => {
+            const last = prev[prev.length - 1];
+            const withoutPrompt = last === "$ _" ? prev.slice(0, -1) : prev;
+            return [...withoutPrompt, text];
+          });
+        },
+        onImage: () => {
+          const line = "[image] matplotlib figure rendered";
+          setOutputLines((prev) => [...prev, line]);
+          setTerminalLines((prev) => [...prev, line]);
+        },
+        onDone: () => {
+          setIsRunning(false);
+          logActivity(`Ran ${filename}`);
+          setOutputLines((prev) => [...prev, "--- Run complete ---"]);
+          setTerminalLines((prev) => {
+            const last = prev[prev.length - 1];
+            if (last === "$ _") return prev;
+            return [...prev, "$ _"];
+          });
+        },
+      });
+    },
+    [pyodideRunCode, pyodideStatus, sharedDataset],
+  );
+
+  const installPythonPackages = useCallback(
+    (cmd: string, packages: string[]) => {
+      if (pyodideStatus === "loading") {
+        setTerminalLines((prev) => [
+          ...prev.slice(0, -1),
+          `$ ${cmd}`,
+          "Python runtime is loading. Try again in a moment.",
+          "$ _",
+        ]);
+        return;
+      }
+
+      if (pyodideStatus === "error") {
+        setTerminalLines((prev) => [
+          ...prev.slice(0, -1),
+          `$ ${cmd}`,
+          "[error] Python runtime failed to initialize",
+          "$ _",
+        ]);
+        return;
+      }
+
+      if (packages.length === 0) {
+        setTerminalLines((prev) => [
+          ...prev.slice(0, -1),
+          `$ ${cmd}`,
+          "pip: no packages requested",
+          "$ _",
+        ]);
+        return;
+      }
+
+      setTerminalLines((prev) => [
+        ...prev.slice(0, -1),
+        `$ ${cmd}`,
+        `pip: installing ${packages.length} package(s)...`,
+      ]);
+      setTerminalOpen(true);
+      setActiveTermTab("Terminal");
+      setIsRunning(true);
+
+      void pyodideInstallPackages(packages, {
+        onOutput: (text) =>
+          setTerminalLines((prev) => {
+            const last = prev[prev.length - 1];
+            const withoutPrompt = last === "$ _" ? prev.slice(0, -1) : prev;
+            return [...withoutPrompt, text];
+          }),
+        onError: (text) =>
+          setTerminalLines((prev) => {
+            const last = prev[prev.length - 1];
+            const withoutPrompt = last === "$ _" ? prev.slice(0, -1) : prev;
+            return [...withoutPrompt, text];
+          }),
+      }).then((result) => {
+        setIsRunning(false);
+        setTerminalLines((prev) => [
+          ...prev,
+          result.installed.length > 0
+            ? `Successfully installed ${result.installed.join(", ")}`
+            : "No packages were installed",
+          "$ _",
+        ]);
+      });
+    },
+    [pyodideInstallPackages, pyodideStatus],
+  );
+
   // ─── Run active file ──────────────────────────────────────────────────────
   const runActiveFile = useCallback(() => {
     if (isRunning) return;
     bumpCounter("runs");
-    const code = fileContents[activeFile] || "";
+    const latestFiles = syncEditorBuffers();
+    const code = latestFiles[activeFile] || "";
     const ext = activeFile.split(".").pop() || "";
     const isTS = ext === "ts" || ext === "tsx";
     const isJS = ext === "js" || ext === "jsx";
@@ -2617,8 +3025,7 @@ export function CodeEditorView({
       }
     } else if (ext === "py") {
       setReplMode(false);
-      setTerminalLines(["$ python " + activeFile, "Running…"]);
-      setTerminalOpen(true);
+      runPythonCode(code, `python ${activeFile}`, activeFile);
     } else {
       toast.info(
         `No runner for .${ext} files. Try 'node' or 'python' in the terminal.`,
@@ -2626,11 +3033,12 @@ export function CodeEditorView({
     }
   }, [
     activeFile,
-    fileContents,
     isRunning,
     runJavaScript,
+    runPythonCode,
     runTFJSCode,
     codeEstimate,
+    syncEditorBuffers,
   ]);
 
   // ─── Terminal command dispatcher ──────────────────────────────────────────
@@ -2641,6 +3049,8 @@ export function CodeEditorView({
         setTerminalInput("");
         return;
       }
+      const latestFiles = syncEditorBuffers();
+      const pipPackages = extractPipInstallPackages(c, latestFiles);
 
       // Push to terminal history
       setTermHistory((prev) => [c, ...prev.slice(0, 99)]);
@@ -2648,7 +3058,29 @@ export function CodeEditorView({
 
       if (c === "clear" || c === "cls") {
         setTerminalLines(["$ _"]);
+      } else if (pipPackages) {
+        installPythonPackages(c, pipPackages);
       } else if (c === "python" || c === "python3") {
+        if (pyodideStatus === "loading") {
+          setTerminalLines((prev) => [
+            ...prev.slice(0, -1),
+            `$ ${c}`,
+            "Python runtime is loading. Try again in a moment.",
+            "$ _",
+          ]);
+          setTerminalInput("");
+          return;
+        }
+        if (pyodideStatus === "error") {
+          setTerminalLines((prev) => [
+            ...prev.slice(0, -1),
+            `$ ${c}`,
+            "[error] Python runtime failed to initialize",
+            "$ _",
+          ]);
+          setTerminalInput("");
+          return;
+        }
         setReplMode(true);
         setReplPendingBlock([]);
         setReplContinuation(false);
@@ -2663,7 +3095,7 @@ export function CodeEditorView({
         ]);
       } else if (c.startsWith("python ") || c.startsWith("python3 ")) {
         const filename = c.split(" ").slice(1).join(" ").trim();
-        const code = fileContents[filename];
+        const code = latestFiles[filename];
         if (!code && filename) {
           setTerminalLines((prev) => [
             ...prev.slice(0, -1),
@@ -2672,17 +3104,7 @@ export function CodeEditorView({
             "$ _",
           ]);
         } else {
-          setTerminalLines((prev) => [...prev.slice(0, -1), `$ ${c}`]);
-          pyodideRunCode(code || "", {
-            onOutput: (text) =>
-              setTerminalLines((prev) => {
-                const last = prev[prev.length - 1];
-                return [...(last === "$ _" ? prev.slice(0, -1) : prev), text];
-              }),
-            onError: (text) =>
-              setTerminalLines((prev) => [...prev.slice(0, -1), text]),
-            onDone: () => setTerminalLines((prev) => [...prev, "$ _"]),
-          });
+          runPythonCode(code || "", c, filename || "script.py");
         }
       } else if (c === "node" || c === "ts-node") {
         // Run active file
@@ -2691,7 +3113,7 @@ export function CodeEditorView({
         const parts = c.split(/\s+/);
         const filename = parts[1];
         // Support path resolution: try exact match, then src/ prefix
-        const code = fileContents[filename] || fileContents[`src/${filename}`];
+        const code = latestFiles[filename] || latestFiles[`src/${filename}`];
         if (!code) {
           setTerminalLines((prev) => [
             ...prev.slice(0, -1),
@@ -2700,7 +3122,7 @@ export function CodeEditorView({
             "$ _",
           ]);
         } else {
-          const resolvedFile = fileContents[filename]
+          const resolvedFile = latestFiles[filename]
             ? filename
             : `src/${filename}`;
           const isTF =
@@ -2715,7 +3137,7 @@ export function CodeEditorView({
         }
       } else if (c.startsWith("ts-node ")) {
         const filename = c.split(/\s+/)[1];
-        const code = fileContents[filename] || fileContents[`src/${filename}`];
+        const code = latestFiles[filename] || latestFiles[`src/${filename}`];
         if (!code) {
           setTerminalLines((prev) => [
             ...prev.slice(0, -1),
@@ -2724,7 +3146,7 @@ export function CodeEditorView({
             "$ _",
           ]);
         } else {
-          const resolvedFile = fileContents[filename]
+          const resolvedFile = latestFiles[filename]
             ? filename
             : `src/${filename}`;
           const isTF =
@@ -2761,7 +3183,7 @@ export function CodeEditorView({
         ]);
       } else if (c.startsWith("cat ")) {
         const fn = c.substring(4).trim();
-        const content = fileContents[fn];
+        const content = latestFiles[fn];
         if (content !== undefined) {
           setTerminalLines((prev) => [
             ...prev.slice(0, -1),
@@ -2804,6 +3226,8 @@ export function CodeEditorView({
           "  npm run <script> — Run a package.json script",
           "  python          — Start Python REPL (Pyodide)",
           "  python <file>   — Run a Python file",
+          "  pip install <pkg> — Install a Pyodide or pure-Python package",
+          "  pip install -r <file> — Install Python requirements",
           "  ls              — List files",
           "  cat <file>      — Show file contents",
           "  pwd             — Show current directory",
@@ -2843,15 +3267,17 @@ export function CodeEditorView({
       setTerminalInput("");
     },
     [
-      fileContents,
       fileTree,
       handleNpmCommand,
       handleNpxCommand,
+      installPythonPackages,
       projectName,
-      pyodideRunCode,
+      pyodideStatus,
       runActiveFile,
       runJavaScript,
+      runPythonCode,
       runTFJSCode,
+      syncEditorBuffers,
     ],
   );
 
@@ -3607,41 +4033,44 @@ except SyntaxError:
   }, [fileContents, originalContents, writeFileToDisk]);
   const monacoTheme =
     extensionTheme ?? (resolvedTheme === "dark" ? "vs-dark" : "light");
-  const monacoOptions = {
-    fontSize: editorSettings?.fontSize ?? 16,
-    lineHeight: 24,
-    fontFamily:
-      editorSettings?.fontFamily ??
-      "'Fira Code', 'Cascadia Code', 'Consolas', monospace",
-    fontLigatures: true,
-    minimap: { enabled: editorSettings?.minimap ?? true },
-    scrollBeyondLastLine: false,
-    lineNumbers: (editorSettings?.lineNumbers ?? "on") as "on" | "off",
-    tabSize: editorSettings?.tabSize ?? 4,
-    wordWrap: (editorSettings?.wordWrap ?? "off") as "on" | "off",
-    renderWhitespace: "selection" as const,
-    cursorStyle: "line" as const,
-    cursorBlinking: (editorSettings?.cursorBlinking ?? "smooth") as
-      | "smooth"
-      | "blink"
-      | "solid"
-      | "expand"
-      | "phase",
-    renderLineHighlight: (editorSettings?.renderLineHighlight ?? "line") as
-      | "none"
-      | "gutter"
-      | "line"
-      | "all",
-    smoothScrolling: true,
-    cursorSmoothCaretAnimation: "on" as const,
-    bracketPairColorization: { enabled: true },
-    formatOnPaste: editorSettings?.formatOnPaste ?? true,
-    quickSuggestions: editorSettings?.autoComplete ?? true,
-    quickSuggestionsDelay: editorSettings?.suggestionDelay ?? 300,
-    suggest: { showKeywords: true, showSnippets: true },
-    parameterHints: { enabled: editorSettings?.autoComplete ?? true },
-    codeLens: true,
-  };
+  const monacoOptions = useMemo(
+    () => ({
+      fontSize: editorSettings?.fontSize ?? 16,
+      lineHeight: 24,
+      fontFamily:
+        editorSettings?.fontFamily ??
+        "'Fira Code', 'Cascadia Code', 'Consolas', monospace",
+      fontLigatures: true,
+      minimap: { enabled: editorSettings?.minimap ?? true },
+      scrollBeyondLastLine: false,
+      lineNumbers: (editorSettings?.lineNumbers ?? "on") as "on" | "off",
+      tabSize: editorSettings?.tabSize ?? 4,
+      wordWrap: (editorSettings?.wordWrap ?? "off") as "on" | "off",
+      renderWhitespace: "selection" as const,
+      cursorStyle: "line" as const,
+      cursorBlinking: (editorSettings?.cursorBlinking ?? "smooth") as
+        | "smooth"
+        | "blink"
+        | "solid"
+        | "expand"
+        | "phase",
+      renderLineHighlight: (editorSettings?.renderLineHighlight ?? "line") as
+        | "none"
+        | "gutter"
+        | "line"
+        | "all",
+      smoothScrolling: true,
+      cursorSmoothCaretAnimation: "on" as const,
+      bracketPairColorization: { enabled: true },
+      formatOnPaste: editorSettings?.formatOnPaste ?? true,
+      quickSuggestions: editorSettings?.autoComplete ?? true,
+      quickSuggestionsDelay: editorSettings?.suggestionDelay ?? 300,
+      suggest: { showKeywords: true, showSnippets: true },
+      parameterHints: { enabled: editorSettings?.autoComplete ?? true },
+      codeLens: true,
+    }),
+    [editorSettings],
+  );
 
   const getMonacoLanguage = (filename: string) => {
     const ext = filename.split(".").pop() || "";
@@ -4055,16 +4484,9 @@ except SyntaxError:
               theme={monacoTheme}
               options={monacoOptions}
               onChange={(value) => {
-                if (isPrimary)
-                  setFileContents((prev) => ({
-                    ...prev,
-                    [activeFile]: value ?? "",
-                  }));
+                if (isPrimary) updateEditorBuffer(activeFile, value ?? "");
                 else if (splitFile)
-                  setFileContents((prev) => ({
-                    ...prev,
-                    [splitFile]: value ?? "",
-                  }));
+                  updateEditorBuffer(splitFile, value ?? "");
               }}
               onMount={
                 isPrimary
