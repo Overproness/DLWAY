@@ -15,7 +15,7 @@ export function usePyodide() {
   const callbacksRef = useRef<Map<string, RunOptions>>(new Map());
   const runIdCounter = useRef(0);
 
-  useEffect(() => {
+  const spawnWorker = useCallback(() => {
     const worker = new Worker("/pyodide-worker.js");
     workerRef.current = worker;
 
@@ -60,11 +60,14 @@ export function usePyodide() {
     worker.onerror = () => {
       setStatus("error");
     };
-
-    return () => {
-      worker.terminate();
-    };
   }, []);
+
+  useEffect(() => {
+    spawnWorker();
+    return () => {
+      workerRef.current?.terminate();
+    };
+  }, [spawnWorker]);
 
   const runCode = useCallback(
     (code: string, options: RunOptions): string => {
@@ -93,5 +96,16 @@ export function usePyodide() {
     });
   }, []);
 
-  return { status, runCode, installPackages };
+  const stop = useCallback(() => {
+    workerRef.current?.terminate();
+    callbacksRef.current.forEach((cb) => {
+      cb.onError("Stopped by user.");
+      cb.onDone();
+    });
+    callbacksRef.current.clear();
+    setStatus("loading");
+    spawnWorker();
+  }, [spawnWorker]);
+
+  return { status, runCode, installPackages, stop };
 }
