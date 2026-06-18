@@ -23,7 +23,7 @@ loadPyodideInstance().catch((err) => {
 });
 
 self.onmessage = async (e) => {
-  const { type, code, id } = e.data;
+  const { type, code, id, packages } = e.data;
 
   if (type === "run") {
     interrupted = false;
@@ -78,13 +78,37 @@ ${code}
   }
 
   if (type === "install") {
-    // Install packages via micropip
+    if (!pyodide) {
+      self.postMessage({ type: "error", text: "Pyodide not ready yet.", id });
+      self.postMessage({ type: "install-done", id, installed: [] });
+      return;
+    }
+
+    const packageList = Array.isArray(packages)
+      ? packages
+      : String(code || "")
+          .split(/\r?\n/)
+          .map((pkg) => pkg.trim())
+          .filter(Boolean);
+
+    if (packageList.length === 0) {
+      self.postMessage({ type: "install-done", id, installed: [] });
+      return;
+    }
+
     try {
-      await pyodide.loadPackagesFromImports(code);
-      self.postMessage({ type: "install-done", id });
+      self.postMessage({
+        type: "output",
+        text: `micropip: installing ${packageList.join(", ")}`,
+        id,
+      });
+      await pyodide.loadPackage("micropip");
+      const micropip = pyodide.pyimport("micropip");
+      await micropip.install(packageList);
+      self.postMessage({ type: "install-done", id, installed: packageList });
     } catch (err) {
       self.postMessage({ type: "error", text: String(err), id });
-      self.postMessage({ type: "install-done", id });
+      self.postMessage({ type: "install-done", id, installed: [] });
     }
   }
 };
