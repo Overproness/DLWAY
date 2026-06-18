@@ -90,5 +90,16 @@ export function useJSSandbox() {
     []
   );
 
-  return { status, runCode };
+  const stop = useCallback(() => {
+    workerRef.current?.terminate();
+    callbacksRef.current.forEach((cb) => {
+      cb.onError("Stopped by user.");
+      cb.onDone();
+    });
+    callbacksRef.current.clear();
+    setStatus("loading");
+    spawnWorker();
+  }, [spawnWorker]);
+
+  return { status, runCode, stop };
 }
