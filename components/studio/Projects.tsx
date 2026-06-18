@@ -34,12 +34,8 @@ export function ProjectsView({
 }: {
   onNavigateToCode: () => void;
 }) {
-  const [projects, setProjects] = useState<SavedSession[]>(() =>
-    loadSavedProjects(),
-  );
-  const [activeId, setActiveId] = useState<string | null>(() =>
-    getActiveProjectId(),
-  );
+  const [projects, setProjects] = useState<SavedSession[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
@@ -53,6 +49,7 @@ export function ProjectsView({
   }, []);
 
   useEffect(() => {
+    refresh();
     window.addEventListener("studio:projectsChanged", refresh);
     return () =>
       window.removeEventListener("studio:projectsChanged", refresh);

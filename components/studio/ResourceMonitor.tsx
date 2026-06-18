@@ -1,8 +1,9 @@
-import { useEffect, useState, useRef, useCallback } from "react";
+import { useEffect, useState, useRef } from "react";
 import { Progress } from "@/components/ui/progress";
 import type { ResourceStats } from "@/hooks/use-tfjs";
 import type { TFJSStatus } from "@/hooks/use-tfjs";
 import type { ModelEstimate } from "@/components/studio/builder/resourceEstimator";
+import { useGPUAdapter } from "@/hooks/use-gpu-adapter";
 import { Cpu, HardDrive, Activity, Layers, MemoryStick, MonitorSpeaker, Gauge } from "lucide-react";
 import { LineChart, Line, ResponsiveContainer, YAxis } from "recharts";
 import { toast } from "sonner";
@@ -59,12 +60,6 @@ interface HistoryPoint {
   gpu: number;
 }
 
-interface GPUAdapterInfo {
-  vendor: string;
-  architecture: string;
-  description: string;
-}
-
 // ─── Sparkline sub-component ────────────────────────────────────────────────
 
 function Sparkline({ data, dataKey, color, label }: { data: HistoryPoint[]; dataKey: "heap" | "gpu"; color: string; label: string }) {
@@ -96,8 +91,7 @@ export function ResourceMonitor({
   modelEstimate?: ModelEstimate | null;
 }) {
   const [heapInfo, setHeapInfo] = useState<JSHeapInfo | null>(null);
-  const [gpuAdapterInfo, setGpuAdapterInfo] = useState<GPUAdapterInfo | null>(null);
-  const [gpuChecked, setGpuChecked] = useState(false);
+  const { info: gpuAdapterInfo, kind: gpuKind, warning: gpuWarning, checked: gpuChecked, check: queryGPUAdapter } = useGPUAdapter();
   const [renderTick, setRenderTick] = useState(0);
   const cpuCores = navigator.hardwareConcurrency || 0;
   const isRunning = tfjsStatus === "running";
@@ -149,26 +143,6 @@ export function ResourceMonitor({
       );
     }
   }, [isRunning, heapInfo, resourceStats]);
-
-  // Query WebGPU adapter info
-  const queryGPUAdapter = useCallback(async () => {
-    if (gpuChecked) return;
-    setGpuChecked(true);
-    try {
-      if ("gpu" in navigator) {
-        const adapter = await (navigator as any).gpu.requestAdapter();
-        if (adapter?.info) {
-          setGpuAdapterInfo({
-            vendor: adapter.info.vendor || "Unknown",
-            architecture: adapter.info.architecture || "Unknown",
-            description: adapter.info.description || "Unknown",
-          });
-        }
-      }
-    } catch {
-      // WebGPU not available
-    }
-  }, [gpuChecked]);
 
   // Try querying GPU adapter when backend is webgpu
   useEffect(() => {
@@ -380,14 +354,41 @@ export function ResourceMonitor({
           <span className="text-[11px] font-medium text-foreground">GPU Adapter</span>
         </div>
         {gpuAdapterInfo ? (
-          <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs pl-5">
-            <span className="text-muted-foreground">Vendor</span>
-            <span className="font-mono text-foreground">{gpuAdapterInfo.vendor}</span>
-            <span className="text-muted-foreground">Architecture</span>
-            <span className="font-mono text-foreground">{gpuAdapterInfo.architecture}</span>
-            <span className="text-muted-foreground">Description</span>
-            <span className="font-mono text-foreground text-[10px]">{gpuAdapterInfo.description}</span>
-          </div>
+          <>
+            <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs pl-5">
+              <span className="text-muted-foreground">Type</span>
+              <span
+                className={`font-mono text-[10px] px-1.5 py-0.5 rounded w-fit ${
+                  gpuKind === "dedicated"
+                    ? "bg-green-400/10 text-green-400"
+                    : gpuKind === "integrated"
+                      ? "bg-yellow-400/10 text-yellow-400"
+                      : gpuKind === "software"
+                        ? "bg-red-400/10 text-red-400"
+                        : "bg-muted text-muted-foreground"
+                }`}
+              >
+                {gpuKind === "dedicated"
+                  ? "Dedicated GPU"
+                  : gpuKind === "integrated"
+                    ? "Integrated GPU"
+                    : gpuKind === "software"
+                      ? "Software / Fallback"
+                      : "Unknown"}
+              </span>
+              <span className="text-muted-foreground">Vendor</span>
+              <span className="font-mono text-foreground">{gpuAdapterInfo.vendor}</span>
+              <span className="text-muted-foreground">Architecture</span>
+              <span className="font-mono text-foreground">{gpuAdapterInfo.architecture}</span>
+              <span className="text-muted-foreground">Description</span>
+              <span className="font-mono text-foreground text-[10px]">{gpuAdapterInfo.description}</span>
+            </div>
+            {gpuWarning && (
+              <div className="pl-5">
+                <p className="text-[10px] text-yellow-400 leading-relaxed">⚠ {gpuWarning}</p>
+              </div>
+            )}
+          </>
         ) : (
           <div className="pl-5 text-[10px] text-muted-foreground/50 italic">
             {gpuChecked ? "WebGPU adapter not available" : "Waiting for WebGPU backend…"}

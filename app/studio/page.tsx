@@ -581,7 +581,7 @@ const Studio = () => {
         : e.key === "\\"     ? "backslash"
         : e.key === "/"      ? "slash"
         : e.key === "`"      ? "backtick"
-        : e.key.toLowerCase();
+        : (e.key ?? "").toLowerCase();
 
       // "meta" in keysRaw means Cmd on Mac, Ctrl on Win/Linux
       const metaPressed = isMac ? e.metaKey : e.ctrlKey;

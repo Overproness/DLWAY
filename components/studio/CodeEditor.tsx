@@ -9,6 +9,7 @@ import {
 import { usePyodide } from "@/hooks/use-pyodide";
 import { useTFJS } from "@/hooks/use-tfjs";
 import { useJSSandbox } from "@/hooks/use-js-sandbox";
+import { useGPUAdapter } from "@/hooks/use-gpu-adapter";
 import { ResourceMonitor } from "@/components/studio/ResourceMonitor";
 import {
   estimateFromCode,
@@ -54,6 +55,8 @@ import {
   PackageOpen,
   Database,
   Activity,
+  Square,
+  BarChart3,
 } from "lucide-react";
 import {
   ContextMenu,
@@ -275,7 +278,7 @@ async function train() {
   // Quick inference test
   const testInput = tf.randomUniform([1, 784]);
   const prediction = model.predict(testInput);
-  const classIndex = prediction.argMax(-1).dataSync()[0];
+  const classIndex = (await prediction.argMax(-1).data())[0];
   console.log(\`Test prediction: class \${classIndex}\`);
 
   // Clean up tensors
@@ -1191,9 +1194,11 @@ const LINE_DEFS = [
 function TrainingChart({
   data,
   onClose,
+  fillContainer = false,
 }: {
   data: EpochDataPoint[];
-  onClose: () => void;
+  onClose?: () => void;
+  fillContainer?: boolean;
 }) {
   const [lineToggles, setLineToggles] = useState<Record<string, boolean>>({
     loss: true,
@@ -1209,10 +1214,14 @@ function TrainingChart({
 
   return (
     <div
-      className="border-t border-studio-border bg-studio-panel shrink-0"
-      style={{ height: 212 }}
+      className={
+        fillContainer
+          ? "h-full flex flex-col bg-studio-panel"
+          : "border-t border-studio-border bg-studio-panel shrink-0"
+      }
+      style={fillContainer ? undefined : { height: 212 }}
     >
-      <div className="flex items-center justify-between px-3 py-1.5 border-b border-studio-border">
+      <div className="flex items-center justify-between px-3 py-1.5 border-b border-studio-border shrink-0">
         <div className="flex items-center gap-1.5 flex-wrap">
           <span className="text-[11px] font-semibold text-foreground mr-1">
             Live Training
@@ -1258,14 +1267,16 @@ function TrainingChart({
             </button>
           ))}
         </div>
-        <button
-          onClick={onClose}
-          className="h-5 w-5 flex items-center justify-center rounded hover:bg-muted transition-colors ml-2"
-        >
-          <X className="h-3 w-3 text-muted-foreground" />
-        </button>
+        {onClose && (
+          <button
+            onClick={onClose}
+            className="h-5 w-5 flex items-center justify-center rounded hover:bg-muted transition-colors ml-2"
+          >
+            <X className="h-3 w-3 text-muted-foreground" />
+          </button>
+        )}
       </div>
-      <div style={{ height: 164 }}>
+      <div style={fillContainer ? { flex: 1, minHeight: 0 } : { height: 164 }}>
         <ResponsiveContainer width="100%" height="100%">
           <LineChart
             data={data}
@@ -1515,9 +1526,19 @@ export function CodeEditorView({
     status: pyodideStatus,
     runCode: pyodideRunCode,
     installPackages: pyodideInstallPackages,
+    stop: stopPyodide,
   } = usePyodide();
-  const { status: tfjsStatus, runCode: tfjsRunCode, resourceStats } = useTFJS();
-  const { runCode: jsSandboxRunCode } = useJSSandbox();
+  const { status: tfjsStatus, runCode: tfjsRunCode, resourceStats, stop: stopTFJS } = useTFJS();
+  const { runCode: jsSandboxRunCode, stop: stopJSSandbox } = useJSSandbox();
+  // Tracks which runner started the in-flight run so the Stop button knows what to kill.
+  const activeRunnerRef = useRef<"tfjs" | "pyodide" | "js" | null>(null);
+  const { kind: gpuKind, info: gpuAdapterInfo, check: checkGPUAdapter } = useGPUAdapter();
+
+  useEffect(() => {
+    if (resourceStats?.backend === "webgpu") {
+      checkGPUAdapter();
+    }
+  }, [resourceStats?.backend, checkGPUAdapter]);
 
   // ── Search state ──────────────────────────────────────────────────────────
   const [searchQuery, setSearchQuery] = useState("");
@@ -2345,6 +2366,7 @@ export function CodeEditorView({
       setTerminalOpen(true);
       setActiveTermTab("Terminal");
       setIsRunning(true);
+      activeRunnerRef.current = "js";
 
       // Strip ES module import/export syntax before sending to worker
       const processedCode = code
@@ -2373,6 +2395,7 @@ export function CodeEditorView({
           },
           onDone: () => {
             setIsRunning(false);
+            activeRunnerRef.current = null;
             setTerminalLines((prev) => {
               const last = prev[prev.length - 1];
               if (last === "$ _") return prev;
@@ -2689,6 +2712,7 @@ export function CodeEditorView({
       setTerminalOpen(true);
       setActiveTermTab("Terminal");
       setIsRunning(true);
+      activeRunnerRef.current = "tfjs";
       // Reset training chart for new run
       setTrainingData([]);
       setShowTrainingChart(false);
@@ -2757,6 +2781,7 @@ export function CodeEditorView({
           },
           onDone: () => {
             setIsRunning(false);
+            activeRunnerRef.current = null;
             if (sawTraining) {
               bumpCounter("modelsDeployed");
               logActivity(`Trained a model (${filename})`);
@@ -2805,6 +2830,7 @@ export function CodeEditorView({
       setTerminalOpen(true);
       setActiveTermTab("Terminal");
       setIsRunning(true);
+      activeRunnerRef.current = "pyodide";
       setOutputLines([`$ ${cmd}`]);
 
       const dataPreamble = sharedDataset
@@ -2857,6 +2883,7 @@ export function CodeEditorView({
         },
         onDone: () => {
           setIsRunning(false);
+          activeRunnerRef.current = null;
           logActivity(`Ran ${filename}`);
           setOutputLines((prev) => [...prev, "--- Run complete ---"]);
           setTerminalLines((prev) => {
@@ -2937,6 +2964,18 @@ export function CodeEditorView({
     },
     [pyodideInstallPackages, pyodideStatus],
   );
+
+  // ─── Stop the in-flight run (hard-kills and respawns the relevant worker) ──
+  const stopActiveRun = useCallback(() => {
+    const runner = activeRunnerRef.current;
+    if (!runner) return;
+    if (runner === "tfjs") stopTFJS();
+    else if (runner === "pyodide") stopPyodide();
+    else if (runner === "js") stopJSSandbox();
+    activeRunnerRef.current = null;
+    setIsRunning(false);
+    setTerminalLines((prev) => [...prev.slice(0, -1), "■ Stopped by user", "$ _"]);
+  }, [stopTFJS, stopPyodide, stopJSSandbox]);
 
   // ─── Run active file ──────────────────────────────────────────────────────
   const runActiveFile = useCallback(() => {
@@ -4311,6 +4350,29 @@ except SyntaxError:
                         : "TF.js error"}
                 </span>
               </div>
+              {resourceStats?.backend === "webgpu" && gpuKind !== "unknown" && (
+                <div
+                  className="flex items-center gap-1.5 mr-1"
+                  title={gpuAdapterInfo?.description || ""}
+                >
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      gpuKind === "dedicated"
+                        ? "bg-green-400"
+                        : gpuKind === "integrated"
+                          ? "bg-yellow-400"
+                          : "bg-red-400"
+                    }`}
+                  />
+                  <span className="text-xs text-muted-foreground/60 font-mono hidden lg:block">
+                    {gpuKind === "dedicated"
+                      ? "Dedicated GPU"
+                      : gpuKind === "integrated"
+                        ? "Integrated GPU ⚠"
+                        : "Software GPU ⚠"}
+                  </span>
+                </div>
+              )}
               {savedFlash && (
                 <span className="text-xs text-primary animate-fade-in">
                   Saved ✓
@@ -4414,6 +4476,17 @@ except SyntaxError:
                 )}
                 {isRunning ? "Running…" : "RUN"}
               </Button>
+              {isRunning && (
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  className="h-9 gap-2 text-sm px-4"
+                  onClick={stopActiveRun}
+                >
+                  <Square className="h-4 w-4" />
+                  STOP
+                </Button>
+              )}
             </div>
           )}
         </div>
@@ -4466,6 +4539,7 @@ except SyntaxError:
     "Terminal",
     "npm",
     "Output",
+    "Charts",
     "Resources",
     "Problems",
     "GitLens",
@@ -4487,8 +4561,12 @@ except SyntaxError:
             >
               {tab === "Terminal" && <Terminal className="h-4 w-4" />}
               {tab === "npm" && <PackageOpen className="h-4 w-4" />}
+              {tab === "Charts" && <BarChart3 className="h-4 w-4" />}
               {tab === "Resources" && <Activity className="h-4 w-4" />}
               {tab}
+              {tab === "Charts" && showTrainingChart && (
+                <span className="h-1.5 w-1.5 rounded-full bg-primary animate-pulse" />
+              )}
             </button>
           ))}
         </div>
@@ -4548,6 +4626,14 @@ except SyntaxError:
           tfjsStatus={tfjsStatus}
           modelEstimate={codeEstimate ?? undefined}
         />
+      ) : activeTermTab === "Charts" ? (
+        trainingData.length > 0 ? (
+          <TrainingChart data={trainingData} fillContainer />
+        ) : (
+          <div className="flex-1 flex items-center justify-center text-muted-foreground text-sm">
+            No training metrics yet — run a training script to see live charts here.
+          </div>
+        )
       ) : (
         <>
           <ScrollArea className="flex-1 p-3">
@@ -4571,14 +4657,6 @@ except SyntaxError:
               ))}
             </pre>
           </ScrollArea>
-          {activeTermTab === "Terminal" &&
-            showTrainingChart &&
-            trainingData.length > 0 && (
-              <TrainingChart
-                data={trainingData}
-                onClose={() => setShowTrainingChart(false)}
-              />
-            )}
         </>
       )}
 
@@ -4633,12 +4711,7 @@ except SyntaxError:
               } else if (e.key === "c" && e.ctrlKey) {
                 setTerminalInput("");
                 if (isRunning) {
-                  setIsRunning(false);
-                  setTerminalLines((prev) => [
-                    ...prev.slice(0, -1),
-                    "^C",
-                    "$ _",
-                  ]);
+                  stopActiveRun();
                 }
               }
             }}
@@ -5023,7 +5096,7 @@ except SyntaxError:
                   {terminalOpen && (
                     <>
                       <ResizableHandle withHandle />
-                      <ResizablePanel defaultSize={35} minSize={10}>
+                      <ResizablePanel defaultSize={35} minSize={22}>
                         {renderTerminal()}
                       </ResizablePanel>
                     </>
@@ -5059,7 +5132,7 @@ except SyntaxError:
               {terminalOpen && (
                 <>
                   <ResizableHandle withHandle />
-                  <ResizablePanel defaultSize={35} minSize={10}>
+                  <ResizablePanel defaultSize={35} minSize={22}>
                     {renderTerminal()}
                   </ResizablePanel>
                 </>
