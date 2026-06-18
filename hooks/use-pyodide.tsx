@@ -9,6 +9,15 @@ interface RunOptions {
   onDone: () => void;
 }
 
+interface InstallPackageOptions {
+  onOutput?: (text: string) => void;
+  onError?: (text: string) => void;
+}
+
+interface InstallPackagesResult {
+  installed: string[];
+}
+
 export function usePyodide() {
   const workerRef = useRef<Worker | null>(null);
   const [status, setStatus] = useState<PyodideStatus>("loading");
@@ -81,20 +90,50 @@ export function usePyodide() {
     []
   );
 
-  const installPackages = useCallback((packages: string[]): Promise<void> => {
-    return new Promise((resolve) => {
-      if (!workerRef.current) { resolve(); return; }
-      const id = String(++runIdCounter.current);
-      workerRef.current.postMessage({ type: "install", code: packages.join("\n"), id });
-      const handler = (e: MessageEvent) => {
-        if (e.data.type === "install-done" && e.data.id === id) {
-          workerRef.current?.removeEventListener("message", handler);
-          resolve();
+  const installPackages = useCallback(
+    (
+      packages: string[],
+      options: InstallPackageOptions = {},
+    ): Promise<InstallPackagesResult> => {
+      return new Promise((resolve) => {
+        if (!workerRef.current) {
+          resolve({ installed: [] });
+          return;
         }
-      };
-      workerRef.current.addEventListener("message", handler);
-    });
-  }, []);
+
+        const id = String(++runIdCounter.current);
+        const handler = (e: MessageEvent) => {
+          if (e.data.id !== id) return;
+
+          if (e.data.type === "output") {
+            options.onOutput?.(e.data.text);
+            return;
+          }
+
+          if (e.data.type === "error") {
+            options.onError?.(e.data.text);
+            return;
+          }
+
+          if (e.data.type === "install-done") {
+            workerRef.current?.removeEventListener("message", handler);
+            setStatus("ready");
+            resolve({ installed: e.data.installed ?? packages });
+          }
+        };
+
+        setStatus("running");
+        workerRef.current.addEventListener("message", handler);
+        workerRef.current.postMessage({
+          type: "install",
+          packages,
+          code: packages.join("\n"),
+          id,
+        });
+      });
+    },
+    []
+  );
 
   const stop = useCallback(() => {
     workerRef.current?.terminate();
