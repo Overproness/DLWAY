@@ -55,9 +55,7 @@ const isMac =
     ? /Mac|iPod|iPhone|iPad/.test(navigator.platform)
     : false;
 const isLinux =
-  typeof window !== "undefined"
-    ? /Linux/.test(navigator.platform)
-    : false;
+  typeof window !== "undefined" ? /Linux/.test(navigator.platform) : false;
 
 // Icon labels per platform
 const cmdKey = isMac ? "⌘" : "Ctrl";
@@ -570,27 +568,31 @@ const Studio = () => {
   const matchShortcut = useCallback(
     (e: KeyboardEvent, keysRaw: string): boolean => {
       const parts = keysRaw.split("+");
-      const needsMeta = parts.includes("meta");   // means Cmd on Mac, Ctrl on Win/Linux
+      const needsMeta = parts.includes("meta"); // means Cmd on Mac, Ctrl on Win/Linux
       const needsShift = parts.includes("shift");
       const needsAlt = parts.includes("alt");
-      const needsCtrl = parts.includes("ctrl");   // explicit Ctrl (used in non-Mac combos)
+      const needsCtrl = parts.includes("ctrl"); // explicit Ctrl (used in non-Mac combos)
       const key = parts[parts.length - 1];
 
       const eKey =
-        e.key === ","        ? "comma"
-        : e.key === "\\"     ? "backslash"
-        : e.key === "/"      ? "slash"
-        : e.key === "`"      ? "backtick"
-        : (e.key ?? "").toLowerCase();
+        e.key === ","
+          ? "comma"
+          : e.key === "\\"
+            ? "backslash"
+            : e.key === "/"
+              ? "slash"
+              : e.key === "`"
+                ? "backtick"
+                : (e.key ?? "").toLowerCase();
 
       // "meta" in keysRaw means Cmd on Mac, Ctrl on Win/Linux
       const metaPressed = isMac ? e.metaKey : e.ctrlKey;
 
       return (
-        (needsMeta   ? metaPressed         : !e.metaKey && (isMac || !e.ctrlKey)) &&
-        (needsShift  ? e.shiftKey          : !e.shiftKey) &&
-        (needsAlt    ? e.altKey            : !e.altKey) &&
-        (needsCtrl   ? e.ctrlKey           : true) &&
+        (needsMeta ? metaPressed : !e.metaKey && (isMac || !e.ctrlKey)) &&
+        (needsShift ? e.shiftKey : !e.shiftKey) &&
+        (needsAlt ? e.altKey : !e.altKey) &&
+        (needsCtrl ? e.ctrlKey : true) &&
         eKey === key
       );
     },
@@ -734,12 +736,12 @@ const Studio = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          <Badge
+          {/* <Badge
             variant="outline"
             className="text-xs h-6 border-primary/30 text-primary hidden sm:inline-flex"
           >
             v2.0
-          </Badge>
+          </Badge> */}
           {activeDataset && (
             <Tooltip delayDuration={300}>
               <TooltipTrigger asChild>

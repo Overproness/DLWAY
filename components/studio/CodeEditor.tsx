@@ -2276,7 +2276,10 @@ export function CodeEditorView({
     saveRecentProject(saved.sourceKey || "project", saved.projectName, saved.id);
   };
 
-  const loadTemplate = (key: keyof typeof TEMPLATES, preferredName?: string) => {
+  const loadTemplate = async (
+    key: keyof typeof TEMPLATES,
+    preferredName?: string,
+  ) => {
     const tpl = TEMPLATES[key];
     rootDirHandleRef.current = null;
     setHasDiskAccess(false);
@@ -2292,6 +2295,29 @@ export function CodeEditorView({
             : "my-project";
     const pName = (preferredName || fallbackName).trim() || fallbackName;
     const projectId = createProjectId(pName);
+
+    // Ask where to save the project on disk, mirroring openFolder()'s use of
+    // the File System Access API. Cancelling (AbortError) is fine — the
+    // project still gets created, just browser-storage-only like before.
+    if ("showDirectoryPicker" in window) {
+      try {
+        const parentDir = await (window as any).showDirectoryPicker({
+          mode: "readwrite",
+        });
+        const projectDir = await parentDir.getDirectoryHandle(pName, {
+          create: true,
+        });
+        rootDirHandleRef.current = projectDir;
+        setHasDiskAccess(true);
+      } catch (e: any) {
+        if (e.name !== "AbortError") {
+          toast.error(
+            "Couldn't access the chosen folder — project will only be saved in the browser.",
+          );
+        }
+      }
+    }
+
     setCurrentProjectId(projectId);
     setActiveProjectId(projectId);
     const contents = tpl.contents as Record<string, string>;
@@ -2304,6 +2330,16 @@ export function CodeEditorView({
     setProjectName(pName);
     setProjectOpened(true);
     saveRecentProject(key, pName, projectId);
+
+    if (rootDirHandleRef.current) {
+      await Promise.all(
+        Object.entries(contents).map(([path, content]) =>
+          writeFileToDisk(path, content),
+        ),
+      );
+      toast.success(`"${pName}" saved to disk`);
+    }
+
     if (key === "tensorflow") {
       setTerminalOpen(true);
       setActiveTermTab("Terminal");
