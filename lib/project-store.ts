@@ -29,6 +29,7 @@ export interface RecentProject {
 const PROJECTS_KEY = "studio:projects";
 const ACTIVE_PROJECT_KEY = "studio:activeProjectId";
 const RECENTS_KEY = "studio:recentProjects";
+const SESSION_KEY = "studio:lastSession";
 
 function notifyProjectsChanged() {
   if (typeof window !== "undefined") {
@@ -120,6 +121,19 @@ export function deleteProject(id: string) {
   }
 
   if (getActiveProjectId() === id) setActiveProjectId(null);
+
+  // loadSession() falls back to this key when no saved project list entry
+  // matches the active id — if it still points at the deleted project, that
+  // fallback resurrects it on the next reload. Clear it too.
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (raw && (JSON.parse(raw) as SavedSession).id === id) {
+      localStorage.removeItem(SESSION_KEY);
+    }
+  } catch {
+    /* ignore */
+  }
+
   notifyProjectsChanged();
 }
 
