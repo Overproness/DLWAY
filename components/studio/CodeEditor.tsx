@@ -156,9 +156,9 @@ const INITIAL_FILE_TREE: FileItem[] = [
     name: "src",
     type: "folder",
     children: [
-      { name: "model.js", type: "file", language: "javascript" },
-      { name: "train.js", type: "file", language: "javascript" },
-      { name: "data.js", type: "file", language: "javascript" },
+      { name: "src/model.js", type: "file", language: "javascript" },
+      { name: "src/train.js", type: "file", language: "javascript" },
+      { name: "src/data.js", type: "file", language: "javascript" },
     ],
   },
   { name: "index.js", type: "file", language: "javascript" },
@@ -252,7 +252,7 @@ async function train() {
   model.summary();
 
   const SAMPLES = 2000;
-  const EPOCHS = 5;
+  const EPOCHS = 20;
   const BATCH_SIZE = 64;
 
   console.log(\`\\nGenerating \${SAMPLES} synthetic training samples...\`);
@@ -265,7 +265,7 @@ async function train() {
     validationSplit: 0.1,
     shuffle: true,
     callbacks: {
-      onEpochEnd: (epoch, logs) => {
+      onEpochEnd: async (epoch, logs) => {
         const loss = logs.loss.toFixed(4);
         const acc = (logs.acc * 100).toFixed(2);
         const valLoss = logs.val_loss?.toFixed(4) ?? 'N/A';
@@ -275,11 +275,24 @@ async function train() {
           \`loss: \${loss}  acc: \${acc}%  \` +
           \`val_loss: \${valLoss}  val_acc: \${valAcc}\`
         );
+
+        // Keep the latest completed epoch on disk so this run can be resumed
+        // if it is interrupted. DLWAY writes this to checkpoints/mnist-classifier/.
+        await dlway.saveCheckpoint(model, 'mnist-classifier', epoch + 1, EPOCHS, {
+          loss: logs.loss,
+          accuracy: logs.acc,
+          valLoss: logs.val_loss,
+          valAccuracy: logs.val_acc,
+        });
       },
     },
   });
 
   console.log('\\n✓ Training complete!');
+
+  // Save the completed model as a self-contained artifact in models/. The
+  // Deployment module discovers these artifacts automatically.
+  await dlway.saveModel(model, 'mnist-classifier');
 
   // Quick inference test
   const testInput = tf.randomUniform([1, 784]);
@@ -360,6 +373,13 @@ with the same GPU used for gaming and professional workloads.
 | \`src/train.js\` | Training loop with backend setup |
 | \`src/data.js\` | Data generation / loading |
 | \`index.js\` | Entry point |
+
+## Saved artifacts
+
+When run from DLWAY with a project folder open, the training script saves the
+completed model to \`models/mnist-classifier.json\` and a rolling recovery
+checkpoint to \`checkpoints/mnist-classifier/latest.json\`. The completed model
+will then appear in the Deployment module.
 `,
 };
 
@@ -678,9 +698,9 @@ pip install -r requirements.txt
         name: "src",
         type: "folder" as const,
         children: [
-          { name: "App.tsx", type: "file" as const, language: "typescript" },
-          { name: "main.tsx", type: "file" as const, language: "typescript" },
-          { name: "index.css", type: "file" as const, language: "css" },
+          { name: "src/App.tsx", type: "file" as const, language: "typescript" },
+          { name: "src/main.tsx", type: "file" as const, language: "typescript" },
+          { name: "src/index.css", type: "file" as const, language: "css" },
         ],
       },
       { name: "package.json", type: "file" as const, language: "json" },
@@ -2779,6 +2799,18 @@ export function CodeEditorView({
     [],
   );
 
+  // Detects TF.js usage in a file even when the import only happens in a
+  // locally-required module (e.g. index.js requiring src/train.js) — checking
+  // the entry file's raw text alone misses that case and misroutes the run to
+  // the plain JS sandbox, where `tf`/`dlway` aren't defined.
+  const codeNeedsTFJS = useCallback(
+    (code: string, filename: string): boolean => {
+      const bundled = bundleForWorker(code, filename);
+      return /@tensorflow\/tfjs/.test(bundled);
+    },
+    [bundleForWorker],
+  );
+
   // ─── TF.js code runner ────────────────────────────────────────────────────
   const runTFJSCode = useCallback(
     async (code: string, cmd: string, isTS = false, filename = "script.js") => {
@@ -3116,10 +3148,7 @@ export function CodeEditorView({
     const isJS = ext === "js" || ext === "jsx";
 
     if (isJS || isTS) {
-      const isTF =
-        code.includes("@tensorflow/tfjs") ||
-        code.includes("require('@tensorflow") ||
-        code.includes('require("@tensorflow');
+      const isTF = codeNeedsTFJS(code, activeFile);
       const cmd = isTS ? `ts-node ${activeFile}` : `node ${activeFile}`;
 
       // Pre-run resource check for TF.js code
@@ -3155,6 +3184,7 @@ export function CodeEditorView({
     runTFJSCode,
     codeEstimate,
     syncEditorBuffers,
+    codeNeedsTFJS,
   ]);
 
   // ─── Terminal command dispatcher ──────────────────────────────────────────
@@ -3241,10 +3271,7 @@ export function CodeEditorView({
           const resolvedFile = latestFiles[filename]
             ? filename
             : `src/${filename}`;
-          const isTF =
-            code.includes("@tensorflow/tfjs") ||
-            code.includes("require('@tensorflow") ||
-            code.includes('require("@tensorflow');
+          const isTF = codeNeedsTFJS(code, resolvedFile);
           if (isTF) {
             runTFJSCode(code, c, false, resolvedFile);
           } else {
@@ -3265,10 +3292,7 @@ export function CodeEditorView({
           const resolvedFile = latestFiles[filename]
             ? filename
             : `src/${filename}`;
-          const isTF =
-            code.includes("@tensorflow/tfjs") ||
-            code.includes("require('@tensorflow") ||
-            code.includes('require("@tensorflow');
+          const isTF = codeNeedsTFJS(code, resolvedFile);
           if (isTF) {
             runTFJSCode(code, c, true, resolvedFile);
           } else {
@@ -3394,6 +3418,7 @@ export function CodeEditorView({
       runPythonCode,
       runTFJSCode,
       syncEditorBuffers,
+      codeNeedsTFJS,
     ],
   );
 
