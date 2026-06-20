@@ -18,7 +18,7 @@ import {
   Monitor,
   ChevronLeft,
   GitBranch,
-  Puzzle,
+  // Puzzle, // Extensions module disabled — see ExtensionsView import below
   Sparkles,
   FolderKanban,
 } from "lucide-react";
@@ -39,7 +39,7 @@ import { AccountPanel } from "@/components/studio/AccountPanel";
 import { SettingsPanel } from "@/components/studio/SettingsPanel";
 import { StatusBar } from "@/components/studio/StatusBar";
 import { SourceControlView } from "@/components/studio/SourceControl";
-import { ExtensionsView } from "@/components/studio/Extensions";
+// Extensions module temporarily disabled — import { ExtensionsView } from "@/components/studio/Extensions";
 import { CommandPalette } from "@/components/studio/editor/CommandPalette";
 import {
   getWorkspace,
@@ -73,7 +73,7 @@ type StudioView =
   | "user"
   | "settings"
   | "git"
-  | "extensions"
+  // | "extensions" // Extensions module disabled
   | "copilot";
 
 export interface EditorSettings {
@@ -174,14 +174,15 @@ const DEFAULT_SHORTCUTS: EditorShortcut[] = [
     defaultKeys: `${cmdKey}+${shiftKey}+G`,
     defaultKeysRaw: "meta+shift+g",
   },
-  {
-    id: "view.extensions",
-    action: "Extensions",
-    keys: `${cmdKey}+${shiftKey}+X`,
-    keysRaw: "meta+shift+x",
-    defaultKeys: `${cmdKey}+${shiftKey}+X`,
-    defaultKeysRaw: "meta+shift+x",
-  },
+  // Extensions module disabled
+  // {
+  //   id: "view.extensions",
+  //   action: "Extensions",
+  //   keys: `${cmdKey}+${shiftKey}+X`,
+  //   keysRaw: "meta+shift+x",
+  //   defaultKeys: `${cmdKey}+${shiftKey}+X`,
+  //   defaultKeysRaw: "meta+shift+x",
+  // },
   {
     id: "view.explorer",
     action: "Explorer",
@@ -277,7 +278,7 @@ const sidebarIcons: { id: StudioView; icon: typeof Code; label: string }[] = [
   { id: "code", icon: Code, label: `Explorer (${cmdKey}⇧E)` },
   { id: "search", icon: Search, label: `Search (${cmdKey}⇧F)` },
   { id: "git", icon: GitBranch, label: `Source Control (${cmdKey}⇧G)` },
-  { id: "extensions", icon: Puzzle, label: `Extensions (${cmdKey}⇧X)` },
+  // { id: "extensions", icon: Puzzle, label: `Extensions (${cmdKey}⇧X)` }, // Extensions module disabled
   { id: "model", icon: Boxes, label: "Model Builder" },
   { id: "data", icon: Database, label: "Data Hub" },
   { id: "dashboard", icon: BarChart3, label: "Dashboard" },
@@ -482,9 +483,9 @@ const Studio = () => {
         case "view.git":
           setActiveView("git");
           break;
-        case "view.extensions":
-          setActiveView("extensions");
-          break;
+        // case "view.extensions": // Extensions module disabled
+        //   setActiveView("extensions");
+        //   break;
         case "view.explorer":
           setActiveView("code");
           break;
@@ -641,9 +642,9 @@ const Studio = () => {
             case "view.git":
               setActiveView("git");
               break;
-            case "view.extensions":
-              setActiveView("extensions");
-              break;
+            // case "view.extensions": // Extensions module disabled
+            //   setActiveView("extensions");
+            //   break;
             case "view.explorer":
               setActiveView("code");
               break;
@@ -928,12 +929,14 @@ const Studio = () => {
           >
             <SourceControlView />
           </div>
+          {/* Extensions module disabled
           <div
             style={{ display: activeView === "extensions" ? "flex" : "none" }}
             className="flex-1 flex-col overflow-hidden h-full"
           >
             <ExtensionsView />
           </div>
+          */}
         </div>
       </div>
 

@@ -13,10 +13,27 @@ export interface ResourceStats {
   unreliable: boolean;
 }
 
+export interface ModelSavedInfo {
+  path: string;
+  kind: "model" | "checkpoint";
+  name: string;
+}
+
 interface RunOptions {
   onOutput: (text: string, level?: string) => void;
   onError: (text: string) => void;
   onDone: () => void;
+  onModelSaved?: (info: ModelSavedInfo) => void;
+}
+
+// FileSystemDirectoryHandle isn't fully covered by this project's TS DOM lib
+// version — typed loosely here to match the existing `rootDirHandleRef: any`
+// convention in CodeEditor.tsx, the sole owner of real handles.
+export interface DiskHandles {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  modelsDirHandle: any;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  checkpointsDirHandle: any;
 }
 
 export function useTFJS() {
@@ -60,6 +77,8 @@ export function useTFJS() {
         }
       } else if (type === "error") {
         if (cb) cb.onError(text);
+      } else if (type === "model-saved") {
+        cb?.onModelSaved?.(e.data as ModelSavedInfo);
       } else if (type === "done") {
         setStatus("ready");
         if (cb) {
@@ -95,7 +114,13 @@ export function useTFJS() {
   }, [spawnWorker]);
 
   const runCode = useCallback(
-    (code: string, options: RunOptions, isTypeScript = false, filename = "script.js"): string => {
+    (
+      code: string,
+      options: RunOptions,
+      isTypeScript = false,
+      filename = "script.js",
+      diskHandles?: DiskHandles | null,
+    ): string => {
       if (!workerRef.current) {
         options.onError("TF.js worker not initialized");
         options.onDone();
@@ -104,7 +129,15 @@ export function useTFJS() {
       const id = String(++runIdCounter.current);
       callbacksRef.current.set(id, options);
       setStatus("running");
-      workerRef.current.postMessage({ type: "run", code, id, isTypeScript, filename });
+      workerRef.current.postMessage({
+        type: "run",
+        code,
+        id,
+        isTypeScript,
+        filename,
+        modelsDirHandle: diskHandles?.modelsDirHandle ?? null,
+        checkpointsDirHandle: diskHandles?.checkpointsDirHandle ?? null,
+      });
       return id;
     },
     []

@@ -7,6 +7,14 @@ let backendName = "cpu";
 let activeRunId = null;
 let resourceInterval = null;
 
+// Directory handles for on-disk model/checkpoint persistence, transferred in
+// from the main thread at run-start (see "dlway namespace" below). These are
+// FileSystemDirectoryHandle objects — structured-cloneable since Chromium
+// ~86 — pointing at <project>/models and <project>/checkpoints. Null when no
+// project folder is open on the main thread.
+let modelsDirHandle = null;
+let checkpointsDirHandle = null;
+
 // ── Resource stats reporting ───────────────────────────────────────────────
 function startResourceReporting(id) {
   stopResourceReporting();
@@ -210,6 +218,162 @@ async function init() {
   }
 }
 
+// ── Disk-backed model save/checkpoint/resume ("dlway" sandbox namespace) ───
+// Hand-ported from lib/ml/modelArtifact.ts — this worker loads tf.js via
+// importScripts from a CDN (not the Next.js ES module graph), so it can't
+// `import` that module directly. Keep the artifact format in sync with it:
+// a single text-safe JSON file with base64-encoded weights (no binary *.bin
+// shards), since CodeEditor's folder scan reads every project file as UTF-8
+// text and would mangle raw weight bytes.
+
+const DLWAY_ARTIFACT_FORMAT_VERSION = 1;
+const DLWAY_BASE64_CHUNK_SIZE = 0x8000;
+const DLWAY_LARGE_ARTIFACT_WARNING_BYTES = 150 * 1024 * 1024;
+
+function dlwayArrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += DLWAY_BASE64_CHUNK_SIZE) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + DLWAY_BASE64_CHUNK_SIZE));
+  }
+  return btoa(binary);
+}
+
+function dlwayBase64ToArrayBuffer(base64) {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes.buffer;
+}
+
+function dlwayConcatWeightData(weightData) {
+  if (!weightData) return new ArrayBuffer(0);
+  if (!Array.isArray(weightData)) return weightData;
+  const total = weightData.reduce((sum, b) => sum + b.byteLength, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const buf of weightData) {
+    out.set(new Uint8Array(buf), offset);
+    offset += buf.byteLength;
+  }
+  return out.buffer;
+}
+
+async function dlwaySerializeModel(model, meta) {
+  let captured = null;
+  await model.save(tf.io.withSaveHandler(async (artifacts) => {
+    captured = artifacts;
+    return { modelArtifactsInfo: { dateSaved: new Date(), modelTopologyType: "JSON" } };
+  }));
+  if (!captured) throw new Error("Failed to capture model artifacts while saving");
+  const weightData = dlwayConcatWeightData(captured.weightData);
+  const fallbackShape = (model.inputs[0] && model.inputs[0].shape) || [];
+  const inputShape = meta.inputShape || fallbackShape.filter((d) => typeof d === "number");
+  return {
+    formatVersion: DLWAY_ARTIFACT_FORMAT_VERSION,
+    kind: meta.kind,
+    modelName: meta.modelName,
+    savedAt: new Date().toISOString(),
+    framework: "tfjs",
+    modality: meta.modality || { input: "unknown", output: "unknown" },
+    inputShape,
+    classNames: meta.classNames,
+    featureNames: meta.featureNames,
+    tokenizer: meta.tokenizer,
+    topology: captured.modelTopology,
+    weightSpecs: captured.weightSpecs || [],
+    weightDataBase64: dlwayArrayBufferToBase64(weightData),
+    trainingState: meta.trainingState,
+  };
+}
+
+async function dlwayDeserializeModel(artifactFile) {
+  const weightData = dlwayBase64ToArrayBuffer(artifactFile.weightDataBase64);
+  return tf.loadLayersModel(tf.io.fromMemory(artifactFile.topology, artifactFile.weightSpecs, weightData));
+}
+
+async function dlwayWriteArtifact(dirHandle, filename, artifact) {
+  const fileHandle = await dirHandle.getFileHandle(filename, { create: true });
+  const writable = await fileHandle.createWritable();
+  await writable.write(JSON.stringify(artifact));
+  await writable.close();
+}
+
+async function dlwayReadArtifact(dirHandle, filename) {
+  const fileHandle = await dirHandle.getFileHandle(filename);
+  const file = await fileHandle.getFile();
+  return JSON.parse(await file.text());
+}
+
+// Exposed to eval'd user/generated code as the `dlway` sandbox global,
+// alongside `console`/`tf`/`process` (see the AsyncFunction call below).
+const dlway = {
+  /** Saves a fully-trained model to <project>/models/<name>.json. No-ops with a warning if no project folder is open. */
+  async saveModel(model, name, modality) {
+    if (!modelsDirHandle) {
+      self.console.warn(`dlway.saveModel("${name}") skipped — no project folder open. Open a folder to persist trained models.`);
+      return null;
+    }
+    try {
+      const artifact = await dlwaySerializeModel(model, { modelName: name, kind: "model", modality });
+      await dlwayWriteArtifact(modelsDirHandle, `${name}.json`, artifact);
+      const sizeBytes = Math.ceil(artifact.weightDataBase64.length * 0.75);
+      if (sizeBytes > DLWAY_LARGE_ARTIFACT_WARNING_BYTES) {
+        self.console.warn(`Model "${name}" is ~${Math.round(sizeBytes / 1024 / 1024)}MB on disk — large project files may slow Source Control diffs.`);
+      }
+      self.console.log(`✓ Model saved: models/${name}.json`);
+      self.postMessage({ type: "model-saved", id: activeRunId, path: `models/${name}.json`, kind: "model", name });
+      return true;
+    } catch (e) {
+      self.console.error(`Failed to save model "${name}": ${e && e.message ? e.message : e}`);
+      return null;
+    }
+  },
+
+  /** Writes a single rolling checkpoint to <project>/checkpoints/<name>/latest.json (overwritten each call). */
+  async saveCheckpoint(model, name, epoch, totalEpochs, metrics) {
+    if (!checkpointsDirHandle) {
+      self.console.warn(`dlway.saveCheckpoint("${name}") skipped — no project folder open. Open a folder to enable resumable checkpoints.`);
+      return null;
+    }
+    try {
+      const modelDir = await checkpointsDirHandle.getDirectoryHandle(name, { create: true });
+      const artifact = await dlwaySerializeModel(model, {
+        modelName: name,
+        kind: "checkpoint",
+        trainingState: {
+          epoch,
+          totalEpochs,
+          metrics: metrics || {},
+          optimizerNote: "weights-and-topology-only",
+        },
+      });
+      await dlwayWriteArtifact(modelDir, "latest.json", artifact);
+      self.console.log(`✓ Checkpoint saved: checkpoints/${name}/latest.json (epoch ${epoch})`);
+      self.postMessage({ type: "model-saved", id: activeRunId, path: `checkpoints/${name}/latest.json`, kind: "checkpoint", name });
+      return true;
+    } catch (e) {
+      self.console.error(`Failed to save checkpoint "${name}": ${e && e.message ? e.message : e}`);
+      return null;
+    }
+  },
+
+  /** Loads the latest checkpoint for a model name, or null if none exists / no folder is open. */
+  async loadCheckpoint(name) {
+    if (!checkpointsDirHandle) return null;
+    try {
+      const modelDir = await checkpointsDirHandle.getDirectoryHandle(name);
+      const artifact = await dlwayReadArtifact(modelDir, "latest.json");
+      const model = await dlwayDeserializeModel(artifact);
+      const state = artifact.trainingState || { epoch: 0, totalEpochs: 0, metrics: {} };
+      self.console.log(`✓ Loaded checkpoint "${name}" from epoch ${state.epoch}`);
+      return { model, epoch: state.epoch, totalEpochs: state.totalEpochs, metrics: state.metrics };
+    } catch (e) {
+      return null;
+    }
+  },
+};
+
 // ── Run user code ──────────────────────────────────────────────────────────
 async function runUserCode(code, id, isTypeScript, filename) {
   activeRunId = id;
@@ -260,13 +424,14 @@ async function runUserCode(code, id, isTypeScript, filename) {
   try {
     const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
     const fn = new AsyncFunction(
-      "console", "tf", "process", "__filename", "__dirname", "module", "exports",
+      "console", "tf", "dlway", "process", "__filename", "__dirname", "module", "exports",
       wrapped
     );
     const moduleStub = { exports: {} };
     await fn(
       self.console,
       typeof tf !== "undefined" ? tf : undefined,
+      dlway,
       { env: { NODE_ENV: "development" }, argv: ["node", filename || "script.js"], exit: () => {} },
       filename || "script.js",
       "/workspace",
@@ -293,6 +458,12 @@ self.onmessage = async (e) => {
       self.postMessage({ type: "done", id });
       return;
     }
+    // Directory handles (if a project folder is open) must be set before
+    // runUserCode starts evaluating code — they ride in this same initial
+    // message since eval'd code may call dlway.saveCheckpoint on its very
+    // first epoch, before any later postMessage could arrive.
+    modelsDirHandle = e.data.modelsDirHandle || null;
+    checkpointsDirHandle = e.data.checkpointsDirHandle || null;
     await runUserCode(code, id, isTypeScript, filename);
   }
 };

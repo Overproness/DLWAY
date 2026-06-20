@@ -7,7 +7,7 @@ import {
   type SetStateAction,
 } from "react";
 import { usePyodide } from "@/hooks/use-pyodide";
-import { useTFJS } from "@/hooks/use-tfjs";
+import { useTFJS, type DiskHandles } from "@/hooks/use-tfjs";
 import { useJSSandbox } from "@/hooks/use-js-sandbox";
 import { useGPUAdapter } from "@/hooks/use-gpu-adapter";
 import { ResourceMonitor } from "@/components/studio/ResourceMonitor";
@@ -69,7 +69,13 @@ import { toast } from "sonner";
 import { useTheme } from "@/hooks/use-theme";
 import { LogoMark } from "@/components/brand/Logo";
 import { CopilotPanel } from "@/components/studio/CopilotPanel";
-import { publishWorkspace, setMonacoInstance } from "@/lib/workspace-store";
+import {
+  publishWorkspace,
+  setMonacoInstance,
+  publishSavedModels,
+  publishModelArtifact,
+} from "@/lib/workspace-store";
+import { listSavedModels, readModelArtifact } from "@/lib/ml/modelRegistry";
 import {
   type SavedSession,
   type RecentProject,
@@ -1764,6 +1770,26 @@ export function CodeEditorView({
       const path = (e as CustomEvent).detail?.path;
       if (path && fileContents[path] !== undefined) openFile(path);
     };
+    // Deployment / BuilderCanvas ask for the project's saved models +
+    // checkpoints — this editor is the sole owner of rootDirHandleRef, so it
+    // answers by rescanning disk and publishing the result into the shared store.
+    const onRequestSavedModels = async () => {
+      if (!rootDirHandleRef.current) {
+        publishSavedModels([]);
+        return;
+      }
+      const models = await listSavedModels(rootDirHandleRef.current);
+      publishSavedModels(models);
+    };
+    // Deployment asks for one specific model's full artifact (incl. weights) to load it
+    const onRequestModelArtifact = async (e: Event) => {
+      const path = (e as CustomEvent).detail?.path as string | undefined;
+      if (!path) return;
+      const file = rootDirHandleRef.current
+        ? await readModelArtifact(rootDirHandleRef.current, path)
+        : null;
+      publishModelArtifact(path, file);
+    };
     // Source control applies file changes (checkout / discard / pull)
     const onApplyChanges = async (e: Event) => {
       const { files, deletions } = (e as CustomEvent).detail as {
@@ -1811,6 +1837,8 @@ export function CodeEditorView({
     window.addEventListener("studio:openFile", onOpenFileEvt);
     window.addEventListener("studio:applyFileChanges", onApplyChanges);
     window.addEventListener("studio:closeProject", closeProject);
+    window.addEventListener("studio:requestSavedModels", onRequestSavedModels);
+    window.addEventListener("studio:requestModelArtifact", onRequestModelArtifact);
     return () => {
       window.removeEventListener("studio:saveFile", onSave);
       window.removeEventListener("studio:saveAll", onSaveAll);
@@ -1824,6 +1852,8 @@ export function CodeEditorView({
       window.removeEventListener("studio:openFile", onOpenFileEvt);
       window.removeEventListener("studio:applyFileChanges", onApplyChanges);
       window.removeEventListener("studio:closeProject", closeProject);
+      window.removeEventListener("studio:requestSavedModels", onRequestSavedModels);
+      window.removeEventListener("studio:requestModelArtifact", onRequestModelArtifact);
     };
   }, [openTabs, activeFile, fileContents, originalContents, fileTree, currentProjectId]);
 
@@ -1897,17 +1927,22 @@ export function CodeEditorView({
     return () => window.removeEventListener("keydown", handler);
   }, [activeFile, fileContents, closeProject]);
 
-  // ─── Warn before leaving with unsaved changes ─────────────────────────────
+  // ─── Warn before leaving with unsaved changes (or mid-training) ──────────
+  // This can only warn, not save — beforeunload handlers must stay
+  // synchronous, and a checkpoint write is an async round trip through the
+  // TF.js worker (createWritable/write/close) that isn't guaranteed to finish
+  // before the page actually unloads. Checkpoint cadence bounds the loss, not
+  // a guaranteed last write.
   useEffect(() => {
     const handler = (e: BeforeUnloadEvent) => {
-      if (modifiedFiles.size > 0) {
+      if (modifiedFiles.size > 0 || (isRunning && activeRunnerRef.current === "tfjs")) {
         e.preventDefault();
         e.returnValue = "";
       }
     };
     window.addEventListener("beforeunload", handler);
     return () => window.removeEventListener("beforeunload", handler);
-  }, [modifiedFiles]);
+  }, [modifiedFiles, isRunning]);
 
   // ─── Mirror file state into the shared workspace store ───────────────────
   useEffect(() => {
@@ -2070,6 +2105,28 @@ export function CodeEditorView({
     },
     [],
   );
+
+  // Resolves (creating if needed) the project's models/ and checkpoints/
+  // directory handles for a training run. Returns null when no project
+  // folder is open — callers must not silently fall back to browser storage
+  // (IndexedDB) for these; the only persistence target is the real disk.
+  const getOrCreateModelDirs = useCallback(async (): Promise<DiskHandles | null> => {
+    if (!rootDirHandleRef.current) return null;
+    try {
+      const modelsDirHandle = await rootDirHandleRef.current.getDirectoryHandle(
+        "models",
+        { create: true },
+      );
+      const checkpointsDirHandle = await rootDirHandleRef.current.getDirectoryHandle(
+        "checkpoints",
+        { create: true },
+      );
+      return { modelsDirHandle, checkpointsDirHandle };
+    } catch (e) {
+      console.error("Failed to resolve models/checkpoints directories:", e);
+      return null;
+    }
+  }, []);
 
   const openFolder = async () => {
     if ("showDirectoryPicker" in window) {
@@ -2724,7 +2781,7 @@ export function CodeEditorView({
 
   // ─── TF.js code runner ────────────────────────────────────────────────────
   const runTFJSCode = useCallback(
-    (code: string, cmd: string, isTS = false, filename = "script.js") => {
+    async (code: string, cmd: string, isTS = false, filename = "script.js") => {
       if (tfjsStatus === "loading") {
         setTerminalLines((prev) => [
           ...prev.slice(0, -1),
@@ -2775,6 +2832,24 @@ export function CodeEditorView({
         });
       }
 
+      // Resolve models/checkpoints disk handles before the worker starts —
+      // they must ride in the same initial postMessage the worker receives,
+      // since eval'd code can call dlway.saveCheckpoint on its very first
+      // epoch. No IndexedDB fallback: if no project folder is open, the
+      // calls simply no-op with a warning (surfaced below up front too).
+      const diskHandles = await getOrCreateModelDirs();
+      const wantsModelPersistence = /dlway\.(saveModel|saveCheckpoint)\(/.test(code);
+      if (!diskHandles && wantsModelPersistence) {
+        setTerminalLines((prev) => {
+          const last = prev[prev.length - 1];
+          const withoutPrompt = last === "$ _" ? prev.slice(0, -1) : prev;
+          return [
+            ...withoutPrompt,
+            "[warn] No project folder open — saveModel/saveCheckpoint calls will be skipped. Open a folder to persist trained models.",
+          ];
+        });
+      }
+
       let sawTraining = false;
       tfjsRunCode(
         fullCode,
@@ -2815,6 +2890,22 @@ export function CodeEditorView({
               return [...withoutPrompt, `[error] ${text}`];
             });
           },
+          onModelSaved: ({ path, kind, name }) => {
+            logActivity(
+              kind === "model"
+                ? `Saved model "${name}" to disk (${path})`
+                : `Saved checkpoint for "${name}" (${path})`,
+            );
+            toast.success(
+              kind === "model" ? `Model "${name}" saved to disk` : `Checkpoint saved for "${name}"`,
+            );
+            // Saved models changed — let Deployment/BuilderCanvas know to rescan.
+            void (async () => {
+              if (rootDirHandleRef.current) {
+                publishSavedModels(await listSavedModels(rootDirHandleRef.current));
+              }
+            })();
+          },
           onDone: () => {
             setIsRunning(false);
             activeRunnerRef.current = null;
@@ -2832,9 +2923,10 @@ export function CodeEditorView({
         },
         isTS,
         filename,
+        diskHandles,
       );
     },
-    [tfjsRunCode, tfjsStatus, sharedDataset, bundleForWorker],
+    [tfjsRunCode, tfjsStatus, sharedDataset, bundleForWorker, getOrCreateModelDirs],
   );
 
   // ─── Python runner (Pyodide in a Web Worker) ──────────────────────────────

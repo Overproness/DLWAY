@@ -82,3 +82,70 @@ export function onMonacoReady(fn: (m: any) => void): () => void {
   monacoListeners.add(fn);
   return () => monacoListeners.delete(fn);
 }
+
+// ── Saved-model registry sharing (Deployment gating, BuilderCanvas resume) ──
+// CodeEditor is the sole owner of the real FileSystemDirectoryHandle
+// (rootDirHandleRef) needed to read <project>/models and <project>/checkpoints
+// off disk. Other modules can't read the filesystem directly, so this mirrors
+// applyFileChanges' request/response shape: a module asks via a window event,
+// CodeEditor answers by listing the disk and publishing the result here.
+import type { ModelRegistryEntry } from "./ml/modelRegistry";
+
+let savedModelsSnapshot: ModelRegistryEntry[] = [];
+const savedModelsListeners = new Set<(models: ModelRegistryEntry[]) => void>();
+
+export function getSavedModels(): ModelRegistryEntry[] {
+  return savedModelsSnapshot;
+}
+
+export function publishSavedModels(models: ModelRegistryEntry[]) {
+  savedModelsSnapshot = models;
+  savedModelsListeners.forEach((l) => l(savedModelsSnapshot));
+}
+
+export function subscribeSavedModels(
+  fn: (models: ModelRegistryEntry[]) => void,
+): () => void {
+  savedModelsListeners.add(fn);
+  return () => savedModelsListeners.delete(fn);
+}
+
+/** Ask the editor (sole disk-access owner) to rescan the project's models/checkpoints on disk. */
+export function requestSavedModels() {
+  window.dispatchEvent(new CustomEvent("studio:requestSavedModels"));
+}
+
+// ── Full model artifact fetch (Deployment needs the actual weights to run it) ──
+// listSavedModels/ModelRegistryEntry intentionally omit weight data (cheap to
+// list many models). Loading one for real inference needs the full artifact,
+// fetched on demand through the same request/response shape.
+import type { ModelArtifactFile } from "./ml/modelArtifact";
+
+export interface ModelArtifactSnapshot {
+  path: string;
+  file: ModelArtifactFile | null;
+}
+
+let modelArtifactSnapshot: ModelArtifactSnapshot | null = null;
+const modelArtifactListeners = new Set<(snap: ModelArtifactSnapshot | null) => void>();
+
+export function getModelArtifact(): ModelArtifactSnapshot | null {
+  return modelArtifactSnapshot;
+}
+
+export function publishModelArtifact(path: string, file: ModelArtifactFile | null) {
+  modelArtifactSnapshot = { path, file };
+  modelArtifactListeners.forEach((l) => l(modelArtifactSnapshot));
+}
+
+export function subscribeModelArtifact(
+  fn: (snap: ModelArtifactSnapshot | null) => void,
+): () => void {
+  modelArtifactListeners.add(fn);
+  return () => modelArtifactListeners.delete(fn);
+}
+
+/** Ask the editor to read a specific model artifact (by project-relative path) off disk. */
+export function requestModelArtifact(path: string) {
+  window.dispatchEvent(new CustomEvent("studio:requestModelArtifact", { detail: { path } }));
+}
