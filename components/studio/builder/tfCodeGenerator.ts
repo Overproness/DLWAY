@@ -1,6 +1,15 @@
 // Auto-generates TensorFlow.js code from the node graph
 
 import type { BuilderNodeData, Connection } from "./BuilderCanvas";
+import { inferModality } from "@/lib/ml/modalityHeuristics";
+
+export interface GenerateTFJSCodeOptions {
+  modelName?: string;
+  /** Epoch interval to write a rolling checkpoint at. 0/undefined = off. */
+  checkpointFrequency?: number;
+  /** Resume from the last checkpoint for modelName, if one exists. */
+  resume?: boolean;
+}
 
 function topoSort(nodes: BuilderNodeData[], connections: Connection[]): BuilderNodeData[] {
   const inDeg = new Map<string, number>();
@@ -148,6 +157,7 @@ export function generateTFJSCode(
   nodes: BuilderNodeData[],
   connections: Connection[],
   dataset?: { name: string; headers: string[]; rows: (string | number)[][]; records: Record<string, string | number>[] } | null,
+  options?: GenerateTFJSCodeOptions,
 ): string {
   const sorted = topoSort(nodes, connections);
 
@@ -166,6 +176,13 @@ export function generateTFJSCode(
     inputShape = [dataset.headers.length];
   }
 
+  const modelName = options?.modelName?.trim() || "my-model";
+  const checkpointFrequency = options?.checkpointFrequency ?? 0;
+  const resume = options?.resume ?? false;
+  const modality = inferModality(nodes, connections);
+  const modalityLiteral = JSON.stringify(modality);
+  const modelNameLiteral = JSON.stringify(modelName);
+
   const lines: string[] = [];
 
   lines.push("// ─── Auto-generated TensorFlow.js Model ──────────────────────────────────────");
@@ -182,11 +199,14 @@ export function generateTFJSCode(
   lines.push("const tf = require('@tensorflow/tfjs');");
   lines.push("");
 
+  // `model` must be reassignable when resuming — a loaded checkpoint replaces
+  // the freshly-built architecture below with its own trained weights.
+  const modelDecl = resume ? "let" : "const";
   if (moduleNodes.length === 0) {
     lines.push("// ─── Empty model — drag layers onto the canvas to generate code ─────────────");
-    lines.push("const model = tf.sequential();");
+    lines.push(`${modelDecl} model = tf.sequential();`);
   } else {
-    lines.push("const model = tf.sequential({");
+    lines.push(`${modelDecl} model = tf.sequential({`);
     lines.push("  layers: [");
 
     moduleNodes.forEach((node, i) => {
@@ -205,6 +225,22 @@ export function generateTFJSCode(
   }
 
   lines.push("");
+  lines.push("// dlway.saveModel/saveCheckpoint/loadCheckpoint are available to any TF.js");
+  lines.push("// run, not just Model Builder — they no-op with a warning if no project");
+  lines.push("// folder is open (saving requires real disk access, not browser storage).");
+  lines.push("let __startEpoch = 0;");
+  if (resume) {
+    lines.push(`// Resume from the last checkpoint saved for ${modelNameLiteral}, if one exists.`);
+    lines.push("// Only weights + topology are restored — the optimizer (Adam/SGD moments)");
+    lines.push("// always starts fresh on resume, so this is a warm start, not a bit-exact one.");
+    lines.push(`const __resumed = await dlway.loadCheckpoint(${modelNameLiteral});`);
+    lines.push("if (__resumed) {");
+    lines.push("  model = __resumed.model;");
+    lines.push("  __startEpoch = __resumed.epoch;");
+    lines.push(`  console.log(\`Resumed ${modelName} from epoch \${__resumed.epoch}\`);`);
+    lines.push("}");
+  }
+  lines.push("");
   lines.push("model.compile({");
   lines.push(`  optimizer: ${optimizer},`);
   lines.push(`  loss: '${loss}',`);
@@ -220,29 +256,54 @@ export function generateTFJSCode(
     lines.push("// hubData is auto-injected when you click Run while a dataset is loaded.");
     lines.push("// Access it via: hubData, dataHeaders, dataName");
     lines.push("//");
-    lines.push("// Example:");
+    lines.push("// Example (adapt feature/label extraction to your dataset, then run):");
+    lines.push("// const TOTAL_EPOCHS = 10;");
     lines.push("// const features = hubData.map(r => dataHeaders.slice(0, -1).map(h => +r[h]));");
     lines.push("// const labels   = hubData.map(r => +r[dataHeaders[dataHeaders.length - 1]]);");
     lines.push("// const xs = tf.tensor2d(features);");
     lines.push("// const ys = tf.oneHot(tf.tensor1d(labels, 'int32'), numClasses);");
-    lines.push("// await model.fit(xs, ys, { epochs: 10, callbacks: { onEpochEnd: (e, l) => console.log(`Epoch ${e+1}: loss=${l.loss.toFixed(4)}`) } });");
+    lines.push("// await model.fit(xs, ys, {");
+    lines.push("//   epochs: TOTAL_EPOCHS,");
+    lines.push("//   initialEpoch: __startEpoch,");
+    lines.push("//   callbacks: {");
+    lines.push("//     onEpochEnd: async (epoch, logs) => {");
+    lines.push("//       console.log(`Epoch ${epoch + 1}: loss=${logs.loss.toFixed(4)}`);");
+    if (checkpointFrequency > 0) {
+      lines.push(`//       if ((epoch + 1) % ${checkpointFrequency} === 0) {`);
+      lines.push(`//         await dlway.saveCheckpoint(model, ${modelNameLiteral}, epoch + 1, TOTAL_EPOCHS, { loss: logs.loss, accuracy: logs.acc });`);
+      lines.push("//       }");
+    }
+    lines.push("//     },");
+    lines.push("//   },");
+    lines.push("// });");
+    lines.push(`// await dlway.saveModel(model, ${modelNameLiteral}, ${modalityLiteral});`);
   } else {
     lines.push("// ─── Quick training demo (synthetic data) ────────────────────────────────────");
     if (inputShape.length > 0) {
       lines.push(`const SAMPLES = 500;`);
+      lines.push(`const TOTAL_EPOCHS = 5;`);
       lines.push(`const xs = tf.randomUniform([SAMPLES, ${inputShape[0]}]);`);
       lines.push(`const ys = tf.oneHot(tf.floor(tf.mul(tf.randomUniform([SAMPLES]), 2)).toInt(), 2);`);
       lines.push("");
       lines.push("await model.fit(xs, ys, {");
-      lines.push("  epochs: 5,");
+      lines.push("  epochs: TOTAL_EPOCHS,");
+      lines.push("  initialEpoch: __startEpoch,");
       lines.push("  batchSize: 32,");
       lines.push("  validationSplit: 0.1,");
       lines.push("  callbacks: {");
-      lines.push("    onEpochEnd: (epoch, logs) => {");
+      lines.push("    onEpochEnd: async (epoch, logs) => {");
       lines.push("      console.log(`Epoch ${epoch + 1}: loss=${logs.loss.toFixed(4)} acc=${(logs.acc * 100).toFixed(1)}%`);");
+      if (checkpointFrequency > 0) {
+        lines.push(`      if ((epoch + 1) % ${checkpointFrequency} === 0) {`);
+        lines.push(`        await dlway.saveCheckpoint(model, ${modelNameLiteral}, epoch + 1, TOTAL_EPOCHS, { loss: logs.loss, accuracy: logs.acc });`);
+        lines.push("      }");
+      }
       lines.push("    },");
       lines.push("  },");
       lines.push("});");
+      lines.push("");
+      lines.push(`await dlway.saveModel(model, ${modelNameLiteral}, ${modalityLiteral});`);
+      lines.push(`console.log('✓ Training complete — model "' + ${modelNameLiteral} + '" saved.');`);
     }
   }
 

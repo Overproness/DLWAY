@@ -11,13 +11,17 @@ import { estimateModelResources, formatNumber, formatBytes, getResourceStatus, t
 import { TEMPLATES, instantiateTemplate } from "./templates";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter
 } from "@/components/ui/dialog";
 import {
   ZoomIn, ZoomOut, Maximize, Grid3X3, Lock, Unlock,
   Code, CheckCircle, LayoutGrid, Undo2, Redo2, Trash2,
-  Upload, Download, X, Map as MapIcon, Database, Play, AlertTriangle
+  Upload, Download, X, Map as MapIcon, Database, Play, AlertTriangle,
+  RotateCcw,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -691,19 +695,31 @@ export function BuilderCanvas({ onGenerateCode, sharedDataset }: BuilderCanvasPr
   // Pre-train warning dialog state
   const [showResourceWarning, setShowResourceWarning] = useState(false);
 
+  // ─── Save / checkpoint settings ────────────────────────────────────────────
+  // Saved models/checkpoints always write into the open project's models/ and
+  // checkpoints/ folders (resolved in CodeEditor.tsx) — there's no IndexedDB
+  // fallback, so training without a project folder open simply can't persist.
+  const [modelName, setModelName] = useState("my-model");
+  const [checkpointFrequency, setCheckpointFrequency] = useState(1);
+  const [resumeEnabled, setResumeEnabled] = useState(false);
+  const codegenOptions = useMemo(
+    () => ({ modelName, checkpointFrequency, resume: resumeEnabled }),
+    [modelName, checkpointFrequency, resumeEnabled],
+  );
+
   // ─── Auto-generate TF.js code whenever nodes/connections change ──────────
   useEffect(() => {
     if (nodes.length === 0) return;
-    const code = generateTFJSCode(nodes, connections, sharedDataset);
+    const code = generateTFJSCode(nodes, connections, sharedDataset, codegenOptions);
     onGenerateCode?.(code);
-  }, [nodes, connections, sharedDataset]);
+  }, [nodes, connections, sharedDataset, codegenOptions]);
 
   // ─── Generate Code (manual trigger for toast feedback) ────────────────────
   const handleGenerateCode = useCallback(() => {
-    const code = generateTFJSCode(nodes, connections, sharedDataset);
+    const code = generateTFJSCode(nodes, connections, sharedDataset, codegenOptions);
     onGenerateCode?.(code);
     toast.success("TF.js code generated! Check generated_model.js in the Code Editor.");
-  }, [nodes, connections, sharedDataset, onGenerateCode]);
+  }, [nodes, connections, sharedDataset, codegenOptions, onGenerateCode]);
 
   // ─── JSON Export ──────────────────────────────────────────
   const handleExportJSON = useCallback(() => {
@@ -796,6 +812,49 @@ export function BuilderCanvas({ onGenerateCode, sharedDataset }: BuilderCanvasPr
                 {sharedDataset.name} · {sharedDataset.records.length} rows
               </Badge>
             )}
+            {/* Save / checkpoint controls — name used when writing models/checkpoints to disk */}
+            <Tooltip delayDuration={300}>
+              <TooltipTrigger asChild>
+                <Input
+                  value={modelName}
+                  onChange={(e) => setModelName(e.target.value)}
+                  placeholder="model name"
+                  className="h-7 w-28 text-xs bg-studio-bg border-studio-border"
+                />
+              </TooltipTrigger>
+              <TooltipContent side="bottom" className="text-xs max-w-[220px]">
+                Name used when saving the trained model and checkpoints to disk
+              </TooltipContent>
+            </Tooltip>
+            <Select value={String(checkpointFrequency)} onValueChange={(v) => setCheckpointFrequency(Number(v))}>
+              <SelectTrigger className="h-7 w-[124px] text-xs bg-studio-bg border-studio-border">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="0">No checkpoints</SelectItem>
+                <SelectItem value="1">Every epoch</SelectItem>
+                <SelectItem value="5">Every 5 epochs</SelectItem>
+                <SelectItem value="10">Every 10 epochs</SelectItem>
+              </SelectContent>
+            </Select>
+            <Tooltip delayDuration={300}>
+              <TooltipTrigger asChild>
+                <Button
+                  variant={resumeEnabled ? "default" : "ghost"}
+                  size="sm"
+                  className="h-7 text-xs gap-1"
+                  onClick={() => setResumeEnabled((p) => !p)}
+                >
+                  <RotateCcw className="h-3 w-3" /> Resume
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom" className="text-xs max-w-[240px]">
+                Resume from the last checkpoint saved for this model name, if one exists.
+                Restores weights only — the optimizer always restarts fresh, so this is a
+                warm start, not a bit-exact resume.
+              </TooltipContent>
+            </Tooltip>
+            <div className="w-px h-5 bg-studio-border mx-1" />
             {selectedNodes.size > 0 && (
               <Button variant="ghost" size="sm" className="h-7 text-xs gap-1 text-destructive" onClick={() => removeNodes(selectedNodes)}>
                 <Trash2 className="h-3 w-3" /> Delete
@@ -817,7 +876,7 @@ export function BuilderCanvas({ onGenerateCode, sharedDataset }: BuilderCanvasPr
                   setShowResourceWarning(true);
                   return;
                 }
-                const code = generateTFJSCode(nodes, connections, sharedDataset);
+                const code = generateTFJSCode(nodes, connections, sharedDataset, codegenOptions);
                 onGenerateCode?.(code);
                 window.dispatchEvent(new CustomEvent("studio:runCode"));
                 toast.success("Training started — check terminal for output");
@@ -1134,7 +1193,7 @@ export function BuilderCanvas({ onGenerateCode, sharedDataset }: BuilderCanvasPr
               className="border-yellow-500/30 text-yellow-400 hover:bg-yellow-500/10"
               onClick={() => {
                 setShowResourceWarning(false);
-                const code = generateTFJSCode(nodes, connections, sharedDataset);
+                const code = generateTFJSCode(nodes, connections, sharedDataset, codegenOptions);
                 onGenerateCode?.(code);
                 window.dispatchEvent(new CustomEvent("studio:runCode"));
                 toast.success("Training started — check terminal for output");

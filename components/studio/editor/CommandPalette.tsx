@@ -5,7 +5,7 @@ import {
 } from "@/components/ui/command";
 import {
   FileCode, Save, X, Columns2, Terminal, Search, GitBranch,
-  Puzzle, Play, RotateCcw, FileText, AlignLeft, Eye,
+  /* Puzzle, */ Play, RotateCcw, FileText, AlignLeft, Eye,
   Settings, User, BarChart3, Database, Rocket, Boxes, Moon,
   Sun, Monitor, Hash, Type, Code, FilePlus, FolderPlus, FolderKanban
 } from "lucide-react";
@@ -81,7 +81,7 @@ export function CommandPalette({ open, onOpenChange, editorRef, onAction }: Comm
     { id: "view.split", label: "Split Editor Right", icon: <Columns2 className="h-4 w-4" />, group: "View", action: () => trigger("view.split") },
     { id: "view.search", label: "Open Search", icon: <Search className="h-4 w-4" />, group: "View", shortcut: "⌘⇧F", action: () => trigger("view.search") },
     { id: "view.git", label: "Open Source Control", icon: <GitBranch className="h-4 w-4" />, group: "View", shortcut: "⌘⇧G", action: () => trigger("view.git") },
-    { id: "view.extensions", label: "Open Extensions", icon: <Puzzle className="h-4 w-4" />, group: "View", shortcut: "⌘⇧X", action: () => trigger("view.extensions") },
+    // Extensions module disabled: { id: "view.extensions", label: "Open Extensions", icon: <Puzzle className="h-4 w-4" />, group: "View", shortcut: "⌘⇧X", action: () => trigger("view.extensions") },
     { id: "view.explorer", label: "Open Explorer", icon: <FileCode className="h-4 w-4" />, group: "View", shortcut: "⌘⇧E", action: () => trigger("view.explorer") },
     { id: "view.minimap", label: "Toggle Minimap", icon: <Eye className="h-4 w-4" />, group: "View", action: () => trigger("view.minimap") },
     { id: "view.wordWrap", label: "Toggle Word Wrap", icon: <AlignLeft className="h-4 w-4" />, group: "View", shortcut: "⌥Z", action: () => trigger("view.wordWrap") },

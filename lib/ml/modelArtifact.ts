@@ -1,0 +1,195 @@
+// Self-contained, text-safe serialization for trained TF.js models.
+//
+// DLWAY's project files are persisted entirely as UTF-8 text (see
+// CodeEditor.tsx's scanDirectory, which reads every file via `file.text()`),
+// so model weights are base64-encoded into a single JSON file rather than
+// tf.js's native model.json + binary *.bin shard split. That keeps saved
+// models/checkpoints fully compatible with the existing text-only file
+// pipeline (folder scanning, Source Control diffing) with zero risk of a
+// binary file being mangled by a UTF-8 decode somewhere down the line.
+//
+// IMPORTANT: `tfjs-worker.js` cannot `import` this module — it is a
+// CDN-`importScripts` Web Worker, not part of the Next.js ES module graph.
+// The same serialize/deserialize logic is hand-ported as plain JS directly
+// inside tfjs-worker.js (search for "dlway" in that file). Keep both in sync.
+
+import * as tf from "@tensorflow/tfjs";
+
+export const MODEL_ARTIFACT_FORMAT_VERSION = 1 as const;
+
+export type ModalityInput = "image" | "text" | "tabular" | "audio" | "unknown";
+export type ModalityOutput =
+  | "classification"
+  | "regression"
+  | "text"
+  | "image"
+  | "unknown";
+
+export interface ModelArtifactModality {
+  input: ModalityInput;
+  output: ModalityOutput;
+}
+
+export interface ModelArtifactTrainingState {
+  epoch: number;
+  totalEpochs: number;
+  metrics?: {
+    loss?: number;
+    accuracy?: number;
+    valLoss?: number;
+    valAccuracy?: number;
+  };
+  // tf.js's public save/load API only persists layer weights + topology —
+  // optimizer state (Adam moments, momentum, LR schedule position) cannot be
+  // serialized via LayersModel. Resume = fresh optimizer + warm-started
+  // weights, not a bit-exact restore. Surfaced in the UI, not just here.
+  optimizerNote: "weights-and-topology-only";
+}
+
+export interface ModelArtifactFile {
+  formatVersion: typeof MODEL_ARTIFACT_FORMAT_VERSION;
+  kind: "model" | "checkpoint";
+  modelName: string;
+  savedAt: string;
+  framework: "tfjs";
+  modality: ModelArtifactModality;
+  inputShape: number[];
+  /** Label names for classification output, when known (e.g. from a bound Data Hub dataset). */
+  classNames?: string[];
+  /** Named numeric input columns, for tabular-input models. */
+  featureNames?: string[];
+  /** Tokenization scheme used for text input/output, so deployment can reconstruct it deterministically. */
+  tokenizer?: { scheme: string; vocabSize: number };
+  topology: unknown;
+  weightSpecs: tf.io.WeightsManifestEntry[];
+  weightDataBase64: string;
+  trainingState?: ModelArtifactTrainingState;
+}
+
+export interface SaveModelArtifactMeta {
+  modelName: string;
+  kind: "model" | "checkpoint";
+  modality?: ModelArtifactModality;
+  inputShape?: number[];
+  classNames?: string[];
+  featureNames?: string[];
+  tokenizer?: { scheme: string; vocabSize: number };
+  trainingState?: ModelArtifactTrainingState;
+}
+
+// ── base64 <-> ArrayBuffer ───────────────────────────────────────────────────
+// Chunked to avoid "Maximum call stack size exceeded" from spreading huge
+// typed arrays into String.fromCharCode for larger models.
+const BASE64_CHUNK_SIZE = 0x8000;
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += BASE64_CHUNK_SIZE) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + BASE64_CHUNK_SIZE));
+  }
+  return btoa(binary);
+}
+
+function base64ToArrayBuffer(base64: string): ArrayBuffer {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes.buffer;
+}
+
+// tf.js's ModelArtifacts.weightData can be a single ArrayBuffer or (newer
+// versions) an array of per-shard buffers — normalize to one contiguous buffer.
+function concatWeightData(
+  weightData: ArrayBuffer | ArrayBuffer[] | undefined,
+): ArrayBuffer {
+  if (!weightData) return new ArrayBuffer(0);
+  if (!Array.isArray(weightData)) return weightData;
+  const total = weightData.reduce((sum, b) => sum + b.byteLength, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const buf of weightData) {
+    out.set(new Uint8Array(buf), offset);
+    offset += buf.byteLength;
+  }
+  return out.buffer;
+}
+
+function inferInputShapeFromModel(model: tf.LayersModel): number[] {
+  const shape = model.inputs[0]?.shape ?? [];
+  return shape.filter((d): d is number => typeof d === "number");
+}
+
+/** Serializes a trained tf.js model into a single text-safe artifact, in-memory (no disk I/O). */
+export async function serializeModelArtifact(
+  model: tf.LayersModel,
+  meta: SaveModelArtifactMeta,
+): Promise<ModelArtifactFile> {
+  let captured: tf.io.ModelArtifacts | null = null;
+  await model.save(
+    tf.io.withSaveHandler(async (artifacts) => {
+      captured = artifacts;
+      return {
+        modelArtifactsInfo: {
+          dateSaved: new Date(),
+          modelTopologyType: "JSON",
+        },
+      };
+    }),
+  );
+  if (!captured) {
+    throw new Error("Failed to capture model artifacts while saving");
+  }
+  const artifacts: tf.io.ModelArtifacts = captured;
+
+  const weightData = concatWeightData(
+    artifacts.weightData as ArrayBuffer | ArrayBuffer[] | undefined,
+  );
+
+  return {
+    formatVersion: MODEL_ARTIFACT_FORMAT_VERSION,
+    kind: meta.kind,
+    modelName: meta.modelName,
+    savedAt: new Date().toISOString(),
+    framework: "tfjs",
+    modality: meta.modality ?? { input: "unknown", output: "unknown" },
+    inputShape: meta.inputShape ?? inferInputShapeFromModel(model),
+    classNames: meta.classNames,
+    featureNames: meta.featureNames,
+    tokenizer: meta.tokenizer,
+    topology: artifacts.modelTopology,
+    weightSpecs: artifacts.weightSpecs ?? [],
+    weightDataBase64: arrayBufferToBase64(weightData),
+    trainingState: meta.trainingState,
+  };
+}
+
+/** Reconstructs a tf.js model from a saved artifact — round-trips losslessly with serializeModelArtifact. */
+export async function deserializeModelArtifact(
+  file: ModelArtifactFile,
+): Promise<tf.LayersModel> {
+  const weightData = base64ToArrayBuffer(file.weightDataBase64);
+  return tf.loadLayersModel(
+    tf.io.fromMemory(file.topology as object, file.weightSpecs, weightData),
+  );
+}
+
+/** Rough on-disk size estimate (base64 inflates raw bytes ~4/3) for the pre-save size warning. */
+export function estimateArtifactSizeBytes(model: tf.LayersModel): number {
+  const rawBytes = model.countParams() * 4; // float32
+  return Math.ceil(rawBytes * 1.34);
+}
+
+/** Above this, saving still proceeds but a size warning is surfaced (project-folder growth, slow diffs). */
+export const LARGE_ARTIFACT_WARNING_BYTES = 150 * 1024 * 1024;
+
+export function isValidModelArtifactFile(value: unknown): value is ModelArtifactFile {
+  if (!value || typeof value !== "object") return false;
+  const v = value as Record<string, unknown>;
+  return (
+    v.formatVersion === MODEL_ARTIFACT_FORMAT_VERSION &&
+    (v.kind === "model" || v.kind === "checkpoint") &&
+    typeof v.modelName === "string" &&
+    typeof v.weightDataBase64 === "string"
+  );
+}
