@@ -87,6 +87,9 @@ import {
   saveRecentProject,
   loadRecentProjects,
   formatTimeAgo,
+  ensureProject,
+  importProjectManifest,
+  saveProject,
 } from "@/lib/project-store";
 import { logActivity, bumpCounter } from "@/lib/account-store";
 import {
@@ -1810,6 +1813,31 @@ export function CodeEditorView({
         : null;
       publishModelArtifact(path, file);
     };
+    // Project assets are serializable; mirror the browser manifest to the
+    // project folder without giving other modules access to the directory handle.
+    const onWriteProjectManifest = async (e: Event) => {
+      const project = (e as CustomEvent).detail?.project as
+        | { id?: string }
+        | undefined;
+      if (!project?.id || !rootDirHandleRef.current) {
+        return;
+      }
+      try {
+        const metadataDir = await rootDirHandleRef.current.getDirectoryHandle(
+          ".dlway",
+          { create: true },
+        );
+        const manifestHandle = await metadataDir.getFileHandle("project.json", {
+          create: true,
+        });
+        const writable = await manifestHandle.createWritable();
+        await writable.write(JSON.stringify(project, null, 2));
+        await writable.close();
+      } catch {
+        // Browser permissions can be revoked after a folder is opened. The
+        // browser-backed manifest remains the fallback in that case.
+      }
+    };
     // Source control applies file changes (checkout / discard / pull)
     const onApplyChanges = async (e: Event) => {
       const { files, deletions } = (e as CustomEvent).detail as {
@@ -1859,6 +1887,7 @@ export function CodeEditorView({
     window.addEventListener("studio:closeProject", closeProject);
     window.addEventListener("studio:requestSavedModels", onRequestSavedModels);
     window.addEventListener("studio:requestModelArtifact", onRequestModelArtifact);
+    window.addEventListener("studio:writeProjectManifest", onWriteProjectManifest);
     return () => {
       window.removeEventListener("studio:saveFile", onSave);
       window.removeEventListener("studio:saveAll", onSaveAll);
@@ -1874,6 +1903,7 @@ export function CodeEditorView({
       window.removeEventListener("studio:closeProject", closeProject);
       window.removeEventListener("studio:requestSavedModels", onRequestSavedModels);
       window.removeEventListener("studio:requestModelArtifact", onRequestModelArtifact);
+      window.removeEventListener("studio:writeProjectManifest", onWriteProjectManifest);
     };
   }, [openTabs, activeFile, fileContents, originalContents, fileTree, currentProjectId]);
 
@@ -2155,13 +2185,22 @@ export function CodeEditorView({
           mode: "readwrite",
         });
         const contents: Record<string, string> = {};
+        let manifestProjectId: string | null = null;
+        try {
+          const metadataDir = await dir.getDirectoryHandle(".dlway");
+          const manifestHandle = await metadataDir.getFileHandle("project.json");
+          const manifestFile = await manifestHandle.getFile();
+          manifestProjectId = importProjectManifest(await manifestFile.text())?.id || null;
+        } catch {
+          // Existing folders are allowed to have no DLWAY metadata yet.
+        }
         const tree = await scanDirectory(dir, "", contents);
-        const projectId = createProjectId(dir.name);
+        const projectId = manifestProjectId || createProjectId(dir.name);
         rootDirHandleRef.current = dir;
         setHasDiskAccess(true);
         setCurrentProjectId(projectId);
         setActiveProjectId(projectId);
-
+        saveProject(ensureProject(projectId, dir.name));
         if (Object.keys(contents).length > 0) {
           setFileTree(tree);
           setFileContents(contents); // REPLACE, not merge
@@ -2407,6 +2446,7 @@ export function CodeEditorView({
     setProjectName(pName);
     setProjectOpened(true);
     saveRecentProject(key, pName, projectId);
+    saveProject(ensureProject(projectId, pName));
 
     if (rootDirHandleRef.current) {
       await Promise.all(
