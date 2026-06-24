@@ -24,6 +24,12 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { toast } from "sonner";
+import {
+  getActiveProject,
+  setActiveAsset,
+  subscribeProject,
+  upsertAsset,
+} from "@/lib/project-store";
 
 // ─── Minimap ──────────────────────────────────────────────────────────────────
 const MINI_W = 200;
@@ -199,6 +205,22 @@ export interface Connection {
   toPort: number;
 }
 
+interface PersistedModelGraph {
+  nodes: BuilderNodeData[];
+  connections: Connection[];
+  viewport: {
+    pan: { x: number; y: number };
+    zoom: number;
+    gridSnap: boolean;
+  };
+  training: {
+    modelName: string;
+    checkpointFrequency: number;
+    resume: boolean;
+  };
+  datasetId?: string;
+}
+
 interface DragState {
   type: "node" | "connection" | "pan";
   nodeId?: string;
@@ -239,6 +261,8 @@ export function BuilderCanvas({ onGenerateCode, sharedDataset }: BuilderCanvasPr
   // Minimap state
   const [showMinimap, setShowMinimap] = useState(true);
   const [canvasSize, setCanvasSize] = useState({ w: 800, h: 600 });
+  const [graphAssetId, setGraphAssetId] = useState<string | null>(null);
+  const restoredGraphIdRef = useRef<string | null>(null);
 
   const canvasRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -707,20 +731,137 @@ export function BuilderCanvas({ onGenerateCode, sharedDataset }: BuilderCanvasPr
     [modelName, checkpointFrequency, resumeEnabled],
   );
 
+  const persistGraph = useCallback(() => {
+    const project = getActiveProject();
+    if (!project || nodes.length === 0) return null;
+    const datasetId = project.active.datasetId;
+    const asset = upsertAsset({
+      id: graphAssetId || project.active.modelGraphId,
+      type: "modelGraph",
+      name: modelName.trim() || "Untitled model graph",
+      status: "ready",
+      module: "modelBuilder",
+      inputs: datasetId ? [datasetId] : [],
+      metadata: {
+        graph: {
+          nodes,
+          connections,
+          viewport: { pan, zoom, gridSnap },
+          training: {
+            modelName,
+            checkpointFrequency,
+            resume: resumeEnabled,
+          },
+          datasetId,
+        } satisfies PersistedModelGraph,
+      },
+    });
+    if (asset) {
+      if (asset.id !== graphAssetId) setGraphAssetId(asset.id);
+      setActiveAsset("modelGraphId", asset.id);
+    }
+    return asset;
+  }, [
+    checkpointFrequency,
+    connections,
+    graphAssetId,
+    gridSnap,
+    modelName,
+    nodes,
+    pan,
+    resumeEnabled,
+    zoom,
+  ]);
+
+  // Restore the active graph whenever the active Studio project changes.
+  useEffect(
+    () =>
+      subscribeProject((project) => {
+        const assetId = project?.active.modelGraphId;
+        if (!assetId) {
+          if (restoredGraphIdRef.current) {
+            restoredGraphIdRef.current = null;
+            setGraphAssetId(null);
+            setNodes([]);
+            setConnections([]);
+          }
+          return;
+        }
+        if (restoredGraphIdRef.current === assetId) return;
+        const graph = project?.assets[assetId]?.metadata
+          .graph as Partial<PersistedModelGraph> | undefined;
+        if (!graph || !Array.isArray(graph.nodes) || !Array.isArray(graph.connections)) {
+          return;
+        }
+        restoredGraphIdRef.current = assetId;
+        setGraphAssetId(assetId);
+        setNodes(graph.nodes);
+        setConnections(graph.connections);
+        setPan(graph.viewport?.pan || { x: 0, y: 0 });
+        setZoom(graph.viewport?.zoom || 1);
+        setGridSnap(graph.viewport?.gridSnap ?? true);
+        setModelName(graph.training?.modelName || "my-model");
+        setCheckpointFrequency(graph.training?.checkpointFrequency || 1);
+        setResumeEnabled(graph.training?.resume || false);
+      }),
+    [],
+  );
+
+  // Autosave graph changes as a first-class project asset. A short debounce
+  // avoids turning a node drag into hundreds of manifest writes.
+  useEffect(() => {
+    if (nodes.length === 0) return;
+    const timer = window.setTimeout(() => persistGraph(), 350);
+    return () => window.clearTimeout(timer);
+  }, [persistGraph]);
+
   // ─── Auto-generate TF.js code whenever nodes/connections change ──────────
   useEffect(() => {
     if (nodes.length === 0) return;
     const code = generateTFJSCode(nodes, connections, sharedDataset, codegenOptions);
     onGenerateCode?.(code);
-  }, [nodes, connections, sharedDataset, codegenOptions]);
+  }, [nodes, connections, sharedDataset, codegenOptions, onGenerateCode]);
 
   // ─── Generate Code (manual trigger for toast feedback) ────────────────────
   const handleGenerateCode = useCallback(() => {
     const code = generateTFJSCode(nodes, connections, sharedDataset, codegenOptions);
+    const graphAsset = persistGraph();
+    const project = getActiveProject();
+    if (graphAsset && project) {
+      const existingCodeAsset = Object.values(project.assets).find(
+        (asset) =>
+          asset.type === "generatedCode" &&
+          asset.metadata.modelGraphId === graphAsset.id,
+      );
+      upsertAsset({
+        id: existingCodeAsset?.id,
+        type: "generatedCode",
+        name: `${modelName.trim() || "Model"} training code`,
+        status: "ready",
+        module: "code",
+        inputs: [
+          graphAsset.id,
+          ...(project.active.datasetId ? [project.active.datasetId] : []),
+        ],
+        metadata: {
+          path: "generated_model.js",
+          modelGraphId: graphAsset.id,
+          datasetId: project.active.datasetId,
+          generatedAt: Date.now(),
+        },
+      });
+    }
     onGenerateCode?.(code);
     toast.success("TF.js code generated! Check generated_model.js in the Code Editor.");
-  }, [nodes, connections, sharedDataset, codegenOptions, onGenerateCode]);
-
+  }, [
+    codegenOptions,
+    connections,
+    modelName,
+    nodes,
+    onGenerateCode,
+    persistGraph,
+    sharedDataset,
+  ]);
   // ─── JSON Export ──────────────────────────────────────────
   const handleExportJSON = useCallback(() => {
     const json = JSON.stringify({ version: "1.0", nodes, connections }, null, 2);
@@ -810,6 +951,14 @@ export function BuilderCanvas({ onGenerateCode, sharedDataset }: BuilderCanvasPr
               <Badge variant="outline" className="text-[10px] h-5 border-primary/30 text-primary gap-1 hidden lg:flex">
                 <Database className="h-2.5 w-2.5" />
                 {sharedDataset.name} · {sharedDataset.records.length} rows
+              </Badge>
+            )}
+            {graphAssetId && (
+              <Badge
+                variant="outline"
+                className="text-[10px] h-5 border-emerald-500/30 text-emerald-400 hidden xl:flex"
+              >
+                Project graph saved
               </Badge>
             )}
             {/* Save / checkpoint controls — name used when writing models/checkpoints to disk */}

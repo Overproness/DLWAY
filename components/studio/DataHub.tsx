@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -6,6 +6,12 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import { useDataWorker } from "@/hooks/use-data-worker";
 import { bumpCounter, logActivity } from "@/lib/account-store";
+import {
+  markDependentsStale,
+  removeAsset,
+  setActiveAsset,
+  upsertAsset,
+} from "@/lib/project-store";
 import {
   Table, Filter, Wand2, Database, HardDrive, Rows3, Loader2, CheckCircle,
   FolderOpen, FileUp, FileText, X, Upload
@@ -120,6 +126,8 @@ interface SharedDataset {
 export interface DataSource extends SharedDataset {
   id: string;
   folderPath?: string;
+  format?: LoadedFile["type"];
+  size?: number;
   addedAt: number;
 }
 
@@ -148,6 +156,30 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
   const { toast } = useToast();
   const { parseFile: workerParseFile, preprocess: workerPreprocess } = useDataWorker();
 
+  // Restore lightweight dataset previews from the project manifest. The raw
+  // File handle intentionally stays out of the manifest; the saved preview is
+  // enough to reconnect Data Hub, dashboard, and Model Builder after reload.
+  useEffect(() => {
+    setInternalFiles((previous) => {
+      const restored = dataRegistry.sources
+        .filter(
+          (source) =>
+            !previous.some(
+              (file) =>
+                file.name === source.name && file.folder === source.folderPath,
+            ),
+        )
+        .map((source): LoadedFile => ({
+          name: source.name,
+          file: new File([], source.name),
+          folder: source.folderPath,
+          parsed: { headers: source.headers, rows: source.rows },
+          type: source.format || "csv",
+        }));
+      return restored.length ? [...previous, ...restored] : previous;
+    });
+  }, [dataRegistry.sources]);
+
   // Expose stable aliases for the rest of the component
   const loadedFiles = internalFiles;
   const selectedFile = selectedInternalFile;
@@ -170,14 +202,33 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
       headers: f.parsed.headers,
       rows: f.parsed.rows,
       records,
+      format: f.type,
+      size: f.file.size,
       addedAt: Date.now(),
     };
+    const asset = upsertAsset({
+      id,
+      type: "dataSource",
+      name: f.name,
+      status: "ready",
+      module: "dataHub",
+      metadata: {
+        format: f.type,
+        folderPath: f.folder,
+        size: f.file.size,
+        rowCount: source.rows.length,
+        columnCount: source.headers.length,
+        dataset: source,
+      },
+    });
+    const assetId = asset?.id || id;
+    setActiveAsset("datasetId", assetId);
     onDataRegistryChange(prev => {
       const existingIdx = prev.sources.findIndex(s => s.id === id);
       const sources = existingIdx >= 0
         ? prev.sources.map((s, i) => i === existingIdx ? source : s)
         : [...prev.sources, source];
-      return { sources, activeId: id };
+      return { sources, activeId: assetId };
     });
   }, [onDataRegistryChange]);
 
@@ -331,6 +382,7 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
       const existing = dataRegistry.sources.find(s => s.name === f.name && s.folderPath === f.folder);
       const id = existing?.id ?? genId();
       emitToRegistry(f, id);
+      setActiveAsset("datasetId", id);
     } else {
       // Select without parsed data — keep registry but change activeId to null
       onDataRegistryChange(prev => ({ ...prev, activeId: null }));
@@ -344,7 +396,11 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
       setHeaders([]);
       setRows([]);
     }
-    // Remove from registry
+    // Remove from registry and the matching project asset.
+    const asset = dataRegistry.sources.find(
+      (source) => source.name === name && source.folderPath === folder,
+    );
+    if (asset) removeAsset(asset.id);
     onDataRegistryChange(prev => {
       const sources = prev.sources.filter(s => !(s.name === name && s.folderPath === folder));
       const activeId = prev.activeId && sources.find(s => s.id === prev.activeId) ? prev.activeId : (sources[0]?.id ?? null);
@@ -374,6 +430,50 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
       setHeaders(currentHeaders);
       setRows(currentRows);
       setAppliedOps(prev => [...new Set([...prev, ...selectedOps])]);
+      const source = dataRegistry.sources.find(
+        (item) =>
+          item.name === selectedFile?.name &&
+          item.folderPath === selectedFile?.folder,
+      );
+      if (source) {
+        const records = currentRows.map((row) => {
+          const record: Record<string, string | number> = {};
+          currentHeaders.forEach((header, index) => {
+            record[header] = row[index];
+          });
+          return record;
+        });
+        const updated = {
+          ...source,
+          headers: currentHeaders,
+          rows: currentRows,
+          records,
+        };
+        upsertAsset({
+          id: source.id,
+          type: "dataSource",
+          name: source.name,
+          status: "ready",
+          module: "dataHub",
+          metadata: {
+            format: source.format,
+            folderPath: source.folderPath,
+            size: source.size,
+            rowCount: updated.rows.length,
+            columnCount: updated.headers.length,
+            dataset: updated,
+            operations: [...appliedOps, ...selectedOps],
+          },
+        });
+        markDependentsStale(source.id);
+        onDataRegistryChange((previous) => ({
+          ...previous,
+          sources: previous.sources.map((item) =>
+            item.id === updated.id ? updated : item,
+          ),
+          activeId: updated.id,
+        }));
+      }
       setSelectedOps([]);
       toast({ title: "Preprocessing complete", description: `Applied ${selectedOps.length} operation(s).` });
     } catch {

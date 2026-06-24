@@ -49,6 +49,12 @@ import {
 import { getProfile } from "@/lib/account-store";
 import type { OnMount } from "@monaco-editor/react";
 import { useAccountStore } from "@/lib/account-store";
+import {
+  getActiveProject,
+  subscribeProject,
+  type ProjectAsset,
+  type StudioProject,
+} from "@/lib/project-store";
 
 const isMac =
   typeof window !== "undefined"
@@ -303,6 +309,8 @@ export interface SharedDataset {
 export interface DataSource extends SharedDataset {
   id: string; // unique per source
   folderPath?: string; // folder label if from a folder
+  format?: "csv" | "tsv" | "json" | "txt" | "binary";
+  size?: number;
   addedAt: number; // Date.now()
 }
 
@@ -310,6 +318,53 @@ export interface DataSource extends SharedDataset {
 export interface DataRegistry {
   sources: DataSource[];
   activeId: string | null;
+}
+
+function dataSourceFromAsset(asset: ProjectAsset): DataSource | null {
+  if (
+    asset.type !== "dataSource" &&
+    asset.type !== "dataset" &&
+    asset.type !== "predictionDataset"
+  ) {
+    return null;
+  }
+  const dataset = asset.metadata.dataset as Partial<DataSource> | undefined;
+  if (
+    !dataset ||
+    !Array.isArray(dataset.headers) ||
+    !Array.isArray(dataset.rows) ||
+    !Array.isArray(dataset.records)
+  ) {
+    return null;
+  }
+  return {
+    id: asset.id,
+    name: asset.name,
+    folderPath: dataset.folderPath,
+    format: dataset.format,
+    size: dataset.size,
+    headers: dataset.headers as string[],
+    rows: dataset.rows as (string | number)[][],
+    records: dataset.records as Record<string, string | number>[],
+    addedAt: dataset.addedAt || asset.createdAt,
+  };
+}
+
+function dataRegistryFromProject(project: StudioProject | null): DataRegistry {
+  if (!project) return { sources: [], activeId: null };
+  const sources = Object.values(project.assets)
+    .map(dataSourceFromAsset)
+    .filter((source): source is DataSource => source !== null)
+    .filter((source) => project.assets[source.id].status !== "archived")
+    .sort((a, b) => b.addedAt - a.addedAt);
+  const requested = project.active.datasetId;
+  return {
+    sources,
+    activeId:
+      requested && sources.some((source) => source.id === requested)
+        ? requested
+        : sources[0]?.id ?? null,
+  };
 }
 
 const SETTINGS_KEY = "studio:editorSettings";
@@ -357,6 +412,13 @@ const Studio = () => {
     sources: [],
     activeId: null,
   });
+  useEffect(() => {
+    const syncProjectData = (project: StudioProject | null) => {
+      setDataRegistry(dataRegistryFromProject(project));
+    };
+    syncProjectData(getActiveProject());
+    return subscribeProject(syncProjectData);
+  }, []);
   const activeDataset = useMemo<DataSource | null>(
     () =>
       dataRegistry.sources.find((s) => s.id === dataRegistry.activeId) ?? null,

@@ -26,6 +26,8 @@ import {
   renameProject,
   formatTimeAgo,
   type SavedSession,
+  getActiveProject,
+  type StudioProject,
 } from "@/lib/project-store";
 import { TEMPLATES } from "@/components/studio/CodeEditor";
 
@@ -35,6 +37,7 @@ export function ProjectsView({
   onNavigateToCode: () => void;
 }) {
   const [projects, setProjects] = useState<SavedSession[]>([]);
+  const [activeProject, setActiveProject] = useState<StudioProject | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -46,6 +49,7 @@ export function ProjectsView({
   const refresh = useCallback(() => {
     setProjects(loadSavedProjects());
     setActiveId(getActiveProjectId());
+    setActiveProject(getActiveProject());
   }, []);
 
   useEffect(() => {
@@ -58,6 +62,34 @@ export function ProjectsView({
   const filtered = projects.filter((project) =>
     project.projectName.toLowerCase().includes(search.toLowerCase()),
   );
+  const activeAssets = Object.values(activeProject?.assets || {}).filter(
+    (asset) => asset.status !== "archived",
+  );
+  const assetGroups = [
+    {
+      label: "Data",
+      count: activeAssets.filter(
+        (asset) =>
+          asset.type === "dataSource" ||
+          asset.type === "dataset" ||
+          asset.type === "predictionDataset",
+      ).length,
+    },
+    {
+      label: "Models",
+      count: activeAssets.filter(
+        (asset) =>
+          asset.type === "modelGraph" || asset.type === "modelArtifact",
+      ).length,
+    },
+    {
+      label: "Code",
+      count: activeAssets.filter((asset) => asset.type === "generatedCode").length,
+    },
+  ];
+  const lineageAssets = activeAssets
+    .filter((asset) => asset.inputs.length || asset.outputs.length)
+    .slice(0, 4);
 
   const openProject = (id: string) => {
     window.dispatchEvent(
@@ -139,6 +171,50 @@ export function ProjectsView({
           />
         </div>
       </div>
+
+      {activeProject && (
+        <div className="px-6 py-3 border-b border-studio-border bg-studio-panel/40 shrink-0">
+          <div className="flex items-center justify-between gap-3 mb-2">
+            <div>
+              <div className="text-xs font-semibold text-foreground">
+                {activeProject.name} assets
+              </div>
+              <div className="text-[11px] text-muted-foreground">
+                {activeAssets.length} tracked project asset{activeAssets.length === 1 ? "" : "s"}
+              </div>
+            </div>
+            <div className="flex gap-1.5">
+              {assetGroups.map((group) => (
+                <span
+                  key={group.label}
+                  className="rounded border border-studio-border bg-studio-bg px-2 py-1 text-[10px] text-muted-foreground"
+                >
+                  {group.label} {group.count}
+                </span>
+              ))}
+            </div>
+          </div>
+          {lineageAssets.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {lineageAssets.map((asset) => (
+                <span
+                  key={asset.id}
+                  className="rounded bg-primary/8 px-2 py-1 text-[10px] text-primary"
+                  title={`${asset.inputs.length} input(s), ${asset.outputs.length} output(s)`}
+                >
+                  {asset.inputs.length > 0 ? `${asset.inputs.length} → ` : ""}
+                  {asset.name}
+                  {asset.outputs.length > 0 ? ` → ${asset.outputs.length}` : ""}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <p className="text-[11px] text-muted-foreground">
+              Imported data and saved model graphs will appear here with lineage.
+            </p>
+          )}
+        </div>
+      )}
 
       <div className="flex-1 overflow-y-auto px-6 py-5">
         {filtered.length === 0 ? (
