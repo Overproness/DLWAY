@@ -1,7 +1,21 @@
+// dashboard/MarksPanel.tsx
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Slider } from "@/components/ui/slider";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  SelectGroup,
+  SelectLabel,
+} from "@/components/ui/select";
+import {
+  getAllChartTypes,
+  CHART_CATEGORIES,
+  type ChartTypeMeta,
+} from "@/components/studio/chart-registry";
 import type { ChartType, DashboardFilters, MarksConfig } from "./types";
 
 interface MarksPanelProps {
@@ -11,20 +25,16 @@ interface MarksPanelProps {
   onFiltersChange: (filters: DashboardFilters) => void;
 }
 
-const chartTypes: { value: ChartType; label: string }[] = [
-  { value: "bar", label: "Bar" },
-  { value: "stacked-bar", label: "Stacked Bar" },
-  { value: "line", label: "Line" },
-  { value: "area", label: "Area" },
-  { value: "scatter", label: "Scatter" },
-  { value: "pie", label: "Pie" },
-  { value: "radar", label: "Radar" },
-  { value: "composed", label: "Composed" },
-];
-
-export function MarksPanel({ marks, filters, onMarksChange, onFiltersChange }: MarksPanelProps) {
+export function MarksPanel({
+  marks,
+  filters,
+  onMarksChange,
+  onFiltersChange,
+}: MarksPanelProps) {
   const segmentEntries = Object.entries(filters.segments);
   const regionEntries = Object.entries(filters.regions);
+
+  const allTypes: ChartTypeMeta[] = getAllChartTypes();
 
   return (
     <aside className="w-56 bg-studio-sidebar border-l border-studio-border flex flex-col shrink-0">
@@ -35,32 +45,60 @@ export function MarksPanel({ marks, filters, onMarksChange, onFiltersChange }: M
         <div className="space-y-4">
           {/* Chart Type */}
           <div>
-            <label className="text-[10px] text-muted-foreground mb-1.5 block uppercase tracking-wider">Type</label>
+            <label className="text-[10px] text-muted-foreground mb-1.5 block uppercase tracking-wider">
+              Type
+            </label>
             <Select
               value={marks.chartType}
-              onValueChange={(v) => onMarksChange({ ...marks, chartType: v as ChartType })}
+              onValueChange={(v) =>
+                onMarksChange({ ...marks, chartType: v as ChartType })
+              }
             >
               <SelectTrigger className="h-7 text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {chartTypes.map(ct => (
-                  <SelectItem key={ct.value} value={ct.value} className="text-xs">{ct.label}</SelectItem>
-                ))}
+                {CHART_CATEGORIES.map((cat) => {
+                  const charts = allTypes.filter(
+                    (c: ChartTypeMeta) => c.category === cat
+                  );
+                  if (charts.length === 0) return null;
+                  return (
+                    <SelectGroup key={cat}>
+                      <SelectLabel className="text-[9px] uppercase tracking-wider text-muted-foreground/60">
+                        {cat}
+                      </SelectLabel>
+                      {charts.map((ct: ChartTypeMeta) => (
+                        <SelectItem
+                          key={ct.key}
+                          value={ct.key}
+                          className="text-xs"
+                        >
+                          {ct.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  );
+                })}
               </SelectContent>
             </Select>
           </div>
 
-          {/* Bar Size */}
-          {(marks.chartType === "bar" || marks.chartType === "stacked-bar") && (
+          {/* Bar Size – only relevant for some types */}
+          {(marks.chartType === "column" ||
+            marks.chartType === "clustered-column" ||
+            marks.chartType === "stacked-column") && (
             <div>
               <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">
                 Bar Size <span className="text-primary">{marks.barSize}</span>
               </label>
               <Slider
                 value={[marks.barSize]}
-                onValueChange={([v]) => onMarksChange({ ...marks, barSize: v })}
-                min={10} max={80}
+                onValueChange={([v]) =>
+                  onMarksChange({ ...marks, barSize: v })
+                }
+                min={10}
+                max={80}
               />
             </div>
           )}
@@ -72,14 +110,19 @@ export function MarksPanel({ marks, filters, onMarksChange, onFiltersChange }: M
             </label>
             <Slider
               value={[marks.opacity]}
-              onValueChange={([v]) => onMarksChange({ ...marks, opacity: v })}
-              min={10} max={100}
+              onValueChange={([v]) =>
+                onMarksChange({ ...marks, opacity: v })
+              }
+              min={10}
+              max={100}
             />
           </div>
 
           {/* Colors */}
           <div className="border-t border-studio-border pt-4">
-            <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">Colors</label>
+            <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">
+              Colors
+            </label>
             <div className="flex gap-2">
               <div className="h-6 w-6 rounded bg-primary ring-2 ring-primary/30" />
               <div className="h-6 w-6 rounded bg-accent" />
@@ -89,11 +132,15 @@ export function MarksPanel({ marks, filters, onMarksChange, onFiltersChange }: M
 
           {/* Labels */}
           <div className="border-t border-studio-border pt-4">
-            <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">Label</label>
+            <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">
+              Label
+            </label>
             <div className="flex items-center">
               <Checkbox
                 checked={marks.showLabels}
-                onCheckedChange={(c) => onMarksChange({ ...marks, showLabels: !!c })}
+                onCheckedChange={(c) =>
+                  onMarksChange({ ...marks, showLabels: !!c })
+                }
               />
               <span className="text-xs ml-2">Show values</span>
             </div>
@@ -101,11 +148,15 @@ export function MarksPanel({ marks, filters, onMarksChange, onFiltersChange }: M
 
           {/* Tooltip */}
           <div className="border-t border-studio-border pt-4">
-            <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">Tooltip</label>
+            <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">
+              Tooltip
+            </label>
             <div className="flex items-center">
               <Checkbox
                 checked={marks.showTooltip}
-                onCheckedChange={(c) => onMarksChange({ ...marks, showTooltip: !!c })}
+                onCheckedChange={(c) =>
+                  onMarksChange({ ...marks, showTooltip: !!c })
+                }
               />
               <span className="text-xs ml-2">Enabled</span>
             </div>
@@ -114,7 +165,9 @@ export function MarksPanel({ marks, filters, onMarksChange, onFiltersChange }: M
           {/* Filters */}
           {segmentEntries.length > 0 && (
             <div className="border-t border-studio-border pt-4">
-              <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">Segment Filter</label>
+              <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">
+                Segment Filter
+              </label>
               <div className="space-y-1">
                 {segmentEntries.map(([key, checked]) => (
                   <div key={key} className="flex items-center gap-2">
@@ -136,7 +189,9 @@ export function MarksPanel({ marks, filters, onMarksChange, onFiltersChange }: M
 
           {regionEntries.length > 0 && (
             <div className="border-t border-studio-border pt-4">
-              <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">Region Filter</label>
+              <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">
+                Region Filter
+              </label>
               <div className="space-y-1">
                 {regionEntries.map(([key, checked]) => (
                   <div key={key} className="flex items-center gap-2">

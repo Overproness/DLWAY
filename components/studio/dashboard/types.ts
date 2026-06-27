@@ -7,14 +7,51 @@ export interface Field {
 }
 
 export type ChartType =
+  // Tabular
+  | "table"
+  | "matrix"
+  | "highlight-table"
+  // Comparison
+  | "column"
   | "bar"
-  | "stacked-bar"
+  | "clustered-bar"
+  | "clustered-column"
+  | "dual-line"
+  | "bullet"
+  | "combo"
   | "line"
-  | "area"
+  // Distribution
+  | "histogram"
+  | "boxplot"
   | "scatter"
-  | "pie"
-  | "radar"
-  | "composed";
+  | "packed-bubble"
+  | "circle-view"
+  | "side-by-side-circle"
+  // Composition
+  | "stacked-column"
+  | "stacked-bar-100"
+  | "stacked-column-100"
+  | "stacked-area"
+  | "treemap"
+  | "donut"
+  | "ribbon"
+  | "funnel"
+  | "waterfall"
+  // Relationship
+  | "heatmap"
+  | "gantt"
+  | "decomposition-tree"
+  | "scatter-plot"
+  // Geographic
+  | "symbol-map"
+  | "choropleth"
+  | "density-map"
+  | "polygon-map"
+  // KPI
+  | "card"
+  | "multi-row-card"
+  | "kpi"
+  | "gauge";
 
 export interface ShelfState {
   columns: Field[];
