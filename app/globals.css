@@ -195,6 +195,11 @@
     @apply bg-background text-foreground font-sans antialiased;
   }
 
+  button:not(:disabled):hover,
+  [role="button"]:not([aria-disabled="true"]):hover {
+    cursor: pointer;
+  }
+
   ::selection {
     background: hsl(var(--primary) / 0.25);
   }
