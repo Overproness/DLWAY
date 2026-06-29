@@ -1,74 +1,65 @@
-// dashboard/chartGenerators/index.ts
-import { CHART_REGISTRY, type ChartTypeMeta } from "@/components/studio/chart-registry";
+import { CHART_REGISTRY } from "@/components/studio/chart-registry";
 import type { ChartGenerator } from "./types";
 
-// Import every generator
-import * as comparison from "./comparison";
-import * as composition from "./composition";
-import * as distribution from "./distribution";
-import * as geographic from "./geographic";
-import * as kpi from "./kpi";
-import * as relationship from "./relationship";
-import * as placeholders from "./placeholders";
+// ── refactored charts ────────────────────────────────────────────────────────
+import { line } from "./line";
 
-// Map each registry key to its generator function
+// ── all other charts – placeholder until refactored ──────────────────────────
+import * as stubs from "./_stubs";
+
 const generatorMap: Record<string, ChartGenerator> = {
-  "column": comparison.column,
-  "bar": comparison.bar,
-  "clustered-bar": comparison.clusteredBar,
-  "clustered-column": comparison.clusteredColumn,
-  "dual-line": comparison.dualLine,
-  "bullet": comparison.bullet,
-  "combo": comparison.combo,
-  "line": comparison.line,
+  "line": line,
 
-  "stacked-column": composition.stackedColumn,
-  "stacked-bar-100": composition.stackedBar100,
-  "stacked-column-100": composition.stackedColumn100,
-  "stacked-area": composition.area,
-  "treemap": composition.treemap,
-  "donut": composition.donut,
-  "ribbon": composition.ribbon,
-  "funnel": composition.funnel,
-  "waterfall": composition.waterfall,
+  "column":           stubs.column,
+  "bar":              stubs.bar,
+  "clustered-bar":    stubs.clusteredBar,
+  "clustered-column": stubs.clusteredColumn,
+  "dual-line":        stubs.dualLine,
+  "bullet":           stubs.bullet,
+  "combo":            stubs.combo,
 
-  "histogram": distribution.histogram,
-  "boxplot": distribution.boxplot,
-  "scatter": distribution.scatter,
-  "scatter-plot": distribution.scatter,   // alias
-  "packed-bubble": distribution.packedBubble,
-  "circle-view": distribution.circleView,
-  "side-by-side-circle": distribution.sideBySideCircle,
+  "stacked-column":     stubs.stackedColumn,
+  "stacked-bar-100":    stubs.stackedBar100,
+  "stacked-column-100": stubs.stackedColumn100,
+  "stacked-area":       stubs.area,
+  "treemap":            stubs.treemap,
+  "donut":              stubs.donut,
+  "ribbon":             stubs.ribbon,
+  "funnel":             stubs.funnel,
+  "waterfall":          stubs.waterfall,
 
-  "symbol-map": geographic.symbolMap,
-  "choropleth": geographic.choropleth,
-  "density-map": geographic.densityMap,
-  "polygon-map": geographic.polygonMap,
+  "histogram":         stubs.histogram,
+  "boxplot":           stubs.boxplot,
+  "scatter":           stubs.scatter,
+  "scatter-plot":      stubs.scatter,
+  "packed-bubble":     stubs.packedBubble,
+  "circle-view":       stubs.circleView,
+  "side-by-side-circle": stubs.sideBySideCircle,
 
-  "card": kpi.card,
-  "multi-row-card": kpi.multiRowCard,
-  "kpi": kpi.kpi,
-  "gauge": kpi.gauge,
-  "table": kpi.table,
-  "matrix": kpi.matrix,
+  "symbol-map":   stubs.symbolMap,
+  "choropleth":   stubs.choropleth,
+  "density-map":  stubs.densityMap,
+  "polygon-map":  stubs.polygonMap,
 
-  "heatmap": relationship.heatmap,
-  "highlight-table": relationship.highlightTable,
-  "gantt": relationship.gantt,
-  "decomposition-tree": relationship.decompositionTree,
+  "card":           stubs.card,
+  "multi-row-card": stubs.multiRowCard,
+  "kpi":            stubs.kpi,
+  "gauge":          stubs.gauge,
+  "table":          stubs.table,
+  "matrix":         stubs.matrix,
 
-  // Placeholder stubs for missing charts
-  "shape-map": placeholders.shapeMap,
-  "azure-maps": placeholders.azureMaps,
-  "key-influencers": placeholders.keyInfluencers,
-  "qa-visual": placeholders.qaVisual,
-  "smart-narrative": placeholders.smartNarrative,
+  "heatmap":            stubs.heatmap,
+  "highlight-table":    stubs.highlightTable,
+  "gantt":              stubs.gantt,
+  "decomposition-tree": stubs.decompositionTree,
+
+  "shape-map":       stubs.shapeMap,
+  "azure-maps":      stubs.azureMaps,
+  "key-influencers": stubs.keyInfluencers,
+  "qa-visual":       stubs.qaVisual,
+  "smart-narrative": stubs.smartNarrative,
 };
 
 export function getGenerator(key: string): ChartGenerator | undefined {
   return generatorMap[key];
-}
-
-export function getAllChartTypes(): ChartTypeMeta[] {
-  return CHART_REGISTRY;
 }

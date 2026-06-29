@@ -1,0 +1,42 @@
+  // dashboard/chartGenerators/theme.ts
+  // Shared palette, font, and grid helpers injected into D3 chart code.
+
+export const DEFAULT_PALETTE = [
+  "#6366f1","#06b6d4","#10b981","#f59e0b",
+  "#ef4444","#8b5cf6","#ec4899","#3b82f6",
+];
+
+export const DARK_BG    = "#0f1117";
+export const PANEL_BG   = "#1e293b";
+export const BORDER     = "#334155";
+export const TEXT_DIM   = "#94a3b8";
+export const TEXT_MED   = "#cbd5e1";
+export const TEXT_BRIGHT = "#f1f5f9";
+export const GRID_DASH  = "rgba(148,163,184,0.15)";
+
+export function paletteSnippet(custom?: string[]): string {
+  const colors = custom && custom.length > 0 ? custom : DEFAULT_PALETTE;
+  return `const COLORS = ${JSON.stringify(colors)};`;
+}
+
+export const fmtSnippet = `
+const fmt = v => {
+  if(v==null||isNaN(v)) return "";
+  const n = +v;
+  if(Math.abs(n)>=1e6) return (n/1e6).toFixed(1)+"M";
+  if(Math.abs(n)>=1e3) return (n/1e3).toFixed(1)+"K";
+  return n % 1 === 0 ? String(n) : n.toFixed(2);
+};`.trim();
+
+export const tooltipDiv = `
+const tip = d3.select("body").append("div")
+  .style("position","fixed").style("pointer-events","none")
+  .style("background","${PANEL_BG}").style("border","1px solid ${BORDER}")
+  .style("border-radius","6px").style("padding","6px 10px")
+  .style("font-size","11px").style("color","${TEXT_MED}")
+  .style("opacity",0).style("transition","opacity .12s");
+const showTip = (html, event) => {
+  tip.html(html).style("opacity",1)
+    .style("left",(event.clientX+14)+"px").style("top",(event.clientY-32)+"px");
+};
+const hideTip = () => tip.style("opacity",0);`.trim();
