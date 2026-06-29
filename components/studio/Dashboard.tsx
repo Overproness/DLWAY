@@ -15,7 +15,6 @@ import type {
   DashboardFilters,
 } from "./dashboard/types";
 
-// Field type detection (same as before)
 function detectColType(
   dataset: SharedDataset,
   header: string,
@@ -45,8 +44,8 @@ export function DashboardView({ sharedDataset }: DashboardViewProps) {
   });
 
   const selectedWidget = widgets.find((w) => w.id === selectedId);
+  const isSelected = !!selectedWidget;
 
-  // Derive dimensions and measures from dataset
   const { activeDimensions, activeMeasures } = useMemo(() => {
     if (!sharedDataset)
       return { activeDimensions: [] as Field[], activeMeasures: [] as Field[] };
@@ -93,23 +92,19 @@ export function DashboardView({ sharedDataset }: DashboardViewProps) {
     [],
   );
 
-  // Drag‑and‑drop onto canvas
   const handleCanvasDrop = (e: React.DragEvent) => {
     e.preventDefault();
     const chartKey = e.dataTransfer.getData("application/chart-type");
     if (!chartKey) return;
-
     const canvas = document.getElementById(CANVAS_ID);
     if (!canvas) return;
-
     const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left - 160; // center the widget on cursor
+    const x = e.clientX - rect.left - 160;
     const y = e.clientY - rect.top - 30;
-
     addWidget(chartKey, Math.max(0, x), Math.max(0, y));
   };
 
-  // ── Shelf & Marks handlers (for selected widget) ────────────────────────────
+  // ── Shelf & Marks handlers ──────────────────────────────────────────────────
 
   const handleShelfDrop = useCallback(
     (shelf: "columns" | "rows", field: Field) => {
@@ -157,7 +152,6 @@ export function DashboardView({ sharedDataset }: DashboardViewProps) {
     [selectedId, updateWidget],
   );
 
-  // Update position / size from CanvasWidget
   const updateWidgetPosition = useCallback(
     (id: string, pos: { x: number; y: number }) => {
       updateWidget(id, (w) => ({ ...w, x: pos.x, y: pos.y }));
@@ -167,16 +161,12 @@ export function DashboardView({ sharedDataset }: DashboardViewProps) {
 
   const updateWidgetSize = useCallback(
     (id: string, size: { width: number; height: number }) => {
-      updateWidget(id, (w) => ({
-        ...w,
-        width: size.width,
-        height: size.height,
-      }));
+      updateWidget(id, (w) => ({ ...w, width: size.width, height: size.height }));
     },
     [updateWidget],
   );
 
-  // ── Chart data aggregation per widget ───────────────────────────────────────
+  // ── Chart data aggregation ──────────────────────────────────────────────────
 
   const getWidgetChartData = useCallback(
     (widget: DashboardWidget) => {
@@ -187,12 +177,8 @@ export function DashboardView({ sharedDataset }: DashboardViewProps) {
         (f) => f.type === "dimension",
       )?.id;
       const measureFields = [
-        ...widget.shelves.rows
-          .filter((f) => f.type === "measure")
-          .map((f) => f.id),
-        ...widget.shelves.columns
-          .filter((f) => f.type === "measure")
-          .map((f) => f.id),
+        ...widget.shelves.rows.filter((f) => f.type === "measure").map((f) => f.id),
+        ...widget.shelves.columns.filter((f) => f.type === "measure").map((f) => f.id),
       ];
 
       if (!groupByField || measureFields.length === 0)
@@ -203,15 +189,11 @@ export function DashboardView({ sharedDataset }: DashboardViewProps) {
         const key = String(row[groupByField] ?? "");
         if (!grouped.has(key)) {
           const init: Record<string, number> = {};
-          measureFields.forEach((m) => {
-            init[m] = 0;
-          });
+          measureFields.forEach((m) => { init[m] = 0; });
           grouped.set(key, init);
         }
         const g = grouped.get(key)!;
-        measureFields.forEach((m) => {
-          g[m] += Number(row[m]) || 0;
-        });
+        measureFields.forEach((m) => { g[m] += Number(row[m]) || 0; });
       }
 
       const chartData = Array.from(grouped.entries()).map(([name, vals]) => ({
@@ -224,7 +206,7 @@ export function DashboardView({ sharedDataset }: DashboardViewProps) {
     [sharedDataset],
   );
 
-  // ── Export canvas ───────────────────────────────────────────────────────────
+  // ── Export ──────────────────────────────────────────────────────────────────
 
   const exportCanvas = async () => {
     const node = document.getElementById(CANVAS_ID);
@@ -243,135 +225,122 @@ export function DashboardView({ sharedDataset }: DashboardViewProps) {
   // ── Render ──────────────────────────────────────────────────────────────────
 
   return (
-    <div className="flex-1 flex overflow-hidden">
-      {/* Left: Chart type palette (always visible) */}
+    <div className="flex-1 flex overflow-hidden h-full">
+      {/* Left: Chart type palette — always visible */}
       <ChartTypePalette />
 
-      {/* Center: Canvas + optional FieldList & Shelves */}
-      <div className="flex-1 flex flex-col overflow-hidden">
-        {/* When a widget is selected, show field list and shelves */}
-        {selectedWidget && (
-          <>
-            <div className="flex h-full">
-              {/* Field list (draggable dimensions/measures) */}
-              <FieldList
-                dimensions={activeDimensions}
-                measures={activeMeasures}
-                onDragStart={() => {}}
-              />
-              <div className="flex-1 flex flex-col">
-                {/* Shelves */}
-                <div className="border-b border-studio-border bg-studio-panel">
-                  <div className="border-b border-studio-border">
-                    <Shelf
-                      label="Columns"
-                      fields={selectedWidget.shelves.columns}
-                      onDrop={(f) => handleShelfDrop("columns", f)}
-                      onRemove={(id) => handleShelfRemove("columns", id)}
-                    />
-                  </div>
-                  <Shelf
-                    label="Rows"
-                    fields={selectedWidget.shelves.rows}
-                    onDrop={(f) => handleShelfDrop("rows", f)}
-                    onRemove={(id) => handleShelfRemove("rows", id)}
-                  />
-                </div>
-                {/* Canvas */}
-                <div
-                  id={CANVAS_ID}
-                  className="flex-1 relative overflow-auto bg-studio-bg"
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={handleCanvasDrop}
-                  style={{ minHeight: 400 }}
-                >
-                  {widgets.map((widget) => {
-                    const { chartData, measureKeys, hasConfig } =
-                      getWidgetChartData(widget);
-                    return (
-                      <CanvasWidget
-                        key={widget.id}
-                        widget={widget}
-                        selected={widget.id === selectedId}
-                        onSelect={setSelectedId}
-                        onRemove={removeWidget}
-                        onResizeStop={updateWidgetSize}
-                        onDragStop={updateWidgetPosition}
-                        chartData={chartData}
-                        measureKeys={measureKeys}
-                        hasConfig={hasConfig}
-                        rawRecords={sharedDataset?.records}
-                      />
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          </>
-        )}
-        {/* If no widget selected, still show the empty canvas */}
-        {!selectedWidget && (
-          <div
-            id={CANVAS_ID}
-            className="flex-1 relative overflow-auto bg-studio-bg"
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={handleCanvasDrop}
-            style={{ minHeight: 400 }}
-          >
-            {widgets.length === 0 && (
-              <div className="absolute inset-0 flex items-center justify-center text-muted-foreground">
-                <div className="text-center">
-                  <p className="text-sm">Drag a chart type here</p>
-                  <p className="text-xs text-muted-foreground/60 mt-1">
-                    from the left panel
-                  </p>
-                </div>
-              </div>
-            )}
-            {widgets.map((widget) => {
-              const { chartData, measureKeys, hasConfig } =
-                getWidgetChartData(widget);
-              return (
-                <CanvasWidget
-                  key={widget.id}
-                  widget={widget}
-                  selected={false}
-                  onSelect={setSelectedId}
-                  onRemove={removeWidget}
-                  onResizeStop={updateWidgetSize}
-                  onDragStop={updateWidgetPosition}
-                  chartData={chartData}
-                  measureKeys={measureKeys}
-                  hasConfig={hasConfig}
-                  rawRecords={sharedDataset?.records}
-                />
-              );
-            })}
-          </div>
-        )}
+      {/* FieldList — always in DOM, width animates in/out */}
+      <div
+        className="flex-shrink-0 overflow-hidden transition-all duration-200 ease-in-out h-full"
+        style={{
+          width: isSelected ? "13rem" : "0px",
+          opacity: isSelected ? 1 : 0,
+        }}
+      >
+        {/* Inner div is full width so content doesn't squish during animation */}
+        <div className="w-52 h-full">
+          <FieldList
+            dimensions={activeDimensions}
+            measures={activeMeasures}
+            onDragStart={() => {}}
+          />
+        </div>
       </div>
 
-      {/* Right: MarksPanel (only when a widget is selected) */}
-      {selectedWidget && (
-        <MarksPanel
-          marks={selectedWidget.marks}
-          customPalette={selectedWidget.customPalette}
-          chartType={selectedWidget.chartType}
-          onMarksChange={updateMarks}
-          onPaletteChange={updatePalette}
-          filters={filters}
-          onFiltersChange={setFilters}
-        />
-      )}
+      {/* Center: Shelves + Canvas */}
+      <div className="flex-1 flex flex-col overflow-hidden min-w-0 h-full">
+        {/* Shelves — always in DOM, max-height animates in/out */}
+        <div
+          className="flex-shrink-0 overflow-hidden transition-all duration-200 ease-in-out"
+          style={{
+            maxHeight: isSelected ? "6rem" : "0px",
+            opacity: isSelected ? 1 : 0,
+          }}
+        >
+          <div className="border-b border-studio-border bg-studio-panel">
+            <div className="border-b border-studio-border">
+              <Shelf
+                label="Columns"
+                fields={selectedWidget?.shelves.columns ?? []}
+                onDrop={(f) => handleShelfDrop("columns", f)}
+                onRemove={(id) => handleShelfRemove("columns", id)}
+              />
+            </div>
+            <Shelf
+              label="Rows"
+              fields={selectedWidget?.shelves.rows ?? []}
+              onDrop={(f) => handleShelfDrop("rows", f)}
+              onRemove={(id) => handleShelfRemove("rows", id)}
+            />
+          </div>
+        </div>
 
-      {/* Export button (always visible when widgets exist) */}
+        {/* Canvas */}
+        <div
+          id={CANVAS_ID}
+          className="flex-1 relative overflow-auto bg-studio-bg"
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={handleCanvasDrop}
+          onClick={() => setSelectedId(null)}
+          style={{ minHeight: 400 }}
+        >
+          {widgets.length === 0 && (
+            <div className="absolute inset-0 flex items-center justify-center text-muted-foreground pointer-events-none">
+              <div className="text-center">
+                <p className="text-sm">Drag a chart type here</p>
+                <p className="text-xs text-muted-foreground/60 mt-1">
+                  from the left panel
+                </p>
+              </div>
+            </div>
+          )}
+          {widgets.map((widget) => {
+            const { chartData, measureKeys, hasConfig } = getWidgetChartData(widget);
+            return (
+              <CanvasWidget
+                key={widget.id}
+                widget={widget}
+                selected={widget.id === selectedId}
+                onSelect={(id) => setSelectedId(id)}
+                onRemove={removeWidget}
+                onResizeStop={updateWidgetSize}
+                onDragStop={updateWidgetPosition}
+                chartData={chartData}
+                measureKeys={measureKeys}
+                hasConfig={hasConfig}
+                rawRecords={sharedDataset?.records}
+              />
+            );
+          })}
+        </div>
+      </div>
+
+      {/* MarksPanel — always in DOM, width animates in/out, stays pinned right */}
+      <div
+        className="flex-shrink-0 overflow-hidden transition-all duration-200 ease-in-out h-full"
+        style={{
+          width: isSelected ? "16rem" : "0px",
+          opacity: isSelected ? 1 : 0,
+        }}
+      >
+        {/* Inner div holds full width so panel doesn't squish during animation */}
+        <div className="w-64 h-full">
+          <MarksPanel
+            marks={selectedWidget?.marks ?? { barSize: 40, opacity: 90, showLabels: false, showTooltip: true }}
+            customPalette={selectedWidget?.customPalette}
+            chartType={selectedWidget?.chartType ?? "line"}
+            onMarksChange={updateMarks}
+            onPaletteChange={updatePalette}
+            filters={filters}
+            onFiltersChange={setFilters}
+          />
+        </div>
+      </div>
+
+      {/* Export button */}
       {widgets.length > 0 && (
-        <div className="fixed bottom-6 right-6 z-50">
-          <Button
-            onClick={exportCanvas}
-            size="sm"
-            className="gap-1.5 shadow-lg"
-          >
+        <div className="fixed bottom-12 right-6 z-50">
+          <Button onClick={exportCanvas} size="sm" className="gap-1.5 shadow-lg">
             <Download className="h-4 w-4" /> Export PNG
           </Button>
         </div>
