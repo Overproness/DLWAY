@@ -30,6 +30,7 @@ const fmt = v => {
 
 export const tooltipDiv = `
 const tip = d3.select("body").append("div")
+  .attr("class","d3-tooltip")
   .style("position","fixed").style("pointer-events","none")
   .style("background","${PANEL_BG}").style("border","1px solid ${BORDER}")
   .style("border-radius","6px").style("padding","6px 10px")

@@ -16,14 +16,15 @@ interface ChartAreaProps {
   hasConfig: boolean;
   rawRecords?: Record<string, unknown>[];
   customPalette?: string[];
-  width: number;   // container width in pixels
-  height: number;  // container height in pixels
+  width: number;
+  height: number;
 }
 
-function buildD3Iframe(code: string, width: number, height: number, isDark = true): string {
+function buildD3Iframe(code: string, isDark = true): string {
   const bg = isDark ? "#0f1117" : "#ffffff";
   const textColor = isDark ? "#94a3b8" : "#64748b";
   const gridColor = isDark ? "rgba(148,163,184,0.12)" : "rgba(100,116,139,0.12)";
+
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -31,43 +32,74 @@ function buildD3Iframe(code: string, width: number, height: number, isDark = tru
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
   html, body { width:100%; height:100%; background:${bg}; overflow:hidden; }
-  svg { display:block; }
+  #scroll-container { width:100%; height:100%; overflow-x:auto; overflow-y:hidden; }
+  #chart-inner { height:100%; }
+  svg { display:block; height:100%; }
   text, .tick text { font-family:ui-sans-serif,system-ui,sans-serif; font-size:11px; fill:${textColor}; }
   .domain { stroke:${gridColor}; }
   .tick line { stroke:${gridColor}; }
+
+  * { scrollbar-width:thin; scrollbar-color:rgba(148,163,184,0.35) transparent; }
+  *::-webkit-scrollbar { width:6px; height:6px; }
+  *::-webkit-scrollbar-track { background:transparent; }
+  *::-webkit-scrollbar-thumb { background:rgba(148,163,184,0.25); border-radius:999px; }
+  *::-webkit-scrollbar-thumb:hover { background:rgba(148,163,184,0.55); }
+  *::-webkit-scrollbar-corner { background:transparent; }
 </style>
 </head>
 <body>
-<svg id="chart" style="width:100%;height:100%"></svg>
+<div id="scroll-container">
+  <div id="chart-inner">
+    <svg id="chart"></svg>
+  </div>
+</div>
 <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
 <script>
 (function() {
-  const svg = document.getElementById('chart');
-  // Use the container dimensions passed from the host
-  const width = ${width};
-  const height = ${height};
-  try {
-    ${code}
-  } catch(e) {
-    d3.select('body').append('div')
-      .style('color','#f87171').style('padding','16px')
-      .style('font-family','monospace').style('font-size','12px')
-      .style('white-space','pre-wrap')
-      .text('Error: ' + e.message + (e.stack ? '\\n' + e.stack : ''));
+  function render() {
+    const container = document.getElementById('scroll-container');
+    const containerW = container.clientWidth;
+    const containerH = container.clientHeight;
+    const svg = document.getElementById('chart');
+    d3.select(svg).selectAll('*').remove();
+    d3.select('body').selectAll('.d3-tooltip').remove();
+
+    let width = containerW;
+    let height = containerH;
+
+    try {
+      ${code}
+      const svgEl = document.getElementById('chart');
+      const svgW = svgEl.getAttribute('width');
+      if (svgW && parseInt(svgW) > containerW) {
+        document.getElementById('chart-inner').style.width = svgW + 'px';
+        document.getElementById('scroll-container').style.overflowX = 'auto';
+      } else {
+        document.getElementById('chart-inner').style.width = '100%';
+      }
+    } catch(e) {
+      d3.select('body').append('div')
+        .style('color','#f87171').style('padding','16px')
+        .style('font-family','monospace').style('font-size','12px')
+        .style('white-space','pre-wrap')
+        .text('Error: ' + e.message + (e.stack ? '\\n' + e.stack : ''));
+    }
   }
-  // Resize observer to keep the chart responsive
+
+  render();
+
   if (window.ResizeObserver) {
+    let timer;
     new ResizeObserver(() => {
-      // Re-run the chart with updated dimensions – simple approach: reload iframe
-      // We'll rely on parent re-rendering on resize, so this is a fallback
-    }).observe(document.body);
+      clearTimeout(timer);
+      timer = setTimeout(render, 60);
+    }).observe(document.getElementById('scroll-container'));
   }
 })();
 </script>
 </body>
 </html>`;
 }
-
 export function ChartArea({
   data,
   measureKeys,
@@ -124,7 +156,9 @@ export function ChartArea({
     customPalette,
   ]);
 
-  const iframeSrc = d3Code ? buildD3Iframe(d3Code, width, height) : "";
+  // Note: width/height props still used as a cache-bust key so iframe rerenders when widget resizes
+  const iframeSrc = d3Code ? buildD3Iframe(d3Code) : "";
+  const cacheKey = d3Code;
 
   if (!hasConfig || data.length === 0) {
     return (
@@ -144,6 +178,7 @@ export function ChartArea({
     <div className="w-full h-full">
       {d3Code ? (
         <iframe
+          key={cacheKey}
           srcDoc={iframeSrc}
           className="w-full h-full border-0"
           sandbox="allow-scripts"

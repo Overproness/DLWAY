@@ -1,5 +1,5 @@
 // dashboard/MarksPanel.tsx
-import { useState, useRef, useEffect } from "react";
+import { useState } from "react";
 import { HexColorPicker } from "react-colorful";
 import {
   Popover,
@@ -52,52 +52,14 @@ export function MarksPanel({
   const [openPickerIndex, setOpenPickerIndex] = useState<number | null>(null);
 
   return (
-    <aside className="w-56 bg-studio-sidebar border-l border-studio-border flex flex-col shrink-0">
-      <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border">
+    // No w-* or shrink-0 here — the animated wrapper in Dashboard.tsx owns sizing
+    <aside className="h-full bg-studio-sidebar border-l border-studio-border flex flex-col">
+      <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border shrink-0">
         Marks
       </div>
       <ScrollArea className="flex-1 p-3">
         <div className="space-y-4">
-          {/* Chart Type */}
-          <div>
-            <label className="text-[10px] text-muted-foreground mb-1.5 block uppercase tracking-wider">
-              Type
-            </label>
-            <Select
-              value={chartType}
-              onValueChange={(v) => onMarksChange({ ...marks })}
-            >
-              <SelectTrigger className="h-7 text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {CHART_CATEGORIES.map((cat) => {
-                  const charts = allTypes.filter(
-                    (c: ChartTypeMeta) => c.category === cat,
-                  );
-                  if (charts.length === 0) return null;
-                  return (
-                    <SelectGroup key={cat}>
-                      <SelectLabel className="text-[9px] uppercase tracking-wider text-muted-foreground/60">
-                        {cat}
-                      </SelectLabel>
-                      {charts.map((ct: ChartTypeMeta) => (
-                        <SelectItem
-                          key={ct.key}
-                          value={ct.key}
-                          className="text-xs"
-                        >
-                          {ct.label}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  );
-                })}
-              </SelectContent>
-            </Select>
-          </div>
-
-          {/* Bar Size – only relevant for some types */}
+          {/* Bar Size */}
           {(chartType === "column" ||
             chartType === "clustered-column" ||
             chartType === "stacked-column") && (
@@ -182,6 +144,7 @@ export function MarksPanel({
               </Button>
             )}
           </div>
+
           {/* Labels */}
           <div className="border-t border-studio-border pt-4">
             <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">

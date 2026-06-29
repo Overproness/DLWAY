@@ -30,7 +30,7 @@ export function CanvasWidget({
   hasConfig,
   rawRecords,
 }: CanvasWidgetProps) {
-  const handleClass = "widget-drag-handle"; // used to restrict dragging to the bar
+  const handleClass = "widget-drag-handle";
 
   return (
     <Rnd
@@ -46,50 +46,64 @@ export function CanvasWidget({
         onDragStop(widget.id, { x: position.x, y: position.y });
       }}
       dragHandleClassName={handleClass}
-      className={`${selected ? "ring-2 ring-primary" : ""}`}
+      className={`group ${selected ? "ring-2 ring-primary" : ""}`}
       style={{ zIndex: selected ? 10 : 1 }}
     >
+      {/* Floating controls — sit above the Rnd box, outside chart flow */}
       <div
-        className="w-full h-full bg-studio-panel rounded-lg border border-studio-border relative overflow-hidden flex flex-col"
-        onClick={() => onSelect(widget.id)}
+        className="absolute -top-3 -right-3 z-20 flex items-center gap-1
+                      opacity-0 group-hover:opacity-100 transition-opacity duration-150"
       >
-        {/* Drag handle / title bar */}
+        {/* Drag pill */}
         <div
-          className={`${handleClass} flex items-center justify-between px-2 py-1 bg-studio-panel border-b border-studio-border shrink-0 cursor-grab active:cursor-grabbing`}
+          className={`${handleClass} flex items-center gap-1 px-2 py-0.5
+                      bg-studio-panel border border-studio-border rounded-full
+                      shadow-lg cursor-grab active:cursor-grabbing select-none`}
         >
-          <div className="flex items-center gap-1">
-            <GripVertical className="h-3 w-3 text-muted-foreground" />
-            <span className="text-[10px] text-muted-foreground">
-              {CHART_REGISTRY.find(c => c.key === widget.chartType)?.label ?? widget.chartType}
-            </span>
-          </div>
-          <button
-            className="p-0.5 rounded hover:bg-destructive/20 text-muted-foreground hover:text-destructive transition-colors"
-            onClick={(e) => {
-              e.stopPropagation();
-              onRemove(widget.id);
-            }}
-          >
-            <X className="h-3 w-3" />
-          </button>
+          <GripVertical className="h-3 w-3 text-muted-foreground" />
+          <span className="text-[9px] text-muted-foreground leading-none">
+            {CHART_REGISTRY.find((c) => c.key === widget.chartType)?.label ??
+              widget.chartType}
+          </span>
         </div>
-        {/* Chart area – fills remaining space */}
-        <div className="flex-1 min-h-0">
-          <ChartArea
-            data={chartData}
-            measureKeys={measureKeys}
-            chartType={widget.chartType}
-            barSize={widget.marks.barSize}
-            opacity={widget.marks.opacity}
-            showLabels={widget.marks.showLabels}
-            showTooltip={widget.marks.showTooltip}
-            hasConfig={hasConfig}
-            rawRecords={rawRecords}
-            customPalette={widget.customPalette}
-            width={widget.width}
-            height={widget.height}
-          />
-        </div>
+
+        {/* Delete button */}
+        <button
+          className="flex items-center justify-center w-5 h-5 rounded-full
+                     bg-studio-panel border border-studio-border shadow-lg
+                     text-muted-foreground hover:text-destructive
+                     hover:bg-destructive/10 transition-colors"
+          onClick={(e) => {
+            e.stopPropagation();
+            onRemove(widget.id);
+          }}
+        >
+          <X className="h-3 w-3" />
+        </button>
+      </div>
+
+      {/* Chart — full area, no title bar stealing space */}
+      <div
+        className="w-full h-full bg-studio-panel rounded-lg border border-studio-border overflow-hidden"
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelect(widget.id);
+        }}
+      >
+        <ChartArea
+          data={chartData}
+          measureKeys={measureKeys}
+          chartType={widget.chartType}
+          barSize={widget.marks.barSize}
+          opacity={widget.marks.opacity}
+          showLabels={widget.marks.showLabels}
+          showTooltip={widget.marks.showTooltip}
+          hasConfig={hasConfig}
+          rawRecords={rawRecords}
+          customPalette={widget.customPalette}
+          width={widget.width}
+          height={widget.height}
+        />
       </div>
     </Rnd>
   );

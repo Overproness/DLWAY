@@ -1,3 +1,4 @@
+// dashboard/FieldList.tsx
 import { GripVertical } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import type { Field } from "./types";
@@ -27,8 +28,9 @@ export function FieldList({ dimensions, measures, onDragStart }: FieldListProps)
   );
 
   return (
-    <aside className="w-52 bg-studio-sidebar border-r border-studio-border flex flex-col shrink-0">
-      <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border">
+    // No w-* or shrink-0 here — the animated wrapper in Dashboard.tsx owns sizing
+    <aside className="h-full bg-studio-sidebar border-r border-studio-border flex flex-col">
+      <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border shrink-0">
         Data
       </div>
       <ScrollArea className="flex-1 p-2">
