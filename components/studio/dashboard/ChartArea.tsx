@@ -1,4 +1,4 @@
-// dashboard/ChartArea.tsx (complete rewrite)
+// dashboard/ChartArea.tsx
 import { useMemo } from "react";
 import { BarChart3 } from "lucide-react";
 import { getGenerator } from "./chartGenerators";
@@ -14,13 +14,13 @@ interface ChartAreaProps {
   showLabels: boolean;
   showTooltip: boolean;
   hasConfig: boolean;
-  // Optional: a shared dataset (passed from Dashboard.tsx)
   rawRecords?: Record<string, unknown>[];
+  customPalette?: string[];
+  width: number;   // container width in pixels
+  height: number;  // container height in pixels
 }
 
-// Build an iframe srcdoc from D3 code – identical to Dashboard's buildIframeSrc
-// (you can import it from a shared utility)
-function buildD3Iframe(code: string, isDark = true): string {
+function buildD3Iframe(code: string, width: number, height: number, isDark = true): string {
   const bg = isDark ? "#0f1117" : "#ffffff";
   const textColor = isDark ? "#94a3b8" : "#64748b";
   const gridColor = isDark ? "rgba(148,163,184,0.12)" : "rgba(100,116,139,0.12)";
@@ -43,8 +43,9 @@ function buildD3Iframe(code: string, isDark = true): string {
 <script>
 (function() {
   const svg = document.getElementById('chart');
-  const width = window.innerWidth;
-  const height = window.innerHeight;
+  // Use the container dimensions passed from the host
+  const width = ${width};
+  const height = ${height};
   try {
     ${code}
   } catch(e) {
@@ -53,6 +54,13 @@ function buildD3Iframe(code: string, isDark = true): string {
       .style('font-family','monospace').style('font-size','12px')
       .style('white-space','pre-wrap')
       .text('Error: ' + e.message + (e.stack ? '\\n' + e.stack : ''));
+  }
+  // Resize observer to keep the chart responsive
+  if (window.ResizeObserver) {
+    new ResizeObserver(() => {
+      // Re-run the chart with updated dimensions – simple approach: reload iframe
+      // We'll rely on parent re-rendering on resize, so this is a fallback
+    }).observe(document.body);
   }
 })();
 </script>
@@ -70,8 +78,10 @@ export function ChartArea({
   showTooltip,
   hasConfig,
   rawRecords,
+  customPalette,
+  width,
+  height,
 }: ChartAreaProps) {
-  // Generate D3 code from the current config
   const d3Code = useMemo(() => {
     if (!hasConfig || data.length === 0) return "";
 
@@ -80,7 +90,7 @@ export function ChartArea({
 
     const config: VisualChartConfig = {
       measureKeys,
-      groupByKey: "name",         // the ChartArea already expects data with "name" property
+      groupByKey: "name",
       colorKey: null,
       sizeKey: null,
       labelKey: "name",
@@ -89,6 +99,7 @@ export function ChartArea({
       showLabels,
       showTooltip,
       isDark: true,
+      palette: customPalette,
     };
 
     try {
@@ -100,9 +111,20 @@ export function ChartArea({
     } catch (e: any) {
       return `// Error generating chart: ${e.message}`;
     }
-  }, [hasConfig, data, chartType, measureKeys, barSize, opacity, showLabels, showTooltip, rawRecords]);
+  }, [
+    hasConfig,
+    data,
+    chartType,
+    measureKeys,
+    barSize,
+    opacity,
+    showLabels,
+    showTooltip,
+    rawRecords,
+    customPalette,
+  ]);
 
-  const iframeSrc = d3Code ? buildD3Iframe(d3Code) : "";
+  const iframeSrc = d3Code ? buildD3Iframe(d3Code, width, height) : "";
 
   if (!hasConfig || data.length === 0) {
     return (

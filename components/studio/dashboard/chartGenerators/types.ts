@@ -12,11 +12,12 @@ export interface VisualChartConfig {
   showLabels?: boolean;
   showTooltip?: boolean;
   isDark?: boolean;
+  palette?: string[]; 
 }
 
 export interface ChartDataRow {
   name: string;
-  [key: string]: unknown;
+  [key: string]: string | number;
 }
 
 export type ChartGenerator = (
