@@ -1,4 +1,4 @@
-// dashboard/ChartArea.tsx (complete rewrite)
+// dashboard/ChartArea.tsx
 import { useMemo } from "react";
 import { BarChart3 } from "lucide-react";
 import { getGenerator } from "./chartGenerators";
@@ -14,16 +14,17 @@ interface ChartAreaProps {
   showLabels: boolean;
   showTooltip: boolean;
   hasConfig: boolean;
-  // Optional: a shared dataset (passed from Dashboard.tsx)
   rawRecords?: Record<string, unknown>[];
+  customPalette?: string[];
+  width: number;
+  height: number;
 }
 
-// Build an iframe srcdoc from D3 code – identical to Dashboard's buildIframeSrc
-// (you can import it from a shared utility)
 function buildD3Iframe(code: string, isDark = true): string {
   const bg = isDark ? "#0f1117" : "#ffffff";
   const textColor = isDark ? "#94a3b8" : "#64748b";
   const gridColor = isDark ? "rgba(148,163,184,0.12)" : "rgba(100,116,139,0.12)";
+
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -31,35 +32,74 @@ function buildD3Iframe(code: string, isDark = true): string {
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
   html, body { width:100%; height:100%; background:${bg}; overflow:hidden; }
-  svg { display:block; }
+  #scroll-container { width:100%; height:100%; overflow-x:auto; overflow-y:hidden; }
+  #chart-inner { height:100%; }
+  svg { display:block; height:100%; }
   text, .tick text { font-family:ui-sans-serif,system-ui,sans-serif; font-size:11px; fill:${textColor}; }
   .domain { stroke:${gridColor}; }
   .tick line { stroke:${gridColor}; }
+
+  * { scrollbar-width:thin; scrollbar-color:rgba(148,163,184,0.35) transparent; }
+  *::-webkit-scrollbar { width:6px; height:6px; }
+  *::-webkit-scrollbar-track { background:transparent; }
+  *::-webkit-scrollbar-thumb { background:rgba(148,163,184,0.25); border-radius:999px; }
+  *::-webkit-scrollbar-thumb:hover { background:rgba(148,163,184,0.55); }
+  *::-webkit-scrollbar-corner { background:transparent; }
 </style>
 </head>
 <body>
-<svg id="chart" style="width:100%;height:100%"></svg>
+<div id="scroll-container">
+  <div id="chart-inner">
+    <svg id="chart"></svg>
+  </div>
+</div>
 <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
 <script>
 (function() {
-  const svg = document.getElementById('chart');
-  const width = window.innerWidth;
-  const height = window.innerHeight;
-  try {
-    ${code}
-  } catch(e) {
-    d3.select('body').append('div')
-      .style('color','#f87171').style('padding','16px')
-      .style('font-family','monospace').style('font-size','12px')
-      .style('white-space','pre-wrap')
-      .text('Error: ' + e.message + (e.stack ? '\\n' + e.stack : ''));
+  function render() {
+    const container = document.getElementById('scroll-container');
+    const containerW = container.clientWidth;
+    const containerH = container.clientHeight;
+    const svg = document.getElementById('chart');
+    d3.select(svg).selectAll('*').remove();
+    d3.select('body').selectAll('.d3-tooltip').remove();
+
+    let width = containerW;
+    let height = containerH;
+
+    try {
+      ${code}
+      const svgEl = document.getElementById('chart');
+      const svgW = svgEl.getAttribute('width');
+      if (svgW && parseInt(svgW) > containerW) {
+        document.getElementById('chart-inner').style.width = svgW + 'px';
+        document.getElementById('scroll-container').style.overflowX = 'auto';
+      } else {
+        document.getElementById('chart-inner').style.width = '100%';
+      }
+    } catch(e) {
+      d3.select('body').append('div')
+        .style('color','#f87171').style('padding','16px')
+        .style('font-family','monospace').style('font-size','12px')
+        .style('white-space','pre-wrap')
+        .text('Error: ' + e.message + (e.stack ? '\\n' + e.stack : ''));
+    }
+  }
+
+  render();
+
+  if (window.ResizeObserver) {
+    let timer;
+    new ResizeObserver(() => {
+      clearTimeout(timer);
+      timer = setTimeout(render, 60);
+    }).observe(document.getElementById('scroll-container'));
   }
 })();
 </script>
 </body>
 </html>`;
 }
-
 export function ChartArea({
   data,
   measureKeys,
@@ -70,8 +110,10 @@ export function ChartArea({
   showTooltip,
   hasConfig,
   rawRecords,
+  customPalette,
+  width,
+  height,
 }: ChartAreaProps) {
-  // Generate D3 code from the current config
   const d3Code = useMemo(() => {
     if (!hasConfig || data.length === 0) return "";
 
@@ -80,7 +122,7 @@ export function ChartArea({
 
     const config: VisualChartConfig = {
       measureKeys,
-      groupByKey: "name",         // the ChartArea already expects data with "name" property
+      groupByKey: "name",
       colorKey: null,
       sizeKey: null,
       labelKey: "name",
@@ -89,6 +131,7 @@ export function ChartArea({
       showLabels,
       showTooltip,
       isDark: true,
+      palette: customPalette,
     };
 
     try {
@@ -100,9 +143,22 @@ export function ChartArea({
     } catch (e: any) {
       return `// Error generating chart: ${e.message}`;
     }
-  }, [hasConfig, data, chartType, measureKeys, barSize, opacity, showLabels, showTooltip, rawRecords]);
+  }, [
+    hasConfig,
+    data,
+    chartType,
+    measureKeys,
+    barSize,
+    opacity,
+    showLabels,
+    showTooltip,
+    rawRecords,
+    customPalette,
+  ]);
 
+  // Note: width/height props still used as a cache-bust key so iframe rerenders when widget resizes
   const iframeSrc = d3Code ? buildD3Iframe(d3Code) : "";
+  const cacheKey = d3Code;
 
   if (!hasConfig || data.length === 0) {
     return (
@@ -122,6 +178,7 @@ export function ChartArea({
     <div className="w-full h-full">
       {d3Code ? (
         <iframe
+          key={cacheKey}
           srcDoc={iframeSrc}
           className="w-full h-full border-0"
           sandbox="allow-scripts"

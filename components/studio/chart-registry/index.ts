@@ -1,7 +1,3 @@
-// chart-registry/index.ts
-// Central registry for all supported chart types.
-// Each entry maps a stable key → display label, category, D3 template key, and icon name.
-
 export type ChartCategory =
   | "comparison"
   | "distribution"
@@ -13,12 +9,13 @@ export type ChartCategory =
   | "tabular";
 
 export interface ChartTypeMeta {
-  key: string;           // stable id used in state / URL
-  label: string;         // human-readable name
+  key: string;
+  label: string;
   category: ChartCategory;
-  templateKey: string;   // key into D3_TEMPLATES
-  iconName: string;      // lucide icon name (used in ChartTypePicker)
-  description: string;   // tooltip / helper text
+  templateKey: string;
+  iconName: string;
+  description: string;
+  comingSoon?: boolean;
 }
 
 export const CHART_REGISTRY: ChartTypeMeta[] = [
@@ -28,224 +25,261 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     label: "Table",
     category: "tabular",
     templateKey: "table",
-    iconName: "Table",
+    iconName: "table",
     description: "Raw data in rows and columns.",
+    comingSoon: true,
   },
   {
     key: "matrix",
-    label: "Matrix / Crosstab",
+    label: "Matrix",
     category: "tabular",
     templateKey: "matrix",
-    iconName: "LayoutGrid",
+    iconName: "matrix",
     description: "Cross-tabulation of two dimensions.",
+    comingSoon: true,
   },
   {
     key: "highlight-table",
     label: "Highlight Table",
     category: "tabular",
     templateKey: "highlight_table",
-    iconName: "PaintBucket",
+    iconName: "highlight-table",
     description: "Table with color-encoded cell values.",
+    comingSoon: true,
   },
 
   // ── Comparison ─────────────────────────────────────────────────────────────
   {
     key: "column",
-    label: "Column Chart",
+    label: "Column",
     category: "comparison",
     templateKey: "bar",
-    iconName: "BarChart2",
+    iconName: "column",
     description: "Vertical bars for comparing categories.",
+    comingSoon: true,
   },
   {
     key: "bar",
-    label: "Side-by-Side Bar Chart",
+    label: "Bar",
     category: "comparison",
     templateKey: "bar_horizontal",
-    iconName: "AlignLeft",
+    iconName: "bar",
     description: "Horizontal bars; good for long category labels.",
+    comingSoon: true,
   },
   {
-    key: "clustered-bar",
-    label: "Clustered Bar Chart",
+    key: "line",
+    label: "Line",
     category: "comparison",
-    templateKey: "clustered_bar",
-    iconName: "BarChart",
-    description: "Grouped horizontal bars for multi-series comparison.",
+    templateKey: "line",
+    iconName: "line",
+    description: "Trend over continuous axis.",
   },
   {
     key: "clustered-column",
-    label: "Clustered Column Chart",
+    label: "Clustered Column",
     category: "comparison",
     templateKey: "clustered_column",
-    iconName: "BarChart2",
+    iconName: "clustered-column",
     description: "Grouped vertical bars for multi-series comparison.",
+    comingSoon: true,
+  },
+  {
+    key: "clustered-bar",
+    label: "Clustered Bar",
+    category: "comparison",
+    templateKey: "clustered_bar",
+    iconName: "clustered-bar",
+    description: "Grouped horizontal bars for multi-series comparison.",
+    comingSoon: true,
   },
   {
     key: "dual-line",
-    label: "Dual Line Chart",
+    label: "Dual Line",
     category: "comparison",
     templateKey: "dual_line",
-    iconName: "TrendingUp",
+    iconName: "dual-line",
     description: "Two line series on independent Y-axes.",
-  },
-  {
-    key: "bullet",
-    label: "Bullet Graph",
-    category: "comparison",
-    templateKey: "bullet",
-    iconName: "Minus",
-    description: "Compact bar vs target vs qualitative range.",
+    comingSoon: true,
   },
   {
     key: "combo",
-    label: "Combo Chart (Line + Column)",
+    label: "Combo",
     category: "comparison",
     templateKey: "combo",
-    iconName: "Activity",
+    iconName: "combo",
     description: "Overlays a line series on bar columns.",
+    comingSoon: true,
+  },
+  {
+    key: "bullet",
+    label: "Bullet",
+    category: "comparison",
+    templateKey: "bullet",
+    iconName: "bullet",
+    description: "Compact bar vs target vs qualitative range.",
+    comingSoon: true,
   },
 
   // ── Distribution ───────────────────────────────────────────────────────────
+  {
+    key: "scatter",
+    label: "Scatter",
+    category: "distribution",
+    templateKey: "scatter",
+    iconName: "scatter",
+    description: "X/Y scatter with optional bubble size encoding.",
+    comingSoon: true,
+  },
   {
     key: "histogram",
     label: "Histogram",
     category: "distribution",
     templateKey: "histogram",
-    iconName: "BarChartHorizontal",
+    iconName: "histogram",
     description: "Frequency distribution of a numeric variable.",
+    comingSoon: true,
   },
   {
     key: "boxplot",
-    label: "Box-and-Whisker Plot",
+    label: "Box Plot",
     category: "distribution",
     templateKey: "boxplot",
-    iconName: "BoxSelect",
+    iconName: "boxplot",
     description: "Five-number summary of distributions.",
-  },
-  {
-    key: "scatter",
-    label: "Bubble Chart",
-    category: "distribution",
-    templateKey: "scatter",
-    iconName: "Circle",
-    description: "X/Y scatter with optional bubble size encoding.",
+    comingSoon: true,
   },
   {
     key: "packed-bubble",
-    label: "Packed Bubble Chart",
+    label: "Packed Bubble",
     category: "distribution",
     templateKey: "packed_bubble",
-    iconName: "CircleDot",
+    iconName: "packed-bubble",
     description: "Circles sized by value, packed together.",
-  },
-  {
-    key: "circle-view",
-    label: "Circle View",
-    category: "distribution",
-    templateKey: "circle_view",
-    iconName: "Disc",
-    description: "Equal-sized circles arranged by category.",
-  },
-  {
-    key: "side-by-side-circle",
-    label: "Side-by-Side Circle Chart",
-    category: "distribution",
-    templateKey: "side_by_side_circle",
-    iconName: "Layers",
-    description: "Circle views arranged side by side for comparison.",
+    comingSoon: true,
   },
 
   // ── Composition ────────────────────────────────────────────────────────────
   {
+    key: "donut",
+    label: "Donut",
+    category: "composition",
+    templateKey: "pie",
+    iconName: "donut",
+    description: "Part-to-whole proportions in a ring.",
+    comingSoon: true,
+  },
+  {
     key: "stacked-column",
-    label: "Stacked Column Chart",
+    label: "Stacked Column",
     category: "composition",
     templateKey: "stacked_column",
-    iconName: "LayoutList",
+    iconName: "stacked-column",
     description: "Stacked vertical bars showing part-to-whole.",
+    comingSoon: true,
   },
   {
     key: "stacked-bar-100",
-    label: "100% Stacked Bar Chart",
+    label: "100% Stacked Bar",
     category: "composition",
     templateKey: "stacked_bar_100",
-    iconName: "Percent",
+    iconName: "stacked-bar-100",
     description: "Horizontal bars normalized to 100%.",
+    comingSoon: true,
   },
   {
     key: "stacked-column-100",
-    label: "100% Stacked Column Chart",
+    label: "100% Stacked Col",
     category: "composition",
     templateKey: "stacked_column_100",
-    iconName: "Percent",
+    iconName: "stacked-column-100",
     description: "Vertical bars normalized to 100%.",
+    comingSoon: true,
   },
   {
     key: "stacked-area",
-    label: "Stacked Area Chart",
+    label: "Area",
     category: "composition",
     templateKey: "area",
-    iconName: "AreaChart",
+    iconName: "stacked-area",
     description: "Stacked layers showing volume over time.",
+    comingSoon: true,
   },
   {
     key: "treemap",
     label: "Treemap",
     category: "composition",
     templateKey: "treemap",
-    iconName: "SquareStack",
+    iconName: "treemap",
     description: "Nested rectangles sized by measure.",
-  },
-  {
-    key: "donut",
-    label: "Donut Chart",
-    category: "composition",
-    templateKey: "pie",
-    iconName: "PieChart",
-    description: "Part-to-whole proportions in a ring.",
-  },
-  {
-    key: "ribbon",
-    label: "Ribbon Chart",
-    category: "composition",
-    templateKey: "ribbon",
-    iconName: "Share2",
-    description: "Flow between categories (Chord / Sankey-lite).",
+    comingSoon: true,
   },
   {
     key: "funnel",
-    label: "Funnel Chart",
+    label: "Funnel",
     category: "composition",
     templateKey: "funnel",
-    iconName: "Filter",
+    iconName: "funnel",
     description: "Progressive reduction through stages.",
+    comingSoon: true,
   },
   {
     key: "waterfall",
-    label: "Waterfall Chart",
+    label: "Waterfall",
     category: "composition",
     templateKey: "waterfall",
-    iconName: "TrendingDown",
+    iconName: "waterfall",
     description: "Running total with positive/negative increments.",
+    comingSoon: true,
   },
 
   // ── Relationship ───────────────────────────────────────────────────────────
   {
-    key: "heatmap",
-    label: "Heat Map",
+    key: "scatter-plot",
+    label: "Scatter Plot",
     category: "relationship",
-    templateKey: "heatmap",
-    iconName: "Thermometer",
-    description: "Color-encoded matrix of two dimensions.",
+    templateKey: "scatter",
+    iconName: "scatter",
+    description: "Correlations between two numeric variables.",
+    comingSoon: true,
   },
   {
+    key: "heatmap",
+    label: "Heatmap",
+    category: "relationship",
+    templateKey: "heatmap",
+    iconName: "heatmap",
+    description: "Color-encoded matrix of two dimensions.",
+    comingSoon: true,
+  },
+  {
+    key: "decomposition-tree",
+    label: "Decomp. Tree",
+    category: "relationship",
+    templateKey: "decomposition_tree",
+    iconName: "decomposition-tree",
+    description: "Drill-down tree for root-cause analysis.",
+    comingSoon: true,
+  },
+
+  // ── Flow ───────────────────────────────────────────────────────────────────
+  {
     key: "gantt",
-    label: "Gantt Chart",
+    label: "Gantt",
     category: "flow",
     templateKey: "gantt",
-    iconName: "CalendarRange",
+    iconName: "gantt",
     description: "Task durations on a timeline.",
+    comingSoon: true,
+  },
+  {
+    key: "ribbon",
+    label: "Ribbon",
+    category: "flow",
+    templateKey: "ribbon",
+    iconName: "ribbon",
+    description: "Flow between categories.",
+    comingSoon: true,
   },
 
   // ── Geographic ─────────────────────────────────────────────────────────────
@@ -254,102 +288,70 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     label: "Symbol Map",
     category: "geographic",
     templateKey: "symbol_map",
-    iconName: "MapPin",
+    iconName: "symbol-map",
     description: "Sized / colored symbols at geographic coordinates.",
+    comingSoon: true,
   },
   {
     key: "choropleth",
-    label: "Filled Map (Choropleth)",
+    label: "Choropleth",
     category: "geographic",
     templateKey: "choropleth",
-    iconName: "Map",
+    iconName: "choropleth",
     description: "Regions filled by measure value.",
+    comingSoon: true,
   },
   {
     key: "density-map",
     label: "Density Map",
     category: "geographic",
     templateKey: "density_map",
-    iconName: "Waves",
+    iconName: "density-map",
     description: "Heatmap overlay on a geographic base.",
-  },
-  {
-    key: "polygon-map",
-    label: "Polygon Map",
-    category: "geographic",
-    templateKey: "polygon_map",
-    iconName: "Pentagon",
-    description: "Custom polygon regions drawn from GeoJSON.",
+    comingSoon: true,
   },
 
-  // ── KPI / Cards ────────────────────────────────────────────────────────────
+  // ── KPI ────────────────────────────────────────────────────────────────────
   {
     key: "card",
     label: "Card",
     category: "kpi",
     templateKey: "card",
-    iconName: "CreditCard",
+    iconName: "card",
     description: "Single large KPI value.",
-  },
-  {
-    key: "multi-row-card",
-    label: "Multi-row Card",
-    category: "kpi",
-    templateKey: "multi_row_card",
-    iconName: "Rows",
-    description: "Grid of KPI tiles.",
+    comingSoon: true,
   },
   {
     key: "kpi",
     label: "KPI",
     category: "kpi",
     templateKey: "kpi",
-    iconName: "TrendingUp",
+    iconName: "kpi",
     description: "Value with comparison to a target or prior period.",
+    comingSoon: true,
   },
   {
     key: "gauge",
     label: "Gauge",
     category: "kpi",
     templateKey: "gauge",
-    iconName: "Gauge",
+    iconName: "gauge",
     description: "Arc dial showing progress toward a target.",
-  },
-
-  // ── Analytical ─────────────────────────────────────────────────────────────
-  {
-    key: "decomposition-tree",
-    label: "Decomposition Tree",
-    category: "relationship",
-    templateKey: "decomposition_tree",
-    iconName: "GitBranch",
-    description: "Drill-down tree for root-cause analysis.",
+    comingSoon: true,
   },
   {
-    key: "line",
-    label: "Line Chart",
-    category: "comparison",
-    templateKey: "line",
-    iconName: "TrendingUp",
-    description: "Trend over continuous axis.",
-  },
-  {
-    key: "scatter-plot",
-    label: "Scatter Plot",
-    category: "relationship",
-    templateKey: "scatter",
-    iconName: "ScatterChart",
-    description: "Correlations between two numeric variables.",
+    key: "multi-row-card",
+    label: "Multi-row Card",
+    category: "kpi",
+    templateKey: "multi_row_card",
+    iconName: "multi-row-card",
+    description: "Grid of KPI tiles.",
+    comingSoon: true,
   },
 ];
 
-// Lookup helpers
 export const CHART_BY_KEY = Object.fromEntries(
   CHART_REGISTRY.map((c) => [c.key, c])
-) as Record<string, ChartTypeMeta>;
-
-export const CHART_BY_TEMPLATE = Object.fromEntries(
-  CHART_REGISTRY.map((c) => [c.templateKey, c])
 ) as Record<string, ChartTypeMeta>;
 
 export const CHART_CATEGORIES = [
@@ -357,8 +359,8 @@ export const CHART_CATEGORIES = [
   "distribution",
   "composition",
   "relationship",
-  "geographic",
   "flow",
+  "geographic",
   "kpi",
   "tabular",
 ] as const;
