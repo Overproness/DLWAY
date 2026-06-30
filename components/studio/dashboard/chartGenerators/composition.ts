@@ -254,7 +254,8 @@ g.append("g").selectAll("path").data(chord).join("path").attr("d",ribbonGen)
 
 export const funnel: ChartGenerator = (data, _raw, cfg) => {
   const key = cfg.measureKeys[0] ?? "value";
-  const sorted = [...data].sort((a, b) => (+b[key as string] || 0) - (+a[key as string] || 0));
+  const valueOf = (row: ChartDataRow) => Number((row as Record<string, unknown>)[key]) || 0;
+  const sorted = [...data].sort((a, b) => valueOf(b) - valueOf(a));
   return `
 ${paletteSnippet}
 ${fmtSnippet}
@@ -331,3 +332,4 @@ wfData.forEach((d,i)=>{
 });
 `.trim();
 };
+
