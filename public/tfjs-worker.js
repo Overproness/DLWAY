@@ -284,6 +284,7 @@ async function dlwaySerializeModel(model, meta) {
     weightSpecs: captured.weightSpecs || [],
     weightDataBase64: dlwayArrayBufferToBase64(weightData),
     trainingState: meta.trainingState,
+    prepFlow: meta.prepFlow,
   };
 }
 

@@ -21,6 +21,7 @@ import {
   // Puzzle, // Extensions module disabled — see ExtensionsView import below
   Sparkles,
   FolderKanban,
+  Workflow,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -39,6 +40,7 @@ import { AccountPanel } from "@/components/studio/AccountPanel";
 import { SettingsPanel } from "@/components/studio/SettingsPanel";
 import { StatusBar } from "@/components/studio/StatusBar";
 import { SourceControlView } from "@/components/studio/SourceControl";
+import { PrepFlowPanel } from "@/components/studio/PrepFlowPanel";
 // Extensions module temporarily disabled — import { ExtensionsView } from "@/components/studio/Extensions";
 import { CommandPalette } from "@/components/studio/editor/CommandPalette";
 import {
@@ -75,6 +77,7 @@ type StudioView =
   | "search"
   | "model"
   | "data"
+  | "prepflow"
   | "dashboard"
   | "deploy"
   | "user"
@@ -288,6 +291,7 @@ const sidebarIcons: { id: StudioView; icon: typeof Code; label: string }[] = [
   // { id: "extensions", icon: Puzzle, label: `Extensions (${cmdKey}⇧X)` }, // Extensions module disabled
   { id: "model", icon: Boxes, label: "Model Builder" },
   { id: "data", icon: Database, label: "Data Hub" },
+  { id: "prepflow", icon: Workflow, label: "PrepFlow (Preprocessing)" },
   { id: "dashboard", icon: BarChart3, label: "Dashboard" },
   { id: "deploy", icon: Rocket, label: "Deployment" },
 ];
@@ -968,6 +972,12 @@ const Studio = () => {
               dataRegistry={dataRegistry}
               onDataRegistryChange={setDataRegistry}
             />
+          </div>
+          <div
+            style={{ display: activeView === "prepflow" ? "flex" : "none" }}
+            className="flex-1 flex-col overflow-hidden h-full"
+          >
+            <PrepFlowPanel />
           </div>
           <div
             style={{ display: activeView === "dashboard" ? "flex" : "none" }}

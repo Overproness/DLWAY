@@ -6,6 +6,7 @@ import { preprocessImage } from "./preprocessing/imagePreprocess";
 import { preprocessText, DEFAULT_TEXT_TOKENIZER } from "./preprocessing/textPreprocess";
 import { preprocessTabular } from "./preprocessing/tabularPreprocess";
 import { formatModelOutput, type FormattedResult } from "./postprocessing";
+import { applyPrepFlow } from "./preprocessing/inferencePipelineAdapter";
 
 // Unifying abstraction both deployment kinds funnel through — keeps
 // Deployment.tsx's UI agnostic to which runtime is actually behind a
@@ -62,9 +63,17 @@ export async function runInference(
         artifact.tokenizer ?? DEFAULT_TEXT_TOKENIZER,
       );
       break;
-    case "tabular":
-      inputTensor = preprocessTabular(input.values, artifact.inputShape, artifact.featureNames);
+    case "tabular": {
+      let tabularValues: Record<string, number> = input.values;
+      if (artifact.prepFlow) {
+        const processed = applyPrepFlow(artifact.prepFlow, input.values as Record<string, unknown>);
+        tabularValues = Object.fromEntries(
+          Object.entries(processed).map(([k, v]) => [k, v != null ? Number(v) : 0])
+        );
+      }
+      inputTensor = preprocessTabular(tabularValues, artifact.inputShape, artifact.featureNames);
       break;
+    }
     default:
       throw new Error(`This model doesn't support "${input.type}" input — it expects ${artifact.modality.input}.`);
   }
