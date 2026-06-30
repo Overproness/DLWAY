@@ -43,7 +43,7 @@ const phoneticFingerprint: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "String columns", default: [] },
+      columns: { type: "multiselect", label: "String columns", default: [], columnRole: "input", acceptedColumnTypes: ["string"] },
       algorithm: { type: "select", label: "Algorithm", enum: ["soundex", "metaphone"], default: "soundex" },
       mode: { type: "select", label: "Mode", enum: ["add-column", "cluster"], default: "add-column" },
     },

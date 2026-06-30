@@ -14,7 +14,7 @@ const fillDatetime: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Columns (empty = all datetime)", default: [] },
+      columns: { type: "multiselect", label: "Columns (empty = all datetime)", default: [], columnRole: "input", acceptedColumnTypes: ["datetime", "string"] },
       direction: { type: "select", label: "Fill direction", enum: ["forward", "backward"], default: "forward" },
     },
     required: ["direction"],

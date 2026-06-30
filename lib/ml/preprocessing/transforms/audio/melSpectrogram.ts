@@ -52,7 +52,7 @@ const melSpectrogram: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      column: { type: "columns", label: "Waveform column (JSON float array)", required: true },
+      column: { type: "columns", label: "Waveform column (JSON float array)", required: true, columnRole: "input", acceptedColumnTypes: ["string"], minColumns: 1, maxColumns: 1 },
       sampleRate: { type: "number", label: "Sample rate (Hz)", default: 16000 },
       frameLength: { type: "number", label: "FFT frame length (samples)", default: 512 },
       hopLength: { type: "number", label: "Hop length (samples)", default: 160 },

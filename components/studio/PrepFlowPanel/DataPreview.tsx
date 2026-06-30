@@ -1,6 +1,7 @@
 "use client";
 import { usePrepFlowStore } from "../../../lib/ml/preprocessing/prepFlowStore";
 import type { DataFrame } from "../../../lib/ml/preprocessing/types";
+import { ColumnTypeIcon } from "./ColumnTypeIcon";
 
 const PREVIEW_ROWS = 20;
 
@@ -8,6 +9,8 @@ interface TableProps { df: DataFrame; changedCols?: Set<string>; droppedCols?: S
 
 function DataTable({ df, changedCols, droppedCols, addedCols, isOutput }: TableProps) {
   const rows = Math.min(df.rowCount, PREVIEW_ROWS);
+  const inputSchema = usePrepFlowStore(s => s.inputSchema);
+  const schemaMap = new Map(inputSchema?.columns.map((column) => [column.name, column]) ?? []);
 
   return (
     <div className="overflow-auto max-h-64 border rounded text-xs">
@@ -32,6 +35,15 @@ function DataTable({ df, changedCols, droppedCols, addedCols, isOutput }: TableP
                 </th>
               );
             })}
+          </tr>
+          <tr className="bg-muted/40">
+            <th className="px-2 py-1 text-left text-[10px] font-normal text-muted-foreground">type</th>
+            {df.columns.map(col => (
+              <th key={`${col.name}-type`} className="px-2 py-1 text-left text-[10px] font-normal text-muted-foreground">
+                <ColumnTypeIcon type={schemaMap.get(col.name)?.type ?? col.type} />
+                {schemaMap.get(col.name)?.type ?? col.type}
+              </th>
+            ))}
           </tr>
         </thead>
         <tbody>

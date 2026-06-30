@@ -41,7 +41,7 @@ const bin: Transform<Params, State> = {
     properties: {
       method: { type: "select", label: "Method", enum: ["equiwidth", "equidepth"], default: "equiwidth" },
       bins: { type: "number", label: "Number of bins", minimum: 2, maximum: 100, default: 5 },
-      columns: { type: "multiselect", label: "Columns (empty = all numeric)", default: [] },
+      columns: { type: "multiselect", label: "Columns (empty = all numeric)", default: [], columnRole: "input", acceptedColumnTypes: ["float64", "int64"] },
       returnType: { type: "select", label: "Output type", enum: ["integer", "label"], default: "integer" },
     },
     required: ["method", "bins"],

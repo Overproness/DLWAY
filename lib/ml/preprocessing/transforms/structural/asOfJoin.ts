@@ -26,9 +26,9 @@ const asOfJoin: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      leftTimestampColumn: { type: "columns", label: "Left timestamp column", required: true },
+      leftTimestampColumn: { type: "columns", label: "Left timestamp column", required: true, columnRole: "input", acceptedColumnTypes: ["datetime", "string"], minColumns: 1, maxColumns: 1 },
       rightTimestampColumn: { type: "string", label: "Right timestamp column name", required: true },
-      rightColumns: { type: "multiselect", label: "Right columns to add", default: [] },
+      rightColumns: { type: "multiselect", label: "Right columns to add", default: [], columnRole: "output", allowNewColumn: true },
       tolerance: { type: "number", label: "Tolerance (ms)", description: "Max allowed time difference; leave 0 for none", default: 0 },
     },
     required: ["leftTimestampColumn", "rightTimestampColumn"],

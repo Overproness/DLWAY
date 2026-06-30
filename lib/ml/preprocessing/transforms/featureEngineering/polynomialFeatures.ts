@@ -25,7 +25,7 @@ const polynomialFeatures: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Columns (empty = all numeric)", default: [] },
+      columns: { type: "multiselect", label: "Columns (empty = all numeric)", default: [], columnRole: "input", acceptedColumnTypes: ["float64", "int64"] },
       degree: { type: "select", label: "Max degree", enum: [2, 3], default: 2 },
       interactionOnly: { type: "boolean", label: "Interactions only (no self-products)", default: false },
       maxFeatures: { type: "number", label: "Max new features to generate", minimum: 1, default: 200 },

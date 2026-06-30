@@ -2,10 +2,13 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import type { PreprocessingPipeline, DataFrame, PipelineStep } from "../lib/ml/preprocessing/types";
 import { serializeDataFrame, deserializeDataFrame, getTransferables } from "../lib/ml/preprocessing/types";
+import type { DatasetSchema } from "../lib/ml/preprocessing/columnSchema";
 import type { WorkerRequest, WorkerResponse, WorkerResultData } from "../lib/ml/preprocessing/workerProtocol";
 import { usePrepFlowStore } from "../lib/ml/preprocessing/prepFlowStore";
 
-type PendingEntry = { resolve: (d: WorkerResultData) => void; reject: (e: Error) => void };
+type SchemaInferenceResult = { schema: DatasetSchema; frame: DataFrame };
+type PendingResult = WorkerResultData | SchemaInferenceResult;
+type PendingEntry = { resolve: (d: PendingResult) => void; reject: (e: Error) => void };
 
 export function usePreprocessingWorker() {
   const workerRef = useRef<Worker | null>(null);
@@ -32,6 +35,12 @@ export function usePreprocessingWorker() {
           entry.resolve({ pipeline: null as unknown as PreprocessingPipeline, dataFrame: null as unknown as ReturnType<typeof serializeDataFrame>, diagnostics: [], fittedState: msg.fittedState });
           pendingRef.current.delete(msg.id);
         }
+      } else if (msg.type === "schema-inferred") {
+        const entry = pendingRef.current.get(msg.id);
+        if (entry) {
+          entry.resolve({ schema: msg.schema, frame: deserializeDataFrame(msg.frame) });
+          pendingRef.current.delete(msg.id);
+        }
       } else if (msg.type === "error") {
         pendingRef.current.get(msg.id)?.reject(new Error(msg.text));
         pendingRef.current.delete(msg.id);
@@ -51,10 +60,10 @@ export function usePreprocessingWorker() {
   }, []);
 
   const send = useCallback(
-    (req: Record<string, unknown>, transferables?: Transferable[]): Promise<WorkerResultData> => {
+    (req: WorkerRequest | Omit<WorkerRequest, "id">, transferables?: Transferable[]): Promise<PendingResult> => {
       return new Promise((resolve, reject) => {
         if (!workerRef.current) { reject(new Error("Worker not initialized")); return; }
-        const id = (req.id as string | undefined) ?? crypto.randomUUID();
+        const id = "id" in req ? req.id : crypto.randomUUID();
         pendingRef.current.set(id, { resolve, reject });
         const msg = { ...req, id };
         if (transferables?.length) {
@@ -68,22 +77,42 @@ export function usePreprocessingWorker() {
   const fitTransform = useCallback(
     (pipeline: PreprocessingPipeline, df: DataFrame): Promise<WorkerResultData> => {
       const sdf = serializeDataFrame(df);
-      return send({ type: "fit-transform", pipeline, dataFrame: sdf }, getTransferables(sdf) as Transferable[]);
+      return send({ type: "fit-transform", pipeline, dataFrame: sdf }, getTransferables(sdf) as Transferable[]) as Promise<WorkerResultData>;
     }, [send],
   );
 
   const transformOnly = useCallback(
     (pipeline: PreprocessingPipeline, df: DataFrame): Promise<WorkerResultData> => {
       const sdf = serializeDataFrame(df);
-      return send({ type: "transform-only", pipeline, dataFrame: sdf }, getTransferables(sdf) as Transferable[]);
+      return send({ type: "transform-only", pipeline, dataFrame: sdf }, getTransferables(sdf) as Transferable[]) as Promise<WorkerResultData>;
     }, [send],
   );
 
   const fitStep = useCallback(
     (pipeline: PreprocessingPipeline, step: PipelineStep, df: DataFrame): Promise<WorkerResultData> => {
       const sdf = serializeDataFrame(df);
-      return send({ type: "fit-step", pipeline, step, dataFrame: sdf }, getTransferables(sdf) as Transferable[]);
+      return send({ type: "fit-step", pipeline, step, dataFrame: sdf }, getTransferables(sdf) as Transferable[]) as Promise<WorkerResultData>;
     }, [send],
+  );
+
+  const inferDatasetSchema = useCallback(
+    (
+      datasetId: string,
+      datasetName: string,
+      headers: string[],
+      rows: (string | number | boolean | null)[][],
+      sourceKind: "file" | "databaseQuery",
+    ): Promise<SchemaInferenceResult> => {
+      return send({
+        type: "infer-schema",
+        datasetId,
+        datasetName,
+        headers,
+        rows,
+        sourceKind,
+      }) as Promise<SchemaInferenceResult>;
+    },
+    [send],
   );
 
   const cancel = useCallback((id: string) => {
@@ -92,5 +121,5 @@ export function usePreprocessingWorker() {
     pendingRef.current.delete(id);
   }, []);
 
-  return { ready, fitTransform, transformOnly, fitStep, cancel };
+  return { ready, fitTransform, transformOnly, fitStep, inferSchema: inferDatasetSchema, cancel };
 }

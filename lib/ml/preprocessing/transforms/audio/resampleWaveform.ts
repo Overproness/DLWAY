@@ -27,7 +27,7 @@ const resampleWaveform: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      column: { type: "columns", label: "Waveform column (JSON float array)", required: true },
+      column: { type: "columns", label: "Waveform column (JSON float array)", required: true, columnRole: "input", acceptedColumnTypes: ["string"], minColumns: 1, maxColumns: 1 },
       sourceSampleRate: { type: "number", label: "Source sample rate (Hz)", minimum: 1, default: 44100 },
       targetSampleRate: { type: "number", label: "Target sample rate (Hz)", minimum: 1, default: 16000 },
     },

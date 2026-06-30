@@ -15,7 +15,7 @@ const imputeConstant: Transform<Params, State> = {
   paramsSchema: {
     properties: {
       fillValue: { type: "string", label: "Fill value", default: "Unknown" },
-      columns: { type: "multiselect", label: "Columns (empty = all)", default: [] },
+      columns: { type: "multiselect", label: "Columns (empty = all)", default: [], columnRole: "input" },
     },
     required: ["fillValue"],
   },

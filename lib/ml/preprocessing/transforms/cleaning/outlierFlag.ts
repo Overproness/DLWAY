@@ -25,6 +25,16 @@ function percentile(sorted: number[], p: number): number {
   return lo === hi ? sorted[lo] : sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo);
 }
 
+function robustZBounds(vals: number[], threshold: number): { lower: number; upper: number } | null {
+  const sorted = [...vals].sort((a, b) => a - b);
+  const median = percentile(sorted, 0.5);
+  const deviations = vals.map(v => Math.abs(v - median)).sort((a, b) => a - b);
+  const mad = percentile(deviations, 0.5);
+  if (mad === 0) return null;
+  const scaled = 1.4826 * mad;
+  return { lower: median - threshold * scaled, upper: median + threshold * scaled };
+}
+
 const outlierFlag: Transform<Params, State> = {
   id: "outlier-flag",
   name: "Outlier Detection",
@@ -38,7 +48,7 @@ const outlierFlag: Transform<Params, State> = {
       method: { type: "select", label: "Method", enum: ["zscore", "iqr"], default: "zscore" },
       threshold: { type: "number", label: "Threshold", minimum: 0, default: 3, description: "Std deviations (z-score) or IQR multiplier" },
       mode: { type: "select", label: "Action", enum: ["flag", "remove"], default: "flag" },
-      columns: { type: "multiselect", label: "Columns (empty = all numeric)", default: [] },
+      columns: { type: "multiselect", label: "Columns (empty = all numeric)", default: [], columnRole: "input", acceptedColumnTypes: ["float64", "int64"] },
     },
     required: ["method", "threshold", "mode"],
   },
@@ -52,9 +62,14 @@ const outlierFlag: Transform<Params, State> = {
       const nums = col.values.filter((v): v is number => v != null && typeof v === "number");
       if (nums.length === 0) continue;
       if (params.method === "zscore") {
-        const { mean, std } = welford(nums);
-        const s = std === 0 ? 1 : std;
-        bounds[col.name] = { lower: mean - params.threshold * s, upper: mean + params.threshold * s };
+        const robustBounds = nums.length < 10 ? robustZBounds(nums, params.threshold) : null;
+        if (robustBounds) {
+          bounds[col.name] = robustBounds;
+        } else {
+          const { mean, std } = welford(nums);
+          const s = std === 0 ? 1 : std;
+          bounds[col.name] = { lower: mean - params.threshold * s, upper: mean + params.threshold * s };
+        }
       } else {
         const sorted = [...nums].sort((a, b) => a - b);
         const q1 = percentile(sorted, 0.25), q3 = percentile(sorted, 0.75);
@@ -67,7 +82,7 @@ const outlierFlag: Transform<Params, State> = {
 
   transform(df: DataFrame, params: Params, state: State): TransformResult {
     const diagnostics: string[] = [];
-    let outlierRows: Set<number> | null = params.mode === "remove" ? new Set() : null;
+    const outlierRows: Set<number> | null = params.mode === "remove" ? new Set() : null;
     const newCols: Column[] = [];
     for (const col of df.columns) {
       const b = state.bounds[col.name];

@@ -24,7 +24,7 @@ export function validatePrepFlowModelCompatibility(
   artifact: { featureNames?: string[] },
 ): string[] {
   if (!artifact.featureNames?.length) return [];
-  const outputCols = new Set(prepFlow.outputSchema.map(c => c.name));
+  const outputCols = new Set(prepFlow.outputSchema.columns.map(c => c.name));
   const mismatches: string[] = [];
   for (const name of artifact.featureNames) {
     if (!outputCols.has(name)) {

@@ -75,7 +75,7 @@ const sentenceEmbed: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      column: { type: "columns", label: "Text column", required: true },
+      column: { type: "columns", label: "Text column", required: true, columnRole: "input", acceptedColumnTypes: ["string"], minColumns: 1, maxColumns: 1 },
       modelId: { type: "string", label: "Model ID", default: "Xenova/all-MiniLM-L6-v2" },
       pooling: { type: "select", label: "Pooling strategy", enum: ["mean", "cls"], default: "mean" },
       normalize: { type: "boolean", label: "L2 normalize embeddings", default: true },

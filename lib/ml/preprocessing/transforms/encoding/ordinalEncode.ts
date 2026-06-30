@@ -18,7 +18,7 @@ const ordinalEncode: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Columns (empty = all string)", default: [] },
+      columns: { type: "multiselect", label: "Columns (empty = all string)", default: [], columnRole: "input", acceptedColumnTypes: ["string"] },
       unknownValue: { type: "number", label: "Integer for unknown categories", default: -1 },
     },
   },

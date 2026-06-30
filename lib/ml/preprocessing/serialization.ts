@@ -1,5 +1,5 @@
-import type { ColumnMeta } from "../../database/types";
-import type { PreprocessingPipeline } from "./types";
+import type { DatasetSchema } from "./columnSchema";
+import type { ColumnType, PreprocessingPipeline } from "./types";
 import { getTransform } from "./registry";
 
 export const PREP_FLOW_FORMAT_VERSION = 1 as const;
@@ -8,28 +8,67 @@ export interface PrepFlowArtifact {
   formatVersion: typeof PREP_FLOW_FORMAT_VERSION;
   pipeline: PreprocessingPipeline;
   /** Column schema at the pipeline entry point (before any steps). */
-  inputSchema: ColumnMeta[];
+  inputSchema: DatasetSchema;
   /** Column schema after all steps have been applied. */
-  outputSchema: ColumnMeta[];
+  outputSchema: DatasetSchema;
   sampleRowCount: number;
   fittedAt: string;   // ISO 8601
+  inputDatasetId: string;
+  inputDatasetName: string;
+  datasetSnapshotHash?: string;
   /** Set when this artifact is bundled into a ModelArtifactFile. */
   boundModelArtifactId?: string;
 }
 
+type LegacyColumnMeta = {
+  name: string;
+  type: string;
+  nullable?: boolean;
+  sampleValues?: string[];
+};
+
+function normalizeSchema(
+  schema: DatasetSchema | LegacyColumnMeta[],
+  pipeline: PreprocessingPipeline,
+  sampleRowCount: number,
+  fallbackName: string,
+): DatasetSchema {
+  if (!Array.isArray(schema)) return schema;
+  return {
+    datasetId: pipeline.inputDatasetId ?? "unknown-dataset",
+    datasetName: fallbackName,
+    rowCount: sampleRowCount,
+    inferredAt: Date.now(),
+    sourceKind: "file",
+    columns: schema.map((column) => ({
+      name: column.name,
+      type: column.type as ColumnType,
+      nullable: Boolean(column.nullable),
+      uniqueCount: column.sampleValues?.length ?? 0,
+      sampleValues: column.sampleValues ?? [],
+    })),
+  };
+}
+
 export function serializePrepFlow(
   pipeline: PreprocessingPipeline,
-  inputSchema: ColumnMeta[],
-  outputSchema: ColumnMeta[],
+  inputSchema: DatasetSchema | LegacyColumnMeta[],
+  outputSchema: DatasetSchema | LegacyColumnMeta[],
   sampleRowCount: number,
+  inputDatasetId?: string,
+  inputDatasetName?: string,
 ): PrepFlowArtifact {
+  const normalizedInput = normalizeSchema(inputSchema, pipeline, sampleRowCount, inputDatasetName ?? "Input Dataset");
+  const normalizedOutput = normalizeSchema(outputSchema, pipeline, sampleRowCount, `${normalizedInput.datasetName} output`);
   return {
     formatVersion: PREP_FLOW_FORMAT_VERSION,
     pipeline,
-    inputSchema,
-    outputSchema,
+    inputSchema: normalizedInput,
+    outputSchema: normalizedOutput,
     sampleRowCount,
     fittedAt: new Date().toISOString(),
+    inputDatasetId: inputDatasetId ?? normalizedInput.datasetId,
+    inputDatasetName: inputDatasetName ?? normalizedInput.datasetName,
   };
 }
 
@@ -63,5 +102,10 @@ export function validatePrepFlowCompatibility(
       missing.push(step.transformId);
     }
   }
-  return { ok: missing.length === 0, missingTransforms: missing };
+  for (const fittedState of Object.values(artifact.pipeline.fittedStates || {})) {
+    if (!getTransform(fittedState.transformId)) {
+      missing.push(fittedState.transformId);
+    }
+  }
+  return { ok: missing.length === 0, missingTransforms: Array.from(new Set(missing)) };
 }

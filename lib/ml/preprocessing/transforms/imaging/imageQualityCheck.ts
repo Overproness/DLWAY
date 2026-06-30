@@ -14,7 +14,7 @@ const imageQualityCheck: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      column: { type: "columns", label: "Image column", required: true },
+      column: { type: "columns", label: "Image column", required: true, columnRole: "input", acceptedColumnTypes: ["string"], minColumns: 1, maxColumns: 1 },
       varianceThreshold: { type: "number", label: "Laplacian variance threshold (< = blurry)", minimum: 0, default: 100 },
       mode: { type: "select", label: "On blur detected", enum: ["flag", "remove"], default: "flag" },
     },

@@ -44,7 +44,7 @@ const driftDetection: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Columns (empty = all numeric)", default: [] },
+      columns: { type: "multiselect", label: "Columns (empty = all numeric)", default: [], columnRole: "input", acceptedColumnTypes: ["float64", "int64"] },
       bins: { type: "number", label: "Histogram bins", minimum: 2, default: 20 },
       threshold: { type: "number", label: "KL divergence alert threshold", minimum: 0, default: 0.1 },
     },

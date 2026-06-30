@@ -43,6 +43,7 @@ import { SourceControlView } from "@/components/studio/SourceControl";
 import { PrepFlowPanel } from "@/components/studio/PrepFlowPanel";
 // Extensions module temporarily disabled — import { ExtensionsView } from "@/components/studio/Extensions";
 import { CommandPalette } from "@/components/studio/editor/CommandPalette";
+import type { DataRegistry, DataSource, ParsedDataset } from "@/lib/dataHub/types";
 import {
   getWorkspace,
   openWorkspaceFile,
@@ -50,11 +51,11 @@ import {
 } from "@/lib/workspace-store";
 import { getProfile } from "@/lib/account-store";
 import type { OnMount } from "@monaco-editor/react";
-import type { TableRef } from "@/lib/database/types";
 import { useAccountStore } from "@/lib/account-store";
 import {
   getActiveProject,
   subscribeProject,
+  upsertAsset,
   type ProjectAsset,
   type StudioProject,
 } from "@/lib/project-store";
@@ -302,36 +303,6 @@ const bottomIcons: { id: StudioView; icon: typeof User; label: string }[] = [
   { id: "settings", icon: Settings, label: `Settings (${cmdKey},)` },
 ];
 
-// ─── Shared dataset type ────────────────────────────────────────────────────
-export interface SharedDataset {
-  name: string;
-  headers: string[];
-  rows: (string | number)[][];
-  records: Record<string, string | number>[];
-}
-
-// ─── Data source: a single loaded file with metadata ────────────────────────
-export interface DataSource extends SharedDataset {
-  id: string; // unique per source
-  folderPath?: string; // folder label if from a folder
-  format?: "csv" | "tsv" | "json" | "txt" | "binary" | "database";
-  sourceKind?: "file" | "databaseQuery";
-  connectionId?: string;
-  serverDatasetId?: string;
-  tableRef?: TableRef;
-  queryBacked?: boolean;
-  rowCountEstimate?: number | null;
-  databaseToken?: string;
-  size?: number;
-  addedAt: number; // Date.now()
-}
-
-// ─── Registry: all loaded data sources + the active one ─────────────────────
-export interface DataRegistry {
-  sources: DataSource[];
-  activeId: string | null;
-}
-
 function dataSourceFromAsset(asset: ProjectAsset): DataSource | null {
   if (
     asset.type !== "dataSource" &&
@@ -364,6 +335,9 @@ function dataSourceFromAsset(asset: ProjectAsset): DataSource | null {
     tableRef: dataset.tableRef,
     queryBacked: dataset.queryBacked,
     rowCountEstimate: dataset.rowCountEstimate,
+    databaseToken: dataset.databaseToken,
+    parsed: dataset.parsed,
+    inferredSchema: dataset.inferredSchema,
     addedAt: dataset.addedAt || asset.createdAt,
   };
 }
@@ -442,6 +416,47 @@ const Studio = () => {
       dataRegistry.sources.find((s) => s.id === dataRegistry.activeId) ?? null,
     [dataRegistry],
   );
+
+  const handlePrepFlowSampleLoaded = useCallback((datasetId: string, parsed: ParsedDataset) => {
+    const records = parsed.rows.map((row) => {
+      const record: Record<string, string | number> = {};
+      parsed.headers.forEach((header, index) => {
+        record[header] = row[index];
+      });
+      return record;
+    });
+
+    setDataRegistry((previous) => {
+      const source = previous.sources.find((item) => item.id === datasetId);
+      if (!source) return previous;
+      const updated: DataSource = {
+        ...source,
+        headers: parsed.headers,
+        rows: parsed.rows,
+        records,
+        parsed,
+      };
+      const safeSource = { ...updated, databaseToken: undefined };
+      upsertAsset({
+        id: updated.id,
+        type: "dataSource",
+        name: updated.name,
+        status: "ready",
+        module: "dataHub",
+        metadata: {
+          format: updated.format,
+          rowCount: updated.rows.length,
+          columnCount: updated.headers.length,
+          dataset: safeSource,
+        },
+      });
+      return {
+        ...previous,
+        sources: previous.sources.map((item) => (item.id === datasetId ? updated : item)),
+        activeId: datasetId,
+      };
+    });
+  }, []);
 
   useEffect(
     () =>
@@ -878,19 +893,29 @@ const Studio = () => {
             {sidebarIcons.map((item) => (
               <Tooltip key={item.id} delayDuration={300}>
                 <TooltipTrigger asChild>
+                  {(() => {
+                    const disabled = item.id === "prepflow" && !activeDataset;
+                    return (
                   <button
-                    onClick={() => setActiveView(item.id)}
+                    onClick={() => {
+                      if (!disabled) setActiveView(item.id);
+                    }}
+                    disabled={disabled}
                     className={`h-12 w-12 flex items-center justify-center rounded-lg transition-colors relative ${
                       activeView === item.id
                         ? "text-studio-icon-active bg-primary/10 border-l-2 border-primary"
-                        : "text-studio-icon hover:text-foreground hover:bg-muted"
+                        : disabled
+                          ? "text-studio-icon/40 cursor-not-allowed"
+                          : "text-studio-icon hover:text-foreground hover:bg-muted"
                     }`}
                   >
                     <item.icon className="h-6 w-6" />
                   </button>
+                    );
+                  })()}
                 </TooltipTrigger>
                 <TooltipContent side="right" className="text-xs">
-                  {item.label}
+                  {item.id === "prepflow" && !activeDataset ? "Load data in Data Hub first" : item.label}
                 </TooltipContent>
               </Tooltip>
             ))}
@@ -977,7 +1002,11 @@ const Studio = () => {
             style={{ display: activeView === "prepflow" ? "flex" : "none" }}
             className="flex-1 flex-col overflow-hidden h-full"
           >
-            <PrepFlowPanel />
+            <PrepFlowPanel
+              activeDataset={activeDataset}
+              onOpenDataHub={() => setActiveView("data")}
+              onSampleLoaded={handlePrepFlowSampleLoaded}
+            />
           </div>
           <div
             style={{ display: activeView === "dashboard" ? "flex" : "none" }}

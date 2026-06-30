@@ -1,5 +1,5 @@
 import { BuilderCanvas } from "./builder/BuilderCanvas";
-import type { DataSource } from "./DataHub";
+import type { DataSource } from "@/lib/dataHub/types";
 
 interface ModelBuilderViewProps {
   onGenerateCode?: (code: string) => void;

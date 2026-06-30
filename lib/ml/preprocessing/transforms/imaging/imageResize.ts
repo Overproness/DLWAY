@@ -50,7 +50,7 @@ const imageResize: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      column: { type: "columns", label: "Image column (data URL strings)", required: true },
+      column: { type: "columns", label: "Image column (data URL strings)", required: true, columnRole: "input", acceptedColumnTypes: ["string"], minColumns: 1, maxColumns: 1 },
       targetHeight: { type: "number", label: "Target height (px)", minimum: 1, default: 224 },
       targetWidth: { type: "number", label: "Target width (px)", minimum: 1, default: 224 },
       channels: { type: "select", label: "Channels", enum: [1, 3, 4], default: 3 },

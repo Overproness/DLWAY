@@ -46,6 +46,7 @@ export type ProjectAssetType =
 export type ProjectAssetModule =
   | "explorer"
   | "dataHub"
+  | "prepFlow"
   | "visuals"
   | "modelBuilder"
   | "code"

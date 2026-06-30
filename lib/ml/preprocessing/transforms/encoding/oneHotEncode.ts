@@ -18,7 +18,7 @@ const oneHotEncode: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Columns (empty = all string)", default: [] },
+      columns: { type: "multiselect", label: "Columns (empty = all string)", default: [], columnRole: "input", acceptedColumnTypes: ["string"] },
       handleUnknown: { type: "select", label: "Unknown categories", enum: ["ignore", "error", "all-zeros"], default: "all-zeros" },
       dropFirst: { type: "boolean", label: "Drop first category (avoid multicollinearity)", default: false },
     },

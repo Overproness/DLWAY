@@ -1,4 +1,22 @@
+import type { DatasetSchema } from "./columnSchema";
 import type { PreprocessingPipeline, PipelineStep, SerializedDataFrame, FittedStepState } from "./types";
+
+export interface InferSchemaRequest {
+  type: "infer-schema";
+  id: string;
+  datasetId: string;
+  datasetName: string;
+  headers: string[];
+  rows: (string | number | boolean | null)[][];
+  sourceKind: "file" | "databaseQuery";
+}
+
+export interface InferSchemaResponse {
+  type: "schema-inferred";
+  id: string;
+  schema: DatasetSchema;
+  frame: SerializedDataFrame;
+}
 
 // ── Main thread → Worker ──────────────────────────────────────────────────────
 
@@ -25,7 +43,8 @@ export type WorkerRequest =
   | {
       type: "cancel";
       id: string;
-    };
+    }
+  | InferSchemaRequest;
 
 // ── Worker → Main thread ──────────────────────────────────────────────────────
 
@@ -41,4 +60,5 @@ export type WorkerResponse =
   | { type: "result"; id: string; data: WorkerResultData }
   | { type: "fitted-step"; id: string; fittedState: FittedStepState }
   | { type: "progress"; id: string; stepIndex: number; totalSteps: number; stepName: string }
-  | { type: "error"; id: string; text: string };
+  | { type: "error"; id: string; text: string }
+  | InferSchemaResponse;

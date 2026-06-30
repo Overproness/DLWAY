@@ -7,14 +7,17 @@ import { useToast } from "@/hooks/use-toast";
 import { useDataWorker } from "@/hooks/use-data-worker";
 import { bumpCounter, logActivity, useAccountStore } from "@/lib/account-store";
 import {
+  getActiveProject,
   markDependentsStale,
   removeAsset,
   setActiveAsset,
+  subscribeProject,
   upsertAsset,
+  type ProjectAsset,
 } from "@/lib/project-store";
 import {
   Table, Filter, Wand2, Database, HardDrive, Rows3, Loader2, CheckCircle,
-  FolderOpen, FileUp, FileText, X, Upload, Server, RefreshCw, PlugZap, ShieldCheck, Save
+  FolderOpen, FileUp, FileText, X, Upload, Server, RefreshCw, PlugZap, ShieldCheck, Save, Workflow
 } from "lucide-react";
 import type {
   DatabaseConnectionPublic,
@@ -25,6 +28,7 @@ import type {
   TableMeta,
   TableRef,
 } from "@/lib/database/types";
+import type { DataRegistry, DataSource, LoadedFile } from "@/lib/dataHub/types";
 
 // ─── CSV Parser ─────────────────────────────────────────────────────────────
 function parseCSV(text: string): { headers: string[]; rows: (string | number)[][] } {
@@ -110,18 +114,6 @@ function formatBytes(bytes: number): string {
 
 const MAX_READ_BYTES = 50 * 1024 * 1024; // 50 MB guard to avoid reading huge files into memory.
 
-// ─── Types ───────────────────────────────────────────────────────────────────
-interface LoadedFile {
-  name: string;
-  file: File;
-  folder?: string;
-  parsed?: { headers: string[]; rows: (string | number)[][] };
-  text?: string;
-  type: "csv" | "tsv" | "json" | "txt" | "binary" | "database";
-  databaseBinding?: DatabaseDatasetBinding;
-  databaseToken?: string;
-}
-
 const preprocessOps = [
   { name: "Normalize", desc: "Scale values to [0, 1]" },
   { name: "Fill Missing Values", desc: "Replace NaN with mean" },
@@ -196,34 +188,6 @@ function tableDisplayName(ref: TableRef): string {
 }
 
 
-// ─── Types (mirrored from Studio.tsx) ────────────────────────────────────────
-interface SharedDataset {
-  name: string;
-  headers: string[];
-  rows: (string | number)[][];
-  records: Record<string, string | number>[];
-}
-
-export interface DataSource extends SharedDataset {
-  id: string;
-  folderPath?: string;
-  format?: LoadedFile["type"];
-  size?: number;
-  addedAt: number;
-  sourceKind?: "file" | "databaseQuery";
-  connectionId?: string;
-  serverDatasetId?: string;
-  tableRef?: TableRef;
-  queryBacked?: boolean;
-  rowCountEstimate?: number | null;
-  databaseToken?: string;
-}
-
-export interface DataRegistry {
-  sources: DataSource[];
-  activeId: string | null;
-}
-
 interface DataHubViewProps {
   dataRegistry: DataRegistry;
   onDataRegistryChange: React.Dispatch<React.SetStateAction<DataRegistry>>;
@@ -275,6 +239,15 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
   const [databaseForm, setDatabaseForm] = useState<DatabaseFormState>(() => initialDatabaseForm());
   const [databaseBusy, setDatabaseBusy] = useState(false);
   const [databaseStatus, setDatabaseStatus] = useState<string>("");
+  const [projectAssets, setProjectAssets] = useState<ProjectAsset[]>([]);
+
+  useEffect(() => {
+    const syncAssets = () => {
+      setProjectAssets(Object.values(getActiveProject()?.assets ?? {}));
+    };
+    syncAssets();
+    return subscribeProject(() => syncAssets());
+  }, []);
 
   const databaseApi = useCallback(async <T,>(url: string, init?: RequestInit): Promise<T> => {
     const token = await getValidToken();
@@ -444,6 +417,7 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
         headers: databasePreview.headers,
         rows: databasePreview.rows,
         records: databasePreview.records,
+        parsed: { headers: databasePreview.headers, rows: databasePreview.rows },
         format: "database",
         size: 0,
         addedAt: Date.now(),
@@ -541,14 +515,15 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
       f.parsed!.headers.forEach((h, i) => { rec[h] = row[i]; });
       return rec;
     });
-    const source: DataSource = {
-      id,
-      name: f.name,
-      folderPath: f.folder,
-      headers: f.parsed.headers,
-      rows: f.parsed.rows,
-      records,
-      format: f.type,
+      const source: DataSource = {
+        id,
+        name: f.name,
+        folderPath: f.folder,
+        headers: f.parsed.headers,
+        rows: f.parsed.rows,
+        records,
+        parsed: { headers: f.parsed.headers, rows: f.parsed.rows },
+        format: f.type,
       size: f.file.size,
       addedAt: Date.now(),
     };
@@ -798,6 +773,7 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
           headers: currentHeaders,
           rows: currentRows,
           records,
+          parsed: { headers: currentHeaders, rows: currentRows },
         };
         upsertAsset({
           id: source.id,
@@ -894,6 +870,23 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
 
   const activeHeaders = headers.length ? headers : (selectedFile?.parsed?.headers ?? []);
   const activeRows = rows.length ? rows : (selectedFile?.parsed?.rows ?? []);
+  const selectedSource = selectedFile
+    ? dataRegistry.sources.find((source) => source.name === selectedFile.name && source.folderPath === selectedFile.folder)
+    : null;
+  const linkedPipelines = selectedSource
+    ? projectAssets.filter((asset) => {
+        const artifact = asset.metadata?.artifact as { inputDatasetId?: string } | undefined;
+        return asset.type === "prepFlow" && artifact?.inputDatasetId === selectedSource.id;
+      })
+    : [];
+  const linkedPipelineCountForFile = (file: LoadedFile) => {
+    const source = dataRegistry.sources.find((item) => item.name === file.name && item.folderPath === file.folder);
+    if (!source) return 0;
+    return projectAssets.filter((asset) => {
+      const artifact = asset.metadata?.artifact as { inputDatasetId?: string } | undefined;
+      return asset.type === "prepFlow" && artifact?.inputDatasetId === source.id;
+    }).length;
+  };
 
   // ─── Dataset Info ──────────────────────────────────────────────────────────
   const dtypes = activeHeaders.length
@@ -1203,7 +1196,9 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
           </div>
         </div>
         <ScrollArea className="flex-1 p-1">
-          {loadedFiles.map(f => (
+          {loadedFiles.map(f => {
+            const linkedPipelineCount = linkedPipelineCountForFile(f);
+            return (
             <div key={f.name + f.folder} className="group flex items-center gap-1.5 py-1 px-2 rounded-sm hover:bg-muted/50">
               <button
                 onClick={() => selectFile(f)}
@@ -1212,13 +1207,17 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
                 {f.type === "database" ? <Database className="h-3.5 w-3.5 shrink-0" /> : <FileText className="h-3.5 w-3.5 shrink-0" />}
                 <span className="truncate">{f.name}</span>
                 {f.folder && <span className="text-[9px] text-muted-foreground/40 shrink-0 truncate max-w-[40px]">{f.folder}/</span>}
+                {linkedPipelineCount > 0 && (
+                  <Workflow className="h-3 w-3 shrink-0 text-primary" aria-label={`${linkedPipelineCount} linked pipeline(s)`} />
+                )}
               </button>
               <span className="text-[10px] text-muted-foreground/50 shrink-0">{f.type === "database" ? "DB" : formatBytes(f.file.size)}</span>
               <button onClick={() => removeFile(f.name, f.folder)} className="h-4 w-4 flex items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:text-destructive">
                 <X className="h-3 w-3" />
               </button>
             </div>
-          ))}
+            );
+          })}
           <button
             onClick={handleOpenFiles}
             className="flex items-center gap-1.5 w-full text-left py-2 px-2 text-xs text-muted-foreground/50 hover:text-muted-foreground hover:bg-muted/30 rounded-sm mt-1 border border-dashed border-muted"
@@ -1282,6 +1281,23 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
               <span className="text-muted-foreground flex items-center gap-1.5"><HardDrive className="h-3 w-3" /> Size</span>
               <span className="font-mono">{formatBytes(selectedFile.file.size)}</span>
             </div>
+            {linkedPipelines.length > 0 && (
+              <div className="space-y-1 pt-1">
+                <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                  Linked Pipelines
+                </p>
+                {linkedPipelines.map((asset) => {
+                  const artifact = asset.metadata.artifact as { pipeline?: { name?: string; steps?: unknown[] } };
+                  return (
+                    <div key={asset.id} className="flex items-center gap-2 text-xs">
+                      <Workflow className="h-3 w-3 text-primary" />
+                      <span className="min-w-0 flex-1 truncate">{artifact.pipeline?.name || asset.name}</span>
+                      <span className="text-muted-foreground">{artifact.pipeline?.steps?.length ?? 0} steps</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         ) : (
           <div className="p-3 text-xs text-muted-foreground">No file selected</div>

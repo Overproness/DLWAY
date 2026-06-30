@@ -171,7 +171,7 @@ const stem: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      column: { type: "columns", label: "Text column (space-separated or JSON array)", required: true },
+      column: { type: "columns", label: "Text column (space-separated or JSON array)", required: true, columnRole: "input", acceptedColumnTypes: ["string"], minColumns: 1, maxColumns: 1 },
       algorithm: { type: "select", label: "Algorithm", enum: ["porter", "simple"], default: "porter" },
       outputFormat: { type: "select", label: "Output format", enum: ["joined", "array-json"], default: "joined" },
     },

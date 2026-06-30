@@ -1,9 +1,10 @@
 "use client";
 import { Badge } from "../../ui/badge";
 import { usePrepFlowStore } from "../../../lib/ml/preprocessing/prepFlowStore";
+import { Database } from "lucide-react";
 
 export function PipelineSummaryBadge() {
-  const { pipeline, previewBefore, previewAfter, runStatus } = usePrepFlowStore();
+  const { pipeline, previewBefore, previewAfter, runStatus, inputSchema } = usePrepFlowStore();
   if (!pipeline) return null;
 
   const stepCount = pipeline.steps.filter(s => s.enabled).length;
@@ -22,6 +23,16 @@ export function PipelineSummaryBadge() {
       <Badge variant="outline" className="text-xs">
         {inCols} → {outCols} cols
       </Badge>
+      {inputSchema && (
+        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+          <Database className="h-3 w-3" />
+          {inputSchema.datasetName}
+          {" · "}
+          {inputSchema.rowCount.toLocaleString()} rows
+          {" · "}
+          {inputSchema.columns.length} cols
+        </span>
+      )}
       {isFitted ? (
         <Badge variant="default" className="text-xs bg-green-600">Fitted</Badge>
       ) : (

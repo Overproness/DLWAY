@@ -4,8 +4,8 @@ import { Switch } from "../../ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../ui/select";
 import { Label } from "../../ui/label";
 import { usePrepFlowStore } from "../../../lib/ml/preprocessing/prepFlowStore";
-import { usePrepFlowStore as useStore } from "../../../lib/ml/preprocessing/prepFlowStore";
-import type { Transform, PipelineStep } from "../../../lib/ml/preprocessing/types";
+import type { Transform, PipelineStep, ParamsFieldSchema } from "../../../lib/ml/preprocessing/types";
+import { ColumnTypeIcon } from "./ColumnTypeIcon";
 
 interface ParamsFormProps {
   step: PipelineStep;
@@ -14,11 +14,17 @@ interface ParamsFormProps {
 
 export function ParamsForm({ step, transform }: ParamsFormProps) {
   const updateStep = usePrepFlowStore(s => s.updateStep);
-  const previewBefore = useStore(s => s.previewBefore);
-  const availableColumns = previewBefore?.columns.map(c => c.name) ?? [];
+  const inputSchema = usePrepFlowStore(s => s.inputSchema);
+  const availableColumns = inputSchema?.columns ?? [];
 
   const setParam = (key: string, value: unknown) => {
     updateStep(step.id, { params: { ...step.params, [key]: value } });
+  };
+
+  const isCompatible = (schema: ParamsFieldSchema, columnName: string) => {
+    if (!schema.acceptedColumnTypes?.length) return true;
+    const column = availableColumns.find((item) => item.name === columnName);
+    return column ? schema.acceptedColumnTypes.includes(column.type) : true;
   };
 
   return (
@@ -68,28 +74,60 @@ export function ParamsForm({ step, transform }: ParamsFormProps) {
                 </SelectTrigger>
                 <SelectContent>
                   {availableColumns.map(col => (
-                    <SelectItem key={col} value={col} className="text-xs">{col}</SelectItem>
+                    <SelectItem key={col.name} value={col.name} className="text-xs">
+                      <span className={`flex items-center gap-1 ${isCompatible(schema, col.name) ? "" : "text-yellow-700"}`}>
+                        <ColumnTypeIcon type={col.type} />
+                        <span>{col.name}</span>
+                        <span className="text-[10px] text-muted-foreground">
+                          {col.type} · {col.uniqueCount} unique · {col.nullable ? "nullable" : "not null"}
+                        </span>
+                      </span>
+                    </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+            ) : schema.type === "multiselect" && schema.enum ? (
+              <div className="flex min-h-[32px] flex-wrap gap-1 rounded-md border p-2">
+                {schema.enum.map(opt => {
+                  const optValue = String(opt);
+                  const selected = Array.isArray(value) ? (value as unknown[]).map(String).includes(optValue) : false;
+                  return (
+                    <button
+                      key={optValue}
+                      type="button"
+                      onClick={() => {
+                        const current = Array.isArray(value) ? (value as unknown[]).map(String) : [];
+                        setParam(key, selected ? current.filter(item => item !== optValue) : [...current, optValue]);
+                      }}
+                      className={`rounded border px-2 py-0.5 text-xs ${selected ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}
+                    >
+                      {optValue}
+                    </button>
+                  );
+                })}
+              </div>
             ) : schema.type === "multiselect" ? (
               <div className="flex flex-wrap gap-1 p-2 border rounded-md min-h-[32px]">
                 {availableColumns.length > 0 ? availableColumns.map(col => {
-                  const selected = Array.isArray(value) ? (value as string[]).includes(col) : false;
+                  const selected = Array.isArray(value) ? (value as string[]).includes(col.name) : false;
+                  const compatible = isCompatible(schema, col.name);
                   return (
                     <button
-                      key={col}
+                      key={col.name}
+                      type="button"
                       onClick={() => {
                         const current = Array.isArray(value) ? (value as string[]) : [];
-                        setParam(key, selected ? current.filter(c => c !== col) : [...current, col]);
+                        setParam(key, selected ? current.filter(c => c !== col.name) : [...current, col.name]);
                       }}
-                      className={`text-xs px-2 py-0.5 rounded border ${selected ? "bg-primary text-primary-foreground border-primary" : "border-border"}`}
+                      title={`${col.type} · ${col.uniqueCount} unique · ${col.nullable ? "nullable" : "not null"}`}
+                      className={`inline-flex items-center rounded border px-2 py-0.5 text-xs ${selected ? "border-primary bg-primary text-primary-foreground" : compatible ? "border-border" : "border-yellow-300 text-yellow-700"}`}
                     >
-                      {col}
+                      <ColumnTypeIcon type={col.type} />
+                      {col.name}
                     </button>
                   );
                 }) : (
-                  <span className="text-xs text-muted-foreground">Run pipeline to see columns</span>
+                  <span className="text-xs text-muted-foreground">Load a dataset to see columns</span>
                 )}
               </div>
             ) : (

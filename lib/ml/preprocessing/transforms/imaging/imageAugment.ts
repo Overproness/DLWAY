@@ -30,7 +30,7 @@ const imageAugment: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      column: { type: "columns", label: "Image column", required: true },
+      column: { type: "columns", label: "Image column", required: true, columnRole: "input", acceptedColumnTypes: ["string"], minColumns: 1, maxColumns: 1 },
       flipHorizontal: { type: "boolean", label: "Random horizontal flip", default: true },
       flipVertical: { type: "boolean", label: "Random vertical flip", default: false },
       rotationRange: { type: "number", label: "Max rotation (degrees)", minimum: 0, maximum: 180, default: 15 },

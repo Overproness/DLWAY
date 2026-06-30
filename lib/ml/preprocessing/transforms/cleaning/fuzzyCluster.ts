@@ -47,7 +47,7 @@ const fuzzyCluster: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "String columns", default: [] },
+      columns: { type: "multiselect", label: "String columns", default: [], columnRole: "input", acceptedColumnTypes: ["string"] },
       threshold: { type: "number", label: "Max edit distance", minimum: 1, maximum: 10, default: 2 },
       maxUniqueValues: { type: "number", label: "Max unique values to cluster", minimum: 10, maximum: 2000, default: 500 },
     },

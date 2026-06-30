@@ -14,7 +14,7 @@ const minMaxScale: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Columns (empty = all numeric)", default: [] },
+      columns: { type: "multiselect", label: "Columns (empty = all numeric)", default: [], columnRole: "input", acceptedColumnTypes: ["float64", "int64"] },
       targetMin: { type: "number", label: "Target minimum", default: 0 },
       targetMax: { type: "number", label: "Target maximum", default: 1 },
     },
