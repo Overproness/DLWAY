@@ -1,0 +1,409 @@
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { CHART_REGISTRY, CHART_CATEGORIES } from "@/components/studio/chart-registry";
+
+// Inline SVG mini-icons per chart key — PowerBI-style pictograms
+function ChartIcon({ iconName, disabled }: { iconName: string; disabled?: boolean }) {
+  const color = disabled ? "#3f4555" : "#94a3b8";
+  const accent = disabled ? "#4a5068" : "#6366f1";
+
+  const icons: Record<string, React.ReactNode> = {
+    "column": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="2" y="10" width="5" height="10" rx="1" fill={accent}/>
+        <rect x="9" y="5" width="5" height="15" rx="1" fill={accent} fillOpacity="0.75"/>
+        <rect x="16" y="13" width="5" height="7" rx="1" fill={accent} fillOpacity="0.5"/>
+        <rect x="23" y="8" width="5" height="12" rx="1" fill={accent} fillOpacity="0.65"/>
+      </svg>
+    ),
+    "bar": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="2" y="2" width="14" height="4" rx="1" fill={accent}/>
+        <rect x="2" y="8" width="20" height="4" rx="1" fill={accent} fillOpacity="0.75"/>
+        <rect x="2" y="14" width="9" height="4" rx="1" fill={accent} fillOpacity="0.5"/>
+      </svg>
+    ),
+    "line": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <polyline points="2,18 8,10 14,13 20,5 26,8" stroke={accent} strokeWidth="2" strokeLinejoin="round" fill="none"/>
+        <circle cx="2" cy="18" r="2" fill={accent}/>
+        <circle cx="8" cy="10" r="2" fill={accent}/>
+        <circle cx="14" cy="13" r="2" fill={accent}/>
+        <circle cx="20" cy="5" r="2" fill={accent}/>
+        <circle cx="26" cy="8" r="2" fill={accent}/>
+      </svg>
+    ),
+    "clustered-column": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="2" y="8" width="4" height="12" rx="1" fill={accent}/>
+        <rect x="7" y="12" width="4" height="8" rx="1" fill={accent} fillOpacity="0.55"/>
+        <rect x="14" y="4" width="4" height="16" rx="1" fill={accent}/>
+        <rect x="19" y="9" width="4" height="11" rx="1" fill={accent} fillOpacity="0.55"/>
+      </svg>
+    ),
+    "clustered-bar": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="2" y="2" width="12" height="3.5" rx="1" fill={accent}/>
+        <rect x="2" y="6.5" width="8" height="3.5" rx="1" fill={accent} fillOpacity="0.55"/>
+        <rect x="2" y="11" width="18" height="3.5" rx="1" fill={accent}/>
+        <rect x="2" y="15.5" width="11" height="3.5" rx="1" fill={accent} fillOpacity="0.55"/>
+      </svg>
+    ),
+    "dual-line": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <polyline points="2,16 10,8 18,11 26,4" stroke={accent} strokeWidth="2" fill="none"/>
+        <polyline points="2,20 10,15 18,17 26,12" stroke={color} strokeWidth="1.5" strokeDasharray="3,2" fill="none"/>
+      </svg>
+    ),
+    "combo": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="2" y="10" width="5" height="10" rx="1" fill={accent} fillOpacity="0.6"/>
+        <rect x="10" y="6" width="5" height="14" rx="1" fill={accent} fillOpacity="0.6"/>
+        <rect x="18" y="13" width="5" height="7" rx="1" fill={accent} fillOpacity="0.6"/>
+        <polyline points="4,9 13,5 21,8 26,3" stroke={accent} strokeWidth="2" fill="none"/>
+      </svg>
+    ),
+    "bullet": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="2" y="4" width="24" height="6" rx="1" fill={color} fillOpacity="0.3"/>
+        <rect x="2" y="4" width="16" height="6" rx="1" fill={color} fillOpacity="0.5"/>
+        <rect x="2" y="5.5" width="10" height="3" rx="1" fill={accent}/>
+        <line x1="18" y1="3" x2="18" y2="11" stroke={color} strokeWidth="2"/>
+        <rect x="2" y="14" width="24" height="6" rx="1" fill={color} fillOpacity="0.3"/>
+        <rect x="2" y="15.5" width="14" height="3" rx="1" fill={accent}/>
+        <line x1="20" y1="13" x2="20" y2="21" stroke={color} strokeWidth="2"/>
+      </svg>
+    ),
+    "scatter": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <circle cx="6" cy="16" r="2.5" fill={accent} fillOpacity="0.8"/>
+        <circle cx="12" cy="10" r="2" fill={accent} fillOpacity="0.7"/>
+        <circle cx="18" cy="14" r="3" fill={accent} fillOpacity="0.6"/>
+        <circle cx="22" cy="6" r="2" fill={accent} fillOpacity="0.8"/>
+        <circle cx="9" cy="5" r="1.5" fill={accent} fillOpacity="0.5"/>
+      </svg>
+    ),
+    "histogram": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="2" y="14" width="5" height="6" rx="1" fill={accent} fillOpacity="0.5"/>
+        <rect x="8" y="8" width="5" height="12" rx="1" fill={accent}/>
+        <rect x="14" y="4" width="5" height="16" rx="1" fill={accent} fillOpacity="0.85"/>
+        <rect x="20" y="10" width="5" height="10" rx="1" fill={accent} fillOpacity="0.6"/>
+      </svg>
+    ),
+    "boxplot": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <line x1="8" y1="4" x2="8" y2="18" stroke={color} strokeWidth="1.5"/>
+        <rect x="4" y="7" width="8" height="8" rx="1" stroke={accent} strokeWidth="1.5" fill="none"/>
+        <line x1="4" y1="11" x2="12" y2="11" stroke={accent} strokeWidth="1.5"/>
+        <line x1="20" y1="6" x2="20" y2="17" stroke={color} strokeWidth="1.5"/>
+        <rect x="16" y="9" width="8" height="6" rx="1" stroke={accent} strokeWidth="1.5" fill="none"/>
+        <line x1="16" y1="12" x2="24" y2="12" stroke={accent} strokeWidth="1.5"/>
+      </svg>
+    ),
+    "packed-bubble": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <circle cx="10" cy="12" r="7" fill={accent} fillOpacity="0.5"/>
+        <circle cx="20" cy="10" r="5" fill={accent} fillOpacity="0.65"/>
+        <circle cx="6" cy="6" r="3" fill={accent} fillOpacity="0.4"/>
+      </svg>
+    ),
+    "donut": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <circle cx="14" cy="11" r="8" stroke={accent} strokeWidth="5" strokeDasharray="20 11" strokeDashoffset="-2" fill="none"/>
+        <circle cx="14" cy="11" r="8" stroke={color} strokeWidth="5" strokeDasharray="11 20" strokeDashoffset="18" fill="none" opacity="0.4"/>
+        <circle cx="14" cy="11" r="4" fill="none" stroke={color} strokeWidth="0"/>
+      </svg>
+    ),
+    "stacked-column": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="3" y="14" width="6" height="6" rx="1" fill={accent}/>
+        <rect x="3" y="8" width="6" height="6" rx="1" fill={accent} fillOpacity="0.6"/>
+        <rect x="3" y="4" width="6" height="4" rx="1" fill={accent} fillOpacity="0.35"/>
+        <rect x="12" y="12" width="6" height="8" rx="1" fill={accent}/>
+        <rect x="12" y="7" width="6" height="5" rx="1" fill={accent} fillOpacity="0.6"/>
+        <rect x="21" y="16" width="6" height="4" rx="1" fill={accent}/>
+        <rect x="21" y="10" width="6" height="6" rx="1" fill={accent} fillOpacity="0.6"/>
+      </svg>
+    ),
+    "stacked-bar-100": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="2" y="3" width="10" height="5" rx="1" fill={accent}/>
+        <rect x="12" y="3" width="8" height="5" rx="1" fill={accent} fillOpacity="0.6"/>
+        <rect x="20" y="3" width="6" height="5" rx="1" fill={accent} fillOpacity="0.35"/>
+        <rect x="2" y="10" width="14" height="5" rx="1" fill={accent}/>
+        <rect x="16" y="10" width="10" height="5" rx="1" fill={accent} fillOpacity="0.6"/>
+        <rect x="2" y="17" width="7" height="5" rx="1" fill={accent}/>
+        <rect x="9" y="17" width="19" height="5" rx="1" fill={accent} fillOpacity="0.6"/>
+      </svg>
+    ),
+    "stacked-column-100": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="3" y="15" width="6" height="5" rx="1" fill={accent}/>
+        <rect x="3" y="9" width="6" height="6" rx="1" fill={accent} fillOpacity="0.6"/>
+        <rect x="3" y="2" width="6" height="7" rx="1" fill={accent} fillOpacity="0.35"/>
+        <rect x="12" y="13" width="6" height="7" rx="1" fill={accent}/>
+        <rect x="12" y="7" width="6" height="6" rx="1" fill={accent} fillOpacity="0.6"/>
+        <rect x="12" y="2" width="6" height="5" rx="1" fill={accent} fillOpacity="0.35"/>
+        <rect x="21" y="10" width="6" height="10" rx="1" fill={accent}/>
+        <rect x="21" y="2" width="6" height="8" rx="1" fill={accent} fillOpacity="0.6"/>
+      </svg>
+    ),
+    "stacked-area": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <path d="M2,20 L8,14 L14,16 L20,10 L26,12 L26,20 Z" fill={accent} fillOpacity="0.4"/>
+        <path d="M2,20 L8,10 L14,12 L20,6 L26,8 L26,20 Z" fill={accent} fillOpacity="0.25"/>
+        <polyline points="2,14 8,8 14,10 20,4 26,6" stroke={accent} strokeWidth="1.5" fill="none"/>
+      </svg>
+    ),
+    "treemap": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="2" y="2" width="14" height="12" rx="1" fill={accent} fillOpacity="0.7"/>
+        <rect x="18" y="2" width="8" height="6" rx="1" fill={accent} fillOpacity="0.5"/>
+        <rect x="18" y="10" width="8" height="4" rx="1" fill={accent} fillOpacity="0.35"/>
+        <rect x="2" y="16" width="8" height="4" rx="1" fill={accent} fillOpacity="0.45"/>
+        <rect x="12" y="16" width="14" height="4" rx="1" fill={accent} fillOpacity="0.3"/>
+      </svg>
+    ),
+    "funnel": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <path d="M2,3 L26,3 L20,9 L8,9 Z" fill={accent} fillOpacity="0.8"/>
+        <path d="M8,10 L20,10 L17,16 L11,16 Z" fill={accent} fillOpacity="0.6"/>
+        <path d="M11,17 L17,17 L15,21 L13,21 Z" fill={accent} fillOpacity="0.4"/>
+      </svg>
+    ),
+    "waterfall": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="2" y="12" width="4" height="8" rx="1" fill={accent}/>
+        <rect x="8" y="8" width="4" height="4" rx="1" fill="#10b981" fillOpacity="0.8"/>
+        <rect x="14" y="5" width="4" height="3" rx="1" fill="#10b981" fillOpacity="0.8"/>
+        <rect x="20" y="9" width="4" height="4" rx="1" fill="#ef4444" fillOpacity="0.8"/>
+        <line x1="2" y1="20" x2="26" y2="20" stroke={color} strokeWidth="1"/>
+      </svg>
+    ),
+    "heatmap": (
+      <svg viewBox="0 0 28 22" fill="none">
+        {[0,1,2,3].map(row => [0,1,2,3].map(col => (
+          <rect key={`${row}-${col}`} x={2+col*6.5} y={2+row*5} width="5.5" height="4" rx="0.5"
+            fill={accent} fillOpacity={0.2 + (row*4+col)*0.05}/>
+        )))}
+      </svg>
+    ),
+    "scatter-plot": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <circle cx="7" cy="15" r="2" fill={accent} fillOpacity="0.8"/>
+        <circle cx="13" cy="9" r="2.5" fill={accent} fillOpacity="0.7"/>
+        <circle cx="19" cy="13" r="2" fill={accent} fillOpacity="0.6"/>
+        <circle cx="23" cy="5" r="1.5" fill={accent} fillOpacity="0.8"/>
+        <line x1="3" y1="20" x2="26" y2="4" stroke={color} strokeWidth="1" strokeDasharray="2,2"/>
+      </svg>
+    ),
+    "decomposition-tree": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <circle cx="5" cy="11" r="2.5" fill={accent}/>
+        <line x1="7.5" y1="11" x2="13" y2="6" stroke={color} strokeWidth="1.5"/>
+        <line x1="7.5" y1="11" x2="13" y2="16" stroke={color} strokeWidth="1.5"/>
+        <circle cx="15" cy="6" r="2" fill={accent} fillOpacity="0.7"/>
+        <circle cx="15" cy="16" r="2" fill={accent} fillOpacity="0.7"/>
+        <line x1="17" y1="6" x2="22" y2="4" stroke={color} strokeWidth="1.5"/>
+        <line x1="17" y1="6" x2="22" y2="9" stroke={color} strokeWidth="1.5"/>
+        <line x1="17" y1="16" x2="22" y2="14" stroke={color} strokeWidth="1.5"/>
+        <line x1="17" y1="16" x2="22" y2="19" stroke={color} strokeWidth="1.5"/>
+        <circle cx="23" cy="4" r="1.5" fill={accent} fillOpacity="0.5"/>
+        <circle cx="23" cy="9" r="1.5" fill={accent} fillOpacity="0.5"/>
+        <circle cx="23" cy="14" r="1.5" fill={accent} fillOpacity="0.5"/>
+        <circle cx="23" cy="19" r="1.5" fill={accent} fillOpacity="0.5"/>
+      </svg>
+    ),
+    "gantt": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="2" y="4" width="14" height="3.5" rx="1" fill={accent}/>
+        <rect x="8" y="9.5" width="16" height="3.5" rx="1" fill={accent} fillOpacity="0.65"/>
+        <rect x="4" y="15" width="10" height="3.5" rx="1" fill={accent} fillOpacity="0.45"/>
+      </svg>
+    ),
+    "ribbon": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <path d="M4,2 C4,2 12,8 12,11 C12,14 4,20 4,20" stroke={accent} strokeWidth="3" fill="none" strokeLinecap="round"/>
+        <path d="M24,2 C24,2 16,8 16,11 C16,14 24,20 24,20" stroke={accent} strokeWidth="3" fill="none" strokeLinecap="round" opacity="0.6"/>
+        <path d="M4,8 C8,9 20,9 24,8" stroke={color} strokeWidth="1" fill="none"/>
+        <path d="M4,14 C8,13 20,13 24,14" stroke={color} strokeWidth="1" fill="none"/>
+      </svg>
+    ),
+    "symbol-map": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <ellipse cx="14" cy="14" rx="11" ry="6" stroke={color} strokeWidth="1" fill="none" opacity="0.4"/>
+        <circle cx="10" cy="10" r="2.5" fill={accent} fillOpacity="0.8"/>
+        <circle cx="18" cy="8" r="1.5" fill={accent} fillOpacity="0.6"/>
+        <circle cx="14" cy="15" r="2" fill={accent} fillOpacity="0.5"/>
+        <circle cx="7" cy="14" r="1" fill={accent} fillOpacity="0.4"/>
+      </svg>
+    ),
+    "choropleth": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <path d="M4,4 L14,2 L24,6 L22,18 L14,20 L4,16 Z" fill={accent} fillOpacity="0.3" stroke={color} strokeWidth="0.5"/>
+        <path d="M4,4 L14,2 L14,11 L4,10 Z" fill={accent} fillOpacity="0.6"/>
+        <path d="M14,2 L24,6 L22,12 L14,11 Z" fill={accent} fillOpacity="0.4"/>
+        <path d="M4,10 L14,11 L14,20 L4,16 Z" fill={accent} fillOpacity="0.25"/>
+      </svg>
+    ),
+    "density-map": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <ellipse cx="12" cy="12" rx="9" ry="7" fill={accent} fillOpacity="0.15"/>
+        <ellipse cx="12" cy="12" rx="6" ry="4.5" fill={accent} fillOpacity="0.25"/>
+        <ellipse cx="12" cy="12" rx="3" ry="2.5" fill={accent} fillOpacity="0.5"/>
+        <circle cx="12" cy="12" r="1.5" fill={accent} fillOpacity="0.9"/>
+      </svg>
+    ),
+    "card": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="2" y="4" width="24" height="14" rx="2" stroke={color} strokeWidth="1" fill="none"/>
+        <text x="14" y="15" textAnchor="middle" fontSize="9" fontWeight="bold" fill={accent}>42K</text>
+      </svg>
+    ),
+    "kpi": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="2" y="4" width="24" height="14" rx="2" stroke={color} strokeWidth="1" fill="none"/>
+        <text x="14" y="12" textAnchor="middle" fontSize="7" fontWeight="bold" fill={accent}>1.2M</text>
+        <text x="14" y="18" textAnchor="middle" fontSize="5" fill="#10b981">▲ 8.4%</text>
+      </svg>
+    ),
+    "gauge": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <path d="M4,18 A10,10 0 0,1 24,18" stroke={color} strokeWidth="3" fill="none" strokeLinecap="round" opacity="0.3"/>
+        <path d="M4,18 A10,10 0 0,1 18,9" stroke={accent} strokeWidth="3" fill="none" strokeLinecap="round"/>
+        <line x1="14" y1="18" x2="18" y2="10" stroke={color} strokeWidth="1.5" strokeLinecap="round"/>
+      </svg>
+    ),
+    "multi-row-card": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="2" y="2" width="11" height="8" rx="1.5" stroke={color} strokeWidth="1" fill="none"/>
+        <rect x="15" y="2" width="11" height="8" rx="1.5" stroke={color} strokeWidth="1" fill="none"/>
+        <rect x="2" y="12" width="11" height="8" rx="1.5" stroke={color} strokeWidth="1" fill="none"/>
+        <rect x="15" y="12" width="11" height="8" rx="1.5" stroke={color} strokeWidth="1" fill="none"/>
+        <text x="7.5" y="8" textAnchor="middle" fontSize="5" fill={accent}>43K</text>
+        <text x="20.5" y="8" textAnchor="middle" fontSize="5" fill={accent}>12%</text>
+      </svg>
+    ),
+    "table": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <line x1="2" y1="7" x2="26" y2="7" stroke={color} strokeWidth="1"/>
+        <line x1="2" y1="12" x2="26" y2="12" stroke={color} strokeWidth="0.5" opacity="0.5"/>
+        <line x1="2" y1="17" x2="26" y2="17" stroke={color} strokeWidth="0.5" opacity="0.5"/>
+        <line x1="11" y1="2" x2="11" y2="20" stroke={color} strokeWidth="0.5" opacity="0.5"/>
+        <line x1="20" y1="2" x2="20" y2="20" stroke={color} strokeWidth="0.5" opacity="0.5"/>
+        <rect x="2" y="2" width="24" height="5" rx="0.5" fill={accent} fillOpacity="0.2"/>
+      </svg>
+    ),
+    "matrix": (
+      <svg viewBox="0 0 28 22" fill="none">
+        {[0,1,2].map(row => [0,1,2].map(col => (
+          <rect key={`${row}-${col}`} x={2+col*8.5} y={2+row*6.5} width="7.5" height="5.5" rx="0.5"
+            stroke={color} strokeWidth="0.5" fill={accent} fillOpacity={row===0||col===0 ? 0.2 : 0}/>
+        )))}
+      </svg>
+    ),
+    "highlight-table": (
+      <svg viewBox="0 0 28 22" fill="none">
+        {[0,1,2,3].map(row => [0,1,2].map(col => (
+          <rect key={`${row}-${col}`} x={2+col*8.5} y={2+row*5} width="7.5" height="4" rx="0.5"
+            fill={accent} fillOpacity={0.08 + ((row*3+col) % 4) * 0.18}/>
+        )))}
+      </svg>
+    ),
+  };
+
+  return (
+    <div className="w-7 h-6 flex items-center justify-center">
+      {icons[iconName] ?? (
+        <svg viewBox="0 0 28 22" fill="none">
+          <rect x="4" y="4" width="20" height="14" rx="2" stroke={color} strokeWidth="1" fill="none"/>
+        </svg>
+      )}
+    </div>
+  );
+}
+
+const CATEGORY_LABELS: Record<string, string> = {
+  comparison: "Comparison",
+  distribution: "Distribution",
+  composition: "Composition",
+  relationship: "Relationship",
+  flow: "Flow",
+  geographic: "Geographic",
+  kpi: "KPI",
+  tabular: "Tabular",
+};
+
+export function ChartTypePalette() {
+  const handleDragStart = (e: React.DragEvent, chartKey: string) => {
+    e.dataTransfer.setData("application/chart-type", chartKey);
+    e.dataTransfer.effectAllowed = "copy";
+  };
+
+  return (
+    <TooltipProvider delayDuration={400}>
+      <div className="w-44 bg-studio-sidebar border-r border-studio-border flex flex-col shrink-0 overflow-hidden">
+        <div className="px-3 py-2 text-[10px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border">
+          Charts
+        </div>
+        <div className="flex-1 overflow-y-auto py-1">
+          {CHART_CATEGORIES.map((cat) => {
+            const charts = CHART_REGISTRY.filter((c) => c.category === cat);
+            if (charts.length === 0) return null;
+            return (
+              <div key={cat} className="mb-1">
+                <div className="px-3 pt-2 pb-1 text-[9px] uppercase tracking-wider text-muted-foreground/50 font-medium">
+                  {CATEGORY_LABELS[cat]}
+                </div>
+                <div className="grid grid-cols-3 gap-0.5 px-2">
+                  {charts.map((chart) => (
+                    <Tooltip key={chart.key}>
+                      <TooltipTrigger asChild>
+                        <div
+                          draggable={!chart.comingSoon}
+                          onDragStart={(e) =>
+                            !chart.comingSoon && handleDragStart(e, chart.key)
+                          }
+                          className={[
+                            "flex flex-col items-center gap-0.5 p-1.5 rounded",
+                            "transition-colors select-none",
+                            chart.comingSoon
+                              ? "opacity-35 cursor-not-allowed"
+                              : "hover:bg-muted cursor-grab active:cursor-grabbing",
+                          ].join(" ")}
+                        >
+                          <ChartIcon
+                            iconName={chart.iconName}
+                            disabled={chart.comingSoon}
+                          />
+                          <span
+                            className={[
+                              "text-[8.5px] text-center leading-tight line-clamp-2",
+                              chart.comingSoon
+                                ? "text-muted-foreground/30"
+                                : "text-muted-foreground",
+                            ].join(" ")}
+                          >
+                            {chart.label}
+                          </span>
+                        </div>
+                      </TooltipTrigger>
+                      <TooltipContent side="right" className="text-xs max-w-40">
+                        <p className="font-medium">{chart.label}</p>
+                        <p className="text-muted-foreground text-[10px]">
+                          {chart.comingSoon
+                            ? "Coming soon"
+                            : chart.description}
+                        </p>
+                      </TooltipContent>
+                    </Tooltip>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </TooltipProvider>
+  );
+}
