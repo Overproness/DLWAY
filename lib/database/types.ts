@@ -1,0 +1,149 @@
+import type { DatabaseEngine } from "@/lib/models";
+
+export type { DatabaseEngine };
+
+export type DatabaseObjectKind = "table" | "view" | "collection";
+
+export interface EncryptedSecretPayload {
+  alg: "aes-256-gcm";
+  keyVersion: number;
+  iv: string;
+  tag: string;
+  ciphertext: string;
+}
+
+export interface DatabaseConnectionConfig {
+  host?: string;
+  port?: number;
+  database?: string;
+  schema?: string;
+  username?: string;
+  ssl?: boolean;
+  connectionString?: string;
+  account?: string;
+  warehouse?: string;
+  role?: string;
+  projectId?: string;
+  dataset?: string;
+  location?: string;
+  authMode?: "password" | "connectionString" | "serviceAccount" | "privateKey";
+  allowPrivateHost?: boolean;
+  options?: Record<string, string | number | boolean>;
+}
+
+export interface DatabaseConnectionSecret {
+  password?: string;
+  connectionString?: string;
+  privateKey?: string;
+  serviceAccountJson?: string;
+  token?: string;
+}
+
+export interface DatabaseConnectionInput {
+  name: string;
+  engine: DatabaseEngine;
+  adminMode?: boolean;
+  config: DatabaseConnectionConfig;
+  secrets: DatabaseConnectionSecret;
+}
+
+export interface DatabaseConnectionPublic {
+  id: string;
+  name: string;
+  engine: DatabaseEngine;
+  adminMode: boolean;
+  config: DatabaseConnectionConfig;
+  schemaCache?: SchemaSnapshot | null;
+  lastTestedAt?: string | null;
+  lastTestStatus?: "ok" | "failed" | null;
+  lastTestMessage?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LoadedDatabaseConnection extends DatabaseConnectionPublic {
+  userId: string;
+  secrets: DatabaseConnectionSecret;
+}
+
+export interface TableRef {
+  engine: DatabaseEngine;
+  kind: DatabaseObjectKind;
+  database?: string;
+  schema?: string;
+  name: string;
+  displayName?: string;
+}
+
+export interface ColumnMeta {
+  name: string;
+  type: string;
+  nullable?: boolean;
+  ordinal?: number;
+  sampleValues?: string[];
+}
+
+export interface TableMeta {
+  ref: TableRef;
+  columns?: ColumnMeta[];
+  rowCountEstimate?: number | null;
+}
+
+export interface SchemaMeta {
+  name: string;
+  database?: string;
+  tables: TableMeta[];
+}
+
+export interface SchemaSnapshot {
+  engine: DatabaseEngine;
+  connectionId: string;
+  refreshedAt: number;
+  schemas: SchemaMeta[];
+}
+
+export interface DatabaseRowsResult {
+  headers: string[];
+  rows: (string | number)[][];
+  records: Record<string, string | number>[];
+  columns: ColumnMeta[];
+  rowCountEstimate?: number | null;
+  nextOffset?: number | null;
+}
+
+export interface DatabaseDatasetBinding {
+  sourceKind: "databaseQuery";
+  connectionId: string;
+  serverDatasetId: string;
+  tableRef: TableRef;
+  queryBacked: true;
+  rowCountEstimate?: number | null;
+  previewLimit: number;
+  createdAt: number;
+}
+
+export interface AdapterPreviewOptions {
+  limit?: number;
+  offset?: number;
+}
+
+export interface AdapterContext {
+  connection: LoadedDatabaseConnection;
+}
+
+export interface DatabaseAdapter {
+  engine: DatabaseEngine;
+  test(ctx: AdapterContext): Promise<{ ok: true; message: string }>;
+  listSchemas(ctx: AdapterContext): Promise<SchemaSnapshot>;
+  describeTable(ctx: AdapterContext, table: TableRef): Promise<TableMeta>;
+  preview(
+    ctx: AdapterContext,
+    table: TableRef,
+    options?: AdapterPreviewOptions,
+  ): Promise<DatabaseRowsResult>;
+  queryBatch(
+    ctx: AdapterContext,
+    table: TableRef,
+    options?: AdapterPreviewOptions,
+  ): Promise<DatabaseRowsResult>;
+}

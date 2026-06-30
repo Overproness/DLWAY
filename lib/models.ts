@@ -33,6 +33,36 @@ export interface IUser extends Document {
   createdAt: Date;
 }
 
+export type DatabaseEngine =
+  | "postgres"
+  | "mysql"
+  | "mongodb"
+  | "redshift"
+  | "snowflake"
+  | "bigquery";
+
+export interface IDatabaseConnection extends Document {
+  connectionId: string;
+  userId: string;
+  name: string;
+  engine: DatabaseEngine;
+  adminMode: boolean;
+  config: Record<string, unknown>;
+  encryptedSecrets: {
+    alg: string;
+    keyVersion: number;
+    iv: string;
+    tag: string;
+    ciphertext: string;
+  };
+  schemaCache?: Record<string, unknown> | null;
+  lastTestedAt?: Date | null;
+  lastTestStatus?: "ok" | "failed" | null;
+  lastTestMessage?: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 const UserSchema = new Schema<IUser>({
   userId:       { type: String, required: true, unique: true },
   name:         { type: String, required: true },
@@ -98,4 +128,40 @@ export const PasswordResetToken =
         expiresAt: { type: Date,   required: true },
       },
     ),
+  );
+
+const DatabaseConnectionSchema = new Schema<IDatabaseConnection>(
+  {
+    connectionId: { type: String, required: true, unique: true, index: true },
+    userId: { type: String, required: true, index: true },
+    name: { type: String, required: true },
+    engine: {
+      type: String,
+      required: true,
+      enum: ["postgres", "mysql", "mongodb", "redshift", "snowflake", "bigquery"],
+    },
+    adminMode: { type: Boolean, default: false },
+    config: { type: Schema.Types.Mixed, default: {} },
+    encryptedSecrets: {
+      alg: { type: String, required: true },
+      keyVersion: { type: Number, required: true },
+      iv: { type: String, required: true },
+      tag: { type: String, required: true },
+      ciphertext: { type: String, required: true },
+    },
+    schemaCache: { type: Schema.Types.Mixed, default: null },
+    lastTestedAt: { type: Date, default: null },
+    lastTestStatus: { type: String, enum: ["ok", "failed", null], default: null },
+    lastTestMessage: { type: String, default: null },
+  },
+  { timestamps: true },
+);
+
+DatabaseConnectionSchema.index({ userId: 1, updatedAt: -1 });
+
+export const DatabaseConnection =
+  mongoose.models.DatabaseConnection ??
+  mongoose.model<IDatabaseConnection>(
+    "DatabaseConnection",
+    DatabaseConnectionSchema,
   );

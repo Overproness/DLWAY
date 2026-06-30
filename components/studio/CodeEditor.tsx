@@ -1443,6 +1443,10 @@ export function CodeEditorView({
     headers: string[];
     rows: (string | number)[][];
     records: Record<string, string | number>[];
+    sourceKind?: "file" | "databaseQuery";
+    queryBacked?: boolean;
+    databaseToken?: string;
+    serverDatasetId?: string;
   } | null;
   onModelEstimate?: (estimate: ModelEstimate | null) => void;
   onOpenProjectsView?: () => void;
@@ -2887,10 +2891,23 @@ export function CodeEditorView({
       // Bundle local requires before sending to worker
       const bundledCode = bundleForWorker(code, filename);
 
-      // Inject hubData preamble so user code can reference it globally
+      // Inject hubData preamble so user code can reference it globally. For
+      // query-backed database datasets, the token is session-scoped and only
+      // rides along with this in-memory run request; generated files never store it.
+      const dataSourceToken = sharedDataset?.databaseToken || "";
       const preamble = sharedDataset
-        ? `// === hubData preamble (4 lines) — Data Hub: ${sharedDataset.name} ===\nconst hubData = ${JSON.stringify(sharedDataset.records)};\nconst dataHeaders = ${JSON.stringify(sharedDataset.headers)};\nconst dataName = "${sharedDataset.name}";\n\n`
-        : `const hubData = [];\nconst dataHeaders = [];\nconst dataName = "";\n\n`;
+        ? [
+            `// === hubData preamble — Data Hub: ${sharedDataset.name} ===`,
+            `const hubData = ${JSON.stringify(sharedDataset.records)};`,
+            `const dataHeaders = ${JSON.stringify(sharedDataset.headers)};`,
+            `const dataName = ${JSON.stringify(sharedDataset.name)};`,
+            `const dataQueryBacked = ${sharedDataset.queryBacked ? "true" : "false"};`,
+            `const dataSourceToken = ${JSON.stringify(dataSourceToken)};`,
+            `const dataServerDatasetId = ${JSON.stringify(sharedDataset.serverDatasetId || "")};`,
+            `globalThis.__dlwayDataSourceToken = dataSourceToken;`,
+            "",
+          ].join("\n")
+        : `const hubData = [];\nconst dataHeaders = [];\nconst dataName = "";\nconst dataQueryBacked = false;\nconst dataSourceToken = "";\nconst dataServerDatasetId = "";\nglobalThis.__dlwayDataSourceToken = "";\n\n`;
       const fullCode = preamble + bundledCode;
 
       if (sharedDataset) {
@@ -3033,6 +3050,7 @@ export function CodeEditorView({
       activeRunnerRef.current = "pyodide";
       setOutputLines([`$ ${cmd}`]);
 
+      const pyDataSourceToken = sharedDataset?.databaseToken || "";
       const dataPreamble = sharedDataset
         ? [
             "import json as __dlway_json",
@@ -3043,12 +3061,34 @@ export function CodeEditorView({
               JSON.stringify(sharedDataset.headers),
             )})`,
             `dataName = ${JSON.stringify(sharedDataset.name)}`,
+            `dataQueryBacked = ${sharedDataset.queryBacked ? "True" : "False"}`,
+            `dataSourceToken = ${JSON.stringify(pyDataSourceToken)}`,
+            `dataServerDatasetId = ${JSON.stringify(sharedDataset.serverDatasetId || "")}`,
+            "async def dlway_dataset_batch(limit=1000, offset=0):",
+            "    if not dataSourceToken:",
+            "        return {'headers': dataHeaders, 'records': hubData, 'rows': [], 'nextOffset': None}",
+            "    from js import fetch, Object",
+            "    from pyodide.ffi import to_js",
+            "    payload = {'token': dataSourceToken, 'limit': int(limit), 'offset': int(offset), 'format': 'json'}",
+            "    response = await fetch('/api/studio/database/datasets/batch', to_js({'method': 'POST', 'headers': {'Content-Type': 'application/json'}, 'body': __dlway_json.dumps(payload)}, dict_converter=Object.fromEntries))",
+            "    text = await response.text()",
+            "    return __dlway_json.loads(str(text))",
+            "async def dlway_load_dataset_rows(limit=1000, offset=0):",
+            "    batch = await dlway_dataset_batch(limit, offset)",
+            "    return batch.get('records', [])",
             "",
           ].join("\n")
         : [
             "hubData = []",
             "dataHeaders = []",
             "dataName = \"\"",
+            "dataQueryBacked = False",
+            "dataSourceToken = \"\"",
+            "dataServerDatasetId = \"\"",
+            "async def dlway_dataset_batch(limit=1000, offset=0):",
+            "    return {'headers': dataHeaders, 'records': hubData, 'rows': [], 'nextOffset': None}",
+            "async def dlway_load_dataset_rows(limit=1000, offset=0):",
+            "    return hubData",
             "",
           ].join("\n");
 
@@ -5339,3 +5379,9 @@ except SyntaxError:
 }
 
 export type { CodeEditorExports };
+
+
+
+
+
+

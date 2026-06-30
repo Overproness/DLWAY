@@ -308,6 +308,42 @@ async function dlwayReadArtifact(dirHandle, filename) {
 // Exposed to eval'd user/generated code as the `dlway` sandbox global,
 // alongside `console`/`tf`/`process` (see the AsyncFunction call below).
 const dlway = {
+  /** Reads one query-backed Data Hub batch through the server-side database proxy. */
+  async datasetBatch(options = {}) {
+    const token = options.token || self.__dlwayDataSourceToken || "";
+    if (!token) {
+      return { headers: [], records: [], rows: [], nextOffset: null };
+    }
+    const limit = Math.max(1, Math.min(5000, Number(options.limit || 1000)));
+    const offset = Math.max(0, Number(options.offset || 0));
+    const response = await fetch("/api/studio/database/datasets/batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token, limit, offset, format: "json" }),
+    });
+    if (!response.ok) {
+      throw new Error(await response.text());
+    }
+    return response.json();
+  },
+
+  /** Convenience helper that returns records from one query-backed batch. */
+  async loadDatasetRows(options = {}) {
+    const batch = await this.datasetBatch(options);
+    return batch.records || [];
+  },
+
+  /** Async iterator over query-backed Data Hub batches. */
+  async *datasetBatches(options = {}) {
+    let offset = Math.max(0, Number(options.offset || 0));
+    const limit = Math.max(1, Math.min(5000, Number(options.limit || 1000)));
+    while (true) {
+      const batch = await this.datasetBatch({ ...options, limit, offset });
+      yield batch;
+      if (batch.nextOffset == null || !batch.records || batch.records.length === 0) break;
+      offset = Number(batch.nextOffset);
+    }
+  },
   /** Saves a fully-trained model to <project>/models/<name>.json. No-ops with a warning if no project folder is open. */
   async saveModel(model, name, modality) {
     if (!modelsDirHandle) {
@@ -470,3 +506,4 @@ self.onmessage = async (e) => {
 
 // Start init immediately
 init();
+

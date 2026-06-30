@@ -237,7 +237,7 @@ function nextId() { return `node_${_nodeId++}_${Date.now()}`; }
 
 interface BuilderCanvasProps {
   onGenerateCode?: (code: string) => void;
-  sharedDataset?: { name: string; headers: string[]; rows: (string | number)[][]; records: Record<string, string | number>[] } | null;
+  sharedDataset?: { name: string; headers: string[]; rows: (string | number)[][]; records: Record<string, string | number>[]; queryBacked?: boolean; databaseToken?: string; serverDatasetId?: string } | null;
 }
 
 export function BuilderCanvas({ onGenerateCode, sharedDataset }: BuilderCanvasProps) {
@@ -1356,3 +1356,4 @@ export function BuilderCanvas({ onGenerateCode, sharedDataset }: BuilderCanvasPr
     </div>
   );
 }
+

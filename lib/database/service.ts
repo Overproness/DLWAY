@@ -1,0 +1,156 @@
+import crypto from "crypto";
+import connectDB from "@/lib/db";
+import { DatabaseConnection } from "@/lib/models";
+import type { IDatabaseConnection } from "@/lib/models";
+import {
+  decryptDatabaseSecrets,
+  encryptDatabaseSecrets,
+} from "./crypto";
+import type {
+  DatabaseConnectionConfig,
+  DatabaseConnectionInput,
+  DatabaseConnectionPublic,
+  EncryptedSecretPayload,
+  LoadedDatabaseConnection,
+  SchemaSnapshot,
+} from "./types";
+
+function sanitizeConfig(config: DatabaseConnectionConfig): DatabaseConnectionConfig {
+  const rest = { ...(config || {}) };
+  delete rest.connectionString;
+  return rest;
+}
+
+export function publicConnection(
+  doc: IDatabaseConnection,
+): DatabaseConnectionPublic {
+  return {
+    id: doc.connectionId,
+    name: doc.name,
+    engine: doc.engine,
+    adminMode: doc.adminMode,
+    config: sanitizeConfig(doc.config as DatabaseConnectionConfig),
+    schemaCache: (doc.schemaCache as SchemaSnapshot | null | undefined) ?? null,
+    lastTestedAt: doc.lastTestedAt?.toISOString() ?? null,
+    lastTestStatus: doc.lastTestStatus ?? null,
+    lastTestMessage: doc.lastTestMessage ?? null,
+    createdAt: doc.createdAt.toISOString(),
+    updatedAt: doc.updatedAt.toISOString(),
+  };
+}
+
+export async function listConnectionsForUser(
+  userId: string,
+): Promise<DatabaseConnectionPublic[]> {
+  await connectDB();
+  const docs = await DatabaseConnection.find({ userId }).sort({ updatedAt: -1 });
+  return docs.map((doc) => publicConnection(doc as IDatabaseConnection));
+}
+
+export async function createConnectionForUser(
+  userId: string,
+  input: DatabaseConnectionInput,
+): Promise<DatabaseConnectionPublic> {
+  await connectDB();
+  const secrets = {
+    ...(input.secrets || {}),
+    ...(input.config.connectionString
+      ? { connectionString: input.config.connectionString }
+      : {}),
+  };
+  const doc = await DatabaseConnection.create({
+    connectionId: crypto.randomUUID(),
+    userId,
+    name: input.name.trim(),
+    engine: input.engine,
+    adminMode: input.adminMode === true,
+    config: sanitizeConfig(input.config || {}),
+    encryptedSecrets: encryptDatabaseSecrets(secrets),
+  });
+  return publicConnection(doc as IDatabaseConnection);
+}
+
+export async function updateConnectionForUser(
+  userId: string,
+  connectionId: string,
+  input: Partial<DatabaseConnectionInput>,
+): Promise<DatabaseConnectionPublic | null> {
+  await connectDB();
+  const doc = (await DatabaseConnection.findOne({ userId, connectionId })) as IDatabaseConnection | null;
+  if (!doc) return null;
+  if (typeof input.name === "string" && input.name.trim()) doc.name = input.name.trim();
+  if (typeof input.adminMode === "boolean") doc.adminMode = input.adminMode;
+  if (input.config) {
+    doc.config = sanitizeConfig({ ...(doc.config as DatabaseConnectionConfig), ...input.config }) as Record<string, unknown>;
+  }
+  const nextSecrets = {
+    ...(input.secrets || {}),
+    ...(input.config?.connectionString
+      ? { connectionString: input.config.connectionString }
+      : {}),
+  };
+  if (Object.keys(nextSecrets).length > 0) {
+    const previous = decryptDatabaseSecrets(doc.encryptedSecrets as EncryptedSecretPayload);
+    doc.encryptedSecrets = encryptDatabaseSecrets({ ...previous, ...nextSecrets });
+  }
+  doc.schemaCache = null;
+  await doc.save();
+  return publicConnection(doc);
+}
+
+export async function deleteConnectionForUser(
+  userId: string,
+  connectionId: string,
+): Promise<boolean> {
+  await connectDB();
+  const result = await DatabaseConnection.deleteOne({ userId, connectionId });
+  return result.deletedCount === 1;
+}
+
+export async function loadConnectionForUser(
+  userId: string,
+  connectionId: string,
+): Promise<LoadedDatabaseConnection | null> {
+  await connectDB();
+  const doc = (await DatabaseConnection.findOne({ userId, connectionId })) as IDatabaseConnection | null;
+  if (!doc) return null;
+  return {
+    ...publicConnection(doc),
+    userId: doc.userId,
+    secrets: decryptDatabaseSecrets(doc.encryptedSecrets as EncryptedSecretPayload),
+  };
+}
+
+export async function saveConnectionSchemaCache(
+  userId: string,
+  connectionId: string,
+  schema: SchemaSnapshot,
+) {
+  await connectDB();
+  await DatabaseConnection.updateOne(
+    { userId, connectionId },
+    { $set: { schemaCache: schema, updatedAt: new Date() } },
+  );
+}
+
+export async function saveConnectionTestResult(
+  userId: string,
+  connectionId: string,
+  status: "ok" | "failed",
+  message: string,
+) {
+  await connectDB();
+  await DatabaseConnection.updateOne(
+    { userId, connectionId },
+    {
+      $set: {
+        lastTestedAt: new Date(),
+        lastTestStatus: status,
+        lastTestMessage: message.slice(0, 500),
+      },
+    },
+  );
+}
+
+
+

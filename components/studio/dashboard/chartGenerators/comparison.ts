@@ -51,7 +51,8 @@ g.selectAll(".lbl").data(data).join("text").attr("class","lbl")
 export const bar: ChartGenerator = (data, _raw, cfg) => {
   const key = cfg.measureKeys[0] ?? "value";
   const op = (cfg.opacity ?? 90) / 100;
-  const sorted = [...data].sort((a, b) => (+b[key as string] || 0) - (+a[key as string] || 0));
+  const valueOf = (row: ChartDataRow) => Number((row as Record<string, unknown>)[key]) || 0;
+  const sorted = [...data].sort((a, b) => valueOf(b) - valueOf(a));
   return `
 ${paletteSnippet}
 ${fmtSnippet}
@@ -312,3 +313,4 @@ data.forEach((d,i)=>{
 });
 `.trim();
 };
+

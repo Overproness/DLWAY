@@ -1,0 +1,548 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import type {
+  AdapterContext,
+  AdapterPreviewOptions,
+  ColumnMeta,
+  DatabaseAdapter,
+  DatabaseConnectionConfig,
+  DatabaseEngine,
+  DatabaseRowsResult,
+  SchemaMeta,
+  SchemaSnapshot,
+  TableMeta,
+  TableRef,
+} from "../types";
+import { rowsFromRecords } from "../rows";
+import {
+  assertConnectionHostAllowed,
+  buildBigQueryTableName,
+  buildMysqlTableName,
+  buildSqlTableName,
+  clampBatchLimit,
+  clampPreviewLimit,
+  ensureSingleStatement,
+  normalizeOffset,
+  quoteSqlIdentifier,
+} from "../security";
+
+function displayTable(ref: TableRef): string {
+  return [ref.database, ref.schema, ref.name].filter(Boolean).join(".");
+}
+
+function groupTables(engine: DatabaseEngine, connectionId: string, rows: TableMeta[]): SchemaSnapshot {
+  const schemaMap = new Map<string, SchemaMeta>();
+  rows.forEach((table) => {
+    const schemaName = table.ref.schema || table.ref.database || "default";
+    const key = `${table.ref.database || ""}:${schemaName}`;
+    const existing = schemaMap.get(key) || {
+      name: schemaName,
+      database: table.ref.database,
+      tables: [],
+    };
+    existing.tables.push(table);
+    schemaMap.set(key, existing);
+  });
+  return {
+    engine,
+    connectionId,
+    refreshedAt: Date.now(),
+    schemas: [...schemaMap.values()].sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
+function sqlColumnType(row: Record<string, unknown>): string {
+  return String(row.data_type || row.DATA_TYPE || row.type || row.TYPE || "unknown");
+}
+
+function normalizeSqlColumns(rows: Record<string, unknown>[]): ColumnMeta[] {
+  return rows.map((row, index) => ({
+    name: String(row.column_name || row.COLUMN_NAME || row.name || row.NAME),
+    type: sqlColumnType(row),
+    nullable: String(row.is_nullable || row.IS_NULLABLE || "").toUpperCase() !== "NO",
+    ordinal: Number(row.ordinal_position || row.ORDINAL_POSITION || index + 1),
+  }));
+}
+
+function rowLimit(options: AdapterPreviewOptions | undefined, mode: "preview" | "batch") {
+  return mode === "preview" ? clampPreviewLimit(options?.limit) : clampBatchLimit(options?.limit);
+}
+
+async function withPostgresClient<T>(ctx: AdapterContext, fn: (client: any) => Promise<T>): Promise<T> {
+  const { connection } = ctx;
+  const config = connection.config as DatabaseConnectionConfig;
+  const mergedConfig = { ...config, connectionString: connection.secrets.connectionString };
+  assertConnectionHostAllowed(mergedConfig);
+  const pg = await import("pg");
+  const Client = (pg as any).Client;
+  const client = new Client({
+    connectionString: connection.secrets.connectionString,
+    host: config.host,
+    port: config.port,
+    database: config.database,
+    user: config.username,
+    password: connection.secrets.password,
+    ssl: config.ssl ? { rejectUnauthorized: false } : undefined,
+    connectionTimeoutMillis: 10_000,
+    query_timeout: 30_000,
+    statement_timeout: 30_000,
+  });
+  await client.connect();
+  try {
+    return await fn(client);
+  } finally {
+    await client.end().catch(() => undefined);
+  }
+}
+
+function makePostgresAdapter(engine: "postgres" | "redshift"): DatabaseAdapter {
+  return {
+    engine,
+    async test(ctx) {
+      await withPostgresClient(ctx, async (client) => {
+        await client.query("select 1 as ok");
+      });
+      return { ok: true, message: `${engine} connection succeeded` };
+    },
+    async listSchemas(ctx) {
+      return withPostgresClient(ctx, async (client) => {
+        const tables = await client.query(
+          `select table_schema, table_name, table_type
+           from information_schema.tables
+           where table_schema not in ('pg_catalog', 'information_schema')
+           order by table_schema, table_name`,
+        );
+        const tableMetas: TableMeta[] = tables.rows.map((row: Record<string, unknown>) => {
+          const kind = String(row.table_type).toLowerCase().includes("view") ? "view" : "table";
+          const ref: TableRef = {
+            engine,
+            kind,
+            database: ctx.connection.config.database,
+            schema: String(row.table_schema),
+            name: String(row.table_name),
+          };
+          return { ref: { ...ref, displayName: displayTable(ref) } };
+        });
+        return groupTables(engine, ctx.connection.id, tableMetas);
+      });
+    },
+    async describeTable(ctx, table) {
+      return withPostgresClient(ctx, async (client) => {
+        const cols = await client.query(
+          `select column_name, data_type, is_nullable, ordinal_position
+           from information_schema.columns
+           where table_schema = $1 and table_name = $2
+           order by ordinal_position`,
+          [table.schema || "public", table.name],
+        );
+        let rowCountEstimate: number | null = null;
+        try {
+          const estimate = await client.query(
+            `select reltuples::bigint as estimate
+             from pg_class c join pg_namespace n on n.oid = c.relnamespace
+             where n.nspname = $1 and c.relname = $2
+             limit 1`,
+            [table.schema || "public", table.name],
+          );
+          rowCountEstimate = Number(estimate.rows?.[0]?.estimate ?? null) || null;
+        } catch {}
+        return {
+          ref: { ...table, displayName: table.displayName || displayTable(table) },
+          columns: normalizeSqlColumns(cols.rows),
+          rowCountEstimate,
+        };
+      });
+    },
+    async preview(ctx, table, options) {
+      return this.queryBatch(ctx, table, { ...options, limit: clampPreviewLimit(options?.limit) });
+    },
+    async queryBatch(ctx, table, options) {
+      return withPostgresClient(ctx, async (client) => {
+        const limit = rowLimit(options, "batch");
+        const offset = normalizeOffset(options?.offset);
+        const meta = await this.describeTable(ctx, table);
+        const tableName = buildSqlTableName(table);
+        const sql = ensureSingleStatement(`select * from ${tableName} limit $1 offset $2`);
+        const result = await client.query(sql, [limit, offset]);
+        return rowsFromRecords(result.rows, meta.columns, meta.rowCountEstimate, offset, limit);
+      });
+    },
+  };
+}
+
+async function withMysqlConnection<T>(ctx: AdapterContext, fn: (connection: any) => Promise<T>): Promise<T> {
+  const { connection } = ctx;
+  const config = connection.config as DatabaseConnectionConfig;
+  assertConnectionHostAllowed({ ...config, connectionString: connection.secrets.connectionString });
+  const mysql = await import("mysql2/promise");
+  const client = await (mysql as any).createConnection({
+    uri: connection.secrets.connectionString,
+    host: config.host,
+    port: config.port,
+    database: config.database,
+    user: config.username,
+    password: connection.secrets.password,
+    ssl: config.ssl ? {} : undefined,
+    connectTimeout: 10_000,
+    multipleStatements: false,
+  });
+  try {
+    return await fn(client);
+  } finally {
+    await client.end().catch(() => undefined);
+  }
+}
+
+const mysqlAdapter: DatabaseAdapter = {
+  engine: "mysql",
+  async test(ctx) {
+    await withMysqlConnection(ctx, async (connection) => {
+      await connection.execute("select 1 as ok");
+    });
+    return { ok: true, message: "mysql connection succeeded" };
+  },
+  async listSchemas(ctx) {
+    return withMysqlConnection(ctx, async (connection) => {
+      const [rows] = await connection.execute(
+        `select table_schema, table_name, table_type
+         from information_schema.tables
+         where table_schema not in ('information_schema', 'mysql', 'performance_schema', 'sys')
+         order by table_schema, table_name`,
+      );
+      const tableMetas: TableMeta[] = (rows as Record<string, unknown>[]).map((row) => {
+        const ref: TableRef = {
+          engine: "mysql",
+          kind: String(row.TABLE_TYPE || row.table_type).toLowerCase().includes("view") ? "view" : "table",
+          database: String(row.TABLE_SCHEMA || row.table_schema),
+          schema: String(row.TABLE_SCHEMA || row.table_schema),
+          name: String(row.TABLE_NAME || row.table_name),
+        };
+        return { ref: { ...ref, displayName: displayTable(ref) } };
+      });
+      return groupTables("mysql", ctx.connection.id, tableMetas);
+    });
+  },
+  async describeTable(ctx, table) {
+    return withMysqlConnection(ctx, async (connection) => {
+      const [rows] = await connection.execute(
+        `select column_name, data_type, is_nullable, ordinal_position
+         from information_schema.columns
+         where table_schema = ? and table_name = ?
+         order by ordinal_position`,
+        [table.schema || table.database || ctx.connection.config.database, table.name],
+      );
+      return {
+        ref: { ...table, displayName: table.displayName || displayTable(table) },
+        columns: normalizeSqlColumns(rows as Record<string, unknown>[]),
+        rowCountEstimate: null,
+      };
+    });
+  },
+  async preview(ctx, table, options) {
+    return this.queryBatch(ctx, table, { ...options, limit: clampPreviewLimit(options?.limit) });
+  },
+  async queryBatch(ctx, table, options) {
+    return withMysqlConnection(ctx, async (connection) => {
+      const limit = rowLimit(options, "batch");
+      const offset = normalizeOffset(options?.offset);
+      const meta = await this.describeTable(ctx, table);
+      const sql = ensureSingleStatement(`select * from ${buildMysqlTableName(table)} limit ? offset ?`);
+      const [rows] = await connection.execute(sql, [limit, offset]);
+      return rowsFromRecords(rows as Record<string, unknown>[], meta.columns, meta.rowCountEstimate, offset, limit);
+    });
+  },
+};
+
+function mongoUri(ctx: AdapterContext): string {
+  const cfg = ctx.connection.config;
+  if (ctx.connection.secrets.connectionString) return ctx.connection.secrets.connectionString;
+  const user = cfg.username ? encodeURIComponent(String(cfg.username)) : "";
+  const pass = ctx.connection.secrets.password ? `:${encodeURIComponent(ctx.connection.secrets.password)}` : "";
+  const auth = user ? `${user}${pass}@` : "";
+  const host = cfg.host || "localhost";
+  const port = cfg.port ? `:${cfg.port}` : "";
+  return `mongodb://${auth}${host}${port}/${cfg.database || "admin"}`;
+}
+
+async function withMongo<T>(ctx: AdapterContext, fn: (client: any) => Promise<T>): Promise<T> {
+  const uri = mongoUri(ctx);
+  assertConnectionHostAllowed({ ...ctx.connection.config, connectionString: uri });
+  const { MongoClient } = await import("mongodb");
+  const client = new MongoClient(uri, { serverSelectionTimeoutMS: 10_000 });
+  await client.connect();
+  try {
+    return await fn(client);
+  } finally {
+    await client.close().catch(() => undefined);
+  }
+}
+
+function inferMongoColumns(records: Record<string, unknown>[]): ColumnMeta[] {
+  const keys = Array.from(new Set(records.flatMap((record) => Object.keys(record))));
+  return keys.map((key, index) => ({
+    name: key,
+    type: records.some((record) => record[key] && typeof record[key] === "object") ? "object" : "mixed",
+    ordinal: index + 1,
+  }));
+}
+
+const mongoAdapter: DatabaseAdapter = {
+  engine: "mongodb",
+  async test(ctx) {
+    await withMongo(ctx, async (client) => {
+      await client.db(ctx.connection.config.database || "admin").command({ ping: 1 });
+    });
+    return { ok: true, message: "mongodb connection succeeded" };
+  },
+  async listSchemas(ctx) {
+    return withMongo(ctx, async (client) => {
+      const configuredDb = String(ctx.connection.config.database || "admin");
+      let databases = [configuredDb];
+      try {
+        const listed = await client.db("admin").admin().listDatabases();
+        databases = listed.databases.map((db: { name: string }) => db.name);
+      } catch {}
+      const metas: TableMeta[] = [];
+      for (const database of databases) {
+        const collections = await client.db(database).listCollections().toArray();
+        collections.forEach((collection: { name: string; type?: string }) => {
+          const ref: TableRef = {
+            engine: "mongodb",
+            kind: "collection",
+            database,
+            schema: database,
+            name: collection.name,
+          };
+          metas.push({ ref: { ...ref, displayName: displayTable(ref) } });
+        });
+      }
+      return groupTables("mongodb", ctx.connection.id, metas);
+    });
+  },
+  async describeTable(ctx, table) {
+    return withMongo(ctx, async (client) => {
+      const db = client.db(table.database || ctx.connection.config.database);
+      const sample = await db.collection(table.name).find({}).limit(50).toArray();
+      const countEstimate = await db.collection(table.name).estimatedDocumentCount().catch(() => null);
+      return {
+        ref: { ...table, displayName: table.displayName || displayTable(table) },
+        columns: inferMongoColumns(sample as Record<string, unknown>[]),
+        rowCountEstimate: countEstimate,
+      };
+    });
+  },
+  async preview(ctx, table, options) {
+    return this.queryBatch(ctx, table, { ...options, limit: clampPreviewLimit(options?.limit) });
+  },
+  async queryBatch(ctx, table, options) {
+    return withMongo(ctx, async (client) => {
+      const limit = rowLimit(options, "batch");
+      const offset = normalizeOffset(options?.offset);
+      const db = client.db(table.database || ctx.connection.config.database);
+      const records = await db.collection(table.name).find({}).skip(offset).limit(limit).toArray();
+      const cleaned = records.map((record: Record<string, unknown>) => ({ ...record, _id: String(record._id) }));
+      const meta = await this.describeTable(ctx, table);
+      return rowsFromRecords(cleaned, meta.columns, meta.rowCountEstimate, offset, limit);
+    });
+  },
+};
+
+async function withSnowflake<T>(ctx: AdapterContext, fn: (connection: any) => Promise<T>): Promise<T> {
+  const config = ctx.connection.config;
+  const sfModule = await import("snowflake-sdk");
+  const snowflake = (sfModule as any).default || sfModule;
+  const connection = snowflake.createConnection({
+    account: config.account,
+    username: config.username,
+    password: ctx.connection.secrets.password,
+    privateKey: ctx.connection.secrets.privateKey,
+    warehouse: config.warehouse,
+    database: config.database,
+    schema: config.schema,
+    role: config.role,
+    application: "DLWAY",
+  });
+  await new Promise<void>((resolve, reject) => {
+    connection.connect((err: Error | undefined) => (err ? reject(err) : resolve()));
+  });
+  try {
+    return await fn(connection);
+  } finally {
+    await new Promise<void>((resolve) => connection.destroy(() => resolve()));
+  }
+}
+
+function snowflakeExec(connection: any, sqlText: string, binds: unknown[] = []): Promise<Record<string, unknown>[]> {
+  return new Promise((resolve, reject) => {
+    connection.execute({
+      sqlText: ensureSingleStatement(sqlText),
+      binds,
+      complete: (err: Error | undefined, _stmt: unknown, rows: Record<string, unknown>[]) => {
+        if (err) reject(err);
+        else resolve(rows || []);
+      },
+    });
+  });
+}
+
+const snowflakeAdapter: DatabaseAdapter = {
+  engine: "snowflake",
+  async test(ctx) {
+    await withSnowflake(ctx, async (connection) => {
+      await snowflakeExec(connection, "select 1 as ok");
+    });
+    return { ok: true, message: "snowflake connection succeeded" };
+  },
+  async listSchemas(ctx) {
+    return withSnowflake(ctx, async (connection) => {
+      const db = quoteSqlIdentifier(String(ctx.connection.config.database || ""));
+      const rows = await snowflakeExec(
+        connection,
+        `select table_catalog, table_schema, table_name, table_type from ${db}.information_schema.tables order by table_schema, table_name`,
+      );
+      const metas: TableMeta[] = rows.map((row) => {
+        const ref: TableRef = {
+          engine: "snowflake",
+          kind: String(row.TABLE_TYPE || row.table_type).toLowerCase().includes("view") ? "view" : "table",
+          database: String(row.TABLE_CATALOG || row.table_catalog || ctx.connection.config.database),
+          schema: String(row.TABLE_SCHEMA || row.table_schema),
+          name: String(row.TABLE_NAME || row.table_name),
+        };
+        return { ref: { ...ref, displayName: displayTable(ref) } };
+      });
+      return groupTables("snowflake", ctx.connection.id, metas);
+    });
+  },
+  async describeTable(ctx, table) {
+    return withSnowflake(ctx, async (connection) => {
+      const db = quoteSqlIdentifier(String(table.database || ctx.connection.config.database || ""));
+      const rows = await snowflakeExec(
+        connection,
+        `select column_name, data_type, is_nullable, ordinal_position from ${db}.information_schema.columns where table_schema = ? and table_name = ? order by ordinal_position`,
+        [table.schema, table.name],
+      );
+      return {
+        ref: { ...table, displayName: table.displayName || displayTable(table) },
+        columns: normalizeSqlColumns(rows),
+        rowCountEstimate: null,
+      };
+    });
+  },
+  async preview(ctx, table, options) {
+    return this.queryBatch(ctx, table, { ...options, limit: clampPreviewLimit(options?.limit) });
+  },
+  async queryBatch(ctx, table, options) {
+    return withSnowflake(ctx, async (connection) => {
+      const limit = rowLimit(options, "batch");
+      const offset = normalizeOffset(options?.offset);
+      const meta = await this.describeTable(ctx, table);
+      const rows = await snowflakeExec(
+        connection,
+        `select * from ${buildSqlTableName(table)} limit ? offset ?`,
+        [limit, offset],
+      );
+      return rowsFromRecords(rows, meta.columns, meta.rowCountEstimate, offset, limit);
+    });
+  },
+};
+
+function bigQueryClient(ctx: AdapterContext): any {
+  const config = ctx.connection.config;
+  const credentials = ctx.connection.secrets.serviceAccountJson
+    ? JSON.parse(ctx.connection.secrets.serviceAccountJson)
+    : undefined;
+  return { projectId: config.projectId, credentials, location: config.location };
+}
+
+const bigQueryAdapter: DatabaseAdapter = {
+  engine: "bigquery",
+  async test(ctx) {
+    const { BigQuery } = await import("@google-cloud/bigquery");
+    const client = new BigQuery(bigQueryClient(ctx));
+    await client.getDatasets({ maxResults: 1 });
+    return { ok: true, message: "bigquery connection succeeded" };
+  },
+  async listSchemas(ctx) {
+    const { BigQuery } = await import("@google-cloud/bigquery");
+    const client = new BigQuery(bigQueryClient(ctx));
+    const [datasets] = await client.getDatasets();
+    const metas: TableMeta[] = [];
+    for (const dataset of datasets) {
+      const datasetId = dataset.id;
+      const [tables] = await dataset.getTables();
+      tables.forEach((table) => {
+        if (!table.id || !datasetId) return;
+        const ref: TableRef = {
+          engine: "bigquery",
+          kind: table.metadata?.type === "VIEW" ? "view" : "table",
+          database: String(ctx.connection.config.projectId),
+          schema: datasetId,
+          name: table.id,
+        };
+        metas.push({ ref: { ...ref, displayName: displayTable(ref) } });
+      });
+    }
+    return groupTables("bigquery", ctx.connection.id, metas);
+  },
+  async describeTable(ctx, table) {
+    const { BigQuery } = await import("@google-cloud/bigquery");
+    const client = new BigQuery(bigQueryClient(ctx));
+    const dataset = client.dataset(table.schema || String(ctx.connection.config.dataset));
+    const tableClient = dataset.table(table.name);
+    const [metadata] = await tableClient.getMetadata();
+    const columns: ColumnMeta[] = (metadata.schema?.fields || []).map((field: any, index: number) => ({
+      name: field.name,
+      type: field.type || "unknown",
+      nullable: field.mode !== "REQUIRED",
+      ordinal: index + 1,
+    }));
+    return {
+      ref: { ...table, displayName: table.displayName || displayTable(table) },
+      columns,
+      rowCountEstimate: metadata.numRows ? Number(metadata.numRows) : null,
+    };
+  },
+  async preview(ctx, table, options) {
+    return this.queryBatch(ctx, table, { ...options, limit: clampPreviewLimit(options?.limit) });
+  },
+  async queryBatch(ctx, table, options) {
+    const { BigQuery } = await import("@google-cloud/bigquery");
+    const client = new BigQuery(bigQueryClient(ctx));
+    const limit = rowLimit(options, "batch");
+    const offset = normalizeOffset(options?.offset);
+    const meta = await this.describeTable(ctx, table);
+    const sql = ensureSingleStatement(
+      `select * from ${buildBigQueryTableName(table, String(ctx.connection.config.projectId || ""))} limit @limit offset @offset`,
+    );
+    const [rows] = await client.query({
+      query: sql,
+      params: { limit, offset },
+      location: ctx.connection.config.location,
+    });
+    return rowsFromRecords(rows as Record<string, unknown>[], meta.columns, meta.rowCountEstimate, offset, limit);
+  },
+};
+
+const adapters: Record<DatabaseEngine, DatabaseAdapter> = {
+  postgres: makePostgresAdapter("postgres"),
+  redshift: makePostgresAdapter("redshift"),
+  mysql: mysqlAdapter,
+  mongodb: mongoAdapter,
+  snowflake: snowflakeAdapter,
+  bigquery: bigQueryAdapter,
+};
+
+export function getDatabaseAdapter(engine: DatabaseEngine): DatabaseAdapter {
+  const adapter = adapters[engine];
+  if (!adapter) throw new Error(`Unsupported database engine: ${engine}`);
+  return adapter;
+}
+
+export async function previewTable(
+  ctx: AdapterContext,
+  table: TableRef,
+  options?: AdapterPreviewOptions,
+): Promise<DatabaseRowsResult> {
+  return getDatabaseAdapter(ctx.connection.engine).preview(ctx, table, options);
+}
+
+

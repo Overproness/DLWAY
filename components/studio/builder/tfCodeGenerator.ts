@@ -156,7 +156,7 @@ function getLossAndOptimizer(nodes: BuilderNodeData[]): { loss: string; optimize
 export function generateTFJSCode(
   nodes: BuilderNodeData[],
   connections: Connection[],
-  dataset?: { name: string; headers: string[]; rows: (string | number)[][]; records: Record<string, string | number>[] } | null,
+  dataset?: { name: string; headers: string[]; rows: (string | number)[][]; records: Record<string, string | number>[]; queryBacked?: boolean } | null,
   options?: GenerateTFJSCodeOptions,
 ): string {
   const sorted = topoSort(nodes, connections);
@@ -255,6 +255,27 @@ export function generateTFJSCode(
     lines.push("// ─── Training with Data Hub dataset ─────────────────────────────────────────");
     lines.push("// hubData is auto-injected when you click Run while a dataset is loaded.");
     lines.push("// Access it via: hubData, dataHeaders, dataName");
+    if (dataset.queryBacked) {
+      lines.push("// Query-backed database datasets also expose: dlway.datasetBatches(), dlway.loadDatasetRows()");
+      lines.push("//");
+      lines.push("// Example streaming loop for database-backed training:");
+      lines.push("// const TOTAL_EPOCHS = 10;");
+      lines.push("// for (let epoch = __startEpoch; epoch < TOTAL_EPOCHS; epoch++) {");
+      lines.push("//   for await (const batch of dlway.datasetBatches({ limit: 1000 })) {");
+      lines.push("//     const features = batch.records.map(r => dataHeaders.slice(0, -1).map(h => +r[h]));");
+      lines.push("//     const labels = batch.records.map(r => +r[dataHeaders[dataHeaders.length - 1]]);");
+      lines.push("//     const xs = tf.tensor2d(features);");
+      lines.push("//     const ys = tf.oneHot(tf.tensor1d(labels, 'int32'), numClasses);");
+      lines.push("//     const history = await model.fit(xs, ys, { epochs: 1, batchSize: 32 });");
+      lines.push("//     xs.dispose(); ys.dispose();");
+      lines.push("//     console.log(`Epoch ${epoch + 1}: loss=${history.history.loss?.[0]}`);");
+      lines.push("//   }");
+      if (checkpointFrequency > 0) {
+        lines.push(`//   if ((epoch + 1) % ${checkpointFrequency} === 0) await dlway.saveCheckpoint(model, ${modelNameLiteral}, epoch + 1, TOTAL_EPOCHS, {});`);
+      }
+      lines.push("// }");
+      lines.push("//");
+    }
     lines.push("//");
     lines.push("// Example (adapt feature/label extraction to your dataset, then run):");
     lines.push("// const TOTAL_EPOCHS = 10;");
@@ -309,3 +330,4 @@ export function generateTFJSCode(
 
   return lines.join("\n");
 }
+

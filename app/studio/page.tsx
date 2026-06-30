@@ -48,6 +48,7 @@ import {
 } from "@/lib/workspace-store";
 import { getProfile } from "@/lib/account-store";
 import type { OnMount } from "@monaco-editor/react";
+import type { TableRef } from "@/lib/database/types";
 import { useAccountStore } from "@/lib/account-store";
 import {
   getActiveProject,
@@ -309,7 +310,14 @@ export interface SharedDataset {
 export interface DataSource extends SharedDataset {
   id: string; // unique per source
   folderPath?: string; // folder label if from a folder
-  format?: "csv" | "tsv" | "json" | "txt" | "binary";
+  format?: "csv" | "tsv" | "json" | "txt" | "binary" | "database";
+  sourceKind?: "file" | "databaseQuery";
+  connectionId?: string;
+  serverDatasetId?: string;
+  tableRef?: TableRef;
+  queryBacked?: boolean;
+  rowCountEstimate?: number | null;
+  databaseToken?: string;
   size?: number;
   addedAt: number; // Date.now()
 }
@@ -346,6 +354,12 @@ function dataSourceFromAsset(asset: ProjectAsset): DataSource | null {
     headers: dataset.headers as string[],
     rows: dataset.rows as (string | number)[][],
     records: dataset.records as Record<string, string | number>[],
+    sourceKind: dataset.sourceKind,
+    connectionId: dataset.connectionId,
+    serverDatasetId: dataset.serverDatasetId,
+    tableRef: dataset.tableRef,
+    queryBacked: dataset.queryBacked,
+    rowCountEstimate: dataset.rowCountEstimate,
     addedAt: dataset.addedAt || asset.createdAt,
   };
 }
@@ -1013,3 +1027,6 @@ const Studio = () => {
 };
 
 export default Studio;
+
+
+
