@@ -21,7 +21,7 @@ const regexExtract: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      column: { type: "columns", label: "Source column", required: true },
+      column: { type: "columns", label: "Source column", required: true, columnRole: "input", acceptedColumnTypes: ["string"], minColumns: 1, maxColumns: 1 },
       pattern: { type: "string", label: "Regex pattern", required: true, default: "(\\w+)" },
       flags: { type: "string", label: "Flags", default: "i" },
       groupIndex: { type: "number", label: "Capture group index (0 = full match)", minimum: 0, default: 1 },

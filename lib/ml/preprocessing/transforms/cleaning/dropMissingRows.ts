@@ -15,7 +15,7 @@ const dropMissingRows: Transform<Params, State> = {
   paramsSchema: {
     properties: {
       how: { type: "select", label: "Drop when", enum: ["any", "all"], default: "any", description: "any = drop if any null; all = drop only if all null" },
-      columns: { type: "multiselect", label: "Columns to check (empty = all)", default: [] },
+      columns: { type: "multiselect", label: "Columns to check (empty = all)", default: [], columnRole: "input" },
     },
     required: ["how"],
   },

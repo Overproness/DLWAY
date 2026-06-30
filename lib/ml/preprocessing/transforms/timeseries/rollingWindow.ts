@@ -40,7 +40,7 @@ const rollingWindow: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Columns (empty = all numeric)", default: [] },
+      columns: { type: "multiselect", label: "Columns (empty = all numeric)", default: [], columnRole: "input", acceptedColumnTypes: ["float64", "int64"] },
       window: { type: "number", label: "Window size", minimum: 2, default: 3 },
       fn: { type: "select", label: "Aggregation function", enum: ["mean","sum","std","min","max"], default: "mean" },
       minPeriods: { type: "number", label: "Min observations in window", minimum: 1, default: 1 },

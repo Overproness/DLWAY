@@ -14,7 +14,7 @@ const trimWhitespace: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Columns (empty = all string)", default: [] },
+      columns: { type: "multiselect", label: "Columns (empty = all string)", default: [], columnRole: "input", acceptedColumnTypes: ["string"] },
       mode: { type: "select", label: "Mode", enum: ["both", "left", "right"], default: "both" },
     },
     required: ["mode"],

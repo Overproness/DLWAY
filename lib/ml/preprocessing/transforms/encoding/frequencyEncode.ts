@@ -14,7 +14,7 @@ const frequencyEncode: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Columns (empty = all string)", default: [] },
+      columns: { type: "multiselect", label: "Columns (empty = all string)", default: [], columnRole: "input", acceptedColumnTypes: ["string"] },
       normalize: { type: "boolean", label: "Normalize to fraction (0–1)", default: true },
     },
   },

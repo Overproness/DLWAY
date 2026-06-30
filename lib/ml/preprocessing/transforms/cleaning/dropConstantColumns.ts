@@ -14,7 +14,7 @@ const dropConstantColumns: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      ignoreColumns: { type: "multiselect", label: "Columns to never drop", default: [] },
+      ignoreColumns: { type: "multiselect", label: "Columns to never drop", default: [], columnRole: "input" },
     },
   },
 

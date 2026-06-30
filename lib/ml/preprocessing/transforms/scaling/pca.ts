@@ -58,7 +58,7 @@ const pca: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Input columns (empty = all numeric)", default: [] },
+      columns: { type: "multiselect", label: "Input columns (empty = all numeric)", default: [], columnRole: "input", acceptedColumnTypes: ["float64", "int64"] },
       nComponents: { type: "number", label: "Number of components", minimum: 1, default: 2 },
       whiten: { type: "boolean", label: "Whiten (scale by 1/√eigenvalues)", default: false },
     },

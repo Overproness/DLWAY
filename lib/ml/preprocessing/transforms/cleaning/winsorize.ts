@@ -22,7 +22,7 @@ const winsorize: Transform<Params, State> = {
     properties: {
       lowerPercentile: { type: "number", label: "Lower percentile", minimum: 0, maximum: 0.5, default: 0.05 },
       upperPercentile: { type: "number", label: "Upper percentile", minimum: 0.5, maximum: 1, default: 0.95 },
-      columns: { type: "multiselect", label: "Columns (empty = all numeric)", default: [] },
+      columns: { type: "multiselect", label: "Columns (empty = all numeric)", default: [], columnRole: "input", acceptedColumnTypes: ["float64", "int64"] },
     },
     required: ["lowerPercentile", "upperPercentile"],
   },

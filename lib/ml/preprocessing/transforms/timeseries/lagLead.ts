@@ -14,7 +14,7 @@ const lagLead: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Columns (empty = all numeric)", default: [] },
+      columns: { type: "multiselect", label: "Columns (empty = all numeric)", default: [], columnRole: "input", acceptedColumnTypes: ["float64", "int64"] },
       periods: { type: "number", label: "Periods (positive=lag, negative=lead)", default: 1 },
       fillValue: { type: "number", label: "Fill value for created gap (leave empty for null)", default: 0 },
     },

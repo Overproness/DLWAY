@@ -17,8 +17,8 @@ const labelNoiseDiagnostics: Transform<Params, State> = {
   trainingOnly: true,
   paramsSchema: {
     properties: {
-      labelColumn: { type: "columns", label: "True label column", required: true },
-      probabilityColumns: { type: "multiselect", label: "Predicted probability columns (one per class)", required: true, default: [] },
+      labelColumn: { type: "columns", label: "True label column", required: true, columnRole: "target", minColumns: 1, maxColumns: 1 },
+      probabilityColumns: { type: "multiselect", label: "Predicted probability columns (one per class)", required: true, default: [], columnRole: "input", acceptedColumnTypes: ["float64", "int64"], minColumns: 1 },
     },
     required: ["labelColumn", "probabilityColumns"],
   },

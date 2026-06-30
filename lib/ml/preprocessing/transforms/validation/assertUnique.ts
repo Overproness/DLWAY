@@ -14,7 +14,7 @@ const assertUnique: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Columns to check (empty = all)", default: [] },
+      columns: { type: "multiselect", label: "Columns to check (empty = all)", default: [], columnRole: "input" },
       compoundKey: { type: "boolean", label: "Check uniqueness of combined key tuple", default: false },
     },
   },

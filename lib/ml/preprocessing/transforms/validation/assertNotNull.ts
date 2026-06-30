@@ -14,7 +14,7 @@ const assertNotNull: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Columns to check (empty = all)", default: [] },
+      columns: { type: "multiselect", label: "Columns to check (empty = all)", default: [], columnRole: "input" },
       failureMode: { type: "select", label: "On failure", enum: ["warn", "error"], default: "warn" },
     },
   },

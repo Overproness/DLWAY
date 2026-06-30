@@ -3,7 +3,7 @@ import { useState, useCallback, useMemo } from "react";
 import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toPng } from "html-to-image";
-import type { SharedDataset } from "@/app/studio/page";
+import type { SharedDataset } from "@/lib/dataHub/types";
 import { FieldList } from "./dashboard/FieldList";
 import { Shelf } from "./dashboard/Shelf";
 import { MarksPanel } from "./dashboard/MarksPanel";

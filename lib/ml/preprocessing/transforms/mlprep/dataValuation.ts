@@ -20,7 +20,7 @@ const dataValuation: Transform<Params, State> = {
   trainingOnly: true,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Feature columns (empty = all numeric)", default: [] },
+      columns: { type: "multiselect", label: "Feature columns (empty = all numeric)", default: [], columnRole: "input", acceptedColumnTypes: ["float64", "int64"] },
       k: { type: "number", label: "KNN k value", minimum: 1, default: 10 },
     },
     required: ["k"],

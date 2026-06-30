@@ -43,7 +43,7 @@ const imputeStatistic: Transform<Params, State> = {
   paramsSchema: {
     properties: {
       strategy: { type: "select", label: "Strategy", enum: ["mean", "median", "mode"], default: "mean" },
-      columns: { type: "multiselect", label: "Columns to impute (empty = all numeric)", default: [] },
+      columns: { type: "multiselect", label: "Columns to impute (empty = all numeric)", default: [], columnRole: "input", acceptedColumnTypes: ["float64", "int64"] },
     },
     required: ["strategy"],
   },

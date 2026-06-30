@@ -8,6 +8,8 @@ import { usePrepFlowStore } from "../../../lib/ml/preprocessing/prepFlowStore";
 import { getTransform } from "../../../lib/ml/preprocessing/registry";
 import type { PipelineStep, FittedStepState } from "../../../lib/ml/preprocessing/types";
 import { ParamsForm } from "./ParamsForm";
+import { ColumnTypeIcon } from "./ColumnTypeIcon";
+import { StepValidationErrors } from "./StepValidationErrors";
 
 const CATEGORY_COLORS: Record<string, string> = {
   structural: "bg-blue-100 text-blue-800",
@@ -34,7 +36,7 @@ interface StepCardProps {
 
 export function StepCard({ step, fittedState, index }: StepCardProps) {
   const [expanded, setExpanded] = useState(false);
-  const { toggleStep, removeStep } = usePrepFlowStore();
+  const { toggleStep, removeStep, stepValidation, staleStepIds, inputSchema } = usePrepFlowStore();
   const transform = getTransform(step.transformId);
   if (!transform) return null;
 
@@ -48,14 +50,34 @@ export function StepCard({ step, fittedState, index }: StepCardProps) {
     .slice(0, 2)
     .map(([k, v]) => `${k}=${String(v)}`)
     .join(", ");
+  const validation = stepValidation[step.id];
+  const issues = validation?.errors ?? [];
+  const hasErrors = issues.some((issue) => issue.severity === "error");
+  const isStale = staleStepIds.includes(step.id);
+  const schemaMap = new Map(inputSchema?.columns.map((column) => [column.name, column]) ?? []);
+  const boundColumns = [
+    ...(validation?.binding.inputColumns ?? step.columnBinding?.inputColumns ?? []),
+    ...(validation?.binding.targetColumns ?? step.columnBinding?.targetColumns ?? []),
+  ];
 
   return (
-    <div className={`border rounded-lg mb-2 ${!step.enabled ? "opacity-50" : ""}`}>
+    <div className={`border rounded-lg mb-2 ${!step.enabled ? "opacity-50" : ""} ${hasErrors ? "border-red-300" : isStale ? "border-yellow-300" : ""}`}>
       <div className="flex items-center gap-2 px-3 py-2">
         <GripVertical className="w-4 h-4 text-muted-foreground cursor-grab flex-shrink-0" />
         <span className="text-xs text-muted-foreground w-5 flex-shrink-0">{index + 1}</span>
         <Badge className={`text-xs flex-shrink-0 ${colorClass}`}>{transform.category}</Badge>
         <span className="font-medium text-sm flex-1 truncate">{step.label ?? transform.name}</span>
+        {isStale && <Badge variant="outline" className="border-yellow-300 text-xs text-yellow-700">Stale</Badge>}
+        {hasErrors && <Badge variant="destructive" className="text-xs">Invalid</Badge>}
+        {boundColumns.slice(0, 3).map((column) => (
+          <Badge key={column} variant="secondary" className="max-w-[120px] truncate text-xs">
+            <ColumnTypeIcon type={schemaMap.get(column)?.type} />
+            {column}
+          </Badge>
+        ))}
+        {boundColumns.length > 3 && (
+          <Badge variant="secondary" className="text-xs">+{boundColumns.length - 3}</Badge>
+        )}
         {paramSummary && (
           <span className="text-xs text-muted-foreground truncate max-w-[200px]">{paramSummary}</span>
         )}
@@ -81,6 +103,12 @@ export function StepCard({ step, fittedState, index }: StepCardProps) {
       </div>
       {expanded && (
         <div className="border-t px-3 py-3">
+          {isStale && (
+            <p className="mb-2 text-xs text-yellow-700">
+              Re-run required because this fitted state was invalidated by a schema change.
+            </p>
+          )}
+          <StepValidationErrors issues={issues} />
           {fittedState && (
             <p className="text-xs text-muted-foreground mb-2">
               {fitSummary}

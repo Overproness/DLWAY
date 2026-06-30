@@ -39,7 +39,7 @@ const tokenize: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      column: { type: "columns", label: "Text column", required: true },
+      column: { type: "columns", label: "Text column", required: true, columnRole: "input", acceptedColumnTypes: ["string"], minColumns: 1, maxColumns: 1 },
       scheme: { type: "select", label: "Tokenization scheme", enum: ["whitespace", "wordpiece-hashing", "character"], default: "whitespace" },
       vocabSize: { type: "number", label: "Vocabulary size", minimum: 10, default: 8192 },
       sequenceLength: { type: "number", label: "Max sequence length", minimum: 1, default: 128 },

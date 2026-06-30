@@ -14,7 +14,7 @@ const targetEncode: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Columns to encode (empty = all string)", default: [] },
+      columns: { type: "multiselect", label: "Columns to encode (empty = all string)", default: [], columnRole: "input", acceptedColumnTypes: ["string"] },
       smoothingK: { type: "number", label: "Smoothing strength (k)", minimum: 0, default: 10 },
     },
   },

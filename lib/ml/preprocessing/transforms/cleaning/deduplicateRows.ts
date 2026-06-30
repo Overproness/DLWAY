@@ -14,7 +14,7 @@ const deduplicateRows: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Columns to check (empty = all)", default: [] },
+      columns: { type: "multiselect", label: "Columns to check (empty = all)", default: [], columnRole: "input" },
       keepFirst: { type: "boolean", label: "Keep first occurrence", default: true },
     },
   },

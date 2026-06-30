@@ -39,7 +39,7 @@ const removeStopwords: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      column: { type: "columns", label: "Text column", required: true },
+      column: { type: "columns", label: "Text column", required: true, columnRole: "input", acceptedColumnTypes: ["string"], minColumns: 1, maxColumns: 1 },
       language: { type: "select", label: "Language", enum: ["english"], default: "english" },
       customStopwords: { type: "string", label: "Additional stopwords (comma-separated)", default: "" },
       outputFormat: { type: "select", label: "Output format", enum: ["joined", "array-json"], default: "joined" },

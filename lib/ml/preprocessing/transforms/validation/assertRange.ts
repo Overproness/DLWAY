@@ -14,7 +14,7 @@ const assertRange: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Columns to check (empty = all numeric)", default: [] },
+      columns: { type: "multiselect", label: "Columns to check (empty = all numeric)", default: [], columnRole: "input", acceptedColumnTypes: ["float64", "int64"] },
       min: { type: "number", label: "Minimum value (omit to skip lower bound)" },
       max: { type: "number", label: "Maximum value (omit to skip upper bound)" },
       inclusive: { type: "boolean", label: "Inclusive bounds", default: true },

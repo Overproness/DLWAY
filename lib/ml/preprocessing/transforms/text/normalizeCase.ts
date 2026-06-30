@@ -14,7 +14,7 @@ const normalizeCase: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Columns (empty = all string)", default: [] },
+      columns: { type: "multiselect", label: "Columns (empty = all string)", default: [], columnRole: "input", acceptedColumnTypes: ["string"] },
       to: { type: "select", label: "Target case", enum: ["lowercase", "uppercase", "titlecase"], default: "lowercase" },
     },
     required: ["to"],

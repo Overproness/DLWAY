@@ -18,7 +18,7 @@ const imageNormalize: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      column: { type: "columns", label: "Image column", required: true },
+      column: { type: "columns", label: "Image column", required: true, columnRole: "input", acceptedColumnTypes: ["string"], minColumns: 1, maxColumns: 1 },
       channelMeans: { type: "string", label: "Channel means (JSON array, omit for ImageNet defaults)" },
       channelStds: { type: "string", label: "Channel stds (JSON array, omit for ImageNet defaults)" },
     },

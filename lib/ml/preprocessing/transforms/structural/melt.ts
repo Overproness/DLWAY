@@ -19,8 +19,8 @@ const melt: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      idColumns: { type: "multiselect", label: "ID columns (kept per row)", default: [] },
-      valueColumns: { type: "multiselect", label: "Columns to melt", default: [] },
+      idColumns: { type: "multiselect", label: "ID columns (kept per row)", default: [], columnRole: "input" },
+      valueColumns: { type: "multiselect", label: "Columns to melt", default: [], columnRole: "input" },
       varName: { type: "string", label: "Variable column name", default: "variable" },
       valueName: { type: "string", label: "Value column name", default: "value" },
     },

@@ -21,7 +21,7 @@ const clusterFeatures: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Columns (empty = all numeric)", default: [] },
+      columns: { type: "multiselect", label: "Columns (empty = all numeric)", default: [], columnRole: "input", acceptedColumnTypes: ["float64", "int64"] },
       k: { type: "number", label: "Number of clusters (K)", minimum: 2, default: 8 },
       maxIter: { type: "number", label: "Max K-Means iterations", minimum: 1, default: 100 },
       randomSeed: { type: "number", label: "Random seed", default: 42 },

@@ -39,7 +39,7 @@ const fillForwardBackward: Transform<Params, State> = {
   paramsSchema: {
     properties: {
       direction: { type: "select", label: "Direction", enum: ["forward", "backward", "both"], default: "forward" },
-      columns: { type: "multiselect", label: "Columns (empty = all)", default: [] },
+      columns: { type: "multiselect", label: "Columns (empty = all)", default: [], columnRole: "input" },
       limit: { type: "number", label: "Max consecutive fills (0 = unlimited)", minimum: 0, default: 0 },
     },
     required: ["direction"],

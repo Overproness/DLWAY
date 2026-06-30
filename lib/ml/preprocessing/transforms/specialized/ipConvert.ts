@@ -26,7 +26,7 @@ const ipConvert: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      column: { type: "columns", label: "IP address column", required: true },
+      column: { type: "columns", label: "IP address column", required: true, columnRole: "input", acceptedColumnTypes: ["string"], minColumns: 1, maxColumns: 1 },
       direction: { type: "select", label: "Conversion direction", enum: ["to-int", "to-string"], default: "to-int" },
       newColumnName: { type: "string", label: "Output column name (empty = overwrite)" },
     },

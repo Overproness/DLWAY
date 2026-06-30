@@ -14,7 +14,7 @@ const woeEncode: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Columns (empty = all string)", default: [] },
+      columns: { type: "multiselect", label: "Columns (empty = all string)", default: [], columnRole: "input", acceptedColumnTypes: ["string"] },
       epsilon: { type: "number", label: "Epsilon (prevents log(0))", minimum: 0.001, default: 0.5 },
     },
   },

@@ -21,7 +21,7 @@ const hashingEncode: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Columns (empty = all string)", default: [] },
+      columns: { type: "multiselect", label: "Columns (empty = all string)", default: [], columnRole: "input", acceptedColumnTypes: ["string"] },
       numBits: { type: "number", label: "Hash bits (output cols = 2^bits)", minimum: 4, maximum: 20, default: 8 },
     },
     required: ["numBits"],

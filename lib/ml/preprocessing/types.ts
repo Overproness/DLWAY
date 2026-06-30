@@ -58,6 +58,14 @@ export interface ParamsFieldSchema {
   minimum?: number;             // for "number"
   maximum?: number;             // for "number"
   required?: boolean;
+  /** Describes how column params bind to the input schema. */
+  columnRole?: "input" | "target" | "output" | "passthrough";
+  /** Restricts schema-aware column pickers and validation to compatible types. */
+  acceptedColumnTypes?: ColumnType[];
+  minColumns?: number;
+  maxColumns?: number;
+  /** Allows transforms that create or rename columns to accept non-existing names. */
+  allowNewColumn?: boolean;
 }
 
 export interface ParamsSchema {
@@ -132,6 +140,27 @@ export interface PipelineStep {
   enabled: boolean;
   /** User-supplied display name override. */
   label?: string;
+  columnBinding?: StepColumnBinding;
+  validationErrors?: StepValidationIssue[];
+}
+
+export interface StepColumnBinding {
+  inputColumns: string[];
+  targetColumns: string[];
+  outputColumns: string[];
+}
+
+export interface StepValidationIssue {
+  severity: "error" | "warning";
+  message: string;
+  column?: string;
+  param?: string;
+}
+
+export interface StepValidationResult {
+  stepId: string;
+  binding: StepColumnBinding;
+  errors: StepValidationIssue[];
 }
 
 export interface FittedStepState {

@@ -33,7 +33,7 @@ const urlParse: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      column: { type: "columns", label: "URL column", required: true },
+      column: { type: "columns", label: "URL column", required: true, columnRole: "input", acceptedColumnTypes: ["string"], minColumns: 1, maxColumns: 1 },
       extract: { type: "multiselect", label: "Components to extract (use 'param:key' for query params)", enum: [...URL_COMPONENTS, "param:id", "param:ref"], default: ["hostname", "pathname"] },
     },
     required: ["column", "extract"],

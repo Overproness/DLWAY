@@ -25,9 +25,9 @@ const pivot: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      indexColumn: { type: "columns", label: "Index column", required: true },
-      pivotColumn: { type: "columns", label: "Pivot column (values become headers)", required: true },
-      valueColumn: { type: "columns", label: "Value column", required: true },
+      indexColumn: { type: "columns", label: "Index column", required: true, columnRole: "input", minColumns: 1, maxColumns: 1 },
+      pivotColumn: { type: "columns", label: "Pivot column (values become headers)", required: true, columnRole: "input", minColumns: 1, maxColumns: 1 },
+      valueColumn: { type: "columns", label: "Value column", required: true, columnRole: "input", minColumns: 1, maxColumns: 1 },
       aggFn: { type: "select", label: "Aggregation", enum: ["first", "sum", "mean", "count"], default: "first" },
     },
     required: ["indexColumn", "pivotColumn", "valueColumn"],

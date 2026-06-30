@@ -35,7 +35,7 @@ const extractDateParts: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Columns (empty = all datetime)", default: [] },
+      columns: { type: "multiselect", label: "Columns (empty = all datetime)", default: [], columnRole: "input", acceptedColumnTypes: ["datetime", "string"] },
       components: { type: "multiselect", label: "Components to extract", enum: ["year","month","day","hour","minute","second","weekday","quarter","unix_ms","is_weekend"], default: ["year","month","day"] },
       removeOriginal: { type: "boolean", label: "Remove source columns", default: false },
     },

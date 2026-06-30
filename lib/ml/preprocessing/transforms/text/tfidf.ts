@@ -31,7 +31,7 @@ const tfidf: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      column: { type: "columns", label: "Text column", required: true },
+      column: { type: "columns", label: "Text column", required: true, columnRole: "input", acceptedColumnTypes: ["string"], minColumns: 1, maxColumns: 1 },
       maxFeatures: { type: "number", label: "Max vocabulary size", minimum: 1, default: 1000 },
       sublinearTf: { type: "boolean", label: "Sublinear TF (log(1+tf))", default: true },
       minDocFreq: { type: "number", label: "Min document frequency (fraction)", minimum: 0, maximum: 1, default: 0.0 },

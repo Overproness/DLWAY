@@ -7,6 +7,8 @@ import "./transforms/index";
 
 import { PipelineRunner } from "./pipeline";
 import { deserializeDataFrame, serializeDataFrame, getTransferables } from "./types";
+import { bridgeToDataFrame } from "./dataframeBridge";
+import { inferSchema } from "./schemaInference";
 import type { WorkerRequest, WorkerResponse } from "./workerProtocol";
 
 function postWorkerMessage(message: WorkerResponse, transfer?: Transferable[]): void {
@@ -59,6 +61,23 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       const fittedState = fitted.fittedStates[msg.step.id];
       const response: WorkerResponse = { type: "fitted-step", id, fittedState };
       postWorkerMessage(response);
+    } else if (msg.type === "infer-schema") {
+      const schema = inferSchema(
+        msg.datasetId,
+        msg.datasetName,
+        msg.headers,
+        msg.rows,
+        msg.sourceKind,
+      );
+      const frame = bridgeToDataFrame(msg.headers, msg.rows, schema);
+      const serialized = serializeDataFrame(frame);
+      const response: WorkerResponse = {
+        type: "schema-inferred",
+        id,
+        schema,
+        frame: serialized,
+      };
+      postWorkerMessage(response, getTransferables(serialized));
     } else if (msg.type === "cancel") {
       // No long-running ops are cancellable mid-flight in this sync model
       // Future: use AbortController when streaming is added

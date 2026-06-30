@@ -37,7 +37,7 @@ const relationalFeatures: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      joinKey: { type: "columns", label: "Primary join key column", required: true },
+      joinKey: { type: "columns", label: "Primary join key column", required: true, columnRole: "input", minColumns: 1, maxColumns: 1 },
       aggregations: { type: "string", label: "Aggregation specs (JSON)", required: true },
     },
     required: ["joinKey", "aggregations"],
