@@ -14,6 +14,7 @@
 // inside tfjs-worker.js (search for "dlway" in that file). Keep both in sync.
 
 import * as tf from "@tensorflow/tfjs";
+import type { PrepFlowArtifact } from "./preprocessing/serialization";
 
 export const MODEL_ARTIFACT_FORMAT_VERSION = 1 as const;
 
@@ -64,6 +65,8 @@ export interface ModelArtifactFile {
   weightSpecs: tf.io.WeightsManifestEntry[];
   weightDataBase64: string;
   trainingState?: ModelArtifactTrainingState;
+  /** Fitted preprocessing pipeline bundled with the model for serve-time parity. */
+  prepFlow?: PrepFlowArtifact;
 }
 
 export interface SaveModelArtifactMeta {
@@ -75,6 +78,7 @@ export interface SaveModelArtifactMeta {
   featureNames?: string[];
   tokenizer?: { scheme: string; vocabSize: number };
   trainingState?: ModelArtifactTrainingState;
+  prepFlow?: PrepFlowArtifact;
 }
 
 // ── base64 <-> ArrayBuffer ───────────────────────────────────────────────────
@@ -161,6 +165,7 @@ export async function serializeModelArtifact(
     weightSpecs: artifacts.weightSpecs ?? [],
     weightDataBase64: arrayBufferToBase64(weightData),
     trainingState: meta.trainingState,
+    prepFlow: meta.prepFlow,
   };
 }
 

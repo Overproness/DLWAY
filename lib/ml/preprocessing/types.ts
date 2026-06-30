@@ -1,0 +1,360 @@
+import type { ColumnMeta, DatabaseRowsResult } from "../../database/types";
+import { inferColumnType, cellToStudioValue } from "../../database/rows";
+
+// ── Column types ─────────────────────────────────────────────────────────────
+
+export type ColumnType =
+  | "float64"   // numeric (includes integers stored as floats)
+  | "int64"     // integer subtype; stored as float64 in JS
+  | "string"
+  | "boolean"
+  | "datetime"  // stored as ISO 8601 string in Column.values
+  | "unknown";
+
+export type CellValue = number | string | boolean | null;
+
+// ── Columnar DataFrame ────────────────────────────────────────────────────────
+// Column-oriented storage: each column is an array of values.
+// This enables O(n) column scans without row iteration and matches Apache Arrow layout.
+
+export interface Column {
+  name: string;
+  type: ColumnType;
+  values: CellValue[];
+}
+
+export interface DataFrame {
+  columns: Column[];
+  rowCount: number;
+  metadata?: Record<string, unknown>;
+}
+
+// ── Transform categories ──────────────────────────────────────────────────────
+
+export type TransformCategory =
+  | "structural"
+  | "cleaning"
+  | "encoding"
+  | "scaling"
+  | "text"
+  | "datetime"
+  | "timeseries"
+  | "imbalance"
+  | "validation"
+  | "mlprep"
+  | "featureEngineering"
+  | "imaging"
+  | "audio"
+  | "specialized";
+
+// ── Params schema (for dynamic UI form generation) ────────────────────────────
+
+export interface ParamsFieldSchema {
+  type: "string" | "number" | "boolean" | "select" | "multiselect" | "columns";
+  label: string;
+  description?: string;
+  default?: unknown;
+  enum?: (string | number)[];   // for "select" / "multiselect"
+  minimum?: number;             // for "number"
+  maximum?: number;             // for "number"
+  required?: boolean;
+}
+
+export interface ParamsSchema {
+  properties: Record<string, ParamsFieldSchema>;
+  required?: string[];
+}
+
+// ── Transform interface ───────────────────────────────────────────────────────
+// P = user-configured params (JSON-serializable)
+// S = fitted state (computed statistics; JSON-serializable)
+//
+// Transforms are plain objects (not class instances) so they serialize trivially.
+// Every method is pure — no hidden state, no closures capturing training data.
+
+export interface TransformResult {
+  df: DataFrame;
+  /** Human-readable notes from this step (e.g. "3 rows dropped", "5 categories → Other"). */
+  diagnostics: string[];
+  /** For validation transforms: false means the assertion failed (data is NOT modified). */
+  assertionPassed?: boolean;
+}
+
+export interface Transform<
+  P extends object = object,
+  S extends object = object,
+> {
+  /** Stable identifier used in serialized pipeline JSON. Never rename after release. */
+  readonly id: string;
+  readonly name: string;
+  readonly category: TransformCategory;
+  /** 1–10 from the specification. Higher = more fundamental. */
+  readonly priority: number;
+  readonly description?: string;
+  readonly paramsSchema: ParamsSchema;
+  /** true = must run in preprocessing-worker.js (uses TF.js or heavy compute). */
+  readonly workerRequired: boolean;
+  /** true = transform() is a no-op at inference time (SMOTE, splitting, etc.). */
+  readonly trainingOnly: boolean;
+
+  /**
+   * Computes statistics from training data.
+   * Returns a JSON-serializable state object for inference-time re-use.
+   * Must be a pure function (no side effects).
+   */
+  fit(df: DataFrame, params: P): S;
+
+  /**
+   * Applies the transform using pre-fitted state.
+   * Must be a pure function.
+   * When trainingOnly=true and called without fit state, returns df unchanged.
+   */
+  transform(df: DataFrame, params: P, state: S): TransformResult;
+
+  /** Convenience method: fit then transform in one call. */
+  fitTransform(df: DataFrame, params: P): { result: TransformResult; state: S };
+
+  /** Human-readable summary of what was fitted (shown in StepCard tooltip). */
+  describeFit?(state: S): string;
+
+  /** Validates params before fitting. Returns null if valid, error message if not. */
+  validateParams?(params: P): string | null;
+}
+
+// ── Pipeline types ────────────────────────────────────────────────────────────
+
+export interface PipelineStep {
+  /** nanoid — unique within pipeline, stable across renames. */
+  id: string;
+  /** References a key in the transform registry. */
+  transformId: string;
+  params: Record<string, unknown>;
+  enabled: boolean;
+  /** User-supplied display name override. */
+  label?: string;
+}
+
+export interface FittedStepState {
+  stepId: string;
+  transformId: string;
+  /** JSON-serializable fitted statistics. */
+  state: Record<string, unknown>;
+  fittedAt: number;   // Unix timestamp ms
+  diagnostics: string[];
+}
+
+export interface PreprocessingPipeline {
+  id: string;
+  name: string;
+  steps: PipelineStep[];
+  /** stepId → fitted state. Populated by PipelineRunner.fitTransform(). */
+  fittedStates: Record<string, FittedStepState>;
+  version: number;
+  createdAt: number;
+  updatedAt: number;
+  /** Required by supervised transforms (target encoding, SMOTE, WoE, dataset splitting). */
+  targetColumn?: string;
+  inputDatasetId?: string;
+}
+
+// ── Worker transfer format ────────────────────────────────────────────────────
+// Numeric columns use Float64Array as Transferable (zero-copy postMessage).
+// String/boolean/datetime columns use (string|null)[].
+
+export interface SerializedDataFrame {
+  columnNames: string[];
+  columnTypes: ColumnType[];
+  /** Float64Array per float64/int64 column (Transferable). */
+  numericColumns: Record<string, Float64Array>;
+  /** Per string/boolean/datetime column. */
+  stringColumns: Record<string, (string | null)[]>;
+  /** Uint8Array null mask for numeric columns: 1 = the value at this index is null. */
+  nullMasks: Record<string, Uint8Array>;
+  rowCount: number;
+}
+
+// ── DataFrame utilities ───────────────────────────────────────────────────────
+
+/** Converts rows-of-records to columnar DataFrame, inferring types. */
+export function dfFromRecords(records: Record<string, unknown>[]): DataFrame {
+  if (records.length === 0) return { columns: [], rowCount: 0 };
+  const keys = Array.from(new Set(records.flatMap(r => Object.keys(r))));
+  const columns: Column[] = keys.map(key => {
+    const rawValues = records.map(r => r[key] ?? null);
+    const type = inferColumnType(rawValues) as ColumnType;
+    const values: CellValue[] = rawValues.map(v => {
+      if (v == null) return null;
+      const s = cellToStudioValue(v);
+      if (type === "float64" || type === "int64") return typeof s === "number" ? s : Number(s);
+      return String(s);
+    });
+    return { name: key, type, values };
+  });
+  return { columns, rowCount: records.length };
+}
+
+/** Converts columnar DataFrame back to rows-of-records. */
+export function dfToRecords(df: DataFrame): Record<string, unknown>[] {
+  const result: Record<string, unknown>[] = [];
+  for (let i = 0; i < df.rowCount; i++) {
+    const row: Record<string, unknown> = {};
+    for (const col of df.columns) row[col.name] = col.values[i];
+    result.push(row);
+  }
+  return result;
+}
+
+/** Builds a DataFrame from the DatabaseRowsResult format from lib/database/rows.ts. */
+export function dfFromDatabaseRowsResult(result: DatabaseRowsResult): DataFrame {
+  if (!result.records.length) {
+    return {
+      columns: result.columns.map(c => ({ name: c.name, type: c.type as ColumnType, values: [] })),
+      rowCount: 0,
+    };
+  }
+  const columns: Column[] = result.columns.map(meta => {
+    const values = result.records.map(r => {
+      const v = r[meta.name];
+      if (v == null || v === "") return null;
+      if (meta.type === "float64") return typeof v === "number" ? v : Number(v);
+      if (meta.type === "boolean") return v === "true" || v === 1;
+      return String(v);
+    }) as CellValue[];
+    return { name: meta.name, type: meta.type as ColumnType, values };
+  });
+  return { columns, rowCount: result.records.length };
+}
+
+export function dfSelectColumns(df: DataFrame, names: string[]): DataFrame {
+  const nameSet = new Set(names);
+  const columns = df.columns.filter(c => nameSet.has(c.name));
+  return { columns, rowCount: df.rowCount, metadata: df.metadata };
+}
+
+export function dfDropColumns(df: DataFrame, names: string[]): DataFrame {
+  const nameSet = new Set(names);
+  const columns = df.columns.filter(c => !nameSet.has(c.name));
+  return { columns, rowCount: df.rowCount, metadata: df.metadata };
+}
+
+export function dfAddColumn(df: DataFrame, col: Column): DataFrame {
+  const existing = df.columns.findIndex(c => c.name === col.name);
+  if (existing >= 0) {
+    const columns = [...df.columns];
+    columns[existing] = col;
+    return { columns, rowCount: df.rowCount, metadata: df.metadata };
+  }
+  return { columns: [...df.columns, col], rowCount: df.rowCount, metadata: df.metadata };
+}
+
+export function dfReplaceColumn(df: DataFrame, col: Column): DataFrame {
+  return dfAddColumn(df, col);  // same behavior: replaces if exists, appends if not
+}
+
+export function dfFilterRows(df: DataFrame, mask: boolean[]): DataFrame {
+  const columns = df.columns.map(c => ({
+    ...c,
+    values: c.values.filter((_, i) => mask[i]),
+  }));
+  const rowCount = mask.filter(Boolean).length;
+  return { columns, rowCount, metadata: df.metadata };
+}
+
+export function dfSliceRows(df: DataFrame, start: number, end: number): DataFrame {
+  const columns = df.columns.map(c => ({ ...c, values: c.values.slice(start, end) }));
+  return { columns, rowCount: end - start, metadata: df.metadata };
+}
+
+export function dfColumnByName(df: DataFrame, name: string): Column | undefined {
+  return df.columns.find(c => c.name === name);
+}
+
+/** Extracts numeric values from a float64/int64 column (preserving nulls as null). */
+export function dfGetNumericValues(col: Column): (number | null)[] {
+  return col.values.map(v => (v == null ? null : Number(v)));
+}
+
+/** Returns only the non-null numeric values. */
+export function dfGetNumericNonNull(col: Column): number[] {
+  return col.values.filter((v): v is number => v != null && typeof v === "number");
+}
+
+/** Returns all column names in the DataFrame. */
+export function dfColumnNames(df: DataFrame): string[] {
+  return df.columns.map(c => c.name);
+}
+
+/** Appends rows from another DataFrame (must have same columns). */
+export function dfAppendRows(df: DataFrame, other: DataFrame): DataFrame {
+  const columns = df.columns.map((col, i) => ({
+    ...col,
+    values: [...col.values, ...(other.columns[i]?.values ?? [])],
+  }));
+  return { columns, rowCount: df.rowCount + other.rowCount, metadata: df.metadata };
+}
+
+// ── Worker serialization helpers ──────────────────────────────────────────────
+
+export function serializeDataFrame(df: DataFrame): SerializedDataFrame {
+  const numericColumns: Record<string, Float64Array> = {};
+  const stringColumns: Record<string, (string | null)[]> = {};
+  const nullMasks: Record<string, Uint8Array> = {};
+
+  for (const col of df.columns) {
+    if (col.type === "float64" || col.type === "int64") {
+      const arr = new Float64Array(df.rowCount);
+      const mask = new Uint8Array(df.rowCount);
+      for (let i = 0; i < df.rowCount; i++) {
+        const v = col.values[i];
+        if (v == null) { mask[i] = 1; arr[i] = 0; }
+        else arr[i] = Number(v);
+      }
+      numericColumns[col.name] = arr;
+      nullMasks[col.name] = mask;
+    } else {
+      stringColumns[col.name] = col.values.map(v => (v == null ? null : String(v)));
+    }
+  }
+
+  return {
+    columnNames: df.columns.map(c => c.name),
+    columnTypes: df.columns.map(c => c.type),
+    numericColumns,
+    stringColumns,
+    nullMasks,
+    rowCount: df.rowCount,
+  };
+}
+
+export function deserializeDataFrame(sdf: SerializedDataFrame): DataFrame {
+  const columns: Column[] = sdf.columnNames.map((name, i) => {
+    const type = sdf.columnTypes[i];
+    if (type === "float64" || type === "int64") {
+      const arr = sdf.numericColumns[name];
+      const mask = sdf.nullMasks[name];
+      const values: CellValue[] = Array.from(arr).map((v, j) => (mask?.[j] ? null : v));
+      return { name, type, values };
+    }
+    const values = sdf.stringColumns[name] as CellValue[];
+    return { name, type, values };
+  });
+  return { columns, rowCount: sdf.rowCount };
+}
+
+export function getTransferables(sdf: SerializedDataFrame): Transferable[] {
+  const result: Transferable[] = [];
+  for (const arr of Object.values(sdf.numericColumns)) result.push(arr.buffer);
+  for (const arr of Object.values(sdf.nullMasks)) result.push(arr.buffer);
+  return result;
+}
+
+// ── ColumnMeta conversion ─────────────────────────────────────────────────────
+
+export function dfToColumnMeta(df: DataFrame): ColumnMeta[] {
+  return df.columns.map((c, i) => ({
+    name: c.name,
+    type: c.type,
+    nullable: c.values.some(v => v == null),
+    ordinal: i + 1,
+  }));
+}

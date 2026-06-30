@@ -1,0 +1,80 @@
+// Side-effect imports only — each module calls registerTransform() on load.
+
+export * from "./structural/castType";
+export * from "./structural/pivot";
+export * from "./structural/melt";
+export * from "./structural/sanitizeColumnNames";
+export * from "./structural/dropEmptyRecords";
+export * from "./structural/asOfJoin";
+export * from "./structural/schemaDiscovery";
+export * from "./structural/promoteHeader";
+
+export * from "./cleaning/dropMissingRows";
+export * from "./cleaning/imputeStatistic";
+export * from "./cleaning/deduplicateRows";
+export * from "./cleaning/imputeConstant";
+export * from "./cleaning/fillForwardBackward";
+export * from "./cleaning/outlierFlag";
+export * from "./cleaning/winsorize";
+export * from "./cleaning/bin";
+export * from "./cleaning/dropConstantColumns";
+export * from "./cleaning/fuzzyCluster";
+export * from "./cleaning/labelNoiseDiagnostics";
+export * from "./cleaning/phoneticFingerprint";
+
+export * from "./encoding/oneHotEncode";
+export * from "./encoding/ordinalEncode";
+export * from "./encoding/targetEncode";
+export * from "./encoding/rareGrouping";
+export * from "./encoding/frequencyEncode";
+export * from "./encoding/woeEncode";
+export * from "./encoding/hashingEncode";
+
+export * from "./scaling/zScore";
+export * from "./scaling/minMaxScale";
+export * from "./scaling/pca";
+
+export * from "./text/trimWhitespace";
+export * from "./text/normalizeCase";
+export * from "./text/regexExtract";
+export * from "./text/tokenize";
+export * from "./text/stem";
+export * from "./text/tfidf";
+export * from "./text/removeStopwords";
+export * from "./text/sentenceEmbed";
+
+export * from "./datetime/extractDateParts";
+export * from "./datetime/fillDatetime";
+
+export * from "./timeseries/lagLead";
+export * from "./timeseries/rollingWindow";
+
+export * from "./imbalance/smote";
+export * from "./imbalance/randomOversample";
+export * from "./imbalance/randomUndersample";
+export * from "./imbalance/smoteTomek";
+export * from "./imbalance/smoteEnn";
+export * from "./imbalance/nearMiss";
+
+export * from "./validation/assertNotNull";
+export * from "./validation/assertUnique";
+export * from "./validation/assertRange";
+export * from "./validation/driftDetection";
+
+export * from "./mlprep/splitDataset";
+export * from "./mlprep/dataValuation";
+
+export * from "./featureEngineering/polynomialFeatures";
+export * from "./featureEngineering/clusterFeatures";
+export * from "./featureEngineering/relationalFeatures";
+
+export * from "./imaging/imageResize";
+export * from "./imaging/imageNormalize";
+export * from "./imaging/imageAugment";
+export * from "./imaging/imageQualityCheck";
+
+export * from "./audio/resampleWaveform";
+export * from "./audio/melSpectrogram";
+
+export * from "./specialized/ipConvert";
+export * from "./specialized/urlParse";
