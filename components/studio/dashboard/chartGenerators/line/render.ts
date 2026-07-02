@@ -1,5 +1,5 @@
 import { paletteSnippet, fmtSnippet, tooltipDiv, TEXT_DIM, TEXT_BRIGHT, GRID_DASH, PANEL_BG, BORDER } from "../shared/theme";
-import { gridLinesSnippet, rotateXLabels } from "../shared/axis";
+import { gridLinesSnippet } from "../shared/axis";
 import type { ChartDataRow } from "../types";
 import type { LineChartConfig } from "./types";
 
@@ -10,13 +10,9 @@ export function buildLineCode(data: ChartDataRow[], cfg: LineChartConfig): strin
   const showTooltip = cfg.showTooltip ?? true;
   const smoothing = cfg.smoothing ?? 0.5;
 
-  // Compute bottom margin from label length — done at code-gen time
   const maxLabelLen = Math.max(...data.map(d => String(d.name ?? "").length), 4);
   const willRotate = data.length > 8;
-  // rotated labels need more vertical room proportional to text length
   const bottomMargin = willRotate ? Math.min(20 + maxLabelLen * 5, 110) : 48;
-
-  // Minimum px per category so labels are never squished
   const MIN_COL_PX = 42;
 
   return `
@@ -34,19 +30,17 @@ const marginRight = keys.length > 1 ? 24 : 16;
 const marginBottom = ${bottomMargin};
 const marginLeft = 58;
 
-// Tableau-style: if data is wide, expand SVG beyond container and let parent scroll
 const minWidth = data.length * ${MIN_COL_PX} + marginLeft + marginRight;
 const svgWidth = Math.max(width, minWidth);
 const svgHeight = height;
 
-// Write explicit size on SVG so scroll container measures it correctly
 d3.select(svg).attr("width", svgWidth).attr("height", svgHeight);
 
 const w = svgWidth - marginLeft - marginRight;
 const h = svgHeight - marginTop - marginBottom;
 
 const svg_ = d3.select(svg);
-svg_.selectAll("*").remove(); // clear before redraw (ResizeObserver calls render() again)
+svg_.selectAll("*").remove();
 const g = svg_.append("g").attr("transform", \`translate(\${marginLeft},\${marginTop})\`);
 
 // ── scales ──────────────────────────────────────────────────────────────────
@@ -70,10 +64,9 @@ xAxisG.selectAll("text")
   .style("fill", "${TEXT_DIM}")
   .attr("dy", "1.2em");
 
-// Rotate when crowded — threshold: data points > 8 OR label text wider than slot
 const slotPx = w / data.length;
 const longestLabel = d3.max(data, d => String(d.name).length) ?? 0;
-const approxLabelPx = longestLabel * 6.5; // ~6.5px per char at 10px font
+const approxLabelPx = longestLabel * 6.5;
 if (data.length > 8 || approxLabelPx > slotPx) {
   xAxisG.selectAll("text")
     .attr("transform", "rotate(-35)")
@@ -87,9 +80,7 @@ const yAxisG = g.append("g").call(d3.axisLeft(y).ticks(5).tickFormat(fmt));
 yAxisG.select(".domain").remove();
 yAxisG.selectAll("text").style("font-size", "10px").style("fill", "${TEXT_DIM}");
 
-// Sticky y-axis: clip lines/dots but keep y-axis visible when scrolling
-// (Works because the y-axis g is positioned at x=0 inside the transformed group)
-// A clipPath constrains series drawing to the plot area only
+// Sticky y-axis clip
 svg_.append("defs").append("clipPath").attr("id", "plot-clip")
   .append("rect").attr("width", w).attr("height", h + 2).attr("y", -1);
 
@@ -117,7 +108,6 @@ const areaGen = d3.area()
   .y0(h).y1(d => y(d._v))
   .curve(d3.curveCatmullRom.alpha(${smoothing}));
 
-// ── series ────────────────────────────────────────────────────────────────────
 keys.forEach((k, i) => {
   const color = COLORS[i % COLORS.length];
   const pts = data.map(d => ({ name: d.name, _v: +d[k] || 0 }));
@@ -177,7 +167,7 @@ keys.forEach((k, i) => {
   ` : ""}
 });
 
-// ── click selection ───────────────────────────────────────────────────────────
+// ── click selection (dots) ───────────────────────────────────────────────────
 let selectedName = null;
 const mergedDots = seriesG.selectAll(".interactive-mark");
 mergedDots.on("click", function(event, d) {
@@ -185,36 +175,77 @@ mergedDots.on("click", function(event, d) {
   if (selectedName === d.name) {
     selectedName = null;
     mergedDots.attr("stroke", "#0f1117").attr("r", 3.5).attr("stroke-width", 1.5);
+    xAxisG.selectAll(".tick text").classed("selected-tick", false);
+    hideTip();
   } else {
     selectedName = d.name;
     mergedDots.attr("stroke", "#0f1117").attr("r", 3.5).attr("stroke-width", 1.5);
     mergedDots.filter(dd => dd.name === d.name)
       .attr("stroke", "${TEXT_BRIGHT}").attr("stroke-width", 2.5).attr("r", 5.5);
+    xAxisG.selectAll(".tick text").classed("selected-tick", false);
+    xAxisG.selectAll(".tick text")
+      .filter(t => t === d.name)
+      .classed("selected-tick", true);
   }
 });
-svg_.on("click.deselect", () => {
-  selectedName = null;
-  mergedDots.attr("stroke", "#0f1117").attr("r", 3.5).attr("stroke-width", 1.5);
-});
 
-// ── crosshair ─────────────────────────────────────────────────────────────────
-const crossV = g.append("line")
-  .attr("y1", 0).attr("y2", h)
-  .style("stroke", "${GRID_DASH}").style("stroke-width", "1")
-  .style("stroke-dasharray", "4,3").style("opacity", 0)
-  .style("pointer-events", "none");
+// ── x-axis label click → tooltip + select ──────────────────────────────────
+${showTooltip ? `
+const tickStyle = document.createElement('style');
+tickStyle.textContent = '.selected-tick { font-weight: 700 !important; fill: ${TEXT_BRIGHT} !important; }';
+document.head.appendChild(tickStyle);
 
-// Invisible wide overlay BEHIND the dots for crosshair only — pointer-events none on dots handles tooltips
-const overlayRect = g.insert("rect", ":first-child")
-  .attr("width", w).attr("height", h)
-  .attr("fill", "none").style("pointer-events", "all")
-  .on("mousemove", function(event) {
-    const [mx] = d3.pointer(event);
-    const xVals = data.map(d => x(d.name));
-    const closest = xVals.reduce((a, b) => Math.abs(b - mx) < Math.abs(a - mx) ? b : a);
-    crossV.attr("x1", closest).attr("x2", closest).style("opacity", 1);
-  })
-  .on("mouseleave", () => crossV.style("opacity", 0));
+xAxisG.selectAll(".tick text")
+  .style("cursor", "pointer")
+  .on("click", function(event, d) {
+    event.stopPropagation();
+    const name = d;
+    const row = data.find(r => r.name === name);
+    if (!row) return;
+
+    if (selectedName === name) {
+      // deselect
+      selectedName = null;
+      seriesG.selectAll(".interactive-mark")
+        .attr("stroke", "#0f1117").attr("r", 3.5).attr("stroke-width", 1.5);
+      xAxisG.selectAll(".tick text").classed("selected-tick", false);
+      hideTip();
+      return;
+    }
+
+    // highlight tick
+    xAxisG.selectAll(".tick text").classed("selected-tick", false);
+    d3.select(this).classed("selected-tick", true);
+
+    // build tooltip HTML
+    const rows = keys.map((kk, ii) =>
+      \`<span style="display:inline-flex;align-items:center;gap:5px">
+        <span style="width:8px;height:8px;border-radius:50%;background:\${COLORS[ii % COLORS.length]};display:inline-block"></span>
+        <span style="color:${TEXT_DIM}">\${kk}</span>
+        <span style="color:${TEXT_BRIGHT};font-weight:600">\${fmt(+(row[kk] ?? 0))}</span>
+      </span>\`
+    ).join("<br/>");
+    const html = \`<div style="font-weight:600;margin-bottom:6px;color:${TEXT_BRIGHT};border-bottom:1px solid ${BORDER};padding-bottom:4px">\${name}</div>\${rows}\`;
+
+    // Position tooltip above the data point (not at the axis label)
+    const firstVal = +row[keys[0]] || 0;
+    const dotSVGX = x(name) + marginLeft;   // SVG x in viewport
+    const dotSVGY = y(firstVal) + marginTop; // SVG y in viewport
+    const svgNode = d3.select(svg).node();
+    const pt = svgNode.createSVGPoint();
+    pt.x = dotSVGX;
+    pt.y = dotSVGY;
+    const screenPt = pt.matrixTransform(svgNode.getScreenCTM());
+    showTip(html, { clientX: screenPt.x, clientY: screenPt.y });
+
+    // select point(s)
+    selectedName = name;
+    seriesG.selectAll(".interactive-mark")
+      .attr("stroke", "#0f1117").attr("r", 3.5).attr("stroke-width", 1.5);
+    seriesG.selectAll(".interactive-mark")
+      .filter(dd => dd.name === name)
+      .attr("stroke", "${TEXT_BRIGHT}").attr("stroke-width", 2.5).attr("r", 5.5);
+  });` : ""}
 
 // ── value labels ──────────────────────────────────────────────────────────────
 ${showLabels ? `
@@ -287,5 +318,14 @@ window.addEventListener("message", function(e) {
 // ── a11y ──────────────────────────────────────────────────────────────────────
 svg_.attr("role", "img")
   .attr("aria-label", \`Line chart with \${keys.length} series, \${data.length} points\`);
+
+// Global deselect (canvas click or Escape)
+svg_.on("click.deselect", () => {
+  selectedName = null;
+  seriesG.selectAll(".interactive-mark")
+    .attr("stroke", "#0f1117").attr("r", 3.5).attr("stroke-width", 1.5);
+  xAxisG.selectAll(".tick text").classed("selected-tick", false);
+  hideTip();
+});
 `.trim();
 }

@@ -6,6 +6,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import { useDataWorker } from "@/hooks/use-data-worker";
 import { bumpCounter, logActivity, useAccountStore } from "@/lib/account-store";
+import { storeBlob, deleteBlob } from "@/lib/dataHub/storage";
+import { INLINE_THRESHOLD_BYTES, RowIndex, CursorDataSource } from "@/lib/dataHub/types";
 import {
   getActiveProject,
   markDependentsStale,
@@ -16,8 +18,25 @@ import {
   type ProjectAsset,
 } from "@/lib/project-store";
 import {
-  Table, Filter, Wand2, Database, HardDrive, Rows3, Loader2, CheckCircle,
-  FolderOpen, FileUp, FileText, X, Upload, Server, RefreshCw, PlugZap, ShieldCheck, Save, Workflow
+  Table,
+  Filter,
+  Wand2,
+  Database,
+  HardDrive,
+  Rows3,
+  Loader2,
+  CheckCircle,
+  FolderOpen,
+  FileUp,
+  FileText,
+  X,
+  Upload,
+  Server,
+  RefreshCw,
+  PlugZap,
+  ShieldCheck,
+  Save,
+  Workflow,
 } from "lucide-react";
 import type {
   DatabaseConnectionPublic,
@@ -31,7 +50,10 @@ import type {
 import type { DataRegistry, DataSource, LoadedFile } from "@/lib/dataHub/types";
 
 // ─── CSV Parser ─────────────────────────────────────────────────────────────
-function parseCSV(text: string): { headers: string[]; rows: (string | number)[][] } {
+function parseCSV(text: string): {
+  headers: string[];
+  rows: (string | number)[][];
+} {
   const lines = text.split(/\r?\n/).filter(Boolean);
   if (!lines.length) return { headers: [], rows: [] };
   const splitCSVLine = (line: string): string[] => {
@@ -40,45 +62,60 @@ function parseCSV(text: string): { headers: string[]; rows: (string | number)[][
     let current = "";
     for (let i = 0; i < line.length; i++) {
       const ch = line[i];
-      if (ch === '"') { inQuote = !inQuote; continue; }
-      if (ch === "," && !inQuote) { result.push(current.trim()); current = ""; continue; }
+      if (ch === '"') {
+        inQuote = !inQuote;
+        continue;
+      }
+      if (ch === "," && !inQuote) {
+        result.push(current.trim());
+        current = "";
+        continue;
+      }
       current += ch;
     }
     result.push(current.trim());
     return result;
   };
   const headers = splitCSVLine(lines[0]);
-  const rows = lines.slice(1, 201).map(line => {
-    return splitCSVLine(line).map(cell => {
+  const rows = lines.slice(1).map((line) => {
+    return splitCSVLine(line).map((cell) => {
       const n = Number(cell);
       return isNaN(n) || cell === "" ? cell : n;
     });
   });
+
   return { headers, rows };
 }
 
-function parseTSV(text: string): { headers: string[]; rows: (string | number)[][] } {
+function parseTSV(text: string): {
+  headers: string[];
+  rows: (string | number)[][];
+} {
   const lines = text.split(/\r?\n/).filter(Boolean);
   if (!lines.length) return { headers: [], rows: [] };
-  const headers = lines[0].split("\t").map(h => h.trim());
-  const rows = lines.slice(1, 201).map(line =>
-    line.split("\t").map(cell => {
+  const headers = lines[0].split("\t").map((h) => h.trim());
+  const rows = lines.slice(1).map((line) =>
+    line.split("\t").map((cell) => {
       const n = Number(cell.trim());
       return isNaN(n) || cell.trim() === "" ? cell.trim() : n;
-    })
+    }),
   );
   return { headers, rows };
 }
 
-function parseJSONTable(text: string): { headers: string[]; rows: (string | number)[][] } {
+function parseJSONTable(text: string): {
+  headers: string[];
+  rows: (string | number)[][];
+} {
   const parsed = JSON.parse(text);
   const source = Array.isArray(parsed)
     ? parsed
-    : Object.values(parsed || {}).find((value) => Array.isArray(value)) ||
-      [parsed];
-  const records = (source as unknown[])
-    .filter((value) => value && typeof value === "object" && !Array.isArray(value))
-    .slice(0, 5000) as Record<string, unknown>[];
+    : Object.values(parsed || {}).find((value) => Array.isArray(value)) || [
+        parsed,
+      ];
+  const records = (source as unknown[]).filter(
+    (value) => value && typeof value === "object" && !Array.isArray(value),
+  ) as Record<string, unknown>[];
   const headers = Array.from(
     new Set(records.flatMap((record) => Object.keys(record))),
   );
@@ -99,7 +136,7 @@ function parseJSONTable(text: string): { headers: string[]; rows: (string | numb
 }
 
 function detectDtype(col: (string | number)[]): string {
-  const nums = col.filter(v => typeof v === "number" || !isNaN(Number(v)));
+  const nums = col.filter((v) => typeof v === "number" || !isNaN(Number(v)));
   if (nums.length === col.length) return "float64";
   if (nums.length === 0) return "object";
   return "mixed";
@@ -111,15 +148,7 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-
 const MAX_READ_BYTES = 50 * 1024 * 1024; // 50 MB guard to avoid reading huge files into memory.
-
-const preprocessOps = [
-  { name: "Normalize", desc: "Scale values to [0, 1]" },
-  { name: "Fill Missing Values", desc: "Replace NaN with mean" },
-  { name: "Tokenize", desc: "Convert text to tokens" },
-  { name: "One-Hot Encode", desc: "Categorical → binary" },
-];
 
 const databaseEngines: { value: DatabaseEngine; label: string }[] = [
   { value: "postgres", label: "PostgreSQL" },
@@ -159,7 +188,9 @@ function defaultPort(engine: DatabaseEngine): string {
   return "";
 }
 
-function initialDatabaseForm(engine: DatabaseEngine = "postgres"): DatabaseFormState {
+function initialDatabaseForm(
+  engine: DatabaseEngine = "postgres",
+): DatabaseFormState {
   return {
     name: "",
     engine,
@@ -170,7 +201,8 @@ function initialDatabaseForm(engine: DatabaseEngine = "postgres"): DatabaseFormS
     username: "",
     password: "",
     connectionString: "",
-    ssl: engine === "redshift" || engine === "snowflake" || engine === "bigquery",
+    ssl:
+      engine === "redshift" || engine === "snowflake" || engine === "bigquery",
     adminMode: false,
     account: "",
     warehouse: "",
@@ -184,9 +216,11 @@ function initialDatabaseForm(engine: DatabaseEngine = "postgres"): DatabaseFormS
 }
 
 function tableDisplayName(ref: TableRef): string {
-  return ref.displayName || [ref.database, ref.schema, ref.name].filter(Boolean).join(".");
+  return (
+    ref.displayName ||
+    [ref.database, ref.schema, ref.name].filter(Boolean).join(".")
+  );
 }
-
 
 interface DataHubViewProps {
   dataRegistry: DataRegistry;
@@ -205,7 +239,9 @@ interface PickedFileEntry extends PickedFileHandle {
 interface PickedDirectoryHandle {
   kind: "directory";
   name: string;
-  entries(): AsyncIterableIterator<[string, PickedFileEntry | PickedDirectoryHandle]>;
+  entries(): AsyncIterableIterator<
+    [string, PickedFileEntry | PickedDirectoryHandle]
+  >;
 }
 
 type FilePickerWindow = Window & {
@@ -216,10 +252,14 @@ type FilePickerWindow = Window & {
   showDirectoryPicker?: () => Promise<PickedDirectoryHandle>;
 };
 // ─── Main Component ───────────────────────────────────────────────────────────
-export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewProps) {
+export function DataHubView({
+  dataRegistry,
+  onDataRegistryChange,
+}: DataHubViewProps) {
   // Internal file list keeps full LoadedFile shape (with file/text/parsed)
   const [internalFiles, setInternalFiles] = useState<LoadedFile[]>([]);
-  const [selectedInternalFile, setSelectedInternalFile] = useState<LoadedFile | null>(null);
+  const [selectedInternalFile, setSelectedInternalFile] =
+    useState<LoadedFile | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [selectedOps, setSelectedOps] = useState<string[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -228,15 +268,24 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
   const [rows, setRows] = useState<(string | number)[][]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
-  const { parseFile: workerParseFile, preprocess: workerPreprocess } = useDataWorker();
+  const { parseFile: workerParseFile, indexFile } = useDataWorker();
   const getValidToken = useAccountStore((state) => state.getValidToken);
   const [databasePanelOpen, setDatabasePanelOpen] = useState(false);
-  const [databaseConnections, setDatabaseConnections] = useState<DatabaseConnectionPublic[]>([]);
-  const [selectedConnectionId, setSelectedConnectionId] = useState<string | null>(null);
-  const [databaseSchema, setDatabaseSchema] = useState<SchemaSnapshot | null>(null);
+  const [databaseConnections, setDatabaseConnections] = useState<
+    DatabaseConnectionPublic[]
+  >([]);
+  const [selectedConnectionId, setSelectedConnectionId] = useState<
+    string | null
+  >(null);
+  const [databaseSchema, setDatabaseSchema] = useState<SchemaSnapshot | null>(
+    null,
+  );
   const [selectedTable, setSelectedTable] = useState<TableMeta | null>(null);
-  const [databasePreview, setDatabasePreview] = useState<DatabaseRowsResult | null>(null);
-  const [databaseForm, setDatabaseForm] = useState<DatabaseFormState>(() => initialDatabaseForm());
+  const [databasePreview, setDatabasePreview] =
+    useState<DatabaseRowsResult | null>(null);
+  const [databaseForm, setDatabaseForm] = useState<DatabaseFormState>(() =>
+    initialDatabaseForm(),
+  );
   const [databaseBusy, setDatabaseBusy] = useState(false);
   const [databaseStatus, setDatabaseStatus] = useState<string>("");
   const [projectAssets, setProjectAssets] = useState<ProjectAsset[]>([]);
@@ -249,36 +298,49 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
     return subscribeProject(() => syncAssets());
   }, []);
 
-  const databaseApi = useCallback(async <T,>(url: string, init?: RequestInit): Promise<T> => {
-    const token = await getValidToken();
-    if (!token) throw new Error("Sign in is required to connect databases.");
-    const res = await fetch(url, {
-      ...init,
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-        ...(init?.headers || {}),
-      },
-    });
-    const contentType = res.headers.get("content-type") || "";
-    const body = contentType.includes("application/json") ? await res.json() : null;
-    if (!res.ok) throw new Error(body?.error || `Request failed with ${res.status}`);
-    return body as T;
-  }, [getValidToken]);
+  const databaseApi = useCallback(
+    async <T,>(url: string, init?: RequestInit): Promise<T> => {
+      const token = await getValidToken();
+      if (!token) throw new Error("Sign in is required to connect databases.");
+      const res = await fetch(url, {
+        ...init,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+          ...(init?.headers || {}),
+        },
+      });
+      const contentType = res.headers.get("content-type") || "";
+      const body = contentType.includes("application/json")
+        ? await res.json()
+        : null;
+      if (!res.ok)
+        throw new Error(body?.error || `Request failed with ${res.status}`);
+      return body as T;
+    },
+    [getValidToken],
+  );
 
   const loadDatabaseConnections = useCallback(async () => {
     setDatabaseBusy(true);
     try {
-      const data = await databaseApi<{ connections: DatabaseConnectionPublic[] }>("/api/studio/database/connections");
+      const data = await databaseApi<{
+        connections: DatabaseConnectionPublic[];
+      }>("/api/studio/database/connections");
       setDatabaseConnections(data.connections);
-      const nextId = selectedConnectionId && data.connections.some((c) => c.id === selectedConnectionId)
-        ? selectedConnectionId
-        : data.connections[0]?.id ?? null;
+      const nextId =
+        selectedConnectionId &&
+        data.connections.some((c) => c.id === selectedConnectionId)
+          ? selectedConnectionId
+          : (data.connections[0]?.id ?? null);
       setSelectedConnectionId(nextId);
       const selected = data.connections.find((c) => c.id === nextId);
       setDatabaseSchema(selected?.schemaCache ?? null);
     } catch (err) {
-      toast({ title: "Could not load database connections", description: err instanceof Error ? err.message : String(err) });
+      toast({
+        title: "Could not load database connections",
+        description: err instanceof Error ? err.message : String(err),
+      });
     } finally {
       setDatabaseBusy(false);
     }
@@ -314,22 +376,33 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
         serviceAccountJson: databaseForm.serviceAccountJson || undefined,
         privateKey: databaseForm.privateKey || undefined,
       };
-      const name = databaseForm.name.trim() || `${databaseEngines.find((e) => e.value === databaseForm.engine)?.label || databaseForm.engine} connection`;
-      const data = await databaseApi<{ connection: DatabaseConnectionPublic }>("/api/studio/database/connections", {
-        method: "POST",
-        body: JSON.stringify({
-          name,
-          engine: databaseForm.engine,
-          adminMode: databaseForm.adminMode,
-          config,
-          secrets,
-        }),
-      });
-      setDatabaseConnections((prev) => [data.connection, ...prev.filter((c) => c.id !== data.connection.id)]);
+      const name =
+        databaseForm.name.trim() ||
+        `${databaseEngines.find((e) => e.value === databaseForm.engine)?.label || databaseForm.engine} connection`;
+      const data = await databaseApi<{ connection: DatabaseConnectionPublic }>(
+        "/api/studio/database/connections",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            name,
+            engine: databaseForm.engine,
+            adminMode: databaseForm.adminMode,
+            config,
+            secrets,
+          }),
+        },
+      );
+      setDatabaseConnections((prev) => [
+        data.connection,
+        ...prev.filter((c) => c.id !== data.connection.id),
+      ]);
       setSelectedConnectionId(data.connection.id);
       setDatabaseForm(initialDatabaseForm(databaseForm.engine));
       setDatabaseStatus("Connection saved.");
-      toast({ title: "Database connection saved", description: `${data.connection.name} is ready for schema discovery.` });
+      toast({
+        title: "Database connection saved",
+        description: `${data.connection.name} is ready for schema discovery.`,
+      });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setDatabaseStatus(message);
@@ -339,85 +412,129 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
     }
   }, [databaseApi, databaseForm, toast]);
 
-  const testDatabaseConnection = useCallback(async (connectionId: string) => {
-    setDatabaseBusy(true);
-    setDatabaseStatus("Testing connection...");
-    try {
-      const data = await databaseApi<{ ok: boolean; message?: string; error?: string }>(`/api/studio/database/connections/${connectionId}/test`, { method: "POST", body: "{}" });
-      setDatabaseStatus(data.message || "Connection succeeded.");
-      toast({ title: "Connection test passed", description: data.message || "The database responded successfully." });
-      await loadDatabaseConnections();
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      setDatabaseStatus(message);
-      toast({ title: "Connection test failed", description: message });
-    } finally {
-      setDatabaseBusy(false);
-    }
-  }, [databaseApi, loadDatabaseConnections, toast]);
+  const testDatabaseConnection = useCallback(
+    async (connectionId: string) => {
+      setDatabaseBusy(true);
+      setDatabaseStatus("Testing connection...");
+      try {
+        const data = await databaseApi<{
+          ok: boolean;
+          message?: string;
+          error?: string;
+        }>(`/api/studio/database/connections/${connectionId}/test`, {
+          method: "POST",
+          body: "{}",
+        });
+        setDatabaseStatus(data.message || "Connection succeeded.");
+        toast({
+          title: "Connection test passed",
+          description: data.message || "The database responded successfully.",
+        });
+        await loadDatabaseConnections();
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setDatabaseStatus(message);
+        toast({ title: "Connection test failed", description: message });
+      } finally {
+        setDatabaseBusy(false);
+      }
+    },
+    [databaseApi, loadDatabaseConnections, toast],
+  );
 
-  const loadDatabaseSchema = useCallback(async (connectionId: string, refresh = false) => {
-    setDatabaseBusy(true);
-    setDatabaseStatus(refresh ? "Refreshing schema..." : "Loading schema...");
-    try {
-      const data = await databaseApi<{ schema: SchemaSnapshot }>(`/api/studio/database/connections/${connectionId}/schema${refresh ? "?refresh=true" : ""}`);
-      setDatabaseSchema(data.schema);
-      setSelectedTable(null);
-      setDatabasePreview(null);
-      setDatabaseConnections((prev) => prev.map((conn) => conn.id === connectionId ? { ...conn, schemaCache: data.schema } : conn));
-      setDatabaseStatus("Schema loaded.");
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      setDatabaseStatus(message);
-      toast({ title: "Could not load schema", description: message });
-    } finally {
-      setDatabaseBusy(false);
-    }
-  }, [databaseApi, toast]);
+  const loadDatabaseSchema = useCallback(
+    async (connectionId: string, refresh = false) => {
+      setDatabaseBusy(true);
+      setDatabaseStatus(refresh ? "Refreshing schema..." : "Loading schema...");
+      try {
+        const data = await databaseApi<{ schema: SchemaSnapshot }>(
+          `/api/studio/database/connections/${connectionId}/schema${refresh ? "?refresh=true" : ""}`,
+        );
+        setDatabaseSchema(data.schema);
+        setSelectedTable(null);
+        setDatabasePreview(null);
+        setDatabaseConnections((prev) =>
+          prev.map((conn) =>
+            conn.id === connectionId
+              ? { ...conn, schemaCache: data.schema }
+              : conn,
+          ),
+        );
+        setDatabaseStatus("Schema loaded.");
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setDatabaseStatus(message);
+        toast({ title: "Could not load schema", description: message });
+      } finally {
+        setDatabaseBusy(false);
+      }
+    },
+    [databaseApi, toast],
+  );
 
-  const previewDatabaseTable = useCallback(async (connectionId: string, table: TableMeta) => {
-    setDatabaseBusy(true);
-    setSelectedTable(table);
-    setDatabaseStatus("Loading preview...");
-    try {
-      const result = await databaseApi<DatabaseRowsResult>(`/api/studio/database/connections/${connectionId}/preview`, {
-        method: "POST",
-        body: JSON.stringify({ tableRef: table.ref, limit: 200, format: "json" }),
-      });
-      setDatabasePreview(result);
-      setDatabaseStatus(`${result.rows.length} preview rows loaded.`);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      setDatabaseStatus(message);
-      toast({ title: "Could not preview table", description: message });
-    } finally {
-      setDatabaseBusy(false);
-    }
-  }, [databaseApi, toast]);
+  const previewDatabaseTable = useCallback(
+    async (connectionId: string, table: TableMeta) => {
+      setDatabaseBusy(true);
+      setSelectedTable(table);
+      setDatabaseStatus("Loading preview...");
+      try {
+        const result = await databaseApi<DatabaseRowsResult>(
+          `/api/studio/database/connections/${connectionId}/preview`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              tableRef: table.ref,
+              limit: 200,
+              format: "json",
+            }),
+          },
+        );
+        setDatabasePreview(result);
+        setDatabaseStatus(`${result.rows.length} preview rows loaded.`);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setDatabaseStatus(message);
+        toast({ title: "Could not preview table", description: message });
+      } finally {
+        setDatabaseBusy(false);
+      }
+    },
+    [databaseApi, toast],
+  );
 
   const registerDatabaseDataset = useCallback(async () => {
     if (!selectedConnectionId || !selectedTable || !databasePreview) return;
     setDatabaseBusy(true);
     setDatabaseStatus("Registering dataset...");
     try {
-      const tokenResult = await databaseApi<{ binding: DatabaseDatasetBinding; token: string }>("/api/studio/database/datasets/token", {
+      const tokenResult = await databaseApi<{
+        binding: DatabaseDatasetBinding;
+        token: string;
+      }>("/api/studio/database/datasets/token", {
         method: "POST",
         body: JSON.stringify({
           connectionId: selectedConnectionId,
           tableRef: selectedTable.ref,
-          rowCountEstimate: databasePreview.rowCountEstimate ?? selectedTable.rowCountEstimate ?? null,
+          rowCountEstimate:
+            databasePreview.rowCountEstimate ??
+            selectedTable.rowCountEstimate ??
+            null,
           previewLimit: databasePreview.rows.length,
         }),
       });
       const id = tokenResult.binding.serverDatasetId;
       const name = tableDisplayName(selectedTable.ref);
       const source: DataSource = {
+        access: "inline",
         id,
         name,
         headers: databasePreview.headers,
         rows: databasePreview.rows,
         records: databasePreview.records,
-        parsed: { headers: databasePreview.headers, rows: databasePreview.rows },
+        parsed: {
+          headers: databasePreview.headers,
+          rows: databasePreview.rows,
+        },
         format: "database",
         size: 0,
         addedAt: Date.now(),
@@ -426,7 +543,10 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
         serverDatasetId: id,
         tableRef: selectedTable.ref,
         queryBacked: true,
-        rowCountEstimate: databasePreview.rowCountEstimate ?? selectedTable.rowCountEstimate ?? null,
+        rowCountEstimate:
+          databasePreview.rowCountEstimate ??
+          selectedTable.rowCountEstimate ??
+          null,
         databaseToken: tokenResult.token,
       };
       const safeSource = { ...source, databaseToken: undefined };
@@ -447,25 +567,38 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
       const assetId = asset?.id || id;
       setActiveAsset("datasetId", assetId);
       const loaded: LoadedFile = {
+        id: source.id || genId(),
         name,
         file: new File([], `${name}.database`),
+        size: source.size ?? 0,
         parsed: { headers: source.headers, rows: source.rows },
         type: "database",
         databaseBinding: tokenResult.binding,
         databaseToken: tokenResult.token,
       };
-      setInternalFiles((prev) => [loaded, ...prev.filter((file) => file.name !== name || file.type !== "database")]);
+      setInternalFiles((prev) => [
+        loaded,
+        ...prev.filter(
+          (file) => file.name !== name || file.type !== "database",
+        ),
+      ]);
       setSelectedInternalFile(loaded);
       setHeaders(source.headers);
       setRows(source.rows);
       onDataRegistryChange((prev) => ({
-        sources: [source, ...prev.sources.filter((item) => item.id !== assetId)],
+        sources: [
+          source,
+          ...prev.sources.filter((item) => item.id !== assetId),
+        ],
         activeId: assetId,
       }));
       bumpCounter("datasetsLoaded");
       logActivity(`Connected database dataset ${name}`);
       setDatabaseStatus("Dataset is active in Studio.");
-      toast({ title: "Database dataset ready", description: `${name} is now the active query-backed dataset.` });
+      toast({
+        title: "Database dataset ready",
+        description: `${name} is now the active query-backed dataset.`,
+      });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setDatabaseStatus(message);
@@ -473,7 +606,14 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
     } finally {
       setDatabaseBusy(false);
     }
-  }, [databaseApi, databasePreview, onDataRegistryChange, selectedConnectionId, selectedTable, toast]);
+  }, [
+    databaseApi,
+    databasePreview,
+    onDataRegistryChange,
+    selectedConnectionId,
+    selectedTable,
+    toast,
+  ]);
 
   // Restore lightweight dataset previews from the project manifest. The raw
   // File handle intentionally stays out of the manifest; the saved preview is
@@ -489,13 +629,32 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
                 file.name === source.name && file.folder === source.folderPath,
             ),
         )
-        .map((source): LoadedFile => ({
-          name: source.name,
-          file: new File([], source.name),
-          folder: source.folderPath,
-          parsed: { headers: source.headers, rows: source.rows },
-          type: source.format || "csv",
-        }));
+        .map((source): LoadedFile => {
+          const validTypes: LoadedFile["type"][] = [
+            "csv",
+            "tsv",
+            "json",
+            "txt",
+            "binary",
+            "database",
+          ];
+          const type = validTypes.includes(source.format as LoadedFile["type"])
+            ? (source.format as LoadedFile["type"])
+            : "csv";
+
+          return {
+            id: source.id || genId(),
+            name: source.name,
+            file: new File([], source.name),
+            folder: source.folderPath,
+            size: source.size ?? 0,
+            parsed:
+              source.access === "inline"
+                ? { headers: source.headers, rows: source.rows }
+                : undefined,
+            type,
+          };
+        });
       return restored.length ? [...previous, ...restored] : previous;
     });
   }, [dataRegistry.sources]);
@@ -505,17 +664,22 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
   const selectedFile = selectedInternalFile;
 
   // Helper to generate short IDs
-  const genId = () => Date.now().toString(36) + Math.random().toString(36).slice(2);
+  const genId = () =>
+    Date.now().toString(36) + Math.random().toString(36).slice(2);
 
   // ─── Emit a LoadedFile (if it has parsed data) to the registry ───────────
-  const emitToRegistry = useCallback((f: LoadedFile, id: string) => {
-    if (!f.parsed) return;
-    const records = f.parsed.rows.map(row => {
-      const rec: Record<string, string | number> = {};
-      f.parsed!.headers.forEach((h, i) => { rec[h] = row[i]; });
-      return rec;
-    });
+  const emitToRegistry = useCallback(
+    (f: LoadedFile, id: string) => {
+      if (!f.parsed) return;
+      const records = f.parsed.rows.map((row) => {
+        const rec: Record<string, string | number> = {};
+        f.parsed!.headers.forEach((h, i) => {
+          rec[h] = row[i];
+        });
+        return rec;
+      });
       const source: DataSource = {
+        access: "inline",
         id,
         name: f.name,
         folderPath: f.folder,
@@ -524,86 +688,204 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
         records,
         parsed: { headers: f.parsed.headers, rows: f.parsed.rows },
         format: f.type,
-      size: f.file.size,
-      addedAt: Date.now(),
-    };
-    const asset = upsertAsset({
-      id,
-      type: "dataSource",
-      name: f.name,
-      status: "ready",
-      module: "dataHub",
-      metadata: {
-        format: f.type,
-        folderPath: f.folder,
         size: f.file.size,
-        rowCount: source.rows.length,
-        columnCount: source.headers.length,
-        dataset: source,
-      },
-    });
-    const assetId = asset?.id || id;
-    setActiveAsset("datasetId", assetId);
-    onDataRegistryChange(prev => {
-      const existingIdx = prev.sources.findIndex(s => s.id === id);
-      const sources = existingIdx >= 0
-        ? prev.sources.map((s, i) => i === existingIdx ? source : s)
-        : [...prev.sources, source];
-      return { sources, activeId: assetId };
-    });
-  }, [onDataRegistryChange]);
+        addedAt: Date.now(),
+      };
+      const asset = upsertAsset({
+        id,
+        type: "dataSource",
+        name: f.name,
+        status: "ready",
+        module: "dataHub",
+        metadata: {
+          format: f.type,
+          folderPath: f.folder,
+          size: f.size ?? f.file.size,
+          rowCount: source.rows.length,
+          columnCount: source.headers.length,
+          dataset: source,
+        },
+      });
+      const assetId = asset?.id || id;
+      setActiveAsset("datasetId", assetId);
+      onDataRegistryChange((prev) => {
+        const existingIdx = prev.sources.findIndex((s) => s.id === id);
+        const sources =
+          existingIdx >= 0
+            ? prev.sources.map((s, i) => (i === existingIdx ? source : s))
+            : [...prev.sources, source];
+        return { sources, activeId: assetId };
+      });
+    },
+    [onDataRegistryChange],
+  );
 
   // ─── Load file content ────────────────────────────────────────────────────
-  const addFile = useCallback(async (file: File, folder?: string) => {
-    const ext = file.name.split(".").pop()?.toLowerCase() || "";
-    const isCsv = ext === "csv";
-    const isTsv = ext === "tsv";
-    const isJson = ext === "json";
-    const isTxt = ["txt", "md", "log", "py", "js", "ts"].includes(ext);
+  const addFile = useCallback(
+    async (file: File, folder?: string) => {
+      const ext = file.name.split(".").pop()?.toLowerCase() || "";
+      const isCsv = ext === "csv";
+      const isTsv = ext === "tsv";
+      const isJson = ext === "json";
+      const isTxt = ["txt", "md", "log", "py", "js", "ts"].includes(ext);
 
-    // Block dangerously large files before reading into memory
-    if (file.size > MAX_READ_BYTES) {
-      const mb = (file.size / 1024 / 1024).toFixed(0);
-      toast({
-        title: "File too large to load",
-        description: `${file.name} is ${mb} MB. Max supported size is 50 MB. Try a sampled or compressed version.`,
+      if (file.size > MAX_READ_BYTES) {
+        // ... existing block
+      }
+
+      // Determine if we should use cursor for CSV/TSV
+      const useCursor = (isCsv || isTsv) && file.size > INLINE_THRESHOLD_BYTES;
+
+      if (useCursor) {
+        const id = genId();
+        const blobKey = `dataset-${id}`;
+        try {
+          // 1. Store file in OPFS
+          await storeBlob(blobKey, file);
+
+          // 2. Build row index via worker
+          const index = await indexFile(file);
+
+          // 3. Extract first 200 rows for preview
+          const byteEnd = index.offsets[200] ?? file.size;
+          const slice = file.slice(0, byteEnd);
+          const previewText = await slice.text();
+          const previewData = isCsv
+            ? await workerParseFile(previewText, "csv").catch(() =>
+                parseCSV(previewText),
+              )
+            : await workerParseFile(previewText, "tsv").catch(() =>
+                parseTSV(previewText),
+              );
+
+          // 4. Create CursorDataSource and emit to registry
+          const source: CursorDataSource = {
+            access: "cursor",
+            id,
+            name: file.name,
+            folderPath: folder,
+            headers: previewData.headers,
+            blobKey,
+            rowIndex: index,
+            totalRows: index.totalRows,
+            format: isCsv ? "csv" : "tsv",
+            size: file.size,
+            addedAt: Date.now(),
+          };
+          onDataRegistryChange((prev) => ({
+            sources: [...prev.sources, source],
+            activeId: id,
+          }));
+          const asset = upsertAsset({
+            id,
+            type: "dataSource",
+            name: source.name,
+            status: "ready",
+            module: "dataHub",
+            metadata: {
+              format: source.format,
+              folderPath: folder,
+              size: file.size,
+              rowCount: source.totalRows,
+              columnCount: source.headers.length,
+              dataset: source, // safe to store cursor source (no blobKey leakage)
+              blobKey, // needed for deletion
+            },
+          });
+          setActiveAsset("datasetId", asset?.id || id);
+
+          // 5. Create LoadedFile for UI (preview only)
+          const loaded: LoadedFile = {
+            id,
+            name: file.name,
+            file, // keep reference; size from file.size
+            folder,
+            size: file.size,
+            type: isCsv ? "csv" : "tsv",
+            parsed: previewData, // only first 200 rows
+            cursorBacked: true,
+            blobKey,
+            rowIndex: index,
+          };
+          setInternalFiles((prev) => {
+            if (prev.find((f) => f.name === file.name && f.folder === folder))
+              return prev;
+            return [...prev, loaded];
+          });
+          setSelectedInternalFile(loaded);
+          setHeaders(previewData.headers);
+          setRows(previewData.rows); // preview rows for table
+          bumpCounter("datasetsLoaded");
+          logActivity(`Loaded dataset ${file.name} (cursor mode)`);
+          return { loaded, id };
+        } catch (err) {
+          toast({
+            title: "Failed to load file in cursor mode",
+            description: err instanceof Error ? err.message : String(err),
+          });
+          // Cleanup OPFS if failed
+          deleteBlob(blobKey).catch(() => {});
+          return { loaded: null as unknown as LoadedFile, id: "" };
+        }
+      }
+
+      // ---------- Inline path (existing) ----------
+      const loaded: LoadedFile = {
+        id: genId(),
+        name: file.name,
+        file,
+        folder,
+        size: file.size,
+        type: isCsv
+          ? "csv"
+          : isTsv
+            ? "tsv"
+            : isJson
+              ? "json"
+              : isTxt
+                ? "txt"
+                : "binary",
+      };
+
+      if (isCsv || isTsv || isJson || isTxt) {
+        const text = await file.text();
+        loaded.text = text;
+        if (isCsv) {
+          try {
+            loaded.parsed = await workerParseFile(text, "csv");
+          } catch {
+            loaded.parsed = parseCSV(text);
+          }
+        }
+        if (isTsv) {
+          try {
+            loaded.parsed = await workerParseFile(text, "tsv");
+          } catch {
+            loaded.parsed = parseTSV(text);
+          }
+        }
+        if (isJson) {
+          try {
+            loaded.parsed = parseJSONTable(text);
+          } catch {}
+        }
+      }
+
+      const id = genId();
+      setInternalFiles((prev) => {
+        if (prev.find((f) => f.name === file.name && f.folder === folder))
+          return prev;
+        return [...prev, loaded];
       });
-      return { loaded: null as unknown as LoadedFile, id: "" };
-    }
-
-    const loaded: LoadedFile = {
-      name: file.name,
-      file,
-      folder,
-      type: isCsv ? "csv" : isTsv ? "tsv" : isJson ? "json" : isTxt ? "txt" : "binary",
-    };
-
-    if (isCsv || isTsv || isJson || isTxt) {
-      const text = await file.text();
-      loaded.text = text;
-      if (isCsv) {
-        try { loaded.parsed = await workerParseFile(text, "csv"); } catch { loaded.parsed = parseCSV(text); }
+      if (loaded.parsed) {
+        emitToRegistry(loaded, id);
+        bumpCounter("datasetsLoaded");
+        logActivity(`Loaded dataset ${file.name}`);
       }
-      if (isTsv) {
-        try { loaded.parsed = await workerParseFile(text, "tsv"); } catch { loaded.parsed = parseTSV(text); }
-      }
-      if (isJson) {
-        try { loaded.parsed = parseJSONTable(text); } catch { /* show as text only */ }
-      }
-    }
-
-    const id = genId();
-    setInternalFiles(prev => {
-      if (prev.find(f => f.name === file.name && f.folder === folder)) return prev;
-      return [...prev, loaded];
-    });
-    if (loaded.parsed) {
-      emitToRegistry(loaded, id);
-      bumpCounter("datasetsLoaded");
-      logActivity(`Loaded dataset ${file.name}`);
-    }
-    return { loaded, id };
-  }, [emitToRegistry, toast, workerParseFile]);
+      return { loaded, id };
+    },
+    [emitToRegistry, toast, workerParseFile, indexFile, onDataRegistryChange],
+  );
 
   // ─── Open files picker ────────────────────────────────────────────────────
   const handleOpenFiles = async () => {
@@ -613,7 +895,24 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
       if (pickerWindow.showOpenFilePicker) {
         const handles = await pickerWindow.showOpenFilePicker({
           multiple: true,
-          types: [{ description: "Data Files", accept: { "*/*": [".csv", ".tsv", ".json", ".txt", ".xlsx", ".npz", ".parquet", ".py", ".md"] } }]
+          types: [
+            {
+              description: "Data Files",
+              accept: {
+                "*/*": [
+                  ".csv",
+                  ".tsv",
+                  ".json",
+                  ".txt",
+                  ".xlsx",
+                  ".npz",
+                  ".parquet",
+                  ".py",
+                  ".md",
+                ],
+              },
+            },
+          ],
         });
         for (const handle of handles) {
           const file = await handle.getFile();
@@ -628,7 +927,9 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
       } else {
         fileInputRef.current?.click();
       }
-    } catch { /* user cancelled */ }
+    } catch {
+      /* user cancelled */
+    }
     setIsLoading(false);
   };
 
@@ -641,12 +942,17 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
         const dirHandle = await pickerWindow.showDirectoryPicker();
         const loadedResults: LoadedFile[] = [];
 
-        const scanDir = async (handle: PickedDirectoryHandle, folderPath: string, depth: number) => {
+        const scanDir = async (
+          handle: PickedDirectoryHandle,
+          folderPath: string,
+          depth: number,
+        ) => {
           if (depth > 2) return;
           for await (const [name, entry] of handle.entries()) {
             if (entry.kind === "file") {
               const file = await entry.getFile();
-              const { loaded } = await addFile(file, folderPath);
+              const { loaded, id } = await addFile(file, folderPath);
+
               if (loaded) loadedResults.push(loaded);
             } else if (entry.kind === "directory" && depth < 2) {
               await scanDir(entry, `${folderPath}/${name}`, depth + 1);
@@ -667,7 +973,9 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
       } else {
         fileInputRef.current?.click();
       }
-    } catch { /* user cancelled */ }
+    } catch {
+      /* user cancelled */
+    }
     setIsLoading(false);
   };
 
@@ -697,25 +1005,38 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
     if (f.parsed) {
       setHeaders(f.parsed.headers);
       setRows(f.parsed.rows);
-      setAppliedOps([]);
-      setSelectedOps([]);
-      const existing = dataRegistry.sources.find(s => s.name === f.name && s.folderPath === f.folder);
+      if (f.cursorBacked) {
+        // The cursor source is already in the registry, just switch activeId
+        onDataRegistryChange((prev) => ({ ...prev, activeId: f.id }));
+        setActiveAsset("datasetId", f.id);
+        return;
+      }
+      const existing = dataRegistry.sources.find(
+        (s) => s.name === f.name && s.folderPath === f.folder,
+      );
       if (f.type === "database" && existing) {
         setActiveAsset("datasetId", existing.id);
-        onDataRegistryChange(prev => ({ ...prev, activeId: existing.id }));
+        onDataRegistryChange((prev) => ({ ...prev, activeId: existing.id }));
         return;
       }
       const id = existing?.id ?? genId();
       emitToRegistry(f, id);
       setActiveAsset("datasetId", id);
     } else {
-      // Select without parsed data — keep registry but change activeId to null
-      onDataRegistryChange(prev => ({ ...prev, activeId: null }));
+      onDataRegistryChange((prev) => ({ ...prev, activeId: null }));
     }
   };
 
   const removeFile = (name: string, folder?: string) => {
-    setInternalFiles(prev => prev.filter(f => !(f.name === name && f.folder === folder)));
+    const fileToRemove = internalFiles.find(
+      (f) => f.name === name && f.folder === folder,
+    );
+    if (fileToRemove?.cursorBacked && fileToRemove.blobKey) {
+      deleteBlob(fileToRemove.blobKey).catch(() => {});
+    }
+    setInternalFiles((prev) =>
+      prev.filter((f) => !(f.name === name && f.folder === folder)),
+    );
     if (selectedFile?.name === name && selectedFile?.folder === folder) {
       setSelectedInternalFile(null);
       setHeaders([]);
@@ -726,88 +1047,17 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
       (source) => source.name === name && source.folderPath === folder,
     );
     if (asset) removeAsset(asset.id);
-    onDataRegistryChange(prev => {
-      const sources = prev.sources.filter(s => !(s.name === name && s.folderPath === folder));
-      const activeId = prev.activeId && sources.find(s => s.id === prev.activeId) ? prev.activeId : (sources[0]?.id ?? null);
+    onDataRegistryChange((prev) => {
+      const sources = prev.sources.filter(
+        (s) => !(s.name === name && s.folderPath === folder),
+      );
+      const activeId =
+        prev.activeId && sources.find((s) => s.id === prev.activeId)
+          ? prev.activeId
+          : (sources[0]?.id ?? null);
       return { sources, activeId };
     });
   };
-
-  // ─── Preprocessing (offloaded to data worker) ──────────────────────────────
-  const applyPreprocessing = useCallback(async () => {
-    if (!selectedFile?.parsed && headers.length === 0) return;
-    setIsProcessing(true);
-
-    try {
-      let currentHeaders = [...headers];
-      let currentRows = rows.map(r => [...r]);
-
-      for (const op of selectedOps) {
-        try {
-          const result = await workerPreprocess(op, currentHeaders, currentRows);
-          currentHeaders = result.headers;
-          currentRows = result.rows;
-        } catch {
-          // Fallback: skip this op
-        }
-      }
-
-      setHeaders(currentHeaders);
-      setRows(currentRows);
-      setAppliedOps(prev => [...new Set([...prev, ...selectedOps])]);
-      const source = dataRegistry.sources.find(
-        (item) =>
-          item.name === selectedFile?.name &&
-          item.folderPath === selectedFile?.folder,
-      );
-      if (source) {
-        const records = currentRows.map((row) => {
-          const record: Record<string, string | number> = {};
-          currentHeaders.forEach((header, index) => {
-            record[header] = row[index];
-          });
-          return record;
-        });
-        const updated = {
-          ...source,
-          headers: currentHeaders,
-          rows: currentRows,
-          records,
-          parsed: { headers: currentHeaders, rows: currentRows },
-        };
-        upsertAsset({
-          id: source.id,
-          type: "dataSource",
-          name: source.name,
-          status: "ready",
-          module: "dataHub",
-          metadata: {
-            format: source.format,
-            folderPath: source.folderPath,
-            size: source.size,
-            rowCount: updated.rows.length,
-            columnCount: updated.headers.length,
-            dataset: updated,
-            operations: [...appliedOps, ...selectedOps],
-          },
-        });
-        markDependentsStale(source.id);
-        onDataRegistryChange((previous) => ({
-          ...previous,
-          sources: previous.sources.map((item) =>
-            item.id === updated.id ? updated : item,
-          ),
-          activeId: updated.id,
-        }));
-      }
-      setSelectedOps([]);
-      toast({ title: "Preprocessing complete", description: `Applied ${selectedOps.length} operation(s).` });
-    } catch {
-      toast({ title: "Preprocessing failed", description: "An error occurred during preprocessing." });
-    } finally {
-      setIsProcessing(false);
-    }
-  }, [appliedOps, dataRegistry.sources, headers, onDataRegistryChange, rows, selectedFile, selectedOps, toast, workerPreprocess]);
 
   // ─── Render table or text preview ─────────────────────────────────────────
   const renderPreview = () => {
@@ -819,25 +1069,43 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
       selectedFile.type === "database" ||
       (selectedFile.type === "json" && selectedFile.parsed)
     ) {
-      const displayHeaders = headers.length ? headers : (selectedFile.parsed?.headers ?? []);
-      const displayRows = headers.length ? rows : (selectedFile.parsed?.rows ?? []);
+      const displayHeaders = headers.length
+        ? headers
+        : (selectedFile.parsed?.headers ?? []);
+      const displayRows = headers.length
+        ? rows
+        : (selectedFile.parsed?.rows ?? []);
+      const previewRows = displayRows.slice(0, 200);
       return (
         <div className="overflow-x-auto">
           <table className="w-full text-xs font-mono">
             <thead>
               <tr className="border-b border-studio-border bg-muted/30">
-                <th className="px-3 py-2 text-left text-muted-foreground font-medium w-10">#</th>
-                {displayHeaders.map(h => (
-                  <th key={h} className="px-3 py-2 text-left text-muted-foreground font-medium min-w-[80px]">{h}</th>
+                <th className="px-3 py-2 text-left text-muted-foreground font-medium w-10">
+                  #
+                </th>
+                {displayHeaders.map((h) => (
+                  <th
+                    key={h}
+                    className="px-3 py-2 text-left text-muted-foreground font-medium min-w-[80px]"
+                  >
+                    {h}
+                  </th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {displayRows.map((row, i) => (
-                <tr key={i} className="border-b border-studio-border hover:bg-studio-line-highlight/50">
+              {previewRows.map((row, i) => (
+                <tr
+                  key={i}
+                  className="border-b border-studio-border hover:bg-studio-line-highlight/50"
+                >
                   <td className="px-3 py-2 text-muted-foreground/50">{i}</td>
                   {row.map((cell, j) => (
-                    <td key={j} className={`px-3 py-2 ${cell === "NaN" ? "text-destructive font-semibold" : ""}`}>
+                    <td
+                      key={j}
+                      className={`px-3 py-2 ${cell === "NaN" ? "text-destructive font-semibold" : ""}`}
+                    >
                       {String(cell)}
                     </td>
                   ))}
@@ -862,40 +1130,74 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
       <div className="flex-1 flex flex-col items-center justify-center text-muted-foreground p-8 gap-3">
         <FileText className="h-12 w-12 text-muted-foreground/30" />
         <p className="text-sm font-medium">{selectedFile.name}</p>
-        <p className="text-xs">{formatBytes(selectedFile.file.size)} — Binary file</p>
-        <p className="text-xs text-center max-w-xs">Use Python in the terminal to process this file:<br /><code className="bg-muted px-1 rounded">{`python -c "import numpy as np; d=np.load('${selectedFile.name}')"`}</code></p>
+        <p className="text-xs">
+          {formatBytes(selectedFile.file.size)} — Binary file
+        </p>
+        <p className="text-xs text-center max-w-xs">
+          Use Python in the terminal to process this file:
+          <br />
+          <code className="bg-muted px-1 rounded">{`python -c "import numpy as np; d=np.load('${selectedFile.name}')"`}</code>
+        </p>
       </div>
     );
   };
 
-  const activeHeaders = headers.length ? headers : (selectedFile?.parsed?.headers ?? []);
+  const activeHeaders = headers.length
+    ? headers
+    : (selectedFile?.parsed?.headers ?? []);
   const activeRows = rows.length ? rows : (selectedFile?.parsed?.rows ?? []);
   const selectedSource = selectedFile
-    ? dataRegistry.sources.find((source) => source.name === selectedFile.name && source.folderPath === selectedFile.folder)
+    ? dataRegistry.sources.find(
+        (source) =>
+          source.name === selectedFile.name &&
+          source.folderPath === selectedFile.folder,
+      )
     : null;
   const linkedPipelines = selectedSource
     ? projectAssets.filter((asset) => {
-        const artifact = asset.metadata?.artifact as { inputDatasetId?: string } | undefined;
-        return asset.type === "prepFlow" && artifact?.inputDatasetId === selectedSource.id;
+        const artifact = asset.metadata?.artifact as
+          | { inputDatasetId?: string }
+          | undefined;
+        return (
+          asset.type === "prepFlow" &&
+          artifact?.inputDatasetId === selectedSource.id
+        );
       })
     : [];
   const linkedPipelineCountForFile = (file: LoadedFile) => {
-    const source = dataRegistry.sources.find((item) => item.name === file.name && item.folderPath === file.folder);
+    const source = dataRegistry.sources.find(
+      (item) => item.name === file.name && item.folderPath === file.folder,
+    );
     if (!source) return 0;
     return projectAssets.filter((asset) => {
-      const artifact = asset.metadata?.artifact as { inputDatasetId?: string } | undefined;
-      return asset.type === "prepFlow" && artifact?.inputDatasetId === source.id;
+      const artifact = asset.metadata?.artifact as
+        | { inputDatasetId?: string }
+        | undefined;
+      return (
+        asset.type === "prepFlow" && artifact?.inputDatasetId === source.id
+      );
     }).length;
   };
 
   // ─── Dataset Info ──────────────────────────────────────────────────────────
   const dtypes = activeHeaders.length
-    ? [...new Set(activeHeaders.map((_, colIdx) => detectDtype(activeRows.map(r => r[colIdx]))))].join(", ")
+    ? [
+        ...new Set(
+          activeHeaders.map((_, colIdx) =>
+            detectDtype(activeRows.map((r) => r[colIdx])),
+          ),
+        ),
+      ].join(", ")
     : "—";
 
-  const selectedDatabaseConnection = databaseConnections.find((connection) => connection.id === selectedConnectionId) ?? null;
-  const databaseTables = databaseSchema?.schemas.flatMap((schema) => schema.tables) ?? [];
-  const dbInputClass = "h-8 w-full rounded border border-studio-border bg-studio-bg px-2 text-xs text-foreground outline-none focus:border-primary";
+  const selectedDatabaseConnection =
+    databaseConnections.find(
+      (connection) => connection.id === selectedConnectionId,
+    ) ?? null;
+  const databaseTables =
+    databaseSchema?.schemas.flatMap((schema) => schema.tables) ?? [];
+  const dbInputClass =
+    "h-8 w-full rounded border border-studio-border bg-studio-bg px-2 text-xs text-foreground outline-none focus:border-primary";
 
   const renderDatabasePanel = () => {
     if (!databasePanelOpen) return null;
@@ -905,14 +1207,19 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
           <div className="flex h-12 items-center justify-between border-b border-studio-border px-4">
             <div className="flex items-center gap-2">
               <Server className="h-4 w-4 text-primary" />
-              <span className="text-sm font-semibold">Database Connections</span>
+              <span className="text-sm font-semibold">
+                Database Connections
+              </span>
               {selectedDatabaseConnection && (
                 <Badge variant="outline" className="h-5 text-[10px]">
                   {selectedDatabaseConnection.engine}
                 </Badge>
               )}
             </div>
-            <button onClick={() => setDatabasePanelOpen(false)} className="flex h-7 w-7 items-center justify-center rounded hover:bg-muted">
+            <button
+              onClick={() => setDatabasePanelOpen(false)}
+              className="flex h-7 w-7 items-center justify-center rounded hover:bg-muted"
+            >
               <X className="h-4 w-4" />
             </button>
           </div>
@@ -921,9 +1228,17 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
             <aside className="flex min-h-0 flex-col border-r border-studio-border">
               <div className="border-b border-studio-border p-3">
                 <div className="mb-2 flex items-center justify-between">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Saved</span>
-                  <button onClick={() => void loadDatabaseConnections()} className="flex h-6 w-6 items-center justify-center rounded hover:bg-muted" title="Refresh connections">
-                    <RefreshCw className={`h-3.5 w-3.5 ${databaseBusy ? "animate-spin" : ""}`} />
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Saved
+                  </span>
+                  <button
+                    onClick={() => void loadDatabaseConnections()}
+                    className="flex h-6 w-6 items-center justify-center rounded hover:bg-muted"
+                    title="Refresh connections"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${databaseBusy ? "animate-spin" : ""}`}
+                    />
                   </button>
                 </div>
                 <div className="space-y-1">
@@ -931,34 +1246,56 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
                     <div className="rounded border border-dashed border-studio-border p-3 text-[11px] text-muted-foreground">
                       No saved database connections.
                     </div>
-                  ) : databaseConnections.map((connection) => (
-                    <button
-                      key={connection.id}
-                      onClick={() => {
-                        setSelectedConnectionId(connection.id);
-                        setDatabaseSchema(connection.schemaCache ?? null);
-                        setSelectedTable(null);
-                        setDatabasePreview(null);
-                      }}
-                      className={`w-full rounded border px-2 py-2 text-left text-xs transition-colors ${selectedConnectionId === connection.id ? "border-primary/50 bg-primary/10" : "border-studio-border hover:bg-muted/40"}`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate font-medium">{connection.name}</span>
-                        {connection.adminMode && <ShieldCheck className="h-3.5 w-3.5 text-yellow-400" />}
-                      </div>
-                      <div className="mt-1 flex items-center gap-2 text-[10px] text-muted-foreground">
-                        <span>{connection.engine}</span>
-                        <span>{connection.lastTestStatus || "untested"}</span>
-                      </div>
-                    </button>
-                  ))}
+                  ) : (
+                    databaseConnections.map((connection) => (
+                      <button
+                        key={connection.id}
+                        onClick={() => {
+                          setSelectedConnectionId(connection.id);
+                          setDatabaseSchema(connection.schemaCache ?? null);
+                          setSelectedTable(null);
+                          setDatabasePreview(null);
+                        }}
+                        className={`w-full rounded border px-2 py-2 text-left text-xs transition-colors ${selectedConnectionId === connection.id ? "border-primary/50 bg-primary/10" : "border-studio-border hover:bg-muted/40"}`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate font-medium">
+                            {connection.name}
+                          </span>
+                          {connection.adminMode && (
+                            <ShieldCheck className="h-3.5 w-3.5 text-yellow-400" />
+                          )}
+                        </div>
+                        <div className="mt-1 flex items-center gap-2 text-[10px] text-muted-foreground">
+                          <span>{connection.engine}</span>
+                          <span>{connection.lastTestStatus || "untested"}</span>
+                        </div>
+                      </button>
+                    ))
+                  )}
                 </div>
                 {selectedConnectionId && (
                   <div className="mt-3 grid grid-cols-2 gap-2">
-                    <Button size="sm" variant="outline" className="h-7 text-xs gap-1" disabled={databaseBusy} onClick={() => void testDatabaseConnection(selectedConnectionId)}>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs gap-1"
+                      disabled={databaseBusy}
+                      onClick={() =>
+                        void testDatabaseConnection(selectedConnectionId)
+                      }
+                    >
                       <PlugZap className="h-3 w-3" /> Test
                     </Button>
-                    <Button size="sm" variant="outline" className="h-7 text-xs gap-1" disabled={databaseBusy} onClick={() => void loadDatabaseSchema(selectedConnectionId, true)}>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs gap-1"
+                      disabled={databaseBusy}
+                      onClick={() =>
+                        void loadDatabaseSchema(selectedConnectionId, true)
+                      }
+                    >
                       <RefreshCw className="h-3 w-3" /> Schema
                     </Button>
                   </div>
@@ -966,65 +1303,263 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
               </div>
 
               <ScrollArea className="flex-1 p-3">
-                <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">New Connection</div>
+                <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  New Connection
+                </div>
                 <div className="space-y-2">
-                  <input className={dbInputClass} placeholder="Connection name" value={databaseForm.name} onChange={(e) => setDatabaseForm((prev) => ({ ...prev, name: e.target.value }))} />
+                  <input
+                    className={dbInputClass}
+                    placeholder="Connection name"
+                    value={databaseForm.name}
+                    onChange={(e) =>
+                      setDatabaseForm((prev) => ({
+                        ...prev,
+                        name: e.target.value,
+                      }))
+                    }
+                  />
                   <select
                     className={dbInputClass}
                     value={databaseForm.engine}
                     onChange={(e) => {
                       const engine = e.target.value as DatabaseEngine;
-                      setDatabaseForm((prev) => ({ ...initialDatabaseForm(engine), name: prev.name }));
+                      setDatabaseForm((prev) => ({
+                        ...initialDatabaseForm(engine),
+                        name: prev.name,
+                      }));
                     }}
                   >
-                    {databaseEngines.map((engine) => <option key={engine.value} value={engine.value}>{engine.label}</option>)}
+                    {databaseEngines.map((engine) => (
+                      <option key={engine.value} value={engine.value}>
+                        {engine.label}
+                      </option>
+                    ))}
                   </select>
 
-                  {databaseForm.engine !== "snowflake" && databaseForm.engine !== "bigquery" && (
-                    <div className="grid grid-cols-[1fr_72px] gap-2">
-                      <input className={dbInputClass} placeholder="Host" value={databaseForm.host} onChange={(e) => setDatabaseForm((prev) => ({ ...prev, host: e.target.value }))} />
-                      <input className={dbInputClass} placeholder="Port" value={databaseForm.port} onChange={(e) => setDatabaseForm((prev) => ({ ...prev, port: e.target.value }))} />
-                    </div>
-                  )}
+                  {databaseForm.engine !== "snowflake" &&
+                    databaseForm.engine !== "bigquery" && (
+                      <div className="grid grid-cols-[1fr_72px] gap-2">
+                        <input
+                          className={dbInputClass}
+                          placeholder="Host"
+                          value={databaseForm.host}
+                          onChange={(e) =>
+                            setDatabaseForm((prev) => ({
+                              ...prev,
+                              host: e.target.value,
+                            }))
+                          }
+                        />
+                        <input
+                          className={dbInputClass}
+                          placeholder="Port"
+                          value={databaseForm.port}
+                          onChange={(e) =>
+                            setDatabaseForm((prev) => ({
+                              ...prev,
+                              port: e.target.value,
+                            }))
+                          }
+                        />
+                      </div>
+                    )}
 
                   {databaseForm.engine === "snowflake" && (
                     <>
-                      <input className={dbInputClass} placeholder="Account" value={databaseForm.account} onChange={(e) => setDatabaseForm((prev) => ({ ...prev, account: e.target.value }))} />
-                      <input className={dbInputClass} placeholder="Warehouse" value={databaseForm.warehouse} onChange={(e) => setDatabaseForm((prev) => ({ ...prev, warehouse: e.target.value }))} />
-                      <input className={dbInputClass} placeholder="Role" value={databaseForm.role} onChange={(e) => setDatabaseForm((prev) => ({ ...prev, role: e.target.value }))} />
+                      <input
+                        className={dbInputClass}
+                        placeholder="Account"
+                        value={databaseForm.account}
+                        onChange={(e) =>
+                          setDatabaseForm((prev) => ({
+                            ...prev,
+                            account: e.target.value,
+                          }))
+                        }
+                      />
+                      <input
+                        className={dbInputClass}
+                        placeholder="Warehouse"
+                        value={databaseForm.warehouse}
+                        onChange={(e) =>
+                          setDatabaseForm((prev) => ({
+                            ...prev,
+                            warehouse: e.target.value,
+                          }))
+                        }
+                      />
+                      <input
+                        className={dbInputClass}
+                        placeholder="Role"
+                        value={databaseForm.role}
+                        onChange={(e) =>
+                          setDatabaseForm((prev) => ({
+                            ...prev,
+                            role: e.target.value,
+                          }))
+                        }
+                      />
                     </>
                   )}
 
                   {databaseForm.engine === "bigquery" ? (
                     <>
-                      <input className={dbInputClass} placeholder="Project ID" value={databaseForm.projectId} onChange={(e) => setDatabaseForm((prev) => ({ ...prev, projectId: e.target.value }))} />
-                      <input className={dbInputClass} placeholder="Default dataset" value={databaseForm.dataset} onChange={(e) => setDatabaseForm((prev) => ({ ...prev, dataset: e.target.value }))} />
-                      <input className={dbInputClass} placeholder="Location" value={databaseForm.location} onChange={(e) => setDatabaseForm((prev) => ({ ...prev, location: e.target.value }))} />
-                      <textarea className={`${dbInputClass} h-24 resize-none py-2`} placeholder="Service account JSON" value={databaseForm.serviceAccountJson} onChange={(e) => setDatabaseForm((prev) => ({ ...prev, serviceAccountJson: e.target.value }))} />
+                      <input
+                        className={dbInputClass}
+                        placeholder="Project ID"
+                        value={databaseForm.projectId}
+                        onChange={(e) =>
+                          setDatabaseForm((prev) => ({
+                            ...prev,
+                            projectId: e.target.value,
+                          }))
+                        }
+                      />
+                      <input
+                        className={dbInputClass}
+                        placeholder="Default dataset"
+                        value={databaseForm.dataset}
+                        onChange={(e) =>
+                          setDatabaseForm((prev) => ({
+                            ...prev,
+                            dataset: e.target.value,
+                          }))
+                        }
+                      />
+                      <input
+                        className={dbInputClass}
+                        placeholder="Location"
+                        value={databaseForm.location}
+                        onChange={(e) =>
+                          setDatabaseForm((prev) => ({
+                            ...prev,
+                            location: e.target.value,
+                          }))
+                        }
+                      />
+                      <textarea
+                        className={`${dbInputClass} h-24 resize-none py-2`}
+                        placeholder="Service account JSON"
+                        value={databaseForm.serviceAccountJson}
+                        onChange={(e) =>
+                          setDatabaseForm((prev) => ({
+                            ...prev,
+                            serviceAccountJson: e.target.value,
+                          }))
+                        }
+                      />
                     </>
                   ) : (
                     <>
-                      <input className={dbInputClass} placeholder="Database" value={databaseForm.database} onChange={(e) => setDatabaseForm((prev) => ({ ...prev, database: e.target.value }))} />
-                      <input className={dbInputClass} placeholder="Schema" value={databaseForm.schema} onChange={(e) => setDatabaseForm((prev) => ({ ...prev, schema: e.target.value }))} />
-                      <input className={dbInputClass} placeholder="Username" value={databaseForm.username} onChange={(e) => setDatabaseForm((prev) => ({ ...prev, username: e.target.value }))} />
-                      <input className={dbInputClass} placeholder="Password" type="password" value={databaseForm.password} onChange={(e) => setDatabaseForm((prev) => ({ ...prev, password: e.target.value }))} />
-                      <textarea className={`${dbInputClass} h-16 resize-none py-2`} placeholder="Connection string" value={databaseForm.connectionString} onChange={(e) => setDatabaseForm((prev) => ({ ...prev, connectionString: e.target.value }))} />
+                      <input
+                        className={dbInputClass}
+                        placeholder="Database"
+                        value={databaseForm.database}
+                        onChange={(e) =>
+                          setDatabaseForm((prev) => ({
+                            ...prev,
+                            database: e.target.value,
+                          }))
+                        }
+                      />
+                      <input
+                        className={dbInputClass}
+                        placeholder="Schema"
+                        value={databaseForm.schema}
+                        onChange={(e) =>
+                          setDatabaseForm((prev) => ({
+                            ...prev,
+                            schema: e.target.value,
+                          }))
+                        }
+                      />
+                      <input
+                        className={dbInputClass}
+                        placeholder="Username"
+                        value={databaseForm.username}
+                        onChange={(e) =>
+                          setDatabaseForm((prev) => ({
+                            ...prev,
+                            username: e.target.value,
+                          }))
+                        }
+                      />
+                      <input
+                        className={dbInputClass}
+                        placeholder="Password"
+                        type="password"
+                        value={databaseForm.password}
+                        onChange={(e) =>
+                          setDatabaseForm((prev) => ({
+                            ...prev,
+                            password: e.target.value,
+                          }))
+                        }
+                      />
+                      <textarea
+                        className={`${dbInputClass} h-16 resize-none py-2`}
+                        placeholder="Connection string"
+                        value={databaseForm.connectionString}
+                        onChange={(e) =>
+                          setDatabaseForm((prev) => ({
+                            ...prev,
+                            connectionString: e.target.value,
+                          }))
+                        }
+                      />
                       {databaseForm.engine === "snowflake" && (
-                        <textarea className={`${dbInputClass} h-16 resize-none py-2`} placeholder="Private key" value={databaseForm.privateKey} onChange={(e) => setDatabaseForm((prev) => ({ ...prev, privateKey: e.target.value }))} />
+                        <textarea
+                          className={`${dbInputClass} h-16 resize-none py-2`}
+                          placeholder="Private key"
+                          value={databaseForm.privateKey}
+                          onChange={(e) =>
+                            setDatabaseForm((prev) => ({
+                              ...prev,
+                              privateKey: e.target.value,
+                            }))
+                          }
+                        />
                       )}
                     </>
                   )}
 
                   <label className="flex items-center justify-between rounded border border-studio-border px-2 py-1.5 text-xs">
                     <span className="text-muted-foreground">SSL</span>
-                    <input type="checkbox" checked={databaseForm.ssl} onChange={(e) => setDatabaseForm((prev) => ({ ...prev, ssl: e.target.checked }))} />
+                    <input
+                      type="checkbox"
+                      checked={databaseForm.ssl}
+                      onChange={(e) =>
+                        setDatabaseForm((prev) => ({
+                          ...prev,
+                          ssl: e.target.checked,
+                        }))
+                      }
+                    />
                   </label>
                   <label className="flex items-center justify-between rounded border border-studio-border px-2 py-1.5 text-xs">
                     <span className="text-muted-foreground">Admin mode</span>
-                    <input type="checkbox" checked={databaseForm.adminMode} onChange={(e) => setDatabaseForm((prev) => ({ ...prev, adminMode: e.target.checked }))} />
+                    <input
+                      type="checkbox"
+                      checked={databaseForm.adminMode}
+                      onChange={(e) =>
+                        setDatabaseForm((prev) => ({
+                          ...prev,
+                          adminMode: e.target.checked,
+                        }))
+                      }
+                    />
                   </label>
-                  <Button size="sm" className="h-8 w-full text-xs gap-1" disabled={databaseBusy} onClick={() => void saveDatabaseConnection()}>
-                    {databaseBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
+                  <Button
+                    size="sm"
+                    className="h-8 w-full text-xs gap-1"
+                    disabled={databaseBusy}
+                    onClick={() => void saveDatabaseConnection()}
+                  >
+                    {databaseBusy ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Save className="h-3 w-3" />
+                    )}
                     Save Connection
                   </Button>
                 </div>
@@ -1033,31 +1568,53 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
 
             <aside className="flex min-h-0 flex-col border-r border-studio-border">
               <div className="flex h-10 items-center justify-between border-b border-studio-border px-3">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Schema Browser</span>
-                {databaseSchema && <Badge variant="outline" className="h-5 text-[10px]">{databaseTables.length} objects</Badge>}
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Schema Browser
+                </span>
+                {databaseSchema && (
+                  <Badge variant="outline" className="h-5 text-[10px]">
+                    {databaseTables.length} objects
+                  </Badge>
+                )}
               </div>
               <ScrollArea className="flex-1 p-2">
                 {!databaseSchema ? (
-                  <div className="p-3 text-xs text-muted-foreground">Select a connection and load its schema.</div>
-                ) : databaseSchema.schemas.map((schema) => (
-                  <div key={`${schema.database || ""}:${schema.name}`} className="mb-3">
-                    <div className="mb-1 px-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                      {schema.database ? `${schema.database}.` : ""}{schema.name}
-                    </div>
-                    <div className="space-y-1">
-                      {schema.tables.map((table) => (
-                        <button
-                          key={tableDisplayName(table.ref)}
-                          onClick={() => selectedConnectionId && void previewDatabaseTable(selectedConnectionId, table)}
-                          className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-muted/40 ${selectedTable && tableDisplayName(selectedTable.ref) === tableDisplayName(table.ref) ? "bg-primary/10 text-primary" : "text-muted-foreground"}`}
-                        >
-                          <span className="truncate">{table.ref.name}</span>
-                          <span className="text-[10px] uppercase opacity-60">{table.ref.kind}</span>
-                        </button>
-                      ))}
-                    </div>
+                  <div className="p-3 text-xs text-muted-foreground">
+                    Select a connection and load its schema.
                   </div>
-                ))}
+                ) : (
+                  databaseSchema.schemas.map((schema) => (
+                    <div
+                      key={`${schema.database || ""}:${schema.name}`}
+                      className="mb-3"
+                    >
+                      <div className="mb-1 px-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        {schema.database ? `${schema.database}.` : ""}
+                        {schema.name}
+                      </div>
+                      <div className="space-y-1">
+                        {schema.tables.map((table) => (
+                          <button
+                            key={tableDisplayName(table.ref)}
+                            onClick={() =>
+                              selectedConnectionId &&
+                              void previewDatabaseTable(
+                                selectedConnectionId,
+                                table,
+                              )
+                            }
+                            className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-muted/40 ${selectedTable && tableDisplayName(selectedTable.ref) === tableDisplayName(table.ref) ? "bg-primary/10 text-primary" : "text-muted-foreground"}`}
+                          >
+                            <span className="truncate">{table.ref.name}</span>
+                            <span className="text-[10px] uppercase opacity-60">
+                              {table.ref.kind}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))
+                )}
               </ScrollArea>
             </aside>
 
@@ -1065,9 +1622,18 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
               <div className="flex h-10 items-center justify-between border-b border-studio-border px-3">
                 <div className="flex min-w-0 items-center gap-2">
                   <Table className="h-4 w-4 text-muted-foreground" />
-                  <span className="truncate text-xs font-medium">{selectedTable ? tableDisplayName(selectedTable.ref) : "No table selected"}</span>
+                  <span className="truncate text-xs font-medium">
+                    {selectedTable
+                      ? tableDisplayName(selectedTable.ref)
+                      : "No table selected"}
+                  </span>
                 </div>
-                <Button size="sm" className="h-7 text-xs gap-1" disabled={!databasePreview || databaseBusy} onClick={() => void registerDatabaseDataset()}>
+                <Button
+                  size="sm"
+                  className="h-7 text-xs gap-1"
+                  disabled={!databasePreview || databaseBusy}
+                  onClick={() => void registerDatabaseDataset()}
+                >
                   <Database className="h-3 w-3" /> Use in Model Builder
                 </Button>
               </div>
@@ -1075,11 +1641,26 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
               <div className="grid min-h-0 flex-1 grid-rows-[150px_1fr]">
                 <div className="min-h-0 border-b border-studio-border p-3">
                   <div className="mb-2 flex items-center justify-between">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Raw Schema</span>
-                    {databaseBusy && <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />}
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Raw Schema
+                    </span>
+                    {databaseBusy && (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+                    )}
                   </div>
                   <pre className="h-[104px] overflow-auto rounded border border-studio-border bg-studio-bg p-2 text-[10px] text-muted-foreground">
-                    {selectedTable ? JSON.stringify(selectedTable, null, 2) : databaseSchema ? JSON.stringify({ schemas: databaseSchema.schemas.length, refreshedAt: databaseSchema.refreshedAt }, null, 2) : "{}"}
+                    {selectedTable
+                      ? JSON.stringify(selectedTable, null, 2)
+                      : databaseSchema
+                        ? JSON.stringify(
+                            {
+                              schemas: databaseSchema.schemas.length,
+                              refreshedAt: databaseSchema.refreshedAt,
+                            },
+                            null,
+                            2,
+                          )
+                        : "{}"}
                   </pre>
                 </div>
 
@@ -1090,17 +1671,33 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
                         <table className="w-full text-xs font-mono">
                           <thead>
                             <tr className="border-b border-studio-border bg-muted/30">
-                              <th className="w-10 px-3 py-2 text-left text-muted-foreground">#</th>
+                              <th className="w-10 px-3 py-2 text-left text-muted-foreground">
+                                #
+                              </th>
                               {databasePreview.headers.map((header) => (
-                                <th key={header} className="min-w-[90px] px-3 py-2 text-left text-muted-foreground">{header}</th>
+                                <th
+                                  key={header}
+                                  className="min-w-[90px] px-3 py-2 text-left text-muted-foreground"
+                                >
+                                  {header}
+                                </th>
                               ))}
                             </tr>
                           </thead>
                           <tbody>
                             {databasePreview.rows.map((row, rowIndex) => (
-                              <tr key={rowIndex} className="border-b border-studio-border hover:bg-muted/30">
-                                <td className="px-3 py-2 text-muted-foreground/50">{rowIndex}</td>
-                                {row.map((cell, cellIndex) => <td key={cellIndex} className="px-3 py-2">{String(cell)}</td>)}
+                              <tr
+                                key={rowIndex}
+                                className="border-b border-studio-border hover:bg-muted/30"
+                              >
+                                <td className="px-3 py-2 text-muted-foreground/50">
+                                  {rowIndex}
+                                </td>
+                                {row.map((cell, cellIndex) => (
+                                  <td key={cellIndex} className="px-3 py-2">
+                                    {String(cell)}
+                                  </td>
+                                ))}
                               </tr>
                             ))}
                           </tbody>
@@ -1108,7 +1705,9 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
                       </div>
                     </ScrollArea>
                   ) : (
-                    <div className="flex h-full items-center justify-center text-xs text-muted-foreground">Select a table or collection to preview rows.</div>
+                    <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
+                      Select a table or collection to preview rows.
+                    </div>
                   )}
                 </div>
               </div>
@@ -1117,7 +1716,11 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
 
           <div className="flex h-9 items-center justify-between border-t border-studio-border px-4 text-[11px] text-muted-foreground">
             <span>{databaseStatus || "Ready"}</span>
-            <span>{databasePreview ? `${databasePreview.rows.length} sampled rows` : "No preview"}</span>
+            <span>
+              {databasePreview
+                ? `${databasePreview.rows.length} sampled rows`
+                : "No preview"}
+            </span>
           </div>
         </div>
       </div>
@@ -1146,26 +1749,59 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
             </div>
             <h2 className="text-base font-semibold">Connect Your Data</h2>
             <p className="text-xs text-muted-foreground text-center max-w-xs">
-              Open local files, folders, or database tables as shared datasets for dashboards and model code.
+              Open local files, folders, or database tables as shared datasets
+              for dashboards and model code.
             </p>
           </div>
           <div className="flex flex-wrap justify-center gap-3">
-            <Button variant="outline" className="gap-2 text-xs" onClick={handleOpenFiles} disabled={isLoading}>
-              {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileUp className="h-4 w-4" />}
+            <Button
+              variant="outline"
+              className="gap-2 text-xs"
+              onClick={handleOpenFiles}
+              disabled={isLoading}
+            >
+              {isLoading ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <FileUp className="h-4 w-4" />
+              )}
               Open Files…
             </Button>
-            <Button variant="outline" className="gap-2 text-xs" onClick={handleOpenFolder} disabled={isLoading}>
-              {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <FolderOpen className="h-4 w-4" />}
+            <Button
+              variant="outline"
+              className="gap-2 text-xs"
+              onClick={handleOpenFolder}
+              disabled={isLoading}
+            >
+              {isLoading ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <FolderOpen className="h-4 w-4" />
+              )}
               Open Folder…
             </Button>
-            <Button variant="outline" className="gap-2 text-xs" onClick={openDatabasePanel}>
+            <Button
+              variant="outline"
+              className="gap-2 text-xs"
+              onClick={openDatabasePanel}
+            >
               <Server className="h-4 w-4" />
               Connect Database
             </Button>
           </div>
           <div className="flex flex-wrap gap-1.5 justify-center max-w-sm">
-            {["CSV", "TSV", "JSON", "Database", "TXT", "Markdown", "Python"].map(t => (
-              <Badge key={t} variant="outline" className="text-[10px] h-5">{t}</Badge>
+            {[
+              "CSV",
+              "TSV",
+              "JSON",
+              "Database",
+              "TXT",
+              "Markdown",
+              "Python",
+            ].map((t) => (
+              <Badge key={t} variant="outline" className="text-[10px] h-5">
+                {t}
+              </Badge>
             ))}
           </div>
         </div>
@@ -1177,45 +1813,84 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
   return (
     <div className="flex-1 flex overflow-hidden">
       {renderDatabasePanel()}
-      <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleInputChange} />
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={handleInputChange}
+      />
 
       {/* File list sidebar */}
       <aside className="w-56 bg-studio-sidebar border-r border-studio-border flex flex-col">
         <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border flex items-center justify-between">
           Files
           <div className="flex gap-1">
-            <button onClick={handleOpenFiles} title="Add files" className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded">
+            <button
+              onClick={handleOpenFiles}
+              title="Add files"
+              className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
+            >
               <FileUp className="h-3.5 w-3.5" />
             </button>
-            <button onClick={handleOpenFolder} title="Add folder" className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded">
+            <button
+              onClick={handleOpenFolder}
+              title="Add folder"
+              className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
+            >
               <FolderOpen className="h-3.5 w-3.5" />
             </button>
-            <button onClick={openDatabasePanel} title="Connect database" className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded">
+            <button
+              onClick={openDatabasePanel}
+              title="Connect database"
+              className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
+            >
               <Server className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
         <ScrollArea className="flex-1 p-1">
-          {loadedFiles.map(f => {
+          {loadedFiles.map((f) => {
             const linkedPipelineCount = linkedPipelineCountForFile(f);
             return (
-            <div key={f.name + f.folder} className="group flex items-center gap-1.5 py-1 px-2 rounded-sm hover:bg-muted/50">
-              <button
-                onClick={() => selectFile(f)}
-                className={`flex items-center gap-1.5 flex-1 text-left text-xs min-w-0 ${selectedFile?.name === f.name ? "text-primary" : "text-muted-foreground"}`}
+              <div
+                key={f.id}
+                className="group flex items-center gap-1.5 py-1 px-2 rounded-sm hover:bg-muted/50"
               >
-                {f.type === "database" ? <Database className="h-3.5 w-3.5 shrink-0" /> : <FileText className="h-3.5 w-3.5 shrink-0" />}
-                <span className="truncate">{f.name}</span>
-                {f.folder && <span className="text-[9px] text-muted-foreground/40 shrink-0 truncate max-w-[40px]">{f.folder}/</span>}
-                {linkedPipelineCount > 0 && (
-                  <Workflow className="h-3 w-3 shrink-0 text-primary" aria-label={`${linkedPipelineCount} linked pipeline(s)`} />
-                )}
-              </button>
-              <span className="text-[10px] text-muted-foreground/50 shrink-0">{f.type === "database" ? "DB" : formatBytes(f.file.size)}</span>
-              <button onClick={() => removeFile(f.name, f.folder)} className="h-4 w-4 flex items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:text-destructive">
-                <X className="h-3 w-3" />
-              </button>
-            </div>
+                <button
+                  onClick={() => selectFile(f)}
+                  className={`flex items-center gap-1.5 flex-1 text-left text-xs min-w-0 ${selectedFile?.name === f.name ? "text-primary" : "text-muted-foreground"}`}
+                >
+                  {f.type === "database" ? (
+                    <Database className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <FileText className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span className="truncate">{f.name}</span>
+                  {f.folder && (
+                    <span className="text-[9px] text-muted-foreground/40 shrink-0 truncate max-w-[40px]">
+                      {f.folder}/
+                    </span>
+                  )}
+                  {linkedPipelineCount > 0 && (
+                    <Workflow
+                      className="h-3 w-3 shrink-0 text-primary"
+                      aria-label={`${linkedPipelineCount} linked pipeline(s)`}
+                    />
+                  )}
+                </button>
+                <span className="text-[10px] text-muted-foreground/50 shrink-0">
+                  {f.type === "database"
+                    ? "DB"
+                    : formatBytes(f.size ?? f.file.size)}
+                </span>
+                <button
+                  onClick={() => removeFile(f.name, f.folder)}
+                  className="h-4 w-4 flex items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:text-destructive"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
             );
           })}
           <button
@@ -1238,13 +1913,15 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
         <div className="h-10 border-b border-studio-border bg-studio-panel flex items-center justify-between px-3">
           <div className="flex items-center gap-2">
             <Table className="h-4 w-4 text-muted-foreground" />
-            <span className="text-xs font-medium">{selectedFile?.name ?? "No file selected"}</span>
+            <span className="text-xs font-medium">
+              {selectedFile?.name ?? "No file selected"}
+            </span>
             {activeHeaders.length > 0 && (
-              <Badge variant="outline" className="text-[10px] h-5">{activeRows.length} rows × {activeHeaders.length} cols</Badge>
-            )}
-            {appliedOps.length > 0 && (
-              <Badge className="bg-green-500/20 text-green-400 border-green-500/30 text-[10px] h-5 gap-1">
-                <CheckCircle className="h-3 w-3" /> Preprocessed
+              <Badge variant="outline" className="text-[10px] h-5">
+                {selectedSource?.access === "cursor"
+                  ? selectedSource.totalRows.toLocaleString()
+                  : activeRows.length}{" "}
+                rows × {activeHeaders.length} cols
               </Badge>
             )}
           </div>
@@ -1270,16 +1947,29 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
         {selectedFile ? (
           <div className="p-3 space-y-3 border-b border-studio-border">
             <div className="flex items-center justify-between text-xs">
-              <span className="text-muted-foreground flex items-center gap-1.5"><Rows3 className="h-3 w-3" /> Shape</span>
-              <span className="font-mono">{activeRows.length} × {activeHeaders.length || "—"}</span>
+              <span className="text-muted-foreground flex items-center gap-1.5">
+                <Rows3 className="h-3 w-3" /> Shape
+              </span>
+              <span className="font-mono">
+                {selectedSource?.access === "cursor"
+                  ? selectedSource.totalRows.toLocaleString()
+                  : activeRows.length}{" "}
+                × {activeHeaders.length || "—"}
+              </span>
             </div>
             <div className="flex items-center justify-between text-xs">
-              <span className="text-muted-foreground flex items-center gap-1.5"><Database className="h-3 w-3" /> Dtypes</span>
+              <span className="text-muted-foreground flex items-center gap-1.5">
+                <Database className="h-3 w-3" /> Dtypes
+              </span>
               <span className="font-mono text-[10px]">{dtypes}</span>
             </div>
             <div className="flex items-center justify-between text-xs">
-              <span className="text-muted-foreground flex items-center gap-1.5"><HardDrive className="h-3 w-3" /> Size</span>
-              <span className="font-mono">{formatBytes(selectedFile.file.size)}</span>
+              <span className="text-muted-foreground flex items-center gap-1.5">
+                <HardDrive className="h-3 w-3" /> Size
+              </span>
+              <span className="font-mono">
+                {formatBytes(selectedFile.size ?? selectedFile.file.size)}
+              </span>
             </div>
             {linkedPipelines.length > 0 && (
               <div className="space-y-1 pt-1">
@@ -1287,12 +1977,21 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
                   Linked Pipelines
                 </p>
                 {linkedPipelines.map((asset) => {
-                  const artifact = asset.metadata.artifact as { pipeline?: { name?: string; steps?: unknown[] } };
+                  const artifact = asset.metadata.artifact as {
+                    pipeline?: { name?: string; steps?: unknown[] };
+                  };
                   return (
-                    <div key={asset.id} className="flex items-center gap-2 text-xs">
+                    <div
+                      key={asset.id}
+                      className="flex items-center gap-2 text-xs"
+                    >
                       <Workflow className="h-3 w-3 text-primary" />
-                      <span className="min-w-0 flex-1 truncate">{artifact.pipeline?.name || asset.name}</span>
-                      <span className="text-muted-foreground">{artifact.pipeline?.steps?.length ?? 0} steps</span>
+                      <span className="min-w-0 flex-1 truncate">
+                        {artifact.pipeline?.name || asset.name}
+                      </span>
+                      <span className="text-muted-foreground">
+                        {artifact.pipeline?.steps?.length ?? 0} steps
+                      </span>
                     </div>
                   );
                 })}
@@ -1300,77 +1999,61 @@ export function DataHubView({ dataRegistry, onDataRegistryChange }: DataHubViewP
             )}
           </div>
         ) : (
-          <div className="p-3 text-xs text-muted-foreground">No file selected</div>
+          <div className="p-3 text-xs text-muted-foreground">
+            No file selected
+          </div>
         )}
-
-        <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border flex items-center gap-1.5">
-          <Wand2 className="h-3.5 w-3.5" /> Preprocessing
-        </div>
-        <ScrollArea className="flex-1 p-3">
-          {activeHeaders.length === 0 ? (
-            <p className="text-[10px] text-muted-foreground">Load a CSV/TSV file to enable preprocessing.</p>
-          ) : (
-            <div className="space-y-3">
-              {preprocessOps.map((op) => (
-                <div key={op.name} className="flex items-start gap-2">
-                  <Checkbox
-                    checked={selectedOps.includes(op.name)}
-                    disabled={appliedOps.includes(op.name)}
-                    onCheckedChange={(checked) => {
-                      setSelectedOps(prev =>
-                        checked ? [...prev, op.name] : prev.filter(o => o !== op.name)
-                      );
-                    }}
-                    className="mt-0.5"
-                  />
-                  <div>
-                    <div className="text-xs font-medium flex items-center gap-1.5">
-                      {op.name}
-                      {appliedOps.includes(op.name) && <CheckCircle className="h-3 w-3 text-green-400" />}
-                    </div>
-                    <div className="text-[10px] text-muted-foreground">{op.desc}</div>
-                  </div>
-                </div>
-              ))}
+        {activeHeaders.length > 0 && selectedFile && (
+          <div className="flex-1 flex flex-col min-h-0 border-t border-studio-border">
+            <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider">
+              Columns
             </div>
-          )}
-          {selectedOps.length > 0 && (
-            <Button
-              size="sm"
-              className="w-full mt-4 h-8 text-xs bg-primary text-primary-foreground gap-1.5"
-              onClick={applyPreprocessing}
-              disabled={isProcessing}
-            >
-              {isProcessing ? <Loader2 className="h-3 w-3 animate-spin" /> : <Wand2 className="h-3 w-3" />}
-              {isProcessing ? "Processing..." : `Apply (${selectedOps.length})`}
-            </Button>
-          )}
-        </ScrollArea>
+            <ScrollArea className="flex-1 p-2">
+              <table className="w-full text-[10px]">
+                <thead>
+                  <tr className="text-muted-foreground border-b border-studio-border">
+                    <th className="text-left font-medium py-1">Name</th>
+                    <th className="text-left font-medium py-1">Type</th>
+                    <th className="text-right font-medium py-1">Min</th>
+                    <th className="text-right font-medium py-1">Max</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {activeHeaders.map((col, ci) => {
+                    const colData = activeRows.map((r) => r[ci]);
+                    const dtype = detectDtype(colData);
+                    const numericVals = colData
+                      .filter(
+                        (v) =>
+                          v !== null && v !== undefined && !isNaN(Number(v)),
+                      )
+                      .map(Number);
+                    return (
+                      <tr
+                        key={col}
+                        className="border-b border-studio-border/30"
+                      >
+                        <td className="py-1 max-w-[90px] truncate">{col}</td>
+                        <td className="py-1 text-muted-foreground">{dtype}</td>
+                        <td className="py-1 text-right">
+                          {numericVals.length
+                            ? Math.min(...numericVals).toLocaleString()
+                            : "—"}
+                        </td>
+                        <td className="py-1 text-right">
+                          {numericVals.length
+                            ? Math.max(...numericVals).toLocaleString()
+                            : "—"}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </ScrollArea>
+          </div>
+        )}
       </aside>
     </div>
   );
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

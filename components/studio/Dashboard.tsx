@@ -1,19 +1,36 @@
 // Dashboard.tsx
-import { useState, useCallback, useMemo } from "react";
+import { useState, useCallback, useMemo, useEffect } from "react";
 import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toPng } from "html-to-image";
-import type { SharedDataset } from "@/lib/dataHub/types";
 import { FieldList } from "./dashboard/FieldList";
 import { Shelf } from "./dashboard/Shelf";
 import { MarksPanel } from "./dashboard/MarksPanel";
 import { ChartTypePalette } from "./dashboard/ChartTypePalette";
 import { CanvasWidget } from "./dashboard/CanvasWidget";
+import { openCursorForSource } from "@/lib/dataHub/cursor";
+import type { DataSource, SharedDataset } from "@/lib/dataHub/types";
+import { DataHubCell, DataRegistry } from "@/lib/dataHub/types";
 import type {
   DashboardWidget,
   Field,
   DashboardFilters,
 } from "./dashboard/types";
+
+function inlineToShared(source: Extract<DataSource, { access: "inline" }>): SharedDataset {
+  return { name: source.name, headers: source.headers, rows: source.rows, records: source.records };
+}
+
+async function cursorToShared(source: Extract<DataSource, { access: "cursor" }>, sampleSize = 5000): Promise<SharedDataset> {
+  const cursor = await openCursorForSource(source);
+  const rows = await cursor.getSampleRows(sampleSize);
+  const records = rows.map((row) => {
+    const rec: Record<string, DataHubCell> = {};
+    cursor.headers.forEach((h, i) => { rec[h] = row[i]; });
+    return rec;
+  });
+  return { name: source.name, headers: cursor.headers, rows, records };
+}
 
 function detectColType(
   dataset: SharedDataset,
@@ -31,10 +48,10 @@ function detectColType(
 const CANVAS_ID = "dashboard-canvas";
 
 interface DashboardViewProps {
-  sharedDataset?: SharedDataset | null;
+  dataRegistry: DataRegistry;
 }
 
-export function DashboardView({ sharedDataset }: DashboardViewProps) {
+export function DashboardView({ dataRegistry }: DashboardViewProps) {
   const [widgets, setWidgets] = useState<DashboardWidget[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [filters, setFilters] = useState<DashboardFilters>({
@@ -42,6 +59,51 @@ export function DashboardView({ sharedDataset }: DashboardViewProps) {
     regions: {},
     dateRange: [0, 100],
   });
+
+  // ── Dataset selection ────────────────────────────────────────────────────────
+  const [selectedSourceId, setSelectedSourceId] = useState<string | null>(dataRegistry.activeId);
+  const [sharedDataset, setSharedDataset] = useState<SharedDataset | null>(null);
+  const [loadingDataset, setLoadingDataset] = useState(false);
+  const [datasetError, setDatasetError] = useState<string | null>(null);
+
+  const selectedSource = dataRegistry.sources.find((s) => s.id === selectedSourceId) ?? null;
+
+  useEffect(() => {
+    if (selectedSourceId && !dataRegistry.sources.some((s) => s.id === selectedSourceId)) {
+      setSelectedSourceId(dataRegistry.activeId);
+    }
+  }, [dataRegistry.sources, dataRegistry.activeId, selectedSourceId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!selectedSource) {
+      setSharedDataset(null);
+      setDatasetError(null);
+      return;
+    }
+    setLoadingDataset(true);
+    setDatasetError(null);
+    const resolve =
+      selectedSource.access === "inline"
+        ? Promise.resolve(inlineToShared(selectedSource))
+        : cursorToShared(selectedSource);
+    resolve
+      .then((ds) => {
+        if (!cancelled) setSharedDataset(ds);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setSharedDataset(null);
+          setDatasetError(err instanceof Error ? err.message : String(err));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingDataset(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSource]);
 
   const selectedWidget = widgets.find((w) => w.id === selectedId);
   const isSelected = !!selectedWidget;
@@ -249,6 +311,37 @@ export function DashboardView({ sharedDataset }: DashboardViewProps) {
 
       {/* Center: Shelves + Canvas */}
       <div className="flex-1 flex flex-col overflow-hidden min-w-0 h-full">
+        {/* Dataset picker bar */}
+        <div className="flex-shrink-0 flex items-center gap-2 border-b border-studio-border bg-studio-panel px-3 py-1.5">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            Dataset
+          </span>
+          <select
+            className="h-7 text-xs rounded border border-studio-border bg-studio-bg px-2 min-w-[160px]"
+            value={selectedSourceId ?? ""}
+            onChange={(e) => setSelectedSourceId(e.target.value || null)}
+          >
+            <option value="">No dataset</option>
+            {dataRegistry.sources.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+                {s.access === "cursor" ? ` (${s.totalRows.toLocaleString()} rows, sampled)` : ""}
+              </option>
+            ))}
+          </select>
+          {loadingDataset && (
+            <span className="text-[11px] text-muted-foreground">Loading…</span>
+          )}
+          {datasetError && (
+            <span className="text-[11px] text-destructive">{datasetError}</span>
+          )}
+          {selectedSource?.access === "cursor" && !loadingDataset && !datasetError && (
+            <span className="text-[11px] text-muted-foreground/70">
+              Showing a sampled preview — full-dataset aggregation isn't available for large cursor-backed sources yet.
+            </span>
+          )}
+        </div>
+
         {/* Shelves — always in DOM, max-height animates in/out */}
         <div
           className="flex-shrink-0 overflow-hidden transition-all duration-200 ease-in-out"

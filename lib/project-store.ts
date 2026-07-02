@@ -256,10 +256,9 @@ function writeManifest(project: StudioProject, notify = true): StudioProject {
   if (canUseStorage()) {
     try {
       localStorage.setItem(manifestKey(next.id), JSON.stringify(next));
-    } catch {
-      // Assets intentionally contain lightweight previews/metadata. If a
-      // browser still rejects the write due to quota, callers keep working in
-      // memory and can export the manifest.
+    } catch (err) {
+      console.warn(`Project manifest write failed for ${next.id}:`, err);
+      window.dispatchEvent(new CustomEvent("studio:manifestWriteFailed", { detail: { projectId: next.id } }));
     }
   }
   if (notify) notifyProjectChanged(next);
