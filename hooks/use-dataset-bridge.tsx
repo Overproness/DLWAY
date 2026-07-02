@@ -9,8 +9,10 @@ import { staleStepsForDrift } from "@/lib/ml/preprocessing/columnBindingEngine";
 import { usePrepFlowStore } from "@/lib/ml/preprocessing/prepFlowStore";
 import { detectSchemaDrift, inferSchema } from "@/lib/ml/preprocessing/schemaInference";
 import { usePreprocessingWorker } from "@/hooks/use-preprocessing-worker";
+import { openCursorForSource } from "@/lib/dataHub/cursor";
 
 function parsedFromSource(source: DataSource): ParsedDataset {
+  if (source.access !== "inline") return { headers: source.headers ?? [], rows: [] };
   return source.parsed ?? { headers: source.headers ?? [], rows: source.rows ?? [] };
 }
 
@@ -42,6 +44,10 @@ export function useDatasetBridge(
     let cancelled = false;
 
     async function fetchDatabaseSample(source: DataSource): Promise<boolean> {
+      if (source.access !== "inline") return false;
+      if (!source.queryBacked || source.parsed || source.rows?.length || !source.connectionId || !source.tableRef) {
+        return false;
+      }
       if (!source.queryBacked || source.parsed || source.rows?.length || !source.connectionId || !source.tableRef) {
         return false;
       }
@@ -72,6 +78,26 @@ export function useDatasetBridge(
 
     async function bridgeDataset(source: DataSource) {
       const store = usePrepFlowStore.getState();
+      if (source.access === "cursor") {
+        store.setBridgeStatus("inferring");
+        try {
+          const cursor = await openCursorForSource(source); // wraps openCursor() from cursor.ts
+          const sampleRows = await cursor.getSampleRows(5000);
+          const parsed: ParsedDataset = { headers: cursor.headers, rows: sampleRows };
+          // From here on, identical to the existing in-memory path — schema
+          // inference and the preview DataFrame only ever see the sample.
+          const sourceKind = source.sourceKind ?? "file";
+          const schema = inferSchema(source.id, source.name, parsed.headers, parsed.rows, sourceKind);
+          const frame = bridgeToDataFrame(parsed.headers, parsed.rows, schema);
+          store.setInputSchema({ ...schema, rowCount: cursor.totalRows }); // real count, sampled preview
+          store.setPreview(frame, null);
+          store.setBridgeStatus("ready");
+        } catch (error) {
+          store.setBridgeStatus("error");
+          store.appendLog(`Failed to sample large dataset: ${String(error)}`);
+        }
+        return;
+      }
       const parsed = parsedFromSource(source);
 
       if (!parsed.headers.length || !parsed.rows.length) {

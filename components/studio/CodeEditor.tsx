@@ -26,6 +26,13 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import type {
+  DataRegistry,
+  DataSource,
+  SharedDataset,
+  DataHubCell,
+} from "@/lib/dataHub/types";
+import { openCursorForSource } from "@/lib/dataHub/cursor";
 import {
   ChevronRight,
   ChevronDown,
@@ -125,6 +132,33 @@ function buildModifiedFileSet(
     if (content !== originals[fileName]) modified.add(fileName);
   }
   return modified;
+}
+
+function inlineToShared(
+  source: Extract<DataSource, { access: "inline" }>,
+): SharedDataset {
+  return {
+    name: source.name,
+    headers: source.headers,
+    rows: source.rows,
+    records: source.records,
+  };
+}
+
+async function cursorToShared(
+  source: Extract<DataSource, { access: "cursor" }>,
+  sampleSize = 5000,
+): Promise<SharedDataset> {
+  const cursor = await openCursorForSource(source);
+  const rows = await cursor.getSampleRows(sampleSize);
+  const records = rows.map((row) => {
+    const rec: Record<string, DataHubCell> = {};
+    cursor.headers.forEach((h, i) => {
+      rec[h] = row[i];
+    });
+    return rec;
+  });
+  return { name: source.name, headers: cursor.headers, rows, records };
 }
 
 // ─── Guess language from filename ────────────────────────────────────────────
@@ -388,6 +422,8 @@ will then appear in the Deployment module.
 
 // ─── File icons ───────────────────────────────────────────────────────────────
 // Material badge style provided by the "Material File Icons" extension
+// ─── File icons ───────────────────────────────────────────────────────────────
+// Material badge style provided by the "Material File Icons" extension
 const MATERIAL_ICON_STYLES: Record<
   string,
   { label: string; bg: string; fg: string }
@@ -401,7 +437,6 @@ const MATERIAL_ICON_STYLES: Record<
   html: { label: "<>", bg: "#e34c26", fg: "#ffffff" },
   css: { label: "#", bg: "#563d7c", fg: "#ffffff" },
 };
-
 function FileIcon({ language }: { language?: string }) {
   if (areMaterialIconsEnabled()) {
     const style = MATERIAL_ICON_STYLES[language || ""] || {
@@ -433,15 +468,11 @@ function FileIcon({ language }: { language?: string }) {
     case "json":
       return <FileJson className="h-4 w-4 text-amber-500 shrink-0" />;
     case "csv":
-      return (
-        <FileSpreadsheet className="h-4 w-4 text-green-500 shrink-0" />
-      );
+      return <FileSpreadsheet className="h-4 w-4 text-green-500 shrink-0" />;
     case "markdown":
       return <FileType className="h-4 w-4 text-blue-400 shrink-0" />;
     default:
-      return (
-        <FileText className="h-4 w-4 text-muted-foreground shrink-0" />
-      );
+      return <FileText className="h-4 w-4 text-muted-foreground shrink-0" />;
   }
 }
 
@@ -608,7 +639,10 @@ function loadSession(): SavedSession | null {
     const activeProject =
       (activeId && projects.find((project) => project.id === activeId)) ||
       projects[0];
-    if (activeProject?.fileContents && Object.keys(activeProject.fileContents).length > 0) {
+    if (
+      activeProject?.fileContents &&
+      Object.keys(activeProject.fileContents).length > 0
+    ) {
       setActiveProjectId(activeProject.id!);
       return activeProject;
     }
@@ -701,8 +735,16 @@ pip install -r requirements.txt
         name: "src",
         type: "folder" as const,
         children: [
-          { name: "src/App.tsx", type: "file" as const, language: "typescript" },
-          { name: "src/main.tsx", type: "file" as const, language: "typescript" },
+          {
+            name: "src/App.tsx",
+            type: "file" as const,
+            language: "typescript",
+          },
+          {
+            name: "src/main.tsx",
+            type: "file" as const,
+            language: "typescript",
+          },
           { name: "src/index.css", type: "file" as const, language: "css" },
         ],
       },
@@ -1063,7 +1105,8 @@ function ProjectOpenScreen({
                       key={r.key + r.timestamp}
                       onClick={() => {
                         if (r.key === "folder") onOpenFolder();
-                        else onTemplate(r.key as keyof typeof TEMPLATES, r.name);
+                        else
+                          onTemplate(r.key as keyof typeof TEMPLATES, r.name);
                       }}
                       className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg border border-studio-border bg-studio-panel hover:border-primary/40 hover:bg-primary/5 transition-all text-left group"
                     >
@@ -1427,7 +1470,7 @@ export function CodeEditorView({
   editorSettings,
   onEditorSettingsChange,
   showCopilot = false,
-  sharedDataset = null,
+  dataRegistry = { sources: [], activeId: null },
   onModelEstimate,
   onOpenProjectsView,
 }: {
@@ -1438,16 +1481,7 @@ export function CodeEditorView({
   editorSettings?: EditorSettings;
   onEditorSettingsChange?: (s: EditorSettings) => void;
   showCopilot?: boolean;
-  sharedDataset?: {
-    name: string;
-    headers: string[];
-    rows: (string | number)[][];
-    records: Record<string, string | number>[];
-    sourceKind?: "file" | "databaseQuery";
-    queryBacked?: boolean;
-    databaseToken?: string;
-    serverDatasetId?: string;
-  } | null;
+  dataRegistry?: DataRegistry;
   onModelEstimate?: (estimate: ModelEstimate | null) => void;
   onOpenProjectsView?: () => void;
 }) {
@@ -1464,6 +1498,48 @@ export function CodeEditorView({
   const rootDirHandleRef = useRef<any>(null);
   const [hasDiskAccess, setHasDiskAccess] = useState(false);
 
+  // ── Dataset selection (which DataRegistry source powers hubData) ──────────
+  const [selectedSourceId, setSelectedSourceId] = useState<string | null>(
+    dataRegistry.activeId,
+  );
+
+  useEffect(() => {
+    if (
+      selectedSourceId &&
+      !dataRegistry.sources.some((s) => s.id === selectedSourceId)
+    ) {
+      setSelectedSourceId(dataRegistry.activeId);
+    }
+  }, [dataRegistry.sources, dataRegistry.activeId, selectedSourceId]);
+
+  const activeSource =
+    dataRegistry.sources.find((s) => s.id === selectedSourceId) ?? null;
+  const [sharedDataset, setSharedDataset] = useState<SharedDataset | null>(
+    null,
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!activeSource) {
+      setSharedDataset(null);
+      return;
+    }
+    const resolve =
+      activeSource.access === "inline"
+        ? Promise.resolve(inlineToShared(activeSource))
+        : cursorToShared(activeSource);
+    resolve
+      .then((ds) => {
+        if (!cancelled) setSharedDataset(ds);
+      })
+      .catch(() => {
+        if (!cancelled) setSharedDataset(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSource]);
+
   // ── File system state ─────────────────────────────────────────────────────
   const [fileTree, setFileTree] = useState<FileItem[]>(INITIAL_FILE_TREE);
   const [expandedFolders, setExpandedFolders] = useState<string[]>(["src"]);
@@ -1473,6 +1549,7 @@ export function CodeEditorView({
     "src/model.js",
     "package.json",
   ]);
+
   const [fileContents, setFileContentsState] =
     useState<FileContentsMap>(defaultFileContents);
   const [originalContents, setOriginalContentsState] =
@@ -1480,8 +1557,8 @@ export function CodeEditorView({
   const fileContentsRef = useRef<FileContentsMap>(defaultFileContents);
   const originalContentsRef = useRef<FileContentsMap>(defaultFileContents);
   const fileContentsSyncTimerRef = useRef<number | null>(null);
-  const [modifiedFiles, setModifiedFiles] = useState<Set<string>>(
-    () => buildModifiedFileSet(defaultFileContents, defaultFileContents),
+  const [modifiedFiles, setModifiedFiles] = useState<Set<string>>(() =>
+    buildModifiedFileSet(defaultFileContents, defaultFileContents),
   );
 
   const setFileContents = useCallback(
@@ -1494,9 +1571,7 @@ export function CodeEditorView({
           : value;
       fileContentsRef.current = next;
       setFileContentsState(next);
-      setModifiedFiles(
-        buildModifiedFileSet(next, originalContentsRef.current),
-      );
+      setModifiedFiles(buildModifiedFileSet(next, originalContentsRef.current));
     },
     [],
   );
@@ -1541,9 +1616,7 @@ export function CodeEditorView({
   const [replHistoryIndex, setReplHistoryIndex] = useState<number>(-1);
 
   // ── npm state ─────────────────────────────────────────────────────────────
-  const [installedNpmPackages, setInstalledNpmPackages] = useState<
-    PackageItem[]
-  >([]);
+  const [installedNpmPackages, setInstalledNpmPackages] = useState<PackageItem[]>([]);
   const [npmInstalling, setNpmInstalling] = useState(false);
   const [npmPackageInput, setNpmPackageInput] = useState("");
 
@@ -1561,11 +1634,20 @@ export function CodeEditorView({
     installPackages: pyodideInstallPackages,
     stop: stopPyodide,
   } = usePyodide();
-  const { status: tfjsStatus, runCode: tfjsRunCode, resourceStats, stop: stopTFJS } = useTFJS();
+  const {
+    status: tfjsStatus,
+    runCode: tfjsRunCode,
+    resourceStats,
+    stop: stopTFJS,
+  } = useTFJS();
   const { runCode: jsSandboxRunCode, stop: stopJSSandbox } = useJSSandbox();
   // Tracks which runner started the in-flight run so the Stop button knows what to kill.
   const activeRunnerRef = useRef<"tfjs" | "pyodide" | "js" | null>(null);
-  const { kind: gpuKind, info: gpuAdapterInfo, check: checkGPUAdapter } = useGPUAdapter();
+  const {
+    kind: gpuKind,
+    info: gpuAdapterInfo,
+    check: checkGPUAdapter,
+  } = useGPUAdapter();
 
   useEffect(() => {
     if (resourceStats?.backend === "webgpu") {
@@ -1627,9 +1709,7 @@ export function CodeEditorView({
 
     fileContentsRef.current = next;
     setFileContentsState(next);
-    setModifiedFiles(
-      buildModifiedFileSet(next, originalContentsRef.current),
-    );
+    setModifiedFiles(buildModifiedFileSet(next, originalContentsRef.current));
     return next;
   }, [activeFile, splitFile]);
 
@@ -1641,9 +1721,7 @@ export function CodeEditorView({
       const next = { ...fileContentsRef.current };
       fileContentsRef.current = next;
       setFileContentsState(next);
-      setModifiedFiles(
-        buildModifiedFileSet(next, originalContentsRef.current),
-      );
+      setModifiedFiles(buildModifiedFileSet(next, originalContentsRef.current));
       fileContentsSyncTimerRef.current = null;
     }, 500);
   }, []);
@@ -1890,8 +1968,14 @@ export function CodeEditorView({
     window.addEventListener("studio:applyFileChanges", onApplyChanges);
     window.addEventListener("studio:closeProject", closeProject);
     window.addEventListener("studio:requestSavedModels", onRequestSavedModels);
-    window.addEventListener("studio:requestModelArtifact", onRequestModelArtifact);
-    window.addEventListener("studio:writeProjectManifest", onWriteProjectManifest);
+    window.addEventListener(
+      "studio:requestModelArtifact",
+      onRequestModelArtifact,
+    );
+    window.addEventListener(
+      "studio:writeProjectManifest",
+      onWriteProjectManifest,
+    );
     return () => {
       window.removeEventListener("studio:saveFile", onSave);
       window.removeEventListener("studio:saveAll", onSaveAll);
@@ -1905,11 +1989,27 @@ export function CodeEditorView({
       window.removeEventListener("studio:openFile", onOpenFileEvt);
       window.removeEventListener("studio:applyFileChanges", onApplyChanges);
       window.removeEventListener("studio:closeProject", closeProject);
-      window.removeEventListener("studio:requestSavedModels", onRequestSavedModels);
-      window.removeEventListener("studio:requestModelArtifact", onRequestModelArtifact);
-      window.removeEventListener("studio:writeProjectManifest", onWriteProjectManifest);
+      window.removeEventListener(
+        "studio:requestSavedModels",
+        onRequestSavedModels,
+      );
+      window.removeEventListener(
+        "studio:requestModelArtifact",
+        onRequestModelArtifact,
+      );
+      window.removeEventListener(
+        "studio:writeProjectManifest",
+        onWriteProjectManifest,
+      );
     };
-  }, [openTabs, activeFile, fileContents, originalContents, fileTree, currentProjectId]);
+  }, [
+    openTabs,
+    activeFile,
+    fileContents,
+    originalContents,
+    fileTree,
+    currentProjectId,
+  ]);
 
   // ─── Global keyboard shortcuts ────────────────────────────────────────────
   useEffect(() => {
@@ -1989,7 +2089,10 @@ export function CodeEditorView({
   // a guaranteed last write.
   useEffect(() => {
     const handler = (e: BeforeUnloadEvent) => {
-      if (modifiedFiles.size > 0 || (isRunning && activeRunnerRef.current === "tfjs")) {
+      if (
+        modifiedFiles.size > 0 ||
+        (isRunning && activeRunnerRef.current === "tfjs")
+      ) {
         e.preventDefault();
         e.returnValue = "";
       }
@@ -2098,13 +2201,14 @@ export function CodeEditorView({
   ];
 
   // ─── Disk I/O via File System Access API ──────────────────────────────────
-  const getParentDirHandle = async (path: string, create = true) => {  // ← default true
+  const getParentDirHandle = async (path: string, create = true) => {
+    // ← default true
     const root = rootDirHandleRef.current;
     if (!root) return null;
     const parts = path.split("/");
     let dir = root;
     for (let i = 0; i < parts.length - 1; i++) {
-      dir = await dir.getDirectoryHandle(parts[i], { create });  // always create
+      dir = await dir.getDirectoryHandle(parts[i], { create }); // always create
     }
     return dir;
   };
@@ -2164,23 +2268,24 @@ export function CodeEditorView({
   // directory handles for a training run. Returns null when no project
   // folder is open — callers must not silently fall back to browser storage
   // (IndexedDB) for these; the only persistence target is the real disk.
-  const getOrCreateModelDirs = useCallback(async (): Promise<DiskHandles | null> => {
-    if (!rootDirHandleRef.current) return null;
-    try {
-      const modelsDirHandle = await rootDirHandleRef.current.getDirectoryHandle(
-        "models",
-        { create: true },
-      );
-      const checkpointsDirHandle = await rootDirHandleRef.current.getDirectoryHandle(
-        "checkpoints",
-        { create: true },
-      );
-      return { modelsDirHandle, checkpointsDirHandle };
-    } catch (e) {
-      console.error("Failed to resolve models/checkpoints directories:", e);
-      return null;
-    }
-  }, []);
+  const getOrCreateModelDirs =
+    useCallback(async (): Promise<DiskHandles | null> => {
+      if (!rootDirHandleRef.current) return null;
+      try {
+        const modelsDirHandle =
+          await rootDirHandleRef.current.getDirectoryHandle("models", {
+            create: true,
+          });
+        const checkpointsDirHandle =
+          await rootDirHandleRef.current.getDirectoryHandle("checkpoints", {
+            create: true,
+          });
+        return { modelsDirHandle, checkpointsDirHandle };
+      } catch (e) {
+        console.error("Failed to resolve models/checkpoints directories:", e);
+        return null;
+      }
+    }, []);
 
   const openFolder = async () => {
     if ("showDirectoryPicker" in window) {
@@ -2192,9 +2297,11 @@ export function CodeEditorView({
         let manifestProjectId: string | null = null;
         try {
           const metadataDir = await dir.getDirectoryHandle(".dlway");
-          const manifestHandle = await metadataDir.getFileHandle("project.json");
+          const manifestHandle =
+            await metadataDir.getFileHandle("project.json");
           const manifestFile = await manifestHandle.getFile();
-          manifestProjectId = importProjectManifest(await manifestFile.text())?.id || null;
+          manifestProjectId =
+            importProjectManifest(await manifestFile.text())?.id || null;
         } catch {
           // Existing folders are allowed to have no DLWAY metadata yet.
         }
@@ -2285,32 +2392,33 @@ export function CodeEditorView({
       const pathParts = parts.length > 1 ? parts.slice(1) : parts;
       const filePath = pathParts.join("/");
 
-    if (
-      filePath.startsWith(".") ||
-      filePath.includes("node_modules") ||
-      filePath.includes("__pycache__")
-    ) continue;
+      if (
+        filePath.startsWith(".") ||
+        filePath.includes("node_modules") ||
+        filePath.includes("__pycache__")
+      )
+        continue;
 
-    const text = await file.text().catch(() => "");
-    contents[filePath] = text;
+      const text = await file.text().catch(() => "");
+      contents[filePath] = text;
 
-    let currentChildren = rootChildren;
-    for (let i = 0; i < pathParts.length - 1; i++) {
-      const folderPath = pathParts.slice(0, i + 1).join("/");
-      let folder = folderMap.get(folderPath);
-      if (!folder) {
-        folder = { name: folderPath, type: "folder", children: [] };
-        folderMap.set(folderPath, folder);
-        currentChildren.push(folder);
+      let currentChildren = rootChildren;
+      for (let i = 0; i < pathParts.length - 1; i++) {
+        const folderPath = pathParts.slice(0, i + 1).join("/");
+        let folder = folderMap.get(folderPath);
+        if (!folder) {
+          folder = { name: folderPath, type: "folder", children: [] };
+          folderMap.set(folderPath, folder);
+          currentChildren.push(folder);
+        }
+        currentChildren = folder.children!;
       }
-      currentChildren = folder.children!;
+      currentChildren.push({
+        name: filePath,
+        type: "file",
+        language: guessLanguage(file.name),
+      });
     }
-    currentChildren.push({
-      name: filePath,
-      type: "file",
-      language: guessLanguage(file.name),
-    });
-  }
 
     if (Object.keys(contents).length > 0) {
       setFileTree(rootChildren);
@@ -2376,7 +2484,9 @@ export function CodeEditorView({
   };
 
   const openSavedProject = (projectId: string) => {
-    const saved = loadSavedProjects().find((project) => project.id === projectId);
+    const saved = loadSavedProjects().find(
+      (project) => project.id === projectId,
+    );
     if (!saved) {
       toast.error("Project not found");
       return;
@@ -2393,7 +2503,11 @@ export function CodeEditorView({
     setOpenTabs(saved.openTabs);
     setExpandedFolders(saved.expandedFolders);
     setProjectOpened(true);
-    saveRecentProject(saved.sourceKey || "project", saved.projectName, saved.id);
+    saveRecentProject(
+      saved.sourceKey || "project",
+      saved.projectName,
+      saved.id,
+    );
   };
 
   const loadTemplate = async (
@@ -2408,11 +2522,11 @@ export function CodeEditorView({
         ? "tensorflow-starter"
         : key === "python"
           ? "python-data-lab"
-        : key === "react"
-          ? "react-ts-app"
-          : key === "node"
-            ? "node-cli"
-            : "my-project";
+          : key === "react"
+            ? "react-ts-app"
+            : key === "node"
+              ? "node-cli"
+              : "my-project";
     const pName = (preferredName || fallbackName).trim() || fallbackName;
     const projectId = createProjectId(pName);
 
@@ -2652,7 +2766,7 @@ export function CodeEditorView({
           return;
         }
         try {
-            const pkg = JSON.parse(latestFiles["package.json"] || "{}");
+          const pkg = JSON.parse(latestFiles["package.json"] || "{}");
           const script = pkg?.scripts?.[scriptName];
           if (script) {
             setTerminalLines((prev) => [
@@ -2894,16 +3008,17 @@ export function CodeEditorView({
       // Inject hubData preamble so user code can reference it globally. For
       // query-backed database datasets, the token is session-scoped and only
       // rides along with this in-memory run request; generated files never store it.
-      const dataSourceToken = sharedDataset?.databaseToken || "";
+      const dataSourceToken = activeSource?.databaseToken || "";
+
       const preamble = sharedDataset
         ? [
             `// === hubData preamble — Data Hub: ${sharedDataset.name} ===`,
             `const hubData = ${JSON.stringify(sharedDataset.records)};`,
             `const dataHeaders = ${JSON.stringify(sharedDataset.headers)};`,
             `const dataName = ${JSON.stringify(sharedDataset.name)};`,
-            `const dataQueryBacked = ${sharedDataset.queryBacked ? "true" : "false"};`,
+            `const dataQueryBacked = ${activeSource?.access === "cursor" || activeSource?.queryBacked ? "true" : "false"};`,
             `const dataSourceToken = ${JSON.stringify(dataSourceToken)};`,
-            `const dataServerDatasetId = ${JSON.stringify(sharedDataset.serverDatasetId || "")};`,
+            `const dataServerDatasetId = ${JSON.stringify(activeSource?.serverDatasetId || "")};`,
             `globalThis.__dlwayDataSourceToken = dataSourceToken;`,
             "",
           ].join("\n")
@@ -2927,7 +3042,9 @@ export function CodeEditorView({
       // epoch. No IndexedDB fallback: if no project folder is open, the
       // calls simply no-op with a warning (surfaced below up front too).
       const diskHandles = await getOrCreateModelDirs();
-      const wantsModelPersistence = /dlway\.(saveModel|saveCheckpoint)\(/.test(code);
+      const wantsModelPersistence = /dlway\.(saveModel|saveCheckpoint)\(/.test(
+        code,
+      );
       if (!diskHandles && wantsModelPersistence) {
         setTerminalLines((prev) => {
           const last = prev[prev.length - 1];
@@ -2986,12 +3103,16 @@ export function CodeEditorView({
                 : `Saved checkpoint for "${name}" (${path})`,
             );
             toast.success(
-              kind === "model" ? `Model "${name}" saved to disk` : `Checkpoint saved for "${name}"`,
+              kind === "model"
+                ? `Model "${name}" saved to disk`
+                : `Checkpoint saved for "${name}"`,
             );
             // Saved models changed — let Deployment/BuilderCanvas know to rescan.
             void (async () => {
               if (rootDirHandleRef.current) {
-                publishSavedModels(await listSavedModels(rootDirHandleRef.current));
+                publishSavedModels(
+                  await listSavedModels(rootDirHandleRef.current),
+                );
               }
             })();
           },
@@ -3015,7 +3136,14 @@ export function CodeEditorView({
         diskHandles,
       );
     },
-    [tfjsRunCode, tfjsStatus, sharedDataset, bundleForWorker, getOrCreateModelDirs],
+    [
+      tfjsRunCode,
+      tfjsStatus,
+      sharedDataset,
+      activeSource,
+      bundleForWorker,
+      getOrCreateModelDirs,
+    ],
   );
 
   // ─── Python runner (Pyodide in a Web Worker) ──────────────────────────────
@@ -3050,7 +3178,7 @@ export function CodeEditorView({
       activeRunnerRef.current = "pyodide";
       setOutputLines([`$ ${cmd}`]);
 
-      const pyDataSourceToken = sharedDataset?.databaseToken || "";
+      const pyDataSourceToken = activeSource?.databaseToken || "";
       const dataPreamble = sharedDataset
         ? [
             "import json as __dlway_json",
@@ -3061,9 +3189,9 @@ export function CodeEditorView({
               JSON.stringify(sharedDataset.headers),
             )})`,
             `dataName = ${JSON.stringify(sharedDataset.name)}`,
-            `dataQueryBacked = ${sharedDataset.queryBacked ? "True" : "False"}`,
+            `dataQueryBacked = ${activeSource?.access === "cursor" || activeSource?.queryBacked ? "True" : "False"}`,
             `dataSourceToken = ${JSON.stringify(pyDataSourceToken)}`,
-            `dataServerDatasetId = ${JSON.stringify(sharedDataset.serverDatasetId || "")}`,
+            `dataServerDatasetId = ${JSON.stringify(activeSource?.serverDatasetId || "")}`,
             "async def dlway_dataset_batch(limit=1000, offset=0):",
             "    if not dataSourceToken:",
             "        return {'headers': dataHeaders, 'records': hubData, 'rows': [], 'nextOffset': None}",
@@ -3081,10 +3209,10 @@ export function CodeEditorView({
         : [
             "hubData = []",
             "dataHeaders = []",
-            "dataName = \"\"",
+            'dataName = ""',
             "dataQueryBacked = False",
-            "dataSourceToken = \"\"",
-            "dataServerDatasetId = \"\"",
+            'dataSourceToken = ""',
+            'dataServerDatasetId = ""',
             "async def dlway_dataset_batch(limit=1000, offset=0):",
             "    return {'headers': dataHeaders, 'records': hubData, 'rows': [], 'nextOffset': None}",
             "async def dlway_load_dataset_rows(limit=1000, offset=0):",
@@ -3134,7 +3262,7 @@ export function CodeEditorView({
         },
       });
     },
-    [pyodideRunCode, pyodideStatus, sharedDataset],
+    [pyodideRunCode, pyodideStatus, sharedDataset, activeSource],
   );
 
   const installPythonPackages = useCallback(
@@ -3214,7 +3342,11 @@ export function CodeEditorView({
     else if (runner === "js") stopJSSandbox();
     activeRunnerRef.current = null;
     setIsRunning(false);
-    setTerminalLines((prev) => [...prev.slice(0, -1), "■ Stopped by user", "$ _"]);
+    setTerminalLines((prev) => [
+      ...prev.slice(0, -1),
+      "■ Stopped by user",
+      "$ _",
+    ]);
   }, [stopTFJS, stopPyodide, stopJSSandbox]);
 
   // ─── Run active file ──────────────────────────────────────────────────────
@@ -3903,7 +4035,9 @@ except SyntaxError:
       setOriginalContents(newOriginals);
       setOpenTabs((prev) =>
         prev.map((t) =>
-          t.startsWith(oldPrefix) ? `${newPrefix}${t.slice(oldPrefix.length)}` : t,
+          t.startsWith(oldPrefix)
+            ? `${newPrefix}${t.slice(oldPrefix.length)}`
+            : t,
         ),
       );
       if (activeFile.startsWith(oldPrefix)) {
@@ -3936,7 +4070,9 @@ except SyntaxError:
       // FS Access API has no portable rename — write new, delete old.
       if (await writeFileToDisk(resolvedName, content))
         await deleteFromDisk(oldName);
-      setOpenTabs((prev) => prev.map((t) => (t === oldName ? resolvedName : t)));
+      setOpenTabs((prev) =>
+        prev.map((t) => (t === oldName ? resolvedName : t)),
+      );
       if (activeFile === oldName) setActiveFile(resolvedName);
     }
 
@@ -4030,7 +4166,9 @@ except SyntaxError:
     }
     const cleanName = name.trim().replace(/\\/g, "/").replace(/^\/+/, "");
     const fullPath = parentFolder ? `${parentFolder}/${cleanName}` : cleanName;
-    const exists = flattenFileTree(fileTree).some((item) => item.name === fullPath);
+    const exists = flattenFileTree(fileTree).some(
+      (item) => item.name === fullPath,
+    );
     if (exists) {
       toast.error(`${fullPath} already exists`);
       setNewItemParent(null);
@@ -4611,6 +4749,24 @@ except SyntaxError:
                   Saved ✓
                 </span>
               )}
+              {dataRegistry.sources.length > 0 && (
+                <select
+                  className="h-9 text-xs rounded border border-studio-border bg-studio-bg px-2 max-w-[160px]"
+                  value={selectedSourceId ?? ""}
+                  onChange={(e) => setSelectedSourceId(e.target.value || null)}
+                  title="Active dataset for this run"
+                >
+                  <option value="">No dataset</option>
+                  {dataRegistry.sources.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                      {s.access === "cursor"
+                        ? ` (${s.totalRows.toLocaleString()} rows)`
+                        : ""}
+                    </option>
+                  ))}
+                </select>
+              )}
               <Button
                 variant="ghost"
                 size="icon"
@@ -4740,8 +4896,7 @@ except SyntaxError:
               options={monacoOptions}
               onChange={(value) => {
                 if (isPrimary) updateEditorBuffer(activeFile, value ?? "");
-                else if (splitFile)
-                  updateEditorBuffer(splitFile, value ?? "");
+                else if (splitFile) updateEditorBuffer(splitFile, value ?? "");
               }}
               onMount={
                 isPrimary
@@ -4864,7 +5019,8 @@ except SyntaxError:
           <TrainingChart data={trainingData} fillContainer />
         ) : (
           <div className="flex-1 flex items-center justify-center text-muted-foreground text-sm">
-            No training metrics yet — run a training script to see live charts here.
+            No training metrics yet — run a training script to see live charts
+            here.
           </div>
         )
       ) : (
@@ -5206,8 +5362,7 @@ except SyntaxError:
                     }
                   }}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter")
-                      createNewFile(null, newItemName);
+                    if (e.key === "Enter") createNewFile(null, newItemName);
                     if (e.key === "Escape") {
                       setNewItemParent(null);
                       setNewRootItemType(null);
@@ -5233,8 +5388,7 @@ except SyntaxError:
                     }
                   }}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter")
-                      createNewFolder(null, newItemName);
+                    if (e.key === "Enter") createNewFolder(null, newItemName);
                     if (e.key === "Escape") {
                       setNewItemParent(null);
                       setNewRootItemType(null);
@@ -5379,9 +5533,3 @@ except SyntaxError:
 }
 
 export type { CodeEditorExports };
-
-
-
-
-
-

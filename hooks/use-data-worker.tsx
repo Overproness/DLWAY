@@ -1,9 +1,19 @@
+// hooks/use-data-worker.ts
+
 import { useRef, useState, useCallback, useEffect } from "react";
+import type { RowIndex } from "@/lib/dataHub/types"; // adjust path if needed
+
+interface PendingTask {
+  resolve: (data: any) => void;
+  reject: (err: Error) => void;
+  /** Optional progress callback for chunked operations */
+  _onProgress?: (rowsIndexed: number) => void;
+}
 
 export function useDataWorker() {
   const workerRef = useRef<Worker | null>(null);
   const [ready, setReady] = useState(false);
-  const pendingRef = useRef<Map<string, { resolve: (data: any) => void; reject: (err: Error) => void }>>(new Map());
+  const pendingRef = useRef<Map<string, PendingTask>>(new Map());
   const idCounter = useRef(0);
 
   useEffect(() => {
@@ -11,7 +21,7 @@ export function useDataWorker() {
     workerRef.current = worker;
 
     worker.onmessage = (e) => {
-      const { type, id, data, text } = e.data;
+      const { type, id, data, text, progress } = e.data;
 
       if (type === "ready") {
         setReady(true);
@@ -24,6 +34,9 @@ export function useDataWorker() {
       if (type === "result") {
         pending.resolve(data);
         pendingRef.current.delete(id);
+      } else if (type === "progress") {
+        // For chunked parsing, we may receive incremental progress updates.
+        pending._onProgress?.(progress);
       } else if (type === "error") {
         pending.reject(new Error(text));
         pendingRef.current.delete(id);
@@ -39,8 +52,13 @@ export function useDataWorker() {
     };
   }, []);
 
+  // ---------- existing helpers (unchanged) ----------
+
   const parseFile = useCallback(
-    (text: string, type: "csv" | "tsv"): Promise<{ headers: string[]; rows: (string | number)[][] }> => {
+    (
+      text: string,
+      type: "csv" | "tsv",
+    ): Promise<{ headers: string[]; rows: (string | number)[][] }> => {
       return new Promise((resolve, reject) => {
         if (!workerRef.current) {
           reject(new Error("Data worker not ready"));
@@ -48,14 +66,19 @@ export function useDataWorker() {
         }
         const id = String(++idCounter.current);
         pendingRef.current.set(id, { resolve, reject });
-        workerRef.current.postMessage({ type: type === "csv" ? "parse-csv" : "parse-tsv", text, id });
+        workerRef.current.postMessage({
+          type: type === "csv" ? "parse-csv" : "parse-tsv",
+          text,
+          id,
+        });
       });
     },
-    []
+    [],
   );
 
-  const preprocess = useCallback(
-    (operation: string, headers: string[], rows: (string | number)[][]): Promise<{ headers: string[]; rows: (string | number)[][] }> => {
+
+    const indexFile = useCallback(
+    (file: File): Promise<RowIndex> => {
       return new Promise((resolve, reject) => {
         if (!workerRef.current) {
           reject(new Error("Data worker not ready"));
@@ -63,11 +86,15 @@ export function useDataWorker() {
         }
         const id = String(++idCounter.current);
         pendingRef.current.set(id, { resolve, reject });
-        workerRef.current.postMessage({ type: "preprocess", operation, headers, rows, id });
+        // Transfer the File to the worker (it will stream the content)
+        workerRef.current.postMessage(
+          { type: "index-file", file, id },
+          [file],
+        );
       });
     },
-    []
+    [],
   );
 
-  return { ready, parseFile, preprocess };
+  return { ready, parseFile, indexFile };
 }

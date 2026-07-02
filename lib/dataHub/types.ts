@@ -14,20 +14,29 @@ export interface SharedDataset extends ParsedDataset {
 }
 
 export interface LoadedFile {
+  id: string;
   name: string;
   file: File;
   folder?: string;
   parsed?: ParsedDataset;
+  size?: number;
   text?: string;
   type: "csv" | "tsv" | "json" | "txt" | "binary" | "database";
   databaseBinding?: DatabaseDatasetBinding;
   databaseToken?: string;
+  // Cursor support
+  cursorBacked?: boolean;
+  blobKey?: string;
+  rowIndex?: RowIndex;
 }
 
-export interface DataSource extends SharedDataset {
+// ─── DataSource (discriminated union) ───────────────────────────────────────
+
+interface BaseDataSourceFields {
   id: string;
+  name: string;
   folderPath?: string;
-  format?: LoadedFile["type"];
+  format?: string;
   sourceKind?: "file" | "databaseQuery";
   connectionId?: string;
   serverDatasetId?: string;
@@ -37,9 +46,40 @@ export interface DataSource extends SharedDataset {
   databaseToken?: string;
   size?: number;
   addedAt: number;
-  parsed?: ParsedDataset;
   inferredSchema?: DatasetSchema;
 }
+
+/**
+ * Full row index stored alongside cursor datasets.
+ * For extremely large files, only every Nth row may be indexed (`sampledEvery`).
+ */
+export interface RowIndex {
+  offsets: number[];
+  totalRows: number;   // excluding header
+  sampledEvery?: number;
+}
+
+export const INLINE_THRESHOLD_BYTES = 2 * 1024 * 1024; // 2 MB
+
+export interface InlineDataSource extends BaseDataSourceFields {
+  access: "inline";
+  headers: string[];
+  rows: DataHubCell[][];
+  records: Record<string, DataHubCell>[];
+  /** Optional convenience copy – mirrors headers + rows */
+  parsed?: ParsedDataset;
+}
+
+export interface CursorDataSource extends BaseDataSourceFields {
+  access: "cursor";
+  headers: string[];
+  blobKey: string;
+  rowIndex: RowIndex;
+  totalRows: number;
+  // rows / records intentionally absent – must go through openCursor()
+}
+
+export type DataSource = InlineDataSource | CursorDataSource;
 
 export interface DataRegistry {
   sources: DataSource[];
