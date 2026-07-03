@@ -7,7 +7,12 @@ import { useToast } from "@/hooks/use-toast";
 import { useDataWorker } from "@/hooks/use-data-worker";
 import { bumpCounter, logActivity, useAccountStore } from "@/lib/account-store";
 import { storeBlob, deleteBlob } from "@/lib/dataHub/storage";
-import { INLINE_THRESHOLD_BYTES, RowIndex, CursorDataSource } from "@/lib/dataHub/types";
+import { openCursorForSource } from "@/lib/dataHub/cursor";
+import {
+  INLINE_THRESHOLD_BYTES,
+  RowIndex,
+  CursorDataSource,
+} from "@/lib/dataHub/types";
 import {
   getActiveProject,
   markDependentsStale,
@@ -621,6 +626,9 @@ export function DataHubView({
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Data Hub mirrors project registry updates into its local file preview list.
     setInternalFiles((previous) => {
+      const existingKeys = new Set(
+        previous.map((f) => `${f.name}::${f.folder ?? ""}`),
+      );
       const restored = dataRegistry.sources
         .filter(
           (source) =>
@@ -651,13 +659,52 @@ export function DataHubView({
             parsed:
               source.access === "inline"
                 ? { headers: source.headers, rows: source.rows }
-                : undefined,
+                : { headers: source.headers, rows: [] },
             type,
+            cursorBacked: source.access === "cursor",
+            blobKey: source.access === "cursor" ? source.blobKey : undefined,
+            rowIndex: source.access === "cursor" ? source.rowIndex : undefined,
           };
         });
       return restored.length ? [...previous, ...restored] : previous;
     });
   }, [dataRegistry.sources]);
+
+  useEffect(() => {
+    const needsHydration = internalFiles.filter(
+      (f) => f.cursorBacked && f.blobKey && (f.parsed?.rows.length ?? 0) === 0,
+    );
+    if (!needsHydration.length) return;
+
+    needsHydration.forEach(async (f) => {
+      try {
+        const source = dataRegistry.sources.find(
+          (s) => s.access === "cursor" && s.id === f.id,
+        );
+        if (!source || source.access !== "cursor") return;
+        const cursor = await openCursorForSource(source);
+        const sampleRows = await cursor.getSampleRows(200);
+        setInternalFiles((prev) =>
+          prev.map((file) =>
+            file.id === f.id
+              ? {
+                  ...file,
+                  parsed: { headers: cursor.headers, rows: sampleRows },
+                }
+              : file,
+          ),
+        );
+        // also refresh headers/rows table state if this file is currently selected
+        setSelectedInternalFile((sel) =>
+          sel?.id === f.id
+            ? { ...sel, parsed: { headers: cursor.headers, rows: sampleRows } }
+            : sel,
+        );
+      } catch {
+        /* leave empty on failure */
+      }
+    });
+  }, [internalFiles, dataRegistry.sources]);
 
   // Expose stable aliases for the rest of the component
   const loadedFiles = internalFiles;
@@ -688,7 +735,7 @@ export function DataHubView({
         records,
         parsed: { headers: f.parsed.headers, rows: f.parsed.rows },
         format: f.type,
-        size: f.file.size,
+        size: f.size ?? f.file.size,
         addedAt: Date.now(),
       };
       const asset = upsertAsset({
@@ -772,10 +819,13 @@ export function DataHubView({
             size: file.size,
             addedAt: Date.now(),
           };
-          onDataRegistryChange((prev) => ({
-            sources: [...prev.sources, source],
-            activeId: id,
-          }));
+          onDataRegistryChange((prev) => {
+            const newState = {
+              sources: [...prev.sources, source],
+              activeId: id,
+            };
+            return newState;
+          });
           const asset = upsertAsset({
             id,
             type: "dataSource",
@@ -808,8 +858,15 @@ export function DataHubView({
             rowIndex: index,
           };
           setInternalFiles((prev) => {
-            if (prev.find((f) => f.name === file.name && f.folder === folder))
-              return prev;
+            const idx = prev.findIndex(
+              (f) => f.name === file.name && f.folder === folder,
+            );
+            if (idx >= 0) {
+              // Replace placeholder with the real loaded file (has actual preview rows)
+              const next = [...prev];
+              next[idx] = loaded;
+              return next;
+            }
             return [...prev, loaded];
           });
           setSelectedInternalFile(loaded);
@@ -873,8 +930,14 @@ export function DataHubView({
 
       const id = genId();
       setInternalFiles((prev) => {
-        if (prev.find((f) => f.name === file.name && f.folder === folder))
-          return prev;
+        const idx = prev.findIndex(
+          (f) => f.name === file.name && f.folder === folder,
+        );
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = loaded;
+          return next;
+        }
         return [...prev, loaded];
       });
       if (loaded.parsed) {
@@ -1019,13 +1082,26 @@ export function DataHubView({
         onDataRegistryChange((prev) => ({ ...prev, activeId: existing.id }));
         return;
       }
-      const id = existing?.id ?? genId();
+
+      if (existing) {
+        setActiveAsset("datasetId", existing.id);
+        onDataRegistryChange((prev) => ({ ...prev, activeId: existing.id }));
+        return;
+      }
+      const id = genId();
       emitToRegistry(f, id);
       setActiveAsset("datasetId", id);
     } else {
       onDataRegistryChange((prev) => ({ ...prev, activeId: null }));
     }
   };
+
+  useEffect(() => {
+    if (selectedInternalFile) {
+      setHeaders(selectedInternalFile.parsed?.headers ?? []);
+      setRows(selectedInternalFile.parsed?.rows ?? []);
+    }
+  }, [selectedInternalFile]);
 
   const removeFile = (name: string, folder?: string) => {
     const fileToRemove = internalFiles.find(

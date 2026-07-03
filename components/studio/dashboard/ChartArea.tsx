@@ -4,6 +4,7 @@ import { BarChart3 } from "lucide-react";
 import { getGenerator } from "./chartGenerators";
 import type { VisualChartConfig, ChartDataRow } from "./chartGenerators/types";
 import type { ChartType } from "./types";
+import { Loader2 } from "lucide-react"; // add this import
 
 interface ChartAreaProps {
   data: Record<string, unknown>[];
@@ -18,12 +19,15 @@ interface ChartAreaProps {
   customPalette?: string[];
   width: number;
   height: number;
+  isAggregating?: boolean;
 }
 
 function buildD3Iframe(code: string, isDark = true): string {
   const bg = isDark ? "#0f1117" : "#ffffff";
   const textColor = isDark ? "#94a3b8" : "#64748b";
-  const gridColor = isDark ? "rgba(148,163,184,0.12)" : "rgba(100,116,139,0.12)";
+  const gridColor = isDark
+    ? "rgba(148,163,184,0.12)"
+    : "rgba(100,116,139,0.12)";
 
   return `<!DOCTYPE html>
 <html>
@@ -113,6 +117,7 @@ export function ChartArea({
   customPalette,
   width,
   height,
+  isAggregating,
 }: ChartAreaProps) {
   const d3Code = useMemo(() => {
     if (!hasConfig || data.length === 0) return "";
@@ -138,7 +143,7 @@ export function ChartArea({
       return generator(
         data as ChartDataRow[],
         rawRecords ?? (data as Record<string, unknown>[]),
-        config
+        config,
       );
     } catch (e: any) {
       return `// Error generating chart: ${e.message}`;
@@ -160,12 +165,23 @@ export function ChartArea({
   const iframeSrc = d3Code ? buildD3Iframe(d3Code) : "";
   const cacheKey = d3Code;
 
+  if (isAggregating) {
+    return (
+    <div className="flex flex-col items-center justify-center h-full gap-2 text-xs text-primary">
+      <Loader2 className="h-5 w-5 animate-spin" />
+      <span>Aggregating…</span>
+    </div>
+    );
+  }
+
   if (!hasConfig || data.length === 0) {
     return (
       <div className="h-full flex flex-col items-center justify-center text-muted-foreground gap-4">
         <BarChart3 className="h-16 w-16 opacity-20" />
         <div className="text-center">
-          <p className="text-sm font-medium">Drop fields to build a visualization</p>
+          <p className="text-sm font-medium">
+            Drop fields to build a visualization
+          </p>
           <p className="text-xs text-muted-foreground/60 mt-1">
             Drag dimensions to Columns and measures to Rows
           </p>

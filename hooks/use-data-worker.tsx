@@ -77,24 +77,25 @@ export function useDataWorker() {
   );
 
 
-    const indexFile = useCallback(
-    (file: File): Promise<RowIndex> => {
-      return new Promise((resolve, reject) => {
-        if (!workerRef.current) {
-          reject(new Error("Data worker not ready"));
-          return;
-        }
-        const id = String(++idCounter.current);
-        pendingRef.current.set(id, { resolve, reject });
-        // Transfer the File to the worker (it will stream the content)
-        workerRef.current.postMessage(
-          { type: "index-file", file, id },
-          [file],
-        );
-      });
-    },
-    [],
-  );
-
+const indexFile = useCallback(
+  (file: File): Promise<RowIndex> => {
+    return new Promise((resolve, reject) => {
+      if (!workerRef.current) {
+        console.error('[useDataWorker] Worker not ready');
+        reject(new Error("Data worker not ready"));
+        return;
+      }
+      const id = String(++idCounter.current);
+      pendingRef.current.set(id, { resolve, reject });
+      
+      // This will throw if [file] is still there
+      workerRef.current.postMessage(
+        { type: "index-file", file, id },
+        // [file], // ← remove this
+      );
+    });
+  },
+  [],
+);
   return { ready, parseFile, indexFile };
 }
