@@ -16,17 +16,33 @@ import type {
   Field,
   DashboardFilters,
 } from "./dashboard/types";
+import {
+  aggregateCursorDataset,
+  AggregateResult,
+} from "./dashboard/aggregateCursor";
 
-function inlineToShared(source: Extract<DataSource, { access: "inline" }>): SharedDataset {
-  return { name: source.name, headers: source.headers, rows: source.rows, records: source.records };
+function inlineToShared(
+  source: Extract<DataSource, { access: "inline" }>,
+): SharedDataset {
+  return {
+    name: source.name,
+    headers: source.headers,
+    rows: source.rows,
+    records: source.records,
+  };
 }
 
-async function cursorToShared(source: Extract<DataSource, { access: "cursor" }>, sampleSize = 5000): Promise<SharedDataset> {
+async function cursorToShared(
+  source: Extract<DataSource, { access: "cursor" }>,
+  sampleSize = 5000,
+): Promise<SharedDataset> {
   const cursor = await openCursorForSource(source);
   const rows = await cursor.getSampleRows(sampleSize);
   const records = rows.map((row) => {
     const rec: Record<string, DataHubCell> = {};
-    cursor.headers.forEach((h, i) => { rec[h] = row[i]; });
+    cursor.headers.forEach((h, i) => {
+      rec[h] = row[i];
+    });
     return rec;
   });
   return { name: source.name, headers: cursor.headers, rows, records };
@@ -60,88 +76,180 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     dateRange: [0, 100],
   });
 
-  // ── Dataset selection ────────────────────────────────────────────────────────
-  const [selectedSourceId, setSelectedSourceId] = useState<string | null>(dataRegistry.activeId);
-  const [sharedDataset, setSharedDataset] = useState<SharedDataset | null>(null);
-  const [loadingDataset, setLoadingDataset] = useState(false);
-  const [datasetError, setDatasetError] = useState<string | null>(null);
+  // ── Multi-dataset cache ──────────────────────────────────────────────────────
+  const [datasetCache, setDatasetCache] = useState<
+    Record<string, SharedDataset>
+  >({});
+  const [loadingIds, setLoadingIds] = useState<Set<string>>(new Set());
+  const [errorIds, setErrorIds] = useState<Record<string, string>>({});
 
-  const selectedSource = dataRegistry.sources.find((s) => s.id === selectedSourceId) ?? null;
-
+  // Resolve any dataset needed by any widget (samples for inline/cursor)
   useEffect(() => {
-    if (selectedSourceId && !dataRegistry.sources.some((s) => s.id === selectedSourceId)) {
-      setSelectedSourceId(dataRegistry.activeId);
-    }
-  }, [dataRegistry.sources, dataRegistry.activeId, selectedSourceId]);
+    const neededIds = new Set(
+      widgets.map((w) => w.datasetId).filter(Boolean) as string[],
+    );
+    neededIds.forEach((id) => {
+      if (datasetCache[id] || loadingIds.has(id) || errorIds[id]) return;
+      const source = dataRegistry.sources.find((s) => s.id === id);
+      if (!source) return;
+      setLoadingIds((prev) => new Set(prev).add(id));
+      const resolve =
+        source.access === "inline"
+          ? Promise.resolve(inlineToShared(source))
+          : cursorToShared(source);
+      resolve
+        .then((ds) => setDatasetCache((prev) => ({ ...prev, [id]: ds })))
+        .catch((err) =>
+          setErrorIds((prev) => ({
+            ...prev,
+            [id]: err instanceof Error ? err.message : String(err),
+          })),
+        )
+        .finally(() =>
+          setLoadingIds((prev) => {
+            const n = new Set(prev);
+            n.delete(id);
+            return n;
+          }),
+        );
+    });
+  }, [widgets, dataRegistry.sources, datasetCache, loadingIds, errorIds]);
 
+  // ── Cursor aggregation cache ─────────────────────────────────────────────────
+  const [aggregateCache, setAggregateCache] = useState<
+    Record<string, AggregateResult>
+  >({});
+  const [aggregating, setAggregating] = useState<Set<string>>(new Set());
+
+  // Aggregate cursor datasets when shelves are configured
   useEffect(() => {
-    let cancelled = false;
-    if (!selectedSource) {
-      setSharedDataset(null);
-      setDatasetError(null);
-      return;
-    }
-    setLoadingDataset(true);
-    setDatasetError(null);
-    const resolve =
-      selectedSource.access === "inline"
-        ? Promise.resolve(inlineToShared(selectedSource))
-        : cursorToShared(selectedSource);
-    resolve
-      .then((ds) => {
-        if (!cancelled) setSharedDataset(ds);
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setSharedDataset(null);
-          setDatasetError(err instanceof Error ? err.message : String(err));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingDataset(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedSource]);
+    widgets.forEach((widget) => {
+      const source = dataRegistry.sources.find(
+        (s) => s.id === widget.datasetId,
+      );
+      console.log("[Agg] widget", widget.id, "source access:", source?.access);
+      if (!source || source.access !== "cursor") return;
 
+      const groupByField = widget.shelves.columns.find(
+        (f) => f.type === "dimension",
+      )?.id;
+      const measureFields = [
+        ...widget.shelves.rows
+          .filter((f) => f.type === "measure")
+          .map((f) => f.id),
+        ...widget.shelves.columns
+          .filter((f) => f.type === "measure")
+          .map((f) => f.id),
+      ];
+      console.log(
+        "[Agg] groupByField:",
+        groupByField,
+        "measureFields:",
+        measureFields,
+      );
+      if (!groupByField || measureFields.length === 0) {
+        console.log("[Agg] → skipping, no valid config");
+        return;
+      }
+
+      const cacheKey = `${widget.id}:${groupByField}:${measureFields.join(",")}`;
+      console.log(
+        "[Agg] cacheKey:",
+        cacheKey,
+        "already cached:",
+        !!aggregateCache[cacheKey],
+        "already aggregating:",
+        aggregating.has(cacheKey),
+      );
+      if (aggregateCache[cacheKey] || aggregating.has(cacheKey)) return;
+
+      console.log("[Agg] → starting aggregation");
+      setAggregating((prev) => new Set(prev).add(cacheKey));
+      const controller = new AbortController();
+      aggregateCursorDataset(
+        source,
+        groupByField,
+        measureFields,
+        undefined,
+        controller.signal,
+      )
+        .then((result) =>
+          setAggregateCache((prev) => ({ ...prev, [cacheKey]: result })),
+        )
+        .catch((err) => {
+          console.error("[Dashboard] aggregation failed:", cacheKey, err); // add this
+          setErrorIds((prev) => ({
+            ...prev,
+            [cacheKey]: err instanceof Error ? err.message : String(err),
+          }));
+        })
+        .finally(() =>
+          setAggregating((prev) => {
+            const n = new Set(prev);
+            n.delete(cacheKey);
+            return n;
+          }),
+        );
+    });
+  }, [widgets, dataRegistry.sources, aggregateCache, aggregating]);
+
+  // ── Selected widget & its dataset ───────────────────────────────────────────
   const selectedWidget = widgets.find((w) => w.id === selectedId);
-  const isSelected = !!selectedWidget;
+  const selectedDataset = selectedWidget?.datasetId
+    ? datasetCache[selectedWidget.datasetId]
+    : null;
 
+  // Build dimensions/measures from the selected widget's dataset (for the FieldList)
   const { activeDimensions, activeMeasures } = useMemo(() => {
-    if (!sharedDataset)
+    if (!selectedDataset)
       return { activeDimensions: [] as Field[], activeMeasures: [] as Field[] };
     const dims: Field[] = [];
     const meas: Field[] = [];
-    sharedDataset.headers.forEach((h) => {
-      const t = detectColType(sharedDataset, h);
+    selectedDataset.headers.forEach((h) => {
+      const t = detectColType(selectedDataset, h);
       if (t === "float64") meas.push({ name: h, type: "measure", id: h });
       else dims.push({ name: h, type: "dimension", id: h });
     });
     return { activeDimensions: dims, activeMeasures: meas };
-  }, [sharedDataset]);
+  }, [selectedDataset]);
 
   // ── Widget manipulation ──────────────────────────────────────────────────────
-
-  const addWidget = useCallback((chartType: string, x: number, y: number) => {
-    const newWidget: DashboardWidget = {
-      id: crypto.randomUUID(),
-      chartType: chartType as DashboardWidget["chartType"],
-      shelves: { columns: [], rows: [] },
-      marks: { barSize: 40, opacity: 90, showLabels: false, showTooltip: true },
-      customPalette: undefined,
-      x,
-      y,
-      width: 320,
-      height: 280,
-    };
-    setWidgets((prev) => [...prev, newWidget]);
-    setSelectedId(newWidget.id);
-  }, []);
+  const addWidget = useCallback(
+    (chartType: string, x: number, y: number) => {
+      const newWidget: DashboardWidget = {
+        id: crypto.randomUUID(),
+        chartType: chartType as DashboardWidget["chartType"],
+        shelves: { columns: [], rows: [] },
+        marks: {
+          barSize: 40,
+          opacity: 90,
+          showLabels: false,
+          showTooltip: true,
+        },
+        customPalette: undefined,
+        datasetId: dataRegistry.activeId, // default to currently active dataset
+        x,
+        y,
+        width: 320,
+        height: 280,
+      };
+      setWidgets((prev) => [...prev, newWidget]);
+      setSelectedId(newWidget.id);
+    },
+    [dataRegistry.activeId],
+  );
 
   const removeWidget = useCallback(
     (id: string) => {
       setWidgets((prev) => prev.filter((w) => w.id !== id));
+      // Clear aggregate cache entries for this widget
+      setAggregateCache((prev) => {
+        const next = { ...prev };
+        Object.keys(next).forEach((k) => {
+          if (k.startsWith(`${id}:`)) delete next[k];
+        });
+        return next;
+      });
       if (selectedId === id) setSelectedId(null);
     },
     [selectedId],
@@ -167,7 +275,6 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   };
 
   // ── Shelf & Marks handlers ──────────────────────────────────────────────────
-
   const handleShelfDrop = useCallback(
     (shelf: "columns" | "rows", field: Field) => {
       if (!selectedId) return;
@@ -223,39 +330,73 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
 
   const updateWidgetSize = useCallback(
     (id: string, size: { width: number; height: number }) => {
-      updateWidget(id, (w) => ({ ...w, width: size.width, height: size.height }));
+      updateWidget(id, (w) => ({
+        ...w,
+        width: size.width,
+        height: size.height,
+      }));
     },
     [updateWidget],
   );
 
-  // ── Chart data aggregation ──────────────────────────────────────────────────
-
+  // ── Chart data per widget ────────────────────────────────────────────────────
   const getWidgetChartData = useCallback(
     (widget: DashboardWidget) => {
-      if (!sharedDataset)
-        return { chartData: [], measureKeys: [], hasConfig: false };
-
+      const source = dataRegistry.sources.find(
+        (s) => s.id === widget.datasetId,
+      );
       const groupByField = widget.shelves.columns.find(
         (f) => f.type === "dimension",
       )?.id;
       const measureFields = [
-        ...widget.shelves.rows.filter((f) => f.type === "measure").map((f) => f.id),
-        ...widget.shelves.columns.filter((f) => f.type === "measure").map((f) => f.id),
+        ...widget.shelves.rows
+          .filter((f) => f.type === "measure")
+          .map((f) => f.id),
+        ...widget.shelves.columns
+          .filter((f) => f.type === "measure")
+          .map((f) => f.id),
       ];
 
-      if (!groupByField || measureFields.length === 0)
+      if (!groupByField || measureFields.length === 0) {
         return { chartData: [], measureKeys: measureFields, hasConfig: false };
+      }
+
+      // Cursor source — use aggregated result
+      if (source?.access === "cursor") {
+        const cacheKey = `${widget.id}:${groupByField}:${measureFields.join(",")}`;
+        const result = aggregateCache[cacheKey];
+        if (!result) {
+          return {
+            chartData: [],
+            measureKeys: measureFields,
+            hasConfig: false,
+          }; // still aggregating
+        }
+        return {
+          chartData: result.chartData,
+          measureKeys: measureFields,
+          hasConfig: true,
+        };
+      }
+
+      // Inline source — use pre-loaded datasetCache
+      const ds = widget.datasetId ? datasetCache[widget.datasetId] : null;
+      if (!ds) return { chartData: [], measureKeys: [], hasConfig: false };
 
       const grouped = new Map<string, Record<string, number>>();
-      for (const row of sharedDataset.records) {
+      for (const row of ds.records) {
         const key = String(row[groupByField] ?? "");
         if (!grouped.has(key)) {
           const init: Record<string, number> = {};
-          measureFields.forEach((m) => { init[m] = 0; });
+          measureFields.forEach((m) => {
+            init[m] = 0;
+          });
           grouped.set(key, init);
         }
         const g = grouped.get(key)!;
-        measureFields.forEach((m) => { g[m] += Number(row[m]) || 0; });
+        measureFields.forEach((m) => {
+          g[m] += Number(row[m]) || 0;
+        });
       }
 
       const chartData = Array.from(grouped.entries()).map(([name, vals]) => ({
@@ -265,11 +406,10 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
 
       return { chartData, measureKeys: measureFields, hasConfig: true };
     },
-    [sharedDataset],
+    [datasetCache, aggregateCache, dataRegistry.sources],
   );
 
   // ── Export ──────────────────────────────────────────────────────────────────
-
   const exportCanvas = async () => {
     const node = document.getElementById(CANVAS_ID);
     if (!node) return;
@@ -284,8 +424,9 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     }
   };
 
-  // ── Render ──────────────────────────────────────────────────────────────────
+  const isSelected = !!selectedWidget;
 
+  // ── Render ──────────────────────────────────────────────────────────────────
   return (
     <div className="flex-1 flex overflow-hidden h-full">
       {/* Left: Chart type palette — always visible */}
@@ -299,7 +440,6 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           opacity: isSelected ? 1 : 0,
         }}
       >
-        {/* Inner div is full width so content doesn't squish during animation */}
         <div className="w-52 h-full">
           <FieldList
             dimensions={activeDimensions}
@@ -311,35 +451,87 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
 
       {/* Center: Shelves + Canvas */}
       <div className="flex-1 flex flex-col overflow-hidden min-w-0 h-full">
-        {/* Dataset picker bar */}
+        {/* Dataset picker bar — affects the selected widget */}
         <div className="flex-shrink-0 flex items-center gap-2 border-b border-studio-border bg-studio-panel px-3 py-1.5">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
             Dataset
           </span>
           <select
             className="h-7 text-xs rounded border border-studio-border bg-studio-bg px-2 min-w-[160px]"
-            value={selectedSourceId ?? ""}
-            onChange={(e) => setSelectedSourceId(e.target.value || null)}
+            value={selectedWidget?.datasetId ?? ""}
+            disabled={!selectedId}
+            onChange={(e) => {
+              const newId = e.target.value || null;
+              if (!selectedId) return;
+              updateWidget(selectedId, (w) => ({
+                ...w,
+                datasetId: newId,
+                shelves: { columns: [], rows: [] },
+              }));
+            }}
           >
             <option value="">No dataset</option>
             {dataRegistry.sources.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
-                {s.access === "cursor" ? ` (${s.totalRows.toLocaleString()} rows, sampled)` : ""}
+                {s.access === "cursor"
+                  ? ` (${s.totalRows.toLocaleString()} rows)`
+                  : ""}
               </option>
             ))}
           </select>
-          {loadingDataset && (
-            <span className="text-[11px] text-muted-foreground">Loading…</span>
-          )}
-          {datasetError && (
-            <span className="text-[11px] text-destructive">{datasetError}</span>
-          )}
-          {selectedSource?.access === "cursor" && !loadingDataset && !datasetError && (
-            <span className="text-[11px] text-muted-foreground/70">
-              Showing a sampled preview — full-dataset aggregation isn't available for large cursor-backed sources yet.
-            </span>
-          )}
+          {selectedId &&
+            selectedWidget?.datasetId &&
+            loadingIds.has(selectedWidget.datasetId) && (
+              <span className="text-[11px] text-muted-foreground">
+                Loading…
+              </span>
+            )}
+          {selectedId &&
+            selectedWidget?.datasetId &&
+            errorIds[selectedWidget.datasetId] && (
+              <span className="text-[11px] text-destructive">
+                {errorIds[selectedWidget.datasetId]}
+              </span>
+            )}
+          {/* Aggregation status for cursor sources */}
+          {selectedWidget?.datasetId &&
+            !loadingIds.has(selectedWidget.datasetId) &&
+            !errorIds[selectedWidget.datasetId] &&
+            dataRegistry.sources.find((s) => s.id === selectedWidget.datasetId)
+              ?.access === "cursor" &&
+            (() => {
+              const groupByField = selectedWidget?.shelves.columns.find(
+                (f) => f.type === "dimension",
+              )?.id;
+              const measureFields = [
+                ...(selectedWidget?.shelves.rows
+                  .filter((f) => f.type === "measure")
+                  .map((f) => f.id) ?? []),
+                ...(selectedWidget?.shelves.columns
+                  .filter((f) => f.type === "measure")
+                  .map((f) => f.id) ?? []),
+              ];
+              const cacheKey =
+                groupByField && measureFields.length
+                  ? `${selectedWidget.id}:${groupByField}:${measureFields.join(",")}`
+                  : null;
+              const isAggregating = cacheKey && aggregating.has(cacheKey);
+              const aggResult = cacheKey ? aggregateCache[cacheKey] : null;
+              if (isAggregating) {
+                return (
+                  <span className="text-[11px] text-primary">Aggregating…</span>
+                );
+              }
+              if (aggResult) {
+                return (
+                  <span className="text-[11px] text-muted-foreground/70">
+                    Aggregated {aggResult.rowsProcessed.toLocaleString()} rows.
+                  </span>
+                );
+              }
+              return null;
+            })()}
         </div>
 
         {/* Shelves — always in DOM, max-height animates in/out */}
@@ -388,7 +580,33 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
             </div>
           )}
           {widgets.map((widget) => {
-            const { chartData, measureKeys, hasConfig } = getWidgetChartData(widget);
+            const { chartData, measureKeys, hasConfig } =
+              getWidgetChartData(widget);
+            const widgetDataset = widget.datasetId
+              ? datasetCache[widget.datasetId]
+              : null;
+            // Pass aggregation status per widget
+            const source = dataRegistry.sources.find(
+              (s) => s.id === widget.datasetId,
+            );
+            const isCursor = source?.access === "cursor";
+            const groupByField = widget.shelves.columns.find(
+              (f) => f.type === "dimension",
+            )?.id;
+            const measureFields = [
+              ...widget.shelves.rows
+                .filter((f) => f.type === "measure")
+                .map((f) => f.id),
+              ...widget.shelves.columns
+                .filter((f) => f.type === "measure")
+                .map((f) => f.id),
+            ];
+            const cacheKey =
+              isCursor && groupByField && measureFields.length
+                ? `${widget.id}:${groupByField}:${measureFields.join(",")}`
+                : null;
+            const isAggregating = cacheKey ? aggregating.has(cacheKey) : false;
+
             return (
               <CanvasWidget
                 key={widget.id}
@@ -401,14 +619,15 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                 chartData={chartData}
                 measureKeys={measureKeys}
                 hasConfig={hasConfig}
-                rawRecords={sharedDataset?.records}
+                rawRecords={widgetDataset?.records}
+                isAggregating={isAggregating}
               />
             );
           })}
         </div>
       </div>
 
-      {/* MarksPanel — always in DOM, width animates in/out, stays pinned right */}
+      {/* MarksPanel — always in DOM, width animates in/out */}
       <div
         className="flex-shrink-0 overflow-hidden transition-all duration-200 ease-in-out h-full"
         style={{
@@ -416,10 +635,16 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           opacity: isSelected ? 1 : 0,
         }}
       >
-        {/* Inner div holds full width so panel doesn't squish during animation */}
         <div className="w-64 h-full">
           <MarksPanel
-            marks={selectedWidget?.marks ?? { barSize: 40, opacity: 90, showLabels: false, showTooltip: true }}
+            marks={
+              selectedWidget?.marks ?? {
+                barSize: 40,
+                opacity: 90,
+                showLabels: false,
+                showTooltip: true,
+              }
+            }
             customPalette={selectedWidget?.customPalette}
             chartType={selectedWidget?.chartType ?? "line"}
             onMarksChange={updateMarks}
@@ -433,7 +658,11 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       {/* Export button */}
       {widgets.length > 0 && (
         <div className="fixed bottom-12 right-6 z-50">
-          <Button onClick={exportCanvas} size="sm" className="gap-1.5 shadow-lg">
+          <Button
+            onClick={exportCanvas}
+            size="sm"
+            className="gap-1.5 shadow-lg"
+          >
             <Download className="h-4 w-4" /> Export PNG
           </Button>
         </div>

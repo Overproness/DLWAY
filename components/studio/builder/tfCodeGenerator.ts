@@ -191,7 +191,8 @@ export function generateTFJSCode(
   lines.push("");
 
   if (dataset) {
-    lines.push(`// Active dataset: ${dataset.name} (${dataset.records.length} rows × ${dataset.headers.length} cols)`);
+    const rowCount = dataset.records ? dataset.records.length : 0;
+    lines.push(`// Active dataset: ${dataset.name} (${rowCount} rows × ${dataset.headers.length} cols)`);
     lines.push(`// Columns: ${dataset.headers.slice(0, 8).join(", ")}${dataset.headers.length > 8 ? ` … +${dataset.headers.length - 8} more` : ""}`);
     lines.push("");
   }

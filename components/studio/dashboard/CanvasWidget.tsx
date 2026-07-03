@@ -1,6 +1,6 @@
 // dashboard/CanvasWidget.tsx
 import { Rnd } from "react-rnd";
-import { X, GripVertical,Pencil } from "lucide-react";
+import { X, GripVertical, Pencil } from "lucide-react";
 import { ChartArea } from "./ChartArea";
 import type { DashboardWidget } from "./types";
 import { CHART_REGISTRY } from "@/components/studio/chart-registry";
@@ -16,6 +16,7 @@ interface CanvasWidgetProps {
   measureKeys: string[];
   hasConfig: boolean;
   rawRecords?: Record<string, unknown>[];
+  isAggregating?: boolean;   // new prop
 }
 
 export function CanvasWidget({
@@ -29,6 +30,7 @@ export function CanvasWidget({
   measureKeys,
   hasConfig,
   rawRecords,
+  isAggregating = false,    // default false
 }: CanvasWidgetProps) {
   const handleClass = "widget-drag-handle";
 
@@ -116,6 +118,7 @@ export function CanvasWidget({
           customPalette={widget.customPalette}
           width={widget.width}
           height={widget.height}
+          isAggregating={isAggregating}   // pass new prop
         />
       </div>
     </Rnd>

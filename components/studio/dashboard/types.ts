@@ -23,6 +23,7 @@ export interface MarksConfig {
 
 export interface DashboardWidget {
   id: string;
+  datasetId: string | null;
   chartType: ChartType;
   shelves: ShelfState;
   marks: MarksConfig;
