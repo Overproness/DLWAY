@@ -6,7 +6,8 @@ import { Slider } from "@/components/ui/slider";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useTheme } from "@/hooks/use-theme";
-import { Sun, Moon, Monitor, Pencil, X, RotateCcw } from "lucide-react";
+import { toast } from "sonner";
+import { Sun, Moon, Monitor, Pencil, X, RotateCcw, Wand2, Plug, Trash2 } from "lucide-react";
 import type { EditorSettings, EditorShortcut } from "@/app/studio/page";
 import {
   getAISettings,
@@ -16,6 +17,20 @@ import {
   type AISettings,
   type GitHubCredentials,
 } from "@/lib/account-store";
+import { ANTHROPIC_MODELS, DEFAULT_MODEL } from "@/lib/copilot/models";
+import { getDailyUsage, getMonthlyUsageUsd } from "@/lib/copilot/usage";
+import {
+  getStoredServers,
+  saveStoredServers,
+  getServerAuth,
+  saveServerAuth,
+  connectServer,
+  type StoredMCPServer,
+} from "@/lib/copilot/mcp-client";
+import { BUILTIN_HOOK_TEMPLATES, getEnabledHookTemplateIds, setEnabledHookTemplateIds } from "@/lib/copilot/hooks";
+import { streamRequest, NOOP_LOOP_CALLBACKS } from "@/lib/copilot/agent-loop";
+import { getWorkspace } from "@/lib/workspace-store";
+import { applyWorkspaceChangesAsync } from "@/lib/copilot/workspace-bridge";
 
 const FONT_FAMILIES = [
   { label: "Fira Code", value: "'Fira Code', monospace" },
@@ -39,13 +54,26 @@ const DEFAULT_AI_SETTINGS: AISettings = {
   apiKey: "",
   baseUrl: "https://api.openai.com/v1",
   model: "",
-  maxTokens: 2048,
+  maxTokens: 8192,
   temperature: 0.2,
   requestsPerMinute: 12,
   dailyMessageLimit: 200,
   customSystemPrompt: "",
   includeFileContext: true,
   includeConversationHistory: true,
+  agentMode: {
+    enabled: true,
+    permissionMode: "ask",
+    maxIterationsPerTurn: 25,
+    effort: "high",
+    defaultModel: DEFAULT_MODEL,
+  },
+  userMemory: "",
+  costTracking: {
+    dailyBudget: null,
+    monthlyBudget: null,
+    warningThreshold: 80,
+  },
 };
 
 // Platform-aware modifier symbols (same logic as in page.tsx)
@@ -129,11 +157,22 @@ export function SettingsPanel({
   const [aiSettings, setAiSettings] =
     useState<AISettings>(DEFAULT_AI_SETTINGS);
   const [savedSection, setSavedSection] = useState<"git" | "ai" | null>(null);
-  
+  const [mcpServers, setMcpServers] = useState<StoredMCPServer[]>([]);
+  const [newMcpName, setNewMcpName] = useState("");
+  const [newMcpUrl, setNewMcpUrl] = useState("");
+  const [enabledHookIds, setEnabledHookIdsState] = useState<string[]>([]);
+  const [generatingMemory, setGeneratingMemory] = useState(false);
+  const [dailyUsage, setDailyUsage] = useState(() => getDailyUsage());
+  const [monthlyUsageUsd, setMonthlyUsageUsd] = useState(0);
+
   useEffect(() => {
     setMounted(true);
     setGitSettings(getGitHubCredentials());
     setAiSettings(getAISettings());
+    setMcpServers(getStoredServers());
+    setEnabledHookIdsState(getEnabledHookTemplateIds());
+    setDailyUsage(getDailyUsage());
+    setMonthlyUsageUsd(getMonthlyUsageUsd());
   }, []);
 
   if (!mounted) {
@@ -170,6 +209,105 @@ export function SettingsPanel({
   const saveAIProviderSettings = () => {
     saveAISettings(aiSettings);
     setSavedSection("ai");
+  };
+
+  const updateAgentMode = <K extends keyof AISettings["agentMode"]>(key: K, value: AISettings["agentMode"][K]) => {
+    setAiSettings((prev) => ({ ...prev, agentMode: { ...prev.agentMode, [key]: value } }));
+    setSavedSection(null);
+  };
+
+  const updateCostTracking = <K extends keyof AISettings["costTracking"]>(key: K, value: AISettings["costTracking"][K]) => {
+    setAiSettings((prev) => ({ ...prev, costTracking: { ...prev.costTracking, [key]: value } }));
+    setSavedSection(null);
+  };
+
+  const addMcpServer = () => {
+    if (!newMcpName.trim() || !newMcpUrl.trim()) return;
+    const next = [...mcpServers, { name: newMcpName.trim(), url: newMcpUrl.trim(), enabled: true }];
+    setMcpServers(next);
+    saveStoredServers(next);
+    setNewMcpName("");
+    setNewMcpUrl("");
+  };
+
+  const removeMcpServer = (name: string) => {
+    const next = mcpServers.filter((s) => s.name !== name);
+    setMcpServers(next);
+    saveStoredServers(next);
+  };
+
+  const toggleMcpServer = (name: string, enabled: boolean) => {
+    const next = mcpServers.map((s) => (s.name === name ? { ...s, enabled } : s));
+    setMcpServers(next);
+    saveStoredServers(next);
+  };
+
+  const updateMcpAuthToken = (name: string, token: string) => {
+    saveServerAuth(name, { ...getServerAuth(name), token });
+  };
+
+  const testMcpConnection = async (server: StoredMCPServer) => {
+    const auth = getServerAuth(server.name);
+    const info = await connectServer({
+      name: server.name,
+      transport: "sse",
+      url: server.url,
+      enabled: server.enabled,
+      ...(auth.token ? { headers: { [auth.headerName || "Authorization"]: auth.token } } : {}),
+    });
+    if (info.status === "connected") toast.success(`Connected to "${server.name}" — ${info.tools.length} tool(s) found.`);
+    else if (info.status === "needs-auth") toast.error(`"${server.name}" needs authorization — add a token below.`);
+    else toast.error(`Could not connect to "${server.name}": ${info.error ?? "unknown error"}`);
+  };
+
+  const toggleHookTemplate = (id: string, enabled: boolean) => {
+    const next = enabled ? [...new Set([...enabledHookIds, id])] : enabledHookIds.filter((h) => h !== id);
+    setEnabledHookIdsState(next);
+    setEnabledHookTemplateIds(next);
+  };
+
+  const generateDlwayMd = async () => {
+    if (!aiSettings.apiKey.trim() || aiSettings.provider !== "anthropic") {
+      toast.error("Add an Anthropic API key above first.");
+      return;
+    }
+    setGeneratingMemory(true);
+    try {
+      const files = getWorkspace().files;
+      const tree = Object.keys(files).sort().slice(0, 300).join("\n");
+      const response = await streamRequest(
+        {
+          apiKey: aiSettings.apiKey,
+          model: aiSettings.agentMode.defaultModel || DEFAULT_MODEL,
+          system: [{ type: "text", text: "You write concise DLWAY.md project-memory files: structure, conventions, build/run notes, key files. Markdown only, no preamble." }],
+          messages: [
+            {
+              role: "user",
+              content: `Draft a DLWAY.md for this project (${getWorkspace().projectName}) from its file tree:\n\n${tree}`,
+            },
+          ],
+          tools: [],
+          maxTokens: 2048,
+        },
+        NOOP_LOOP_CALLBACKS,
+        new AbortController().signal,
+      );
+      const text = response.content
+        .filter((b: { type: string }) => b.type === "text")
+        .map((b: { text: string }) => b.text)
+        .join("\n")
+        .trim();
+      if (!text) {
+        toast.error("Model returned no content.");
+        return;
+      }
+      await applyWorkspaceChangesAsync({ "DLWAY.md": text });
+      toast.success("Generated DLWAY.md at the project root.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to generate DLWAY.md");
+    } finally {
+      setGeneratingMemory(false);
+    }
   };
 
   const themeOptions: { value: string; label: string; icon: typeof Sun }[] = [
@@ -699,6 +837,230 @@ export function SettingsPanel({
                 onClick={saveAIProviderSettings}
               >
                 Save Copilot Settings
+              </Button>
+            </div>
+          </Card>
+
+          {/* Agent Mode */}
+          <Card className="p-6">
+            <div className="flex items-center justify-between mb-5">
+              <h3 className="text-sm font-semibold">Agent Mode</h3>
+              {savedSection === "ai" && <span className="text-[10px] text-primary">Saved</span>}
+            </div>
+            <div className="grid gap-3">
+              <label className="flex items-center justify-between gap-3 rounded border border-studio-border bg-muted px-3 py-2">
+                <span className="text-xs text-muted-foreground">Enable agent mode (tool-use loop)</span>
+                <Switch
+                  checked={aiSettings.agentMode.enabled}
+                  onCheckedChange={(value) => updateAgentMode("enabled", value)}
+                />
+              </label>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[10px] text-muted-foreground uppercase tracking-wider">Permission mode</label>
+                  <select
+                    value={aiSettings.agentMode.permissionMode}
+                    onChange={(e) => updateAgentMode("permissionMode", e.target.value as AISettings["agentMode"]["permissionMode"])}
+                    className="mt-1 w-full h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
+                  >
+                    <option value="ask">Ask before every mutation</option>
+                    <option value="auto-edits">Auto-approve edits, ask for execution</option>
+                    <option value="auto-all">Auto-approve everything</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[10px] text-muted-foreground uppercase tracking-wider">Default model</label>
+                  <select
+                    value={aiSettings.agentMode.defaultModel}
+                    onChange={(e) => updateAgentMode("defaultModel", e.target.value)}
+                    className="mt-1 w-full h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
+                  >
+                    {ANTHROPIC_MODELS.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[10px] text-muted-foreground uppercase tracking-wider">Max iterations per turn</label>
+                  <input
+                    type="number"
+                    min={5}
+                    max={50}
+                    value={aiSettings.agentMode.maxIterationsPerTurn}
+                    onChange={(e) => updateAgentMode("maxIterationsPerTurn", Math.min(50, Math.max(5, Number(e.target.value) || 25)))}
+                    className="mt-1 w-full h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-muted-foreground uppercase tracking-wider">Effort</label>
+                  <select
+                    value={aiSettings.agentMode.effort}
+                    onChange={(e) => updateAgentMode("effort", e.target.value as AISettings["agentMode"]["effort"])}
+                    className="mt-1 w-full h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
+                  >
+                    <option value="low">Low — cheapest, fastest</option>
+                    <option value="medium">Medium — balanced</option>
+                    <option value="high">High — most capable, priciest</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="text-[10px] text-muted-foreground uppercase tracking-wider">
+                  User memory (applied across every project)
+                </label>
+                <Textarea
+                  value={aiSettings.userMemory}
+                  onChange={(e) => updateAISetting("userMemory", e.target.value)}
+                  placeholder="Personal preferences the agent should always follow, in any project."
+                  className="mt-1 min-h-[72px] bg-muted border-studio-border text-xs"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <Button size="sm" variant="secondary" className="h-8 text-xs gap-1.5" onClick={generateDlwayMd} disabled={generatingMemory}>
+                  <Wand2 className="h-3 w-3" /> {generatingMemory ? "Generating…" : "Generate DLWAY.md"}
+                </Button>
+                <Button size="sm" className="h-8 text-xs" onClick={saveAIProviderSettings}>
+                  Save Copilot Settings
+                </Button>
+              </div>
+            </div>
+          </Card>
+
+          {/* Cost Controls */}
+          <Card className="p-6">
+            <div className="flex items-center justify-between mb-5">
+              <h3 className="text-sm font-semibold">Cost Controls</h3>
+            </div>
+            <div className="grid gap-3">
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[10px] text-muted-foreground uppercase tracking-wider">Daily budget (USD)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={0.5}
+                    value={aiSettings.costTracking.dailyBudget ?? ""}
+                    onChange={(e) => updateCostTracking("dailyBudget", e.target.value === "" ? null : Math.max(0, Number(e.target.value)))}
+                    placeholder="Unlimited"
+                    className="mt-1 w-full h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-muted-foreground uppercase tracking-wider">Monthly budget (USD)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={aiSettings.costTracking.monthlyBudget ?? ""}
+                    onChange={(e) => updateCostTracking("monthlyBudget", e.target.value === "" ? null : Math.max(0, Number(e.target.value)))}
+                    placeholder="Unlimited"
+                    className="mt-1 w-full h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="text-[10px] text-muted-foreground uppercase tracking-wider">
+                  Warning threshold ({aiSettings.costTracking.warningThreshold}%)
+                </label>
+                <Slider
+                  value={[aiSettings.costTracking.warningThreshold]}
+                  min={50}
+                  max={100}
+                  step={5}
+                  onValueChange={([v]) => updateCostTracking("warningThreshold", v)}
+                  className="mt-2"
+                />
+              </div>
+              <div className="rounded border border-studio-border bg-muted px-3 py-2 text-xs text-muted-foreground space-y-0.5">
+                <p>Today: {dailyUsage.turns} turns, ${dailyUsage.estimatedCostUsd.toFixed(4)}</p>
+                <p>This month: ${monthlyUsageUsd.toFixed(2)}</p>
+              </div>
+              <Button size="sm" className="h-8 text-xs justify-self-start" onClick={saveAIProviderSettings}>
+                Save Copilot Settings
+              </Button>
+            </div>
+          </Card>
+
+          {/* Hooks */}
+          <Card className="p-6">
+            <div className="flex items-center justify-between mb-5">
+              <h3 className="text-sm font-semibold">Hooks</h3>
+            </div>
+            <p className="text-xs text-muted-foreground mb-3">
+              Built-in templates that run automatically around tool calls. For custom hooks, add a{" "}
+              <code className="bg-muted px-1 rounded">## Hooks</code> section to your project&apos;s DLWAY.md.
+            </p>
+            <div className="grid gap-2">
+              {BUILTIN_HOOK_TEMPLATES.map((tmpl) => (
+                <label key={tmpl.id} className="flex items-center justify-between gap-3 rounded border border-studio-border bg-muted px-3 py-2">
+                  <span className="text-xs text-muted-foreground">{tmpl.label}</span>
+                  <Switch
+                    checked={enabledHookIds.includes(tmpl.id)}
+                    onCheckedChange={(value) => toggleHookTemplate(tmpl.id, value)}
+                  />
+                </label>
+              ))}
+            </div>
+          </Card>
+
+          {/* MCP Servers */}
+          <Card className="p-6">
+            <div className="flex items-center justify-between mb-5">
+              <h3 className="text-sm font-semibold flex items-center gap-1.5">
+                <Plug className="h-3.5 w-3.5" /> MCP Servers
+              </h3>
+            </div>
+            <p className="text-xs text-muted-foreground mb-3">
+              Connect external tool servers over SSE. Auth tokens are stored only in this browser, never in project files.
+            </p>
+            <div className="grid gap-2 mb-3">
+              {mcpServers.length === 0 && <p className="text-xs text-muted-foreground italic">No servers configured.</p>}
+              {mcpServers.map((server) => (
+                <div key={server.name} className="rounded border border-studio-border bg-muted px-3 py-2 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium truncate">{server.name}</p>
+                      <p className="text-[10px] text-muted-foreground truncate">{server.url}</p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Switch checked={server.enabled} onCheckedChange={(value) => toggleMcpServer(server.name, value)} />
+                      <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => testMcpConnection(server)}>
+                        <Plug className="h-3 w-3" />
+                      </Button>
+                      <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => removeMcpServer(server.name)}>
+                        <Trash2 className="h-3 w-3" />
+                      </Button>
+                    </div>
+                  </div>
+                  <input
+                    type="password"
+                    placeholder="Auth token (optional)"
+                    defaultValue={getServerAuth(server.name).token ?? ""}
+                    onBlur={(e) => updateMcpAuthToken(server.name, e.target.value)}
+                    className="w-full h-7 rounded border border-studio-border bg-background px-2 text-[11px] outline-none focus:border-primary"
+                  />
+                </div>
+              ))}
+            </div>
+            <div className="grid sm:grid-cols-[1fr_2fr_auto] gap-2">
+              <input
+                value={newMcpName}
+                onChange={(e) => setNewMcpName(e.target.value)}
+                placeholder="Name"
+                className="h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
+              />
+              <input
+                value={newMcpUrl}
+                onChange={(e) => setNewMcpUrl(e.target.value)}
+                placeholder="https://server/sse"
+                className="h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
+              />
+              <Button size="sm" className="h-8 text-xs" onClick={addMcpServer}>
+                Add
               </Button>
             </div>
           </Card>

@@ -85,9 +85,10 @@ async function anthropic(settings: AISettings, messages: ChatMessage[]) {
       model: settings.model,
       system,
       messages: chatMessages,
-      max_tokens: settings.maxTokens ?? 2048,
+      max_tokens: settings.maxTokens ?? 8192,
       stream: true,
-      temperature: settings.temperature ?? 0.2,
+      // Current Claude models (Opus 4.x, Sonnet 5, Haiku 4.5) reject
+      // temperature/top_p/top_k with a 400 — never send sampling params here.
     }),
   });
 
