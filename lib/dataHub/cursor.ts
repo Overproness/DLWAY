@@ -5,6 +5,7 @@ import type { RowIndex } from "./rowIndex";
 import type { TableRef, DatabaseRowsResult } from "@/lib/database/types";
 import { getBlob } from "./storage";
 import type { CursorDataSource } from "./types";
+import Papa from "papaparse";
 
 export interface DatasetCursor {
   totalRows: number;
@@ -19,18 +20,23 @@ export async function openCursor(
   blobKey: string,
   headers: string[],
   index: RowIndex,
-  parseLine: (line: string) => DataHubCell[],
 ): Promise<DatasetCursor> {
   const file = await getBlob(blobKey);
 
   if (!file) throw new Error(`Dataset blob missing: ${blobKey}`);
 
   const getRows = async (start: number, end: number) => {
-    const byteStart = index.offsets[start+1] ?? 0;
-    const byteEnd = index.offsets[end+1] ?? file.size;
+    const byteStart = index.offsets[start + 1] ?? 0;
+    const byteEnd = index.offsets[end + 1] ?? file.size;
     const slice = file.slice(byteStart, byteEnd);
     const text = await slice.text();
-    return text.split("\n").filter(Boolean).map(parseLine);
+    const result = Papa.parse<string[]>(text, { skipEmptyLines: true });
+    return result.data.map((row) =>
+      row.map((cell) => {
+        const n = Number(cell);
+        return isNaN(n) || cell === "" ? cell : n;
+      }),
+    );
   };
 
   return {
@@ -70,32 +76,5 @@ export function openDatabaseCursor(
 export async function openCursorForSource(
   source: CursorDataSource,
 ): Promise<DatasetCursor> {
-  function splitCSVLine(line: string): string[] {
-    const result: string[] = [];
-    let inQuote = false;
-    let current = "";
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (ch === '"') {
-        inQuote = !inQuote;
-        continue;
-      }
-      if (ch === "," && !inQuote) {
-        result.push(current.trim());
-        current = "";
-        continue;
-      }
-      current += ch;
-    }
-    result.push(current.trim());
-    return result;
-  }
-
-  // replace the default parseLine used in openCursorForSource:
-  const parseLine = (line: string): (string | number)[] =>
-    splitCSVLine(line).map((cell) => {
-      const n = Number(cell);
-      return isNaN(n) || cell === "" ? cell : n;
-    });
-  return openCursor(source.blobKey, source.headers, source.rowIndex, parseLine);
+  return openCursor(source.blobKey, source.headers, source.rowIndex);
 }

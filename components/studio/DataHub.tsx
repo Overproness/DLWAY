@@ -42,6 +42,7 @@ import {
   ShieldCheck,
   Save,
   Workflow,
+  Trash2,
 } from "lucide-react";
 import type {
   DatabaseConnectionPublic,
@@ -53,42 +54,21 @@ import type {
   TableRef,
 } from "@/lib/database/types";
 import type { DataRegistry, DataSource, LoadedFile } from "@/lib/dataHub/types";
+import Papa from "papaparse";
 
 // ─── CSV Parser ─────────────────────────────────────────────────────────────
 function parseCSV(text: string): {
   headers: string[];
   rows: (string | number)[][];
 } {
-  const lines = text.split(/\r?\n/).filter(Boolean);
-  if (!lines.length) return { headers: [], rows: [] };
-  const splitCSVLine = (line: string): string[] => {
-    const result: string[] = [];
-    let inQuote = false;
-    let current = "";
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (ch === '"') {
-        inQuote = !inQuote;
-        continue;
-      }
-      if (ch === "," && !inQuote) {
-        result.push(current.trim());
-        current = "";
-        continue;
-      }
-      current += ch;
-    }
-    result.push(current.trim());
-    return result;
-  };
-  const headers = splitCSVLine(lines[0]);
-  const rows = lines.slice(1).map((line) => {
-    return splitCSVLine(line).map((cell) => {
+  const result = Papa.parse<string[]>(text, { skipEmptyLines: true });
+  const [headers, ...dataRows] = result.data;
+  const rows = dataRows.map((row) =>
+    row.map((cell) => {
       const n = Number(cell);
       return isNaN(n) || cell === "" ? cell : n;
-    });
-  });
-
+    }),
+  );
   return { headers, rows };
 }
 
@@ -96,13 +76,15 @@ function parseTSV(text: string): {
   headers: string[];
   rows: (string | number)[][];
 } {
-  const lines = text.split(/\r?\n/).filter(Boolean);
-  if (!lines.length) return { headers: [], rows: [] };
-  const headers = lines[0].split("\t").map((h) => h.trim());
-  const rows = lines.slice(1).map((line) =>
-    line.split("\t").map((cell) => {
-      const n = Number(cell.trim());
-      return isNaN(n) || cell.trim() === "" ? cell.trim() : n;
+  const result = Papa.parse<string[]>(text, {
+    delimiter: "\t",
+    skipEmptyLines: true,
+  });
+  const [headers, ...dataRows] = result.data;
+  const rows = dataRows.map((row) =>
+    row.map((cell) => {
+      const n = Number(cell);
+      return isNaN(n) || cell === "" ? cell : n;
     }),
   );
   return { headers, rows };
@@ -294,6 +276,16 @@ export function DataHubView({
   const [databaseBusy, setDatabaseBusy] = useState(false);
   const [databaseStatus, setDatabaseStatus] = useState<string>("");
   const [projectAssets, setProjectAssets] = useState<ProjectAsset[]>([]);
+
+  // Track imported tables per connection
+  const [importedTableKeys, setImportedTableKeys] = useState<Set<string>>(
+    new Set(),
+  );
+
+  // Helper to build a unique key for a table within a connection
+  const tableKey = useCallback((connectionId: string, ref: TableRef) => {
+    return `${connectionId}::${tableDisplayName(ref)}`;
+  }, []);
 
   useEffect(() => {
     const syncAssets = () => {
@@ -507,118 +499,178 @@ export function DataHubView({
     [databaseApi, toast],
   );
 
-  const registerDatabaseDataset = useCallback(async () => {
-    if (!selectedConnectionId || !selectedTable || !databasePreview) return;
-    setDatabaseBusy(true);
-    setDatabaseStatus("Registering dataset...");
-    try {
-      const tokenResult = await databaseApi<{
-        binding: DatabaseDatasetBinding;
-        token: string;
-      }>("/api/studio/database/datasets/token", {
-        method: "POST",
-        body: JSON.stringify({
-          connectionId: selectedConnectionId,
-          tableRef: selectedTable.ref,
-          rowCountEstimate:
-            databasePreview.rowCountEstimate ??
-            selectedTable.rowCountEstimate ??
-            null,
-          previewLimit: databasePreview.rows.length,
-        }),
-      });
-      const id = tokenResult.binding.serverDatasetId;
-      const name = tableDisplayName(selectedTable.ref);
-      const source: DataSource = {
-        access: "inline",
-        id,
-        name,
-        headers: databasePreview.headers,
-        rows: databasePreview.rows,
-        records: databasePreview.records,
-        parsed: {
-          headers: databasePreview.headers,
-          rows: databasePreview.rows,
-        },
-        format: "database",
-        size: 0,
-        addedAt: Date.now(),
-        sourceKind: "databaseQuery",
-        connectionId: selectedConnectionId,
-        serverDatasetId: id,
-        tableRef: selectedTable.ref,
-        queryBacked: true,
-        rowCountEstimate:
-          databasePreview.rowCountEstimate ??
-          selectedTable.rowCountEstimate ??
-          null,
-        databaseToken: tokenResult.token,
-      };
-      const safeSource = { ...source, databaseToken: undefined };
-      const asset = upsertAsset({
-        id,
-        type: "dataSource",
-        name,
-        status: "ready",
-        module: "dataHub",
-        metadata: {
+  // ─── New generalized import function ──────────────────────────────────────
+  const importDatabaseTable = useCallback(
+    async (connectionId: string, table: TableMeta) => {
+      const key = tableKey(connectionId, table.ref);
+      if (importedTableKeys.has(key)) {
+        toast({
+          title: "Already imported",
+          description: `${tableDisplayName(table.ref)} is already in your files.`,
+        });
+        return null;
+      }
+
+      setDatabaseBusy(true);
+      setDatabaseStatus(`Importing ${tableDisplayName(table.ref)}...`);
+      try {
+        // Fetch preview if not already cached for this table
+        const preview = await databaseApi<DatabaseRowsResult>(
+          `/api/studio/database/connections/${connectionId}/preview`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              tableRef: table.ref,
+              limit: 200,
+              format: "json",
+            }),
+          },
+        );
+
+        const tokenResult = await databaseApi<{
+          binding: DatabaseDatasetBinding;
+          token: string;
+        }>("/api/studio/database/datasets/token", {
+          method: "POST",
+          body: JSON.stringify({
+            connectionId,
+            tableRef: table.ref,
+            rowCountEstimate:
+              preview.rowCountEstimate ?? table.rowCountEstimate ?? null,
+            previewLimit: preview.rows.length,
+          }),
+        });
+
+        const id = tokenResult.binding.serverDatasetId;
+        const name = tableDisplayName(table.ref);
+        const source: DataSource = {
+          access: "inline",
+          id,
+          name,
+          headers: preview.headers,
+          rows: preview.rows,
+          records: preview.records,
+          parsed: { headers: preview.headers, rows: preview.rows },
           format: "database",
-          rowCount: source.rows.length,
-          columnCount: source.headers.length,
-          dataset: safeSource,
+          size: 0,
+          addedAt: Date.now(),
+          sourceKind: "databaseQuery",
+          connectionId,
+          serverDatasetId: id,
+          tableRef: table.ref,
+          queryBacked: true,
+          rowCountEstimate:
+            preview.rowCountEstimate ?? table.rowCountEstimate ?? null,
+          databaseToken: tokenResult.token,
+        };
+        const safeSource = { ...source, databaseToken: undefined };
+
+        const asset = upsertAsset({
+          id,
+          type: "dataSource",
+          name,
+          status: "ready",
+          module: "dataHub",
+          metadata: {
+            format: "database",
+            rowCount: source.rows.length,
+            columnCount: source.headers.length,
+            dataset: safeSource,
+            databaseBinding: tokenResult.binding,
+          },
+        });
+        const assetId = asset?.id || id;
+
+        const loaded: LoadedFile = {
+          id: source.id || genId(),
+          name,
+          file: new File([], `${name}.database`),
+          size: source.size ?? 0,
+          parsed: { headers: source.headers, rows: source.rows },
+          type: "database",
           databaseBinding: tokenResult.binding,
-        },
-      });
-      const assetId = asset?.id || id;
-      setActiveAsset("datasetId", assetId);
-      const loaded: LoadedFile = {
-        id: source.id || genId(),
-        name,
-        file: new File([], `${name}.database`),
-        size: source.size ?? 0,
-        parsed: { headers: source.headers, rows: source.rows },
-        type: "database",
-        databaseBinding: tokenResult.binding,
-        databaseToken: tokenResult.token,
-      };
-      setInternalFiles((prev) => [
-        loaded,
-        ...prev.filter(
-          (file) => file.name !== name || file.type !== "database",
-        ),
-      ]);
-      setSelectedInternalFile(loaded);
-      setHeaders(source.headers);
-      setRows(source.rows);
-      onDataRegistryChange((prev) => ({
-        sources: [
-          source,
-          ...prev.sources.filter((item) => item.id !== assetId),
-        ],
-        activeId: assetId,
-      }));
-      bumpCounter("datasetsLoaded");
-      logActivity(`Connected database dataset ${name}`);
-      setDatabaseStatus("Dataset is active in Studio.");
-      toast({
-        title: "Database dataset ready",
-        description: `${name} is now the active query-backed dataset.`,
-      });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      setDatabaseStatus(message);
-      toast({ title: "Could not register dataset", description: message });
-    } finally {
-      setDatabaseBusy(false);
-    }
-  }, [
-    databaseApi,
-    databasePreview,
-    onDataRegistryChange,
-    selectedConnectionId,
-    selectedTable,
-    toast,
-  ]);
+          databaseToken: tokenResult.token,
+        };
+
+        setInternalFiles((prev) => [
+          loaded,
+          ...prev.filter(
+            (file) => !(file.name === name && file.type === "database"),
+          ),
+        ]);
+
+        onDataRegistryChange((prev) => ({
+          sources: [
+            source,
+            ...prev.sources.filter((item) => item.id !== assetId),
+          ],
+          activeId: assetId,
+        }));
+
+        // Mark as imported
+        setImportedTableKeys((prev) => new Set(prev).add(key));
+
+        bumpCounter("datasetsLoaded");
+        logActivity(`Imported database table ${name}`);
+        toast({
+          title: "Table imported",
+          description: `${name} added to your files.`,
+        });
+        return assetId;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        toast({
+          title: `Could not import ${tableDisplayName(table.ref)}`,
+          description: message,
+        });
+        return null;
+      } finally {
+        setDatabaseBusy(false);
+      }
+    },
+    [databaseApi, onDataRegistryChange, toast, importedTableKeys, tableKey],
+  );
+
+  // ─── Delete connection ─────────────────────────────────────────────────────
+  const deleteConnection = useCallback(
+    async (connectionId: string) => {
+      if (!window.confirm("Are you sure you want to delete this connection?"))
+        return;
+      setDatabaseBusy(true);
+      try {
+        await databaseApi(`/api/studio/database/connections/${connectionId}`, {
+          method: "DELETE",
+        });
+        setDatabaseConnections((prev) =>
+          prev.filter((c) => c.id !== connectionId),
+        );
+        // Remove imported keys for this connection
+        setImportedTableKeys((prev) => {
+          const newSet = new Set(prev);
+          for (const key of newSet) {
+            if (key.startsWith(`${connectionId}::`)) newSet.delete(key);
+          }
+          return newSet;
+        });
+        if (selectedConnectionId === connectionId) {
+          setSelectedConnectionId(null);
+          setDatabaseSchema(null);
+          setSelectedTable(null);
+          setDatabasePreview(null);
+        }
+        toast({
+          title: "Connection deleted",
+          description: "The connection has been removed.",
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        toast({ title: "Could not delete connection", description: message });
+      } finally {
+        setDatabaseBusy(false);
+      }
+    },
+    [databaseApi, selectedConnectionId, toast],
+  );
 
   // Restore lightweight dataset previews from the project manifest. The raw
   // File handle intentionally stays out of the manifest; the saved preview is
@@ -1098,8 +1150,10 @@ export function DataHubView({
 
   useEffect(() => {
     if (selectedInternalFile) {
-      setHeaders(selectedInternalFile.parsed?.headers ?? []);
-      setRows(selectedInternalFile.parsed?.rows ?? []);
+      const h = selectedInternalFile.parsed?.headers ?? [];
+      const r = selectedInternalFile.parsed?.rows ?? [];
+      setHeaders(h);
+      setRows(r);
     }
   }, [selectedInternalFile]);
 
@@ -1324,29 +1378,47 @@ export function DataHubView({
                     </div>
                   ) : (
                     databaseConnections.map((connection) => (
-                      <button
+                      <div
                         key={connection.id}
-                        onClick={() => {
-                          setSelectedConnectionId(connection.id);
-                          setDatabaseSchema(connection.schemaCache ?? null);
-                          setSelectedTable(null);
-                          setDatabasePreview(null);
-                        }}
-                        className={`w-full rounded border px-2 py-2 text-left text-xs transition-colors ${selectedConnectionId === connection.id ? "border-primary/50 bg-primary/10" : "border-studio-border hover:bg-muted/40"}`}
+                        className="flex items-center gap-1"
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate font-medium">
-                            {connection.name}
-                          </span>
-                          {connection.adminMode && (
-                            <ShieldCheck className="h-3.5 w-3.5 text-yellow-400" />
-                          )}
-                        </div>
-                        <div className="mt-1 flex items-center gap-2 text-[10px] text-muted-foreground">
-                          <span>{connection.engine}</span>
-                          <span>{connection.lastTestStatus || "untested"}</span>
-                        </div>
-                      </button>
+                        <button
+                          onClick={() => {
+                            setSelectedConnectionId(connection.id);
+                            setDatabaseSchema(connection.schemaCache ?? null);
+                            setSelectedTable(null);
+                            setDatabasePreview(null);
+                          }}
+                          className={`flex-1 rounded border px-2 py-2 text-left text-xs transition-colors ${
+                            selectedConnectionId === connection.id
+                              ? "border-primary/50 bg-primary/10"
+                              : "border-studio-border hover:bg-muted/40"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate font-medium">
+                              {connection.name}
+                            </span>
+                            {connection.adminMode && (
+                              <ShieldCheck className="h-3.5 w-3.5 text-yellow-400" />
+                            )}
+                          </div>
+                          <div className="mt-1 flex items-center gap-2 text-[10px] text-muted-foreground">
+                            <span>{connection.engine}</span>
+                            <span>
+                              {connection.lastTestStatus || "untested"}
+                            </span>
+                          </div>
+                        </button>
+                        <button
+                          onClick={() => deleteConnection(connection.id)}
+                          className="h-6 w-6 flex items-center justify-center rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive"
+                          title="Delete connection"
+                          disabled={databaseBusy}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     ))
                   )}
                 </div>
@@ -1669,24 +1741,67 @@ export function DataHubView({
                         {schema.name}
                       </div>
                       <div className="space-y-1">
-                        {schema.tables.map((table) => (
-                          <button
-                            key={tableDisplayName(table.ref)}
-                            onClick={() =>
-                              selectedConnectionId &&
-                              void previewDatabaseTable(
-                                selectedConnectionId,
-                                table,
-                              )
-                            }
-                            className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-muted/40 ${selectedTable && tableDisplayName(selectedTable.ref) === tableDisplayName(table.ref) ? "bg-primary/10 text-primary" : "text-muted-foreground"}`}
-                          >
-                            <span className="truncate">{table.ref.name}</span>
-                            <span className="text-[10px] uppercase opacity-60">
-                              {table.ref.kind}
-                            </span>
-                          </button>
-                        ))}
+                        {schema.tables.map((table) => {
+                          const key = tableKey(
+                            selectedConnectionId!,
+                            table.ref,
+                          );
+                          const imported = importedTableKeys.has(key);
+                          return (
+                            <div
+                              key={tableDisplayName(table.ref)}
+                              className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-xs hover:bg-muted/40 ${
+                                selectedTable &&
+                                tableDisplayName(selectedTable.ref) ===
+                                  tableDisplayName(table.ref)
+                                  ? "bg-primary/10 text-primary"
+                                  : "text-muted-foreground"
+                              }`}
+                            >
+                              <button
+                                onClick={() =>
+                                  selectedConnectionId &&
+                                  void previewDatabaseTable(
+                                    selectedConnectionId,
+                                    table,
+                                  )
+                                }
+                                className="flex-1 text-left truncate"
+                              >
+                                {table.ref.name}
+                                <span className="ml-1 text-[10px] uppercase opacity-60">
+                                  {table.ref.kind}
+                                </span>
+                              </button>
+                              <button
+                                disabled={imported || databaseBusy}
+                                onClick={() =>
+                                  selectedConnectionId &&
+                                  void importDatabaseTable(
+                                    selectedConnectionId,
+                                    table,
+                                  )
+                                }
+                                className={`h-5 w-5 flex items-center justify-center rounded ${
+                                  imported
+                                    ? "text-emerald-400"
+                                    : "hover:bg-primary/20 text-primary"
+                                }`}
+                                title={
+                                  imported
+                                    ? "Already imported"
+                                    : "Import into Files"
+                                }
+                              >
+                                {imported ? (
+                                  <CheckCircle className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Upload className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
                   ))
@@ -1707,10 +1822,19 @@ export function DataHubView({
                 <Button
                   size="sm"
                   className="h-7 text-xs gap-1"
-                  disabled={!databasePreview || databaseBusy}
-                  onClick={() => void registerDatabaseDataset()}
+                  disabled={
+                    !selectedTable || !selectedConnectionId || databaseBusy
+                  }
+                  onClick={() => {
+                    if (selectedConnectionId && selectedTable) {
+                      void importDatabaseTable(
+                        selectedConnectionId,
+                        selectedTable,
+                      );
+                    }
+                  }}
                 >
-                  <Database className="h-3 w-3" /> Use in Model Builder
+                  <Database className="h-3 w-3" /> Import Table
                 </Button>
               </div>
 
@@ -2039,14 +2163,16 @@ export function DataHubView({
               </span>
               <span className="font-mono text-[10px]">{dtypes}</span>
             </div>
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-muted-foreground flex items-center gap-1.5">
-                <HardDrive className="h-3 w-3" /> Size
-              </span>
-              <span className="font-mono">
-                {formatBytes(selectedFile.size ?? selectedFile.file.size)}
-              </span>
-            </div>
+            {selectedFile.type !== "database" && (
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-muted-foreground flex items-center gap-1.5">
+                  <HardDrive className="h-3 w-3" /> Size
+                </span>
+                <span className="font-mono">
+                  {formatBytes(selectedFile.size ?? selectedFile.file.size)}
+                </span>
+              </div>
+            )}
             {linkedPipelines.length > 0 && (
               <div className="space-y-1 pt-1">
                 <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">

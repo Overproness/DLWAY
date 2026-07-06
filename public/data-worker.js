@@ -1,33 +1,11 @@
 /* Data Processing Web Worker — CSV/TSV parsing */
+importScripts("papaparse.min.js");
 
 function parseCSV(text) {
-  const lines = text.split(/\r?\n/).filter(Boolean);
-  if (!lines.length) return { headers: [], rows: [] };
-
-  function splitCSVLine(line) {
-    const result = [];
-    let inQuote = false;
-    let current = "";
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (ch === '"') {
-        inQuote = !inQuote;
-        continue;
-      }
-      if (ch === "," && !inQuote) {
-        result.push(current.trim());
-        current = "";
-        continue;
-      }
-      current += ch;
-    }
-    result.push(current.trim());
-    return result;
-  }
-
-  const headers = splitCSVLine(lines[0]);
-  const rows = lines.slice(1).map((line) =>
-    splitCSVLine(line).map((cell) => {
+  const result = Papa.parse(text, { skipEmptyLines: true });
+  const [headers, ...dataRows] = result.data;
+  const rows = dataRows.map((row) =>
+    row.map((cell) => {
       const n = Number(cell);
       return isNaN(n) || cell === "" ? cell : n;
     }),
@@ -36,13 +14,12 @@ function parseCSV(text) {
 }
 
 function parseTSV(text) {
-  const lines = text.split(/\r?\n/).filter(Boolean);
-  if (!lines.length) return { headers: [], rows: [] };
-  const headers = lines[0].split("\t").map((h) => h.trim());
-  const rows = lines.slice(1).map((line) =>
-    line.split("\t").map((cell) => {
-      const n = Number(cell.trim());
-      return isNaN(n) || cell.trim() === "" ? cell.trim() : n;
+  const result = Papa.parse(text, { delimiter: "\t", skipEmptyLines: true });
+  const [headers, ...dataRows] = result.data;
+  const rows = dataRows.map((row) =>
+    row.map((cell) => {
+      const n = Number(cell);
+      return isNaN(n) || cell === "" ? cell : n;
     }),
   );
   return { headers, rows };
@@ -51,29 +28,41 @@ function parseTSV(text) {
 self.onmessage = async (e) => {
   const { type, text, id, operation, headers, rows } = e.data;
   if (type === "index-file") {
-    const { file, delimiter } = e.data; // File is structured-cloneable, transfers without copy
+    const { file, delimiter } = e.data;
     try {
       const offsets = [0];
       let position = 0;
       let rowCount = 0;
+      let inQuote = false;
       const reader = file.stream().getReader();
       const decoder = new TextDecoder();
       let carry = "";
+      let carryStartPos = 0;
+
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
         const text = carry + decoder.decode(value, { stream: true });
-        const textStartPos = position - carry.length; // true file byte offset where `text` begins
-        let idx = 0;
-        while ((idx = text.indexOf("\n", idx)) !== -1) {
-          rowCount++;
-          offsets.push(textStartPos + idx + 1);
-          idx++;
+        const textStartPos = carryStartPos;
+
+        let lastRealNewlineIdx = -1;
+        for (let i = 0; i < text.length; i++) {
+          const ch = text[i];
+          if (ch === '"') {
+            inQuote = !inQuote;
+            continue;
+          }
+          if (ch === "\n" && !inQuote) {
+            rowCount++;
+            offsets.push(textStartPos + i + 1);
+            lastRealNewlineIdx = i;
+          }
         }
-        // keep any partial last line as carry for the next chunk
-        const lastNewline = text.lastIndexOf("\n");
-        carry = lastNewline === -1 ? text : text.slice(lastNewline + 1);
+
+        carry = lastRealNewlineIdx === -1 ? text : text.slice(lastRealNewlineIdx + 1);
+        carryStartPos = lastRealNewlineIdx === -1 ? textStartPos : textStartPos + lastRealNewlineIdx + 1;
         position += value.length;
+
         if (rowCount % 50000 === 0) {
           self.postMessage({ type: "progress", id, rowsIndexed: rowCount });
         }
