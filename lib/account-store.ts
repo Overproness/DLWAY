@@ -21,6 +21,8 @@ import {
   type AuthTokens,
 } from "./auth";
 import { PlanType } from "./plans";
+import type { AgentModeSettings, CostTrackingSettings } from "./copilot/types";
+import { DEFAULT_MODEL } from "./copilot/models";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Section 1 — localStorage utilities (unchanged from original)
@@ -163,22 +165,50 @@ export interface AISettings {
   customSystemPrompt: string;
   includeFileContext: boolean;
   includeConversationHistory: boolean;
+  /** Agent-mode (Claude Code-style tool-use loop) settings — Anthropic only. */
+  agentMode: AgentModeSettings;
+  /** User-level agent instructions, injected across all projects (Phase 6.3). */
+  userMemory: string;
+  /** Spend guardrails for agent-mode usage (Phase 7.3). */
+  costTracking: CostTrackingSettings;
 }
 
+const DEFAULT_AGENT_MODE_SETTINGS: AgentModeSettings = {
+  enabled: true,
+  permissionMode: "ask",
+  maxIterationsPerTurn: 25,
+  effort: "high",
+  defaultModel: DEFAULT_MODEL,
+};
+
+const DEFAULT_COST_TRACKING_SETTINGS: CostTrackingSettings = {
+  dailyBudget: null,
+  monthlyBudget: null,
+  warningThreshold: 80,
+};
+
 export function getAISettings(): AISettings {
-  return readJSON<AISettings>(AI_KEY, {
+  const settings = readJSON<AISettings>(AI_KEY, {
     provider: "anthropic",
     apiKey: "",
     baseUrl: "https://api.openai.com/v1",
     model: "",
-    maxTokens: 2048,
+    maxTokens: 8192,
     temperature: 0.2,
     requestsPerMinute: 12,
     dailyMessageLimit: 200,
     customSystemPrompt: "",
     includeFileContext: true,
     includeConversationHistory: true,
+    agentMode: DEFAULT_AGENT_MODE_SETTINGS,
+    userMemory: "",
+    costTracking: DEFAULT_COST_TRACKING_SETTINGS,
   });
+  // readJSON only shallow-merges, so a settings blob saved before these
+  // nested objects existed would carry an incomplete/absent value.
+  settings.agentMode = { ...DEFAULT_AGENT_MODE_SETTINGS, ...settings.agentMode };
+  settings.costTracking = { ...DEFAULT_COST_TRACKING_SETTINGS, ...settings.costTracking };
+  return settings;
 }
 
 export function saveAISettings(s: AISettings): void {
