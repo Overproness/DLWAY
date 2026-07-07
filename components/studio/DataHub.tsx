@@ -543,6 +543,8 @@ export function DataHubView({
 
         const id = tokenResult.binding.serverDatasetId;
         const name = tableDisplayName(table.ref);
+        const blobKey = `dataset-${id}`;
+        await persistDatasetBlob(blobKey, preview.headers, preview.rows);
         const source: DataSource = {
           access: "inline",
           id,
@@ -562,8 +564,8 @@ export function DataHubView({
           rowCountEstimate:
             preview.rowCountEstimate ?? table.rowCountEstimate ?? null,
           databaseToken: tokenResult.token,
+          blobKey,
         };
-        const safeSource = { ...source, databaseToken: undefined };
 
         const asset = upsertAsset({
           id,
@@ -575,8 +577,8 @@ export function DataHubView({
             format: "database",
             rowCount: source.rows.length,
             columnCount: source.headers.length,
-            dataset: safeSource,
-            databaseBinding: tokenResult.binding,
+            blobKey,
+            schema: { headers: source.headers },
           },
         });
         const assetId = asset?.id || id;
@@ -590,6 +592,7 @@ export function DataHubView({
           type: "database",
           databaseBinding: tokenResult.binding,
           databaseToken: tokenResult.token,
+          blobKey,
         };
 
         setInternalFiles((prev) => [
@@ -766,10 +769,37 @@ export function DataHubView({
   const genId = () =>
     Date.now().toString(36) + Math.random().toString(36).slice(2);
 
+  async function persistDatasetBlob(
+    blobKey: string,
+    headers: string[],
+    rows: (string | number)[][],
+  ) {
+    await storeBlob(
+      blobKey,
+      new Blob([JSON.stringify({ headers, rows })], {
+        type: "application/json",
+      }),
+    );
+  }
+
+  async function persistRowIndexBlob(blobKey: string, rowIndex: RowIndex) {
+    await storeBlob(
+      blobKey,
+      new Blob([JSON.stringify(rowIndex)], {
+        type: "application/json",
+      }),
+    );
+  }
+
   // ─── Emit a LoadedFile (if it has parsed data) to the registry ───────────
   const emitToRegistry = useCallback(
-    (f: LoadedFile, id: string) => {
+    async (f: LoadedFile, id: string) => {
       if (!f.parsed) return;
+      const blobKey = f.blobKey || `dataset-${id}`;
+      if (!f.blobKey) {
+        await persistDatasetBlob(blobKey, f.parsed.headers, f.parsed.rows);
+        f.blobKey = blobKey;
+      }
       const records = f.parsed.rows.map((row) => {
         const rec: Record<string, string | number> = {};
         f.parsed!.headers.forEach((h, i) => {
@@ -788,6 +818,7 @@ export function DataHubView({
         parsed: { headers: f.parsed.headers, rows: f.parsed.rows },
         format: f.type,
         size: f.size ?? f.file.size,
+        blobKey,
         addedAt: Date.now(),
       };
       const asset = upsertAsset({
@@ -802,7 +833,8 @@ export function DataHubView({
           size: f.size ?? f.file.size,
           rowCount: source.rows.length,
           columnCount: source.headers.length,
-          dataset: source,
+          blobKey,
+          schema: { headers: f.parsed.headers },
         },
       });
       const assetId = asset?.id || id;
@@ -844,6 +876,8 @@ export function DataHubView({
 
           // 2. Build row index via worker
           const index = await indexFile(file);
+          const rowIndexKey = `${blobKey}.rowIndex`;
+          await persistRowIndexBlob(rowIndexKey, index);
 
           // 3. Extract first 200 rows for preview
           const byteEnd = index.offsets[200] ?? file.size;
@@ -865,6 +899,7 @@ export function DataHubView({
             folderPath: folder,
             headers: previewData.headers,
             blobKey,
+            rowIndexKey,
             rowIndex: index,
             totalRows: index.totalRows,
             format: isCsv ? "csv" : "tsv",
@@ -890,8 +925,9 @@ export function DataHubView({
               size: file.size,
               rowCount: source.totalRows,
               columnCount: source.headers.length,
-              dataset: source, // safe to store cursor source (no blobKey leakage)
-              blobKey, // needed for deletion
+              blobKey,
+              rowIndexKey,
+              schema: { headers: source.headers },
             },
           });
           setActiveAsset("datasetId", asset?.id || id);
@@ -907,6 +943,7 @@ export function DataHubView({
             parsed: previewData, // only first 200 rows
             cursorBacked: true,
             blobKey,
+            rowIndexKey,
             rowIndex: index,
           };
           setInternalFiles((prev) => {
@@ -993,7 +1030,10 @@ export function DataHubView({
         return [...prev, loaded];
       });
       if (loaded.parsed) {
-        emitToRegistry(loaded, id);
+        const blobKey = `dataset-${id}`;
+        await persistDatasetBlob(blobKey, loaded.parsed.headers, loaded.parsed.rows);
+        loaded.blobKey = blobKey;
+        await emitToRegistry(loaded, id);
         bumpCounter("datasetsLoaded");
         logActivity(`Loaded dataset ${file.name}`);
       }
@@ -1094,6 +1134,20 @@ export function DataHubView({
     setIsLoading(false);
   };
 
+  function formatFileName(name: string, maxBaseChars = 5): string {
+    const dotIndex = name.lastIndexOf(".");
+    if (dotIndex === -1) {
+      // No extension, just truncate to maxBaseChars + '…'
+      return name.length > maxBaseChars
+        ? name.slice(0, maxBaseChars) + "…"
+        : name;
+    }
+    const base = name.slice(0, dotIndex);
+    const ext = name.slice(dotIndex); // includes dot
+    if (base.length <= maxBaseChars) return name; // no truncation needed
+    return base.slice(0, maxBaseChars) + "…" + ext;
+  }
+
   // ─── Fallback input handler ───────────────────────────────────────────────
   const handleInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
@@ -1161,8 +1215,11 @@ export function DataHubView({
     const fileToRemove = internalFiles.find(
       (f) => f.name === name && f.folder === folder,
     );
-    if (fileToRemove?.cursorBacked && fileToRemove.blobKey) {
+    if (fileToRemove?.blobKey) {
       deleteBlob(fileToRemove.blobKey).catch(() => {});
+    }
+    if (fileToRemove?.rowIndexKey) {
+      deleteBlob(fileToRemove.rowIndexKey).catch(() => {});
     }
     setInternalFiles((prev) =>
       prev.filter((f) => !(f.name === name && f.folder === folder)),
@@ -2066,7 +2123,10 @@ export function DataHubView({
                   ) : (
                     <FileText className="h-3.5 w-3.5 shrink-0" />
                   )}
-                  <span className="truncate">{f.name}</span>
+                  <span className="truncate" title={f.name}>
+                    {formatFileName(f.name)}
+                  </span>
+
                   {f.folder && (
                     <span className="text-[9px] text-muted-foreground/40 shrink-0 truncate max-w-[40px]">
                       {f.folder}/

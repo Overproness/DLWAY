@@ -27,6 +27,7 @@ export interface LoadedFile {
   // Cursor support
   cursorBacked?: boolean;
   blobKey?: string;
+  rowIndexKey?: string;
   rowIndex?: RowIndex;
 }
 
@@ -37,6 +38,8 @@ interface BaseDataSourceFields {
   name: string;
   folderPath?: string;
   format?: string;
+  blobKey?: string;
+  rowIndexKey?: string;
   sourceKind?: "file" | "databaseQuery";
   connectionId?: string;
   serverDatasetId?: string;

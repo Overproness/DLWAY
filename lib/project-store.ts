@@ -128,6 +128,7 @@ const RECENTS_KEY = "studio:recentProjects";
 const SESSION_KEY = "studio:lastSession";
 const MANIFEST_KEY_PREFIX = "studio:projectManifest:";
 const SCHEMA_VERSION = 1;
+const MAX_MANIFEST_BYTES = 4.5 * 1024 * 1024;
 const MAX_ACTIVITY = 100;
 
 const canUseStorage = () => typeof window !== "undefined";
@@ -255,10 +256,26 @@ function writeManifest(project: StudioProject, notify = true): StudioProject {
   );
   if (canUseStorage()) {
     try {
-      localStorage.setItem(manifestKey(next.id), JSON.stringify(next));
+      const serialized = JSON.stringify(next);
+      if (new Blob([serialized]).size <= MAX_MANIFEST_BYTES) {
+        localStorage.setItem(manifestKey(next.id), serialized);
+      } else {
+        console.warn(
+          `Project manifest for ${next.id} is too large to store in localStorage.`,
+        );
+        window.dispatchEvent(
+          new CustomEvent("studio:manifestWriteFailed", {
+            detail: { projectId: next.id },
+          }),
+        );
+      }
     } catch (err) {
       console.warn(`Project manifest write failed for ${next.id}:`, err);
-      window.dispatchEvent(new CustomEvent("studio:manifestWriteFailed", { detail: { projectId: next.id } }));
+      window.dispatchEvent(
+        new CustomEvent("studio:manifestWriteFailed", {
+          detail: { projectId: next.id },
+        }),
+      );
     }
   }
   if (notify) notifyProjectChanged(next);

@@ -47,6 +47,7 @@
     DataRegistry,
     DataSource,
     ParsedDataset,
+    RowIndex,
   } from "@/lib/dataHub/types";
   import {
     getWorkspace,
@@ -56,6 +57,7 @@
   import { getProfile } from "@/lib/account-store";
   import type { OnMount } from "@monaco-editor/react";
   import { useAccountStore } from "@/lib/account-store";
+  import { getBlob, storeBlob } from "@/lib/dataHub/storage";
   import {
     getActiveProject,
     subscribeProject,
@@ -75,6 +77,29 @@
   const cmdKey = isMac ? "⌘" : "Ctrl";
   const shiftKey = "⇧";
   const altKey = isMac ? "⌥" : "Alt";
+
+  function buildRecordsFromRows(
+    headers: string[],
+    rows: (string | number)[][],
+  ): Record<string, string | number>[] {
+    return rows.map((row) => {
+      const record: Record<string, string | number> = {};
+      headers.forEach((header, index) => {
+        record[header] = row[index];
+      });
+      return record;
+    });
+  }
+
+  async function readJsonBlob<T>(blobKey: string): Promise<T | null> {
+    const blob = await getBlob(blobKey);
+    if (!blob) return null;
+    try {
+      return JSON.parse(await blob.text()) as T;
+    } catch {
+      return null;
+    }
+  }
 
   type StudioView =
     | "projects"
@@ -307,7 +332,9 @@
     { id: "settings", icon: Settings, label: `Settings (${cmdKey},)` },
   ];
 
-  function dataSourceFromAsset(asset: ProjectAsset): DataSource | null {
+  async function dataSourceFromAsset(
+    asset: ProjectAsset,
+  ): Promise<DataSource | null> {
     if (
       asset.type !== "dataSource" &&
       asset.type !== "dataset" &&
@@ -315,49 +342,117 @@
     ) {
       return null;
     }
-    const dataset = asset.metadata.dataset as Partial<DataSource> | undefined;
-    if (
-      !dataset ||
-      dataset.access === "cursor" ||
-      !Array.isArray(dataset.headers) ||
-      !Array.isArray((dataset as { rows?: unknown }).rows) ||
-      !Array.isArray((dataset as { records?: unknown }).records)
-    ) {
-      // Cursor-backed sources pass through as-is below; bail out of the
-      // inline-shape checks here since they don't apply.
-      if (dataset?.access === "cursor") {
-        return dataset as DataSource;
+    const legacyDataset = asset.metadata.dataset as Partial<DataSource> | undefined;
+    if (legacyDataset) {
+      if (
+        legacyDataset.access === "cursor" ||
+        !Array.isArray(legacyDataset.headers) ||
+        !Array.isArray((legacyDataset as { rows?: unknown }).rows) ||
+        !Array.isArray((legacyDataset as { records?: unknown }).records)
+      ) {
+        if (legacyDataset?.access === "cursor") {
+          return legacyDataset as DataSource;
+        }
+        return null;
       }
-      return null;
+      return {
+        access: "inline",
+        id: asset.id,
+        name: asset.name,
+        folderPath: legacyDataset.folderPath,
+        format: legacyDataset.format,
+        size: legacyDataset.size,
+        headers: legacyDataset.headers as string[],
+        rows: (legacyDataset as { rows: (string | number)[][] }).rows,
+        records: (legacyDataset as { records: Record<string, string | number>[] })
+          .records,
+        sourceKind: legacyDataset.sourceKind,
+        connectionId: legacyDataset.connectionId,
+        serverDatasetId: legacyDataset.serverDatasetId,
+        tableRef: legacyDataset.tableRef,
+        queryBacked: legacyDataset.queryBacked,
+        rowCountEstimate: legacyDataset.rowCountEstimate,
+        databaseToken: legacyDataset.databaseToken,
+        parsed: (legacyDataset as { parsed?: ParsedDataset }).parsed,
+        inferredSchema: legacyDataset.inferredSchema,
+        addedAt: legacyDataset.addedAt || asset.createdAt,
+      };
     }
+
+    const metadata = asset.metadata as Record<string, unknown>;
+    const blobKey = typeof metadata.blobKey === "string" ? metadata.blobKey : null;
+    if (!blobKey) return null;
+
+    const format = typeof metadata.format === "string" ? metadata.format : undefined;
+    const folderPath =
+      typeof metadata.folderPath === "string" ? metadata.folderPath : undefined;
+    const size = typeof metadata.size === "number" ? metadata.size : undefined;
+    const rowCountEstimate =
+      typeof metadata.rowCount === "number" ? metadata.rowCount : undefined;
+    const schema = metadata.schema as { headers?: unknown } | undefined;
+    const headers = Array.isArray(schema?.headers)
+      ? schema.headers.filter((header): header is string => typeof header === "string")
+      : [];
+    const rowIndexKey =
+      typeof metadata.rowIndexKey === "string" ? metadata.rowIndexKey : null;
+
+    if (rowIndexKey) {
+      const rowIndex = await readJsonBlob<RowIndex>(rowIndexKey);
+      if (!rowIndex || !Array.isArray(rowIndex.offsets) || !headers.length) {
+        return null;
+      }
+      return {
+        access: "cursor",
+        id: asset.id,
+        name: asset.name,
+        folderPath,
+        format,
+        size,
+        headers,
+        blobKey,
+        rowIndexKey,
+        rowIndex,
+        totalRows:
+          typeof rowCountEstimate === "number"
+            ? rowCountEstimate
+            : rowIndex.totalRows,
+        addedAt: asset.createdAt,
+      };
+    }
+
+    const payload = await readJsonBlob<{ headers?: unknown; rows?: unknown }>(blobKey);
+    if (!payload) return null;
+    const restoredHeaders = Array.isArray(payload.headers)
+      ? payload.headers.filter((header): header is string => typeof header === "string")
+      : headers;
+    const rows = Array.isArray(payload.rows)
+      ? (payload.rows as (string | number)[][])
+      : [];
+    if (!restoredHeaders.length) return null;
+
     return {
       access: "inline",
       id: asset.id,
       name: asset.name,
-      folderPath: dataset.folderPath,
-      format: dataset.format,
-      size: dataset.size,
-      headers: dataset.headers as string[],
-      rows: (dataset as { rows: (string | number)[][] }).rows,
-      records: (dataset as { records: Record<string, string | number>[] })
-        .records,
-      sourceKind: dataset.sourceKind,
-      connectionId: dataset.connectionId,
-      serverDatasetId: dataset.serverDatasetId,
-      tableRef: dataset.tableRef,
-      queryBacked: dataset.queryBacked,
-      rowCountEstimate: dataset.rowCountEstimate,
-      databaseToken: dataset.databaseToken,
-      parsed: (dataset as { parsed?: ParsedDataset }).parsed,
-      inferredSchema: dataset.inferredSchema,
-      addedAt: dataset.addedAt || asset.createdAt,
+      folderPath,
+      format,
+      size,
+      headers: restoredHeaders,
+      rows,
+      records: buildRecordsFromRows(restoredHeaders, rows),
+      parsed: { headers: restoredHeaders, rows },
+      blobKey,
+      addedAt: asset.createdAt,
     };
   }
 
-  function dataRegistryFromProject(project: StudioProject | null): DataRegistry {
+  async function dataRegistryFromProject(
+    project: StudioProject | null,
+  ): Promise<DataRegistry> {
     if (!project) return { sources: [], activeId: null };
-    const sources = Object.values(project.assets)
-      .map(dataSourceFromAsset)
+    const sources = (
+      await Promise.all(Object.values(project.assets).map(dataSourceFromAsset))
+    )
       .filter((source): source is DataSource => source !== null)
       .filter((source) => project.assets[source.id].status !== "archived")
       .sort((a, b) => b.addedAt - a.addedAt);
@@ -417,11 +512,17 @@
       activeId: null,
     });
     useEffect(() => {
-      const syncProjectData = (project: StudioProject | null) => {
-        setDataRegistry(dataRegistryFromProject(project));
+      let cancelled = false;
+      const syncProjectData = async (project: StudioProject | null) => {
+        const nextRegistry = await dataRegistryFromProject(project);
+        if (!cancelled) {
+          setDataRegistry(nextRegistry);
+        }
       };
-      syncProjectData(getActiveProject());
-      return subscribeProject(syncProjectData);
+      void syncProjectData(getActiveProject());
+      return subscribeProject((project) => {
+        void syncProjectData(project);
+      });
     }, []);
     const activeDataset = useMemo<DataSource | null>(
       () =>
@@ -442,14 +543,23 @@
         setDataRegistry((previous) => {
           const source = previous.sources.find((item) => item.id === datasetId);
           if (!source || source.access !== "inline") return previous;
+          const blobKey = source.blobKey || `dataset-${datasetId}`;
+          if (!source.blobKey) {
+            void storeBlob(
+              blobKey,
+              new Blob([JSON.stringify({ headers: parsed.headers, rows: parsed.rows })], {
+                type: "application/json",
+              }),
+            );
+          }
           const updated: DataSource = {
             ...source,
             headers: parsed.headers,
             rows: parsed.rows,
             records,
             parsed,
+            blobKey,
           };
-          const safeSource = { ...updated, databaseToken: undefined };
           upsertAsset({
             id: updated.id,
             type: "dataSource",
@@ -460,7 +570,8 @@
               format: updated.format,
               rowCount: updated.rows.length,
               columnCount: updated.headers.length,
-              dataset: safeSource,
+              blobKey,
+              schema: { headers: updated.headers },
             },
           });
           return {
