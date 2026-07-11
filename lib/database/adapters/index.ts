@@ -24,6 +24,9 @@ import {
   normalizeOffset,
   quoteSqlIdentifier,
 } from "../security";
+import { mssqlAdapter } from "./mssql";
+import { httpAdapter } from "./http";
+import { vectorAdapter } from "./vector";
 
 function displayTable(ref: TableRef): string {
   return [ref.database, ref.schema, ref.name].filter(Boolean).join(".");
@@ -529,6 +532,9 @@ const adapters: Record<DatabaseEngine, DatabaseAdapter> = {
   mongodb: mongoAdapter,
   snowflake: snowflakeAdapter,
   bigquery: bigQueryAdapter,
+  mssql: mssqlAdapter,
+  http: httpAdapter,
+  vector: vectorAdapter,
 };
 
 export function getDatabaseAdapter(engine: DatabaseEngine): DatabaseAdapter {

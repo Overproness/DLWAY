@@ -4,15 +4,38 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
-import { useDataWorker } from "@/hooks/use-data-worker";
+import { useFormatParser } from "@/hooks/use-format-parser";
 import { bumpCounter, logActivity, useAccountStore } from "@/lib/account-store";
-import { storeBlob, deleteBlob } from "@/lib/dataHub/storage";
+import { storeBlob, deleteBlob, getBlob } from "@/lib/dataHub/storage";
 import { openCursorForSource } from "@/lib/dataHub/cursor";
 import {
   INLINE_THRESHOLD_BYTES,
   RowIndex,
   CursorDataSource,
+  type DataHubCell,
+  type InlineDataSource,
 } from "@/lib/dataHub/types";
+import { shouldSpillInline, INLINE_SPILL_PREVIEW_ROWS } from "@/lib/dataHub/inlineSpill";
+import { detectFileFormat } from "@/lib/dataHub/formats/detectFile";
+import {
+  getFormat,
+  allFormats,
+  acceptInputAttribute,
+  acceptPickerTypes,
+} from "@/lib/dataHub/formats/registry";
+import "@/lib/dataHub/formats";
+import { dispatchTabularParse } from "@/lib/dataHub/workers/tabularDispatch";
+import { delimiterForFormat } from "@/lib/dataHub/lineCursorFormat";
+import { splitEntryPath, archiveBaseName, joinFolderPath } from "@/lib/dataHub/archivePath";
+import { buildManifestTable, type ManifestRowInput } from "@/lib/dataHub/parse/manifestRows";
+import { parseDatasetViaPyodide } from "@/lib/dataHub/pyodideBridge";
+import type { MediaMeta } from "@/hooks/use-format-parser";
+import { DropZone } from "@/components/studio/datahub/DropZone";
+import { ImportQueue, type ImportQueueItem } from "@/components/studio/datahub/ImportQueue";
+import { PreviewRouter } from "@/components/studio/datahub/PreviewRouter";
+import { StorageManager } from "@/components/studio/datahub/StorageManager";
+import { FormatMatrix } from "@/components/studio/datahub/FormatMatrix";
+import type { DroppedFile } from "@/lib/dataHub/dropEntries";
 import {
   getActiveProject,
   markDependentsStale,
@@ -54,92 +77,6 @@ import type {
 } from "@/lib/database/types";
 import type { DataRegistry, DataSource, LoadedFile } from "@/lib/dataHub/types";
 
-// ─── CSV Parser ─────────────────────────────────────────────────────────────
-function parseCSV(text: string): {
-  headers: string[];
-  rows: (string | number)[][];
-} {
-  const lines = text.split(/\r?\n/).filter(Boolean);
-  if (!lines.length) return { headers: [], rows: [] };
-  const splitCSVLine = (line: string): string[] => {
-    const result: string[] = [];
-    let inQuote = false;
-    let current = "";
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (ch === '"') {
-        inQuote = !inQuote;
-        continue;
-      }
-      if (ch === "," && !inQuote) {
-        result.push(current.trim());
-        current = "";
-        continue;
-      }
-      current += ch;
-    }
-    result.push(current.trim());
-    return result;
-  };
-  const headers = splitCSVLine(lines[0]);
-  const rows = lines.slice(1).map((line) => {
-    return splitCSVLine(line).map((cell) => {
-      const n = Number(cell);
-      return isNaN(n) || cell === "" ? cell : n;
-    });
-  });
-
-  return { headers, rows };
-}
-
-function parseTSV(text: string): {
-  headers: string[];
-  rows: (string | number)[][];
-} {
-  const lines = text.split(/\r?\n/).filter(Boolean);
-  if (!lines.length) return { headers: [], rows: [] };
-  const headers = lines[0].split("\t").map((h) => h.trim());
-  const rows = lines.slice(1).map((line) =>
-    line.split("\t").map((cell) => {
-      const n = Number(cell.trim());
-      return isNaN(n) || cell.trim() === "" ? cell.trim() : n;
-    }),
-  );
-  return { headers, rows };
-}
-
-function parseJSONTable(text: string): {
-  headers: string[];
-  rows: (string | number)[][];
-} {
-  const parsed = JSON.parse(text);
-  const source = Array.isArray(parsed)
-    ? parsed
-    : Object.values(parsed || {}).find((value) => Array.isArray(value)) || [
-        parsed,
-      ];
-  const records = (source as unknown[]).filter(
-    (value) => value && typeof value === "object" && !Array.isArray(value),
-  ) as Record<string, unknown>[];
-  const headers = Array.from(
-    new Set(records.flatMap((record) => Object.keys(record))),
-  );
-  const rows = records.map((record) =>
-    headers.map((header) => {
-      const value = record[header];
-      if (typeof value === "number") return value;
-      if (typeof value === "string") {
-        const n = Number(value);
-        return Number.isNaN(n) || value.trim() === "" ? value : n;
-      }
-      if (typeof value === "boolean") return value ? "true" : "false";
-      if (value == null) return "";
-      return JSON.stringify(value);
-    }),
-  );
-  return { headers, rows };
-}
-
 function detectDtype(col: (string | number)[]): string {
   const nums = col.filter((v) => typeof v === "number" || !isNaN(Number(v)));
   if (nums.length === col.length) return "float64";
@@ -154,6 +91,11 @@ function formatBytes(bytes: number): string {
 }
 
 const MAX_READ_BYTES = 50 * 1024 * 1024; // 50 MB guard to avoid reading huge files into memory.
+const MAX_ARCHIVE_DEPTH = 3; // caps zip-in-zip-in-zip recursion
+
+const supportedFormatLabels = Array.from(
+  new Set([...allFormats().filter((f) => f.capabilities.fullParse).map((f) => f.label), "Database"]),
+);
 
 const databaseEngines: { value: DatabaseEngine; label: string }[] = [
   { value: "postgres", label: "PostgreSQL" },
@@ -162,7 +104,13 @@ const databaseEngines: { value: DatabaseEngine; label: string }[] = [
   { value: "redshift", label: "Redshift" },
   { value: "snowflake", label: "Snowflake" },
   { value: "bigquery", label: "BigQuery" },
+  { value: "mssql", label: "SQL Server" },
+  { value: "http", label: "REST API" },
+  { value: "vector", label: "Vector DB" },
 ];
+
+type HttpAuthMode = "none" | "bearer" | "header" | "basic";
+type VectorProvider = "qdrant" | "chroma" | "pinecone";
 
 interface DatabaseFormState {
   name: string;
@@ -184,12 +132,26 @@ interface DatabaseFormState {
   location: string;
   serviceAccountJson: string;
   privateKey: string;
+  // REST API ("http") connector
+  baseUrl: string;
+  recordsPath: string;
+  paginationStrategy: "none" | "offset" | "page";
+  pageParam: string;
+  limitParam: string;
+  authMode: HttpAuthMode;
+  headerName: string;
+  token: string;
+  // Vector DB connector
+  vectorProvider: VectorProvider;
+  collection: string;
+  namespace: string;
 }
 
 function defaultPort(engine: DatabaseEngine): string {
   if (engine === "postgres" || engine === "redshift") return "5432";
   if (engine === "mysql") return "3306";
   if (engine === "mongodb") return "27017";
+  if (engine === "mssql") return "1433";
   return "";
 }
 
@@ -217,6 +179,17 @@ function initialDatabaseForm(
     location: "",
     serviceAccountJson: "",
     privateKey: "",
+    baseUrl: "",
+    recordsPath: "",
+    paginationStrategy: "none",
+    pageParam: "",
+    limitParam: "",
+    authMode: "none",
+    headerName: "",
+    token: "",
+    vectorProvider: "qdrant",
+    collection: "",
+    namespace: "",
   };
 }
 
@@ -273,9 +246,41 @@ export function DataHubView({
   const [rows, setRows] = useState<(string | number)[][]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
-  const { parseFile: workerParseFile, indexFile } = useDataWorker();
+  const {
+    parseText: workerParseText,
+    parseBinary: workerParseBinary,
+    parseMediaMeta: workerParseMediaMeta,
+    indexFile,
+    extractArchive,
+  } = useFormatParser();
+  const [importQueue, setImportQueue] = useState<ImportQueueItem[]>([]);
+  const hydratedSpillKeysRef = useRef<Set<string>>(new Set());
+
+  const pushQueueItem = useCallback((item: ImportQueueItem) => {
+    setImportQueue((prev) => [...prev, item]);
+  }, []);
+  const updateQueueItem = useCallback(
+    (id: string, patch: Partial<ImportQueueItem>) => {
+      setImportQueue((prev) =>
+        prev.map((it) => (it.id === id ? { ...it, ...patch } : it)),
+      );
+    },
+    [],
+  );
+  const dismissQueueItem = useCallback((id: string) => {
+    setImportQueue((prev) => prev.filter((it) => it.id !== id));
+  }, []);
+  const finishQueueItem = useCallback(
+    (id: string, patch: Partial<ImportQueueItem>) => {
+      updateQueueItem(id, patch);
+      setTimeout(() => dismissQueueItem(id), 4000);
+    },
+    [updateQueueItem, dismissQueueItem],
+  );
   const getValidToken = useAccountStore((state) => state.getValidToken);
   const [databasePanelOpen, setDatabasePanelOpen] = useState(false);
+  const [storageManagerOpen, setStorageManagerOpen] = useState(false);
+  const [formatMatrixOpen, setFormatMatrixOpen] = useState(false);
   const [databaseConnections, setDatabaseConnections] = useState<
     DatabaseConnectionPublic[]
   >([]);
@@ -374,12 +379,26 @@ export function DataHubView({
         projectId: databaseForm.projectId || undefined,
         dataset: databaseForm.dataset || undefined,
         location: databaseForm.location || undefined,
+        baseUrl: databaseForm.baseUrl || undefined,
+        recordsPath: databaseForm.recordsPath || undefined,
+        paginationStrategy:
+          databaseForm.engine === "http" ? databaseForm.paginationStrategy : undefined,
+        pageParam: databaseForm.pageParam || undefined,
+        limitParam: databaseForm.limitParam || undefined,
+        authMode:
+          databaseForm.engine === "http" ? databaseForm.authMode : undefined,
+        headerName: databaseForm.headerName || undefined,
+        vectorProvider:
+          databaseForm.engine === "vector" ? databaseForm.vectorProvider : undefined,
+        collection: databaseForm.collection || undefined,
+        namespace: databaseForm.namespace || undefined,
       };
       const secrets = {
         password: databaseForm.password || undefined,
         connectionString: databaseForm.connectionString || undefined,
         serviceAccountJson: databaseForm.serviceAccountJson || undefined,
         privateKey: databaseForm.privateKey || undefined,
+        token: databaseForm.token || undefined,
       };
       const name =
         databaseForm.name.trim() ||
@@ -641,8 +660,53 @@ export function DataHubView({
           const validTypes: LoadedFile["type"][] = [
             "csv",
             "tsv",
+            "psv",
+            "jsonl",
+            "xml",
             "json",
             "txt",
+            "xlsx",
+            "parquet",
+            "arrow",
+            "avro",
+            "sqlite",
+            "pdf",
+            "docx",
+            "rtf",
+            "srt",
+            "vtt",
+            "markdown",
+            "html",
+            "epub",
+            "image",
+            "tiff",
+            "heic",
+            "coco",
+            "voc",
+            "yolo",
+            "labelme",
+            "audio",
+            "video",
+            "geojson",
+            "topojson",
+            "kml",
+            "kmz",
+            "hdf5",
+            "netcdf",
+            "stata",
+            "sas",
+            "mat",
+            "orc",
+            "npy",
+            "npz",
+            "safetensors",
+            "onnx",
+            "tfrecord",
+            "ply",
+            "obj",
+            "stl",
+            "gltf",
+            "glb",
             "binary",
             "database",
           ];
@@ -706,6 +770,50 @@ export function DataHubView({
     });
   }, [internalFiles, dataRegistry.sources]);
 
+  // Rehydrate inline datasets that were too large to persist in full and were
+  // spilled to OPFS (see emitToRegistry / INLINE_MANIFEST_CAP_BYTES). Runs once
+  // per spill key per session — the key is only ever set on sources restored
+  // from a saved project, never on a freshly emitted in-memory source.
+  useEffect(() => {
+    const needsSpillHydration = dataRegistry.sources.filter(
+      (s): s is InlineDataSource =>
+        s.access === "inline" &&
+        !!s.inlineSpillKey &&
+        !hydratedSpillKeysRef.current.has(s.inlineSpillKey),
+    );
+    if (!needsSpillHydration.length) return;
+
+    needsSpillHydration.forEach(async (source) => {
+      const key = source.inlineSpillKey!;
+      hydratedSpillKeysRef.current.add(key);
+      try {
+        const blob = await getBlob(key);
+        if (!blob) return;
+        const full = JSON.parse(await blob.text()) as {
+          headers: string[];
+          rows: DataHubCell[][];
+          records: Record<string, DataHubCell>[];
+        };
+        onDataRegistryChange((prev) => ({
+          ...prev,
+          sources: prev.sources.map((s) =>
+            s.id === source.id
+              ? {
+                  ...s,
+                  headers: full.headers,
+                  rows: full.rows,
+                  records: full.records,
+                  parsed: { headers: full.headers, rows: full.rows },
+                }
+              : s,
+          ),
+        }));
+      } catch {
+        hydratedSpillKeysRef.current.delete(key); // allow retry on next change
+      }
+    });
+  }, [dataRegistry.sources, onDataRegistryChange]);
+
   // Expose stable aliases for the rest of the component
   const loadedFiles = internalFiles;
   const selectedFile = selectedInternalFile;
@@ -730,6 +838,7 @@ export function DataHubView({
         id,
         name: f.name,
         folderPath: f.folder,
+        formatId: f.type,
         headers: f.parsed.headers,
         rows: f.parsed.rows,
         records,
@@ -738,6 +847,33 @@ export function DataHubView({
         size: f.size ?? f.file.size,
         addedAt: Date.now(),
       };
+
+      // Keep the live in-memory registry populated with the FULL dataset —
+      // the manifest cap below only affects what gets persisted to localStorage.
+      onDataRegistryChange((prev) => {
+        const existingIdx = prev.sources.findIndex((s) => s.id === id);
+        const sources =
+          existingIdx >= 0
+            ? prev.sources.map((s, i) => (i === existingIdx ? source : s))
+            : [...prev.sources, source];
+        return { sources, activeId: id };
+      });
+
+      const shouldSpill = shouldSpillInline(source.headers, source.rows);
+      const inlineSpillKey = shouldSpill ? `inline-spill-${id}` : undefined;
+      const persistedDataset: DataSource = shouldSpill
+        ? {
+            ...source,
+            rows: source.rows.slice(0, INLINE_SPILL_PREVIEW_ROWS),
+            records: source.records.slice(0, INLINE_SPILL_PREVIEW_ROWS),
+            parsed: {
+              headers: source.headers,
+              rows: source.rows.slice(0, INLINE_SPILL_PREVIEW_ROWS),
+            },
+            inlineSpillKey,
+          }
+        : source;
+
       const asset = upsertAsset({
         id,
         type: "dataSource",
@@ -750,38 +886,181 @@ export function DataHubView({
           size: f.size ?? f.file.size,
           rowCount: source.rows.length,
           columnCount: source.headers.length,
-          dataset: source,
+          dataset: persistedDataset,
         },
       });
       const assetId = asset?.id || id;
       setActiveAsset("datasetId", assetId);
-      onDataRegistryChange((prev) => {
-        const existingIdx = prev.sources.findIndex((s) => s.id === id);
-        const sources =
-          existingIdx >= 0
-            ? prev.sources.map((s, i) => (i === existingIdx ? source : s))
-            : [...prev.sources, source];
-        return { sources, activeId: assetId };
-      });
+      onDataRegistryChange((prev) => ({ ...prev, activeId: assetId }));
+
+      if (shouldSpill && inlineSpillKey) {
+        hydratedSpillKeysRef.current.add(inlineSpillKey);
+        const payload = JSON.stringify({
+          headers: source.headers,
+          rows: source.rows,
+          records: source.records,
+        });
+        storeBlob(inlineSpillKey, new Blob([payload], { type: "application/json" })).catch(
+          (err) => {
+            toast({
+              title: "Could not save full dataset offline",
+              description: err instanceof Error ? err.message : String(err),
+            });
+          },
+        );
+      }
     },
-    [onDataRegistryChange],
+    [onDataRegistryChange, toast],
   );
 
   // ─── Load file content ────────────────────────────────────────────────────
-  const addFile = useCallback(
-    async (file: File, folder?: string) => {
-      const ext = file.name.split(".").pop()?.toLowerCase() || "";
-      const isCsv = ext === "csv";
-      const isTsv = ext === "tsv";
-      const isJson = ext === "json";
-      const isTxt = ["txt", "md", "log", "py", "js", "ts"].includes(ext);
+  // addFileRef lets the archive branch recurse (unzip -> addFile each entry)
+  // without addFile referencing its own useCallback binding directly.
+  const addFileRef = useRef<
+    (
+      file: File,
+      folder?: string,
+      archiveDepth?: number,
+    ) => Promise<{ loaded: LoadedFile; id: string }>
+  >(null!);
 
-      if (file.size > MAX_READ_BYTES) {
-        // ... existing block
+  const addFile = useCallback(
+    async (
+      file: File,
+      folder?: string,
+      archiveDepth = 0,
+    ): Promise<{ loaded: LoadedFile; id: string }> => {
+      const queueId = genId();
+      pushQueueItem({ id: queueId, name: file.name, status: "reading" });
+
+      const detection = await detectFileFormat(file);
+      if (detection.mismatchWarning) {
+        toast({
+          title: "Format looks different than its extension",
+          description: detection.mismatchWarning,
+        });
+      }
+      const formatId = detection.formatId;
+      const descriptor = getFormat(formatId);
+      const isCsv = formatId === "csv";
+      const isTsv = formatId === "tsv";
+      const isPsv = formatId === "psv";
+      const isJsonl = formatId === "jsonl";
+      const isXml = formatId === "xml";
+      const isJson = formatId === "json";
+      const isTxt = formatId === "txt";
+      const isArchive = formatId === "zip" || formatId === "gzip" || formatId === "tar";
+      const isBinaryTabular =
+        formatId === "xlsx" ||
+        formatId === "parquet" ||
+        formatId === "arrow" ||
+        formatId === "avro" ||
+        formatId === "sqlite" ||
+        formatId === "pdf" ||
+        formatId === "docx" ||
+        formatId === "hdf5" ||
+        formatId === "netcdf" ||
+        formatId === "npy" ||
+        formatId === "npz" ||
+        formatId === "safetensors" ||
+        formatId === "onnx" ||
+        formatId === "ply" ||
+        formatId === "obj" ||
+        formatId === "stl" ||
+        formatId === "gltf" ||
+        formatId === "glb";
+      const isPyodideBridge =
+        formatId === "stata" ||
+        formatId === "sas" ||
+        formatId === "mat" ||
+        formatId === "orc" ||
+        formatId === "tfrecord";
+      const isDocText =
+        formatId === "rtf" || formatId === "srt" || formatId === "vtt" || formatId === "markdown";
+      const isAnnotation =
+        formatId === "coco" || formatId === "voc" || formatId === "yolo" || formatId === "labelme";
+      const isGeoText = formatId === "geojson" || formatId === "topojson";
+      const isMainThreadDoc =
+        formatId === "html" || formatId === "epub" || formatId === "kml" || formatId === "kmz";
+      const isImage = formatId === "image" || formatId === "tiff" || formatId === "heic";
+      const isAudioVideo = formatId === "audio" || formatId === "video";
+      const canCursor = descriptor?.sizeStrategy === "line-cursor";
+
+      if (isArchive) {
+        if (archiveDepth >= MAX_ARCHIVE_DEPTH) {
+          const message = `Archive nesting too deep (max ${MAX_ARCHIVE_DEPTH} levels).`;
+          updateQueueItem(queueId, { status: "error", error: message });
+          return { loaded: null as unknown as LoadedFile, id: "" };
+        }
+        try {
+          updateQueueItem(queueId, { status: "extracting" });
+          const entries = await extractArchive(file, formatId);
+          updateQueueItem(queueId, { status: "parsing" });
+          const baseName = archiveBaseName(file.name);
+          let firstLoaded: LoadedFile | null = null;
+          let firstId = "";
+          for (const entry of entries) {
+            const { dir, base } = splitEntryPath(entry.path);
+            if (!base) continue;
+            const entryFolder = joinFolderPath(folder, baseName, dir);
+            const entryFile = new File([entry.data as BlobPart], base);
+            const result = await addFileRef.current(entryFile, entryFolder, archiveDepth + 1);
+            if (result.loaded && !firstLoaded) {
+              firstLoaded = result.loaded;
+              firstId = result.id;
+            }
+          }
+          finishQueueItem(queueId, { status: "done" });
+          return { loaded: firstLoaded ?? (null as unknown as LoadedFile), id: firstId };
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          updateQueueItem(queueId, { status: "error", error: message });
+          toast({ title: "Failed to extract archive", description: message });
+          return { loaded: null as unknown as LoadedFile, id: "" };
+        }
+      }
+
+      if (file.size > MAX_READ_BYTES && !canCursor && !isBinaryTabular && !isMainThreadDoc && !isPyodideBridge) {
+        const id = genId();
+        const blobKey = `dataset-${id}`;
+        try {
+          await storeBlob(blobKey, file);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          updateQueueItem(queueId, { status: "error", error: message });
+          toast({ title: "Failed to store large file", description: message });
+          return { loaded: null as unknown as LoadedFile, id: "" };
+        }
+        const loaded: LoadedFile = {
+          id,
+          name: file.name,
+          file,
+          folder,
+          size: file.size,
+          type: "binary",
+          blobKey,
+        };
+        setInternalFiles((prev) => {
+          const idx = prev.findIndex(
+            (f) => f.name === file.name && f.folder === folder,
+          );
+          if (idx >= 0) {
+            const next = [...prev];
+            next[idx] = loaded;
+            return next;
+          }
+          return [...prev, loaded];
+        });
+        finishQueueItem(queueId, { status: "done" });
+        toast({
+          title: "Large file stored without preview",
+          description: `${file.name} is ${formatBytes(file.size)}. Only CSV/TSV/JSONL/PSV files preview above ${formatBytes(MAX_READ_BYTES)}.`,
+        });
+        return { loaded, id };
       }
 
       // Determine if we should use cursor for CSV/TSV
-      const useCursor = (isCsv || isTsv) && file.size > INLINE_THRESHOLD_BYTES;
+      const useCursor = canCursor && file.size > INLINE_THRESHOLD_BYTES;
 
       if (useCursor) {
         const id = genId();
@@ -791,19 +1070,21 @@ export function DataHubView({
           await storeBlob(blobKey, file);
 
           // 2. Build row index via worker
-          const index = await indexFile(file);
+          updateQueueItem(queueId, { status: "indexing", progressRows: 0 });
+          const index = await indexFile(file, (doneRows) =>
+            updateQueueItem(queueId, { progressRows: doneRows }),
+          );
 
           // 3. Extract first 200 rows for preview
+          updateQueueItem(queueId, { status: "parsing" });
           const byteEnd = index.offsets[200] ?? file.size;
           const slice = file.slice(0, byteEnd);
           const previewText = await slice.text();
-          const previewData = isCsv
-            ? await workerParseFile(previewText, "csv").catch(() =>
-                parseCSV(previewText),
-              )
-            : await workerParseFile(previewText, "tsv").catch(() =>
-                parseTSV(previewText),
-              );
+          const cursorDelimiter = delimiterForFormat(formatId);
+          const cursorParseOptions = cursorDelimiter ? { delimiter: cursorDelimiter } : undefined;
+          const previewData = await workerParseText(previewText, formatId, cursorParseOptions).catch(
+            () => dispatchTabularParse(formatId, previewText, cursorParseOptions),
+          );
 
           // 4. Create CursorDataSource and emit to registry
           const source: CursorDataSource = {
@@ -811,11 +1092,12 @@ export function DataHubView({
             id,
             name: file.name,
             folderPath: folder,
+            formatId,
             headers: previewData.headers,
             blobKey,
             rowIndex: index,
             totalRows: index.totalRows,
-            format: isCsv ? "csv" : "tsv",
+            format: formatId,
             size: file.size,
             addedAt: Date.now(),
           };
@@ -851,7 +1133,7 @@ export function DataHubView({
             file, // keep reference; size from file.size
             folder,
             size: file.size,
-            type: isCsv ? "csv" : "tsv",
+            type: formatId as LoadedFile["type"],
             parsed: previewData, // only first 200 rows
             cursorBacked: true,
             blobKey,
@@ -874,11 +1156,14 @@ export function DataHubView({
           setRows(previewData.rows); // preview rows for table
           bumpCounter("datasetsLoaded");
           logActivity(`Loaded dataset ${file.name} (cursor mode)`);
+          finishQueueItem(queueId, { status: "done" });
           return { loaded, id };
         } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          updateQueueItem(queueId, { status: "error", error: message });
           toast({
             title: "Failed to load file in cursor mode",
-            description: err instanceof Error ? err.message : String(err),
+            description: message,
           });
           // Cleanup OPFS if failed
           deleteBlob(blobKey).catch(() => {});
@@ -886,69 +1171,218 @@ export function DataHubView({
         }
       }
 
+      // ---------- Media path: stores the file as a blob, then builds a one-row
+      // manifest dataset from its metadata (image dimensions/EXIF, or audio/video
+      // duration/codec/tags). ----------
+      if (isImage || isAudioVideo) {
+        const id = genId();
+        const mediaKey = `media-${id}`;
+        try {
+          updateQueueItem(queueId, { status: "reading" });
+          await storeBlob(mediaKey, file);
+          updateQueueItem(queueId, { status: "parsing" });
+          const meta = await workerParseMediaMeta(file, formatId).catch(() => ({}) as MediaMeta);
+          const manifestRow: ManifestRowInput = {
+            sample_id: id,
+            media_ref: mediaKey,
+            file_name: file.name,
+            folder: folder ?? "",
+            size_bytes: file.size,
+            label: folder ? folder.split("/").pop() || "" : "",
+          };
+          let extraHeaders: string[];
+          if (isImage) {
+            manifestRow.width = meta.width ?? "";
+            manifestRow.height = meta.height ?? "";
+            extraHeaders = ["width", "height", "label"];
+            if (meta.georeferenced) {
+              manifestRow.bbox = meta.bbox ? JSON.stringify(meta.bbox) : "";
+              manifestRow.epsg_code = meta.epsgCode ?? "";
+              extraHeaders = ["width", "height", "bbox", "epsg_code", "label"];
+            }
+          } else {
+            manifestRow.duration_s = meta.durationSec ?? "";
+            manifestRow.sample_rate = meta.sampleRate ?? "";
+            manifestRow.channels = meta.channels ?? "";
+            manifestRow.codec = meta.codec ?? "";
+            manifestRow.title = meta.title ?? "";
+            manifestRow.artist = meta.artist ?? "";
+            extraHeaders = ["duration_s", "sample_rate", "channels", "codec", "title", "artist", "label"];
+          }
+          const { headers, rows } = buildManifestTable([manifestRow], extraHeaders);
+          const loaded: LoadedFile = {
+            id,
+            name: file.name,
+            file,
+            folder,
+            size: file.size,
+            type: formatId as LoadedFile["type"],
+            parsed: { headers, rows },
+          };
+          setInternalFiles((prev) => {
+            const idx = prev.findIndex((f) => f.name === file.name && f.folder === folder);
+            if (idx >= 0) {
+              const next = [...prev];
+              next[idx] = loaded;
+              return next;
+            }
+            return [...prev, loaded];
+          });
+          emitToRegistry(loaded, id);
+          bumpCounter("datasetsLoaded");
+          logActivity(`Loaded dataset ${file.name}`);
+          finishQueueItem(queueId, { status: "done" });
+          return { loaded, id };
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          updateQueueItem(queueId, { status: "error", error: message });
+          toast({ title: "Failed to load media file", description: message });
+          deleteBlob(mediaKey).catch(() => {});
+          return { loaded: null as unknown as LoadedFile, id: "" };
+        }
+      }
+
       // ---------- Inline path (existing) ----------
-      const loaded: LoadedFile = {
-        id: genId(),
-        name: file.name,
-        file,
-        folder,
-        size: file.size,
-        type: isCsv
-          ? "csv"
-          : isTsv
-            ? "tsv"
-            : isJson
-              ? "json"
-              : isTxt
-                ? "txt"
-                : "binary",
-      };
+      try {
+        const isTabularText =
+          isCsv ||
+          isTsv ||
+          isPsv ||
+          isJsonl ||
+          isXml ||
+          isJson ||
+          isDocText ||
+          isAnnotation ||
+          isGeoText;
+        const loaded: LoadedFile = {
+          id: genId(),
+          name: file.name,
+          file,
+          folder,
+          size: file.size,
+          type: isTabularText || isBinaryTabular || isMainThreadDoc || isPyodideBridge
+            ? (formatId as LoadedFile["type"])
+            : isTxt
+              ? "txt"
+              : "binary",
+        };
 
-      if (isCsv || isTsv || isJson || isTxt) {
-        const text = await file.text();
-        loaded.text = text;
-        if (isCsv) {
-          try {
-            loaded.parsed = await workerParseFile(text, "csv");
-          } catch {
-            loaded.parsed = parseCSV(text);
+        if (isTabularText || isTxt) {
+          updateQueueItem(queueId, { status: "parsing" });
+          const text = await file.text();
+          loaded.text = text;
+          if (isTabularText) {
+            const delimiter = delimiterForFormat(formatId);
+            const parseOptions = { delimiter, fileName: file.name };
+            try {
+              loaded.parsed = await workerParseText(text, formatId, parseOptions);
+            } catch {
+              try {
+                loaded.parsed = dispatchTabularParse(formatId, text, parseOptions);
+              } catch {}
+            }
           }
         }
-        if (isTsv) {
+
+        if (isBinaryTabular) {
+          updateQueueItem(queueId, { status: "parsing" });
           try {
-            loaded.parsed = await workerParseFile(text, "tsv");
-          } catch {
-            loaded.parsed = parseTSV(text);
+            const result = await workerParseBinary(
+              file,
+              formatId,
+              { fileName: file.name },
+              (doneRows) => updateQueueItem(queueId, { progressRows: doneRows }),
+            );
+            loaded.parsed = { headers: result.headers, rows: result.rows };
+            if (result.truncated) {
+              toast({
+                title: "Large file — showing a partial import",
+                description: `${file.name} was too large to read in full; only the first rows were imported.`,
+              });
+            }
+          } catch (err) {
+            toast({
+              title: "Failed to parse file",
+              description: err instanceof Error ? err.message : String(err),
+            });
           }
         }
-        if (isJson) {
-          try {
-            loaded.parsed = parseJSONTable(text);
-          } catch {}
-        }
-      }
 
-      const id = genId();
-      setInternalFiles((prev) => {
-        const idx = prev.findIndex(
-          (f) => f.name === file.name && f.folder === folder,
-        );
-        if (idx >= 0) {
-          const next = [...prev];
-          next[idx] = loaded;
-          return next;
+        if (isMainThreadDoc) {
+          updateQueueItem(queueId, { status: "parsing" });
+          try {
+            const { dispatchMainThreadParse } = await import("@/lib/dataHub/parse/mainThreadDispatch");
+            const result = await dispatchMainThreadParse(formatId, file);
+            loaded.parsed = { headers: result.headers, rows: result.rows };
+          } catch (err) {
+            toast({
+              title: "Failed to parse file",
+              description: err instanceof Error ? err.message : String(err),
+            });
+          }
         }
-        return [...prev, loaded];
-      });
-      if (loaded.parsed) {
-        emitToRegistry(loaded, id);
-        bumpCounter("datasetsLoaded");
-        logActivity(`Loaded dataset ${file.name}`);
+
+        if (isPyodideBridge) {
+          updateQueueItem(queueId, { status: "parsing" });
+          try {
+            const buffer = await file.arrayBuffer();
+            const result = await parseDatasetViaPyodide(
+              formatId as "stata" | "sas" | "mat" | "orc" | "tfrecord",
+              buffer,
+              file.name,
+            );
+            loaded.parsed = { headers: result.headers, rows: result.rows };
+          } catch (err) {
+            toast({
+              title: "Failed to parse file",
+              description: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
+
+        const id = genId();
+        setInternalFiles((prev) => {
+          const idx = prev.findIndex(
+            (f) => f.name === file.name && f.folder === folder,
+          );
+          if (idx >= 0) {
+            const next = [...prev];
+            next[idx] = loaded;
+            return next;
+          }
+          return [...prev, loaded];
+        });
+        if (loaded.parsed) {
+          emitToRegistry(loaded, id);
+          bumpCounter("datasetsLoaded");
+          logActivity(`Loaded dataset ${file.name}`);
+        }
+        finishQueueItem(queueId, { status: "done" });
+        return { loaded, id };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        updateQueueItem(queueId, { status: "error", error: message });
+        toast({ title: "Failed to load file", description: message });
+        return { loaded: null as unknown as LoadedFile, id: "" };
       }
-      return { loaded, id };
     },
-    [emitToRegistry, toast, workerParseFile, indexFile, onDataRegistryChange],
+    [
+      emitToRegistry,
+      toast,
+      workerParseText,
+      workerParseBinary,
+      workerParseMediaMeta,
+      indexFile,
+      extractArchive,
+      onDataRegistryChange,
+      pushQueueItem,
+      updateQueueItem,
+      finishQueueItem,
+    ],
   );
+  useEffect(() => {
+    addFileRef.current = addFile;
+  }, [addFile]);
 
   // ─── Open files picker ────────────────────────────────────────────────────
   const handleOpenFiles = async () => {
@@ -958,24 +1392,7 @@ export function DataHubView({
       if (pickerWindow.showOpenFilePicker) {
         const handles = await pickerWindow.showOpenFilePicker({
           multiple: true,
-          types: [
-            {
-              description: "Data Files",
-              accept: {
-                "*/*": [
-                  ".csv",
-                  ".tsv",
-                  ".json",
-                  ".txt",
-                  ".xlsx",
-                  ".npz",
-                  ".parquet",
-                  ".py",
-                  ".md",
-                ],
-              },
-            },
-          ],
+          types: acceptPickerTypes(),
         });
         for (const handle of handles) {
           const file = await handle.getFile();
@@ -1063,6 +1480,27 @@ export function DataHubView({
     e.target.value = "";
   };
 
+  const handleDroppedFiles = useCallback(
+    async (dropped: DroppedFile[]) => {
+      setIsLoading(true);
+      const loadedResults: LoadedFile[] = [];
+      for (const { file, folderPath } of dropped) {
+        const { loaded } = await addFile(file, folderPath);
+        if (loaded) loadedResults.push(loaded);
+      }
+      const firstLoaded = loadedResults[0];
+      if (firstLoaded) {
+        setSelectedInternalFile(firstLoaded);
+        if (firstLoaded.parsed) {
+          setHeaders(firstLoaded.parsed.headers);
+          setRows(firstLoaded.parsed.rows);
+        }
+      }
+      setIsLoading(false);
+    },
+    [addFile],
+  );
+
   const selectFile = (f: LoadedFile) => {
     setSelectedInternalFile(f);
     if (f.parsed) {
@@ -1122,6 +1560,9 @@ export function DataHubView({
     const asset = dataRegistry.sources.find(
       (source) => source.name === name && source.folderPath === folder,
     );
+    if (asset?.access === "inline" && asset.inlineSpillKey) {
+      deleteBlob(asset.inlineSpillKey).catch(() => {});
+    }
     if (asset) removeAsset(asset.id);
     onDataRegistryChange((prev) => {
       const sources = prev.sources.filter(
@@ -1133,89 +1574,6 @@ export function DataHubView({
           : (sources[0]?.id ?? null);
       return { sources, activeId };
     });
-  };
-
-  // ─── Render table or text preview ─────────────────────────────────────────
-  const renderPreview = () => {
-    if (!selectedFile) return null;
-
-    if (
-      selectedFile.type === "csv" ||
-      selectedFile.type === "tsv" ||
-      selectedFile.type === "database" ||
-      (selectedFile.type === "json" && selectedFile.parsed)
-    ) {
-      const displayHeaders = headers.length
-        ? headers
-        : (selectedFile.parsed?.headers ?? []);
-      const displayRows = headers.length
-        ? rows
-        : (selectedFile.parsed?.rows ?? []);
-      const previewRows = displayRows.slice(0, 200);
-      return (
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs font-mono">
-            <thead>
-              <tr className="border-b border-studio-border bg-muted/30">
-                <th className="px-3 py-2 text-left text-muted-foreground font-medium w-10">
-                  #
-                </th>
-                {displayHeaders.map((h) => (
-                  <th
-                    key={h}
-                    className="px-3 py-2 text-left text-muted-foreground font-medium min-w-[80px]"
-                  >
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {previewRows.map((row, i) => (
-                <tr
-                  key={i}
-                  className="border-b border-studio-border hover:bg-studio-line-highlight/50"
-                >
-                  <td className="px-3 py-2 text-muted-foreground/50">{i}</td>
-                  {row.map((cell, j) => (
-                    <td
-                      key={j}
-                      className={`px-3 py-2 ${cell === "NaN" ? "text-destructive font-semibold" : ""}`}
-                    >
-                      {String(cell)}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      );
-    }
-
-    if (selectedFile.type === "json" || selectedFile.type === "txt") {
-      return (
-        <pre className="p-4 text-xs font-mono text-muted-foreground whitespace-pre-wrap break-words">
-          {selectedFile.text?.slice(0, 5000)}
-          {(selectedFile.text?.length ?? 0) > 5000 && "\n\n... (truncated)"}
-        </pre>
-      );
-    }
-
-    return (
-      <div className="flex-1 flex flex-col items-center justify-center text-muted-foreground p-8 gap-3">
-        <FileText className="h-12 w-12 text-muted-foreground/30" />
-        <p className="text-sm font-medium">{selectedFile.name}</p>
-        <p className="text-xs">
-          {formatBytes(selectedFile.file.size)} — Binary file
-        </p>
-        <p className="text-xs text-center max-w-xs">
-          Use Python in the terminal to process this file:
-          <br />
-          <code className="bg-muted px-1 rounded">{`python -c "import numpy as np; d=np.load('${selectedFile.name}')"`}</code>
-        </p>
-      </div>
-    );
   };
 
   const activeHeaders = headers.length
@@ -1413,7 +1771,9 @@ export function DataHubView({
                   </select>
 
                   {databaseForm.engine !== "snowflake" &&
-                    databaseForm.engine !== "bigquery" && (
+                    databaseForm.engine !== "bigquery" &&
+                    databaseForm.engine !== "http" &&
+                    databaseForm.engine !== "vector" && (
                       <div className="grid grid-cols-[1fr_72px] gap-2">
                         <input
                           className={dbInputClass}
@@ -1478,7 +1838,8 @@ export function DataHubView({
                     </>
                   )}
 
-                  {databaseForm.engine === "bigquery" ? (
+                  {databaseForm.engine !== "http" && databaseForm.engine !== "vector" && (
+                  databaseForm.engine === "bigquery" ? (
                     <>
                       <input
                         className={dbInputClass}
@@ -1597,8 +1958,178 @@ export function DataHubView({
                         />
                       )}
                     </>
+                  ))}
+
+                  {databaseForm.engine === "http" && (
+                    <>
+                      <input
+                        className={dbInputClass}
+                        placeholder="Base URL (e.g. https://api.example.com/items)"
+                        value={databaseForm.baseUrl}
+                        onChange={(e) =>
+                          setDatabaseForm((prev) => ({ ...prev, baseUrl: e.target.value }))
+                        }
+                      />
+                      <input
+                        className={dbInputClass}
+                        placeholder="Records path (optional, e.g. data.items)"
+                        value={databaseForm.recordsPath}
+                        onChange={(e) =>
+                          setDatabaseForm((prev) => ({ ...prev, recordsPath: e.target.value }))
+                        }
+                      />
+                      <select
+                        className={dbInputClass}
+                        value={databaseForm.paginationStrategy}
+                        onChange={(e) =>
+                          setDatabaseForm((prev) => ({
+                            ...prev,
+                            paginationStrategy: e.target.value as DatabaseFormState["paginationStrategy"],
+                          }))
+                        }
+                      >
+                        <option value="none">No pagination</option>
+                        <option value="offset">Offset-based (?offset=&limit=)</option>
+                        <option value="page">Page-based (?page=&limit=)</option>
+                      </select>
+                      {databaseForm.paginationStrategy !== "none" && (
+                        <div className="grid grid-cols-2 gap-2">
+                          <input
+                            className={dbInputClass}
+                            placeholder={databaseForm.paginationStrategy === "page" ? "Page param (page)" : "Offset param (offset)"}
+                            value={databaseForm.pageParam}
+                            onChange={(e) =>
+                              setDatabaseForm((prev) => ({ ...prev, pageParam: e.target.value }))
+                            }
+                          />
+                          <input
+                            className={dbInputClass}
+                            placeholder="Limit param (limit)"
+                            value={databaseForm.limitParam}
+                            onChange={(e) =>
+                              setDatabaseForm((prev) => ({ ...prev, limitParam: e.target.value }))
+                            }
+                          />
+                        </div>
+                      )}
+                      <select
+                        className={dbInputClass}
+                        value={databaseForm.authMode}
+                        onChange={(e) =>
+                          setDatabaseForm((prev) => ({ ...prev, authMode: e.target.value as HttpAuthMode }))
+                        }
+                      >
+                        <option value="none">No auth</option>
+                        <option value="bearer">Bearer token</option>
+                        <option value="header">Custom header</option>
+                        <option value="basic">Basic auth</option>
+                      </select>
+                      {databaseForm.authMode === "header" && (
+                        <input
+                          className={dbInputClass}
+                          placeholder="Header name (e.g. X-API-Key)"
+                          value={databaseForm.headerName}
+                          onChange={(e) =>
+                            setDatabaseForm((prev) => ({ ...prev, headerName: e.target.value }))
+                          }
+                        />
+                      )}
+                      {databaseForm.authMode === "basic" ? (
+                        <>
+                          <input
+                            className={dbInputClass}
+                            placeholder="Username"
+                            value={databaseForm.username}
+                            onChange={(e) =>
+                              setDatabaseForm((prev) => ({ ...prev, username: e.target.value }))
+                            }
+                          />
+                          <input
+                            className={dbInputClass}
+                            placeholder="Password"
+                            type="password"
+                            value={databaseForm.password}
+                            onChange={(e) =>
+                              setDatabaseForm((prev) => ({ ...prev, password: e.target.value }))
+                            }
+                          />
+                        </>
+                      ) : (
+                        (databaseForm.authMode === "bearer" || databaseForm.authMode === "header") && (
+                          <input
+                            className={dbInputClass}
+                            placeholder="Token / API key"
+                            type="password"
+                            value={databaseForm.token}
+                            onChange={(e) =>
+                              setDatabaseForm((prev) => ({ ...prev, token: e.target.value }))
+                            }
+                          />
+                        )
+                      )}
+                    </>
                   )}
 
+                  {databaseForm.engine === "vector" && (
+                    <>
+                      <select
+                        className={dbInputClass}
+                        value={databaseForm.vectorProvider}
+                        onChange={(e) =>
+                          setDatabaseForm((prev) => ({
+                            ...prev,
+                            vectorProvider: e.target.value as VectorProvider,
+                          }))
+                        }
+                      >
+                        <option value="qdrant">Qdrant</option>
+                        <option value="chroma">Chroma</option>
+                        <option value="pinecone">Pinecone</option>
+                      </select>
+                      <input
+                        className={dbInputClass}
+                        placeholder={
+                          databaseForm.vectorProvider === "pinecone"
+                            ? "Index host URL (https://your-index-xxxx.svc...pinecone.io)"
+                            : "Base URL (e.g. http://localhost:6333)"
+                        }
+                        value={databaseForm.baseUrl}
+                        onChange={(e) =>
+                          setDatabaseForm((prev) => ({ ...prev, baseUrl: e.target.value }))
+                        }
+                      />
+                      {databaseForm.vectorProvider === "pinecone" ? (
+                        <input
+                          className={dbInputClass}
+                          placeholder="Namespace (optional)"
+                          value={databaseForm.namespace}
+                          onChange={(e) =>
+                            setDatabaseForm((prev) => ({ ...prev, namespace: e.target.value }))
+                          }
+                        />
+                      ) : (
+                        <input
+                          className={dbInputClass}
+                          placeholder="Collection name (optional — leave blank to list all)"
+                          value={databaseForm.collection}
+                          onChange={(e) =>
+                            setDatabaseForm((prev) => ({ ...prev, collection: e.target.value }))
+                          }
+                        />
+                      )}
+                      <input
+                        className={dbInputClass}
+                        placeholder="API key"
+                        type="password"
+                        value={databaseForm.token}
+                        onChange={(e) =>
+                          setDatabaseForm((prev) => ({ ...prev, token: e.target.value }))
+                        }
+                      />
+                    </>
+                  )}
+
+                  {databaseForm.engine !== "http" && databaseForm.engine !== "vector" && (
                   <label className="flex items-center justify-between rounded border border-studio-border px-2 py-1.5 text-xs">
                     <span className="text-muted-foreground">SSL</span>
                     <input
@@ -1612,6 +2143,7 @@ export function DataHubView({
                       }
                     />
                   </label>
+                  )}
                   <label className="flex items-center justify-between rounded border border-studio-border px-2 py-1.5 text-xs">
                     <span className="text-muted-foreground">Admin mode</span>
                     <input
@@ -1805,14 +2337,15 @@ export function DataHubView({
   // ─── Empty state ──────────────────────────────────────────────────────────
   if (loadedFiles.length === 0) {
     return (
-      <div className="flex-1 flex flex-col overflow-hidden">
+      <DropZone onFiles={handleDroppedFiles} className="flex-1 flex flex-col overflow-hidden">
         {renderDatabasePanel()}
+        <ImportQueue items={importQueue} onDismiss={dismissQueueItem} />
         <input
           ref={fileInputRef}
           type="file"
           multiple
           className="hidden"
-          accept=".csv,.tsv,.json,.txt,.xlsx,.npz,.parquet,.py,.md"
+          accept={acceptInputAttribute()}
           onChange={handleInputChange}
         />
         <div className="h-10 border-b border-studio-border bg-studio-panel flex items-center px-4">
@@ -1866,34 +2399,30 @@ export function DataHubView({
             </Button>
           </div>
           <div className="flex flex-wrap gap-1.5 justify-center max-w-sm">
-            {[
-              "CSV",
-              "TSV",
-              "JSON",
-              "Database",
-              "TXT",
-              "Markdown",
-              "Python",
-            ].map((t) => (
+            {supportedFormatLabels.map((t) => (
               <Badge key={t} variant="outline" className="text-[10px] h-5">
                 {t}
               </Badge>
             ))}
           </div>
         </div>
-      </div>
+      </DropZone>
     );
   }
 
   // ─── Loaded state ─────────────────────────────────────────────────────────
   return (
-    <div className="flex-1 flex overflow-hidden">
+    <DropZone onFiles={handleDroppedFiles} className="flex-1 flex overflow-hidden">
       {renderDatabasePanel()}
+      <StorageManager open={storageManagerOpen} onClose={() => setStorageManagerOpen(false)} />
+      <FormatMatrix open={formatMatrixOpen} onClose={() => setFormatMatrixOpen(false)} />
+      <ImportQueue items={importQueue} onDismiss={dismissQueueItem} />
       <input
         ref={fileInputRef}
         type="file"
         multiple
         className="hidden"
+        accept={acceptInputAttribute()}
         onChange={handleInputChange}
       />
 
@@ -1981,6 +2510,18 @@ export function DataHubView({
           >
             <Server className="h-3 w-3" /> Connect database…
           </button>
+          <button
+            onClick={() => setStorageManagerOpen(true)}
+            className="flex items-center gap-1.5 w-full text-left py-2 px-2 text-xs text-muted-foreground/50 hover:text-muted-foreground hover:bg-muted/30 rounded-sm mt-1 border border-dashed border-muted"
+          >
+            <HardDrive className="h-3 w-3" /> Manage local storage…
+          </button>
+          <button
+            onClick={() => setFormatMatrixOpen(true)}
+            className="flex items-center gap-1.5 w-full text-left py-2 px-2 text-xs text-muted-foreground/50 hover:text-muted-foreground hover:bg-muted/30 rounded-sm mt-1 border border-dashed border-muted"
+          >
+            <Table className="h-3 w-3" /> Supported formats…
+          </button>
         </ScrollArea>
       </aside>
 
@@ -2001,13 +2542,22 @@ export function DataHubView({
               </Badge>
             )}
           </div>
-          <Button variant="ghost" size="sm" className="h-7 text-xs gap-1.5">
-            <Filter className="h-3 w-3" /> Filter
-          </Button>
+          <div className="flex items-center gap-3">
+            <Button variant="ghost" size="sm" className="h-7 text-xs gap-1.5">
+              <Filter className="h-3 w-3" /> Filter
+            </Button>
+          </div>
         </div>
 
         {selectedFile ? (
-          <ScrollArea className="flex-1">{renderPreview()}</ScrollArea>
+          <ScrollArea className="flex-1">
+            <PreviewRouter
+              file={selectedFile}
+              headers={headers}
+              rows={rows}
+              formatBytes={formatBytes}
+            />
+          </ScrollArea>
         ) : (
           <div className="flex-1 flex items-center justify-center text-xs text-muted-foreground">
             Select a file from the sidebar to preview it
@@ -2130,6 +2680,6 @@ export function DataHubView({
           </div>
         )}
       </aside>
-    </div>
+    </DropZone>
   );
 }

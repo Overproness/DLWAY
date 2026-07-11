@@ -60,8 +60,8 @@ export function isBlockedHost(host: string): boolean {
 export function getHostCandidates(config: DatabaseConnectionConfig): string[] {
   const hosts = new Set<string>();
   if (config.host) hosts.add(config.host);
-  const uri = config.connectionString;
-  if (uri) {
+  for (const uri of [config.connectionString, config.baseUrl]) {
+    if (!uri) continue;
     try {
       const parsed = new URL(uri);
       if (parsed.hostname) hosts.add(parsed.hostname);
