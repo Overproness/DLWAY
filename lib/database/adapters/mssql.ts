@@ -138,4 +138,41 @@ export const mssqlAdapter: DatabaseAdapter = {
       return rowsFromRecords(result.recordset, meta.columns, meta.rowCountEstimate, offset, limit);
     });
   },
+  async aggregate(ctx, table, spec) {
+    return withMssqlPool(ctx, async (_sql, pool) => {
+      const groupCol = quoteSqlIdentifier(spec.groupBy);
+      const selectParts = [
+        `${groupCol} AS name`,
+        ...spec.measures.map(
+          (m) => `${m.agg.toUpperCase()}(${quoteSqlIdentifier(m.field)}) AS ${quoteSqlIdentifier(m.field)}`,
+        ),
+      ];
+      const sqlText = ensureSingleStatement(
+        `select ${selectParts.join(", ")} from ${buildSqlTableName(table)} group by ${groupCol}`,
+      );
+      const result = await pool.request().query(sqlText);
+      return { rows: result.recordset as Record<string, string | number>[], totalGroups: result.recordset.length };
+    });
+  },
+  async estimatedCount(ctx, table) {
+    return withMssqlPool(ctx, async (_sql, pool) => {
+      // sys.partitions gives a fast approximate row count (heap/clustered index), like
+      // postgres's pg_class.reltuples — falls back to an exact COUNT(*) if unavailable.
+      const result = await pool
+        .request()
+        .input("schema", table.schema || "dbo")
+        .input("name", table.name)
+        .query(
+          `select sum(p.rows) as estimate
+           from sys.partitions p
+           join sys.tables t on p.object_id = t.object_id
+           join sys.schemas s on t.schema_id = s.schema_id
+           where s.name = @schema and t.name = @name and p.index_id in (0, 1)`,
+        );
+      const estimate = result.recordset[0]?.estimate;
+      if (estimate != null) return Number(estimate);
+      const exact = await pool.request().query(`select count(*) as count from ${buildSqlTableName(table)}`);
+      return Number(exact.recordset[0]?.count ?? 0);
+    });
+  },
 };

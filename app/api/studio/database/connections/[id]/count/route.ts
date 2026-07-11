@@ -8,7 +8,7 @@ import { loadConnectionForUser } from "@/lib/database/service";
 export const runtime = "nodejs";
 
 const tableRefSchema = z.object({
-  engine: z.enum(["postgres", "mysql", "mongodb", "redshift", "snowflake", "bigquery"]),
+  engine: z.enum(["postgres", "mysql", "mongodb", "redshift", "snowflake", "bigquery", "mssql", "http", "vector"]),
   kind: z.enum(["table", "view", "collection"]),
   database: z.string().optional(),
   schema: z.string().optional(),

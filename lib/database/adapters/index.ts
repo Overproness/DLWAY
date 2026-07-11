@@ -27,6 +27,8 @@ import {
 import { mssqlAdapter } from "./mssql";
 import { httpAdapter } from "./http";
 import { vectorAdapter } from "./vector";
+import { sqlAggregate, sqlEstimatedCount, type SqlClient } from "./sql-shared";
+import { mongoAggregate, mongoEstimatedCount } from "./mongodb";
 
 function displayTable(ref: TableRef): string {
   return [ref.database, ref.schema, ref.name].filter(Boolean).join(".");
@@ -169,6 +171,12 @@ function makePostgresAdapter(engine: "postgres" | "redshift"): DatabaseAdapter {
         return rowsFromRecords(result.rows, meta.columns, meta.rowCountEstimate, offset, limit);
       });
     },
+    async aggregate(ctx, table, spec) {
+      return withPostgresClient(ctx, (client) => sqlAggregate(client, table, spec, engine));
+    },
+    async estimatedCount(ctx, table) {
+      return withPostgresClient(ctx, (client) => sqlEstimatedCount(client, table, engine));
+    },
   };
 }
 
@@ -193,6 +201,16 @@ async function withMysqlConnection<T>(ctx: AdapterContext, fn: (connection: any)
   } finally {
     await client.end().catch(() => undefined);
   }
+}
+
+// mysql2's connection.execute() returns a [rows, fields] tuple, not {rows} — adapt it to SqlClient.
+function mysqlSqlClient(connection: any): SqlClient {
+  return {
+    async query(sql, params) {
+      const [rows] = await connection.execute(sql, params);
+      return { rows: rows as Record<string, unknown>[] };
+    },
+  };
 }
 
 const mysqlAdapter: DatabaseAdapter = {
@@ -252,6 +270,12 @@ const mysqlAdapter: DatabaseAdapter = {
       const [rows] = await connection.execute(sql, [limit, offset]);
       return rowsFromRecords(rows as Record<string, unknown>[], meta.columns, meta.rowCountEstimate, offset, limit);
     });
+  },
+  async aggregate(ctx, table, spec) {
+    return withMysqlConnection(ctx, (connection) => sqlAggregate(mysqlSqlClient(connection), table, spec, "mysql"));
+  },
+  async estimatedCount(ctx, table) {
+    return withMysqlConnection(ctx, (connection) => sqlEstimatedCount(mysqlSqlClient(connection), table, "mysql"));
   },
 };
 
@@ -347,6 +371,16 @@ const mongoAdapter: DatabaseAdapter = {
       return rowsFromRecords(cleaned, meta.columns, meta.rowCountEstimate, offset, limit);
     });
   },
+  async aggregate(ctx, table, spec) {
+    return withMongo(ctx, (client) =>
+      mongoAggregate(client.db(table.database || ctx.connection.config.database), table, spec),
+    );
+  },
+  async estimatedCount(ctx, table) {
+    return withMongo(ctx, (client) =>
+      mongoEstimatedCount(client.db(table.database || ctx.connection.config.database), table),
+    );
+  },
 };
 
 async function withSnowflake<T>(ctx: AdapterContext, fn: (connection: any) => Promise<T>): Promise<T> {
@@ -385,6 +419,14 @@ function snowflakeExec(connection: any, sqlText: string, binds: unknown[] = []):
       },
     });
   });
+}
+
+function snowflakeSqlClient(connection: any): SqlClient {
+  return {
+    async query(sql, params) {
+      return { rows: await snowflakeExec(connection, sql, params) };
+    },
+  };
 }
 
 const snowflakeAdapter: DatabaseAdapter = {
@@ -445,6 +487,12 @@ const snowflakeAdapter: DatabaseAdapter = {
       );
       return rowsFromRecords(rows, meta.columns, meta.rowCountEstimate, offset, limit);
     });
+  },
+  async aggregate(ctx, table, spec) {
+    return withSnowflake(ctx, (connection) => sqlAggregate(snowflakeSqlClient(connection), table, spec, "snowflake"));
+  },
+  async estimatedCount(ctx, table) {
+    return withSnowflake(ctx, (connection) => sqlEstimatedCount(snowflakeSqlClient(connection), table, "snowflake"));
   },
 };
 
@@ -522,6 +570,30 @@ const bigQueryAdapter: DatabaseAdapter = {
       location: ctx.connection.config.location,
     });
     return rowsFromRecords(rows as Record<string, unknown>[], meta.columns, meta.rowCountEstimate, offset, limit);
+  },
+  // BigQuery's client uses named @params, not the positional ?/$1 style
+  // sql-shared.ts's SqlClient assumes, so these are implemented directly
+  // against the BigQuery client rather than through the shared SQL helpers.
+  async aggregate(ctx, table, spec) {
+    const { BigQuery } = await import("@google-cloud/bigquery");
+    const client = new BigQuery(bigQueryClient(ctx));
+    const groupCol = quoteSqlIdentifier(spec.groupBy, "`");
+    const selectParts = [
+      `${groupCol} AS name`,
+      ...spec.measures.map(
+        (m) => `${m.agg.toUpperCase()}(${quoteSqlIdentifier(m.field, "`")}) AS ${quoteSqlIdentifier(m.field, "`")}`,
+      ),
+    ];
+    const sql = ensureSingleStatement(
+      `select ${selectParts.join(", ")} from ${buildBigQueryTableName(table, String(ctx.connection.config.projectId || ""))} group by ${groupCol}`,
+    );
+    const [rows] = await client.query({ query: sql, location: ctx.connection.config.location });
+    const typedRows = rows as Record<string, string | number>[];
+    return { rows: typedRows, totalGroups: typedRows.length };
+  },
+  async estimatedCount(ctx, table) {
+    const meta = await this.describeTable(ctx, table);
+    return meta.rowCountEstimate ?? 0;
   },
 };
 
