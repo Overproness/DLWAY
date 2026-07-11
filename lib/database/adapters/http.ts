@@ -102,4 +102,14 @@ export const httpAdapter: DatabaseAdapter = {
     const { columns, rows } = recordsToRows(records);
     return rowsFromRecords(rows, columns, null, offset, limit);
   },
+  // A generic REST endpoint has no query language to push a group-by/count
+  // down into, and no reliable way to know the total record count without
+  // walking every page — rather than return a misleading partial number,
+  // these are refused outright.
+  async aggregate() {
+    throw new Error("Aggregation isn't supported for REST API connections yet.");
+  },
+  async estimatedCount() {
+    throw new Error("Row counts aren't supported for REST API connections yet.");
+  },
 };

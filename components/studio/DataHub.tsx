@@ -86,42 +86,7 @@ import {
   Workflow,
   X,
 } from "lucide-react";
-import Papa from "papaparse";
 import { useCallback, useEffect, useRef, useState } from "react";
-
-// ─── CSV Parser ─────────────────────────────────────────────────────────────
-function parseCSV(text: string): {
-  headers: string[];
-  rows: (string | number)[][];
-} {
-  const result = Papa.parse<string[]>(text, { skipEmptyLines: true });
-  const [headers, ...dataRows] = result.data;
-  const rows = dataRows.map((row) =>
-    row.map((cell) => {
-      const n = Number(cell);
-      return isNaN(n) || cell === "" ? cell : n;
-    }),
-  );
-  return { headers, rows };
-}
-
-function parseTSV(text: string): {
-  headers: string[];
-  rows: (string | number)[][];
-} {
-  const result = Papa.parse<string[]>(text, {
-    delimiter: "\t",
-    skipEmptyLines: true,
-  });
-  const [headers, ...dataRows] = result.data;
-  const rows = dataRows.map((row) =>
-    row.map((cell) => {
-      const n = Number(cell);
-      return isNaN(n) || cell === "" ? cell : n;
-    }),
-  );
-  return { headers, rows };
-}
 
 function parseJSONTable(text: string): {
   headers: string[];

@@ -438,30 +438,27 @@ async function dataSourceFromAsset(
     : [];
   if (!restoredHeaders.length) return null;
 
+  const records: Record<string, string | number>[] = restoredHeaders.length
+    ? rows.map((row) => {
+        const record: Record<string, string | number> = {};
+        restoredHeaders.forEach((header, index) => {
+          record[header] = row[index];
+        });
+        return record;
+      })
+    : [];
+
   return {
     access: "inline",
     id: asset.id,
     name: asset.name,
-    folderPath: dataset.folderPath,
-    format: dataset.format,
-    formatId: dataset.formatId,
-    kind: dataset.kind,
-    size: dataset.size,
-    headers: dataset.headers as string[],
-    rows: (dataset as { rows: (string | number)[][] }).rows,
-    records: (dataset as { records: Record<string, string | number>[] })
-      .records,
-    sourceKind: dataset.sourceKind,
-    connectionId: dataset.connectionId,
-    serverDatasetId: dataset.serverDatasetId,
-    tableRef: dataset.tableRef,
-    queryBacked: dataset.queryBacked,
-    rowCountEstimate: dataset.rowCountEstimate,
-    databaseToken: dataset.databaseToken,
-    parsed: (dataset as { parsed?: ParsedDataset }).parsed,
-    inferredSchema: dataset.inferredSchema,
-    addedAt: dataset.addedAt || asset.createdAt,
-    inlineSpillKey: (dataset as { inlineSpillKey?: string }).inlineSpillKey,
+    folderPath,
+    format,
+    size,
+    headers: restoredHeaders,
+    rows,
+    records,
+    rowCountEstimate,
     blobKey,
     addedAt: asset.createdAt,
   };

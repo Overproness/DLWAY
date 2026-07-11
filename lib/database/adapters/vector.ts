@@ -215,4 +215,36 @@ export const vectorAdapter: DatabaseAdapter = {
     const { columns, rows: tableRows } = vectorRowsToTable(rows);
     return rowsFromRecords(tableRows, columns, null, offset, limit);
   },
+  // No vector DB exposes a SQL-style group-by/aggregate over payload fields
+  // through its REST API, so there's no real "aggregate" to implement here.
+  async aggregate() {
+    throw new Error("Aggregation isn't supported for vector DB connections.");
+  },
+  async estimatedCount(ctx, table) {
+    const provider = ctx.connection.config.vectorProvider;
+    if (provider === "qdrant") {
+      const json = (await fetchJson(ctx, `${baseUrl(ctx)}/collections/${encodeURIComponent(table.name)}`)) as {
+        result?: { points_count?: number };
+      };
+      return json.result?.points_count ?? 0;
+    }
+    if (provider === "chroma") {
+      const id = await chromaResolveCollectionId(ctx, table.name);
+      // Chroma's dedicated count endpoint — verify against your server version
+      // if this returns an unexpected shape (Chroma's REST surface has moved
+      // between v1/v2 across releases).
+      const json = await fetchJson(ctx, `${chromaCollectionsUrl(ctx)}/${id}/count`, { method: "GET" });
+      return typeof json === "number" ? json : ((json as { count?: number })?.count ?? 0);
+    }
+    if (provider === "pinecone") {
+      const namespace = ctx.connection.config.namespace;
+      const json = (await fetchJson(ctx, `${baseUrl(ctx)}/describe_index_stats`, {
+        method: "POST",
+        body: "{}",
+      })) as { totalVectorCount?: number; namespaces?: Record<string, { vectorCount?: number }> };
+      if (namespace) return json.namespaces?.[namespace]?.vectorCount ?? 0;
+      return json.totalVectorCount ?? 0;
+    }
+    throw new Error(`Unknown vector provider: "${provider}"`);
+  },
 };
