@@ -309,9 +309,15 @@ window.addEventListener("message", function(e) {
     URL.revokeObjectURL(url);
   }
   if (e.data === "export-csv") {
+    const escCsv = (v) => {
+      let s = String(v);
+      if (/^[=+\\-@]/.test(s)) s = "'" + s;
+      if (/[",\\n]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
+      return s;
+    };
     const headers = ["name", ...keys];
-    const rows = data.map(d => headers.map(h => d[h] ?? '').join(","));
-    navigator.clipboard.writeText([headers.join(","), ...rows].join("\\n")).catch(() => {});
+    const rows = data.map(d => headers.map(h => escCsv(d[h] ?? '')).join(","));
+    navigator.clipboard.writeText([headers.map(escCsv).join(","), ...rows].join("\\n")).catch(() => {});
   }
 });
 

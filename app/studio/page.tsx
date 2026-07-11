@@ -336,6 +336,8 @@
       name: asset.name,
       folderPath: dataset.folderPath,
       format: dataset.format,
+      formatId: dataset.formatId,
+      kind: dataset.kind,
       size: dataset.size,
       headers: dataset.headers as string[],
       rows: (dataset as { rows: (string | number)[][] }).rows,
@@ -351,6 +353,7 @@
       parsed: (dataset as { parsed?: ParsedDataset }).parsed,
       inferredSchema: dataset.inferredSchema,
       addedAt: dataset.addedAt || asset.createdAt,
+      inlineSpillKey: (dataset as { inlineSpillKey?: string }).inlineSpillKey,
     };
   }
 

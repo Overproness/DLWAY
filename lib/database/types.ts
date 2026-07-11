@@ -26,9 +26,21 @@ export interface DatabaseConnectionConfig {
   projectId?: string;
   dataset?: string;
   location?: string;
-  authMode?: "password" | "connectionString" | "serviceAccount" | "privateKey";
+  authMode?: "password" | "connectionString" | "serviceAccount" | "privateKey" | "none" | "bearer" | "header" | "basic";
   allowPrivateHost?: boolean;
   options?: Record<string, string | number | boolean>;
+  // REST/GraphQL ("http") connector
+  baseUrl?: string;
+  recordsPath?: string;
+  paginationStrategy?: "none" | "offset" | "page";
+  pageParam?: string;
+  limitParam?: string;
+  // Shared HTTP-style auth (http + vector)
+  headerName?: string;
+  // Vector DB connector
+  vectorProvider?: "pinecone" | "qdrant" | "chroma";
+  collection?: string;
+  namespace?: string;
 }
 
 export interface DatabaseConnectionSecret {

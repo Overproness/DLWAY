@@ -12,9 +12,15 @@ window.addEventListener("message", function(e) {
     URL.revokeObjectURL(url);
   }
   if(e.data === "export-csv") {
+    const escCsv = (v) => {
+      let s = String(v);
+      if (/^[=+\\-@]/.test(s)) s = "'" + s;
+      if (/[",\\n]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
+      return s;
+    };
     const headers = ["name",...keys];
-    const rows = data.map(d => headers.map(h => d[h]??'').join(","));
-    const csv = [headers.join(","),...rows].join("\\n");
+    const rows = data.map(d => headers.map(h => escCsv(d[h]??'')).join(","));
+    const csv = [headers.map(escCsv).join(","),...rows].join("\\n");
     navigator.clipboard.writeText(csv).catch(()=>{});
   }
 });`.trim();
