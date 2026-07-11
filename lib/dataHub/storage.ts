@@ -44,3 +44,20 @@ export async function blobSize(key: string): Promise<number> {
   const file = await getBlob(key);
   return file?.size ?? 0;
 }
+
+export interface BlobEntry {
+  key: string;
+  size: number;
+}
+
+/** Lists every blob stored under the DataHub OPFS root, with sizes — used by the storage manager. */
+export async function listBlobs(): Promise<BlobEntry[]> {
+  const dir = await getRoot();
+  const entries: BlobEntry[] = [];
+  for await (const [key, handle] of (dir as unknown as AsyncIterable<[string, FileSystemHandle]>)) {
+    if (handle.kind !== "file") continue;
+    const file = await (handle as FileSystemFileHandle).getFile();
+    entries.push({ key, size: file.size });
+  }
+  return entries;
+}

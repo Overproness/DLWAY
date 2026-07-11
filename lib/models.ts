@@ -39,7 +39,10 @@ export type DatabaseEngine =
   | "mongodb"
   | "redshift"
   | "snowflake"
-  | "bigquery";
+  | "bigquery"
+  | "mssql"
+  | "http"
+  | "vector";
 
 export interface IDatabaseConnection extends Document {
   connectionId: string;
@@ -138,7 +141,7 @@ const DatabaseConnectionSchema = new Schema<IDatabaseConnection>(
     engine: {
       type: String,
       required: true,
-      enum: ["postgres", "mysql", "mongodb", "redshift", "snowflake", "bigquery"],
+      enum: ["postgres", "mysql", "mongodb", "redshift", "snowflake", "bigquery", "mssql", "http", "vector"],
     },
     adminMode: { type: Boolean, default: false },
     config: { type: Schema.Types.Mixed, default: {} },

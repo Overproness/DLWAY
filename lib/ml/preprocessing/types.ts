@@ -9,6 +9,10 @@ export type ColumnType =
   | "string"
   | "boolean"
   | "datetime"  // stored as ISO 8601 string in Column.values
+  | "text"      // long-form free text (documents); string-typed, non-aggregatable
+  | "mediaRef"  // OPFS or archive:// reference to an image/audio/video blob
+  | "geometry"  // GeoJSON geometry, stored as a JSON string
+  | "json"      // arbitrary nested JSON, stored as a JSON string
   | "unknown";
 
 export type CellValue = number | string | boolean | null;

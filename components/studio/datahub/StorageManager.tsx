@@ -1,0 +1,135 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { HardDrive, Trash2, X } from "lucide-react";
+import { listBlobs, deleteBlob, type BlobEntry } from "@/lib/dataHub/storage";
+import { getStorageEstimate, isNearQuota, type StorageEstimate } from "@/lib/dataHub/quota";
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unitIndex = -1;
+  do {
+    value /= 1024;
+    unitIndex++;
+  } while (value >= 1024 && unitIndex < units.length - 1);
+  return `${value.toFixed(1)} ${units[unitIndex]}`;
+}
+
+export function StorageManager({ open, onClose }: { open: boolean; onClose: () => void }) {
+  // null = not loaded yet (distinct from "loaded, zero blobs") so the loading
+  // state can be derived instead of tracked separately.
+  const [blobs, setBlobs] = useState<BlobEntry[] | null>(null);
+  const [estimate, setEstimate] = useState<StorageEstimate | null>(null);
+  const [deletingKey, setDeletingKey] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    const [blobList, storageEstimate] = await Promise.all([listBlobs(), getStorageEstimate()]);
+    setBlobs(blobList.sort((a, b) => b.size - a.size));
+    setEstimate(storageEstimate);
+  }, []);
+
+  useEffect(() => {
+    if (open) void refresh();
+  }, [open, refresh]);
+
+  const handleDelete = useCallback(
+    async (key: string) => {
+      setDeletingKey(key);
+      try {
+        await deleteBlob(key);
+        setBlobs((prev) => (prev ? prev.filter((b) => b.key !== key) : prev));
+        const storageEstimate = await getStorageEstimate();
+        setEstimate(storageEstimate);
+      } finally {
+        setDeletingKey(null);
+      }
+    },
+    [],
+  );
+
+  if (!open) return null;
+
+  const loading = blobs === null;
+  const blobList = blobs ?? [];
+  const totalBlobBytes = blobList.reduce((sum, b) => sum + b.size, 0);
+  const nearQuota = isNearQuota(estimate);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-5">
+      <div className="flex h-[80vh] w-full max-w-2xl flex-col overflow-hidden rounded-lg border border-studio-border bg-studio-panel shadow-2xl">
+        <div className="flex h-12 items-center justify-between border-b border-studio-border px-4">
+          <div className="flex items-center gap-2">
+            <HardDrive className="h-4 w-4 text-primary" />
+            <span className="text-sm font-semibold">Local Storage</span>
+          </div>
+          <button onClick={onClose} className="flex h-7 w-7 items-center justify-center rounded hover:bg-muted">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="border-b border-studio-border p-4">
+          {estimate ? (
+            <>
+              <div className="mb-1.5 flex items-center justify-between text-xs">
+                <span className="text-muted-foreground">
+                  {formatBytes(estimate.usageBytes)} of {formatBytes(estimate.quotaBytes)} used
+                </span>
+                <span className={nearQuota ? "font-medium text-destructive" : "text-muted-foreground"}>
+                  {estimate.usagePercent.toFixed(1)}%
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                <div
+                  className={`h-full rounded-full ${nearQuota ? "bg-destructive" : "bg-primary"}`}
+                  style={{ width: `${Math.min(100, estimate.usagePercent)}%` }}
+                />
+              </div>
+              {nearQuota && (
+                <p className="mt-1.5 text-[11px] text-destructive">
+                  Storage is nearly full — delete unused files below to free up space.
+                </p>
+              )}
+            </>
+          ) : (
+            <p className="text-xs text-muted-foreground">Storage quota is unavailable in this browser.</p>
+          )}
+          <p className="mt-2 text-[11px] text-muted-foreground">
+            {blobList.length} file{blobList.length === 1 ? "" : "s"} ({formatBytes(totalBlobBytes)}) stored for
+            imported datasets. Deleting a file here may break any dataset that still references it until
+            it&apos;s re-imported.
+          </p>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto p-3">
+          {loading ? (
+            <div className="p-4 text-center text-xs text-muted-foreground">Loading…</div>
+          ) : blobList.length === 0 ? (
+            <div className="p-4 text-center text-xs text-muted-foreground">No files stored yet.</div>
+          ) : (
+            <div className="space-y-1">
+              {blobList.map((blob) => (
+                <div
+                  key={blob.key}
+                  className="flex items-center justify-between gap-2 rounded border border-studio-border px-2.5 py-1.5 text-xs"
+                >
+                  <span className="min-w-0 flex-1 truncate font-mono">{blob.key}</span>
+                  <span className="shrink-0 text-muted-foreground">{formatBytes(blob.size)}</span>
+                  <button
+                    onClick={() => void handleDelete(blob.key)}
+                    disabled={deletingKey === blob.key}
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                    title="Delete this file"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
