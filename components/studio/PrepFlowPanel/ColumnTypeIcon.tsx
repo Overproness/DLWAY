@@ -6,6 +6,10 @@ const TYPE_ICONS: Record<ColumnType, string> = {
   string: "T",
   boolean: "B",
   datetime: "t",
+  text: "¶",
+  mediaRef: "▣",
+  geometry: "◇",
+  json: "{}",
   unknown: "?",
 };
 

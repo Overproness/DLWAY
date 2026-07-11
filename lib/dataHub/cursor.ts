@@ -1,11 +1,9 @@
 // lib/dataHub/cursor.ts
 
-import type { DataHubCell } from "./types";
-import type { RowIndex } from "./rowIndex";
-import type { TableRef, DatabaseRowsResult } from "@/lib/database/types";
+import { parseDelimitedRows } from "./parse/csv";
+import { parseJSONLRows } from "./parse/jsonl";
 import { getBlob } from "./storage";
-import type { CursorDataSource } from "./types";
-import Papa from "papaparse";
+import type { CursorDataSource, DataHubCell, RowIndex } from "./types";
 
 export interface DatasetCursor {
   totalRows: number;
@@ -20,6 +18,7 @@ export async function openCursor(
   blobKey: string,
   headers: string[],
   index: RowIndex,
+  parseRows: (text: string) => DataHubCell[][],
 ): Promise<DatasetCursor> {
   const file = await getBlob(blobKey);
 
@@ -30,13 +29,14 @@ export async function openCursor(
     const byteEnd = index.offsets[end + 1] ?? file.size;
     const slice = file.slice(byteStart, byteEnd);
     const text = await slice.text();
-    const result = Papa.parse<string[]>(text, { skipEmptyLines: true });
-    return result.data.map((row) =>
-      row.map((cell) => {
-        const n = Number(cell);
-        return isNaN(n) || cell === "" ? cell : n;
-      }),
-    );
+    return parseRows(text);
+    // const result = Papa.parse<string[]>(text, { skipEmptyLines: true });
+    // return result.data.map((row) =>
+    //   row.map((cell) => {
+    //     const n = Number(cell);
+    //     return isNaN(n) || cell === "" ? cell : n;
+    //   }),
+    // );
   };
 
   return {
@@ -47,34 +47,17 @@ export async function openCursor(
   };
 }
 
-export function openDatabaseCursor(
-  connectionId: string,
-  tableRef: TableRef,
-  headers: string[],
-  totalRows: number,
-  databaseApi: <T>(url: string, init?: RequestInit) => Promise<T>,
-): DatasetCursor {
-  const getRows = async (start: number, end: number) => {
-    const result = await databaseApi<DatabaseRowsResult>(
-      `/api/studio/database/connections/${connectionId}/query-batch`,
-      {
-        method: "POST",
-        body: JSON.stringify({ tableRef, offset: start, limit: end - start }),
-      },
-    );
-    return result.rows;
-  };
-
-  return {
-    totalRows,
-    headers,
-    getRows,
-    getSampleRows: (n: number) => getRows(0, n),
-  };
-}
-
 export async function openCursorForSource(
   source: CursorDataSource,
 ): Promise<DatasetCursor> {
-  return openCursor(source.blobKey, source.headers, source.rowIndex);
+  const formatId = source.formatId ?? source.format ?? "csv";
+  if (formatId === "jsonl") {
+    return openCursor(source.blobKey, source.headers, source.rowIndex, (text) =>
+      parseJSONLRows(text, source.headers),
+    );
+  }
+  const delimiter = formatId === "tsv" ? "\t" : formatId === "psv" ? "|" : ",";
+  return openCursor(source.blobKey, source.headers, source.rowIndex, (text) =>
+    parseDelimitedRows(text, delimiter),
+  );
 }

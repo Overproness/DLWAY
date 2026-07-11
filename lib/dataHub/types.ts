@@ -1,5 +1,8 @@
-import type { TableRef, DatabaseDatasetBinding } from "@/lib/database/types";
+import type { DatabaseDatasetBinding, TableRef } from "@/lib/database/types";
 import type { DatasetSchema } from "@/lib/ml/preprocessing/columnSchema";
+
+/** What a preview/downstream consumer should render for this dataset. Defaults to "tabular" for back-compat. */
+export type DatasetKind = "tabular" | "document" | "manifest" | "tensor" | "geo";
 
 export type DataHubCell = string | number;
 
@@ -21,7 +24,58 @@ export interface LoadedFile {
   parsed?: ParsedDataset;
   size?: number;
   text?: string;
-  type: "csv" | "tsv" | "json" | "txt" | "binary" | "database";
+  type:
+    | "csv"
+    | "tsv"
+    | "psv"
+    | "jsonl"
+    | "xml"
+    | "json"
+    | "txt"
+    | "xlsx"
+    | "parquet"
+    | "arrow"
+    | "avro"
+    | "sqlite"
+    | "pdf"
+    | "docx"
+    | "rtf"
+    | "srt"
+    | "vtt"
+    | "markdown"
+    | "html"
+    | "epub"
+    | "image"
+    | "tiff"
+    | "heic"
+    | "coco"
+    | "voc"
+    | "yolo"
+    | "labelme"
+    | "audio"
+    | "video"
+    | "geojson"
+    | "topojson"
+    | "kml"
+    | "kmz"
+    | "hdf5"
+    | "netcdf"
+    | "stata"
+    | "sas"
+    | "mat"
+    | "orc"
+    | "npy"
+    | "npz"
+    | "safetensors"
+    | "onnx"
+    | "tfrecord"
+    | "ply"
+    | "obj"
+    | "stl"
+    | "gltf"
+    | "glb"
+    | "binary"
+    | "database";
   databaseBinding?: DatabaseDatasetBinding;
   databaseToken?: string;
   // Cursor support
@@ -38,6 +92,10 @@ interface BaseDataSourceFields {
   name: string;
   folderPath?: string;
   format?: string;
+  /** Registry format id (e.g. "csv", "json"); absent on sources created before the format registry. */
+  formatId?: string;
+  /** Drives which preview/downstream affordances apply. Absent means "tabular" (back-compat). */
+  kind?: DatasetKind;
   blobKey?: string;
   rowIndexKey?: string;
   sourceKind?: "file" | "databaseQuery";
@@ -71,6 +129,13 @@ export interface InlineDataSource extends BaseDataSourceFields {
   records: Record<string, DataHubCell>[];
   /** Optional convenience copy – mirrors headers + rows */
   parsed?: ParsedDataset;
+  /**
+   * Set when the full dataset was too large to persist inline in the project
+   * manifest (see INLINE_MANIFEST_CAP_BYTES). `rows`/`records` hold only a
+   * preview; the full data lives in OPFS under this key and is lazily
+   * rehydrated back into the in-memory registry after project load.
+   */
+  inlineSpillKey?: string;
 }
 
 export interface CursorDataSource extends BaseDataSourceFields {

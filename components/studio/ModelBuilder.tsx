@@ -1,5 +1,12 @@
+import { useCallback, useState } from "react";
 import { BuilderCanvas } from "./builder/BuilderCanvas";
-import type { DataSource, DataRegistry } from "@/lib/dataHub/types";
+import { openCursorForSource } from "@/lib/dataHub/cursor";
+import type { DataHubCell, DataSource, DataRegistry } from "@/lib/dataHub/types";
+import { upsertAsset, setActiveAsset } from "@/lib/project-store";
+
+// Cap on how many rows a cursor dataset materializes into — enough for real
+// training without pulling an arbitrarily large file fully into memory.
+const MATERIALIZE_SAMPLE_ROWS = 5000;
 
 interface ModelBuilderViewProps {
   onGenerateCode?: (code: string) => void;
@@ -14,6 +21,8 @@ export function ModelBuilderView({
   onDataRegistryChange,
   sharedDataset,
 }: ModelBuilderViewProps) {
+  const [materializing, setMaterializing] = useState(false);
+
   // Active source from registry, falling back to prop if needed
   const activeSource =
     dataRegistry.sources.find((s) => s.id === dataRegistry.activeId) ?? null;
@@ -36,6 +45,64 @@ export function ModelBuilderView({
     const newId = e.target.value || null;
     onDataRegistryChange((prev) => ({ ...prev, activeId: newId }));
   };
+
+  // Pulls up to MATERIALIZE_SAMPLE_ROWS rows of a cursor-backed dataset fully
+  // into memory as a new inline dataset, so it becomes trainable — cursor
+  // datasets themselves stay unsupported (BuilderCanvas needs rows/records
+  // resolved up front, not paged on demand).
+  const handleMaterializeSample = useCallback(async () => {
+    if (!activeSource || activeSource.access !== "cursor") return;
+    setMaterializing(true);
+    try {
+      const cursor = await openCursorForSource(activeSource);
+      const sampleRows = await cursor.getSampleRows(
+        Math.min(MATERIALIZE_SAMPLE_ROWS, cursor.totalRows),
+      );
+      const records: Record<string, DataHubCell>[] = sampleRows.map((row) => {
+        const record: Record<string, DataHubCell> = {};
+        cursor.headers.forEach((header, index) => {
+          record[header] = row[index];
+        });
+        return record;
+      });
+      const id = `${activeSource.id}-sample-${Date.now().toString(36)}`;
+      const name = `${activeSource.name} (sample)`;
+      const source: DataSource = {
+        access: "inline",
+        id,
+        name,
+        headers: cursor.headers,
+        rows: sampleRows,
+        records,
+        parsed: { headers: cursor.headers, rows: sampleRows },
+        format: activeSource.format,
+        formatId: activeSource.formatId,
+        size: 0,
+        addedAt: Date.now(),
+      };
+      upsertAsset({
+        id,
+        type: "dataSource",
+        name,
+        status: "ready",
+        module: "dataHub",
+        inputs: [activeSource.id],
+        metadata: {
+          format: activeSource.format,
+          rowCount: sampleRows.length,
+          columnCount: cursor.headers.length,
+          dataset: source,
+        },
+      });
+      onDataRegistryChange((prev) => ({
+        sources: [source, ...prev.sources.filter((item) => item.id !== id)],
+        activeId: id,
+      }));
+      setActiveAsset("datasetId", id);
+    } finally {
+      setMaterializing(false);
+    }
+  }, [activeSource, onDataRegistryChange]);
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden">
@@ -60,9 +127,20 @@ export function ModelBuilderView({
           ))}
         </select>
         {activeSource && activeSource.access === "cursor" && (
-          <span className="text-[10px] text-yellow-400">
-            Cursor datasets can't be used in Model Builder yet
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] text-yellow-400">
+              Large datasets can&apos;t be trained on directly —
+            </span>
+            <button
+              onClick={() => void handleMaterializeSample()}
+              disabled={materializing}
+              className="h-6 rounded border border-studio-border px-2 text-[10px] font-medium hover:bg-muted disabled:opacity-50"
+            >
+              {materializing
+                ? "Materializing…"
+                : `Materialize sample (up to ${MATERIALIZE_SAMPLE_ROWS.toLocaleString()} rows)`}
+            </button>
+          </div>
         )}
       </div>
 

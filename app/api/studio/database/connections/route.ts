@@ -17,6 +17,9 @@ const engineSchema = z.enum([
   "redshift",
   "snowflake",
   "bigquery",
+  "mssql",
+  "http",
+  "vector",
 ]);
 
 const connectionInputSchema = z.object({
