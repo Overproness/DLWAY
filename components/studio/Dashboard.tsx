@@ -1,4 +1,3 @@
-// Dashboard.tsx
 import { useState, useCallback, useMemo, useEffect } from "react";
 import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,7 +9,7 @@ import { ChartTypePalette } from "./dashboard/ChartTypePalette";
 import { CanvasWidget } from "./dashboard/CanvasWidget";
 import { openCursorForSource } from "@/lib/dataHub/cursor";
 import type { DataSource, SharedDataset } from "@/lib/dataHub/types";
-import { DataHubCell, DataRegistry } from "@/lib/dataHub/types";
+import { DataHubCell, DataRegistry, CursorDataSource } from "@/lib/dataHub/types";
 import type {
   DashboardWidget,
   Field,
@@ -20,6 +19,8 @@ import {
   aggregateCursorDataset,
   AggregateResult,
 } from "./dashboard/aggregateCursor";
+import { aggregateDatabaseDataset } from "@/components/studio/dashboard/aggregate";
+import { useAccountStore } from "@/lib/account-store";
 
 function inlineToShared(
   source: Extract<DataSource, { access: "inline" }>,
@@ -58,7 +59,7 @@ function detectColType(
   ).length;
   if (numericCount === vals.length) return "float64";
   if (numericCount === 0) return "str";
-  return "mixed";
+  return "str";
 }
 
 const CANVAS_ID = "dashboard-canvas";
@@ -115,20 +116,47 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     });
   }, [widgets, dataRegistry.sources, datasetCache, loadingIds, errorIds]);
 
-  // ── Cursor aggregation cache ─────────────────────────────────────────────────
+  // ── Aggregation cache (cursor + database inline) ──────────────────────────
   const [aggregateCache, setAggregateCache] = useState<
     Record<string, AggregateResult>
   >({});
   const [aggregating, setAggregating] = useState<Set<string>>(new Set());
 
-  // Aggregate cursor datasets when shelves are configured
+  // Database API wrapper (same as DataHub)
+  const getValidToken = useAccountStore((state) => state.getValidToken);
+  const databaseApi = useCallback(
+    async <T,>(url: string, init?: RequestInit): Promise<T> => {
+      const token = await getValidToken();
+      if (!token) throw new Error("Sign in is required.");
+      const res = await fetch(url, {
+        ...init,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+          ...(init?.headers || {}),
+        },
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok)
+        throw new Error(body?.error || `Request failed with ${res.status}`);
+      return body as T;
+    },
+    [getValidToken],
+  );
+
+  // Aggregate cursor or database sources when shelves are configured
   useEffect(() => {
     widgets.forEach((widget) => {
       const source = dataRegistry.sources.find(
         (s) => s.id === widget.datasetId,
       );
-      console.log("[Agg] widget", widget.id, "source access:", source?.access);
-      if (!source || source.access !== "cursor") return;
+      const isDbSource =
+        source?.access === "inline" &&
+        source.queryBacked &&
+        source.connectionId &&
+        source.tableRef;
+      const isCursorSource = source?.access === "cursor";
+      if (!source || (!isDbSource && !isCursorSource)) return;
 
       const groupByField = widget.shelves.columns.find(
         (f) => f.type === "dimension",
@@ -141,43 +169,37 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           .filter((f) => f.type === "measure")
           .map((f) => f.id),
       ];
-      console.log(
-        "[Agg] groupByField:",
-        groupByField,
-        "measureFields:",
-        measureFields,
-      );
-      if (!groupByField || measureFields.length === 0) {
-        console.log("[Agg] → skipping, no valid config");
-        return;
-      }
+      if (!groupByField || measureFields.length === 0) return;
 
       const cacheKey = `${widget.id}:${groupByField}:${measureFields.join(",")}`;
-      console.log(
-        "[Agg] cacheKey:",
-        cacheKey,
-        "already cached:",
-        !!aggregateCache[cacheKey],
-        "already aggregating:",
-        aggregating.has(cacheKey),
-      );
       if (aggregateCache[cacheKey] || aggregating.has(cacheKey)) return;
 
-      console.log("[Agg] → starting aggregation");
       setAggregating((prev) => new Set(prev).add(cacheKey));
-      const controller = new AbortController();
-      aggregateCursorDataset(
-        source,
-        groupByField,
-        measureFields,
-        undefined,
-        controller.signal,
-      )
+
+      const runAggregation = isDbSource
+        ? aggregateDatabaseDataset(
+            source.connectionId!,
+            source.tableRef!,
+            groupByField,
+            measureFields,
+            databaseApi,
+          )
+        : isCursorSource
+          ? aggregateCursorDataset(
+              source as CursorDataSource, // safe because we checked isCursorSource
+              groupByField,
+              measureFields,
+              undefined,
+              undefined,
+            )
+          : Promise.reject(new Error("Unexpected source type for aggregation"));
+
+      runAggregation
         .then((result) =>
           setAggregateCache((prev) => ({ ...prev, [cacheKey]: result })),
         )
         .catch((err) => {
-          console.error("[Dashboard] aggregation failed:", cacheKey, err); // add this
+          console.error("[Dashboard] aggregation failed:", cacheKey, err);
           setErrorIds((prev) => ({
             ...prev,
             [cacheKey]: err instanceof Error ? err.message : String(err),
@@ -191,7 +213,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           }),
         );
     });
-  }, [widgets, dataRegistry.sources, aggregateCache, aggregating]);
+  }, [widgets, dataRegistry.sources, aggregateCache, aggregating, databaseApi]);
 
   // ── Selected widget & its dataset ───────────────────────────────────────────
   const selectedWidget = widgets.find((w) => w.id === selectedId);
@@ -361,8 +383,14 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         return { chartData: [], measureKeys: measureFields, hasConfig: false };
       }
 
-      // Cursor source — use aggregated result
-      if (source?.access === "cursor") {
+      const isDbSource =
+        source?.access === "inline" &&
+        source.queryBacked &&
+        source.connectionId &&
+        source.tableRef;
+
+      // Cursor or database (query-backed) source — use aggregated result
+      if (source?.access === "cursor" || isDbSource) {
         const cacheKey = `${widget.id}:${groupByField}:${measureFields.join(",")}`;
         const result = aggregateCache[cacheKey];
         if (!result) {
@@ -379,7 +407,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         };
       }
 
-      // Inline source — use pre-loaded datasetCache
+      // Inline source (non‑query) — use pre-loaded datasetCache
       const ds = widget.datasetId ? datasetCache[widget.datasetId] : null;
       if (!ds) return { chartData: [], measureKeys: [], hasConfig: false };
 
@@ -494,13 +522,22 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                 {errorIds[selectedWidget.datasetId]}
               </span>
             )}
-          {/* Aggregation status for cursor sources */}
+          {/* Aggregation status for cursor or database sources */}
           {selectedWidget?.datasetId &&
             !loadingIds.has(selectedWidget.datasetId) &&
             !errorIds[selectedWidget.datasetId] &&
-            dataRegistry.sources.find((s) => s.id === selectedWidget.datasetId)
-              ?.access === "cursor" &&
             (() => {
+              const source = dataRegistry.sources.find(
+                (s) => s.id === selectedWidget.datasetId,
+              );
+              const isDbSource =
+                source?.access === "inline" &&
+                source.queryBacked &&
+                source.connectionId &&
+                source.tableRef;
+              const isCursorSource = source?.access === "cursor";
+              if (!isDbSource && !isCursorSource) return null;
+
               const groupByField = selectedWidget?.shelves.columns.find(
                 (f) => f.type === "dimension",
               )?.id;
@@ -589,6 +626,11 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
             const source = dataRegistry.sources.find(
               (s) => s.id === widget.datasetId,
             );
+            const isDbSource =
+              source?.access === "inline" &&
+              source.queryBacked &&
+              source.connectionId &&
+              source.tableRef;
             const isCursor = source?.access === "cursor";
             const groupByField = widget.shelves.columns.find(
               (f) => f.type === "dimension",
@@ -602,7 +644,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                 .map((f) => f.id),
             ];
             const cacheKey =
-              isCursor && groupByField && measureFields.length
+              (isCursor || isDbSource) && groupByField && measureFields.length
                 ? `${widget.id}:${groupByField}:${measureFields.join(",")}`
                 : null;
             const isAggregating = cacheKey ? aggregating.has(cacheKey) : false;

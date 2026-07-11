@@ -1,4 +1,4 @@
-import type { TableRef, DatabaseDatasetBinding } from "@/lib/database/types";
+import type { DatabaseDatasetBinding, TableRef } from "@/lib/database/types";
 import type { DatasetSchema } from "@/lib/ml/preprocessing/columnSchema";
 
 /** What a preview/downstream consumer should render for this dataset. Defaults to "tabular" for back-compat. */
@@ -81,6 +81,7 @@ export interface LoadedFile {
   // Cursor support
   cursorBacked?: boolean;
   blobKey?: string;
+  rowIndexKey?: string;
   rowIndex?: RowIndex;
 }
 
@@ -95,6 +96,8 @@ interface BaseDataSourceFields {
   formatId?: string;
   /** Drives which preview/downstream affordances apply. Absent means "tabular" (back-compat). */
   kind?: DatasetKind;
+  blobKey?: string;
+  rowIndexKey?: string;
   sourceKind?: "file" | "databaseQuery";
   connectionId?: string;
   serverDatasetId?: string;

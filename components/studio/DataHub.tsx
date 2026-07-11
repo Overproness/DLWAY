@@ -1,71 +1,18 @@
-import { useState, useCallback, useEffect, useRef } from "react";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Checkbox } from "@/components/ui/checkbox";
-import { useToast } from "@/hooks/use-toast";
-import { useFormatParser } from "@/hooks/use-format-parser";
-import { bumpCounter, logActivity, useAccountStore } from "@/lib/account-store";
-import { storeBlob, deleteBlob, getBlob } from "@/lib/dataHub/storage";
-import { openCursorForSource } from "@/lib/dataHub/cursor";
-import {
-  INLINE_THRESHOLD_BYTES,
-  RowIndex,
-  CursorDataSource,
-  type DataHubCell,
-  type InlineDataSource,
-} from "@/lib/dataHub/types";
-import { shouldSpillInline, INLINE_SPILL_PREVIEW_ROWS } from "@/lib/dataHub/inlineSpill";
-import { detectFileFormat } from "@/lib/dataHub/formats/detectFile";
-import {
-  getFormat,
-  allFormats,
-  acceptInputAttribute,
-  acceptPickerTypes,
-} from "@/lib/dataHub/formats/registry";
-import "@/lib/dataHub/formats";
-import { dispatchTabularParse } from "@/lib/dataHub/workers/tabularDispatch";
-import { delimiterForFormat } from "@/lib/dataHub/lineCursorFormat";
-import { splitEntryPath, archiveBaseName, joinFolderPath } from "@/lib/dataHub/archivePath";
-import { buildManifestTable, type ManifestRowInput } from "@/lib/dataHub/parse/manifestRows";
-import { parseDatasetViaPyodide } from "@/lib/dataHub/pyodideBridge";
-import type { MediaMeta } from "@/hooks/use-format-parser";
 import { DropZone } from "@/components/studio/datahub/DropZone";
-import { ImportQueue, type ImportQueueItem } from "@/components/studio/datahub/ImportQueue";
+import { FormatMatrix } from "@/components/studio/datahub/FormatMatrix";
+import {
+  ImportQueue,
+  type ImportQueueItem,
+} from "@/components/studio/datahub/ImportQueue";
 import { PreviewRouter } from "@/components/studio/datahub/PreviewRouter";
 import { StorageManager } from "@/components/studio/datahub/StorageManager";
-import { FormatMatrix } from "@/components/studio/datahub/FormatMatrix";
-import type { DroppedFile } from "@/lib/dataHub/dropEntries";
-import {
-  getActiveProject,
-  markDependentsStale,
-  removeAsset,
-  setActiveAsset,
-  subscribeProject,
-  upsertAsset,
-  type ProjectAsset,
-} from "@/lib/project-store";
-import {
-  Table,
-  Filter,
-  Wand2,
-  Database,
-  HardDrive,
-  Rows3,
-  Loader2,
-  CheckCircle,
-  FolderOpen,
-  FileUp,
-  FileText,
-  X,
-  Upload,
-  Server,
-  RefreshCw,
-  PlugZap,
-  ShieldCheck,
-  Save,
-  Workflow,
-} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import type { MediaMeta } from "@/hooks/use-format-parser";
+import { useFormatParser } from "@/hooks/use-format-parser";
+import { useToast } from "@/hooks/use-toast";
+import { bumpCounter, logActivity, useAccountStore } from "@/lib/account-store";
 import type {
   DatabaseConnectionPublic,
   DatabaseDatasetBinding,
@@ -75,7 +22,138 @@ import type {
   TableMeta,
   TableRef,
 } from "@/lib/database/types";
+import {
+  archiveBaseName,
+  joinFolderPath,
+  splitEntryPath,
+} from "@/lib/dataHub/archivePath";
+import { openCursorForSource } from "@/lib/dataHub/cursor";
+import type { DroppedFile } from "@/lib/dataHub/dropEntries";
+import "@/lib/dataHub/formats";
+import { detectFileFormat } from "@/lib/dataHub/formats/detectFile";
+import {
+  acceptInputAttribute,
+  acceptPickerTypes,
+  allFormats,
+  getFormat,
+} from "@/lib/dataHub/formats/registry";
+import {
+  INLINE_SPILL_PREVIEW_ROWS,
+  shouldSpillInline,
+} from "@/lib/dataHub/inlineSpill";
+import { delimiterForFormat } from "@/lib/dataHub/lineCursorFormat";
+import {
+  buildManifestTable,
+  type ManifestRowInput,
+} from "@/lib/dataHub/parse/manifestRows";
+import { parseDatasetViaPyodide } from "@/lib/dataHub/pyodideBridge";
+import { deleteBlob, getBlob, storeBlob } from "@/lib/dataHub/storage";
 import type { DataRegistry, DataSource, LoadedFile } from "@/lib/dataHub/types";
+import {
+  CursorDataSource,
+  INLINE_THRESHOLD_BYTES,
+  RowIndex,
+  type DataHubCell,
+  type InlineDataSource,
+} from "@/lib/dataHub/types";
+import { dispatchTabularParse } from "@/lib/dataHub/workers/tabularDispatch";
+import {
+  getActiveProject,
+  removeAsset,
+  setActiveAsset,
+  subscribeProject,
+  upsertAsset,
+  type ProjectAsset,
+} from "@/lib/project-store";
+import {
+  CheckCircle,
+  Database,
+  FileText,
+  FileUp,
+  Filter,
+  FolderOpen,
+  HardDrive,
+  Loader2,
+  PlugZap,
+  RefreshCw,
+  Rows3,
+  Save,
+  Server,
+  ShieldCheck,
+  Table,
+  Trash2,
+  Upload,
+  Workflow,
+  X,
+} from "lucide-react";
+import Papa from "papaparse";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+// ─── CSV Parser ─────────────────────────────────────────────────────────────
+function parseCSV(text: string): {
+  headers: string[];
+  rows: (string | number)[][];
+} {
+  const result = Papa.parse<string[]>(text, { skipEmptyLines: true });
+  const [headers, ...dataRows] = result.data;
+  const rows = dataRows.map((row) =>
+    row.map((cell) => {
+      const n = Number(cell);
+      return isNaN(n) || cell === "" ? cell : n;
+    }),
+  );
+  return { headers, rows };
+}
+
+function parseTSV(text: string): {
+  headers: string[];
+  rows: (string | number)[][];
+} {
+  const result = Papa.parse<string[]>(text, {
+    delimiter: "\t",
+    skipEmptyLines: true,
+  });
+  const [headers, ...dataRows] = result.data;
+  const rows = dataRows.map((row) =>
+    row.map((cell) => {
+      const n = Number(cell);
+      return isNaN(n) || cell === "" ? cell : n;
+    }),
+  );
+  return { headers, rows };
+}
+
+function parseJSONTable(text: string): {
+  headers: string[];
+  rows: (string | number)[][];
+} {
+  const parsed = JSON.parse(text);
+  const source = Array.isArray(parsed)
+    ? parsed
+    : Object.values(parsed || {}).find((value) => Array.isArray(value)) || [
+        parsed,
+      ];
+  const records = (source as unknown[]).filter(
+    (value) => value && typeof value === "object" && !Array.isArray(value),
+  ) as Record<string, unknown>[];
+  const headers = Array.from(
+    new Set(records.flatMap((record) => Object.keys(record))),
+  );
+  const rows = records.map((record) =>
+    headers.map((header) => {
+      const value = record[header];
+      if (typeof value === "number") return value;
+      if (typeof value === "string") {
+        const n = Number(value);
+        return Number.isNaN(n) || value.trim() === "" ? value : n;
+      }
+      if (typeof value === "boolean") return value ? "true" : "false";
+      if (value == null) return "";
+      return JSON.stringify(value);
+    }),
+  );
+  return { headers, rows };
+}
 
 function detectDtype(col: (string | number)[]): string {
   const nums = col.filter((v) => typeof v === "number" || !isNaN(Number(v)));
@@ -94,7 +172,12 @@ const MAX_READ_BYTES = 50 * 1024 * 1024; // 50 MB guard to avoid reading huge fi
 const MAX_ARCHIVE_DEPTH = 3; // caps zip-in-zip-in-zip recursion
 
 const supportedFormatLabels = Array.from(
-  new Set([...allFormats().filter((f) => f.capabilities.fullParse).map((f) => f.label), "Database"]),
+  new Set([
+    ...allFormats()
+      .filter((f) => f.capabilities.fullParse)
+      .map((f) => f.label),
+    "Database",
+  ]),
 );
 
 const databaseEngines: { value: DatabaseEngine; label: string }[] = [
@@ -300,6 +383,16 @@ export function DataHubView({
   const [databaseStatus, setDatabaseStatus] = useState<string>("");
   const [projectAssets, setProjectAssets] = useState<ProjectAsset[]>([]);
 
+  // Track imported tables per connection
+  const [importedTableKeys, setImportedTableKeys] = useState<Set<string>>(
+    new Set(),
+  );
+
+  // Helper to build a unique key for a table within a connection
+  const tableKey = useCallback((connectionId: string, ref: TableRef) => {
+    return `${connectionId}::${tableDisplayName(ref)}`;
+  }, []);
+
   useEffect(() => {
     const syncAssets = () => {
       setProjectAssets(Object.values(getActiveProject()?.assets ?? {}));
@@ -382,14 +475,18 @@ export function DataHubView({
         baseUrl: databaseForm.baseUrl || undefined,
         recordsPath: databaseForm.recordsPath || undefined,
         paginationStrategy:
-          databaseForm.engine === "http" ? databaseForm.paginationStrategy : undefined,
+          databaseForm.engine === "http"
+            ? databaseForm.paginationStrategy
+            : undefined,
         pageParam: databaseForm.pageParam || undefined,
         limitParam: databaseForm.limitParam || undefined,
         authMode:
           databaseForm.engine === "http" ? databaseForm.authMode : undefined,
         headerName: databaseForm.headerName || undefined,
         vectorProvider:
-          databaseForm.engine === "vector" ? databaseForm.vectorProvider : undefined,
+          databaseForm.engine === "vector"
+            ? databaseForm.vectorProvider
+            : undefined,
         collection: databaseForm.collection || undefined,
         namespace: databaseForm.namespace || undefined,
       };
@@ -526,118 +623,181 @@ export function DataHubView({
     [databaseApi, toast],
   );
 
-  const registerDatabaseDataset = useCallback(async () => {
-    if (!selectedConnectionId || !selectedTable || !databasePreview) return;
-    setDatabaseBusy(true);
-    setDatabaseStatus("Registering dataset...");
-    try {
-      const tokenResult = await databaseApi<{
-        binding: DatabaseDatasetBinding;
-        token: string;
-      }>("/api/studio/database/datasets/token", {
-        method: "POST",
-        body: JSON.stringify({
-          connectionId: selectedConnectionId,
-          tableRef: selectedTable.ref,
-          rowCountEstimate:
-            databasePreview.rowCountEstimate ??
-            selectedTable.rowCountEstimate ??
-            null,
-          previewLimit: databasePreview.rows.length,
-        }),
-      });
-      const id = tokenResult.binding.serverDatasetId;
-      const name = tableDisplayName(selectedTable.ref);
-      const source: DataSource = {
-        access: "inline",
-        id,
-        name,
-        headers: databasePreview.headers,
-        rows: databasePreview.rows,
-        records: databasePreview.records,
-        parsed: {
-          headers: databasePreview.headers,
-          rows: databasePreview.rows,
-        },
-        format: "database",
-        size: 0,
-        addedAt: Date.now(),
-        sourceKind: "databaseQuery",
-        connectionId: selectedConnectionId,
-        serverDatasetId: id,
-        tableRef: selectedTable.ref,
-        queryBacked: true,
-        rowCountEstimate:
-          databasePreview.rowCountEstimate ??
-          selectedTable.rowCountEstimate ??
-          null,
-        databaseToken: tokenResult.token,
-      };
-      const safeSource = { ...source, databaseToken: undefined };
-      const asset = upsertAsset({
-        id,
-        type: "dataSource",
-        name,
-        status: "ready",
-        module: "dataHub",
-        metadata: {
+  // ─── New generalized import function ──────────────────────────────────────
+  const importDatabaseTable = useCallback(
+    async (connectionId: string, table: TableMeta) => {
+      const key = tableKey(connectionId, table.ref);
+      if (importedTableKeys.has(key)) {
+        toast({
+          title: "Already imported",
+          description: `${tableDisplayName(table.ref)} is already in your files.`,
+        });
+        return null;
+      }
+
+      setDatabaseBusy(true);
+      setDatabaseStatus(`Importing ${tableDisplayName(table.ref)}...`);
+      try {
+        // Fetch preview if not already cached for this table
+        const preview = await databaseApi<DatabaseRowsResult>(
+          `/api/studio/database/connections/${connectionId}/preview`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              tableRef: table.ref,
+              limit: 200,
+              format: "json",
+            }),
+          },
+        );
+
+        const tokenResult = await databaseApi<{
+          binding: DatabaseDatasetBinding;
+          token: string;
+        }>("/api/studio/database/datasets/token", {
+          method: "POST",
+          body: JSON.stringify({
+            connectionId,
+            tableRef: table.ref,
+            rowCountEstimate:
+              preview.rowCountEstimate ?? table.rowCountEstimate ?? null,
+            previewLimit: preview.rows.length,
+          }),
+        });
+
+        const id = tokenResult.binding.serverDatasetId;
+        const name = tableDisplayName(table.ref);
+        const blobKey = `dataset-${id}`;
+        await persistDatasetBlob(blobKey, preview.headers, preview.rows);
+        const source: DataSource = {
+          access: "inline",
+          id,
+          name,
+          headers: preview.headers,
+          rows: preview.rows,
+          records: preview.records,
+          parsed: { headers: preview.headers, rows: preview.rows },
           format: "database",
-          rowCount: source.rows.length,
-          columnCount: source.headers.length,
-          dataset: safeSource,
+          size: 0,
+          addedAt: Date.now(),
+          sourceKind: "databaseQuery",
+          connectionId,
+          serverDatasetId: id,
+          tableRef: table.ref,
+          queryBacked: true,
+          rowCountEstimate:
+            preview.rowCountEstimate ?? table.rowCountEstimate ?? null,
+          databaseToken: tokenResult.token,
+          blobKey,
+        };
+
+        const asset = upsertAsset({
+          id,
+          type: "dataSource",
+          name,
+          status: "ready",
+          module: "dataHub",
+          metadata: {
+            format: "database",
+            rowCount: source.rows.length,
+            columnCount: source.headers.length,
+            blobKey,
+            schema: { headers: source.headers },
+          },
+        });
+        const assetId = asset?.id || id;
+
+        const loaded: LoadedFile = {
+          id: source.id || genId(),
+          name,
+          file: new File([], `${name}.database`),
+          size: source.size ?? 0,
+          parsed: { headers: source.headers, rows: source.rows },
+          type: "database",
           databaseBinding: tokenResult.binding,
-        },
-      });
-      const assetId = asset?.id || id;
-      setActiveAsset("datasetId", assetId);
-      const loaded: LoadedFile = {
-        id: source.id || genId(),
-        name,
-        file: new File([], `${name}.database`),
-        size: source.size ?? 0,
-        parsed: { headers: source.headers, rows: source.rows },
-        type: "database",
-        databaseBinding: tokenResult.binding,
-        databaseToken: tokenResult.token,
-      };
-      setInternalFiles((prev) => [
-        loaded,
-        ...prev.filter(
-          (file) => file.name !== name || file.type !== "database",
-        ),
-      ]);
-      setSelectedInternalFile(loaded);
-      setHeaders(source.headers);
-      setRows(source.rows);
-      onDataRegistryChange((prev) => ({
-        sources: [
-          source,
-          ...prev.sources.filter((item) => item.id !== assetId),
-        ],
-        activeId: assetId,
-      }));
-      bumpCounter("datasetsLoaded");
-      logActivity(`Connected database dataset ${name}`);
-      setDatabaseStatus("Dataset is active in Studio.");
-      toast({
-        title: "Database dataset ready",
-        description: `${name} is now the active query-backed dataset.`,
-      });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      setDatabaseStatus(message);
-      toast({ title: "Could not register dataset", description: message });
-    } finally {
-      setDatabaseBusy(false);
-    }
-  }, [
-    databaseApi,
-    databasePreview,
-    onDataRegistryChange,
-    selectedConnectionId,
-    selectedTable,
-    toast,
-  ]);
+          databaseToken: tokenResult.token,
+          blobKey,
+        };
+
+        setInternalFiles((prev) => [
+          loaded,
+          ...prev.filter(
+            (file) => !(file.name === name && file.type === "database"),
+          ),
+        ]);
+
+        onDataRegistryChange((prev) => ({
+          sources: [
+            source,
+            ...prev.sources.filter((item) => item.id !== assetId),
+          ],
+          activeId: assetId,
+        }));
+
+        // Mark as imported
+        setImportedTableKeys((prev) => new Set(prev).add(key));
+
+        bumpCounter("datasetsLoaded");
+        logActivity(`Imported database table ${name}`);
+        toast({
+          title: "Table imported",
+          description: `${name} added to your files.`,
+        });
+        return assetId;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        toast({
+          title: `Could not import ${tableDisplayName(table.ref)}`,
+          description: message,
+        });
+        return null;
+      } finally {
+        setDatabaseBusy(false);
+      }
+    },
+    [databaseApi, onDataRegistryChange, toast, importedTableKeys, tableKey],
+  );
+
+  // ─── Delete connection ─────────────────────────────────────────────────────
+  const deleteConnection = useCallback(
+    async (connectionId: string) => {
+      if (!window.confirm("Are you sure you want to delete this connection?"))
+        return;
+      setDatabaseBusy(true);
+      try {
+        await databaseApi(`/api/studio/database/connections/${connectionId}`, {
+          method: "DELETE",
+        });
+        setDatabaseConnections((prev) =>
+          prev.filter((c) => c.id !== connectionId),
+        );
+        // Remove imported keys for this connection
+        setImportedTableKeys((prev) => {
+          const newSet = new Set(prev);
+          for (const key of newSet) {
+            if (key.startsWith(`${connectionId}::`)) newSet.delete(key);
+          }
+          return newSet;
+        });
+        if (selectedConnectionId === connectionId) {
+          setSelectedConnectionId(null);
+          setDatabaseSchema(null);
+          setSelectedTable(null);
+          setDatabasePreview(null);
+        }
+        toast({
+          title: "Connection deleted",
+          description: "The connection has been removed.",
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        toast({ title: "Could not delete connection", description: message });
+      } finally {
+        setDatabaseBusy(false);
+      }
+    },
+    [databaseApi, selectedConnectionId, toast],
+  );
 
   // Restore lightweight dataset previews from the project manifest. The raw
   // File handle intentionally stays out of the manifest; the saved preview is
@@ -822,10 +982,37 @@ export function DataHubView({
   const genId = () =>
     Date.now().toString(36) + Math.random().toString(36).slice(2);
 
+  async function persistDatasetBlob(
+    blobKey: string,
+    headers: string[],
+    rows: (string | number)[][],
+  ) {
+    await storeBlob(
+      blobKey,
+      new Blob([JSON.stringify({ headers, rows })], {
+        type: "application/json",
+      }),
+    );
+  }
+
+  async function persistRowIndexBlob(blobKey: string, rowIndex: RowIndex) {
+    await storeBlob(
+      blobKey,
+      new Blob([JSON.stringify(rowIndex)], {
+        type: "application/json",
+      }),
+    );
+  }
+
   // ─── Emit a LoadedFile (if it has parsed data) to the registry ───────────
   const emitToRegistry = useCallback(
-    (f: LoadedFile, id: string) => {
+    async (f: LoadedFile, id: string) => {
       if (!f.parsed) return;
+      const blobKey = f.blobKey || `dataset-${id}`;
+      if (!f.blobKey) {
+        await persistDatasetBlob(blobKey, f.parsed.headers, f.parsed.rows);
+        f.blobKey = blobKey;
+      }
       const records = f.parsed.rows.map((row) => {
         const rec: Record<string, string | number> = {};
         f.parsed!.headers.forEach((h, i) => {
@@ -845,6 +1032,7 @@ export function DataHubView({
         parsed: { headers: f.parsed.headers, rows: f.parsed.rows },
         format: f.type,
         size: f.size ?? f.file.size,
+        blobKey,
         addedAt: Date.now(),
       };
 
@@ -887,6 +1075,8 @@ export function DataHubView({
           rowCount: source.rows.length,
           columnCount: source.headers.length,
           dataset: persistedDataset,
+          blobKey,
+          schema: { headers: f.parsed.headers },
         },
       });
       const assetId = asset?.id || id;
@@ -900,14 +1090,15 @@ export function DataHubView({
           rows: source.rows,
           records: source.records,
         });
-        storeBlob(inlineSpillKey, new Blob([payload], { type: "application/json" })).catch(
-          (err) => {
-            toast({
-              title: "Could not save full dataset offline",
-              description: err instanceof Error ? err.message : String(err),
-            });
-          },
-        );
+        storeBlob(
+          inlineSpillKey,
+          new Blob([payload], { type: "application/json" }),
+        ).catch((err) => {
+          toast({
+            title: "Could not save full dataset offline",
+            description: err instanceof Error ? err.message : String(err),
+          });
+        });
       }
     },
     [onDataRegistryChange, toast],
@@ -949,7 +1140,8 @@ export function DataHubView({
       const isXml = formatId === "xml";
       const isJson = formatId === "json";
       const isTxt = formatId === "txt";
-      const isArchive = formatId === "zip" || formatId === "gzip" || formatId === "tar";
+      const isArchive =
+        formatId === "zip" || formatId === "gzip" || formatId === "tar";
       const isBinaryTabular =
         formatId === "xlsx" ||
         formatId === "parquet" ||
@@ -976,13 +1168,23 @@ export function DataHubView({
         formatId === "orc" ||
         formatId === "tfrecord";
       const isDocText =
-        formatId === "rtf" || formatId === "srt" || formatId === "vtt" || formatId === "markdown";
+        formatId === "rtf" ||
+        formatId === "srt" ||
+        formatId === "vtt" ||
+        formatId === "markdown";
       const isAnnotation =
-        formatId === "coco" || formatId === "voc" || formatId === "yolo" || formatId === "labelme";
+        formatId === "coco" ||
+        formatId === "voc" ||
+        formatId === "yolo" ||
+        formatId === "labelme";
       const isGeoText = formatId === "geojson" || formatId === "topojson";
       const isMainThreadDoc =
-        formatId === "html" || formatId === "epub" || formatId === "kml" || formatId === "kmz";
-      const isImage = formatId === "image" || formatId === "tiff" || formatId === "heic";
+        formatId === "html" ||
+        formatId === "epub" ||
+        formatId === "kml" ||
+        formatId === "kmz";
+      const isImage =
+        formatId === "image" || formatId === "tiff" || formatId === "heic";
       const isAudioVideo = formatId === "audio" || formatId === "video";
       const canCursor = descriptor?.sizeStrategy === "line-cursor";
 
@@ -1004,14 +1206,21 @@ export function DataHubView({
             if (!base) continue;
             const entryFolder = joinFolderPath(folder, baseName, dir);
             const entryFile = new File([entry.data as BlobPart], base);
-            const result = await addFileRef.current(entryFile, entryFolder, archiveDepth + 1);
+            const result = await addFileRef.current(
+              entryFile,
+              entryFolder,
+              archiveDepth + 1,
+            );
             if (result.loaded && !firstLoaded) {
               firstLoaded = result.loaded;
               firstId = result.id;
             }
           }
           finishQueueItem(queueId, { status: "done" });
-          return { loaded: firstLoaded ?? (null as unknown as LoadedFile), id: firstId };
+          return {
+            loaded: firstLoaded ?? (null as unknown as LoadedFile),
+            id: firstId,
+          };
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           updateQueueItem(queueId, { status: "error", error: message });
@@ -1020,7 +1229,13 @@ export function DataHubView({
         }
       }
 
-      if (file.size > MAX_READ_BYTES && !canCursor && !isBinaryTabular && !isMainThreadDoc && !isPyodideBridge) {
+      if (
+        file.size > MAX_READ_BYTES &&
+        !canCursor &&
+        !isBinaryTabular &&
+        !isMainThreadDoc &&
+        !isPyodideBridge
+      ) {
         const id = genId();
         const blobKey = `dataset-${id}`;
         try {
@@ -1074,6 +1289,10 @@ export function DataHubView({
           const index = await indexFile(file, (doneRows) =>
             updateQueueItem(queueId, { progressRows: doneRows }),
           );
+          // const index = await indexFile(file);
+
+          const rowIndexKey = `${blobKey}.rowIndex`;
+          await persistRowIndexBlob(rowIndexKey, index);
 
           // 3. Extract first 200 rows for preview
           updateQueueItem(queueId, { status: "parsing" });
@@ -1081,9 +1300,15 @@ export function DataHubView({
           const slice = file.slice(0, byteEnd);
           const previewText = await slice.text();
           const cursorDelimiter = delimiterForFormat(formatId);
-          const cursorParseOptions = cursorDelimiter ? { delimiter: cursorDelimiter } : undefined;
-          const previewData = await workerParseText(previewText, formatId, cursorParseOptions).catch(
-            () => dispatchTabularParse(formatId, previewText, cursorParseOptions),
+          const cursorParseOptions = cursorDelimiter
+            ? { delimiter: cursorDelimiter }
+            : undefined;
+          const previewData = await workerParseText(
+            previewText,
+            formatId,
+            cursorParseOptions,
+          ).catch(() =>
+            dispatchTabularParse(formatId, previewText, cursorParseOptions),
           );
 
           // 4. Create CursorDataSource and emit to registry
@@ -1095,6 +1320,7 @@ export function DataHubView({
             formatId,
             headers: previewData.headers,
             blobKey,
+            rowIndexKey,
             rowIndex: index,
             totalRows: index.totalRows,
             format: formatId,
@@ -1120,8 +1346,9 @@ export function DataHubView({
               size: file.size,
               rowCount: source.totalRows,
               columnCount: source.headers.length,
-              dataset: source, // safe to store cursor source (no blobKey leakage)
-              blobKey, // needed for deletion
+              blobKey,
+              rowIndexKey,
+              schema: { headers: source.headers },
             },
           });
           setActiveAsset("datasetId", asset?.id || id);
@@ -1137,6 +1364,7 @@ export function DataHubView({
             parsed: previewData, // only first 200 rows
             cursorBacked: true,
             blobKey,
+            rowIndexKey,
             rowIndex: index,
           };
           setInternalFiles((prev) => {
@@ -1181,7 +1409,9 @@ export function DataHubView({
           updateQueueItem(queueId, { status: "reading" });
           await storeBlob(mediaKey, file);
           updateQueueItem(queueId, { status: "parsing" });
-          const meta = await workerParseMediaMeta(file, formatId).catch(() => ({}) as MediaMeta);
+          const meta = await workerParseMediaMeta(file, formatId).catch(
+            () => ({}) as MediaMeta,
+          );
           const manifestRow: ManifestRowInput = {
             sample_id: id,
             media_ref: mediaKey,
@@ -1207,9 +1437,20 @@ export function DataHubView({
             manifestRow.codec = meta.codec ?? "";
             manifestRow.title = meta.title ?? "";
             manifestRow.artist = meta.artist ?? "";
-            extraHeaders = ["duration_s", "sample_rate", "channels", "codec", "title", "artist", "label"];
+            extraHeaders = [
+              "duration_s",
+              "sample_rate",
+              "channels",
+              "codec",
+              "title",
+              "artist",
+              "label",
+            ];
           }
-          const { headers, rows } = buildManifestTable([manifestRow], extraHeaders);
+          const { headers, rows } = buildManifestTable(
+            [manifestRow],
+            extraHeaders,
+          );
           const loaded: LoadedFile = {
             id,
             name: file.name,
@@ -1220,7 +1461,9 @@ export function DataHubView({
             parsed: { headers, rows },
           };
           setInternalFiles((prev) => {
-            const idx = prev.findIndex((f) => f.name === file.name && f.folder === folder);
+            const idx = prev.findIndex(
+              (f) => f.name === file.name && f.folder === folder,
+            );
             if (idx >= 0) {
               const next = [...prev];
               next[idx] = loaded;
@@ -1260,11 +1503,15 @@ export function DataHubView({
           file,
           folder,
           size: file.size,
-          type: isTabularText || isBinaryTabular || isMainThreadDoc || isPyodideBridge
-            ? (formatId as LoadedFile["type"])
-            : isTxt
-              ? "txt"
-              : "binary",
+          type:
+            isTabularText ||
+            isBinaryTabular ||
+            isMainThreadDoc ||
+            isPyodideBridge
+              ? (formatId as LoadedFile["type"])
+              : isTxt
+                ? "txt"
+                : "binary",
         };
 
         if (isTabularText || isTxt) {
@@ -1275,10 +1522,18 @@ export function DataHubView({
             const delimiter = delimiterForFormat(formatId);
             const parseOptions = { delimiter, fileName: file.name };
             try {
-              loaded.parsed = await workerParseText(text, formatId, parseOptions);
+              loaded.parsed = await workerParseText(
+                text,
+                formatId,
+                parseOptions,
+              );
             } catch {
               try {
-                loaded.parsed = dispatchTabularParse(formatId, text, parseOptions);
+                loaded.parsed = dispatchTabularParse(
+                  formatId,
+                  text,
+                  parseOptions,
+                );
               } catch {}
             }
           }
@@ -1291,7 +1546,8 @@ export function DataHubView({
               file,
               formatId,
               { fileName: file.name },
-              (doneRows) => updateQueueItem(queueId, { progressRows: doneRows }),
+              (doneRows) =>
+                updateQueueItem(queueId, { progressRows: doneRows }),
             );
             loaded.parsed = { headers: result.headers, rows: result.rows };
             if (result.truncated) {
@@ -1311,7 +1567,8 @@ export function DataHubView({
         if (isMainThreadDoc) {
           updateQueueItem(queueId, { status: "parsing" });
           try {
-            const { dispatchMainThreadParse } = await import("@/lib/dataHub/parse/mainThreadDispatch");
+            const { dispatchMainThreadParse } =
+              await import("@/lib/dataHub/parse/mainThreadDispatch");
             const result = await dispatchMainThreadParse(formatId, file);
             loaded.parsed = { headers: result.headers, rows: result.rows };
           } catch (err) {
@@ -1354,6 +1611,16 @@ export function DataHubView({
         });
         if (loaded.parsed) {
           emitToRegistry(loaded, id);
+          bumpCounter("datasetsLoaded");
+          logActivity(`Loaded dataset ${file.name}`);
+          const blobKey = `dataset-${id}`;
+          await persistDatasetBlob(
+            blobKey,
+            loaded.parsed.headers,
+            loaded.parsed.rows,
+          );
+          loaded.blobKey = blobKey;
+          await emitToRegistry(loaded, id);
           bumpCounter("datasetsLoaded");
           logActivity(`Loaded dataset ${file.name}`);
         }
@@ -1459,6 +1726,20 @@ export function DataHubView({
     setIsLoading(false);
   };
 
+  function formatFileName(name: string, maxBaseChars = 5): string {
+    const dotIndex = name.lastIndexOf(".");
+    if (dotIndex === -1) {
+      // No extension, just truncate to maxBaseChars + '…'
+      return name.length > maxBaseChars
+        ? name.slice(0, maxBaseChars) + "…"
+        : name;
+    }
+    const base = name.slice(0, dotIndex);
+    const ext = name.slice(dotIndex); // includes dot
+    if (base.length <= maxBaseChars) return name; // no truncation needed
+    return base.slice(0, maxBaseChars) + "…" + ext;
+  }
+
   // ─── Fallback input handler ───────────────────────────────────────────────
   const handleInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
@@ -1536,8 +1817,10 @@ export function DataHubView({
 
   useEffect(() => {
     if (selectedInternalFile) {
-      setHeaders(selectedInternalFile.parsed?.headers ?? []);
-      setRows(selectedInternalFile.parsed?.rows ?? []);
+      const h = selectedInternalFile.parsed?.headers ?? [];
+      const r = selectedInternalFile.parsed?.rows ?? [];
+      setHeaders(h);
+      setRows(r);
     }
   }, [selectedInternalFile]);
 
@@ -1545,8 +1828,11 @@ export function DataHubView({
     const fileToRemove = internalFiles.find(
       (f) => f.name === name && f.folder === folder,
     );
-    if (fileToRemove?.cursorBacked && fileToRemove.blobKey) {
+    if (fileToRemove?.blobKey) {
       deleteBlob(fileToRemove.blobKey).catch(() => {});
+    }
+    if (fileToRemove?.rowIndexKey) {
+      deleteBlob(fileToRemove.rowIndexKey).catch(() => {});
     }
     setInternalFiles((prev) =>
       prev.filter((f) => !(f.name === name && f.folder === folder)),
@@ -1682,29 +1968,47 @@ export function DataHubView({
                     </div>
                   ) : (
                     databaseConnections.map((connection) => (
-                      <button
+                      <div
                         key={connection.id}
-                        onClick={() => {
-                          setSelectedConnectionId(connection.id);
-                          setDatabaseSchema(connection.schemaCache ?? null);
-                          setSelectedTable(null);
-                          setDatabasePreview(null);
-                        }}
-                        className={`w-full rounded border px-2 py-2 text-left text-xs transition-colors ${selectedConnectionId === connection.id ? "border-primary/50 bg-primary/10" : "border-studio-border hover:bg-muted/40"}`}
+                        className="flex items-center gap-1"
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate font-medium">
-                            {connection.name}
-                          </span>
-                          {connection.adminMode && (
-                            <ShieldCheck className="h-3.5 w-3.5 text-yellow-400" />
-                          )}
-                        </div>
-                        <div className="mt-1 flex items-center gap-2 text-[10px] text-muted-foreground">
-                          <span>{connection.engine}</span>
-                          <span>{connection.lastTestStatus || "untested"}</span>
-                        </div>
-                      </button>
+                        <button
+                          onClick={() => {
+                            setSelectedConnectionId(connection.id);
+                            setDatabaseSchema(connection.schemaCache ?? null);
+                            setSelectedTable(null);
+                            setDatabasePreview(null);
+                          }}
+                          className={`flex-1 rounded border px-2 py-2 text-left text-xs transition-colors ${
+                            selectedConnectionId === connection.id
+                              ? "border-primary/50 bg-primary/10"
+                              : "border-studio-border hover:bg-muted/40"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate font-medium">
+                              {connection.name}
+                            </span>
+                            {connection.adminMode && (
+                              <ShieldCheck className="h-3.5 w-3.5 text-yellow-400" />
+                            )}
+                          </div>
+                          <div className="mt-1 flex items-center gap-2 text-[10px] text-muted-foreground">
+                            <span>{connection.engine}</span>
+                            <span>
+                              {connection.lastTestStatus || "untested"}
+                            </span>
+                          </div>
+                        </button>
+                        <button
+                          onClick={() => deleteConnection(connection.id)}
+                          className="h-6 w-6 flex items-center justify-center rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive"
+                          title="Delete connection"
+                          disabled={databaseBusy}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     ))
                   )}
                 </div>
@@ -1838,127 +2142,128 @@ export function DataHubView({
                     </>
                   )}
 
-                  {databaseForm.engine !== "http" && databaseForm.engine !== "vector" && (
-                  databaseForm.engine === "bigquery" ? (
-                    <>
-                      <input
-                        className={dbInputClass}
-                        placeholder="Project ID"
-                        value={databaseForm.projectId}
-                        onChange={(e) =>
-                          setDatabaseForm((prev) => ({
-                            ...prev,
-                            projectId: e.target.value,
-                          }))
-                        }
-                      />
-                      <input
-                        className={dbInputClass}
-                        placeholder="Default dataset"
-                        value={databaseForm.dataset}
-                        onChange={(e) =>
-                          setDatabaseForm((prev) => ({
-                            ...prev,
-                            dataset: e.target.value,
-                          }))
-                        }
-                      />
-                      <input
-                        className={dbInputClass}
-                        placeholder="Location"
-                        value={databaseForm.location}
-                        onChange={(e) =>
-                          setDatabaseForm((prev) => ({
-                            ...prev,
-                            location: e.target.value,
-                          }))
-                        }
-                      />
-                      <textarea
-                        className={`${dbInputClass} h-24 resize-none py-2`}
-                        placeholder="Service account JSON"
-                        value={databaseForm.serviceAccountJson}
-                        onChange={(e) =>
-                          setDatabaseForm((prev) => ({
-                            ...prev,
-                            serviceAccountJson: e.target.value,
-                          }))
-                        }
-                      />
-                    </>
-                  ) : (
-                    <>
-                      <input
-                        className={dbInputClass}
-                        placeholder="Database"
-                        value={databaseForm.database}
-                        onChange={(e) =>
-                          setDatabaseForm((prev) => ({
-                            ...prev,
-                            database: e.target.value,
-                          }))
-                        }
-                      />
-                      <input
-                        className={dbInputClass}
-                        placeholder="Schema"
-                        value={databaseForm.schema}
-                        onChange={(e) =>
-                          setDatabaseForm((prev) => ({
-                            ...prev,
-                            schema: e.target.value,
-                          }))
-                        }
-                      />
-                      <input
-                        className={dbInputClass}
-                        placeholder="Username"
-                        value={databaseForm.username}
-                        onChange={(e) =>
-                          setDatabaseForm((prev) => ({
-                            ...prev,
-                            username: e.target.value,
-                          }))
-                        }
-                      />
-                      <input
-                        className={dbInputClass}
-                        placeholder="Password"
-                        type="password"
-                        value={databaseForm.password}
-                        onChange={(e) =>
-                          setDatabaseForm((prev) => ({
-                            ...prev,
-                            password: e.target.value,
-                          }))
-                        }
-                      />
-                      <textarea
-                        className={`${dbInputClass} h-16 resize-none py-2`}
-                        placeholder="Connection string"
-                        value={databaseForm.connectionString}
-                        onChange={(e) =>
-                          setDatabaseForm((prev) => ({
-                            ...prev,
-                            connectionString: e.target.value,
-                          }))
-                        }
-                      />
-                      {databaseForm.engine === "snowflake" && (
-                        <textarea
-                          className={`${dbInputClass} h-16 resize-none py-2`}
-                          placeholder="Private key"
-                          value={databaseForm.privateKey}
+                  {databaseForm.engine !== "http" &&
+                    databaseForm.engine !== "vector" &&
+                    (databaseForm.engine === "bigquery" ? (
+                      <>
+                        <input
+                          className={dbInputClass}
+                          placeholder="Project ID"
+                          value={databaseForm.projectId}
                           onChange={(e) =>
                             setDatabaseForm((prev) => ({
                               ...prev,
-                              privateKey: e.target.value,
+                              projectId: e.target.value,
                             }))
                           }
                         />
-                      )}
-                    </>
-                  ))}
+                        <input
+                          className={dbInputClass}
+                          placeholder="Default dataset"
+                          value={databaseForm.dataset}
+                          onChange={(e) =>
+                            setDatabaseForm((prev) => ({
+                              ...prev,
+                              dataset: e.target.value,
+                            }))
+                          }
+                        />
+                        <input
+                          className={dbInputClass}
+                          placeholder="Location"
+                          value={databaseForm.location}
+                          onChange={(e) =>
+                            setDatabaseForm((prev) => ({
+                              ...prev,
+                              location: e.target.value,
+                            }))
+                          }
+                        />
+                        <textarea
+                          className={`${dbInputClass} h-24 resize-none py-2`}
+                          placeholder="Service account JSON"
+                          value={databaseForm.serviceAccountJson}
+                          onChange={(e) =>
+                            setDatabaseForm((prev) => ({
+                              ...prev,
+                              serviceAccountJson: e.target.value,
+                            }))
+                          }
+                        />
+                      </>
+                    ) : (
+                      <>
+                        <input
+                          className={dbInputClass}
+                          placeholder="Database"
+                          value={databaseForm.database}
+                          onChange={(e) =>
+                            setDatabaseForm((prev) => ({
+                              ...prev,
+                              database: e.target.value,
+                            }))
+                          }
+                        />
+                        <input
+                          className={dbInputClass}
+                          placeholder="Schema"
+                          value={databaseForm.schema}
+                          onChange={(e) =>
+                            setDatabaseForm((prev) => ({
+                              ...prev,
+                              schema: e.target.value,
+                            }))
+                          }
+                        />
+                        <input
+                          className={dbInputClass}
+                          placeholder="Username"
+                          value={databaseForm.username}
+                          onChange={(e) =>
+                            setDatabaseForm((prev) => ({
+                              ...prev,
+                              username: e.target.value,
+                            }))
+                          }
+                        />
+                        <input
+                          className={dbInputClass}
+                          placeholder="Password"
+                          type="password"
+                          value={databaseForm.password}
+                          onChange={(e) =>
+                            setDatabaseForm((prev) => ({
+                              ...prev,
+                              password: e.target.value,
+                            }))
+                          }
+                        />
+                        <textarea
+                          className={`${dbInputClass} h-16 resize-none py-2`}
+                          placeholder="Connection string"
+                          value={databaseForm.connectionString}
+                          onChange={(e) =>
+                            setDatabaseForm((prev) => ({
+                              ...prev,
+                              connectionString: e.target.value,
+                            }))
+                          }
+                        />
+                        {databaseForm.engine === "snowflake" && (
+                          <textarea
+                            className={`${dbInputClass} h-16 resize-none py-2`}
+                            placeholder="Private key"
+                            value={databaseForm.privateKey}
+                            onChange={(e) =>
+                              setDatabaseForm((prev) => ({
+                                ...prev,
+                                privateKey: e.target.value,
+                              }))
+                            }
+                          />
+                        )}
+                      </>
+                    ))}
 
                   {databaseForm.engine === "http" && (
                     <>
@@ -1967,7 +2272,10 @@ export function DataHubView({
                         placeholder="Base URL (e.g. https://api.example.com/items)"
                         value={databaseForm.baseUrl}
                         onChange={(e) =>
-                          setDatabaseForm((prev) => ({ ...prev, baseUrl: e.target.value }))
+                          setDatabaseForm((prev) => ({
+                            ...prev,
+                            baseUrl: e.target.value,
+                          }))
                         }
                       />
                       <input
@@ -1975,7 +2283,10 @@ export function DataHubView({
                         placeholder="Records path (optional, e.g. data.items)"
                         value={databaseForm.recordsPath}
                         onChange={(e) =>
-                          setDatabaseForm((prev) => ({ ...prev, recordsPath: e.target.value }))
+                          setDatabaseForm((prev) => ({
+                            ...prev,
+                            recordsPath: e.target.value,
+                          }))
                         }
                       />
                       <select
@@ -1984,22 +2295,32 @@ export function DataHubView({
                         onChange={(e) =>
                           setDatabaseForm((prev) => ({
                             ...prev,
-                            paginationStrategy: e.target.value as DatabaseFormState["paginationStrategy"],
+                            paginationStrategy: e.target
+                              .value as DatabaseFormState["paginationStrategy"],
                           }))
                         }
                       >
                         <option value="none">No pagination</option>
-                        <option value="offset">Offset-based (?offset=&limit=)</option>
+                        <option value="offset">
+                          Offset-based (?offset=&limit=)
+                        </option>
                         <option value="page">Page-based (?page=&limit=)</option>
                       </select>
                       {databaseForm.paginationStrategy !== "none" && (
                         <div className="grid grid-cols-2 gap-2">
                           <input
                             className={dbInputClass}
-                            placeholder={databaseForm.paginationStrategy === "page" ? "Page param (page)" : "Offset param (offset)"}
+                            placeholder={
+                              databaseForm.paginationStrategy === "page"
+                                ? "Page param (page)"
+                                : "Offset param (offset)"
+                            }
                             value={databaseForm.pageParam}
                             onChange={(e) =>
-                              setDatabaseForm((prev) => ({ ...prev, pageParam: e.target.value }))
+                              setDatabaseForm((prev) => ({
+                                ...prev,
+                                pageParam: e.target.value,
+                              }))
                             }
                           />
                           <input
@@ -2007,7 +2328,10 @@ export function DataHubView({
                             placeholder="Limit param (limit)"
                             value={databaseForm.limitParam}
                             onChange={(e) =>
-                              setDatabaseForm((prev) => ({ ...prev, limitParam: e.target.value }))
+                              setDatabaseForm((prev) => ({
+                                ...prev,
+                                limitParam: e.target.value,
+                              }))
                             }
                           />
                         </div>
@@ -2016,7 +2340,10 @@ export function DataHubView({
                         className={dbInputClass}
                         value={databaseForm.authMode}
                         onChange={(e) =>
-                          setDatabaseForm((prev) => ({ ...prev, authMode: e.target.value as HttpAuthMode }))
+                          setDatabaseForm((prev) => ({
+                            ...prev,
+                            authMode: e.target.value as HttpAuthMode,
+                          }))
                         }
                       >
                         <option value="none">No auth</option>
@@ -2030,7 +2357,10 @@ export function DataHubView({
                           placeholder="Header name (e.g. X-API-Key)"
                           value={databaseForm.headerName}
                           onChange={(e) =>
-                            setDatabaseForm((prev) => ({ ...prev, headerName: e.target.value }))
+                            setDatabaseForm((prev) => ({
+                              ...prev,
+                              headerName: e.target.value,
+                            }))
                           }
                         />
                       )}
@@ -2041,7 +2371,10 @@ export function DataHubView({
                             placeholder="Username"
                             value={databaseForm.username}
                             onChange={(e) =>
-                              setDatabaseForm((prev) => ({ ...prev, username: e.target.value }))
+                              setDatabaseForm((prev) => ({
+                                ...prev,
+                                username: e.target.value,
+                              }))
                             }
                           />
                           <input
@@ -2050,19 +2383,26 @@ export function DataHubView({
                             type="password"
                             value={databaseForm.password}
                             onChange={(e) =>
-                              setDatabaseForm((prev) => ({ ...prev, password: e.target.value }))
+                              setDatabaseForm((prev) => ({
+                                ...prev,
+                                password: e.target.value,
+                              }))
                             }
                           />
                         </>
                       ) : (
-                        (databaseForm.authMode === "bearer" || databaseForm.authMode === "header") && (
+                        (databaseForm.authMode === "bearer" ||
+                          databaseForm.authMode === "header") && (
                           <input
                             className={dbInputClass}
                             placeholder="Token / API key"
                             type="password"
                             value={databaseForm.token}
                             onChange={(e) =>
-                              setDatabaseForm((prev) => ({ ...prev, token: e.target.value }))
+                              setDatabaseForm((prev) => ({
+                                ...prev,
+                                token: e.target.value,
+                              }))
                             }
                           />
                         )
@@ -2095,7 +2435,10 @@ export function DataHubView({
                         }
                         value={databaseForm.baseUrl}
                         onChange={(e) =>
-                          setDatabaseForm((prev) => ({ ...prev, baseUrl: e.target.value }))
+                          setDatabaseForm((prev) => ({
+                            ...prev,
+                            baseUrl: e.target.value,
+                          }))
                         }
                       />
                       {databaseForm.vectorProvider === "pinecone" ? (
@@ -2104,7 +2447,10 @@ export function DataHubView({
                           placeholder="Namespace (optional)"
                           value={databaseForm.namespace}
                           onChange={(e) =>
-                            setDatabaseForm((prev) => ({ ...prev, namespace: e.target.value }))
+                            setDatabaseForm((prev) => ({
+                              ...prev,
+                              namespace: e.target.value,
+                            }))
                           }
                         />
                       ) : (
@@ -2113,7 +2459,10 @@ export function DataHubView({
                           placeholder="Collection name (optional — leave blank to list all)"
                           value={databaseForm.collection}
                           onChange={(e) =>
-                            setDatabaseForm((prev) => ({ ...prev, collection: e.target.value }))
+                            setDatabaseForm((prev) => ({
+                              ...prev,
+                              collection: e.target.value,
+                            }))
                           }
                         />
                       )}
@@ -2123,27 +2472,31 @@ export function DataHubView({
                         type="password"
                         value={databaseForm.token}
                         onChange={(e) =>
-                          setDatabaseForm((prev) => ({ ...prev, token: e.target.value }))
+                          setDatabaseForm((prev) => ({
+                            ...prev,
+                            token: e.target.value,
+                          }))
                         }
                       />
                     </>
                   )}
 
-                  {databaseForm.engine !== "http" && databaseForm.engine !== "vector" && (
-                  <label className="flex items-center justify-between rounded border border-studio-border px-2 py-1.5 text-xs">
-                    <span className="text-muted-foreground">SSL</span>
-                    <input
-                      type="checkbox"
-                      checked={databaseForm.ssl}
-                      onChange={(e) =>
-                        setDatabaseForm((prev) => ({
-                          ...prev,
-                          ssl: e.target.checked,
-                        }))
-                      }
-                    />
-                  </label>
-                  )}
+                  {databaseForm.engine !== "http" &&
+                    databaseForm.engine !== "vector" && (
+                      <label className="flex items-center justify-between rounded border border-studio-border px-2 py-1.5 text-xs">
+                        <span className="text-muted-foreground">SSL</span>
+                        <input
+                          type="checkbox"
+                          checked={databaseForm.ssl}
+                          onChange={(e) =>
+                            setDatabaseForm((prev) => ({
+                              ...prev,
+                              ssl: e.target.checked,
+                            }))
+                          }
+                        />
+                      </label>
+                    )}
                   <label className="flex items-center justify-between rounded border border-studio-border px-2 py-1.5 text-xs">
                     <span className="text-muted-foreground">Admin mode</span>
                     <input
@@ -2201,24 +2554,67 @@ export function DataHubView({
                         {schema.name}
                       </div>
                       <div className="space-y-1">
-                        {schema.tables.map((table) => (
-                          <button
-                            key={tableDisplayName(table.ref)}
-                            onClick={() =>
-                              selectedConnectionId &&
-                              void previewDatabaseTable(
-                                selectedConnectionId,
-                                table,
-                              )
-                            }
-                            className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-muted/40 ${selectedTable && tableDisplayName(selectedTable.ref) === tableDisplayName(table.ref) ? "bg-primary/10 text-primary" : "text-muted-foreground"}`}
-                          >
-                            <span className="truncate">{table.ref.name}</span>
-                            <span className="text-[10px] uppercase opacity-60">
-                              {table.ref.kind}
-                            </span>
-                          </button>
-                        ))}
+                        {schema.tables.map((table) => {
+                          const key = tableKey(
+                            selectedConnectionId!,
+                            table.ref,
+                          );
+                          const imported = importedTableKeys.has(key);
+                          return (
+                            <div
+                              key={tableDisplayName(table.ref)}
+                              className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-xs hover:bg-muted/40 ${
+                                selectedTable &&
+                                tableDisplayName(selectedTable.ref) ===
+                                  tableDisplayName(table.ref)
+                                  ? "bg-primary/10 text-primary"
+                                  : "text-muted-foreground"
+                              }`}
+                            >
+                              <button
+                                onClick={() =>
+                                  selectedConnectionId &&
+                                  void previewDatabaseTable(
+                                    selectedConnectionId,
+                                    table,
+                                  )
+                                }
+                                className="flex-1 text-left truncate"
+                              >
+                                {table.ref.name}
+                                <span className="ml-1 text-[10px] uppercase opacity-60">
+                                  {table.ref.kind}
+                                </span>
+                              </button>
+                              <button
+                                disabled={imported || databaseBusy}
+                                onClick={() =>
+                                  selectedConnectionId &&
+                                  void importDatabaseTable(
+                                    selectedConnectionId,
+                                    table,
+                                  )
+                                }
+                                className={`h-5 w-5 flex items-center justify-center rounded ${
+                                  imported
+                                    ? "text-emerald-400"
+                                    : "hover:bg-primary/20 text-primary"
+                                }`}
+                                title={
+                                  imported
+                                    ? "Already imported"
+                                    : "Import into Files"
+                                }
+                              >
+                                {imported ? (
+                                  <CheckCircle className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Upload className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
                   ))
@@ -2239,10 +2635,19 @@ export function DataHubView({
                 <Button
                   size="sm"
                   className="h-7 text-xs gap-1"
-                  disabled={!databasePreview || databaseBusy}
-                  onClick={() => void registerDatabaseDataset()}
+                  disabled={
+                    !selectedTable || !selectedConnectionId || databaseBusy
+                  }
+                  onClick={() => {
+                    if (selectedConnectionId && selectedTable) {
+                      void importDatabaseTable(
+                        selectedConnectionId,
+                        selectedTable,
+                      );
+                    }
+                  }}
                 >
-                  <Database className="h-3 w-3" /> Use in Model Builder
+                  <Database className="h-3 w-3" /> Import Table
                 </Button>
               </div>
 
@@ -2337,7 +2742,10 @@ export function DataHubView({
   // ─── Empty state ──────────────────────────────────────────────────────────
   if (loadedFiles.length === 0) {
     return (
-      <DropZone onFiles={handleDroppedFiles} className="flex-1 flex flex-col overflow-hidden">
+      <DropZone
+        onFiles={handleDroppedFiles}
+        className="flex-1 flex flex-col overflow-hidden"
+      >
         {renderDatabasePanel()}
         <ImportQueue items={importQueue} onDismiss={dismissQueueItem} />
         <input
@@ -2412,10 +2820,19 @@ export function DataHubView({
 
   // ─── Loaded state ─────────────────────────────────────────────────────────
   return (
-    <DropZone onFiles={handleDroppedFiles} className="flex-1 flex overflow-hidden">
+    <DropZone
+      onFiles={handleDroppedFiles}
+      className="flex-1 flex overflow-hidden"
+    >
       {renderDatabasePanel()}
-      <StorageManager open={storageManagerOpen} onClose={() => setStorageManagerOpen(false)} />
-      <FormatMatrix open={formatMatrixOpen} onClose={() => setFormatMatrixOpen(false)} />
+      <StorageManager
+        open={storageManagerOpen}
+        onClose={() => setStorageManagerOpen(false)}
+      />
+      <FormatMatrix
+        open={formatMatrixOpen}
+        onClose={() => setFormatMatrixOpen(false)}
+      />
       <ImportQueue items={importQueue} onDismiss={dismissQueueItem} />
       <input
         ref={fileInputRef}
@@ -2471,7 +2888,10 @@ export function DataHubView({
                   ) : (
                     <FileText className="h-3.5 w-3.5 shrink-0" />
                   )}
-                  <span className="truncate">{f.name}</span>
+                  <span className="truncate" title={f.name}>
+                    {formatFileName(f.name)}
+                  </span>
+
                   {f.folder && (
                     <span className="text-[9px] text-muted-foreground/40 shrink-0 truncate max-w-[40px]">
                       {f.folder}/
@@ -2589,14 +3009,16 @@ export function DataHubView({
               </span>
               <span className="font-mono text-[10px]">{dtypes}</span>
             </div>
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-muted-foreground flex items-center gap-1.5">
-                <HardDrive className="h-3 w-3" /> Size
-              </span>
-              <span className="font-mono">
-                {formatBytes(selectedFile.size ?? selectedFile.file.size)}
-              </span>
-            </div>
+            {selectedFile.type !== "database" && (
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-muted-foreground flex items-center gap-1.5">
+                  <HardDrive className="h-3 w-3" /> Size
+                </span>
+                <span className="font-mono">
+                  {formatBytes(selectedFile.size ?? selectedFile.file.size)}
+                </span>
+              </div>
+            )}
             {linkedPipelines.length > 0 && (
               <div className="space-y-1 pt-1">
                 <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
