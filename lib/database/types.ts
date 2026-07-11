@@ -143,6 +143,16 @@ export interface AdapterContext {
   connection: LoadedDatabaseConnection;
 }
 
+export interface AggregateSpec {
+  groupBy: string;
+  measures: { field: string; agg: "sum" | "avg" | "count" | "min" | "max" }[];
+}
+
+export interface AggregateRowResult {
+  rows: Record<string, string | number>[];
+  totalGroups: number;
+}
+
 export interface DatabaseAdapter {
   engine: DatabaseEngine;
   test(ctx: AdapterContext): Promise<{ ok: true; message: string }>;
@@ -158,4 +168,14 @@ export interface DatabaseAdapter {
     table: TableRef,
     options?: AdapterPreviewOptions,
   ): Promise<DatabaseRowsResult>;
+  aggregate(
+    ctx: { connection: LoadedDatabaseConnection },
+    tableRef: TableRef,
+    spec: AggregateSpec,
+  ): Promise<AggregateRowResult>;
+
+  estimatedCount(
+    ctx: { connection: LoadedDatabaseConnection },
+    tableRef: TableRef,
+  ): Promise<number>;
 }

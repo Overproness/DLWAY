@@ -1,9 +1,9 @@
 // lib/dataHub/cursor.ts
 
-import type { DataHubCell, RowIndex, CursorDataSource } from "./types";
-import { getBlob } from "./storage";
 import { parseDelimitedRows } from "./parse/csv";
 import { parseJSONLRows } from "./parse/jsonl";
+import { getBlob } from "./storage";
+import type { CursorDataSource, DataHubCell, RowIndex } from "./types";
 
 export interface DatasetCursor {
   totalRows: number;
@@ -30,6 +30,13 @@ export async function openCursor(
     const slice = file.slice(byteStart, byteEnd);
     const text = await slice.text();
     return parseRows(text);
+    // const result = Papa.parse<string[]>(text, { skipEmptyLines: true });
+    // return result.data.map((row) =>
+    //   row.map((cell) => {
+    //     const n = Number(cell);
+    //     return isNaN(n) || cell === "" ? cell : n;
+    //   }),
+    // );
   };
 
   return {
