@@ -1,5 +1,5 @@
 import { useState, useCallback, useMemo, useEffect } from "react";
-import { Download } from "lucide-react";
+import { Download, Copy, X, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toPng } from "html-to-image";
 import { FieldList } from "./dashboard/FieldList";
@@ -14,13 +14,22 @@ import type {
   DashboardWidget,
   Field,
   DashboardFilters,
+  DashboardPage,
+  FilterCondition,
+  CrossFilterState,
+  DrillthroughContext,
+  DashboardBookmark,
 } from "./dashboard/types";
+import { DEFAULT_MARKS, createDashboardPage, createFilterId } from "./dashboard/types";
 import {
   aggregateCursorDataset,
   AggregateResult,
 } from "./dashboard/aggregateCursor";
 import { aggregateDatabaseDataset } from "@/components/studio/dashboard/aggregate";
 import { useAccountStore } from "@/lib/account-store";
+import { applyRowFilters, applyTopNFilters, conditionsForWidget } from "./dashboard/filterEngine";
+import { FiltersShelf } from "./dashboard/FiltersShelf";
+import { BookmarksPanel } from "./dashboard/BookmarksPanel";
 
 function inlineToShared(
   source: Extract<DataSource, { access: "inline" }>,
@@ -64,18 +73,287 @@ function detectColType(
 
 const CANVAS_ID = "dashboard-canvas";
 
+// Chart types whose natural unit is a raw row (a point, a value, a distribution)
+// rather than a value summed per dimension member. These can render with just
+// measures dropped — no Columns dimension required — using a sample of the
+// widget's raw records instead of a grouped aggregate.
+// (boxplot is deliberately excluded — a box plot's whole point is quartiles
+// *per group*, so it always needs a real Columns dimension to group by.)
+const ROW_LEVEL_CHART_TYPES = new Set([
+  "scatter",
+  "scatter-plot",
+  "histogram",
+  "packed-bubble",
+]);
+const ROW_LEVEL_SAMPLE_SIZE = 5000;
+
 interface DashboardViewProps {
   dataRegistry: DataRegistry;
 }
 
 export function DashboardView({ dataRegistry }: DashboardViewProps) {
-  const [widgets, setWidgets] = useState<DashboardWidget[]>([]);
+  // ── Multi-dashboard pages ────────────────────────────────────────────────────
+  // Each page owns its own widgets + filters; everything else (dataset cache,
+  // aggregation cache, field-type overrides) is shared across pages since it's
+  // keyed by widget/dataset id, which stay globally unique.
+  const [pages, setPages] = useState<DashboardPage[]>(() => [createDashboardPage("Dashboard 1")]);
+  const [activePageId, setActivePageId] = useState<string>(() => pages[0].id);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [filters, setFilters] = useState<DashboardFilters>({
-    segments: {},
-    regions: {},
-    dateRange: [0, 100],
-  });
+  const activePage = pages.find((p) => p.id === activePageId) ?? pages[0];
+  const widgets = activePage.widgets;
+  const filters = activePage.filters;
+
+  const setWidgets = useCallback(
+    (updater: DashboardWidget[] | ((prev: DashboardWidget[]) => DashboardWidget[])) => {
+      setPages((prev) =>
+        prev.map((p) =>
+          p.id === activePageId
+            ? { ...p, widgets: typeof updater === "function" ? (updater as (w: DashboardWidget[]) => DashboardWidget[])(p.widgets) : updater }
+            : p,
+        ),
+      );
+    },
+    [activePageId],
+  );
+
+  const setFilters = useCallback(
+    (updater: DashboardFilters | ((prev: DashboardFilters) => DashboardFilters)) => {
+      setPages((prev) =>
+        prev.map((p) =>
+          p.id === activePageId
+            ? { ...p, filters: typeof updater === "function" ? (updater as (f: DashboardFilters) => DashboardFilters)(p.filters) : updater }
+            : p,
+        ),
+      );
+    },
+    [activePageId],
+  );
+
+  // ── Filters (visual/page scope), cross-filtering, drill-through, bookmarks ──
+  // All-pages-scoped filter conditions live outside any single page.
+  const [globalFilters, setGlobalFilters] = useState<FilterCondition[]>([]);
+
+  const setFilterConditionsForPage = useCallback(
+    (pageId: string, updater: (prev: FilterCondition[]) => FilterCondition[]) => {
+      setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, filterConditions: updater(p.filterConditions) } : p)));
+    },
+    [],
+  );
+
+  const addFilterCondition = useCallback(
+    (condition: Omit<FilterCondition, "id">) => {
+      setFilterConditionsForPage(activePageId, (prev) => [...prev, { ...condition, id: createFilterId() }]);
+    },
+    [activePageId, setFilterConditionsForPage],
+  );
+
+  const updateFilterCondition = useCallback(
+    (id: string, updater: (c: FilterCondition) => FilterCondition) => {
+      const inPage = activePage.filterConditions.some((c) => c.id === id);
+      if (inPage) {
+        setFilterConditionsForPage(activePageId, (prev) => prev.map((c) => (c.id === id ? updater(c) : c)));
+      } else {
+        setGlobalFilters((prev) => prev.map((c) => (c.id === id ? updater(c) : c)));
+      }
+    },
+    [activePage.filterConditions, activePageId, setFilterConditionsForPage],
+  );
+
+  const removeFilterCondition = useCallback(
+    (id: string) => {
+      setFilterConditionsForPage(activePageId, (prev) => prev.filter((c) => c.id !== id));
+      setGlobalFilters((prev) => prev.filter((c) => c.id !== id));
+    },
+    [activePageId, setFilterConditionsForPage],
+  );
+
+  const setCrossFilter = useCallback(
+    (pageId: string, crossFilter: CrossFilterState | null) => {
+      setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, crossFilter } : p)));
+    },
+    [],
+  );
+
+  const setDrillthroughField = useCallback((pageId: string, field: string | null) => {
+    setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, drillthroughField: field } : p)));
+  }, []);
+
+  // Ephemeral "you drilled through here" state — powers the Back pill.
+  const [drillthroughContext, setDrillthroughContext] = useState<DrillthroughContext | null>(null);
+
+  const [bookmarks, setBookmarks] = useState<DashboardBookmark[]>([]);
+
+  // Floating "Drill through to…" menu, positioned next to the widget that was
+  // right-clicked (see the message listener below).
+  const [drillthroughMenu, setDrillthroughMenu] = useState<{
+    field: string;
+    value: string | number;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  // Bridges postMessage events from chart iframes (cross-filter clicks,
+  // drill-through right-clicks — see shared/theme.ts's crossFilterEmitSnippet)
+  // into page state.
+  useEffect(() => {
+    function handleMessage(event: MessageEvent) {
+      const msg = event.data;
+      if (!msg || msg.source !== "dlway-chart" || !msg.field) return;
+      if (msg.type === "cross-filter") {
+        const cf = activePage.crossFilter;
+        const isSame =
+          cf && cf.field === msg.field && String(cf.value) === String(msg.value) && cf.sourceWidgetId === msg.widgetId;
+        setCrossFilter(activePageId, isSame ? null : { field: msg.field, value: msg.value, sourceWidgetId: msg.widgetId });
+        setDrillthroughMenu(null);
+      } else if (msg.type === "drillthrough") {
+        const sourceWidget = widgets.find((w) => w.id === msg.widgetId);
+        if (!sourceWidget) return;
+        setDrillthroughMenu({
+          field: msg.field,
+          value: msg.value,
+          x: Math.max(0, sourceWidget.x + sourceWidget.width - 220),
+          y: sourceWidget.y + 8,
+        });
+      }
+    }
+    window.addEventListener("message", handleMessage);
+    return () => window.removeEventListener("message", handleMessage);
+  }, [activePage.crossFilter, activePageId, setCrossFilter, widgets]);
+
+  const navigateDrillthrough = useCallback(
+    (targetPageId: string) => {
+      if (!drillthroughMenu) return;
+      const { field, value } = drillthroughMenu;
+      setDrillthroughContext({ field, value, returnPageId: activePageId });
+      setFilterConditionsForPage(targetPageId, (prev) => [
+        ...prev,
+        { id: createFilterId(), field, fieldType: "dimension", op: "in", values: [value], scope: "page" },
+      ]);
+      setActivePageId(targetPageId);
+      setSelectedId(null);
+      setDrillthroughMenu(null);
+    },
+    [drillthroughMenu, activePageId, setFilterConditionsForPage],
+  );
+
+  const goBackFromDrillthrough = useCallback(() => {
+    if (!drillthroughContext) return;
+    setFilterConditionsForPage(activePageId, (prev) =>
+      prev.filter(
+        (c) => !(c.field === drillthroughContext.field && c.op === "in" && String(c.values?.[0]) === String(drillthroughContext.value)),
+      ),
+    );
+    setActivePageId(drillthroughContext.returnPageId);
+    setSelectedId(null);
+    setDrillthroughContext(null);
+  }, [drillthroughContext, activePageId, setFilterConditionsForPage]);
+
+  const handleSlicerSelectionChange = useCallback(
+    (widgetId: string, values: (string | number)[]) => {
+      setWidgets((prev) => prev.map((w) => (w.id === widgetId ? { ...w, sliceSelection: values } : w)));
+    },
+    [setWidgets],
+  );
+
+  const captureBookmark = useCallback(
+    (name: string) => {
+      const sliceSelections: Record<string, (string | number)[]> = {};
+      widgets.forEach((w) => {
+        if (w.chartType === "slicer" && w.sliceSelection) sliceSelections[w.id] = w.sliceSelection;
+      });
+      const bookmark: DashboardBookmark = {
+        id: createFilterId(),
+        name,
+        pageId: activePageId,
+        filterConditions: activePage.filterConditions,
+        crossFilter: activePage.crossFilter,
+        sliceSelections,
+        selectedWidgetId: selectedId,
+      };
+      setBookmarks((prev) => [...prev, bookmark]);
+    },
+    [widgets, activePageId, activePage.filterConditions, activePage.crossFilter, selectedId],
+  );
+
+  const applyBookmark = useCallback((b: DashboardBookmark) => {
+    setPages((prev) =>
+      prev.map((p) =>
+        p.id === b.pageId
+          ? {
+              ...p,
+              filterConditions: b.filterConditions,
+              crossFilter: b.crossFilter,
+              widgets: p.widgets.map((w) => (b.sliceSelections[w.id] ? { ...w, sliceSelection: b.sliceSelections[w.id] } : w)),
+            }
+          : p,
+      ),
+    );
+    setActivePageId(b.pageId);
+    setSelectedId(b.selectedWidgetId);
+  }, []);
+
+  const deleteBookmark = useCallback((id: string) => {
+    setBookmarks((prev) => prev.filter((b) => b.id !== id));
+  }, []);
+
+  const addPage = useCallback(() => {
+    const page = createDashboardPage(`Dashboard ${pages.length + 1}`);
+    setPages((prev) => [...prev, page]);
+    setActivePageId(page.id);
+    setSelectedId(null);
+  }, [pages.length]);
+
+  const duplicatePage = useCallback((id: string) => {
+    setPages((prev) => {
+      const src = prev.find((p) => p.id === id);
+      if (!src) return prev;
+      const clone: DashboardPage = {
+        ...src,
+        id: crypto.randomUUID(),
+        name: `${src.name} copy`,
+        widgets: src.widgets.map((w) => ({ ...w, id: crypto.randomUUID() })),
+      };
+      const idx = prev.findIndex((p) => p.id === id);
+      const next = [...prev];
+      next.splice(idx + 1, 0, clone);
+      setActivePageId(clone.id);
+      return next;
+    });
+    setSelectedId(null);
+  }, []);
+
+  const renamePage = useCallback((id: string, name: string) => {
+    setPages((prev) => prev.map((p) => (p.id === id ? { ...p, name } : p)));
+  }, []);
+
+  const removePage = useCallback(
+    (id: string) => {
+      setPages((prev) => {
+        if (prev.length <= 1) return prev; // always keep at least one page
+        const next = prev.filter((p) => p.id !== id);
+        if (id === activePageId) {
+          setActivePageId(next[0].id);
+          setSelectedId(null);
+        }
+        return next;
+      });
+    },
+    [activePageId],
+  );
+
+  const switchPage = useCallback(
+    (id: string) => {
+      if (id === activePageId) return;
+      setActivePageId(id);
+      setSelectedId(null);
+    },
+    [activePageId],
+  );
+
+  // Lets users fix numeric-but-categorical columns (e.g. "Year") that the
+  // auto-detector below classifies as measures — keyed by dataset so the same
+  // column name in different datasets can't collide.
+  const [fieldTypeOverrides, setFieldTypeOverrides] = useState<Record<string, "dimension" | "measure">>({});
 
   // ── Multi-dataset cache ──────────────────────────────────────────────────────
   const [datasetCache, setDatasetCache] = useState<
@@ -221,19 +499,33 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     ? datasetCache[selectedWidget.datasetId]
     : null;
 
-  // Build dimensions/measures from the selected widget's dataset (for the FieldList)
+  // Build dimensions/measures from the selected widget's dataset (for the FieldList).
+  // Numeric-but-categorical columns (e.g. "Year") auto-detect as measures; users can
+  // flip them via fieldTypeOverrides (FieldList's convert button).
   const { activeDimensions, activeMeasures } = useMemo(() => {
-    if (!selectedDataset)
+    if (!selectedDataset || !selectedWidget?.datasetId)
       return { activeDimensions: [] as Field[], activeMeasures: [] as Field[] };
+    const datasetId = selectedWidget.datasetId;
     const dims: Field[] = [];
     const meas: Field[] = [];
     selectedDataset.headers.forEach((h) => {
-      const t = detectColType(selectedDataset, h);
-      if (t === "float64") meas.push({ name: h, type: "measure", id: h });
+      const override = fieldTypeOverrides[`${datasetId}:${h}`];
+      const t = override ?? (detectColType(selectedDataset, h) === "float64" ? "measure" : "dimension");
+      if (t === "measure") meas.push({ name: h, type: "measure", id: h });
       else dims.push({ name: h, type: "dimension", id: h });
     });
     return { activeDimensions: dims, activeMeasures: meas };
-  }, [selectedDataset]);
+  }, [selectedDataset, selectedWidget?.datasetId, fieldTypeOverrides]);
+
+  const handleToggleFieldType = useCallback(
+    (field: Field) => {
+      if (!selectedWidget?.datasetId) return;
+      const key = `${selectedWidget.datasetId}:${field.name}`;
+      const nextType = field.type === "dimension" ? "measure" : "dimension";
+      setFieldTypeOverrides((prev) => ({ ...prev, [key]: nextType }));
+    },
+    [selectedWidget],
+  );
 
   // ── Widget manipulation ──────────────────────────────────────────────────────
   const addWidget = useCallback(
@@ -241,13 +533,8 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       const newWidget: DashboardWidget = {
         id: crypto.randomUUID(),
         chartType: chartType as DashboardWidget["chartType"],
-        shelves: { columns: [], rows: [] },
-        marks: {
-          barSize: 40,
-          opacity: 90,
-          showLabels: false,
-          showTooltip: true,
-        },
+        shelves: { columns: [], rows: [], color: [] },
+        marks: { ...DEFAULT_MARKS },
         customPalette: undefined,
         datasetId: dataRegistry.activeId, // default to currently active dataset
         x,
@@ -258,7 +545,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       setWidgets((prev) => [...prev, newWidget]);
       setSelectedId(newWidget.id);
     },
-    [dataRegistry.activeId],
+    [dataRegistry.activeId, setWidgets],
   );
 
   const removeWidget = useCallback(
@@ -274,14 +561,14 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       });
       if (selectedId === id) setSelectedId(null);
     },
-    [selectedId],
+    [selectedId, setWidgets],
   );
 
   const updateWidget = useCallback(
     (id: string, updater: (w: DashboardWidget) => DashboardWidget) => {
       setWidgets((prev) => prev.map((w) => (w.id === id ? updater(w) : w)));
     },
-    [],
+    [setWidgets],
   );
 
   const handleCanvasDrop = (e: React.DragEvent) => {
@@ -298,15 +585,19 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
 
   // ── Shelf & Marks handlers ──────────────────────────────────────────────────
   const handleShelfDrop = useCallback(
-    (shelf: "columns" | "rows", field: Field) => {
+    (shelf: "columns" | "rows" | "color", field: Field) => {
       if (!selectedId) return;
       updateWidget(selectedId, (w) => ({
         ...w,
         shelves: {
           ...w.shelves,
-          [shelf]: w.shelves[shelf].some((f) => f.id === field.id)
-            ? w.shelves[shelf]
-            : [...w.shelves[shelf], field],
+          // Legend/Color is a single-field shelf — a new drop replaces the old one.
+          [shelf]:
+            shelf === "color"
+              ? [field]
+              : w.shelves[shelf].some((f) => f.id === field.id)
+                ? w.shelves[shelf]
+                : [...w.shelves[shelf], field],
         },
       }));
     },
@@ -314,7 +605,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   );
 
   const handleShelfRemove = useCallback(
-    (shelf: "columns" | "rows", fieldId: string) => {
+    (shelf: "columns" | "rows" | "color", fieldId: string) => {
       if (!selectedId) return;
       updateWidget(selectedId, (w) => ({
         ...w,
@@ -361,6 +652,36 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     [updateWidget],
   );
 
+  // Every condition that should apply to a given widget's data: its own visual
+  // filters + this page's filters + all-pages filters + the page's active
+  // cross-filter (unless this widget is the one that produced it) + any
+  // slicer widgets on the page (a slicer filters everything except itself).
+  // Cross-filter/slicer conditions are dropped for widgets whose dataset
+  // doesn't even have that field — otherwise an unrelated widget on the same
+  // page would render empty (every row fails an "is one of" match against a
+  // column it doesn't have) instead of simply being unaffected.
+  const effectiveConditionsFor = useCallback(
+    (widget: DashboardWidget): FilterCondition[] => {
+      const base = conditionsForWidget(widget.id, activePage.filterConditions, globalFilters);
+      const widgetHeaders = widget.datasetId ? datasetCache[widget.datasetId]?.headers : undefined;
+      const hasField = (field: string) => !widgetHeaders || widgetHeaders.includes(field);
+
+      const extra: FilterCondition[] = [];
+      const cf = activePage.crossFilter;
+      if (cf && cf.sourceWidgetId !== widget.id && hasField(cf.field)) {
+        extra.push({ id: "__cross_filter__", field: cf.field, fieldType: "dimension", op: "in", values: [cf.value], scope: "page" });
+      }
+      for (const w of widgets) {
+        if (w.chartType !== "slicer" || w.id === widget.id) continue;
+        const field = w.shelves.columns[0]?.id;
+        if (!field || !w.sliceSelection || w.sliceSelection.length === 0 || !hasField(field)) continue;
+        extra.push({ id: `__slicer_${w.id}__`, field, fieldType: "dimension", op: "in", values: w.sliceSelection, scope: "page" });
+      }
+      return [...base, ...extra];
+    },
+    [activePage.filterConditions, activePage.crossFilter, globalFilters, widgets, datasetCache],
+  );
+
   // ── Chart data per widget ────────────────────────────────────────────────────
   const getWidgetChartData = useCallback(
     (widget: DashboardWidget) => {
@@ -379,8 +700,34 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           .map((f) => f.id),
       ];
 
-      if (!groupByField || measureFields.length === 0) {
+      if (measureFields.length === 0) {
         return { chartData: [], measureKeys: measureFields, hasConfig: false };
+      }
+
+      const conditions = effectiveConditionsFor(widget);
+
+      // No dimension in Columns — only row-level chart types (scatter, histogram,
+      // boxplot, packed-bubble) can render this: one mark per raw record instead
+      // of one mark per dimension member. Everything else still needs a dimension.
+      if (!groupByField) {
+        if (!ROW_LEVEL_CHART_TYPES.has(widget.chartType)) {
+          return { chartData: [], measureKeys: measureFields, hasConfig: false };
+        }
+        const ds = widget.datasetId ? datasetCache[widget.datasetId] : null;
+        if (!ds) {
+          return { chartData: [], measureKeys: measureFields, hasConfig: false };
+        }
+        const filteredRecords = applyRowFilters(ds.records, conditions);
+        const chartData = filteredRecords
+          .slice(0, ROW_LEVEL_SAMPLE_SIZE)
+          .map((row, i) => {
+            const vals: Record<string, number> = {};
+            measureFields.forEach((m) => {
+              vals[m] = Number(row[m]) || 0;
+            });
+            return { name: `Row ${i + 1}`, ...vals };
+          });
+        return { chartData, measureKeys: measureFields, hasConfig: true };
       }
 
       const isDbSource =
@@ -389,7 +736,10 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         source.connectionId &&
         source.tableRef;
 
-      // Cursor or database (query-backed) source — use aggregated result
+      // Cursor or database (query-backed) source — use aggregated result.
+      // NOTE: filters/slicers/cross-filtering only apply to in-browser (inline)
+      // datasets for now — the streaming aggregators below don't yet accept
+      // filter predicates, so cursor/DB-backed visuals stay unfiltered.
       if (source?.access === "cursor" || isDbSource) {
         const cacheKey = `${widget.id}:${groupByField}:${measureFields.join(",")}`;
         const result = aggregateCache[cacheKey];
@@ -401,15 +751,49 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           }; // still aggregating
         }
         return {
-          chartData: result.chartData,
+          chartData: applyTopNFilters(result.chartData, conditions),
           measureKeys: measureFields,
           hasConfig: true,
         };
       }
 
       // Inline source (non‑query) — use pre-loaded datasetCache
-      const ds = widget.datasetId ? datasetCache[widget.datasetId] : null;
-      if (!ds) return { chartData: [], measureKeys: [], hasConfig: false };
+      const dsRaw = widget.datasetId ? datasetCache[widget.datasetId] : null;
+      if (!dsRaw) return { chartData: [], measureKeys: [], hasConfig: false };
+      const ds = { ...dsRaw, records: applyRowFilters(dsRaw.records, conditions) };
+
+      // Legend/Color shelf — pivot a second dimension into series, à la Tableau's
+      // Color shelf. Only the first measure is used (matching how Tableau's own
+      // color-encoded charts work: one measure, broken down by the color field).
+      const colorField = widget.shelves.color[0]?.id;
+      if (colorField) {
+        const measureField = measureFields[0];
+        const colorTotals = new Map<string, number>();
+        const pivoted = new Map<string, Record<string, number>>();
+        for (const row of ds.records) {
+          const catKey = String(row[groupByField] ?? "");
+          const colorKey = String(row[colorField] ?? "");
+          const v = Number(row[measureField]) || 0;
+          if (!pivoted.has(catKey)) pivoted.set(catKey, {});
+          const catRow = pivoted.get(catKey)!;
+          catRow[colorKey] = (catRow[colorKey] ?? 0) + v;
+          colorTotals.set(colorKey, (colorTotals.get(colorKey) ?? 0) + v);
+        }
+        // Cap to the top N color values by total so a high-cardinality field
+        // (e.g. a free-text column) doesn't explode into hundreds of series.
+        const topColorKeys = Array.from(colorTotals.entries())
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 10)
+          .map(([k]) => k);
+        const chartData = Array.from(pivoted.entries()).map(([name, vals]) => {
+          const row: Record<string, number> = {};
+          topColorKeys.forEach((k) => {
+            row[k] = vals[k] ?? 0;
+          });
+          return { name, ...row };
+        });
+        return { chartData: applyTopNFilters(chartData, conditions), measureKeys: topColorKeys, hasConfig: true };
+      }
 
       const grouped = new Map<string, Record<string, number>>();
       for (const row of ds.records) {
@@ -432,9 +816,9 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         ...vals,
       }));
 
-      return { chartData, measureKeys: measureFields, hasConfig: true };
+      return { chartData: applyTopNFilters(chartData, conditions), measureKeys: measureFields, hasConfig: true };
     },
-    [datasetCache, aggregateCache, dataRegistry.sources],
+    [datasetCache, aggregateCache, dataRegistry.sources, effectiveConditionsFor],
   );
 
   // ── Export ──────────────────────────────────────────────────────────────────
@@ -473,6 +857,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
             dimensions={activeDimensions}
             measures={activeMeasures}
             onDragStart={() => {}}
+            onToggleType={handleToggleFieldType}
           />
         </div>
       </div>
@@ -494,7 +879,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
               updateWidget(selectedId, (w) => ({
                 ...w,
                 datasetId: newId,
-                shelves: { columns: [], rows: [] },
+                shelves: { columns: [], rows: [], color: [] },
               }));
             }}
           >
@@ -573,9 +958,9 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
 
         {/* Shelves — always in DOM, max-height animates in/out */}
         <div
-          className="flex-shrink-0 overflow-hidden transition-all duration-200 ease-in-out"
+          className="flex-shrink-0 transition-all duration-200 ease-in-out overflow-y-auto"
           style={{
-            maxHeight: isSelected ? "6rem" : "0px",
+            maxHeight: isSelected ? "20rem" : "0px",
             opacity: isSelected ? 1 : 0,
           }}
         >
@@ -588,11 +973,35 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                 onRemove={(id) => handleShelfRemove("columns", id)}
               />
             </div>
+            <div className="border-b border-studio-border">
+              <Shelf
+                label="Rows"
+                fields={selectedWidget?.shelves.rows ?? []}
+                onDrop={(f) => handleShelfDrop("rows", f)}
+                onRemove={(id) => handleShelfRemove("rows", id)}
+              />
+            </div>
             <Shelf
-              label="Rows"
-              fields={selectedWidget?.shelves.rows ?? []}
-              onDrop={(f) => handleShelfDrop("rows", f)}
-              onRemove={(id) => handleShelfRemove("rows", id)}
+              label="Legend"
+              fields={selectedWidget?.shelves.color ?? []}
+              onDrop={(f) => handleShelfDrop("color", f)}
+              onRemove={(id) => handleShelfRemove("color", id)}
+              acceptType="dimension"
+            />
+            <FiltersShelf
+              visualConditions={activePage.filterConditions.filter((c) => c.scope === "visual" && c.widgetId === selectedId)}
+              pageConditions={activePage.filterConditions.filter((c) => c.scope === "page")}
+              allPagesConditions={globalFilters}
+              selectedWidgetId={selectedId}
+              records={selectedDataset?.records ?? []}
+              measureFields={activeMeasures}
+              onAdd={(scope, condition) =>
+                scope === "all_pages"
+                  ? setGlobalFilters((prev) => [...prev, { ...condition, id: createFilterId(), scope }])
+                  : addFilterCondition({ ...condition, scope })
+              }
+              onUpdate={updateFilterCondition}
+              onRemove={removeFilterCondition}
             />
           </div>
         </div>
@@ -603,7 +1012,10 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           className="flex-1 relative overflow-auto bg-studio-bg"
           onDragOver={(e) => e.preventDefault()}
           onDrop={handleCanvasDrop}
-          onClick={() => setSelectedId(null)}
+          onClick={() => {
+            setSelectedId(null);
+            setDrillthroughMenu(null);
+          }}
           style={{ minHeight: 400 }}
         >
           {widgets.length === 0 && (
@@ -663,9 +1075,115 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                 hasConfig={hasConfig}
                 rawRecords={widgetDataset?.records}
                 isAggregating={isAggregating}
+                groupByField={groupByField}
+                onSlicerSelectionChange={handleSlicerSelectionChange}
               />
             );
           })}
+
+          {/* Drill-through menu — appears after right-clicking a mark */}
+          {drillthroughMenu && (() => {
+            const targets = pages.filter((p) => p.id !== activePageId && p.drillthroughField === drillthroughMenu.field);
+            return (
+              <div
+                className="absolute z-30 w-56 rounded border border-studio-border bg-studio-panel shadow-xl text-xs py-1"
+                style={{ left: drillthroughMenu.x, top: drillthroughMenu.y }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="px-2.5 py-1 text-[10px] uppercase tracking-wider text-muted-foreground border-b border-studio-border">
+                  Drill through on &quot;{String(drillthroughMenu.value)}&quot;
+                </div>
+                {targets.length === 0 ? (
+                  <div className="px-2.5 py-2 text-[11px] text-muted-foreground">
+                    No drill-through page for <b>{drillthroughMenu.field}</b>. Right-click a dashboard tab below to set one as a target.
+                  </div>
+                ) : (
+                  targets.map((p) => (
+                    <button
+                      key={p.id}
+                      className="w-full text-left px-2.5 py-1.5 hover:bg-primary/10 hover:text-primary transition-colors"
+                      onClick={() => navigateDrillthrough(p.id)}
+                    >
+                      Drill through to {p.name}
+                    </button>
+                  ))
+                )}
+              </div>
+            );
+          })()}
+        </div>
+
+        {/* Dashboard page tabs — Tableau/Excel-style strip for multiple dashboards */}
+        <div className="flex-shrink-0 flex items-center gap-1 border-t border-studio-border bg-studio-panel px-2 py-1 overflow-x-auto">
+          {drillthroughContext && (
+            <button
+              className="flex items-center gap-1 rounded px-2 py-1 text-[11px] bg-accent/15 text-accent hover:bg-accent/25 transition-colors shrink-0"
+              onClick={goBackFromDrillthrough}
+              title={`Back to the page you drilled through from`}
+            >
+              ← Back
+            </button>
+          )}
+          {pages.map((page) => (
+            <div
+              key={page.id}
+              className={`group flex items-center gap-1 rounded px-2 py-1 text-[11px] cursor-pointer shrink-0 ${
+                page.id === activePageId
+                  ? "bg-primary/15 text-primary"
+                  : "text-muted-foreground hover:bg-muted/50"
+              }`}
+              onClick={() => switchPage(page.id)}
+              onDoubleClick={() => {
+                const name = window.prompt("Rename dashboard", page.name);
+                if (name && name.trim()) renamePage(page.id, name.trim());
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                const field = window.prompt(
+                  `Drill-through target field for "${page.name}" (must match a Columns dimension used elsewhere). Leave blank to clear.`,
+                  page.drillthroughField ?? "",
+                );
+                if (field !== null) setDrillthroughField(page.id, field.trim() || null);
+              }}
+              title="Double-click to rename · right-click to set as a drill-through target"
+            >
+              {page.drillthroughField && (
+                <span className="text-[9px] px-1 rounded bg-accent/20 text-accent" title={`Drill-through target: ${page.drillthroughField}`}>
+                  ⤵
+                </span>
+              )}
+              <span className="max-w-[10rem] truncate">{page.name}</span>
+              <button
+                className="opacity-0 group-hover:opacity-60 hover:!opacity-100 transition-opacity"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  duplicatePage(page.id);
+                }}
+                title="Duplicate dashboard"
+              >
+                <Copy className="h-3 w-3" />
+              </button>
+              {pages.length > 1 && (
+                <button
+                  className="opacity-0 group-hover:opacity-60 hover:!opacity-100 transition-opacity"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (window.confirm(`Delete "${page.name}"?`)) removePage(page.id);
+                  }}
+                  title="Delete dashboard"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          ))}
+          <button
+            className="flex items-center gap-1 rounded px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted/50 shrink-0"
+            onClick={addPage}
+            title="Add dashboard"
+          >
+            <Plus className="h-3 w-3" /> New dashboard
+          </button>
         </div>
       </div>
 
@@ -679,27 +1197,33 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       >
         <div className="w-64 h-full">
           <MarksPanel
-            marks={
-              selectedWidget?.marks ?? {
-                barSize: 40,
-                opacity: 90,
-                showLabels: false,
-                showTooltip: true,
-              }
-            }
+            marks={selectedWidget?.marks ?? DEFAULT_MARKS}
             customPalette={selectedWidget?.customPalette}
             chartType={selectedWidget?.chartType ?? "line"}
             onMarksChange={updateMarks}
             onPaletteChange={updatePalette}
             filters={filters}
             onFiltersChange={setFilters}
+            seriesCount={
+              selectedWidget
+                ? selectedWidget.shelves.color[0]
+                  ? 2
+                  : [...selectedWidget.shelves.rows, ...selectedWidget.shelves.columns].filter((f) => f.type === "measure").length
+                : 1
+            }
           />
         </div>
       </div>
 
-      {/* Export button */}
-      {widgets.length > 0 && (
-        <div className="fixed bottom-12 right-6 z-50">
+      {/* Bookmarks + Export — floating toolbar */}
+      <div className="fixed bottom-12 right-6 z-50 flex items-center gap-2">
+        <BookmarksPanel
+          bookmarks={bookmarks}
+          onApply={applyBookmark}
+          onCapture={captureBookmark}
+          onDelete={deleteBookmark}
+        />
+        {widgets.length > 0 && (
           <Button
             onClick={exportCanvas}
             size="sm"
@@ -707,8 +1231,8 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           >
             <Download className="h-4 w-4" /> Export PNG
           </Button>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { paletteSnippet, fmtSnippet, tooltipDiv, TEXT_DIM, TEXT_BRIGHT, GRID_DASH, PANEL_BG, BORDER } from "../shared/theme";
+import { paletteSnippet, fmtSnippet, tooltipDiv, crossFilterEmitSnippet, TEXT_DIM, TEXT_BRIGHT, GRID_DASH, PANEL_BG, BORDER } from "../shared/theme";
 import { gridLinesSnippet } from "../shared/axis";
 import type { ChartDataRow } from "../types";
 import type { LineChartConfig } from "./types";
@@ -8,11 +8,19 @@ export function buildLineCode(data: ChartDataRow[], cfg: LineChartConfig): strin
   const op = (cfg.opacity ?? 90) / 100;
   const showLabels = cfg.showLabels ?? false;
   const showTooltip = cfg.showTooltip ?? true;
+  const showLegend = cfg.showLegend ?? true;
   const smoothing = cfg.smoothing ?? 0.5;
+  const fontSize = cfg.fontSize ?? 10;
+  const labelFontSize = Math.max(8, fontSize - 1);
+  const title = cfg.title?.trim();
+  const xAxisTitle = cfg.xAxisTitle?.trim();
+  const yAxisTitle = cfg.yAxisTitle?.trim();
+  const titleColor = cfg.titleColor?.trim() || TEXT_BRIGHT;
+  const axisLabelColor = cfg.axisLabelColor?.trim() || TEXT_DIM;
 
   const maxLabelLen = Math.max(...data.map(d => String(d.name ?? "").length), 4);
   const willRotate = data.length > 8;
-  const bottomMargin = willRotate ? Math.min(20 + maxLabelLen * 5, 110) : 48;
+  const bottomMargin = (willRotate ? Math.min(20 + maxLabelLen * 5, 110) : 48) + (xAxisTitle ? 16 : 0);
   const MIN_COL_PX = 42;
 
   return `
@@ -23,12 +31,13 @@ ${showTooltip ? tooltipDiv : "const showTip=()=>{}; const hideTip=()=>{}; const 
 const data = ${JSON.stringify(data)};
 const keys = ${JSON.stringify(keys)};
 const op = ${op};
+const fontSize = ${fontSize};
 
 // ── layout ─────────────────────────────────────────────────────────────────
-const marginTop = 28;
+const marginTop = ${title ? 28 + 20 : 28};
 const marginRight = keys.length > 1 ? 24 : 16;
 const marginBottom = ${bottomMargin};
-const marginLeft = 58;
+const marginLeft = ${58 + (yAxisTitle ? 14 : 0)};
 
 const minWidth = data.length * ${MIN_COL_PX} + marginLeft + marginRight;
 const svgWidth = Math.max(width, minWidth);
@@ -41,7 +50,13 @@ const h = svgHeight - marginTop - marginBottom;
 
 const svg_ = d3.select(svg);
 svg_.selectAll("*").remove();
+${crossFilterEmitSnippet(cfg.rawGroupByField, cfg.widgetId)}
 const g = svg_.append("g").attr("transform", \`translate(\${marginLeft},\${marginTop})\`);
+
+${title ? `
+svg_.append("text").attr("x", svgWidth / 2).attr("y", 16).attr("text-anchor", "middle")
+  .style("font-size", (fontSize + 2) + "px").style("font-weight", "600").style("fill", "${titleColor}")
+  .text(${JSON.stringify(title)});` : ""}
 
 // ── scales ──────────────────────────────────────────────────────────────────
 const x = d3.scalePoint().domain(data.map(d => d.name)).range([0, w]).padding(0.4);
@@ -60,8 +75,8 @@ const xAxisG = g.append("g")
   .call(d3.axisBottom(x).tickSize(0));
 xAxisG.select(".domain").remove();
 xAxisG.selectAll("text")
-  .style("font-size", "10px")
-  .style("fill", "${TEXT_DIM}")
+  .style("font-size", fontSize + "px")
+  .style("fill", "${axisLabelColor}")
   .attr("dy", "1.2em");
 
 const slotPx = w / data.length;
@@ -78,7 +93,15 @@ if (data.length > 8 || approxLabelPx > slotPx) {
 // ── y-axis ──────────────────────────────────────────────────────────────────
 const yAxisG = g.append("g").call(d3.axisLeft(y).ticks(5).tickFormat(fmt));
 yAxisG.select(".domain").remove();
-yAxisG.selectAll("text").style("font-size", "10px").style("fill", "${TEXT_DIM}");
+yAxisG.selectAll("text").style("font-size", fontSize + "px").style("fill", "${axisLabelColor}");
+
+${xAxisTitle ? `
+g.append("text").attr("x", w / 2).attr("y", h + marginBottom - 6).attr("text-anchor", "middle")
+  .style("font-size", fontSize + "px").style("fill", "${axisLabelColor}").text(${JSON.stringify(xAxisTitle)});` : ""}
+
+${yAxisTitle ? `
+g.append("text").attr("transform", "rotate(-90)").attr("x", -h / 2).attr("y", -marginLeft + 12).attr("text-anchor", "middle")
+  .style("font-size", fontSize + "px").style("fill", "${axisLabelColor}").text(${JSON.stringify(yAxisTitle)});` : ""}
 
 // Sticky y-axis clip
 svg_.append("defs").append("clipPath").attr("id", "plot-clip")
@@ -172,6 +195,7 @@ let selectedName = null;
 const mergedDots = seriesG.selectAll(".interactive-mark");
 mergedDots.on("click", function(event, d) {
   event.stopPropagation();
+  __dlwayEmit("cross-filter", d.name);
   if (selectedName === d.name) {
     selectedName = null;
     mergedDots.attr("stroke", "#0f1117").attr("r", 3.5).attr("stroke-width", 1.5);
@@ -187,6 +211,11 @@ mergedDots.on("click", function(event, d) {
       .filter(t => t === d.name)
       .classed("selected-tick", true);
   }
+});
+mergedDots.on("contextmenu", function(event, d) {
+  event.preventDefault();
+  event.stopPropagation();
+  __dlwayEmit("drillthrough", d.name);
 });
 
 // ── x-axis label click → tooltip + select ──────────────────────────────────
@@ -256,7 +285,7 @@ keys.forEach((k, i) => {
     .attr("x", d => x(d.name))
     .attr("y", d => y(d._v) - 9)
     .attr("text-anchor", "middle")
-    .style("font-size", "9px").style("fill", "${TEXT_DIM}")
+    .style("font-size", "${labelFontSize}px").style("fill", "${TEXT_DIM}")
     .text(d => fmt(d._v));
 });` : ""}
 
@@ -286,7 +315,7 @@ d3.select(window).on("keydown.line", function(event) {
 });
 
 // ── legend ────────────────────────────────────────────────────────────────────
-if (keys.length > 1) {
+if (keys.length > 1 && ${showLegend}) {
   const leg = svg_.append("g").attr("transform", \`translate(\${marginLeft}, 10)\`);
   keys.forEach((k, i) => {
     const lg = leg.append("g").attr("transform", \`translate(\${i * 110}, 0)\`);
@@ -295,7 +324,7 @@ if (keys.length > 1) {
     lg.append("circle").attr("cx", 8).attr("cy", 5).attr("r", 3)
       .attr("fill", COLORS[i % COLORS.length]).attr("stroke", "#0f1117").attr("stroke-width", 1);
     lg.append("text").attr("x", 20).attr("y", 9)
-      .style("font-size", "10px").style("fill", "${TEXT_DIM}").text(k);
+      .style("font-size", fontSize + "px").style("fill", "${TEXT_DIM}").text(k);
   });
 }
 

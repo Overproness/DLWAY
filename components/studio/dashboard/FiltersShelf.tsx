@@ -1,0 +1,297 @@
+// dashboard/FiltersShelf.tsx
+// Power BI-style "Filters" wells: three drop zones (this visual / this page /
+// all pages). Dropping a field creates a default condition scoped to that
+// zone; clicking an existing chip opens a popover to configure operator +
+// values. Scope itself is fixed by which zone the field was dropped into —
+// to change scope, remove the chip and drop it in a different zone.
+import { useState } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Checkbox } from "@/components/ui/checkbox";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { X, Filter as FilterIcon } from "lucide-react";
+import type { Field, FilterCondition, FilterOp, FilterScope } from "./types";
+import { getDistinctValues } from "./filterEngine";
+
+interface FiltersShelfProps {
+  visualConditions: FilterCondition[];
+  pageConditions: FilterCondition[];
+  allPagesConditions: FilterCondition[];
+  selectedWidgetId: string | null;
+  records: Record<string, unknown>[];
+  measureFields: Field[];
+  onAdd: (scope: FilterScope, condition: Omit<FilterCondition, "id" | "scope">) => void;
+  onUpdate: (id: string, updater: (c: FilterCondition) => FilterCondition) => void;
+  onRemove: (id: string) => void;
+}
+
+const OP_LABELS: Record<FilterOp, string> = {
+  in: "is one of",
+  not_in: "is not",
+  contains: "contains",
+  gt: "is greater than",
+  gte: "is at least",
+  lt: "is less than",
+  lte: "is at most",
+  top_n: "top N",
+};
+
+function defaultOpFor(fieldType: "dimension" | "measure"): FilterOp {
+  return fieldType === "measure" ? "gt" : "in";
+}
+
+function FilterChip({
+  condition,
+  records,
+  measureFields,
+  onUpdate,
+  onRemove,
+}: {
+  condition: FilterCondition;
+  records: Record<string, unknown>[];
+  measureFields: Field[];
+  onUpdate: (id: string, updater: (c: FilterCondition) => FilterCondition) => void;
+  onRemove: (id: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const distinct = condition.fieldType === "dimension" ? getDistinctValues(records, condition.field) : [];
+
+  const summary = (() => {
+    switch (condition.op) {
+      case "in":
+        return `${condition.values?.length ?? 0} selected`;
+      case "not_in":
+        return `excl. ${condition.values?.length ?? 0}`;
+      case "contains":
+        return `contains "${condition.values?.[0] ?? ""}"`;
+      case "top_n":
+        return `top ${condition.topN ?? 10}`;
+      default:
+        return `${OP_LABELS[condition.op]} ${condition.numValue ?? 0}`;
+    }
+  })();
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Badge
+          variant="outline"
+          className="text-[10px] h-6 gap-1 cursor-pointer bg-accent/10 border-accent/30 text-accent"
+        >
+          {condition.field}: {summary}
+          <X
+            className="h-2.5 w-2.5 cursor-pointer hover:text-destructive transition-colors"
+            onClick={(e) => {
+              e.stopPropagation();
+              onRemove(condition.id);
+            }}
+          />
+        </Badge>
+      </PopoverTrigger>
+      <PopoverContent className="w-64 p-3 space-y-3" align="start">
+        <div className="text-xs font-semibold">{condition.field}</div>
+
+        <div className="flex flex-wrap gap-1">
+          {(condition.fieldType === "dimension"
+            ? (["in", "not_in", "contains", "top_n"] as FilterOp[])
+            : (["gt", "gte", "lt", "lte", "top_n"] as FilterOp[])
+          ).map((op) => (
+            <Button
+              key={op}
+              size="sm"
+              variant={condition.op === op ? "default" : "outline"}
+              className="h-6 text-[10px] px-1.5"
+              onClick={() => onUpdate(condition.id, (c) => ({ ...c, op }))}
+            >
+              {OP_LABELS[op]}
+            </Button>
+          ))}
+        </div>
+
+        {(condition.op === "in" || condition.op === "not_in") && (
+          <ScrollArea className="h-40 border border-studio-border rounded p-1">
+            {distinct.map((v) => {
+              const checked = condition.values?.some((x) => String(x) === String(v)) ?? false;
+              return (
+                <label key={String(v)} className="flex items-center gap-2 px-1 py-1 text-xs cursor-pointer">
+                  <Checkbox
+                    checked={checked}
+                    onCheckedChange={(c) =>
+                      onUpdate(condition.id, (cond) => {
+                        const values = cond.values ?? [];
+                        return {
+                          ...cond,
+                          values: c ? [...values, v] : values.filter((x) => String(x) !== String(v)),
+                        };
+                      })
+                    }
+                  />
+                  <span className="truncate">{String(v)}</span>
+                </label>
+              );
+            })}
+            {distinct.length === 0 && (
+              <div className="text-[10px] text-muted-foreground p-2">No values loaded yet.</div>
+            )}
+          </ScrollArea>
+        )}
+
+        {condition.op === "contains" && (
+          <Input
+            className="h-7 text-xs"
+            placeholder="Text to match…"
+            value={String(condition.values?.[0] ?? "")}
+            onChange={(e) => onUpdate(condition.id, (c) => ({ ...c, values: [e.target.value] }))}
+          />
+        )}
+
+        {(condition.op === "gt" || condition.op === "gte" || condition.op === "lt" || condition.op === "lte") && (
+          <Input
+            className="h-7 text-xs"
+            type="number"
+            value={condition.numValue ?? 0}
+            onChange={(e) => onUpdate(condition.id, (c) => ({ ...c, numValue: Number(e.target.value) }))}
+          />
+        )}
+
+        {condition.op === "top_n" && (
+          <div className="space-y-2">
+            <Input
+              className="h-7 text-xs"
+              type="number"
+              min={1}
+              value={condition.topN ?? 10}
+              onChange={(e) => onUpdate(condition.id, (c) => ({ ...c, topN: Number(e.target.value) }))}
+            />
+            {measureFields.length > 0 && (
+              <select
+                className="h-7 w-full text-xs rounded border border-studio-border bg-studio-bg px-1"
+                value={condition.topNMeasure ?? measureFields[0]?.id}
+                onChange={(e) => onUpdate(condition.id, (c) => ({ ...c, topNMeasure: e.target.value }))}
+              >
+                {measureFields.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    by {m.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function FilterZone({
+  label,
+  conditions,
+  records,
+  measureFields,
+  onDropField,
+  onUpdate,
+  onRemove,
+}: {
+  label: string;
+  conditions: FilterCondition[];
+  records: Record<string, unknown>[];
+  measureFields: Field[];
+  onDropField: (field: Field) => void;
+  onUpdate: (id: string, updater: (c: FilterCondition) => FilterCondition) => void;
+  onRemove: (id: string) => void;
+}) {
+  const [dragOver, setDragOver] = useState(false);
+  return (
+    <div
+      className={`flex items-center gap-2 px-3 py-1.5 min-h-[32px] transition-colors ${dragOver ? "bg-primary/10" : ""}`}
+      onDragOver={(e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+        setDragOver(true);
+      }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragOver(false);
+        try {
+          const field: Field = JSON.parse(e.dataTransfer.getData("application/json"));
+          onDropField(field);
+        } catch {}
+      }}
+    >
+      <span className="flex items-center gap-1 text-[10px] font-semibold uppercase text-muted-foreground w-28 shrink-0">
+        <FilterIcon className="h-2.5 w-2.5" /> {label}
+      </span>
+      <div className="flex items-center gap-1.5 flex-wrap flex-1">
+        {conditions.map((c) => (
+          <FilterChip
+            key={c.id}
+            condition={c}
+            records={records}
+            measureFields={measureFields}
+            onUpdate={onUpdate}
+            onRemove={onRemove}
+          />
+        ))}
+        {conditions.length === 0 && (
+          <span className="text-[10px] text-muted-foreground/40 italic">Drop a field here</span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function FiltersShelf({
+  visualConditions,
+  pageConditions,
+  allPagesConditions,
+  selectedWidgetId,
+  records,
+  measureFields,
+  onAdd,
+  onUpdate,
+  onRemove,
+}: FiltersShelfProps) {
+  return (
+    <div className="bg-studio-panel">
+      <div className="border-t border-studio-border">
+        <FilterZone
+          label="This visual"
+          conditions={visualConditions}
+          records={records}
+          measureFields={measureFields}
+          onDropField={(field) =>
+            selectedWidgetId &&
+            onAdd("visual", { field: field.name, fieldType: field.type, op: defaultOpFor(field.type), values: [], widgetId: selectedWidgetId })
+          }
+          onUpdate={onUpdate}
+          onRemove={onRemove}
+        />
+      </div>
+      <div className="border-t border-studio-border">
+        <FilterZone
+          label="This page"
+          conditions={pageConditions}
+          records={records}
+          measureFields={measureFields}
+          onDropField={(field) => onAdd("page", { field: field.name, fieldType: field.type, op: defaultOpFor(field.type), values: [] })}
+          onUpdate={onUpdate}
+          onRemove={onRemove}
+        />
+      </div>
+      <div className="border-t border-studio-border">
+        <FilterZone
+          label="All pages"
+          conditions={allPagesConditions}
+          records={records}
+          measureFields={measureFields}
+          onDropField={(field) => onAdd("all_pages", { field: field.name, fieldType: field.type, op: defaultOpFor(field.type), values: [] })}
+          onUpdate={onUpdate}
+          onRemove={onRemove}
+        />
+      </div>
+    </div>
+  );
+}

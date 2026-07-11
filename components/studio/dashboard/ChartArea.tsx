@@ -3,27 +3,30 @@ import { useMemo } from "react";
 import { BarChart3 } from "lucide-react";
 import { getGenerator } from "./chartGenerators";
 import type { VisualChartConfig, ChartDataRow } from "./chartGenerators/types";
-import type { ChartType } from "./types";
+import type { ChartType, MarksConfig } from "./types";
+import { getColorMode } from "./colorModes";
+import { resolvePalette, resolveSequentialColors } from "./chartGenerators/shared/palettes";
 import { Loader2 } from "lucide-react"; // add this import
 
 interface ChartAreaProps {
   data: Record<string, unknown>[];
   measureKeys: string[];
   chartType: ChartType;
-  barSize: number;
-  opacity: number;
-  showLabels: boolean;
-  showTooltip: boolean;
+  marks: MarksConfig;
   hasConfig: boolean;
   rawRecords?: Record<string, unknown>[];
   customPalette?: string[];
   width: number;
   height: number;
   isAggregating?: boolean;
+  groupByField?: string | null;
+  widgetId?: string;
 }
 
 function buildD3Iframe(code: string, isDark = true): string {
-  const bg = isDark ? "#0f1117" : "#ffffff";
+  // Transparent — the tile's own bg-studio-panel shows through, so the chart
+  // always matches the surrounding card instead of a hardcoded (and
+  // mismatched) near-black fill.
   const textColor = isDark ? "#94a3b8" : "#64748b";
   const gridColor = isDark
     ? "rgba(148,163,184,0.12)"
@@ -35,7 +38,7 @@ function buildD3Iframe(code: string, isDark = true): string {
 <meta charset="utf-8">
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
-  html, body { width:100%; height:100%; background:${bg}; overflow:hidden; }
+  html, body { width:100%; height:100%; background:transparent; overflow:hidden; }
   #scroll-container { width:100%; height:100%; overflow-x:auto; overflow-y:hidden; }
   #chart-inner { height:100%; }
   svg { display:block; height:100%; }
@@ -108,16 +111,15 @@ export function ChartArea({
   data,
   measureKeys,
   chartType,
-  barSize,
-  opacity,
-  showLabels,
-  showTooltip,
+  marks,
   hasConfig,
   rawRecords,
   customPalette,
   width,
   height,
   isAggregating,
+  groupByField,
+  widgetId,
 }: ChartAreaProps) {
   const d3Code = useMemo(() => {
     if (!hasConfig || data.length === 0) return "";
@@ -125,18 +127,37 @@ export function ChartArea({
     const generator = getGenerator(chartType);
     if (!generator) return `// Unsupported chart type: ${chartType}`;
 
+    const colorMode = getColorMode(chartType, measureKeys.length);
+    const resolvedPalette =
+      colorMode === "sequential"
+        ? resolveSequentialColors(marks.paletteId)
+        : resolvePalette(marks.paletteId, customPalette);
+
     const config: VisualChartConfig = {
       measureKeys,
       groupByKey: "name",
       colorKey: null,
       sizeKey: null,
       labelKey: "name",
-      barSize,
-      opacity,
-      showLabels,
-      showTooltip,
+      barSize: marks.barSize,
+      opacity: marks.opacity,
+      showLabels: marks.showLabels,
+      showTooltip: marks.showTooltip,
       isDark: true,
-      palette: customPalette,
+      palette: resolvedPalette,
+      rawGroupByField: groupByField ?? null,
+      title: marks.title,
+      fontSize: marks.fontSize,
+      xAxisTitle: marks.xAxisTitle,
+      yAxisTitle: marks.yAxisTitle,
+      showLegend: marks.showLegend,
+      sortOrder: marks.sortOrder,
+      smoothing: marks.smoothing,
+      bins: marks.bins,
+      showCenterTotal: marks.showCenterTotal,
+      widgetId,
+      titleColor: marks.titleColor,
+      axisLabelColor: marks.axisLabelColor,
     };
 
     try {
@@ -153,12 +174,11 @@ export function ChartArea({
     data,
     chartType,
     measureKeys,
-    barSize,
-    opacity,
-    showLabels,
-    showTooltip,
+    marks,
     rawRecords,
     customPalette,
+    groupByField,
+    widgetId,
   ]);
 
   // Note: width/height props still used as a cache-bust key so iframe rerenders when widget resizes

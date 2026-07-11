@@ -310,6 +310,18 @@ function ChartIcon({ iconName, disabled }: { iconName: string; disabled?: boolea
         )))}
       </svg>
     ),
+    "slicer": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="2" y="2" width="24" height="18" rx="1.5" stroke={color} strokeWidth="1" fill="none"/>
+        <rect x="4" y="4.5" width="4" height="4" rx="0.5" stroke={accent} strokeWidth="1"/>
+        <path d="M4.8,6.5 L5.8,7.5 L7.2,5.5" stroke={accent} strokeWidth="1" fill="none" strokeLinecap="round" strokeLinejoin="round"/>
+        <line x1="10.5" y1="6.5" x2="24" y2="6.5" stroke={color} strokeWidth="1"/>
+        <rect x="4" y="10.5" width="4" height="4" rx="0.5" stroke={color} strokeWidth="1"/>
+        <line x1="10.5" y1="12.5" x2="24" y2="12.5" stroke={color} strokeWidth="1" opacity="0.6"/>
+        <rect x="4" y="16.5" width="4" height="3" rx="0.5" stroke={color} strokeWidth="1" opacity="0.5"/>
+        <line x1="10.5" y1="18" x2="20" y2="18" stroke={color} strokeWidth="1" opacity="0.4"/>
+      </svg>
+    ),
   };
 
   return (
@@ -332,6 +344,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   geographic: "Geographic",
   kpi: "KPI",
   tabular: "Tabular",
+  controls: "Controls",
 };
 
 export function ChartTypePalette() {

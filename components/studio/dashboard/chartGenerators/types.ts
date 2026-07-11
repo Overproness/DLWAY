@@ -12,7 +12,34 @@ export interface VisualChartConfig {
   showLabels?: boolean;
   showTooltip?: boolean;
   isDark?: boolean;
-  palette?: string[]; 
+  palette?: string[];
+  /** Raw column name backing the Columns-shelf dimension (aggregated to `name` in `data`). Lets
+   *  generators that need per-row detail (boxplot, gantt, packed-bubble) filter `rawRecords`
+   *  by category without knowing the dataset's schema ahead of time. */
+  rawGroupByField?: string | null;
+
+  /** Chart title, rendered inside the chart itself (in addition to the tile's header bar). */
+  title?: string;
+  /** Base font size (px) for labels/ticks/title. */
+  fontSize?: number;
+  xAxisTitle?: string;
+  yAxisTitle?: string;
+  /** Whether to render the series legend (default true when there are multiple series). */
+  showLegend?: boolean;
+  sortOrder?: "none" | "asc" | "desc";
+  /** Line / dual-line / combo / stacked-area: curve smoothing (0-1). */
+  smoothing?: number;
+  /** Histogram: number of bins. */
+  bins?: number;
+  /** Donut: show the center total + caption. */
+  showCenterTotal?: boolean;
+  /** This widget's id — lets click handlers post cross-filter/drill-through
+   *  messages up to Dashboard.tsx without knowing anything about page state. */
+  widgetId?: string;
+  /** Overrides the default bright title color when set. */
+  titleColor?: string;
+  /** Overrides the default dim axis tick/title color when set. */
+  axisLabelColor?: string;
 }
 
 export interface ChartDataRow {

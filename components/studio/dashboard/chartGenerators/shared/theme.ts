@@ -41,3 +41,28 @@ const showTip = (html, event) => {
     .style("left",(event.clientX+14)+"px").style("top",(event.clientY-32)+"px");
 };
 const hideTip = () => tip.style("opacity",0);`.trim();
+
+/**
+ * Emits a cross-filter (click) or drill-through (right-click) request up to
+ * Dashboard.tsx, which resolves it against page/widget state (see
+ * effectiveConditionsFor / the message listener in Dashboard.tsx). No-ops
+ * silently if there's no bound dimension to filter by.
+ */
+export function crossFilterEmitSnippet(rawGroupByField: string | null | undefined, widgetId: string | undefined): string {
+  return `
+function __dlwayEmit(kind, value) {
+  ${rawGroupByField ? `
+  window.parent.postMessage({ source: "dlway-chart", type: kind, field: ${JSON.stringify(rawGroupByField)}, value, widgetId: ${JSON.stringify(widgetId ?? null)} }, "*");
+  ` : "/* no bound dimension — cross-filter/drill-through unavailable */"}
+}`.trim();
+}
+
+/** Centered title text for chart types that build their own custom SVG (not the shared cartesian frame). */
+export function titleSnippet(title: string | undefined, fontSize = 10, color?: string): string {
+  const t = title?.trim();
+  if (!t) return "";
+  return `
+svg_.append("text").attr("x", svgWidth / 2).attr("y", 16).attr("text-anchor", "middle")
+  .style("font-size", "${fontSize + 2}px").style("font-weight", "600").style("fill", "${color?.trim() || TEXT_BRIGHT}")
+  .text(${JSON.stringify(t)});`.trim();
+}

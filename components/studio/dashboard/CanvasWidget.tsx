@@ -2,6 +2,7 @@
 import { Rnd } from "react-rnd";
 import { X, GripVertical, Pencil } from "lucide-react";
 import { ChartArea } from "./ChartArea";
+import { SlicerWidget } from "./SlicerWidget";
 import type { DashboardWidget } from "./types";
 import { CHART_REGISTRY } from "@/components/studio/chart-registry";
 
@@ -17,6 +18,8 @@ interface CanvasWidgetProps {
   hasConfig: boolean;
   rawRecords?: Record<string, unknown>[];
   isAggregating?: boolean;   // new prop
+  groupByField?: string | null;
+  onSlicerSelectionChange?: (id: string, values: (string | number)[]) => void;
 }
 
 export function CanvasWidget({
@@ -31,6 +34,8 @@ export function CanvasWidget({
   hasConfig,
   rawRecords,
   isAggregating = false,    // default false
+  groupByField,
+  onSlicerSelectionChange,
 }: CanvasWidgetProps) {
   const handleClass = "widget-drag-handle";
 
@@ -97,29 +102,43 @@ export function CanvasWidget({
           <X className="h-3 w-3" />
         </button>
       </div>
-      {/* Chart — full area, no title bar stealing space */}
+      {/* Chart — title bar (only when set) + chart area */}
       <div
-        className="w-full h-full bg-studio-panel rounded-lg border border-studio-border overflow-hidden"
+        className="w-full h-full bg-studio-panel rounded-lg border border-studio-border overflow-hidden flex flex-col"
         onClick={(e) => {
           e.stopPropagation();
           onSelect(widget.id);
         }}
       >
-        <ChartArea
-          data={chartData}
-          measureKeys={measureKeys}
-          chartType={widget.chartType}
-          barSize={widget.marks.barSize}
-          opacity={widget.marks.opacity}
-          showLabels={widget.marks.showLabels}
-          showTooltip={widget.marks.showTooltip}
-          hasConfig={hasConfig}
-          rawRecords={rawRecords}
-          customPalette={widget.customPalette}
-          width={widget.width}
-          height={widget.height}
-          isAggregating={isAggregating}   // pass new prop
-        />
+        {widget.marks.title && (
+          <div className="shrink-0 px-2.5 py-1 text-[11px] font-semibold text-foreground/90 border-b border-studio-border truncate">
+            {widget.marks.title}
+          </div>
+        )}
+        <div className="flex-1 min-h-0">
+          {widget.chartType === "slicer" ? (
+            <SlicerWidget
+              widget={widget}
+              records={rawRecords}
+              onSelectionChange={(values) => onSlicerSelectionChange?.(widget.id, values)}
+            />
+          ) : (
+            <ChartArea
+              data={chartData}
+              measureKeys={measureKeys}
+              chartType={widget.chartType}
+              marks={widget.marks}
+              hasConfig={hasConfig}
+              rawRecords={rawRecords}
+              customPalette={widget.customPalette}
+              width={widget.width}
+              height={widget.height}
+              isAggregating={isAggregating}   // pass new prop
+              groupByField={groupByField}
+              widgetId={widget.id}
+            />
+          )}
+        </div>
       </div>
     </Rnd>
   );

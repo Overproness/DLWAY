@@ -6,7 +6,8 @@ export type ChartCategory =
   | "geographic"
   | "flow"
   | "kpi"
-  | "tabular";
+  | "tabular"
+  | "controls";
 
 export interface ChartTypeMeta {
   key: string;
@@ -27,7 +28,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "table",
     iconName: "table",
     description: "Raw data in rows and columns.",
-    comingSoon: true,
   },
   {
     key: "matrix",
@@ -36,7 +36,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "matrix",
     iconName: "matrix",
     description: "Cross-tabulation of two dimensions.",
-    comingSoon: true,
   },
   {
     key: "highlight-table",
@@ -45,7 +44,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "highlight_table",
     iconName: "highlight-table",
     description: "Table with color-encoded cell values.",
-    comingSoon: true,
   },
 
   // ── Comparison ─────────────────────────────────────────────────────────────
@@ -56,7 +54,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "bar",
     iconName: "column",
     description: "Vertical bars for comparing categories.",
-    comingSoon: true,
   },
   {
     key: "bar",
@@ -65,7 +62,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "bar_horizontal",
     iconName: "bar",
     description: "Horizontal bars; good for long category labels.",
-    comingSoon: true,
   },
   {
     key: "line",
@@ -82,7 +78,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "clustered_column",
     iconName: "clustered-column",
     description: "Grouped vertical bars for multi-series comparison.",
-    comingSoon: true,
   },
   {
     key: "clustered-bar",
@@ -91,7 +86,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "clustered_bar",
     iconName: "clustered-bar",
     description: "Grouped horizontal bars for multi-series comparison.",
-    comingSoon: true,
   },
   {
     key: "dual-line",
@@ -100,7 +94,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "dual_line",
     iconName: "dual-line",
     description: "Two line series on independent Y-axes.",
-    comingSoon: true,
   },
   {
     key: "combo",
@@ -109,7 +102,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "combo",
     iconName: "combo",
     description: "Overlays a line series on bar columns.",
-    comingSoon: true,
   },
   {
     key: "bullet",
@@ -118,7 +110,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "bullet",
     iconName: "bullet",
     description: "Compact bar vs target vs qualitative range.",
-    comingSoon: true,
   },
 
   // ── Distribution ───────────────────────────────────────────────────────────
@@ -129,7 +120,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "scatter",
     iconName: "scatter",
     description: "X/Y scatter with optional bubble size encoding.",
-    comingSoon: true,
   },
   {
     key: "histogram",
@@ -138,7 +128,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "histogram",
     iconName: "histogram",
     description: "Frequency distribution of a numeric variable.",
-    comingSoon: true,
   },
   {
     key: "boxplot",
@@ -147,7 +136,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "boxplot",
     iconName: "boxplot",
     description: "Five-number summary of distributions.",
-    comingSoon: true,
   },
   {
     key: "packed-bubble",
@@ -156,7 +144,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "packed_bubble",
     iconName: "packed-bubble",
     description: "Circles sized by value, packed together.",
-    comingSoon: true,
   },
 
   // ── Composition ────────────────────────────────────────────────────────────
@@ -167,7 +154,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "pie",
     iconName: "donut",
     description: "Part-to-whole proportions in a ring.",
-    comingSoon: true,
   },
   {
     key: "stacked-column",
@@ -176,7 +162,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "stacked_column",
     iconName: "stacked-column",
     description: "Stacked vertical bars showing part-to-whole.",
-    comingSoon: true,
   },
   {
     key: "stacked-bar-100",
@@ -185,7 +170,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "stacked_bar_100",
     iconName: "stacked-bar-100",
     description: "Horizontal bars normalized to 100%.",
-    comingSoon: true,
   },
   {
     key: "stacked-column-100",
@@ -194,7 +178,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "stacked_column_100",
     iconName: "stacked-column-100",
     description: "Vertical bars normalized to 100%.",
-    comingSoon: true,
   },
   {
     key: "stacked-area",
@@ -203,7 +186,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "area",
     iconName: "stacked-area",
     description: "Stacked layers showing volume over time.",
-    comingSoon: true,
   },
   {
     key: "treemap",
@@ -212,7 +194,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "treemap",
     iconName: "treemap",
     description: "Nested rectangles sized by measure.",
-    comingSoon: true,
   },
   {
     key: "funnel",
@@ -221,7 +202,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "funnel",
     iconName: "funnel",
     description: "Progressive reduction through stages.",
-    comingSoon: true,
   },
   {
     key: "waterfall",
@@ -230,7 +210,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "waterfall",
     iconName: "waterfall",
     description: "Running total with positive/negative increments.",
-    comingSoon: true,
   },
 
   // ── Relationship ───────────────────────────────────────────────────────────
@@ -241,7 +220,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "scatter",
     iconName: "scatter",
     description: "Correlations between two numeric variables.",
-    comingSoon: true,
   },
   {
     key: "heatmap",
@@ -250,7 +228,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "heatmap",
     iconName: "heatmap",
     description: "Color-encoded matrix of two dimensions.",
-    comingSoon: true,
   },
   {
     key: "decomposition-tree",
@@ -259,7 +236,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "decomposition_tree",
     iconName: "decomposition-tree",
     description: "Drill-down tree for root-cause analysis.",
-    comingSoon: true,
   },
 
   // ── Flow ───────────────────────────────────────────────────────────────────
@@ -270,7 +246,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "gantt",
     iconName: "gantt",
     description: "Task durations on a timeline.",
-    comingSoon: true,
   },
   {
     key: "ribbon",
@@ -279,7 +254,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "ribbon",
     iconName: "ribbon",
     description: "Flow between categories.",
-    comingSoon: true,
   },
 
   // ── Geographic ─────────────────────────────────────────────────────────────
@@ -289,8 +263,7 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     category: "geographic",
     templateKey: "symbol_map",
     iconName: "symbol-map",
-    description: "Sized / colored symbols at geographic coordinates.",
-    comingSoon: true,
+    description: "Sized / colored symbols at plotted coordinates (no basemap tiles).",
   },
   {
     key: "choropleth",
@@ -319,7 +292,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "card",
     iconName: "card",
     description: "Single large KPI value.",
-    comingSoon: true,
   },
   {
     key: "kpi",
@@ -328,7 +300,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "kpi",
     iconName: "kpi",
     description: "Value with comparison to a target or prior period.",
-    comingSoon: true,
   },
   {
     key: "gauge",
@@ -337,7 +308,6 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "gauge",
     iconName: "gauge",
     description: "Arc dial showing progress toward a target.",
-    comingSoon: true,
   },
   {
     key: "multi-row-card",
@@ -346,7 +316,16 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "multi_row_card",
     iconName: "multi-row-card",
     description: "Grid of KPI tiles.",
-    comingSoon: true,
+  },
+
+  // ── Controls ───────────────────────────────────────────────────────────────
+  {
+    key: "slicer",
+    label: "Slicer",
+    category: "controls",
+    templateKey: "slicer",
+    iconName: "slicer",
+    description: "Interactive filter list — bind a field, check values to filter every other visual on the page.",
   },
 ];
 
@@ -363,6 +342,7 @@ export const CHART_CATEGORIES = [
   "geographic",
   "kpi",
   "tabular",
+  "controls",
 ] as const;
 
 export function chartsByCategory(cat: ChartCategory): ChartTypeMeta[] {

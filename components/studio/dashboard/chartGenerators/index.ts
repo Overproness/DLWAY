@@ -1,62 +1,101 @@
-import { CHART_REGISTRY } from "@/components/studio/chart-registry";
 import type { ChartGenerator } from "./types";
 
-// ── refactored charts ────────────────────────────────────────────────────────
+// ── refactored charts (folder-per-chart, same pattern as line/) ─────────────
 import { line } from "./line";
+import { column } from "./column";
+import { bar } from "./bar";
+import { clusteredColumn } from "./clustered-column";
+import { clusteredBar } from "./clustered-bar";
+import { dualLine } from "./dual-line";
+import { combo } from "./combo";
+import { bullet } from "./bullet";
 
-// ── all other charts – placeholder until refactored ──────────────────────────
+import { donut } from "./donut";
+import { stackedColumn } from "./stacked-column";
+import { stackedColumn100 } from "./stacked-column-100";
+import { stackedBar100 } from "./stacked-bar-100";
+import { stackedArea } from "./stacked-area";
+import { treemap } from "./treemap";
+import { funnel } from "./funnel";
+import { waterfall } from "./waterfall";
+
+import { scatter } from "./scatter";
+import { histogram } from "./histogram";
+import { boxplot } from "./boxplot";
+import { packedBubble } from "./packed-bubble";
+
+import { heatmap } from "./heatmap";
+import { decompositionTree } from "./decomposition-tree";
+
+import { gantt } from "./gantt";
+import { ribbon } from "./ribbon";
+
+import { card } from "./card";
+import { kpi } from "./kpi";
+import { gauge } from "./gauge";
+import { multiRowCard } from "./multi-row-card";
+
+import { table } from "./table";
+import { matrix } from "./matrix";
+import { highlightTable } from "./highlight-table";
+
+import { symbolMap } from "./symbol-map";
+
+// ── charts with no feasible client-side implementation yet ───────────────────
+// (true geographic renders need bundled boundary/topology data; see _stubs.ts)
 import * as stubs from "./_stubs";
 
 const generatorMap: Record<string, ChartGenerator> = {
   "line": line,
+  "column": column,
+  "bar": bar,
+  "clustered-column": clusteredColumn,
+  "clustered-bar": clusteredBar,
+  "dual-line": dualLine,
+  "combo": combo,
+  "bullet": bullet,
 
-  "column":           stubs.column,
-  "bar":              stubs.bar,
-  "clustered-bar":    stubs.clusteredBar,
-  "clustered-column": stubs.clusteredColumn,
-  "dual-line":        stubs.dualLine,
-  "bullet":           stubs.bullet,
-  "combo":            stubs.combo,
+  "donut": donut,
+  "stacked-column": stackedColumn,
+  "stacked-column-100": stackedColumn100,
+  "stacked-bar-100": stackedBar100,
+  "stacked-area": stackedArea,
+  "treemap": treemap,
+  "funnel": funnel,
+  "waterfall": waterfall,
+  "ribbon": ribbon,
 
-  "stacked-column":     stubs.stackedColumn,
-  "stacked-bar-100":    stubs.stackedBar100,
-  "stacked-column-100": stubs.stackedColumn100,
-  "stacked-area":       stubs.area,
-  "treemap":            stubs.treemap,
-  "donut":              stubs.donut,
-  "ribbon":             stubs.ribbon,
-  "funnel":             stubs.funnel,
-  "waterfall":          stubs.waterfall,
-
-  "histogram":         stubs.histogram,
-  "boxplot":           stubs.boxplot,
-  "scatter":           stubs.scatter,
-  "scatter-plot":      stubs.scatter,
-  "packed-bubble":     stubs.packedBubble,
-  "circle-view":       stubs.circleView,
+  "scatter": scatter,
+  "scatter-plot": scatter,
+  "histogram": histogram,
+  "boxplot": boxplot,
+  "packed-bubble": packedBubble,
+  "circle-view": stubs.circleView,
   "side-by-side-circle": stubs.sideBySideCircle,
 
-  "symbol-map":   stubs.symbolMap,
-  "choropleth":   stubs.choropleth,
-  "density-map":  stubs.densityMap,
-  "polygon-map":  stubs.polygonMap,
+  "heatmap": heatmap,
+  "decomposition-tree": decompositionTree,
 
-  "card":           stubs.card,
-  "multi-row-card": stubs.multiRowCard,
-  "kpi":            stubs.kpi,
-  "gauge":          stubs.gauge,
-  "table":          stubs.table,
-  "matrix":         stubs.matrix,
+  "gantt": gantt,
 
-  "heatmap":            stubs.heatmap,
-  "highlight-table":    stubs.highlightTable,
-  "gantt":              stubs.gantt,
-  "decomposition-tree": stubs.decompositionTree,
+  "card": card,
+  "kpi": kpi,
+  "gauge": gauge,
+  "multi-row-card": multiRowCard,
 
-  "shape-map":       stubs.shapeMap,
-  "azure-maps":      stubs.azureMaps,
+  "table": table,
+  "matrix": matrix,
+  "highlight-table": highlightTable,
+
+  "symbol-map": symbolMap,
+  "choropleth": stubs.choropleth,
+  "density-map": stubs.densityMap,
+  "polygon-map": stubs.polygonMap,
+
+  "shape-map": stubs.shapeMap,
+  "azure-maps": stubs.azureMaps,
   "key-influencers": stubs.keyInfluencers,
-  "qa-visual":       stubs.qaVisual,
+  "qa-visual": stubs.qaVisual,
   "smart-narrative": stubs.smartNarrative,
 };
 

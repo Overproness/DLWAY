@@ -1,15 +1,17 @@
 // dashboard/FieldList.tsx
-import { GripVertical } from "lucide-react";
+import { GripVertical, ArrowLeftRight } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Field } from "./types";
 
 interface FieldListProps {
   dimensions: Field[];
   measures: Field[];
   onDragStart: (field: Field) => void;
+  onToggleType?: (field: Field) => void;
 }
 
-export function FieldList({ dimensions, measures, onDragStart }: FieldListProps) {
+export function FieldList({ dimensions, measures, onDragStart, onToggleType }: FieldListProps) {
   const renderField = (field: Field) => (
     <div
       key={field.id}
@@ -19,11 +21,29 @@ export function FieldList({ dimensions, measures, onDragStart }: FieldListProps)
         e.dataTransfer.effectAllowed = "copy";
         onDragStart(field);
       }}
-      className="flex items-center gap-1.5 px-2 py-1.5 text-xs text-muted-foreground hover:bg-muted/50 rounded cursor-grab active:cursor-grabbing transition-colors"
+      className="group flex items-center gap-1.5 px-2 py-1.5 text-xs text-muted-foreground hover:bg-muted/50 rounded cursor-grab active:cursor-grabbing transition-colors"
     >
-      <GripVertical className="h-3 w-3 opacity-30" />
-      <div className={`h-2 w-2 rounded-sm ${field.type === "dimension" ? "bg-accent" : "bg-primary"}`} />
-      {field.name}
+      <GripVertical className="h-3 w-3 opacity-30 shrink-0" />
+      <div className={`h-2 w-2 rounded-sm shrink-0 ${field.type === "dimension" ? "bg-accent" : "bg-primary"}`} />
+      <span className="truncate flex-1">{field.name}</span>
+      {onToggleType && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              className="opacity-0 group-hover:opacity-60 hover:!opacity-100 transition-opacity shrink-0"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleType(field);
+              }}
+            >
+              <ArrowLeftRight className="h-3 w-3" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="right" className="text-[10px]">
+            Convert to {field.type === "dimension" ? "measure" : "dimension"}
+          </TooltipContent>
+        </Tooltip>
+      )}
     </div>
   );
 
