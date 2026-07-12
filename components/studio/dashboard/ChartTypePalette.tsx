@@ -100,6 +100,14 @@ function ChartIcon({ iconName, disabled }: { iconName: string; disabled?: boolea
         <line x1="16" y1="12" x2="24" y2="12" stroke={accent} strokeWidth="1.5"/>
       </svg>
     ),
+    "violin": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <path d="M8,3 C4,7 4,15 8,19 C6,15 6,7 8,3 Z" fill={accent} fillOpacity="0.5"/>
+        <path d="M20,3 C13,7 13,15 20,19 C17,15 17,7 20,3 Z" fill={accent} fillOpacity="0.5"/>
+        <line x1="8" y1="11" x2="8" y2="11" stroke={color} strokeWidth="2"/>
+        <line x1="20" y1="11" x2="20" y2="11" stroke={color} strokeWidth="2"/>
+      </svg>
+    ),
     "packed-bubble": (
       <svg viewBox="0 0 28 22" fill="none">
         <circle cx="10" cy="12" r="7" fill={accent} fillOpacity="0.5"/>
@@ -320,6 +328,12 @@ function ChartIcon({ iconName, disabled }: { iconName: string; disabled?: boolea
         <line x1="10.5" y1="12.5" x2="24" y2="12.5" stroke={color} strokeWidth="1" opacity="0.6"/>
         <rect x="4" y="16.5" width="4" height="3" rx="0.5" stroke={color} strokeWidth="1" opacity="0.5"/>
         <line x1="10.5" y1="18" x2="20" y2="18" stroke={color} strokeWidth="1" opacity="0.4"/>
+      </svg>
+    ),
+    "button": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="3" y="6" width="22" height="10" rx="2" stroke={accent} strokeWidth="1.2" fill={accent} fillOpacity={0.12}/>
+        <line x1="8" y1="11" x2="20" y2="11" stroke={accent} strokeWidth="1.4" strokeLinecap="round"/>
       </svg>
     ),
   };

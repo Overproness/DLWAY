@@ -8,9 +8,12 @@ export type ColorMode = "single" | "categorical" | "sequential";
 // Always exactly one color regardless of how many measures are on the shelf
 // (the extra measures become axis/size roles, not separate series colors).
 const ALWAYS_SINGLE = new Set([
-  "column", "bar", "histogram", "boxplot", "scatter", "scatter-plot",
+  "column", "bar", "histogram", "boxplot", "violin",
   "gauge", "card", "kpi", "waterfall", "gantt", "symbol-map", "ribbon", "funnel",
 ]);
+// scatter/scatter-plot/packed-bubble default to "single" (via the seriesCount
+// fallback below) but switch to "categorical" the moment a Color field is
+// bound — Dashboard.tsx reports seriesCount=2 whenever shelves.color[0] is set.
 
 // Always a real multi-color palette — these encode categories (or fixed
 // dual roles like combo's bar+line) regardless of measure count.

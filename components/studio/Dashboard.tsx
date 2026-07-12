@@ -19,15 +19,22 @@ import type {
   CrossFilterState,
   DrillthroughContext,
   DashboardBookmark,
+  CalculatedField,
+  AggFn,
+  ShelfRole,
+  DashboardParameter,
 } from "./dashboard/types";
-import { DEFAULT_MARKS, createDashboardPage, createFilterId } from "./dashboard/types";
+import { DEFAULT_MARKS, createDashboardPage, createFilterId, createShelfState, createCalculatedFieldId, SINGLE_FIELD_SHELVES, createParameterId } from "./dashboard/types";
+import { augmentRecordsWithCalculatedFields, calculatedFieldColumnId } from "./dashboard/calculatedFields";
+import { aggregateValues } from "./dashboard/aggFns";
+import { ParametersPanel } from "./dashboard/ParametersPanel";
 import {
   aggregateCursorDataset,
   AggregateResult,
 } from "./dashboard/aggregateCursor";
 import { aggregateDatabaseDataset } from "@/components/studio/dashboard/aggregate";
 import { useAccountStore } from "@/lib/account-store";
-import { applyRowFilters, applyTopNFilters, conditionsForWidget } from "./dashboard/filterEngine";
+import { applyRowFilters, applyTopNFilters, conditionsForWidget, getDistinctValues } from "./dashboard/filterEngine";
 import { FiltersShelf } from "./dashboard/FiltersShelf";
 import { BookmarksPanel } from "./dashboard/BookmarksPanel";
 
@@ -87,6 +94,12 @@ const ROW_LEVEL_CHART_TYPES = new Set([
 ]);
 const ROW_LEVEL_SAMPLE_SIZE = 5000;
 
+// Chart types that plot individual points/bubbles and can use a Size shelf.
+const SIZE_CHART_TYPES = new Set(["scatter", "scatter-plot", "packed-bubble"]);
+// Marker-shape encoding only makes sense for position-based marks — packed
+// bubbles are always circles by construction (d3.pack()).
+const SHAPE_CHART_TYPES = new Set(["scatter", "scatter-plot"]);
+
 interface DashboardViewProps {
   dataRegistry: DataRegistry;
 }
@@ -99,6 +112,9 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   const [pages, setPages] = useState<DashboardPage[]>(() => [createDashboardPage("Dashboard 1")]);
   const [activePageId, setActivePageId] = useState<string>(() => pages[0].id);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Right rail tab — Format (MarksPanel) vs Filters (FiltersShelf), its own
+  // dedicated pane instead of a cramped row squeezed under the shelves.
+  const [rightPanelTab, setRightPanelTab] = useState<"format" | "filters">("format");
   const activePage = pages.find((p) => p.id === activePageId) ?? pages[0];
   const widgets = activePage.widgets;
   const filters = activePage.filters;
@@ -174,14 +190,26 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     [],
   );
 
-  const setDrillthroughField = useCallback((pageId: string, field: string | null) => {
-    setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, drillthroughField: field } : p)));
+  const setDrillthroughFields = useCallback((pageId: string, fields: string[]) => {
+    setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, drillthroughFields: fields } : p)));
   }, []);
 
   // Ephemeral "you drilled through here" state — powers the Back pill.
   const [drillthroughContext, setDrillthroughContext] = useState<DrillthroughContext | null>(null);
 
   const [bookmarks, setBookmarks] = useState<DashboardBookmark[]>([]);
+
+  // ── Parameters (minimal: number-range/list values usable in chart titles) ──
+  const [parameters, setParameters] = useState<DashboardParameter[]>([]);
+  const addParameter = useCallback((p: Omit<DashboardParameter, "id">) => {
+    setParameters((prev) => [...prev, { ...p, id: createParameterId() }]);
+  }, []);
+  const updateParameter = useCallback((id: string, updater: (p: DashboardParameter) => DashboardParameter) => {
+    setParameters((prev) => prev.map((p) => (p.id === id ? updater(p) : p)));
+  }, []);
+  const removeParameter = useCallback((id: string) => {
+    setParameters((prev) => prev.filter((p) => p.id !== id));
+  }, []);
 
   // Floating "Drill through to…" menu, positioned next to the widget that was
   // right-clicked (see the message listener below).
@@ -198,7 +226,12 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   useEffect(() => {
     function handleMessage(event: MessageEvent) {
       const msg = event.data;
-      if (!msg || msg.source !== "dlway-chart" || !msg.field) return;
+      if (!msg || msg.source !== "dlway-chart") return;
+      if (msg.type === "url-action") {
+        if (typeof msg.url === "string" && msg.url) window.open(msg.url, "_blank", "noopener,noreferrer");
+        return;
+      }
+      if (!msg.field) return;
       if (msg.type === "cross-filter") {
         const cf = activePage.crossFilter;
         const isSame =
@@ -354,6 +387,27 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   // auto-detector below classifies as measures — keyed by dataset so the same
   // column name in different datasets can't collide.
   const [fieldTypeOverrides, setFieldTypeOverrides] = useState<Record<string, "dimension" | "measure">>({});
+
+  // ── Calculated fields (Tableau-style formula fields, scoped per dataset) ───
+  const [calculatedFields, setCalculatedFields] = useState<CalculatedField[]>([]);
+
+  const addCalculatedField = useCallback(
+    (datasetId: string, name: string, expression: string, resultType: "measure" | "dimension") => {
+      setCalculatedFields((prev) => [...prev, { id: createCalculatedFieldId(), name, expression, resultType, datasetId }]);
+    },
+    [],
+  );
+
+  const updateCalculatedField = useCallback(
+    (id: string, updates: Partial<Pick<CalculatedField, "name" | "expression" | "resultType">>) => {
+      setCalculatedFields((prev) => prev.map((c) => (c.id === id ? { ...c, ...updates } : c)));
+    },
+    [],
+  );
+
+  const removeCalculatedField = useCallback((id: string) => {
+    setCalculatedFields((prev) => prev.filter((c) => c.id !== id));
+  }, []);
 
   // ── Multi-dataset cache ──────────────────────────────────────────────────────
   const [datasetCache, setDatasetCache] = useState<
@@ -514,8 +568,26 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       if (t === "measure") meas.push({ name: h, type: "measure", id: h });
       else dims.push({ name: h, type: "dimension", id: h });
     });
+    calculatedFields
+      .filter((cf) => cf.datasetId === datasetId)
+      .forEach((cf) => {
+        const f: Field = { name: cf.name, type: cf.resultType, id: calculatedFieldColumnId(cf.id), calc: true };
+        if (cf.resultType === "measure") meas.push(f);
+        else dims.push(f);
+      });
     return { activeDimensions: dims, activeMeasures: meas };
-  }, [selectedDataset, selectedWidget?.datasetId, fieldTypeOverrides]);
+  }, [selectedDataset, selectedWidget?.datasetId, fieldTypeOverrides, calculatedFields]);
+
+  // Selected dataset's records with calculated-field columns injected — used
+  // by the Filters well's value pickers and the calc-field editor's live
+  // validation sample, so both see calc fields exactly like real columns.
+  const selectedDatasetAugmented = useMemo(() => {
+    const datasetId = selectedWidget?.datasetId;
+    if (!selectedDataset || !datasetId) return selectedDataset;
+    const cfs = calculatedFields.filter((cf) => cf.datasetId === datasetId);
+    if (cfs.length === 0) return selectedDataset;
+    return { ...selectedDataset, records: augmentRecordsWithCalculatedFields(selectedDataset.records, cfs) };
+  }, [selectedDataset, selectedWidget?.datasetId, calculatedFields]);
 
   const handleToggleFieldType = useCallback(
     (field: Field) => {
@@ -533,7 +605,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       const newWidget: DashboardWidget = {
         id: crypto.randomUUID(),
         chartType: chartType as DashboardWidget["chartType"],
-        shelves: { columns: [], rows: [], color: [] },
+        shelves: createShelfState(),
         marks: { ...DEFAULT_MARKS },
         customPalette: undefined,
         datasetId: dataRegistry.activeId, // default to currently active dataset
@@ -585,27 +657,34 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
 
   // ── Shelf & Marks handlers ──────────────────────────────────────────────────
   const handleShelfDrop = useCallback(
-    (shelf: "columns" | "rows" | "color", field: Field) => {
+    (shelf: ShelfRole, field: Field, originShelf?: ShelfRole) => {
       if (!selectedId) return;
-      updateWidget(selectedId, (w) => ({
-        ...w,
-        shelves: {
-          ...w.shelves,
-          // Legend/Color is a single-field shelf — a new drop replaces the old one.
-          [shelf]:
-            shelf === "color"
+      updateWidget(selectedId, (w) => {
+        // Dragged from another shelf (not FieldList) — move instead of copy,
+        // so a field can be dragged straight from e.g. Columns to Tooltip.
+        const shelves =
+          originShelf && originShelf !== shelf
+            ? { ...w.shelves, [originShelf]: w.shelves[originShelf].filter((f) => f.id !== field.id) }
+            : w.shelves;
+        return {
+          ...w,
+          shelves: {
+            ...shelves,
+            // Legend/Size/Shape are single-field shelves — a new drop replaces the old one.
+            [shelf]: SINGLE_FIELD_SHELVES.has(shelf)
               ? [field]
-              : w.shelves[shelf].some((f) => f.id === field.id)
-                ? w.shelves[shelf]
-                : [...w.shelves[shelf], field],
-        },
-      }));
+              : shelves[shelf].some((f) => f.id === field.id)
+                ? shelves[shelf]
+                : [...shelves[shelf], field],
+          },
+        };
+      });
     },
     [selectedId, updateWidget],
   );
 
   const handleShelfRemove = useCallback(
-    (shelf: "columns" | "rows" | "color", fieldId: string) => {
+    (shelf: ShelfRole, fieldId: string) => {
       if (!selectedId) return;
       updateWidget(selectedId, (w) => ({
         ...w,
@@ -614,6 +693,28 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           [shelf]: w.shelves[shelf].filter((f) => f.id !== fieldId),
         },
       }));
+    },
+    [selectedId, updateWidget],
+  );
+
+  // Changes a measure field's aggregation function (Sum/Average/Count/…) —
+  // scans every shelf since the same field could in principle live on more
+  // than one (e.g. Rows and Columns for a scatter's x/y measures).
+  const handleShelfAggChange = useCallback(
+    (fieldId: string, agg: AggFn) => {
+      if (!selectedId) return;
+      updateWidget(selectedId, (w) => {
+        const applyAgg = (fields: Field[]) => fields.map((f) => (f.id === fieldId ? { ...f, agg } : f));
+        return {
+          ...w,
+          shelves: {
+            ...w.shelves,
+            columns: applyAgg(w.shelves.columns),
+            rows: applyAgg(w.shelves.rows),
+            size: applyAgg(w.shelves.size),
+          },
+        };
+      });
     },
     [selectedId, updateWidget],
   );
@@ -630,6 +731,14 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     (palette: string[] | undefined) => {
       if (!selectedId) return;
       updateWidget(selectedId, (w) => ({ ...w, customPalette: palette }));
+    },
+    [selectedId, updateWidget],
+  );
+
+  const updateCustomBackground = useCallback(
+    (bg: { url: string; opacity: number } | undefined) => {
+      if (!selectedId) return;
+      updateWidget(selectedId, (w) => ({ ...w, customBackground: bg }));
     },
     [selectedId, updateWidget],
   );
@@ -673,9 +782,16 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       }
       for (const w of widgets) {
         if (w.chartType !== "slicer" || w.id === widget.id) continue;
-        const field = w.shelves.columns[0]?.id;
+        const boundField = w.shelves.columns[0];
+        const field = boundField?.id;
         if (!field || !w.sliceSelection || w.sliceSelection.length === 0 || !hasField(field)) continue;
-        extra.push({ id: `__slicer_${w.id}__`, field, fieldType: "dimension", op: "in", values: w.sliceSelection, scope: "page" });
+        if (boundField.type === "measure" && w.sliceSelection.length === 2) {
+          const [lo, hi] = w.sliceSelection as number[];
+          extra.push({ id: `__slicer_${w.id}_gte__`, field, fieldType: "measure", op: "gte", numValue: lo, scope: "page" });
+          extra.push({ id: `__slicer_${w.id}_lte__`, field, fieldType: "measure", op: "lte", numValue: hi, scope: "page" });
+        } else {
+          extra.push({ id: `__slicer_${w.id}__`, field, fieldType: "dimension", op: "in", values: w.sliceSelection, scope: "page" });
+        }
       }
       return [...base, ...extra];
     },
@@ -691,14 +807,12 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       const groupByField = widget.shelves.columns.find(
         (f) => f.type === "dimension",
       )?.id;
-      const measureFields = [
-        ...widget.shelves.rows
-          .filter((f) => f.type === "measure")
-          .map((f) => f.id),
-        ...widget.shelves.columns
-          .filter((f) => f.type === "measure")
-          .map((f) => f.id),
+      const measureFieldObjs = [
+        ...widget.shelves.rows.filter((f) => f.type === "measure"),
+        ...widget.shelves.columns.filter((f) => f.type === "measure"),
       ];
+      const measureFields = measureFieldObjs.map((f) => f.id);
+      const aggFor = (id: string): AggFn => measureFieldObjs.find((f) => f.id === id)?.agg ?? "sum";
 
       if (measureFields.length === 0) {
         return { chartData: [], measureKeys: measureFields, hasConfig: false };
@@ -717,15 +831,100 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         if (!ds) {
           return { chartData: [], measureKeys: measureFields, hasConfig: false };
         }
-        const filteredRecords = applyRowFilters(ds.records, conditions);
+        const dsRecords = augmentRecordsWithCalculatedFields(
+          ds.records,
+          calculatedFields.filter((cf) => cf.datasetId === widget.datasetId),
+        );
+        const filteredRecords = applyRowFilters(dsRecords, conditions);
+        const sizeField = widget.shelves.size[0];
+        const colorField = widget.shelves.color[0];
+        const shapeField = widget.shelves.shape[0];
+        const detailField = widget.shelves.detail[0];
+        const tooltipFields = widget.shelves.tooltip;
+
+        // Tableau/Power BI semantics: any *dimension* on Color/Shape/Detail
+        // raises the mark's level of detail. Color=Continent with nothing
+        // else present aggregates every measure down to one mark per
+        // continent (not one per raw row) — only an empty Color/Shape/Detail
+        // keeps the chart at true row-level, one mark per record.
+        const lodFieldsMap = new Map<string, Field>();
+        [colorField, shapeField, detailField].forEach((f) => {
+          if (f && f.type === "dimension") lodFieldsMap.set(f.id, f);
+        });
+        const lodFields = Array.from(lodFieldsMap.values());
+
+        if (SIZE_CHART_TYPES.has(widget.chartType) && lodFields.length > 0) {
+          const groups = new Map<
+            string,
+            { keyParts: Record<string, string>; values: Record<string, number[]>; firstRow: Record<string, unknown> }
+          >();
+          for (const row of filteredRecords) {
+            const keyParts: Record<string, string> = {};
+            lodFields.forEach((f) => {
+              keyParts[f.id] = String(row[f.id] ?? "");
+            });
+            const groupKey = lodFields.map((f) => keyParts[f.id]).join("␟");
+            if (!groups.has(groupKey)) groups.set(groupKey, { keyParts, values: {}, firstRow: row });
+            const g = groups.get(groupKey)!;
+            measureFields.forEach((m) => {
+              (g.values[m] ??= []).push(Number(row[m]) || 0);
+            });
+            if (sizeField) (g.values[sizeField.id] ??= []).push(Number(row[sizeField.id]) || 0);
+            tooltipFields.forEach((f) => {
+              if (f.type === "measure") (g.values[f.id] ??= []).push(Number(row[f.id]) || 0);
+            });
+          }
+          const chartData = Array.from(groups.values())
+            .slice(0, ROW_LEVEL_SAMPLE_SIZE)
+            .map((g) => {
+              const vals: Record<string, number | string> = {};
+              measureFields.forEach((m) => {
+                vals[m] = aggregateValues(g.values[m] ?? [], aggFor(m));
+              });
+              if (sizeField) vals[sizeField.id] = aggregateValues(g.values[sizeField.id] ?? [], sizeField.agg ?? "sum");
+              lodFields.forEach((f) => {
+                vals[f.id] = g.keyParts[f.id];
+              });
+              tooltipFields.forEach((f) => {
+                vals[f.id] = f.type === "measure" ? aggregateValues(g.values[f.id] ?? [], f.agg ?? "sum") : String(g.firstRow[f.id] ?? "");
+              });
+              const name = detailField
+                ? g.keyParts[detailField.id]
+                : colorField && colorField.type === "dimension"
+                  ? g.keyParts[colorField.id]
+                  : lodFields.map((f) => g.keyParts[f.id]).join(" / ");
+              return { name, ...vals };
+            });
+          return { chartData, measureKeys: measureFields, hasConfig: true };
+        }
+
+        // No dimension anywhere on Color/Shape/Detail — true row-level, one
+        // mark per raw record (uncommon: usually means the chart isn't
+        // encoding any category yet).
+        const extraFieldIds = Array.from(
+          new Set(
+            [sizeField?.id, colorField?.id, shapeField?.id, detailField?.id, ...tooltipFields.map((f) => f.id)].filter(
+              Boolean,
+            ) as string[],
+          ),
+        );
         const chartData = filteredRecords
           .slice(0, ROW_LEVEL_SAMPLE_SIZE)
           .map((row, i) => {
-            const vals: Record<string, number> = {};
+            const vals: Record<string, number | string> = {};
             measureFields.forEach((m) => {
               vals[m] = Number(row[m]) || 0;
             });
-            return { name: `Row ${i + 1}`, ...vals };
+            extraFieldIds.forEach((f) => {
+              if (f === sizeField?.id) {
+                vals[f] = Number(row[f]) || 0;
+                return;
+              }
+              const raw = row[f];
+              vals[f] = typeof raw === "number" ? raw : String(raw ?? "");
+            });
+            const name = detailField ? String(row[detailField.id] ?? `Row ${i + 1}`) : `Row ${i + 1}`;
+            return { name, ...vals };
           });
         return { chartData, measureKeys: measureFields, hasConfig: true };
       }
@@ -760,65 +959,80 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       // Inline source (non‑query) — use pre-loaded datasetCache
       const dsRaw = widget.datasetId ? datasetCache[widget.datasetId] : null;
       if (!dsRaw) return { chartData: [], measureKeys: [], hasConfig: false };
-      const ds = { ...dsRaw, records: applyRowFilters(dsRaw.records, conditions) };
+      const dsRawRecords = augmentRecordsWithCalculatedFields(
+        dsRaw.records,
+        calculatedFields.filter((cf) => cf.datasetId === widget.datasetId),
+      );
+      const ds = { ...dsRaw, records: applyRowFilters(dsRawRecords, conditions) };
 
       // Legend/Color shelf — pivot a second dimension into series, à la Tableau's
       // Color shelf. Only the first measure is used (matching how Tableau's own
       // color-encoded charts work: one measure, broken down by the color field).
-      const colorField = widget.shelves.color[0]?.id;
+      // Boxplot/violin are exempt: they compute their own per-category stats
+      // straight from rawRecords (boxplot also uses Color as a secondary
+      // grouping dimension) — pivoting here would corrupt `data`.
+      const colorField =
+        widget.chartType === "boxplot" || widget.chartType === "violin" ? undefined : widget.shelves.color[0]?.id;
       if (colorField) {
         const measureField = measureFields[0];
-        const colorTotals = new Map<string, number>();
-        const pivoted = new Map<string, Record<string, number>>();
+        const agg = aggFor(measureField);
+        const colorTotalValues = new Map<string, number[]>();
+        const pivoted = new Map<string, Map<string, number[]>>();
         for (const row of ds.records) {
           const catKey = String(row[groupByField] ?? "");
           const colorKey = String(row[colorField] ?? "");
           const v = Number(row[measureField]) || 0;
-          if (!pivoted.has(catKey)) pivoted.set(catKey, {});
+          if (!pivoted.has(catKey)) pivoted.set(catKey, new Map());
           const catRow = pivoted.get(catKey)!;
-          catRow[colorKey] = (catRow[colorKey] ?? 0) + v;
-          colorTotals.set(colorKey, (colorTotals.get(colorKey) ?? 0) + v);
+          if (!catRow.has(colorKey)) catRow.set(colorKey, []);
+          catRow.get(colorKey)!.push(v);
+          if (!colorTotalValues.has(colorKey)) colorTotalValues.set(colorKey, []);
+          colorTotalValues.get(colorKey)!.push(v);
         }
         // Cap to the top N color values by total so a high-cardinality field
         // (e.g. a free-text column) doesn't explode into hundreds of series.
-        const topColorKeys = Array.from(colorTotals.entries())
+        const topColorKeys = Array.from(colorTotalValues.entries())
+          .map(([k, vals]) => [k, aggregateValues(vals, agg)] as const)
           .sort((a, b) => b[1] - a[1])
           .slice(0, 10)
           .map(([k]) => k);
         const chartData = Array.from(pivoted.entries()).map(([name, vals]) => {
           const row: Record<string, number> = {};
           topColorKeys.forEach((k) => {
-            row[k] = vals[k] ?? 0;
+            row[k] = aggregateValues(vals.get(k) ?? [], agg);
           });
           return { name, ...row };
         });
         return { chartData: applyTopNFilters(chartData, conditions), measureKeys: topColorKeys, hasConfig: true };
       }
 
-      const grouped = new Map<string, Record<string, number>>();
+      const grouped = new Map<string, Record<string, number[]>>();
       for (const row of ds.records) {
         const key = String(row[groupByField] ?? "");
         if (!grouped.has(key)) {
-          const init: Record<string, number> = {};
+          const init: Record<string, number[]> = {};
           measureFields.forEach((m) => {
-            init[m] = 0;
+            init[m] = [];
           });
           grouped.set(key, init);
         }
         const g = grouped.get(key)!;
         measureFields.forEach((m) => {
-          g[m] += Number(row[m]) || 0;
+          g[m].push(Number(row[m]) || 0);
         });
       }
 
-      const chartData = Array.from(grouped.entries()).map(([name, vals]) => ({
-        name,
-        ...vals,
-      }));
+      const chartData = Array.from(grouped.entries()).map(([name, valsByMeasure]) => {
+        const row: Record<string, number> = {};
+        measureFields.forEach((m) => {
+          row[m] = aggregateValues(valsByMeasure[m], aggFor(m));
+        });
+        return { name, ...row };
+      });
 
       return { chartData: applyTopNFilters(chartData, conditions), measureKeys: measureFields, hasConfig: true };
     },
-    [datasetCache, aggregateCache, dataRegistry.sources, effectiveConditionsFor],
+    [datasetCache, aggregateCache, dataRegistry.sources, effectiveConditionsFor, calculatedFields],
   );
 
   // ── Export ──────────────────────────────────────────────────────────────────
@@ -858,6 +1072,14 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
             measures={activeMeasures}
             onDragStart={() => {}}
             onToggleType={handleToggleFieldType}
+            calculatedFields={calculatedFields.filter((cf) => cf.datasetId === selectedWidget?.datasetId)}
+            sampleRows={selectedDatasetAugmented?.records.slice(0, 50) ?? []}
+            onSaveCalculatedField={(existing, name, expression, resultType) => {
+              if (!selectedWidget?.datasetId) return;
+              if (existing) updateCalculatedField(existing.id, { name, expression, resultType });
+              else addCalculatedField(selectedWidget.datasetId, name, expression, resultType);
+            }}
+            onDeleteCalculatedField={removeCalculatedField}
           />
         </div>
       </div>
@@ -879,7 +1101,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
               updateWidget(selectedId, (w) => ({
                 ...w,
                 datasetId: newId,
-                shelves: { columns: [], rows: [], color: [] },
+                shelves: createShelfState(),
               }));
             }}
           >
@@ -968,41 +1190,82 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
             <div className="border-b border-studio-border">
               <Shelf
                 label="Columns"
+                shelfRole="columns"
                 fields={selectedWidget?.shelves.columns ?? []}
-                onDrop={(f) => handleShelfDrop("columns", f)}
+                onDrop={(f, origin) => handleShelfDrop("columns", f, origin)}
                 onRemove={(id) => handleShelfRemove("columns", id)}
+                onChangeAgg={handleShelfAggChange}
               />
             </div>
             <div className="border-b border-studio-border">
               <Shelf
                 label="Rows"
+                shelfRole="rows"
                 fields={selectedWidget?.shelves.rows ?? []}
-                onDrop={(f) => handleShelfDrop("rows", f)}
+                onDrop={(f, origin) => handleShelfDrop("rows", f, origin)}
                 onRemove={(id) => handleShelfRemove("rows", id)}
+                onChangeAgg={handleShelfAggChange}
               />
             </div>
-            <Shelf
-              label="Legend"
-              fields={selectedWidget?.shelves.color ?? []}
-              onDrop={(f) => handleShelfDrop("color", f)}
-              onRemove={(id) => handleShelfRemove("color", id)}
-              acceptType="dimension"
-            />
-            <FiltersShelf
-              visualConditions={activePage.filterConditions.filter((c) => c.scope === "visual" && c.widgetId === selectedId)}
-              pageConditions={activePage.filterConditions.filter((c) => c.scope === "page")}
-              allPagesConditions={globalFilters}
-              selectedWidgetId={selectedId}
-              records={selectedDataset?.records ?? []}
-              measureFields={activeMeasures}
-              onAdd={(scope, condition) =>
-                scope === "all_pages"
-                  ? setGlobalFilters((prev) => [...prev, { ...condition, id: createFilterId(), scope }])
-                  : addFilterCondition({ ...condition, scope })
-              }
-              onUpdate={updateFilterCondition}
-              onRemove={removeFilterCondition}
-            />
+            <div className="border-b border-studio-border">
+              <Shelf
+                label="Color"
+                shelfRole="color"
+                fields={selectedWidget?.shelves.color ?? []}
+                onDrop={(f, origin) => handleShelfDrop("color", f, origin)}
+                onRemove={(id) => handleShelfRemove("color", id)}
+                onChangeAgg={handleShelfAggChange}
+                // Scatter/bubble can color by a measure (diverging gradient) or a
+                // dimension (categorical legend); every other chart type's Color
+                // shelf drives a categorical pivot, so it only accepts dimensions.
+                acceptType={selectedWidget && SIZE_CHART_TYPES.has(selectedWidget.chartType) ? "any" : "dimension"}
+              />
+            </div>
+            {selectedWidget && SIZE_CHART_TYPES.has(selectedWidget.chartType) && (
+              <div className="border-b border-studio-border">
+                <Shelf
+                  label="Size"
+                  shelfRole="size"
+                  fields={selectedWidget?.shelves.size ?? []}
+                  onDrop={(f, origin) => handleShelfDrop("size", f, origin)}
+                  onRemove={(id) => handleShelfRemove("size", id)}
+                  onChangeAgg={handleShelfAggChange}
+                  acceptType="measure"
+                />
+              </div>
+            )}
+            {selectedWidget && SHAPE_CHART_TYPES.has(selectedWidget.chartType) && (
+              <div className="border-b border-studio-border">
+                <Shelf
+                  label="Shape"
+                  shelfRole="shape"
+                  fields={selectedWidget?.shelves.shape ?? []}
+                  onDrop={(f, origin) => handleShelfDrop("shape", f, origin)}
+                  onRemove={(id) => handleShelfRemove("shape", id)}
+                  acceptType="dimension"
+                />
+              </div>
+            )}
+            <div className="border-b border-studio-border">
+              <Shelf
+                label="Detail"
+                shelfRole="detail"
+                fields={selectedWidget?.shelves.detail ?? []}
+                onDrop={(f, origin) => handleShelfDrop("detail", f, origin)}
+                onRemove={(id) => handleShelfRemove("detail", id)}
+                acceptType="dimension"
+              />
+            </div>
+            <div className="border-b border-studio-border">
+              <Shelf
+                label="Tooltip"
+                shelfRole="tooltip"
+                fields={selectedWidget?.shelves.tooltip ?? []}
+                onDrop={(f, origin) => handleShelfDrop("tooltip", f, origin)}
+                onRemove={(id) => handleShelfRemove("tooltip", id)}
+                onChangeAgg={handleShelfAggChange}
+              />
+            </div>
           </div>
         </div>
 
@@ -1077,13 +1340,21 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                 isAggregating={isAggregating}
                 groupByField={groupByField}
                 onSlicerSelectionChange={handleSlicerSelectionChange}
+                colorField={widget.shelves.color[0]?.id}
+                sizeField={widget.shelves.size[0]?.id}
+                shapeField={widget.shelves.shape[0]?.id}
+                detailField={widget.shelves.detail[0]?.id}
+                tooltipFields={widget.shelves.tooltip.map((f) => f.id)}
+                bookmarks={bookmarks}
+                onApplyBookmark={applyBookmark}
+                parameters={parameters}
               />
             );
           })}
 
           {/* Drill-through menu — appears after right-clicking a mark */}
           {drillthroughMenu && (() => {
-            const targets = pages.filter((p) => p.id !== activePageId && p.drillthroughField === drillthroughMenu.field);
+            const targets = pages.filter((p) => p.id !== activePageId && p.drillthroughFields?.includes(drillthroughMenu.field));
             return (
               <div
                 className="absolute z-30 w-56 rounded border border-studio-border bg-studio-panel shadow-xl text-xs py-1"
@@ -1139,16 +1410,16 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
               }}
               onContextMenu={(e) => {
                 e.preventDefault();
-                const field = window.prompt(
-                  `Drill-through target field for "${page.name}" (must match a Columns dimension used elsewhere). Leave blank to clear.`,
-                  page.drillthroughField ?? "",
+                const fields = window.prompt(
+                  `Drill-through target field(s) for "${page.name}" — comma-separated, must match Columns dimensions used elsewhere. Leave blank to clear.`,
+                  (page.drillthroughFields ?? []).join(", "),
                 );
-                if (field !== null) setDrillthroughField(page.id, field.trim() || null);
+                if (fields !== null) setDrillthroughFields(page.id, fields.split(",").map((f) => f.trim()).filter(Boolean));
               }}
               title="Double-click to rename · right-click to set as a drill-through target"
             >
-              {page.drillthroughField && (
-                <span className="text-[9px] px-1 rounded bg-accent/20 text-accent" title={`Drill-through target: ${page.drillthroughField}`}>
+              {!!page.drillthroughFields?.length && (
+                <span className="text-[9px] px-1 rounded bg-accent/20 text-accent" title={`Drill-through target: ${page.drillthroughFields.join(", ")}`}>
                   ⤵
                 </span>
               )}
@@ -1187,7 +1458,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         </div>
       </div>
 
-      {/* MarksPanel — always in DOM, width animates in/out */}
+      {/* Right rail — Format (MarksPanel) / Filters (FiltersShelf) tabs, width animates in/out */}
       <div
         className="flex-shrink-0 overflow-hidden transition-all duration-200 ease-in-out h-full"
         style={{
@@ -1195,28 +1466,92 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           opacity: isSelected ? 1 : 0,
         }}
       >
-        <div className="w-64 h-full">
-          <MarksPanel
-            marks={selectedWidget?.marks ?? DEFAULT_MARKS}
-            customPalette={selectedWidget?.customPalette}
-            chartType={selectedWidget?.chartType ?? "line"}
-            onMarksChange={updateMarks}
-            onPaletteChange={updatePalette}
-            filters={filters}
-            onFiltersChange={setFilters}
-            seriesCount={
-              selectedWidget
-                ? selectedWidget.shelves.color[0]
-                  ? 2
-                  : [...selectedWidget.shelves.rows, ...selectedWidget.shelves.columns].filter((f) => f.type === "measure").length
-                : 1
-            }
-          />
+        <div className="w-64 h-full flex flex-col bg-studio-sidebar border-l border-studio-border">
+          <div className="shrink-0 flex border-b border-studio-border">
+            {(["format", "filters"] as const).map((tab) => {
+              const filterCount =
+                activePage.filterConditions.filter((c) => c.scope === "visual" && c.widgetId === selectedId).length +
+                activePage.filterConditions.filter((c) => c.scope === "page").length +
+                globalFilters.length;
+              return (
+                <button
+                  key={tab}
+                  className={`flex-1 flex items-center justify-center gap-1.5 py-2 text-[11px] font-semibold uppercase tracking-wider transition-colors ${
+                    rightPanelTab === tab
+                      ? "text-primary border-b-2 border-primary -mb-px"
+                      : "text-muted-foreground hover:text-foreground/80"
+                  }`}
+                  onClick={() => setRightPanelTab(tab)}
+                >
+                  {tab === "format" ? "Format" : "Filters"}
+                  {tab === "filters" && filterCount > 0 && (
+                    <span className="flex items-center justify-center h-3.5 min-w-[0.875rem] px-1 rounded-full bg-primary/20 text-primary text-[9px] leading-none">
+                      {filterCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex-1 min-h-0">
+            {rightPanelTab === "format" ? (
+              <MarksPanel
+                marks={selectedWidget?.marks ?? DEFAULT_MARKS}
+                customPalette={selectedWidget?.customPalette}
+                chartType={selectedWidget?.chartType ?? "line"}
+                onMarksChange={updateMarks}
+                onPaletteChange={updatePalette}
+                filters={filters}
+                onFiltersChange={setFilters}
+                seriesCount={
+                  selectedWidget
+                    ? selectedWidget.shelves.color[0]
+                      ? 2
+                      : [...selectedWidget.shelves.rows, ...selectedWidget.shelves.columns].filter((f) => f.type === "measure").length
+                    : 1
+                }
+                sortFieldValues={(() => {
+                  const dimField = selectedWidget?.shelves.columns.find((f) => f.type === "dimension")?.id;
+                  if (!dimField || !selectedDatasetAugmented) return [];
+                  return getDistinctValues(selectedDatasetAugmented.records, dimField, 500);
+                })()}
+                bookmarks={bookmarks}
+                customBackground={selectedWidget?.customBackground}
+                onCustomBackgroundChange={updateCustomBackground}
+              />
+            ) : (
+              <FiltersShelf
+                visualConditions={activePage.filterConditions.filter((c) => c.scope === "visual" && c.widgetId === selectedId)}
+                pageConditions={activePage.filterConditions.filter((c) => c.scope === "page")}
+                allPagesConditions={globalFilters}
+                selectedWidgetId={selectedId}
+                records={selectedDatasetAugmented?.records ?? []}
+                measureFields={activeMeasures}
+                onAdd={(scope, condition) =>
+                  scope === "all_pages"
+                    ? setGlobalFilters((prev) => [...prev, { ...condition, id: createFilterId(), scope }])
+                    : addFilterCondition({ ...condition, scope })
+                }
+                onUpdate={updateFilterCondition}
+                onRemove={removeFilterCondition}
+              />
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Bookmarks + Export — floating toolbar */}
-      <div className="fixed bottom-12 right-6 z-50 flex items-center gap-2">
+      {/* Parameters + Bookmarks + Export — floating toolbar. Shifts left of the
+          right rail when it's open so it never overlaps Format/Filters content. */}
+      <div
+        className="fixed bottom-12 z-50 flex items-center gap-2 transition-[right] duration-200 ease-in-out"
+        style={{ right: isSelected ? "17.5rem" : "1.5rem" }}
+      >
+        <ParametersPanel
+          parameters={parameters}
+          onCreate={addParameter}
+          onUpdate={updateParameter}
+          onDelete={removeParameter}
+        />
         <BookmarksPanel
           bookmarks={bookmarks}
           onApply={applyBookmark}

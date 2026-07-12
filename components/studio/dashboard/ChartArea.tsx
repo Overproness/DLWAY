@@ -6,6 +6,8 @@ import type { VisualChartConfig, ChartDataRow } from "./chartGenerators/types";
 import type { ChartType, MarksConfig } from "./types";
 import { getColorMode } from "./colorModes";
 import { resolvePalette, resolveSequentialColors } from "./chartGenerators/shared/palettes";
+import { simulateColorVision } from "./chartGenerators/shared/colorVision";
+import { applyParameterTemplate, type DashboardParameter } from "./types";
 import { Loader2 } from "lucide-react"; // add this import
 
 interface ChartAreaProps {
@@ -21,6 +23,12 @@ interface ChartAreaProps {
   isAggregating?: boolean;
   groupByField?: string | null;
   widgetId?: string;
+  colorField?: string | null;
+  sizeField?: string | null;
+  shapeField?: string | null;
+  detailField?: string | null;
+  tooltipFields?: string[];
+  parameters?: DashboardParameter[];
 }
 
 function buildD3Iframe(code: string, isDark = true): string {
@@ -120,6 +128,12 @@ export function ChartArea({
   isAggregating,
   groupByField,
   widgetId,
+  colorField,
+  sizeField,
+  shapeField,
+  detailField,
+  tooltipFields,
+  parameters = [],
 }: ChartAreaProps) {
   const d3Code = useMemo(() => {
     if (!hasConfig || data.length === 0) return "";
@@ -128,16 +142,20 @@ export function ChartArea({
     if (!generator) return `// Unsupported chart type: ${chartType}`;
 
     const colorMode = getColorMode(chartType, measureKeys.length);
-    const resolvedPalette =
+    const rawPalette =
       colorMode === "sequential"
         ? resolveSequentialColors(marks.paletteId)
         : resolvePalette(marks.paletteId, customPalette);
+    const resolvedPalette = simulateColorVision(rawPalette, marks.colorVisionMode);
 
     const config: VisualChartConfig = {
       measureKeys,
       groupByKey: "name",
-      colorKey: null,
-      sizeKey: null,
+      colorKey: colorField ?? null,
+      sizeKey: sizeField ?? null,
+      shapeKey: shapeField ?? null,
+      detailKey: detailField ?? null,
+      tooltipKeys: tooltipFields ?? [],
       labelKey: "name",
       barSize: marks.barSize,
       opacity: marks.opacity,
@@ -146,18 +164,31 @@ export function ChartArea({
       isDark: true,
       palette: resolvedPalette,
       rawGroupByField: groupByField ?? null,
-      title: marks.title,
+      title: applyParameterTemplate(marks.title, parameters),
       fontSize: marks.fontSize,
-      xAxisTitle: marks.xAxisTitle,
-      yAxisTitle: marks.yAxisTitle,
+      xAxisTitle: applyParameterTemplate(marks.xAxisTitle, parameters),
+      yAxisTitle: applyParameterTemplate(marks.yAxisTitle, parameters),
       showLegend: marks.showLegend,
       sortOrder: marks.sortOrder,
+      customSortValues: marks.customSortValues,
       smoothing: marks.smoothing,
       bins: marks.bins,
       showCenterTotal: marks.showCenterTotal,
       widgetId,
       titleColor: marks.titleColor,
       axisLabelColor: marks.axisLabelColor,
+      yAxisMin: marks.yAxisMin,
+      yAxisMax: marks.yAxisMax,
+      displayUnit: marks.displayUnit,
+      numberFormat: marks.numberFormat,
+      referenceMarks: marks.referenceMarks,
+      trendLine: marks.trendLine,
+      movingAverageWindow: marks.movingAverageWindow,
+      forecastPeriods: marks.forecastPeriods,
+      conditionalFormat: marks.conditionalFormat,
+      urlAction: marks.urlAction,
+      clusterK: marks.clusterK,
+      outlierStdev: marks.outlierStdev,
     };
 
     try {
@@ -179,6 +210,12 @@ export function ChartArea({
     customPalette,
     groupByField,
     widgetId,
+    colorField,
+    sizeField,
+    shapeField,
+    detailField,
+    tooltipFields,
+    parameters,
   ]);
 
   // Note: width/height props still used as a cache-bust key so iframe rerenders when widget resizes

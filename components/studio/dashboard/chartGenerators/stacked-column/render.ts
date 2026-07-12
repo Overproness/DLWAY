@@ -12,7 +12,7 @@ export function buildStackedColumnCode(
   const keys = cfg.measureKeys.slice(0, 6);
   if (keys.length === 0) return `// Stacked column needs at least one measure`;
 
-  data = applySortOrder(data, keys, cfg.sortOrder);
+  data = applySortOrder(data, keys, cfg.sortOrder, cfg.customSortValues);
 
   const op = (cfg.opacity ?? 90) / 100;
   const showLabels = cfg.showLabels ?? false;
@@ -43,11 +43,16 @@ export function buildStackedColumnCode(
     yAxisTitle: cfg.yAxisTitle,
     titleColor: cfg.titleColor,
     axisLabelColor: cfg.axisLabelColor,
+    referenceMarks: cfg.referenceMarks,
+    yAxisMin: cfg.yAxisMin,
+    yAxisMax: cfg.yAxisMax,
+    displayUnit: cfg.displayUnit,
+    numberFormat: cfg.numberFormat,
   });
 
   return `
 ${frame}
-${crossFilterEmitSnippet(cfg.rawGroupByField, cfg.widgetId)}
+${crossFilterEmitSnippet(cfg.rawGroupByField, cfg.widgetId, cfg.urlAction)}
 
 const rawRows = data.map(d => {
   const row = { name: d.name };

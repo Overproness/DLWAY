@@ -1,5 +1,7 @@
 import { paletteSnippet, fmtSnippet, tooltipDiv, crossFilterEmitSnippet, TEXT_DIM, TEXT_BRIGHT, GRID_DASH, PANEL_BG, BORDER } from "../shared/theme";
 import { gridLinesSnippet } from "../shared/axis";
+import { resolveReferenceMarks, referenceMarksSnippet } from "../shared/referenceLines";
+import { computeTrendLine, computeMovingAverage, computeForecast, overlayLineSnippet, forecastOverlaySnippet } from "../shared/trend";
 import type { ChartDataRow } from "../types";
 import type { LineChartConfig } from "./types";
 
@@ -22,6 +24,20 @@ export function buildLineCode(data: ChartDataRow[], cfg: LineChartConfig): strin
   const willRotate = data.length > 8;
   const bottomMargin = (willRotate ? Math.min(20 + maxLabelLen * 5, 110) : 48) + (xAxisTitle ? 16 : 0);
   const MIN_COL_PX = 42;
+  const forecastPeriods = Math.max(0, cfg.forecastPeriods ?? 0);
+  const forecastExtraWidth = forecastPeriods * MIN_COL_PX;
+
+  const resolvedRefMarks = resolveReferenceMarks(data, cfg.referenceMarks, keys[0] ?? "");
+  const trendSnippet = cfg.trendLine && keys[0]
+    ? overlayLineSnippet("trendVals", computeTrendLine(data, keys[0]), "#f59e0b", "Trend")
+    : "";
+  const maWindow = Math.max(0, cfg.movingAverageWindow ?? 0);
+  const movingAvgSnippet = maWindow > 1 && keys[0]
+    ? overlayLineSnippet("maVals", computeMovingAverage(data, keys[0], maWindow), "#22d3ee", `${maWindow}-pt avg`)
+    : "";
+  const forecastSnippet = forecastPeriods > 0 && keys[0]
+    ? forecastOverlaySnippet(computeForecast(data, keys[0], forecastPeriods), "#a78bfa")
+    : "";
 
   return `
 ${paletteSnippet(cfg.palette)}
@@ -39,7 +55,7 @@ const marginRight = keys.length > 1 ? 24 : 16;
 const marginBottom = ${bottomMargin};
 const marginLeft = ${58 + (yAxisTitle ? 14 : 0)};
 
-const minWidth = data.length * ${MIN_COL_PX} + marginLeft + marginRight;
+const minWidth = data.length * ${MIN_COL_PX} + marginLeft + marginRight + ${forecastExtraWidth};
 const svgWidth = Math.max(width, minWidth);
 const svgHeight = height;
 
@@ -50,7 +66,7 @@ const h = svgHeight - marginTop - marginBottom;
 
 const svg_ = d3.select(svg);
 svg_.selectAll("*").remove();
-${crossFilterEmitSnippet(cfg.rawGroupByField, cfg.widgetId)}
+${crossFilterEmitSnippet(cfg.rawGroupByField, cfg.widgetId, cfg.urlAction)}
 const g = svg_.append("g").attr("transform", \`translate(\${marginLeft},\${marginTop})\`);
 
 ${title ? `
@@ -59,12 +75,14 @@ svg_.append("text").attr("x", svgWidth / 2).attr("y", 16).attr("text-anchor", "m
   .text(${JSON.stringify(title)});` : ""}
 
 // ── scales ──────────────────────────────────────────────────────────────────
+const horizontal = false; // reference-marks snippet expects this in scope
 const x = d3.scalePoint().domain(data.map(d => d.name)).range([0, w]).padding(0.4);
 const allVals = data.flatMap(d => keys.map(k => +d[k] || 0)).filter(v => !isNaN(v));
 const yMin = d3.min(allVals) ?? 0;
 const yMax = d3.max(allVals) ?? 1;
 const yPad = (yMax - yMin) * 0.12 || 1;
 const y = d3.scaleLinear().domain([Math.min(0, yMin - yPad), yMax + yPad]).nice().range([h, 0]);
+const valScale = y; // reference-marks snippet expects this name
 
 // ── grid ────────────────────────────────────────────────────────────────────
 ${gridLinesSnippet(5)}
@@ -114,6 +132,8 @@ if (yMin < 0) {
     .attr("y1", y(0)).attr("y2", y(0))
     .style("stroke", "${GRID_DASH}").style("stroke-width", "1");
 }
+
+${referenceMarksSnippet(resolvedRefMarks)}
 
 // ── series group (clipped) ────────────────────────────────────────────────────
 const seriesG = g.append("g").attr("clip-path", "url(#plot-clip)");
@@ -189,6 +209,11 @@ keys.forEach((k, i) => {
     });
   ` : ""}
 });
+
+// ── analytics overlays: trend line / moving average / forecast ──────────────
+${trendSnippet}
+${movingAvgSnippet}
+${forecastSnippet}
 
 // ── click selection (dots) ───────────────────────────────────────────────────
 let selectedName = null;

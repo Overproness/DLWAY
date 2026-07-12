@@ -11,10 +11,12 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Slider } from "@/components/ui/slider";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
-import { X } from "lucide-react";
-import type { ChartType, DashboardFilters, MarksConfig, SortOrder } from "./types";
+import { ChevronDown, ChevronUp, X } from "lucide-react";
+import type { ChartType, DashboardBookmark, DashboardFilters, MarksConfig, SortOrder } from "./types";
 import { getColorMode } from "./colorModes";
 import { CATEGORICAL_PALETTES, SEQUENTIAL_PALETTES, getPreset } from "./chartGenerators/shared/palettes";
+import { ReferenceMarksEditor } from "./ReferenceMarksEditor";
+import type { ConditionalFormatRule } from "./chartGenerators/shared/conditionalFormat";
 
 interface MarksPanelProps {
   marks: MarksConfig;
@@ -26,6 +28,19 @@ interface MarksPanelProps {
   chartType: ChartType;
   /** Active series count (measures, or color-shelf values post-pivot) — decides single vs. full palette. */
   seriesCount: number;
+  /** Distinct values of the Columns-shelf dimension, for the "Custom" sort-order reorder list. */
+  sortFieldValues?: (string | number)[];
+  /** For chartType === "button" — the bookmark picker's option list. */
+  bookmarks?: DashboardBookmark[];
+  customBackground?: { url: string; opacity: number };
+  onCustomBackgroundChange?: (bg: { url: string; opacity: number } | undefined) => void;
+}
+
+function moveItem<T>(arr: T[], from: number, to: number): T[] {
+  const next = [...arr];
+  const [item] = next.splice(from, 1);
+  next.splice(to, 0, item);
+  return next;
 }
 
 // Chart-type families driving which "unique" controls show up — mirrors how
@@ -33,18 +48,19 @@ interface MarksPanelProps {
 const BAR_SIZE_TYPES = new Set([
   "column", "bar", "clustered-column", "clustered-bar",
   "stacked-column", "stacked-bar-100", "stacked-column-100",
-  "waterfall", "combo", "boxplot",
+  "waterfall", "combo", "boxplot", "violin",
 ]);
 const AXIS_TITLE_TYPES = new Set([
   "column", "bar", "clustered-column", "clustered-bar",
   "stacked-column", "stacked-bar-100", "stacked-column-100",
   "waterfall", "line", "dual-line", "combo", "stacked-area",
-  "scatter", "scatter-plot", "histogram", "boxplot",
+  "scatter", "scatter-plot", "histogram", "boxplot", "violin",
 ]);
 const LEGEND_TYPES = new Set([
   "clustered-column", "clustered-bar", "stacked-column",
   "stacked-bar-100", "stacked-column-100", "stacked-area",
   "dual-line", "combo", "line", "donut",
+  "scatter", "scatter-plot", "packed-bubble",
 ]);
 const SORT_ORDER_TYPES = new Set([
   "column", "bar", "clustered-column", "clustered-bar",
@@ -52,6 +68,13 @@ const SORT_ORDER_TYPES = new Set([
   "donut", "treemap", "funnel", "packed-bubble", "bullet",
 ]);
 const SMOOTHING_TYPES = new Set(["line", "dual-line", "combo", "stacked-area"]);
+// The 9 chart types built on chartGenerators/shared/cartesian.ts's shared
+// frame — the only ones wired for axis min/max override, display units, and
+// reference lines/bands (see cartesian.ts's CartesianFrameOptions).
+const CARTESIAN_FRAME_TYPES = new Set([
+  "column", "bar", "clustered-column", "clustered-bar",
+  "stacked-column", "stacked-bar-100", "waterfall", "stacked-area", "boxplot", "violin",
+]);
 // No axis (or no meaningfully colorable axis text) — skip the axis-label-color picker.
 const NO_AXIS_TYPES = new Set([
   "donut", "treemap", "packed-bubble", "card", "kpi", "gauge",
@@ -66,6 +89,20 @@ function Section({ title, children }: { title: string; children: React.ReactNode
       </label>
       {children}
     </div>
+  );
+}
+
+/** Collapsible top-level category — keeps the panel scannable now that it has
+ *  ~20 possible sections; less-frequently-touched groups default closed. */
+function Group({ title, defaultOpen = true, children }: { title: string; defaultOpen?: boolean; children: React.ReactNode }) {
+  return (
+    <details className="group -mx-3 px-3" open={defaultOpen}>
+      <summary className="flex items-center justify-between cursor-pointer select-none py-1.5 text-[11px] font-bold uppercase text-foreground/90 tracking-wider list-none [&::-webkit-details-marker]:hidden">
+        {title}
+        <ChevronDown className="h-3.5 w-3.5 text-muted-foreground transition-transform group-open:rotate-180" />
+      </summary>
+      <div className="space-y-4 pb-3">{children}</div>
+    </details>
   );
 }
 
@@ -137,6 +174,10 @@ export function MarksPanel({
   onPaletteChange,
   chartType,
   seriesCount,
+  sortFieldValues = [],
+  bookmarks = [],
+  customBackground,
+  onCustomBackgroundChange,
 }: MarksPanelProps) {
   const segmentEntries = Object.entries(filters.segments);
   const regionEntries = Object.entries(filters.regions);
@@ -149,6 +190,14 @@ export function MarksPanel({
   const isCustomPalette = paletteId === "custom";
   const presetList = colorMode === "sequential" ? SEQUENTIAL_PALETTES : CATEGORICAL_PALETTES;
 
+  const hasAnalyticsSection =
+    CARTESIAN_FRAME_TYPES.has(chartType) ||
+    chartType === "matrix" ||
+    chartType === "highlight-table" ||
+    chartType === "scatter" ||
+    chartType === "scatter-plot" ||
+    chartType === "line";
+
   return (
     // No w-* or shrink-0 here — the animated wrapper in Dashboard.tsx owns sizing
     <aside className="h-full bg-studio-sidebar border-l border-studio-border flex flex-col">
@@ -156,367 +205,640 @@ export function MarksPanel({
         Marks
       </div>
       <ScrollArea className="flex-1 p-3">
-        <div className="space-y-4">
-          {/* Title */}
-          <div>
-            <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">
-              Title
-            </label>
-            <Input
-              className="h-7 text-xs"
-              placeholder="Untitled chart"
-              value={marks.title ?? ""}
-              onChange={(e) => onMarksChange({ ...marks, title: e.target.value })}
-            />
-          </div>
-
-          {/* Bar Size */}
-          {BAR_SIZE_TYPES.has(chartType) && (
+        <div className="space-y-1">
+          {/* ── General — title, size/opacity/font, labels & tooltip: always relevant ── */}
+          <Group title="General">
             <div>
               <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">
-                Bar Size <span className="text-primary">{marks.barSize}</span>
+                Title
               </label>
-              <Slider
-                value={[marks.barSize]}
-                onValueChange={([v]) => onMarksChange({ ...marks, barSize: v })}
-                min={10}
-                max={80}
+              <Input
+                className="h-7 text-xs"
+                placeholder="Untitled chart"
+                value={marks.title ?? ""}
+                onChange={(e) => onMarksChange({ ...marks, title: e.target.value })}
               />
             </div>
-          )}
 
-          {/* Opacity */}
-          <div>
-            <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">
-              Opacity <span className="text-primary">{marks.opacity}%</span>
-            </label>
-            <Slider
-              value={[marks.opacity]}
-              onValueChange={([v]) => onMarksChange({ ...marks, opacity: v })}
-              min={10}
-              max={100}
-            />
-          </div>
-
-          {/* Font Size — universal */}
-          <div>
-            <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">
-              Font Size <span className="text-primary">{fontSize}px</span>
-            </label>
-            <Slider
-              value={[fontSize]}
-              onValueChange={([v]) => onMarksChange({ ...marks, fontSize: v })}
-              min={8}
-              max={18}
-            />
-          </div>
-
-          {/* Sort order — comparison/composition families */}
-          {SORT_ORDER_TYPES.has(chartType) && (
-            <Section title="Sort">
-              <div className="flex gap-1">
-                {(["none", "desc", "asc"] as SortOrder[]).map((opt) => (
-                  <Button
-                    key={opt}
-                    size="sm"
-                    variant={sortOrder === opt ? "default" : "outline"}
-                    className="h-6 text-[10px] flex-1 px-1"
-                    onClick={() => onMarksChange({ ...marks, sortOrder: opt })}
-                  >
-                    {opt === "none" ? "Default" : opt === "desc" ? "High→Low" : "Low→High"}
-                  </Button>
-                ))}
+            {BAR_SIZE_TYPES.has(chartType) && (
+              <div>
+                <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">
+                  Bar Size <span className="text-primary">{marks.barSize}</span>
+                </label>
+                <Slider
+                  value={[marks.barSize]}
+                  onValueChange={([v]) => onMarksChange({ ...marks, barSize: v })}
+                  min={10}
+                  max={80}
+                />
               </div>
-            </Section>
-          )}
+            )}
 
-          {/* Smoothing — line family */}
-          {SMOOTHING_TYPES.has(chartType) && (
-            <Section title={`Smoothing — ${((marks.smoothing ?? 0.5) * 100).toFixed(0)}%`}>
+            <div>
+              <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">
+                Opacity <span className="text-primary">{marks.opacity}%</span>
+              </label>
               <Slider
-                value={[Math.round((marks.smoothing ?? 0.5) * 100)]}
-                onValueChange={([v]) => onMarksChange({ ...marks, smoothing: v / 100 })}
-                min={0}
+                value={[marks.opacity]}
+                onValueChange={([v]) => onMarksChange({ ...marks, opacity: v })}
+                min={10}
                 max={100}
               />
-            </Section>
-          )}
+            </div>
 
-          {/* Bins — histogram */}
-          {chartType === "histogram" && (
-            <Section title={`Bins — ${marks.bins ?? 12}`}>
+            <div>
+              <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">
+                Font Size <span className="text-primary">{fontSize}px</span>
+              </label>
               <Slider
-                value={[marks.bins ?? 12]}
-                onValueChange={([v]) => onMarksChange({ ...marks, bins: v })}
-                min={4}
-                max={40}
+                value={[fontSize]}
+                onValueChange={([v]) => onMarksChange({ ...marks, fontSize: v })}
+                min={8}
+                max={18}
+              />
+            </div>
+
+            {chartType === "histogram" && (
+              <Section title={`Bins — ${marks.bins ?? 12}`}>
+                <Slider
+                  value={[marks.bins ?? 12]}
+                  onValueChange={([v]) => onMarksChange({ ...marks, bins: v })}
+                  min={4}
+                  max={40}
+                />
+              </Section>
+            )}
+
+            {chartType === "donut" && (
+              <Section title="Center">
+                <div className="flex items-center">
+                  <Checkbox
+                    checked={marks.showCenterTotal ?? true}
+                    onCheckedChange={(c) => onMarksChange({ ...marks, showCenterTotal: !!c })}
+                  />
+                  <span className="text-xs ml-2">Show total</span>
+                </div>
+              </Section>
+            )}
+
+            <Section title="Label">
+              <div className="flex items-center">
+                <Checkbox
+                  checked={marks.showLabels}
+                  onCheckedChange={(c) => onMarksChange({ ...marks, showLabels: !!c })}
+                />
+                <span className="text-xs ml-2">Show values</span>
+              </div>
+            </Section>
+
+            <Section title="Tooltip">
+              <div className="flex items-center">
+                <Checkbox
+                  checked={marks.showTooltip}
+                  onCheckedChange={(c) => onMarksChange({ ...marks, showTooltip: !!c })}
+                />
+                <span className="text-xs ml-2">Enabled</span>
+              </div>
+            </Section>
+          </Group>
+
+          {/* ── Color & Style ── */}
+          <Group title="Color & Style">
+            {colorMode === "single" && (
+              <Section title="Color">
+                <div className="flex items-center gap-2">
+                  <ColorSwatch
+                    color={customPalette?.[0]}
+                    fallback="#6366f1"
+                    onChange={(c) => onPaletteChange([c])}
+                  />
+                  <Input
+                    className="h-7 flex-1 text-[10px] font-mono"
+                    value={customPalette?.[0] ?? ""}
+                    placeholder="#6366f1"
+                    onChange={(e) => onPaletteChange([e.target.value])}
+                  />
+                </div>
+              </Section>
+            )}
+
+            {colorMode === "categorical" && (
+              <Section title="Color Palette">
+                <select
+                  className="h-7 w-full text-xs rounded border border-studio-border bg-studio-bg px-2 mb-2"
+                  value={paletteId}
+                  onChange={(e) => onMarksChange({ ...marks, paletteId: e.target.value })}
+                >
+                  {presetList.map((p) => (
+                    <option key={p.id} value={p.id}>{p.label}</option>
+                  ))}
+                  <option value="custom">Custom…</option>
+                </select>
+
+                {isCustomPalette ? (
+                  <div className="flex flex-col gap-2">
+                    {Array.from({ length: 8 }).map((_, i) => (
+                      <div key={i} className="flex items-center gap-2">
+                        <Popover
+                          open={openPickerIndex === i}
+                          onOpenChange={(open) => setOpenPickerIndex(open ? i : null)}
+                        >
+                          <PopoverTrigger asChild>
+                            <button
+                              className="w-7 h-7 rounded border border-studio-border"
+                              style={{
+                                backgroundColor: customPalette?.[i] ?? "#6366f1",
+                              }}
+                            />
+                          </PopoverTrigger>
+                          <PopoverContent className="w-auto p-2">
+                            <HexColorPicker
+                              color={customPalette?.[i] ?? "#6366f1"}
+                              onChange={(newColor) => {
+                                const newPalette = [...(customPalette ?? [])];
+                                newPalette[i] = newColor;
+                                onPaletteChange(newPalette);
+                              }}
+                            />
+                          </PopoverContent>
+                        </Popover>
+                        <Input
+                          className="h-6 w-20 text-[10px] font-mono"
+                          value={customPalette?.[i] ?? "#6366f1"}
+                          onChange={(e) => {
+                            const newPalette = [...(customPalette ?? [])];
+                            newPalette[i] = e.target.value;
+                            onPaletteChange(newPalette);
+                          }}
+                          placeholder="#000000"
+                        />
+                      </div>
+                    ))}
+                    {customPalette && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-[10px] mt-1 h-6 self-start"
+                        onClick={() => onPaletteChange(undefined)}
+                      >
+                        Clear custom colors
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex gap-1 flex-wrap">
+                    {getPreset(paletteId)?.colors.map((c, i) => (
+                      <div key={i} className="w-5 h-5 rounded border border-studio-border/50" style={{ backgroundColor: c }} />
+                    ))}
+                  </div>
+                )}
+              </Section>
+            )}
+
+            {colorMode === "sequential" && (
+              <Section title="Color Scale">
+                <select
+                  className="h-7 w-full text-xs rounded border border-studio-border bg-studio-bg px-2 mb-2"
+                  value={paletteId}
+                  onChange={(e) => onMarksChange({ ...marks, paletteId: e.target.value })}
+                >
+                  {presetList.map((p) => (
+                    <option key={p.id} value={p.id}>{p.label}</option>
+                  ))}
+                </select>
+                <div
+                  className="h-4 rounded"
+                  style={{
+                    background: `linear-gradient(to right, ${(getPreset(paletteId)?.colors ?? []).join(", ")})`,
+                  }}
+                />
+                <div className="flex justify-between text-[9px] text-muted-foreground/60 mt-1">
+                  <span>Low</span>
+                  <span>High</span>
+                </div>
+              </Section>
+            )}
+
+            <Section title="Color Vision Preview">
+              <select
+                className="h-7 w-full text-xs rounded border border-studio-border bg-studio-bg px-2"
+                value={marks.colorVisionMode ?? "normal"}
+                onChange={(e) => onMarksChange({ ...marks, colorVisionMode: e.target.value as MarksConfig["colorVisionMode"] })}
+              >
+                <option value="normal">Normal vision</option>
+                <option value="deuteranomaly">Deuteranomaly (red-green)</option>
+                <option value="protanomaly">Protanomaly (red-green)</option>
+                <option value="tritanomaly">Tritanomaly (blue-yellow)</option>
+                <option value="grayscale">Grayscale</option>
+              </select>
+            </Section>
+
+            <Section title="Title Color">
+              <TextColorRow
+                label="Title color"
+                value={marks.titleColor || undefined}
+                defaultHex="#f1f5f9"
+                onChange={(v) => onMarksChange({ ...marks, titleColor: v ?? "" })}
               />
             </Section>
-          )}
 
-          {/* Center total — donut */}
-          {chartType === "donut" && (
-            <Section title="Center">
-              <div className="flex items-center">
-                <Checkbox
-                  checked={marks.showCenterTotal ?? true}
-                  onCheckedChange={(c) => onMarksChange({ ...marks, showCenterTotal: !!c })}
+            {!NO_AXIS_TYPES.has(chartType) && (
+              <Section title="Axis Label Color">
+                <TextColorRow
+                  label="Axis label color"
+                  value={marks.axisLabelColor || undefined}
+                  defaultHex="#94a3b8"
+                  onChange={(v) => onMarksChange({ ...marks, axisLabelColor: v ?? "" })}
                 />
-                <span className="text-xs ml-2">Show total</span>
-              </div>
-            </Section>
-          )}
+              </Section>
+            )}
 
-          {/* Axis titles */}
-          {AXIS_TITLE_TYPES.has(chartType) && (
-            <Section title="Axis Titles">
-              <div className="space-y-2">
-                <Input
-                  className="h-7 text-xs"
-                  placeholder="X axis title"
-                  value={marks.xAxisTitle ?? ""}
-                  onChange={(e) => onMarksChange({ ...marks, xAxisTitle: e.target.value })}
-                />
-                <Input
-                  className="h-7 text-xs"
-                  placeholder="Y axis title"
-                  value={marks.yAxisTitle ?? ""}
-                  onChange={(e) => onMarksChange({ ...marks, yAxisTitle: e.target.value })}
-                />
-              </div>
-            </Section>
-          )}
-
-          {/* Legend visibility */}
-          {LEGEND_TYPES.has(chartType) && (
-            <Section title="Legend">
-              <div className="flex items-center">
-                <Checkbox
-                  checked={marks.showLegend ?? true}
-                  onCheckedChange={(c) => onMarksChange({ ...marks, showLegend: !!c })}
-                />
-                <span className="text-xs ml-2">Show legend</span>
-              </div>
-            </Section>
-          )}
-
-          {/* Color — single swatch, full palette, or sequential scale depending on what this chart actually needs */}
-          {colorMode === "single" && (
-            <Section title="Color">
-              <div className="flex items-center gap-2">
-                <ColorSwatch
-                  color={customPalette?.[0]}
-                  fallback="#6366f1"
-                  onChange={(c) => onPaletteChange([c])}
-                />
-                <Input
-                  className="h-7 flex-1 text-[10px] font-mono"
-                  value={customPalette?.[0] ?? ""}
-                  placeholder="#6366f1"
-                  onChange={(e) => onPaletteChange([e.target.value])}
-                />
-              </div>
-            </Section>
-          )}
-
-          {colorMode === "categorical" && (
-            <Section title="Color Palette">
-              <select
-                className="h-7 w-full text-xs rounded border border-studio-border bg-studio-bg px-2 mb-2"
-                value={paletteId}
-                onChange={(e) => onMarksChange({ ...marks, paletteId: e.target.value })}
-              >
-                {presetList.map((p) => (
-                  <option key={p.id} value={p.id}>{p.label}</option>
-                ))}
-                <option value="custom">Custom…</option>
-              </select>
-
-              {isCustomPalette ? (
-                <div className="flex flex-col gap-2">
-                  {Array.from({ length: 8 }).map((_, i) => (
-                    <div key={i} className="flex items-center gap-2">
-                      <Popover
-                        open={openPickerIndex === i}
-                        onOpenChange={(open) => setOpenPickerIndex(open ? i : null)}
-                      >
-                        <PopoverTrigger asChild>
-                          <button
-                            className="w-7 h-7 rounded border border-studio-border"
-                            style={{
-                              backgroundColor: customPalette?.[i] ?? "#6366f1",
-                            }}
-                          />
-                        </PopoverTrigger>
-                        <PopoverContent className="w-auto p-2">
-                          <HexColorPicker
-                            color={customPalette?.[i] ?? "#6366f1"}
-                            onChange={(newColor) => {
-                              const newPalette = [...(customPalette ?? [])];
-                              newPalette[i] = newColor;
-                              onPaletteChange(newPalette);
-                            }}
-                          />
-                        </PopoverContent>
-                      </Popover>
-                      <Input
-                        className="h-6 w-20 text-[10px] font-mono"
-                        value={customPalette?.[i] ?? "#6366f1"}
-                        onChange={(e) => {
-                          const newPalette = [...(customPalette ?? [])];
-                          newPalette[i] = e.target.value;
-                          onPaletteChange(newPalette);
-                        }}
-                        placeholder="#000000"
-                      />
-                    </div>
-                  ))}
-                  {customPalette && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="text-[10px] mt-1 h-6 self-start"
-                      onClick={() => onPaletteChange(undefined)}
-                    >
-                      Clear custom colors
-                    </Button>
-                  )}
-                </div>
-              ) : (
-                <div className="flex gap-1 flex-wrap">
-                  {getPreset(paletteId)?.colors.map((c, i) => (
-                    <div key={i} className="w-5 h-5 rounded border border-studio-border/50" style={{ backgroundColor: c }} />
-                  ))}
+            <Section title="Background Image">
+              <Input
+                className="h-7 text-xs"
+                placeholder="Image URL"
+                value={customBackground?.url ?? ""}
+                onChange={(e) =>
+                  onCustomBackgroundChange?.(
+                    e.target.value ? { url: e.target.value, opacity: customBackground?.opacity ?? 25 } : undefined,
+                  )
+                }
+              />
+              {customBackground?.url && (
+                <div className="mt-2">
+                  <label className="text-[10px] text-muted-foreground mb-1 block">
+                    Opacity <span className="text-primary">{customBackground.opacity}%</span>
+                  </label>
+                  <Slider
+                    value={[customBackground.opacity]}
+                    onValueChange={([v]) => onCustomBackgroundChange?.({ ...customBackground, opacity: v })}
+                    min={5}
+                    max={100}
+                  />
                 </div>
               )}
             </Section>
-          )}
+          </Group>
 
-          {colorMode === "sequential" && (
-            <Section title="Color Scale">
-              <select
-                className="h-7 w-full text-xs rounded border border-studio-border bg-studio-bg px-2 mb-2"
-                value={paletteId}
-                onChange={(e) => onMarksChange({ ...marks, paletteId: e.target.value })}
-              >
-                {presetList.map((p) => (
-                  <option key={p.id} value={p.id}>{p.label}</option>
-                ))}
-              </select>
-              <div
-                className="h-4 rounded"
-                style={{
-                  background: `linear-gradient(to right, ${(getPreset(paletteId)?.colors ?? []).join(", ")})`,
-                }}
-              />
-              <div className="flex justify-between text-[9px] text-muted-foreground/60 mt-1">
-                <span>Low</span>
-                <span>High</span>
-              </div>
-            </Section>
-          )}
+          {/* ── Axis & Legend ── */}
+          {(AXIS_TITLE_TYPES.has(chartType) || CARTESIAN_FRAME_TYPES.has(chartType) || LEGEND_TYPES.has(chartType) || SORT_ORDER_TYPES.has(chartType) || SMOOTHING_TYPES.has(chartType)) && (
+            <Group title="Axis & Legend">
+              {SORT_ORDER_TYPES.has(chartType) && (
+                <Section title="Sort">
+                  <div className="flex gap-1">
+                    {(["none", "desc", "asc", "custom"] as SortOrder[]).map((opt) => (
+                      <Button
+                        key={opt}
+                        size="sm"
+                        variant={sortOrder === opt ? "default" : "outline"}
+                        className="h-6 text-[10px] flex-1 px-1"
+                        onClick={() =>
+                          onMarksChange({
+                            ...marks,
+                            sortOrder: opt,
+                            customSortValues:
+                              opt === "custom" && !marks.customSortValues?.length
+                                ? sortFieldValues.map(String)
+                                : marks.customSortValues,
+                          })
+                        }
+                      >
+                        {opt === "none" ? "Default" : opt === "desc" ? "High→Low" : opt === "asc" ? "Low→High" : "Custom"}
+                      </Button>
+                    ))}
+                  </div>
+                  {sortOrder === "custom" && (
+                    <div className="mt-2 space-y-1 max-h-40 overflow-y-auto border border-studio-border rounded p-1.5">
+                      {(marks.customSortValues?.length ? marks.customSortValues : sortFieldValues.map(String)).map(
+                        (v, i, arr) => (
+                          <div key={v} className="flex items-center gap-1 text-[10px] bg-studio-bg rounded px-1.5 py-1">
+                            <span className="flex-1 truncate">{v}</span>
+                            <button
+                              className="disabled:opacity-30 hover:text-primary transition-colors"
+                              disabled={i === 0}
+                              onClick={() => onMarksChange({ ...marks, customSortValues: moveItem(arr, i, i - 1) })}
+                            >
+                              <ChevronUp className="h-3 w-3" />
+                            </button>
+                            <button
+                              className="disabled:opacity-30 hover:text-primary transition-colors"
+                              disabled={i === arr.length - 1}
+                              onClick={() => onMarksChange({ ...marks, customSortValues: moveItem(arr, i, i + 1) })}
+                            >
+                              <ChevronDown className="h-3 w-3" />
+                            </button>
+                          </div>
+                        ),
+                      )}
+                      {sortFieldValues.length === 0 && (
+                        <div className="text-[10px] text-muted-foreground/60 p-1">
+                          No dimension on Columns yet.
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </Section>
+              )}
 
-          {/* Text colors — universal title color, axis label color where relevant */}
-          <Section title="Title Color">
-            <TextColorRow
-              label="Title color"
-              value={marks.titleColor || undefined}
-              defaultHex="#f1f5f9"
-              onChange={(v) => onMarksChange({ ...marks, titleColor: v ?? "" })}
-            />
-          </Section>
+              {SMOOTHING_TYPES.has(chartType) && (
+                <Section title={`Smoothing — ${((marks.smoothing ?? 0.5) * 100).toFixed(0)}%`}>
+                  <Slider
+                    value={[Math.round((marks.smoothing ?? 0.5) * 100)]}
+                    onValueChange={([v]) => onMarksChange({ ...marks, smoothing: v / 100 })}
+                    min={0}
+                    max={100}
+                  />
+                </Section>
+              )}
 
-          {!NO_AXIS_TYPES.has(chartType) && (
-            <Section title="Axis Label Color">
-              <TextColorRow
-                label="Axis label color"
-                value={marks.axisLabelColor || undefined}
-                defaultHex="#94a3b8"
-                onChange={(v) => onMarksChange({ ...marks, axisLabelColor: v ?? "" })}
-              />
-            </Section>
-          )}
+              {AXIS_TITLE_TYPES.has(chartType) && (
+                <Section title="Axis Titles">
+                  <div className="space-y-2">
+                    <Input
+                      className="h-7 text-xs"
+                      placeholder="X axis title"
+                      value={marks.xAxisTitle ?? ""}
+                      onChange={(e) => onMarksChange({ ...marks, xAxisTitle: e.target.value })}
+                    />
+                    <Input
+                      className="h-7 text-xs"
+                      placeholder="Y axis title"
+                      value={marks.yAxisTitle ?? ""}
+                      onChange={(e) => onMarksChange({ ...marks, yAxisTitle: e.target.value })}
+                    />
+                  </div>
+                </Section>
+              )}
 
-          {/* Labels */}
-          <div className="border-t border-studio-border pt-4">
-            <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">
-              Label
-            </label>
-            <div className="flex items-center">
-              <Checkbox
-                checked={marks.showLabels}
-                onCheckedChange={(c) =>
-                  onMarksChange({ ...marks, showLabels: !!c })
-                }
-              />
-              <span className="text-xs ml-2">Show values</span>
-            </div>
-          </div>
+              {CARTESIAN_FRAME_TYPES.has(chartType) && (
+                <Section title="Axis Format">
+                  <div className="grid grid-cols-2 gap-1.5 mb-2">
+                    <Input
+                      className="h-7 text-xs"
+                      type="number"
+                      placeholder="Axis min (auto)"
+                      value={marks.yAxisMin ?? ""}
+                      onChange={(e) => onMarksChange({ ...marks, yAxisMin: e.target.value === "" ? undefined : Number(e.target.value) })}
+                    />
+                    <Input
+                      className="h-7 text-xs"
+                      type="number"
+                      placeholder="Axis max (auto)"
+                      value={marks.yAxisMax ?? ""}
+                      onChange={(e) => onMarksChange({ ...marks, yAxisMax: e.target.value === "" ? undefined : Number(e.target.value) })}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <select
+                      className="h-7 text-xs rounded border border-studio-border bg-studio-bg px-1"
+                      value={marks.displayUnit ?? "auto"}
+                      onChange={(e) => onMarksChange({ ...marks, displayUnit: e.target.value as MarksConfig["displayUnit"] })}
+                    >
+                      <option value="auto">Auto (K/M/B)</option>
+                      <option value="none">None</option>
+                      <option value="K">Thousands</option>
+                      <option value="M">Millions</option>
+                      <option value="B">Billions</option>
+                    </select>
+                    <select
+                      className="h-7 text-xs rounded border border-studio-border bg-studio-bg px-1"
+                      value={marks.numberFormat ?? "number"}
+                      onChange={(e) => onMarksChange({ ...marks, numberFormat: e.target.value as MarksConfig["numberFormat"] })}
+                    >
+                      <option value="number">Number</option>
+                      <option value="currency">Currency</option>
+                    </select>
+                  </div>
+                </Section>
+              )}
 
-          {/* Tooltip */}
-          <div className="border-t border-studio-border pt-4">
-            <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">
-              Tooltip
-            </label>
-            <div className="flex items-center">
-              <Checkbox
-                checked={marks.showTooltip}
-                onCheckedChange={(c) =>
-                  onMarksChange({ ...marks, showTooltip: !!c })
-                }
-              />
-              <span className="text-xs ml-2">Enabled</span>
-            </div>
-          </div>
-
-          {/* Filters */}
-          {segmentEntries.length > 0 && (
-            <div className="border-t border-studio-border pt-4">
-              <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">
-                Segment Filter
-              </label>
-              <div className="space-y-1">
-                {segmentEntries.map(([key, checked]) => (
-                  <div key={key} className="flex items-center gap-2">
+              {LEGEND_TYPES.has(chartType) && (
+                <Section title="Legend">
+                  <div className="flex items-center">
                     <Checkbox
-                      checked={checked}
-                      onCheckedChange={(c) =>
-                        onFiltersChange({
-                          ...filters,
-                          segments: { ...filters.segments, [key]: !!c },
+                      checked={marks.showLegend ?? true}
+                      onCheckedChange={(c) => onMarksChange({ ...marks, showLegend: !!c })}
+                    />
+                    <span className="text-xs ml-2">Show legend</span>
+                  </div>
+                </Section>
+              )}
+            </Group>
+          )}
+
+          {/* ── Analytics — reference lines, conditional formatting, clustering/outliers, trend/forecast ── */}
+          {hasAnalyticsSection && (
+            <Group title="Analytics" defaultOpen={false}>
+              {CARTESIAN_FRAME_TYPES.has(chartType) && (
+                <Section title="Reference Lines">
+                  <ReferenceMarksEditor
+                    marks={marks.referenceMarks ?? []}
+                    onChange={(referenceMarks) => onMarksChange({ ...marks, referenceMarks })}
+                  />
+                </Section>
+              )}
+
+              {(chartType === "matrix" || chartType === "highlight-table") && (
+                <Section title="Conditional Formatting">
+                  <select
+                    className="h-7 w-full text-xs rounded border border-studio-border bg-studio-bg px-2 mb-2"
+                    value={marks.conditionalFormat?.rule ?? (chartType === "highlight-table" ? "gradient" : "none")}
+                    onChange={(e) =>
+                      onMarksChange({
+                        ...marks,
+                        conditionalFormat: { ...marks.conditionalFormat, rule: e.target.value as ConditionalFormatRule },
+                      })
+                    }
+                  >
+                    <option value="none">None</option>
+                    <option value="gradient">Gradient (min→max)</option>
+                    <option value="sign">Positive / negative</option>
+                    <option value="threshold">Fixed threshold</option>
+                    <option value="percentile">Percentile (25th/75th)</option>
+                  </select>
+                  {marks.conditionalFormat?.rule === "threshold" && (
+                    <Input
+                      className="h-7 text-xs"
+                      type="number"
+                      placeholder="Threshold (e.g. 0)"
+                      value={marks.conditionalFormat?.thresholds?.[0] ?? ""}
+                      onChange={(e) =>
+                        onMarksChange({
+                          ...marks,
+                          conditionalFormat: { rule: "threshold", thresholds: [Number(e.target.value)] },
                         })
                       }
                     />
-                    <span className="text-xs">{key}</span>
+                  )}
+                  <p className="text-[9px] text-muted-foreground/60 mt-1.5">
+                    Blank/missing cells are never formatted.
+                  </p>
+                </Section>
+              )}
+
+              {(chartType === "scatter" || chartType === "scatter-plot") && (
+                <>
+                  <Section title={`Cluster Analysis ${marks.clusterK ? `(k=${marks.clusterK})` : "(off)"}`}>
+                    <Slider
+                      value={[marks.clusterK ?? 0]}
+                      onValueChange={([v]) => onMarksChange({ ...marks, clusterK: v })}
+                      min={0}
+                      max={6}
+                    />
+                    <p className="text-[9px] text-muted-foreground/60 mt-1.5">
+                      Groups points by x/y into k clusters (k-means), overriding Color. 0 = off.
+                    </p>
+                  </Section>
+                  <Section title={`Outlier Detection ${marks.outlierStdev ? `(±${marks.outlierStdev}σ)` : "(off)"}`}>
+                    <Slider
+                      value={[marks.outlierStdev ?? 0]}
+                      onValueChange={([v]) => onMarksChange({ ...marks, outlierStdev: v })}
+                      min={0}
+                      max={5}
+                      step={0.5}
+                    />
+                    <p className="text-[9px] text-muted-foreground/60 mt-1.5">
+                      Rings + labels points more than N standard deviations from the mean. 0 = off.
+                    </p>
+                  </Section>
+                </>
+              )}
+
+              {chartType === "line" && (
+                <Section title="Trend / Forecast">
+                  <div className="flex items-center mb-2">
+                    <Checkbox
+                      checked={marks.trendLine ?? false}
+                      onCheckedChange={(c) => onMarksChange({ ...marks, trendLine: !!c })}
+                    />
+                    <span className="text-xs ml-2">Trend line</span>
                   </div>
-                ))}
-              </div>
-            </div>
+                  <div className="mb-2">
+                    <label className="text-[10px] text-muted-foreground mb-1 block">
+                      Moving average {marks.movingAverageWindow ? `(${marks.movingAverageWindow}-pt)` : "(off)"}
+                    </label>
+                    <Slider
+                      value={[marks.movingAverageWindow ?? 0]}
+                      onValueChange={([v]) => onMarksChange({ ...marks, movingAverageWindow: v })}
+                      min={0}
+                      max={12}
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-muted-foreground mb-1 block">
+                      Forecast periods {marks.forecastPeriods ? `(${marks.forecastPeriods})` : "(off)"}
+                    </label>
+                    <Slider
+                      value={[marks.forecastPeriods ?? 0]}
+                      onValueChange={([v]) => onMarksChange({ ...marks, forecastPeriods: v })}
+                      min={0}
+                      max={12}
+                    />
+                  </div>
+                </Section>
+              )}
+            </Group>
           )}
 
-          {regionEntries.length > 0 && (
-            <div className="border-t border-studio-border pt-4">
-              <label className="text-[10px] text-muted-foreground mb-2 block uppercase tracking-wider">
-                Region Filter
-              </label>
-              <div className="space-y-1">
-                {regionEntries.map(([key, checked]) => (
-                  <div key={key} className="flex items-center gap-2">
-                    <Checkbox
-                      checked={checked}
-                      onCheckedChange={(c) =>
-                        onFiltersChange({
-                          ...filters,
-                          regions: { ...filters.regions, [key]: !!c },
-                        })
-                      }
-                    />
-                    <span className="text-xs">{key}</span>
+          {/* ── Actions & Filters — bookmarks, slicer style, URL actions, legacy segment/region filters ── */}
+          <Group title="Actions & Filters" defaultOpen={false}>
+              {chartType === "button" && (
+                <Section title="Bookmark">
+                  <select
+                    className="h-7 w-full text-xs rounded border border-studio-border bg-studio-bg px-2"
+                    value={marks.buttonBookmarkId ?? ""}
+                    onChange={(e) => onMarksChange({ ...marks, buttonBookmarkId: e.target.value || undefined })}
+                  >
+                    <option value="">Choose a bookmark…</option>
+                    {bookmarks.map((b) => (
+                      <option key={b.id} value={b.id}>{b.name}</option>
+                    ))}
+                  </select>
+                  {bookmarks.length === 0 && (
+                    <p className="text-[9px] text-muted-foreground/60 mt-1.5">
+                      Capture a bookmark first (Bookmarks panel, bottom-right).
+                    </p>
+                  )}
+                </Section>
+              )}
+
+              {chartType === "slicer" && (
+                <Section title="Slicer Style">
+                  <div className="flex gap-1">
+                    {(["list", "tile"] as const).map((s) => (
+                      <Button
+                        key={s}
+                        size="sm"
+                        variant={(marks.slicerStyle ?? "list") === s ? "default" : "outline"}
+                        className="h-6 text-[10px] flex-1 px-1"
+                        onClick={() => onMarksChange({ ...marks, slicerStyle: s })}
+                      >
+                        {s === "list" ? "List" : "Tiles"}
+                      </Button>
+                    ))}
                   </div>
-                ))}
-              </div>
-            </div>
-          )}
+                  <p className="text-[9px] text-muted-foreground/60 mt-1.5">
+                    A measure on Columns switches this to a numeric range slider automatically.
+                  </p>
+                </Section>
+              )}
+
+              {chartType !== "slicer" && (
+                <Section title="URL Action">
+                  <Input
+                    className="h-7 text-xs font-mono"
+                    placeholder="https://example.com/{field}"
+                    value={marks.urlAction ?? ""}
+                    onChange={(e) => onMarksChange({ ...marks, urlAction: e.target.value || undefined })}
+                  />
+                  <p className="text-[9px] text-muted-foreground/60 mt-1.5">
+                    {"{field}"} is replaced with the clicked mark&apos;s value. Opens in a new tab instead of cross-filtering.
+                  </p>
+                </Section>
+              )}
+
+              {segmentEntries.length > 0 && (
+                <Section title="Segment Filter">
+                  <div className="space-y-1">
+                    {segmentEntries.map(([key, checked]) => (
+                      <div key={key} className="flex items-center gap-2">
+                        <Checkbox
+                          checked={checked}
+                          onCheckedChange={(c) =>
+                            onFiltersChange({
+                              ...filters,
+                              segments: { ...filters.segments, [key]: !!c },
+                            })
+                          }
+                        />
+                        <span className="text-xs">{key}</span>
+                      </div>
+                    ))}
+                  </div>
+                </Section>
+              )}
+
+              {regionEntries.length > 0 && (
+                <Section title="Region Filter">
+                  <div className="space-y-1">
+                    {regionEntries.map(([key, checked]) => (
+                      <div key={key} className="flex items-center gap-2">
+                        <Checkbox
+                          checked={checked}
+                          onCheckedChange={(c) =>
+                            onFiltersChange({
+                              ...filters,
+                              regions: { ...filters.regions, [key]: !!c },
+                            })
+                          }
+                        />
+                        <span className="text-xs">{key}</span>
+                      </div>
+                    ))}
+                  </div>
+                </Section>
+              )}
+            </Group>
         </div>
       </ScrollArea>
     </aside>

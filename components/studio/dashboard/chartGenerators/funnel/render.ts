@@ -10,7 +10,7 @@ export function buildFunnelCode(data: ChartDataRow[], cfg: FunnelChartConfig): s
   // Default: keep the dimension's incoming order (funnel stages are usually
   // meaningful in sequence). The Marks-panel Sort control can still force
   // largest/smallest-first for users who want that instead.
-  data = applySortOrder(data, key, cfg.sortOrder);
+  data = applySortOrder(data, key, cfg.sortOrder, cfg.customSortValues);
 
   const op = (cfg.opacity ?? 90) / 100;
   const showLabels = cfg.showLabels ?? true;
@@ -36,7 +36,7 @@ d3.select(svg).attr("width", svgWidth).attr("height", svgHeight);
 const svg_ = d3.select(svg);
 svg_.selectAll("*").remove();
 ${titleSnippet(cfg.title, cfg.fontSize, cfg.titleColor)}
-${crossFilterEmitSnippet(cfg.rawGroupByField, cfg.widgetId)}
+${crossFilterEmitSnippet(cfg.rawGroupByField, cfg.widgetId, cfg.urlAction)}
 const g = svg_.append("g").attr("transform", \`translate(\${marginLeft},\${marginTop})\`);
 
 const w = svgWidth - marginLeft - marginRight;

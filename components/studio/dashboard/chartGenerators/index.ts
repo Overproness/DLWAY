@@ -22,6 +22,7 @@ import { waterfall } from "./waterfall";
 import { scatter } from "./scatter";
 import { histogram } from "./histogram";
 import { boxplot } from "./boxplot";
+import { violin } from "./violin";
 import { packedBubble } from "./packed-bubble";
 
 import { heatmap } from "./heatmap";
@@ -69,6 +70,7 @@ const generatorMap: Record<string, ChartGenerator> = {
   "scatter-plot": scatter,
   "histogram": histogram,
   "boxplot": boxplot,
+  "violin": violin,
   "packed-bubble": packedBubble,
   "circle-view": stubs.circleView,
   "side-by-side-circle": stubs.sideBySideCircle,

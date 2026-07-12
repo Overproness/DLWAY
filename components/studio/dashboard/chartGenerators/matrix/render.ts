@@ -1,16 +1,21 @@
-import { fmtSnippet, TEXT_DIM, TEXT_BRIGHT, BORDER, PANEL_BG } from "../shared/theme";
+import { fmtSnippet, paletteSnippet, TEXT_DIM, TEXT_BRIGHT, BORDER, PANEL_BG } from "../shared/theme";
 import { htmlRootSnippet } from "../shared/html";
+import { conditionalFormatSnippet } from "../shared/conditionalFormat";
 import type { ChartDataRow } from "../types";
 import type { MatrixChartConfig } from "./types";
 
 export function buildMatrixCode(data: ChartDataRow[], cfg: MatrixChartConfig): string {
   const keys = cfg.measureKeys.slice(0, 10);
   if (keys.length === 0) return `// Matrix needs at least one measure`;
+  const showRowTotal = keys.length > 1;
 
   return `
+${paletteSnippet(cfg.palette)}
 ${fmtSnippet}
 const data = ${JSON.stringify(data)};
 const keys = ${JSON.stringify(keys)};
+const showRowTotal = ${showRowTotal};
+${conditionalFormatSnippet(cfg.conditionalFormat)}
 
 ${htmlRootSnippet}
 root.style.height = "100%";
@@ -25,7 +30,7 @@ root.appendChild(tableEl);
 
 const thead = document.createElement("thead");
 const headRow = document.createElement("tr");
-["", ...keys].forEach((col, i) => {
+["", ...keys, ...(showRowTotal ? ["Total"] : [])].forEach((col, i) => {
   const th = document.createElement("th");
   th.textContent = col;
   th.style.position = "sticky";
@@ -35,6 +40,7 @@ const headRow = document.createElement("tr");
   th.style.padding = "6px 10px";
   th.style.borderBottom = "2px solid ${BORDER}";
   th.style.color = "${TEXT_DIM}";
+  if (showRowTotal && col === "Total") th.style.fontWeight = "700";
   headRow.appendChild(th);
 });
 thead.appendChild(headRow);
@@ -42,6 +48,7 @@ tableEl.appendChild(thead);
 
 const tbody = document.createElement("tbody");
 const colTotals = keys.map(k => d3.sum(data, d => +d[k] || 0));
+const grandTotal = d3.sum(colTotals);
 
 data.forEach((d, i) => {
   const tr = document.createElement("tr");
@@ -57,20 +64,35 @@ data.forEach((d, i) => {
   nameTd.style.fontWeight = "600";
   tr.appendChild(nameTd);
 
+  let rowTotal = 0;
   keys.forEach(k => {
+    const v = d[k];
+    rowTotal += +v || 0;
     const td = document.createElement("td");
-    td.textContent = fmt(+d[k] || 0);
+    td.textContent = fmt(+v || 0);
     td.style.padding = "5px 10px";
     td.style.textAlign = "right";
     td.style.borderBottom = "1px solid rgba(148,163,184,0.08)";
-    td.style.color = "${TEXT_DIM}";
+    const bg = colorForCell(k, v);
+    td.style.background = bg;
+    td.style.color = bg ? (d3.lab(bg).l > 60 ? "#0f1117" : "${TEXT_BRIGHT}") : "${TEXT_DIM}";
     tr.appendChild(td);
   });
+  if (showRowTotal) {
+    const td = document.createElement("td");
+    td.textContent = fmt(rowTotal);
+    td.style.padding = "5px 10px";
+    td.style.textAlign = "right";
+    td.style.borderBottom = "1px solid rgba(148,163,184,0.08)";
+    td.style.color = "${TEXT_BRIGHT}";
+    td.style.fontWeight = "600";
+    tr.appendChild(td);
+  }
   tbody.appendChild(tr);
 });
 tableEl.appendChild(tbody);
 
-// grand total row
+// grand total row (+ grand total column, when row totals are shown)
 const tfoot = document.createElement("tfoot");
 const totalRow = document.createElement("tr");
 totalRow.style.borderTop = "2px solid ${BORDER}";
@@ -89,6 +111,15 @@ colTotals.forEach(t => {
   td.style.color = "${TEXT_BRIGHT}";
   totalRow.appendChild(td);
 });
+if (showRowTotal) {
+  const td = document.createElement("td");
+  td.textContent = fmt(grandTotal);
+  td.style.padding = "6px 10px";
+  td.style.textAlign = "right";
+  td.style.fontWeight = "700";
+  td.style.color = "${TEXT_BRIGHT}";
+  totalRow.appendChild(td);
+}
 tfoot.appendChild(totalRow);
 tableEl.appendChild(tfoot);
 `.trim();
