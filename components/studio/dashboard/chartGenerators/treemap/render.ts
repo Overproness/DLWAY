@@ -7,7 +7,7 @@ export function buildTreemapCode(data: ChartDataRow[], cfg: TreemapChartConfig):
   const key = cfg.measureKeys[0];
   if (!key) return `// Treemap needs at least one measure`;
 
-  data = applySortOrder(data, key, cfg.sortOrder ?? "desc");
+  data = applySortOrder(data, key, cfg.sortOrder ?? "desc", cfg.customSortValues);
 
   const op = (cfg.opacity ?? 90) / 100;
   const showLabels = cfg.showLabels ?? true;
@@ -30,7 +30,7 @@ d3.select(svg).attr("width", svgWidth).attr("height", svgHeight);
 const svg_ = d3.select(svg);
 svg_.selectAll("*").remove();
 ${titleSnippet(cfg.title, cfg.fontSize, cfg.titleColor)}
-${crossFilterEmitSnippet(cfg.rawGroupByField, cfg.widgetId)}
+${crossFilterEmitSnippet(cfg.rawGroupByField, cfg.widgetId, cfg.urlAction)}
 const titleH = ${cfg.title?.trim() ? 22 : 0};
 
 const root = d3.hierarchy({ children: items }).sum(d => d.v);

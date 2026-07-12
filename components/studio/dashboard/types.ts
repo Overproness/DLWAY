@@ -1,12 +1,65 @@
 // dashboard/types.ts
 import type { ChartTypeMeta } from "@/components/studio/chart-registry"; // adjust path
+import type { ReferenceLineSpec } from "./chartGenerators/shared/referenceLines";
+import type { DisplayUnit, NumberFormatKind } from "./chartGenerators/shared/format";
+import type { ConditionalFormatConfig } from "./chartGenerators/shared/conditionalFormat";
 
 export type ChartType = ChartTypeMeta["key"]; // union of all registry keys
+
+export type AggFn = "sum" | "avg" | "count" | "min" | "max" | "median";
 
 export interface Field {
   name: string;
   type: "dimension" | "measure";
   id: string;
+  /** True when this field is backed by a CalculatedField rather than a raw dataset column. */
+  calc?: boolean;
+  /** Aggregation function for measures (default "sum" when unset — preserves prior behavior). */
+  agg?: AggFn;
+}
+
+// ── Calculated fields (Tableau-style formula fields) ──────────────────────────
+export interface CalculatedField {
+  id: string;
+  name: string;
+  expression: string;
+  /** User-facing/-overridable result type; auto-inferred by calculatedFields.ts on save. */
+  resultType: "measure" | "dimension";
+  /** Calculated fields are scoped to the dataset they were authored against. */
+  datasetId: string;
+}
+
+export function createCalculatedFieldId(): string {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `calc-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+// ── Parameters (Tableau/Power BI-style user-controlled values) ────────────────
+// Minimal version: a named number-range or list value with a live control,
+// usable in chart titles/axis titles via a "{paramName}" template token
+// (see ChartArea.tsx). Not yet bound to shelf fields, filter values, or bin
+// sizes — see DASHBOARD plan Phase 7 for the fuller design.
+export interface DashboardParameter {
+  id: string;
+  name: string;
+  kind: "number" | "list";
+  numberRange?: { min: number; max: number; step: number };
+  listValues?: string[];
+  currentValue: number | string;
+}
+
+export function createParameterId(): string {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `param-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+/** Replaces every "{paramName}" occurrence in a string with that parameter's
+ *  current value — used for dynamic chart titles/axis titles. */
+export function applyParameterTemplate(text: string | undefined, parameters: DashboardParameter[]): string | undefined {
+  if (!text || !text.includes("{")) return text;
+  return parameters.reduce((acc, p) => acc.split(`{${p.name}}`).join(String(p.currentValue)), text);
 }
 
 export interface ShelfState {
@@ -16,9 +69,28 @@ export interface ShelfState {
    *  into its own series (a true second-dimension legend, à la Tableau's
    *  Color shelf), instead of the implicit "one series per measure" legend. */
   color: Field[];
+  /** Size shelf — a single measure driving bubble/point size (scatter, packed-bubble). */
+  size: Field[];
+  /** Shape shelf — a single dimension driving point marker shape (scatter). */
+  shape: Field[];
+  /** Detail shelf — dimensions that add row granularity / real point labels
+   *  without any visual encoding (Tableau's Detail well). */
+  detail: Field[];
+  /** Tooltip shelf — extra fields appended to the tooltip only. */
+  tooltip: Field[];
 }
 
-export type SortOrder = "none" | "asc" | "desc";
+export function createShelfState(): ShelfState {
+  return { columns: [], rows: [], color: [], size: [], shape: [], detail: [], tooltip: [] };
+}
+
+export type ShelfRole = keyof ShelfState;
+/** Shelves that hold at most one field — a new drop replaces whatever was there. */
+export const SINGLE_FIELD_SHELVES = new Set<ShelfRole>(["color", "size", "shape"]);
+
+export type SortOrder = "none" | "asc" | "desc" | "custom";
+
+export type ColorVisionMode = "normal" | "deuteranomaly" | "protanomaly" | "tritanomaly" | "grayscale";
 
 export interface MarksConfig {
   barSize: number;
@@ -35,6 +107,8 @@ export interface MarksConfig {
   showLegend?: boolean;
   /** Comparison/composition families: order categories by value. */
   sortOrder?: SortOrder;
+  /** Explicit category order, used when sortOrder === "custom". */
+  customSortValues?: string[];
   /** Line / dual-line / combo / stacked-area: curve smoothing (0-1). */
   smoothing?: number;
   /** Histogram: number of bins. */
@@ -46,6 +120,36 @@ export interface MarksConfig {
   titleColor?: string;
   /** Applies to axis tick labels + axis titles. */
   axisLabelColor?: string;
+  /** Accessibility preview: simulates a color-vision deficiency (or grayscale)
+   *  by transforming the resolved palette before it's injected into the D3 code. */
+  colorVisionMode?: ColorVisionMode;
+  /** Overrides the auto-computed value-axis domain (Power BI's fixed axis min/max). */
+  yAxisMin?: number;
+  yAxisMax?: number;
+  /** Overrides the default K/M/B compact formatter. */
+  displayUnit?: DisplayUnit;
+  numberFormat?: NumberFormatKind;
+  /** Constant/average/min/max reference lines + shaded bands. */
+  referenceMarks?: ReferenceLineSpec[];
+  /** Linear-regression trend line overlay for the first measure (line chart). */
+  trendLine?: boolean;
+  /** Rolling-window mean overlay for the first measure; 0/undefined = off. */
+  movingAverageWindow?: number;
+  /** Naive linear extrapolation past the last point, ± 1 stdev band; 0/undefined = off. */
+  forecastPeriods?: number;
+  /** Cell background rule for table/matrix/highlight-table. */
+  conditionalFormat?: ConditionalFormatConfig;
+  /** Slicer layout — checkbox list (default) or a tile/button grid. */
+  slicerStyle?: "list" | "tile";
+  /** Templated URL opened on mark click, e.g. "https://example.com/{field}". */
+  urlAction?: string;
+  /** Bookmark id this Button widget applies when clicked. */
+  buttonBookmarkId?: string;
+  /** Scatter: color points by k-means cluster (over x/y) instead of a Color field; 0/undefined = off. */
+  clusterK?: number;
+  /** Scatter: auto-label + ring points where the Y (or X, if no Y) value falls
+   *  outside mean ± N·stdev. 0/undefined = off. */
+  outlierStdev?: number;
 }
 
 export interface DashboardWidget {
@@ -61,6 +165,8 @@ export interface DashboardWidget {
   height: number;
   /** Only used when chartType === "slicer" — the field's currently selected values. */
   sliceSelection?: (string | number)[];
+  /** Background image behind the chart (tile chrome, not the chart's own SVG). */
+  customBackground?: { url: string; opacity: number };
 }
 
 // ── Filters (Power BI-style Filters well: field + condition + scope) ─────────
@@ -104,9 +210,10 @@ export interface DashboardPage {
   /** Page + visual scoped filter conditions (all-pages filters live at the DashboardView level). */
   filterConditions: FilterCondition[];
   crossFilter: CrossFilterState | null;
-  /** If set, this page is a drill-through target for the given field — other
-   *  pages' marks offer "Drill through to <page.name>" when that field is available. */
-  drillthroughField?: string | null;
+  /** If non-empty, this page is a drill-through target for any of these
+   *  fields — other pages' marks offer "Drill through to <page.name>" when
+   *  the clicked field matches one of them. */
+  drillthroughFields?: string[];
 }
 
 export interface DrillthroughContext {
@@ -161,7 +268,7 @@ export function createDashboardPage(name: string): DashboardPage {
     filters: { ...DEFAULT_FILTERS },
     filterConditions: [],
     crossFilter: null,
-    drillthroughField: null,
+    drillthroughFields: [],
   };
 }
 

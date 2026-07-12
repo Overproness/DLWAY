@@ -138,6 +138,14 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     description: "Five-number summary of distributions.",
   },
   {
+    key: "violin",
+    label: "Violin Plot",
+    category: "distribution",
+    templateKey: "violin",
+    iconName: "violin",
+    description: "Kernel density estimate of a distribution per category.",
+  },
+  {
     key: "packed-bubble",
     label: "Packed Bubble",
     category: "distribution",
@@ -326,6 +334,14 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "slicer",
     iconName: "slicer",
     description: "Interactive filter list — bind a field, check values to filter every other visual on the page.",
+  },
+  {
+    key: "button",
+    label: "Button",
+    category: "controls",
+    templateKey: "button",
+    iconName: "button",
+    description: "Click to jump to a saved bookmark (filters, selection, slicers).",
   },
 ];
 

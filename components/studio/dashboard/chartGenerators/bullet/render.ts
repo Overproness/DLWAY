@@ -11,7 +11,7 @@ export function buildBulletCode(data: ChartDataRow[], cfg: BulletChartConfig): s
   const op = (cfg.opacity ?? 90) / 100;
   const fontSize = cfg.fontSize ?? 10;
 
-  data = applySortOrder(data, keyActual, cfg.sortOrder);
+  data = applySortOrder(data, keyActual, cfg.sortOrder, cfg.customSortValues);
 
   const maxLabelLen = Math.max(...data.map((d) => String(d.name ?? "").length), 4);
   const marginLeft = Math.min(24 + maxLabelLen * 6, 170);

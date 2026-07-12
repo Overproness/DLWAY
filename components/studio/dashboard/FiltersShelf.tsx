@@ -205,7 +205,7 @@ function FilterZone({
   const [dragOver, setDragOver] = useState(false);
   return (
     <div
-      className={`flex items-center gap-2 px-3 py-1.5 min-h-[32px] transition-colors ${dragOver ? "bg-primary/10" : ""}`}
+      className={`border-t border-studio-border px-3 py-2.5 transition-colors ${dragOver ? "bg-primary/10" : ""}`}
       onDragOver={(e) => {
         e.preventDefault();
         e.dataTransfer.dropEffect = "copy";
@@ -221,10 +221,10 @@ function FilterZone({
         } catch {}
       }}
     >
-      <span className="flex items-center gap-1 text-[10px] font-semibold uppercase text-muted-foreground w-28 shrink-0">
+      <div className="flex items-center gap-1 text-[10px] font-semibold uppercase text-muted-foreground tracking-wider mb-2">
         <FilterIcon className="h-2.5 w-2.5" /> {label}
-      </span>
-      <div className="flex items-center gap-1.5 flex-wrap flex-1">
+      </div>
+      <div className="flex flex-col items-start gap-1.5">
         {conditions.map((c) => (
           <FilterChip
             key={c.id}
@@ -236,7 +236,7 @@ function FilterZone({
           />
         ))}
         {conditions.length === 0 && (
-          <span className="text-[10px] text-muted-foreground/40 italic">Drop a field here</span>
+          <span className="text-[10px] text-muted-foreground/40 italic">Drag a field here</span>
         )}
       </div>
     </div>
@@ -255,8 +255,8 @@ export function FiltersShelf({
   onRemove,
 }: FiltersShelfProps) {
   return (
-    <div className="bg-studio-panel">
-      <div className="border-t border-studio-border">
+    <ScrollArea className="h-full">
+      <div className="bg-studio-sidebar">
         <FilterZone
           label="This visual"
           conditions={visualConditions}
@@ -269,8 +269,6 @@ export function FiltersShelf({
           onUpdate={onUpdate}
           onRemove={onRemove}
         />
-      </div>
-      <div className="border-t border-studio-border">
         <FilterZone
           label="This page"
           conditions={pageConditions}
@@ -280,8 +278,6 @@ export function FiltersShelf({
           onUpdate={onUpdate}
           onRemove={onRemove}
         />
-      </div>
-      <div className="border-t border-studio-border">
         <FilterZone
           label="All pages"
           conditions={allPagesConditions}
@@ -292,6 +288,6 @@ export function FiltersShelf({
           onRemove={onRemove}
         />
       </div>
-    </div>
+    </ScrollArea>
   );
 }

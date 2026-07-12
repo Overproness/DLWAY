@@ -39,6 +39,11 @@ export function buildWaterfallCode(data: ChartDataRow[], cfg: WaterfallChartConf
     yAxisTitle: cfg.yAxisTitle,
     titleColor: cfg.titleColor,
     axisLabelColor: cfg.axisLabelColor,
+    referenceMarks: cfg.referenceMarks,
+    yAxisMin: cfg.yAxisMin,
+    yAxisMax: cfg.yAxisMax,
+    displayUnit: cfg.displayUnit,
+    numberFormat: cfg.numberFormat,
   });
 
   return `

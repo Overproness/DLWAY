@@ -9,7 +9,7 @@ export function buildDonutCode(data: ChartDataRow[], cfg: DonutChartConfig): str
   const key = cfg.measureKeys[0];
   if (!key) return `// Donut chart needs at least one measure`;
 
-  data = applySortOrder(data, key, cfg.sortOrder ?? "desc");
+  data = applySortOrder(data, key, cfg.sortOrder ?? "desc", cfg.customSortValues);
 
   const op = (cfg.opacity ?? 90) / 100;
   const showLabels = cfg.showLabels ?? false;
@@ -46,7 +46,7 @@ d3.select(svg).attr("width", svgWidth).attr("height", svgHeight);
 const svg_ = d3.select(svg);
 svg_.selectAll("*").remove();
 ${titleSnippet(cfg.title, cfg.fontSize, cfg.titleColor)}
-${crossFilterEmitSnippet(cfg.rawGroupByField, cfg.widgetId)}
+${crossFilterEmitSnippet(cfg.rawGroupByField, cfg.widgetId, cfg.urlAction)}
 const titleH = ${cfg.title?.trim() ? 22 : 0};
 
 const showLegendFlag = slices.length > 1 && ${showLegend};

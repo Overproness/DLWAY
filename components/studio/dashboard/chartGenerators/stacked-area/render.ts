@@ -27,6 +27,11 @@ export function buildStackedAreaCode(data: ChartDataRow[], cfg: StackedAreaChart
     yAxisTitle: cfg.yAxisTitle,
     titleColor: cfg.titleColor,
     axisLabelColor: cfg.axisLabelColor,
+    referenceMarks: cfg.referenceMarks,
+    yAxisMin: cfg.yAxisMin,
+    yAxisMax: cfg.yAxisMax,
+    displayUnit: cfg.displayUnit,
+    numberFormat: cfg.numberFormat,
   });
 
   return `

@@ -2,6 +2,8 @@
 // Used by every bar/column/area-family generator so each chart file only has
 // to describe its marks + interactions, not re-derive layout math.
 import { paletteSnippet, fmtSnippet, tooltipDiv, TEXT_DIM, TEXT_BRIGHT, GRID_DASH } from "./theme";
+import { buildFmtSnippet, isDefaultFormat, type DisplayUnit, type NumberFormatKind } from "./format";
+import { resolveReferenceMarks, referenceMarksSnippet, type ReferenceLineSpec } from "./referenceLines";
 import type { ChartDataRow } from "../types";
 
 export interface CartesianFrameOptions {
@@ -28,6 +30,14 @@ export interface CartesianFrameOptions {
   titleColor?: string;
   /** Applies to axis tick labels + axis titles. */
   axisLabelColor?: string;
+  /** Overrides the auto-computed value-axis domain (Power BI's fixed axis min/max). */
+  yAxisMin?: number;
+  yAxisMax?: number;
+  /** Overrides the default K/M/B compact formatter. */
+  displayUnit?: DisplayUnit;
+  numberFormat?: NumberFormatKind;
+  /** Constant/average/min/max reference lines + shaded bands. */
+  referenceMarks?: ReferenceLineSpec[];
 }
 
 export interface CartesianFrame {
@@ -77,9 +87,16 @@ export function cartesianFrameSnippet(
   const marginBottom = (orientation === "vertical" ? categoryMargin : 40) + (xAxisTitle ? 16 : 0);
   const marginLeft = (orientation === "vertical" ? 58 : categoryMargin) + (yAxisTitle ? 14 : 0);
 
+  const useCustomFmt = !isDefaultFormat(opts.displayUnit, opts.numberFormat);
+  const resolvedRefMarks = resolveReferenceMarks(data, opts.referenceMarks, keys[0] ?? "");
+  const overriddenDomain: [number, number] = [
+    opts.yAxisMin ?? opts.valueDomain[0],
+    opts.yAxisMax ?? opts.valueDomain[1],
+  ];
+
   return `
 ${paletteSnippet(palette)}
-${fmtSnippet}
+${useCustomFmt ? buildFmtSnippet(opts.displayUnit, opts.numberFormat) : fmtSnippet}
 ${showTooltip ? tooltipDiv : "const showTip=()=>{}; const hideTip=()=>{}; const tip={style:()=>tip};"}
 
 const data = ${JSON.stringify(data)};
@@ -115,7 +132,7 @@ svg_.append("text").attr("x", svgWidth / 2).attr("y", 16).attr("text-anchor", "m
 // ── scales ──────────────────────────────────────────────────────────────────
 const catRange = horizontal ? [0, h] : [0, w];
 const catScale = ${catScaleType === "band" ? `d3.scaleBand().domain(data.map(d => d.name)).range(catRange).padding(${bandPadding})` : `d3.scalePoint().domain(data.map(d => d.name)).range(catRange).padding(0.4)`};
-const valDomain = ${JSON.stringify(opts.valueDomain)};
+const valDomain = ${JSON.stringify(overriddenDomain)};
 const valScale = d3.scaleLinear().domain(valDomain).nice().range(horizontal ? [0, w] : [h, 0]);
 const valFmt = percentAxis ? (v => Math.round(v) + "%") : fmt;
 
@@ -179,6 +196,8 @@ if (valDomain[0] < 0 && valDomain[1] > 0) {
     .attr("y1", horizontal ? 0 : zero).attr("y2", horizontal ? h : zero)
     .style("stroke", "${GRID_DASH}").style("stroke-width", "1");
 }
+
+${referenceMarksSnippet(resolvedRefMarks)}
 
 const seriesG = g.append("g").attr("clip-path", "url(#plot-clip)");
 `.trim();

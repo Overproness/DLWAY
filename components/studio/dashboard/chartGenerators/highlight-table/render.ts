@@ -1,5 +1,6 @@
 import { paletteSnippet, fmtSnippet, TEXT_DIM, TEXT_BRIGHT, BORDER, PANEL_BG } from "../shared/theme";
 import { htmlRootSnippet } from "../shared/html";
+import { conditionalFormatSnippet } from "../shared/conditionalFormat";
 import type { ChartDataRow } from "../types";
 import type { HighlightTableChartConfig } from "./types";
 
@@ -12,22 +13,19 @@ ${paletteSnippet(cfg.palette)}
 ${fmtSnippet}
 const data = ${JSON.stringify(data)};
 const keys = ${JSON.stringify(keys)};
+${conditionalFormatSnippet(cfg.conditionalFormat ?? { rule: "gradient" })}
+const colorFor = (k, v) => colorForCell(k, v) || "transparent";
+const textColorFor = (k, v) => {
+  const bg = colorForCell(k, v);
+  if (!bg) return "${TEXT_DIM}";
+  return d3.lab(bg).l > 60 ? "#0f1117" : "${TEXT_BRIGHT}";
+};
 
 ${htmlRootSnippet}
 root.style.height = "100%";
 root.style.overflow = "auto";
 root.style.fontFamily = "ui-sans-serif, system-ui, sans-serif";
 root.style.fontSize = "11px";
-
-const colExtent = {};
-keys.forEach(k => { colExtent[k] = d3.extent(data, d => +d[k] || 0); });
-const gradient = d3.interpolateRgbBasis(COLORS);
-const colorFor = (k, v) => {
-  const [lo, hi] = colExtent[k];
-  const t = hi > lo ? (v - lo) / (hi - lo) : 0.5;
-  return gradient(t);
-};
-const textColorFor = (k, v) => (d3.lab(colorFor(k, v)).l > 60 ? "#0f1117" : "${TEXT_BRIGHT}");
 
 const tableEl = document.createElement("table");
 tableEl.style.width = "100%";
@@ -63,13 +61,14 @@ data.forEach(d => {
   tr.appendChild(nameTd);
 
   keys.forEach(k => {
-    const v = +d[k] || 0;
+    const raw = d[k];
+    const v = +raw || 0;
     const td = document.createElement("td");
     td.textContent = fmt(v);
     td.style.padding = "5px 10px";
     td.style.textAlign = "right";
-    td.style.background = colorFor(k, v);
-    td.style.color = textColorFor(k, v);
+    td.style.background = colorFor(k, raw);
+    td.style.color = textColorFor(k, raw);
     td.title = k + ": " + v;
     tr.appendChild(td);
   });

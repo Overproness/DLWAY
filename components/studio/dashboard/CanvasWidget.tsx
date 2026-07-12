@@ -1,9 +1,10 @@
 // dashboard/CanvasWidget.tsx
 import { Rnd } from "react-rnd";
-import { X, GripVertical, Pencil } from "lucide-react";
+import { X, GripVertical, Pencil, Bookmark as BookmarkIcon } from "lucide-react";
 import { ChartArea } from "./ChartArea";
 import { SlicerWidget } from "./SlicerWidget";
-import type { DashboardWidget } from "./types";
+import { Button } from "@/components/ui/button";
+import type { DashboardBookmark, DashboardParameter, DashboardWidget } from "./types";
 import { CHART_REGISTRY } from "@/components/studio/chart-registry";
 
 interface CanvasWidgetProps {
@@ -20,6 +21,14 @@ interface CanvasWidgetProps {
   isAggregating?: boolean;   // new prop
   groupByField?: string | null;
   onSlicerSelectionChange?: (id: string, values: (string | number)[]) => void;
+  colorField?: string | null;
+  sizeField?: string | null;
+  shapeField?: string | null;
+  detailField?: string | null;
+  tooltipFields?: string[];
+  bookmarks?: DashboardBookmark[];
+  onApplyBookmark?: (bookmark: DashboardBookmark) => void;
+  parameters?: DashboardParameter[];
 }
 
 export function CanvasWidget({
@@ -36,6 +45,14 @@ export function CanvasWidget({
   isAggregating = false,    // default false
   groupByField,
   onSlicerSelectionChange,
+  colorField,
+  sizeField,
+  shapeField,
+  detailField,
+  tooltipFields,
+  bookmarks,
+  onApplyBookmark,
+  parameters,
 }: CanvasWidgetProps) {
   const handleClass = "widget-drag-handle";
 
@@ -104,12 +121,21 @@ export function CanvasWidget({
       </div>
       {/* Chart — title bar (only when set) + chart area */}
       <div
-        className="w-full h-full bg-studio-panel rounded-lg border border-studio-border overflow-hidden flex flex-col"
+        className="relative w-full h-full bg-studio-panel rounded-lg border border-studio-border overflow-hidden flex flex-col"
         onClick={(e) => {
           e.stopPropagation();
           onSelect(widget.id);
         }}
       >
+        {widget.customBackground?.url && (
+          <div
+            className="absolute inset-0 bg-cover bg-center pointer-events-none"
+            style={{
+              backgroundImage: `url(${widget.customBackground.url})`,
+              opacity: widget.customBackground.opacity / 100,
+            }}
+          />
+        )}
         {widget.marks.title && (
           <div className="shrink-0 px-2.5 py-1 text-[11px] font-semibold text-foreground/90 border-b border-studio-border truncate">
             {widget.marks.title}
@@ -122,6 +148,26 @@ export function CanvasWidget({
               records={rawRecords}
               onSelectionChange={(values) => onSlicerSelectionChange?.(widget.id, values)}
             />
+          ) : widget.chartType === "button" ? (
+            <div className="h-full flex items-center justify-center p-2">
+              {(() => {
+                const bookmark = bookmarks?.find((b) => b.id === widget.marks.buttonBookmarkId);
+                return (
+                  <Button
+                    size="sm"
+                    className="gap-1.5"
+                    disabled={!bookmark}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (bookmark) onApplyBookmark?.(bookmark);
+                    }}
+                  >
+                    <BookmarkIcon className="h-3.5 w-3.5" />
+                    {widget.marks.title || bookmark?.name || "Pick a bookmark →"}
+                  </Button>
+                );
+              })()}
+            </div>
           ) : (
             <ChartArea
               data={chartData}
@@ -136,6 +182,12 @@ export function CanvasWidget({
               isAggregating={isAggregating}   // pass new prop
               groupByField={groupByField}
               widgetId={widget.id}
+              colorField={colorField}
+              sizeField={sizeField}
+              shapeField={shapeField}
+              detailField={detailField}
+              tooltipFields={tooltipFields}
+              parameters={parameters}
             />
           )}
         </div>

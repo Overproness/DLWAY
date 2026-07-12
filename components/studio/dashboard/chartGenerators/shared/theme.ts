@@ -46,11 +46,24 @@ const hideTip = () => tip.style("opacity",0);`.trim();
  * Emits a cross-filter (click) or drill-through (right-click) request up to
  * Dashboard.tsx, which resolves it against page/widget state (see
  * effectiveConditionsFor / the message listener in Dashboard.tsx). No-ops
- * silently if there's no bound dimension to filter by.
+ * silently if there's no bound dimension to filter by. When `urlAction` is
+ * set, a click opens the templated URL (via the parent window, since the
+ * chart iframe's sandbox has no allow-popups) instead of cross-filtering —
+ * right-click/drill-through is unaffected.
  */
-export function crossFilterEmitSnippet(rawGroupByField: string | null | undefined, widgetId: string | undefined): string {
+export function crossFilterEmitSnippet(
+  rawGroupByField: string | null | undefined,
+  widgetId: string | undefined,
+  urlAction?: string | null,
+): string {
   return `
 function __dlwayEmit(kind, value) {
+  ${urlAction ? `
+  if (kind === "cross-filter") {
+    const url = ${JSON.stringify(urlAction)}.replace("{field}", encodeURIComponent(value));
+    window.parent.postMessage({ source: "dlway-chart", type: "url-action", url, widgetId: ${JSON.stringify(widgetId ?? null)} }, "*");
+    return;
+  }` : ""}
   ${rawGroupByField ? `
   window.parent.postMessage({ source: "dlway-chart", type: kind, field: ${JSON.stringify(rawGroupByField)}, value, widgetId: ${JSON.stringify(widgetId ?? null)} }, "*");
   ` : "/* no bound dimension — cross-filter/drill-through unavailable */"}
