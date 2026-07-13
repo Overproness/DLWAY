@@ -78,5 +78,11 @@ export function PreviewRouter({ file, headers, rows, formatBytes }: PreviewRoute
     return <RawTextPreview text={file.text} />;
   }
 
-  return <BinaryFilePreview name={file.name} sizeLabel={formatBytes(file.file.size)} />;
+  return (
+    <BinaryFilePreview
+      name={file.name}
+      sizeLabel={formatBytes(file.size ?? file.file.size)}
+      formatId={file.formatId ?? file.type}
+    />
+  );
 }

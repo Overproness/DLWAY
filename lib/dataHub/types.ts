@@ -24,6 +24,10 @@ export interface LoadedFile {
   parsed?: ParsedDataset;
   size?: number;
   text?: string;
+  /** Registry format id (e.g. "tiff", "pickle") as detected at import time — preserved
+   * even when `type` collapses to the generic "binary" bucket, so the preview can still
+   * show format-specific info instead of a one-size-fits-all fallback. */
+  formatId?: string;
   type:
     | "csv"
     | "tsv"

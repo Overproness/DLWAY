@@ -5,6 +5,13 @@ import { Switch } from "@/components/ui/switch";
 import { Slider } from "@/components/ui/slider";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { useTheme } from "@/hooks/use-theme";
 import { toast } from "sonner";
 import { Sun, Moon, Monitor, Pencil, X, RotateCcw, Wand2, Plug, Trash2 } from "lucide-react";
@@ -390,17 +397,21 @@ export function SettingsPanel({
 
               <div className="flex items-center justify-between">
                 <span className="text-xs">Font Family</span>
-                <select
+                <Select
                   value={settings.fontFamily}
-                  onChange={(e) => set("fontFamily", e.target.value)}
-                  className="text-xs bg-muted border border-studio-border rounded px-2 py-1 outline-none"
+                  onValueChange={(value) => set("fontFamily", value)}
                 >
-                  {FONT_FAMILIES.map((f) => (
-                    <option key={f.value} value={f.value}>
-                      {f.label}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger className="text-xs bg-muted h-8 w-auto min-w-[10rem]">
+                    <SelectValue placeholder="Custom" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {FONT_FAMILIES.map((f) => (
+                      <SelectItem key={f.value} value={f.value}>
+                        {f.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
 
               <div className="flex items-center justify-between">
@@ -662,19 +673,23 @@ export function SettingsPanel({
                   <label className="text-[10px] text-muted-foreground uppercase tracking-wider">
                     Provider
                   </label>
-                  <select
+                  <Select
                     value={aiSettings.provider}
-                    onChange={(e) =>
+                    onValueChange={(value) =>
                       updateAISetting(
                         "provider",
-                        e.target.value as AISettings["provider"],
+                        value as AISettings["provider"],
                       )
                     }
-                    className="mt-1 w-full h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
                   >
-                    <option value="anthropic">Anthropic</option>
-                    <option value="openai-compatible">OpenAI-compatible</option>
-                  </select>
+                    <SelectTrigger className="mt-1 w-full h-8 bg-muted text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="anthropic">Anthropic</SelectItem>
+                      <SelectItem value="openai-compatible">OpenAI-compatible</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
                 <div>
                   <label className="text-[10px] text-muted-foreground uppercase tracking-wider">
@@ -858,29 +873,37 @@ export function SettingsPanel({
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-[10px] text-muted-foreground uppercase tracking-wider">Permission mode</label>
-                  <select
+                  <Select
                     value={aiSettings.agentMode.permissionMode}
-                    onChange={(e) => updateAgentMode("permissionMode", e.target.value as AISettings["agentMode"]["permissionMode"])}
-                    className="mt-1 w-full h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
+                    onValueChange={(value) => updateAgentMode("permissionMode", value as AISettings["agentMode"]["permissionMode"])}
                   >
-                    <option value="ask">Ask before every mutation</option>
-                    <option value="auto-edits">Auto-approve edits, ask for execution</option>
-                    <option value="auto-all">Auto-approve everything</option>
-                  </select>
+                    <SelectTrigger className="mt-1 w-full h-8 bg-muted text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="ask">Ask before every mutation</SelectItem>
+                      <SelectItem value="auto-edits">Auto-approve edits, ask for execution</SelectItem>
+                      <SelectItem value="auto-all">Auto-approve everything</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
                 <div>
                   <label className="text-[10px] text-muted-foreground uppercase tracking-wider">Default model</label>
-                  <select
+                  <Select
                     value={aiSettings.agentMode.defaultModel}
-                    onChange={(e) => updateAgentMode("defaultModel", e.target.value)}
-                    className="mt-1 w-full h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
+                    onValueChange={(value) => updateAgentMode("defaultModel", value)}
                   >
-                    {ANTHROPIC_MODELS.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </select>
+                    <SelectTrigger className="mt-1 w-full h-8 bg-muted text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {ANTHROPIC_MODELS.map((m) => (
+                        <SelectItem key={m.id} value={m.id}>
+                          {m.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
               </div>
               <div className="grid sm:grid-cols-2 gap-3">
@@ -897,15 +920,19 @@ export function SettingsPanel({
                 </div>
                 <div>
                   <label className="text-[10px] text-muted-foreground uppercase tracking-wider">Effort</label>
-                  <select
+                  <Select
                     value={aiSettings.agentMode.effort}
-                    onChange={(e) => updateAgentMode("effort", e.target.value as AISettings["agentMode"]["effort"])}
-                    className="mt-1 w-full h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
+                    onValueChange={(value) => updateAgentMode("effort", value as AISettings["agentMode"]["effort"])}
                   >
-                    <option value="low">Low — cheapest, fastest</option>
-                    <option value="medium">Medium — balanced</option>
-                    <option value="high">High — most capable, priciest</option>
-                  </select>
+                    <SelectTrigger className="mt-1 w-full h-8 bg-muted text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="low">Low — cheapest, fastest</SelectItem>
+                      <SelectItem value="medium">Medium — balanced</SelectItem>
+                      <SelectItem value="high">High — most capable, priciest</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
               </div>
               <div>

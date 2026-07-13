@@ -273,7 +273,15 @@ export function ChartArea({
         config,
       );
     } catch (e: any) {
-      return `// Error generating chart: ${e.message}`;
+      // Mirrors the runtime error path below (a JS comment here would render
+      // as a silent blank chart — the generator threw before producing any
+      // code to run, so build real D3 code that shows the same visible error).
+      const message = e instanceof Error ? e.message : String(e);
+      return `d3.select('body').append('div')
+        .style('color','#f87171').style('padding','16px')
+        .style('font-family','monospace').style('font-size','12px')
+        .style('white-space','pre-wrap')
+        .text(${JSON.stringify("Error generating chart: " + message)});`;
     }
   }, [
     hasConfig,

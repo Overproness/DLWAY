@@ -4,6 +4,20 @@ importScripts("https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js");
 let pyodide = null;
 let interrupted = false;
 let parseDatasetReady = false;
+let syntaxCheckReady = false;
+
+// Syntax-only check (no undefined-name/type checking — that's real-language-server
+// territory) used to give the editor real error markers for Python instead of none.
+const SYNTAX_CHECK_PY = `
+import ast, json
+
+def _check_syntax(_src):
+    try:
+        ast.parse(_src)
+        return json.dumps(None)
+    except (SyntaxError, IndentationError) as e:
+        return json.dumps({"line": e.lineno or 1, "col": e.offset or 1, "message": e.msg or str(e)})
+`;
 
 const PARSE_DATASET_PACKAGES = {
   stata: ["pandas"],
@@ -327,6 +341,31 @@ ${code}
       } catch {
         // best-effort cleanup
       }
+    }
+
+    return;
+  }
+
+  if (type === "check-syntax") {
+    const { code: srcCode, id: checkId } = e.data;
+
+    if (!pyodide) {
+      self.postMessage({ type: "syntax-check-result", id: checkId, error: null });
+      return;
+    }
+
+    try {
+      if (!syntaxCheckReady) {
+        await pyodide.runPythonAsync(SYNTAX_CHECK_PY);
+        syntaxCheckReady = true;
+      }
+      pyodide.globals.set("_syntax_src", srcCode || "");
+      const resultJson = await pyodide.runPythonAsync("_check_syntax(_syntax_src)");
+      self.postMessage({ type: "syntax-check-result", id: checkId, error: JSON.parse(resultJson) });
+    } catch {
+      // The checker itself failed (shouldn't normally happen) — report "no
+      // error" rather than crash the worker or surface a bogus marker.
+      self.postMessage({ type: "syntax-check-result", id: checkId, error: null });
     }
 
     return;

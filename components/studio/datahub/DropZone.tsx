@@ -44,7 +44,11 @@ export function DropZone({ onFiles, children, className }: DropZoneProps) {
     >
       {children}
       {isDragging && (
-        <div className="pointer-events-none absolute inset-0 z-50 flex flex-col items-center justify-center gap-2 border-2 border-dashed border-primary bg-primary/10 backdrop-blur-sm">
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none absolute inset-0 z-50 flex flex-col items-center justify-center gap-2 border-2 border-dashed border-primary bg-primary/10 backdrop-blur-sm"
+        >
           <UploadCloud className="h-8 w-8 text-primary" />
           <p className="text-sm font-medium text-primary">
             Drop files or folders to import

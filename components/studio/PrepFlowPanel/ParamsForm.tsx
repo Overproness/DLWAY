@@ -75,7 +75,7 @@ export function ParamsForm({ step, transform }: ParamsFormProps) {
                 <SelectContent>
                   {availableColumns.map(col => (
                     <SelectItem key={col.name} value={col.name} className="text-xs">
-                      <span className={`flex items-center gap-1 ${isCompatible(schema, col.name) ? "" : "text-yellow-700"}`}>
+                      <span className={`flex items-center gap-1 ${isCompatible(schema, col.name) ? "" : "text-warning"}`}>
                         <ColumnTypeIcon type={col.type} />
                         <span>{col.name}</span>
                         <span className="text-[10px] text-muted-foreground">
@@ -120,7 +120,7 @@ export function ParamsForm({ step, transform }: ParamsFormProps) {
                         setParam(key, selected ? current.filter(c => c !== col.name) : [...current, col.name]);
                       }}
                       title={`${col.type} · ${col.uniqueCount} unique · ${col.nullable ? "nullable" : "not null"}`}
-                      className={`inline-flex items-center rounded border px-2 py-0.5 text-xs ${selected ? "border-primary bg-primary text-primary-foreground" : compatible ? "border-border" : "border-yellow-300 text-yellow-700"}`}
+                      className={`inline-flex items-center rounded border px-2 py-0.5 text-xs ${selected ? "border-primary bg-primary text-primary-foreground" : compatible ? "border-border" : "border-warning/40 text-warning"}`}
                     >
                       <ColumnTypeIcon type={col.type} />
                       {col.name}

@@ -64,6 +64,8 @@ import {
   Activity,
   Square,
   BarChart3,
+  Zap,
+  Atom,
 } from "lucide-react";
 import {
   ContextMenu,
@@ -79,6 +81,7 @@ import { CopilotPanel } from "@/components/studio/CopilotPanel";
 import {
   publishWorkspace,
   setMonacoInstance,
+  getMonacoInstance,
   publishSavedModels,
   publishModelArtifact,
 } from "@/lib/workspace-store";
@@ -103,6 +106,7 @@ import {
   getActiveEditorTheme,
   applyExtensionEffects,
   areMaterialIconsEnabled,
+  isFormatterAvailable,
 } from "@/lib/extension-engine";
 import {
   ResponsiveContainer,
@@ -668,7 +672,7 @@ function loadSession(): SavedSession | null {
 export const TEMPLATES = {
   tensorflow: {
     name: "TensorFlow.js + WebGPU",
-    icon: "⚡",
+    icon: Zap,
     fileTree: INITIAL_FILE_TREE,
     contents: defaultFileContents,
     defaultFile: "src/train.js",
@@ -729,7 +733,7 @@ pip install -r requirements.txt
   },
   react: {
     name: "React + TypeScript",
-    icon: "⚛️",
+    icon: Atom,
     fileTree: [
       {
         name: "src",
@@ -818,7 +822,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   },
   node: {
     name: "Node.js CLI Tool",
-    icon: "🟢",
+    icon: Terminal,
     fileTree: [
       { name: "index.js", type: "file" as const, language: "javascript" },
       { name: "package.json", type: "file" as const, language: "json" },
@@ -862,7 +866,7 @@ main();
   },
   empty: {
     name: "Empty Project",
-    icon: "📄",
+    icon: FileText,
     fileTree: [
       { name: "index.js", type: "file" as const, language: "javascript" },
       { name: "package.json", type: "file" as const, language: "json" },
@@ -1198,7 +1202,11 @@ function ProjectOpenScreen({
                     : "border-studio-border bg-studio-panel hover:border-primary/30 hover:bg-muted/30"
                 }`}
             >
-              <span className="text-xl">{tpl.icon}</span>
+              {typeof tpl.icon === "string" ? (
+                <span className="text-xl">{tpl.icon}</span>
+              ) : (
+                <tpl.icon className="h-5 w-5 text-primary shrink-0" />
+              )}
               <div>
                 <div className="text-xs font-medium text-foreground">
                   {tpl.name}
@@ -1229,6 +1237,12 @@ interface CodeEditorExports {
   line: number;
   col: number;
   language: string;
+}
+
+interface CodeEditorStatus {
+  errors: number;
+  warnings: number;
+  formatterAvailable: boolean;
 }
 
 // ─── Live Training Chart ──────────────────────────────────────────────────────
@@ -1465,6 +1479,7 @@ function TrainingChart({
 export function CodeEditorView({
   showSearch = false,
   onCursorChange,
+  onEditorStatusChange,
   generatedCode,
   editorRefCallback,
   editorSettings,
@@ -1476,6 +1491,7 @@ export function CodeEditorView({
 }: {
   showSearch?: boolean;
   onCursorChange?: (info: CodeEditorExports) => void;
+  onEditorStatusChange?: (status: CodeEditorStatus) => void;
   generatedCode?: string | null;
   editorRefCallback?: (ref: Parameters<OnMount>[0] | null) => void;
   editorSettings?: EditorSettings;
@@ -1594,6 +1610,8 @@ export function CodeEditorView({
   // ── Editor state ──────────────────────────────────────────────────────────
   const [cursorLine, setCursorLine] = useState(1);
   const [cursorCol, setCursorCol] = useState(1);
+  const [diagnosticCounts, setDiagnosticCounts] = useState({ errors: 0, warnings: 0 });
+  const [formatterAvailable, setFormatterAvailable] = useState(false);
   const [splitMode, setSplitMode] = useState(false);
   const [splitFile, setSplitFile] = useState<string | null>(null);
   const [savedFlash, setSavedFlash] = useState(false);
@@ -1632,8 +1650,15 @@ export function CodeEditorView({
     status: pyodideStatus,
     runCode: pyodideRunCode,
     installPackages: pyodideInstallPackages,
+    checkSyntax: pyodideCheckSyntax,
     stop: stopPyodide,
   } = usePyodide();
+  // Mirrors pyodideStatus for the syntax-check listener registered once in
+  // handlePrimaryMount, whose closure would otherwise see a stale value.
+  const pyodideStatusRef = useRef(pyodideStatus);
+  useEffect(() => {
+    pyodideStatusRef.current = pyodideStatus;
+  }, [pyodideStatus]);
   const {
     status: tfjsStatus,
     runCode: tfjsRunCode,
@@ -1801,6 +1826,35 @@ export function CodeEditorView({
       language: currentLang,
     });
   }, [cursorLine, cursorCol, currentLang, onCursorChange]);
+
+  // Real Monaco diagnostics for the active model — reads whatever markers
+  // Monaco's own language services (or the pyodide-syntax check below)
+  // actually produced, instead of a hardcoded count.
+  const computeEditorStatus = useCallback(() => {
+    const editor = primaryEditorRef.current;
+    const monaco = getMonacoInstance();
+    const model = editor?.getModel?.();
+    if (!editor || !monaco || !model) return;
+    const markers = monaco.editor.getModelMarkers({ resource: model.uri });
+    let errors = 0;
+    let warnings = 0;
+    for (const m of markers) {
+      if (m.severity === monaco.MarkerSeverity.Error) errors++;
+      else if (m.severity === monaco.MarkerSeverity.Warning) warnings++;
+    }
+    setDiagnosticCounts({ errors, warnings });
+    setFormatterAvailable(isFormatterAvailable(model.getLanguageId()));
+  }, []);
+
+  // Switching tabs attaches a different model whose existing markers (if any)
+  // won't otherwise trigger onDidChangeMarkers, so recompute on every switch too.
+  useEffect(() => {
+    computeEditorStatus();
+  }, [activeFile, computeEditorStatus]);
+
+  useEffect(() => {
+    onEditorStatusChange?.({ ...diagnosticCounts, formatterAvailable });
+  }, [diagnosticCounts, formatterAvailable, onEditorStatusChange]);
 
   const closeProject = useCallback(() => {
     const latestContents = syncEditorBuffers();
@@ -4479,6 +4533,50 @@ except SyntaxError:
       setCursorLine(e.position.lineNumber);
       setCursorCol(e.position.column);
     });
+    // Any marker change can affect the active model's counts (and cheap to
+    // recompute), so no need to filter by which URI changed.
+    monaco.editor.onDidChangeMarkers(() => {
+      computeEditorStatus();
+    });
+    computeEditorStatus();
+
+    // Real (if basic) Python diagnostics: no language server exists for
+    // Python here, so this is the one signal that can be real rather than
+    // always-zero — a debounced syntax-only check via the already-running
+    // Pyodide worker, converted into real Monaco markers. Registered once;
+    // Monaco keeps onDidChangeModelContent following whichever model is
+    // currently attached across tab switches.
+    let syntaxCheckTimer: ReturnType<typeof setTimeout> | null = null;
+    editor.onDidChangeModelContent(() => {
+      const model = editor.getModel();
+      if (!model || model.getLanguageId() !== "python") return;
+      if (syntaxCheckTimer) clearTimeout(syntaxCheckTimer);
+      syntaxCheckTimer = setTimeout(() => {
+        // Never contend with an actual Run for the single-threaded worker.
+        if (pyodideStatusRef.current !== "ready") return;
+        const src = model.getValue();
+        void pyodideCheckSyntax(src).then((result) => {
+          // Model or content may have moved on during the round-trip.
+          if (editor.getModel() !== model || model.getValue() !== src) return;
+          monaco.editor.setModelMarkers(
+            model,
+            "pyodide-syntax",
+            result
+              ? [
+                  {
+                    startLineNumber: result.line,
+                    startColumn: result.col,
+                    endLineNumber: result.line,
+                    endColumn: result.col + 1,
+                    message: result.message,
+                    severity: monaco.MarkerSeverity.Error,
+                  },
+                ]
+              : [],
+          );
+        });
+      }, 600);
+    });
   };
 
   // ─── Render file tree ─────────────────────────────────────────────────────
@@ -4741,7 +4839,7 @@ except SyntaxError:
               {/* TF.js status indicator */}
               <div className="flex items-center gap-1.5 mr-1">
                 <span
-                  className={`h-2 w-2 rounded-full ${tfjsStatus === "ready" ? "bg-green-400" : tfjsStatus === "loading" ? "bg-yellow-400 animate-pulse" : tfjsStatus === "running" ? "bg-primary animate-pulse" : "bg-red-400"}`}
+                  className={`h-2 w-2 rounded-full ${tfjsStatus === "ready" ? "bg-success" : tfjsStatus === "loading" ? "bg-warning animate-pulse" : tfjsStatus === "running" ? "bg-primary animate-pulse" : "bg-red-400"}`}
                 />
                 <span className="text-xs text-muted-foreground/60 font-mono hidden lg:block">
                   {tfjsStatus === "loading"
@@ -4761,9 +4859,9 @@ except SyntaxError:
                   <span
                     className={`h-2 w-2 rounded-full ${
                       gpuKind === "dedicated"
-                        ? "bg-green-400"
+                        ? "bg-success"
                         : gpuKind === "integrated"
-                          ? "bg-yellow-400"
+                          ? "bg-warning"
                           : "bg-red-400"
                     }`}
                   />

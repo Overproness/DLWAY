@@ -1,9 +1,21 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { HardDrive, Trash2, X } from "lucide-react";
+import { HardDrive, Trash2, X, AlertTriangle, RefreshCw } from "lucide-react";
 import { listBlobs, deleteBlob, type BlobEntry } from "@/lib/dataHub/storage";
 import { getStorageEstimate, isNearQuota, type StorageEstimate } from "@/lib/dataHub/quota";
+import { useToast } from "@/hooks/use-toast";
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogCancel,
+  AlertDialogAction,
+} from "@/components/ui/alert-dialog";
+import { buttonVariants } from "@/components/ui/button";
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -23,11 +35,19 @@ export function StorageManager({ open, onClose }: { open: boolean; onClose: () =
   const [blobs, setBlobs] = useState<BlobEntry[] | null>(null);
   const [estimate, setEstimate] = useState<StorageEstimate | null>(null);
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<BlobEntry | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const { toast } = useToast();
 
   const refresh = useCallback(async () => {
-    const [blobList, storageEstimate] = await Promise.all([listBlobs(), getStorageEstimate()]);
-    setBlobs(blobList.sort((a, b) => b.size - a.size));
-    setEstimate(storageEstimate);
+    setLoadError(null);
+    try {
+      const [blobList, storageEstimate] = await Promise.all([listBlobs(), getStorageEstimate()]);
+      setBlobs(blobList.sort((a, b) => b.size - a.size));
+      setEstimate(storageEstimate);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : String(err));
+    }
   }, []);
 
   useEffect(() => {
@@ -42,16 +62,21 @@ export function StorageManager({ open, onClose }: { open: boolean; onClose: () =
         setBlobs((prev) => (prev ? prev.filter((b) => b.key !== key) : prev));
         const storageEstimate = await getStorageEstimate();
         setEstimate(storageEstimate);
+      } catch (err) {
+        toast({
+          title: "Could not delete file",
+          description: err instanceof Error ? err.message : String(err),
+        });
       } finally {
         setDeletingKey(null);
       }
     },
-    [],
+    [toast],
   );
 
   if (!open) return null;
 
-  const loading = blobs === null;
+  const loading = blobs === null && !loadError;
   const blobList = blobs ?? [];
   const totalBlobBytes = blobList.reduce((sum, b) => sum + b.size, 0);
   const nearQuota = isNearQuota(estimate);
@@ -103,7 +128,18 @@ export function StorageManager({ open, onClose }: { open: boolean; onClose: () =
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto p-3">
-          {loading ? (
+          {loadError ? (
+            <div className="flex flex-col items-center gap-2 p-4 text-center">
+              <AlertTriangle className="h-5 w-5 text-destructive" />
+              <p className="text-xs text-destructive">{loadError}</p>
+              <button
+                onClick={() => void refresh()}
+                className="flex items-center gap-1.5 rounded border border-studio-border px-2.5 py-1 text-xs hover:bg-muted"
+              >
+                <RefreshCw className="h-3 w-3" /> Retry
+              </button>
+            </div>
+          ) : loading ? (
             <div className="p-4 text-center text-xs text-muted-foreground">Loading…</div>
           ) : blobList.length === 0 ? (
             <div className="p-4 text-center text-xs text-muted-foreground">No files stored yet.</div>
@@ -117,7 +153,7 @@ export function StorageManager({ open, onClose }: { open: boolean; onClose: () =
                   <span className="min-w-0 flex-1 truncate font-mono">{blob.key}</span>
                   <span className="shrink-0 text-muted-foreground">{formatBytes(blob.size)}</span>
                   <button
-                    onClick={() => void handleDelete(blob.key)}
+                    onClick={() => setDeleteTarget(blob)}
                     disabled={deletingKey === blob.key}
                     className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-destructive hover:bg-destructive/10 disabled:opacity-50"
                     title="Delete this file"
@@ -130,6 +166,33 @@ export function StorageManager({ open, onClose }: { open: boolean; onClose: () =
           )}
         </div>
       </div>
+
+      <AlertDialog
+        open={!!deleteTarget}
+        onOpenChange={(nextOpen) => !nextOpen && setDeleteTarget(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete &quot;{deleteTarget?.key}&quot;?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This can&apos;t be undone. Any dataset still referencing this file will break until
+              it&apos;s re-imported.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (deleteTarget) void handleDelete(deleteTarget.key);
+                setDeleteTarget(null);
+              }}
+              className={buttonVariants({ variant: "destructive" })}
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

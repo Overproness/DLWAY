@@ -12,7 +12,16 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Slider } from "@/components/ui/slider";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
+
+const NO_BOOKMARK = "__none__";
 import type { ChartType, DashboardBookmark, DashboardFilters, MarksConfig, SortOrder } from "./types";
 import { getColorMode } from "./colorModes";
 import { CATEGORICAL_PALETTES, SEQUENTIAL_PALETTES, getPreset } from "./chartGenerators/shared/palettes";
@@ -402,16 +411,20 @@ export function MarksPanel({
 
             {colorMode === "categorical" && (
               <Section title="Color Palette">
-                <select
-                  className="h-7 w-full text-xs rounded border border-studio-border bg-studio-bg px-2 mb-2"
+                <Select
                   value={paletteId}
-                  onChange={(e) => onMarksChange({ ...marks, paletteId: e.target.value })}
+                  onValueChange={(value) => onMarksChange({ ...marks, paletteId: value })}
                 >
-                  {presetList.map((p) => (
-                    <option key={p.id} value={p.id}>{p.label}</option>
-                  ))}
-                  <option value="custom">Custom…</option>
-                </select>
+                  <SelectTrigger className="h-7 w-full text-xs mb-2">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {presetList.map((p) => (
+                      <SelectItem key={p.id} value={p.id}>{p.label}</SelectItem>
+                    ))}
+                    <SelectItem value="custom">Custom…</SelectItem>
+                  </SelectContent>
+                </Select>
 
                 {isCustomPalette ? (
                   <div className="flex flex-col gap-2">
@@ -475,15 +488,19 @@ export function MarksPanel({
 
             {colorMode === "sequential" && (
               <Section title="Color Scale">
-                <select
-                  className="h-7 w-full text-xs rounded border border-studio-border bg-studio-bg px-2 mb-2"
+                <Select
                   value={paletteId}
-                  onChange={(e) => onMarksChange({ ...marks, paletteId: e.target.value })}
+                  onValueChange={(value) => onMarksChange({ ...marks, paletteId: value })}
                 >
-                  {presetList.map((p) => (
-                    <option key={p.id} value={p.id}>{p.label}</option>
-                  ))}
-                </select>
+                  <SelectTrigger className="h-7 w-full text-xs mb-2">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {presetList.map((p) => (
+                      <SelectItem key={p.id} value={p.id}>{p.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
                 <div
                   className="h-4 rounded"
                   style={{
@@ -498,17 +515,21 @@ export function MarksPanel({
             )}
 
             <Section title="Color Vision Preview">
-              <select
-                className="h-7 w-full text-xs rounded border border-studio-border bg-studio-bg px-2"
+              <Select
                 value={marks.colorVisionMode ?? "normal"}
-                onChange={(e) => onMarksChange({ ...marks, colorVisionMode: e.target.value as MarksConfig["colorVisionMode"] })}
+                onValueChange={(value) => onMarksChange({ ...marks, colorVisionMode: value as MarksConfig["colorVisionMode"] })}
               >
-                <option value="normal">Normal vision</option>
-                <option value="deuteranomaly">Deuteranomaly (red-green)</option>
-                <option value="protanomaly">Protanomaly (red-green)</option>
-                <option value="tritanomaly">Tritanomaly (blue-yellow)</option>
-                <option value="grayscale">Grayscale</option>
-              </select>
+                <SelectTrigger className="h-7 w-full text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                <SelectItem value="normal">Normal vision</SelectItem>
+                <SelectItem value="deuteranomaly">Deuteranomaly (red-green)</SelectItem>
+                <SelectItem value="protanomaly">Protanomaly (red-green)</SelectItem>
+                <SelectItem value="tritanomaly">Tritanomaly (blue-yellow)</SelectItem>
+                <SelectItem value="grayscale">Grayscale</SelectItem>
+                </SelectContent>
+              </Select>
             </Section>
 
             <Section title="Title Color">
@@ -634,25 +655,33 @@ export function MarksPanel({
                     />
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
-                    <select
-                      className="h-7 text-xs rounded border border-studio-border bg-studio-bg px-1"
+                    <Select
                       value={marks.displayUnit ?? "auto"}
-                      onChange={(e) => onMarksChange({ ...marks, displayUnit: e.target.value as MarksConfig["displayUnit"] })}
+                      onValueChange={(value) => onMarksChange({ ...marks, displayUnit: value as MarksConfig["displayUnit"] })}
                     >
-                      <option value="auto">Auto (K/M/B)</option>
-                      <option value="none">None</option>
-                      <option value="K">Thousands</option>
-                      <option value="M">Millions</option>
-                      <option value="B">Billions</option>
-                    </select>
-                    <select
-                      className="h-7 text-xs rounded border border-studio-border bg-studio-bg px-1"
+                      <SelectTrigger className="h-7 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="auto">Auto (K/M/B)</SelectItem>
+                        <SelectItem value="none">None</SelectItem>
+                        <SelectItem value="K">Thousands</SelectItem>
+                        <SelectItem value="M">Millions</SelectItem>
+                        <SelectItem value="B">Billions</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Select
                       value={marks.numberFormat ?? "number"}
-                      onChange={(e) => onMarksChange({ ...marks, numberFormat: e.target.value as MarksConfig["numberFormat"] })}
+                      onValueChange={(value) => onMarksChange({ ...marks, numberFormat: value as MarksConfig["numberFormat"] })}
                     >
-                      <option value="number">Number</option>
-                      <option value="currency">Currency</option>
-                    </select>
+                      <SelectTrigger className="h-7 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="number">Number</SelectItem>
+                        <SelectItem value="currency">Currency</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </div>
                 </Section>
               )}
@@ -685,13 +714,12 @@ export function MarksPanel({
 
               {(chartType === "matrix" || chartType === "highlight-table") && (
                 <Section title="Conditional Formatting">
-                  <select
-                    className="h-7 w-full text-xs rounded border border-studio-border bg-studio-bg px-2 mb-2"
+                  <Select
                     value={marks.conditionalFormat?.rule ?? (chartType === "highlight-table" ? "gradient" : "none")}
-                    onChange={(e) =>
+                    onValueChange={(value) =>
                       onMarksChange({
                         ...marks,
-                        conditionalFormat: { ...marks.conditionalFormat, rule: e.target.value as ConditionalFormatRule },
+                        conditionalFormat: { ...marks.conditionalFormat, rule: value as ConditionalFormatRule },
                       })
                     }
                   >
@@ -853,16 +881,20 @@ export function MarksPanel({
           <Group title="Actions & Filters" defaultOpen={false}>
               {chartType === "button" && (
                 <Section title="Bookmark">
-                  <select
-                    className="h-7 w-full text-xs rounded border border-studio-border bg-studio-bg px-2"
-                    value={marks.buttonBookmarkId ?? ""}
-                    onChange={(e) => onMarksChange({ ...marks, buttonBookmarkId: e.target.value || undefined })}
+                  <Select
+                    value={marks.buttonBookmarkId ?? NO_BOOKMARK}
+                    onValueChange={(value) => onMarksChange({ ...marks, buttonBookmarkId: value === NO_BOOKMARK ? undefined : value })}
                   >
-                    <option value="">Choose a bookmark…</option>
-                    {bookmarks.map((b) => (
-                      <option key={b.id} value={b.id}>{b.name}</option>
-                    ))}
-                  </select>
+                    <SelectTrigger className="h-7 w-full text-xs">
+                      <SelectValue placeholder="Choose a bookmark…" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NO_BOOKMARK}>Choose a bookmark…</SelectItem>
+                      {bookmarks.map((b) => (
+                        <SelectItem key={b.id} value={b.id}>{b.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                   {bookmarks.length === 0 && (
                     <p className="text-[9px] text-muted-foreground/60 mt-1.5">
                       Capture a bookmark first (Bookmarks panel, bottom-right).

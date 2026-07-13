@@ -352,7 +352,7 @@ function ValidationChecklist({ validating, result }: { validating: boolean; resu
   }
   if (!result) return null;
   return (
-    <div className={`flex items-start gap-2 text-xs ${result.ok ? "text-green-400" : "text-destructive"}`}>
+    <div className={`flex items-start gap-2 text-xs ${result.ok ? "text-success" : "text-destructive"}`}>
       {result.ok ? <CheckCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" /> : <XCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" />}
       <span>{result.message}</span>
     </div>
@@ -691,7 +691,7 @@ export function DeploymentView() {
                         <div className="flex items-center justify-between mb-1.5">
                           <span className="text-sm font-semibold truncate">{entry.name}</span>
                           {selectedEntry?.path === entry.path && deployed?.kind === "dlway-tfjs" && (
-                            <CheckCircle className="h-3.5 w-3.5 text-green-400 shrink-0" />
+                            <CheckCircle className="h-3.5 w-3.5 text-success shrink-0" />
                           )}
                         </div>
                         <ModalityBadge input={entry.modality.input} output={entry.modality.output} />
@@ -762,7 +762,7 @@ export function DeploymentView() {
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-semibold">Modality</h3>
                   {deploymentStatus === "live" && (
-                    <Badge className="bg-green-500/10 text-green-400 border-green-500/20 text-[10px]">
+                    <Badge className="bg-success/10 text-success border-success/20 text-[10px]">
                       <Rocket className="h-3 w-3 mr-1" /> Live
                     </Badge>
                   )}
@@ -810,7 +810,7 @@ export function DeploymentView() {
                   </p>
                 )}
                 {!modalityResolved && (
-                  <p className="text-[10px] text-yellow-400">
+                  <p className="text-[10px] text-warning">
                     Select a concrete input and output modality above to validate and deploy this model.
                   </p>
                 )}
