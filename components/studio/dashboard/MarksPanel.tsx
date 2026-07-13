@@ -12,22 +12,17 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Slider } from "@/components/ui/slider";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
-
-const NO_BOOKMARK = "__none__";
 import type { ChartType, DashboardBookmark, DashboardFilters, MarksConfig, SortOrder } from "./types";
 import { getColorMode } from "./colorModes";
 import { CATEGORICAL_PALETTES, SEQUENTIAL_PALETTES, getPreset } from "./chartGenerators/shared/palettes";
 import { ReferenceMarksEditor } from "./ReferenceMarksEditor";
 import type { ConditionalFormatRule, ThresholdBasis, ThresholdScope } from "./chartGenerators/shared/conditionalFormat";
 import { CROSSTAB_TYPES } from "./shelfConfig";
+
+// Radix's Select requires a non-empty item value, so "no bookmark chosen"
+// needs a real sentinel string rather than "".
+const NO_BOOKMARK = "__none__";
 
 interface MarksPanelProps {
   marks: MarksConfig;
@@ -723,13 +718,18 @@ export function MarksPanel({
                       })
                     }
                   >
-                    <option value="none">None</option>
-                    <option value="gradient">Gradient (min→max)</option>
-                    <option value="sign">Positive / negative</option>
-                    <option value="threshold">Fixed threshold (flat colors)</option>
-                    <option value="threshold-gradient">Greater-than gradient (light→dark)</option>
-                    <option value="percentile">Percentile (25th/75th)</option>
-                  </select>
+                    <SelectTrigger className="h-7 w-full text-xs mb-2">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">None</SelectItem>
+                      <SelectItem value="gradient">Gradient (min→max)</SelectItem>
+                      <SelectItem value="sign">Positive / negative</SelectItem>
+                      <SelectItem value="threshold">Fixed threshold (flat colors)</SelectItem>
+                      <SelectItem value="threshold-gradient">Greater-than gradient (light→dark)</SelectItem>
+                      <SelectItem value="percentile">Percentile (25th/75th)</SelectItem>
+                    </SelectContent>
+                  </Select>
                   {(marks.conditionalFormat?.rule === "threshold" || marks.conditionalFormat?.rule === "threshold-gradient") && (
                     <div className="space-y-1.5">
                       <div className="flex gap-1.5">
