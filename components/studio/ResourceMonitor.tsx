@@ -20,14 +20,14 @@ function formatBytes(bytes: number): string {
 
 function getColorClass(pct: number): string {
   if (pct >= 85) return "text-red-400";
-  if (pct >= 60) return "text-yellow-400";
-  return "text-green-400";
+  if (pct >= 60) return "text-warning";
+  return "text-success";
 }
 
 function getProgressColor(pct: number): string {
   if (pct >= 85) return "[&>div]:bg-red-400";
-  if (pct >= 60) return "[&>div]:bg-yellow-400";
-  return "[&>div]:bg-green-400";
+  if (pct >= 60) return "[&>div]:bg-warning";
+  return "[&>div]:bg-success";
 }
 
 function getSparklineColor(pct: number): string {
@@ -170,7 +170,7 @@ export function ResourceMonitor({
           <span className="text-xs font-semibold text-foreground uppercase tracking-wider">Resources</span>
         </div>
         <div className="flex items-center gap-2">
-          <span className={`h-2 w-2 rounded-full ${isRunning ? "bg-green-400 animate-pulse" : "bg-muted-foreground/40"}`} />
+          <span className={`h-2 w-2 rounded-full ${isRunning ? "bg-success animate-pulse" : "bg-muted-foreground/40"}`} />
           <span className="text-[10px] text-muted-foreground">
             {isRunning ? "Live · 1s" : "Paused"}
           </span>
@@ -289,7 +289,7 @@ export function ResourceMonitor({
           {resourceStats?.unreliable && (
             <>
               <span className="text-muted-foreground">Note</span>
-              <span className="text-yellow-400 text-[10px]">Memory reporting may be unreliable</span>
+              <span className="text-warning text-[10px]">Memory reporting may be unreliable</span>
             </>
           )}
         </div>
@@ -323,8 +323,8 @@ export function ResourceMonitor({
                     modelEstimate.estimatedVRAMBytes / heapInfo.jsHeapSizeLimit > 0.8
                       ? "bg-red-400"
                       : modelEstimate.estimatedVRAMBytes / heapInfo.jsHeapSizeLimit > 0.5
-                      ? "bg-yellow-400"
-                      : "bg-green-400"
+                      ? "bg-warning"
+                      : "bg-success"
                   }`}
                   style={{
                     width: `${Math.min(100, (modelEstimate.estimatedVRAMBytes / heapInfo.jsHeapSizeLimit) * 100)}%`
@@ -340,7 +340,7 @@ export function ResourceMonitor({
           {modelEstimate.warnings.length > 0 && (
             <div className="pl-5 space-y-1">
               {modelEstimate.warnings.map((w, i) => (
-                <p key={i} className="text-[10px] text-yellow-400">⚠ {w}</p>
+                <p key={i} className="text-[10px] text-warning">⚠ {w}</p>
               ))}
             </div>
           )}
@@ -360,9 +360,9 @@ export function ResourceMonitor({
               <span
                 className={`font-mono text-[10px] px-1.5 py-0.5 rounded w-fit ${
                   gpuKind === "dedicated"
-                    ? "bg-green-400/10 text-green-400"
+                    ? "bg-success/10 text-success"
                     : gpuKind === "integrated"
-                      ? "bg-yellow-400/10 text-yellow-400"
+                      ? "bg-warning/10 text-warning"
                       : gpuKind === "software"
                         ? "bg-red-400/10 text-red-400"
                         : "bg-muted text-muted-foreground"
@@ -385,7 +385,7 @@ export function ResourceMonitor({
             </div>
             {gpuWarning && (
               <div className="pl-5">
-                <p className="text-[10px] text-yellow-400 leading-relaxed">⚠ {gpuWarning}</p>
+                <p className="text-[10px] text-warning leading-relaxed">⚠ {gpuWarning}</p>
               </div>
             )}
           </>

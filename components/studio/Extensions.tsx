@@ -187,7 +187,7 @@ export function ExtensionsView() {
                 {ext.name}
               </span>
               {isInstalled && enabled && (
-                <Check className="h-3 w-3 text-green-400 shrink-0" />
+                <Check className="h-3 w-3 text-success shrink-0" />
               )}
               {isThemeActive && (
                 <Palette className="h-3 w-3 text-primary shrink-0" />

@@ -201,7 +201,7 @@ export function PrepFlowPanel({ activeDataset, initialPipeline, onSave, onOpenDa
             size="sm"
             onClick={handleRun}
             disabled={!ready || !pipeline || runStatus === "running" || !previewBefore || hasValidationErrors}
-            className={`gap-1.5 ${staleStepIds.length > 0 ? "bg-yellow-600 text-white hover:bg-yellow-700" : ""}`}
+            className={`gap-1.5 ${staleStepIds.length > 0 ? "bg-warning text-warning-foreground hover:bg-warning/90" : ""}`}
           >
             <Play className="w-3.5 h-3.5" />
             {staleStepIds.length > 0 ? "Re-fit & Run" : "Run"}

@@ -1,4 +1,5 @@
 import { DropZone } from "@/components/studio/datahub/DropZone";
+import { FormatBadge } from "@/components/studio/datahub/FormatBadge";
 import { FormatMatrix } from "@/components/studio/datahub/FormatMatrix";
 import {
   ImportQueue,
@@ -1151,6 +1152,10 @@ export function DataHubView({
       const isImage =
         formatId === "image" || formatId === "tiff" || formatId === "heic";
       const isAudioVideo = formatId === "audio" || formatId === "video";
+      // Plain raster images only — tiff/heic metadata readers still read the
+      // whole file into memory (see mediaDispatch.ts), so they stay behind
+      // the size guard below until those readers do header-only reads.
+      const isSafeRasterImage = formatId === "image";
       const canCursor = descriptor?.sizeStrategy === "line-cursor";
 
       if (isArchive) {
@@ -1199,7 +1204,9 @@ export function DataHubView({
         !canCursor &&
         !isBinaryTabular &&
         !isMainThreadDoc &&
-        !isPyodideBridge
+        !isPyodideBridge &&
+        !isSafeRasterImage &&
+        !isAudioVideo
       ) {
         const id = genId();
         const blobKey = `dataset-${id}`;
@@ -1218,6 +1225,7 @@ export function DataHubView({
           folder,
           size: file.size,
           type: "binary",
+          formatId,
           blobKey,
         };
         setInternalFiles((prev) => {
@@ -1234,7 +1242,7 @@ export function DataHubView({
         finishQueueItem(queueId, { status: "done" });
         toast({
           title: "Large file stored without preview",
-          description: `${file.name} is ${formatBytes(file.size)}. Only CSV/TSV/JSONL/PSV files preview above ${formatBytes(MAX_READ_BYTES)}.`,
+          description: `${file.name} is ${formatBytes(file.size)}, above the ${formatBytes(MAX_READ_BYTES)} preview limit for this format.`,
         });
         return { loaded, id };
       }
@@ -1477,6 +1485,7 @@ export function DataHubView({
               : isTxt
                 ? "txt"
                 : "binary",
+          formatId,
         };
 
         if (isTabularText || isTxt) {
@@ -1501,6 +1510,14 @@ export function DataHubView({
                 );
               } catch {}
             }
+          } else {
+            // Plain .txt has no tabular shape, but still needs a `parsed` value —
+            // it's what gates persistence to the project registry below. Without
+            // it the file previews fine this session but silently isn't saved.
+            loaded.parsed = {
+              headers: ["file_name", "size_bytes", "char_count", "line_count"],
+              rows: [[file.name, file.size, text.length, text.split("\n").length]],
+            };
           }
         }
 
@@ -1575,16 +1592,9 @@ export function DataHubView({
           return [...prev, loaded];
         });
         if (loaded.parsed) {
-          emitToRegistry(loaded, id);
-          bumpCounter("datasetsLoaded");
-          logActivity(`Loaded dataset ${file.name}`);
-          const blobKey = `dataset-${id}`;
-          await persistDatasetBlob(
-            blobKey,
-            loaded.parsed.headers,
-            loaded.parsed.rows,
-          );
-          loaded.blobKey = blobKey;
+          // emitToRegistry persists the blob itself (see its own `if (!f.blobKey)`
+          // branch) — a second explicit persist + emit here just repeated the
+          // same work and double-counted the stat/activity-log entry below.
           await emitToRegistry(loaded, id);
           bumpCounter("datasetsLoaded");
           logActivity(`Loaded dataset ${file.name}`);
@@ -1955,7 +1965,7 @@ export function DataHubView({
                               {connection.name}
                             </span>
                             {connection.adminMode && (
-                              <ShieldCheck className="h-3.5 w-3.5 text-yellow-400" />
+                              <ShieldCheck className="h-3.5 w-3.5 text-warning" />
                             )}
                           </div>
                           <div className="mt-1 flex items-center gap-2 text-[10px] text-muted-foreground">
@@ -2712,6 +2722,14 @@ export function DataHubView({
         className="flex-1 flex flex-col overflow-hidden"
       >
         {renderDatabasePanel()}
+        <StorageManager
+          open={storageManagerOpen}
+          onClose={() => setStorageManagerOpen(false)}
+        />
+        <FormatMatrix
+          open={formatMatrixOpen}
+          onClose={() => setFormatMatrixOpen(false)}
+        />
         <ImportQueue items={importQueue} onDismiss={dismissQueueItem} />
         <input
           ref={fileInputRef}
@@ -2777,6 +2795,20 @@ export function DataHubView({
                 {t}
               </Badge>
             ))}
+          </div>
+          <div className="flex items-center gap-4">
+            <button
+              onClick={() => setStorageManagerOpen(true)}
+              className="flex items-center gap-1.5 text-[11px] text-muted-foreground/60 hover:text-muted-foreground"
+            >
+              <HardDrive className="h-3 w-3" /> Manage local storage…
+            </button>
+            <button
+              onClick={() => setFormatMatrixOpen(true)}
+              className="flex items-center gap-1.5 text-[11px] text-muted-foreground/60 hover:text-muted-foreground"
+            >
+              <Table className="h-3 w-3" /> Supported formats…
+            </button>
           </div>
         </div>
       </DropZone>
@@ -2869,6 +2901,9 @@ export function DataHubView({
                     />
                   )}
                 </button>
+                {f.type !== "database" && (
+                  <FormatBadge formatId={f.formatId ?? f.type} />
+                )}
                 <span className="text-[10px] text-muted-foreground/50 shrink-0">
                   {f.type === "database"
                     ? "DB"

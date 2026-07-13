@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { DiffEditor } from "@monaco-editor/react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
@@ -15,17 +15,20 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useTheme } from "@/hooks/use-theme";
 import {
-  repoExists, initRepo, cloneRepo, getStatuses, stagePath, unstagePath,
-  commitStaged, getLog, getBranches, createAndCheckoutBranch, checkoutBranch,
+  initRepo, cloneRepo, stagePath, unstagePath,
+  commitStaged, getLog, createAndCheckoutBranch, checkoutBranch,
   discardChanges, getHeadContent, pushToRemote, pullFromRemote,
-  type GitFileStatus, type GitCommitInfo, type GitBranchInfo, type GitStatusCode,
+  type GitFileStatus, type GitCommitInfo, type GitStatusCode,
 } from "@/lib/git-service";
-import { getWorkspace, subscribeWorkspace, applyFileChanges } from "@/lib/workspace-store";
+import {
+  getGitState, subscribeGitState, refreshGitState, ensureGitStoreStarted,
+} from "@/lib/git-store";
+import { getWorkspace, applyFileChanges } from "@/lib/workspace-store";
 import { getGitHubCredentials, logActivity, bumpCounter, timeAgo } from "@/lib/account-store";
 
 const STATUS_COLORS: Record<GitStatusCode, string> = {
-  M: "text-yellow-400",
-  A: "text-green-400",
+  M: "text-warning",
+  A: "text-success",
   D: "text-red-400",
   U: "text-blue-400",
 };
@@ -48,10 +51,9 @@ export function SourceControlView() {
   const { resolvedTheme } = useTheme();
   const monacoTheme = resolvedTheme === "dark" ? "vs-dark" : "light";
 
-  const [hasRepo, setHasRepo] = useState<boolean | null>(null);
-  const [statuses, setStatuses] = useState<GitFileStatus[]>([]);
+  const [gitState, setGitState] = useState(getGitState());
+  const { hasRepo, statuses, branch: branchInfo } = gitState;
   const [commitMessage, setCommitMessage] = useState("");
-  const [branchInfo, setBranchInfo] = useState<GitBranchInfo>({ current: "main", local: [], remote: [] });
   const [commits, setCommits] = useState<GitCommitInfo[]>([]);
   const [diff, setDiff] = useState<DiffState | null>(null);
   const [showBranches, setShowBranches] = useState(false);
@@ -63,38 +65,44 @@ export function SourceControlView() {
   const [busy, setBusy] = useState<string | null>(null); // current long-running op
   const [cloneUrl, setCloneUrl] = useState("");
   const [, setGitSettingsVersion] = useState(0);
-  const refreshTimer = useRef<number | null>(null);
 
   const staged = statuses.filter(s => s.staged);
   const unstaged = statuses.filter(s => !s.staged || s.partiallyStaged);
 
   // ── Refresh ────────────────────────────────────────────────────────────────
-  const refresh = useCallback(async () => {
+  // Branch/status data lives in the shared git store (lib/git-store.ts) so
+  // StatusBar can read the same data without a second, independent poller
+  // running getStatuses() (which re-syncs the whole workspace into the repo
+  // on every call) against the same repo. Commit history isn't shared, so it
+  // stays local, refreshed alongside every store update.
+  const refreshCommits = useCallback(async () => {
     try {
-      const exists = await repoExists();
-      setHasRepo(exists);
-      if (!exists) return;
-      const [st, log, br] = await Promise.all([getStatuses(), getLog(), getBranches()]);
-      setStatuses(st);
-      setCommits(log);
-      setBranchInfo(br);
+      setCommits(await getLog());
     } catch (e) {
-      console.error("git refresh failed:", e);
+      console.error("git log refresh failed:", e);
     }
   }, []);
 
-  // Initial load + debounce-refresh whenever the workspace changes
+  // Manual "refresh everything now" — used by the Refresh button and after
+  // every user-initiated git operation (stage/commit/checkout/push/pull),
+  // where we want immediate feedback rather than the store's debounced tick.
+  const refresh = useCallback(async () => {
+    await refreshGitState();
+    if (getGitState().hasRepo) await refreshCommits();
+  }, [refreshCommits]);
+
   useEffect(() => {
-    refresh();
-    const unsub = subscribeWorkspace(() => {
-      if (refreshTimer.current) clearTimeout(refreshTimer.current);
-      refreshTimer.current = window.setTimeout(refresh, 1200);
+    ensureGitStoreStarted();
+    // Re-request a publish even if another consumer already started the store,
+    // so this component's subscription callback (below) always gets fired at
+    // least once with fresh data instead of waiting for the next debounced tick.
+    void refreshGitState();
+    const unsub = subscribeGitState((snap) => {
+      setGitState(snap);
+      if (snap.hasRepo) void refreshCommits();
     });
-    return () => {
-      unsub();
-      if (refreshTimer.current) clearTimeout(refreshTimer.current);
-    };
-  }, [refresh]);
+    return unsub;
+  }, [refreshCommits]);
 
   useEffect(() => {
     const onGitSettingsChanged = () => setGitSettingsVersion((v) => v + 1);
@@ -311,7 +319,7 @@ export function SourceControlView() {
             </button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <button className="h-6 w-6 flex items-center justify-center hover:bg-muted rounded">
+                <button className="h-6 w-6 flex items-center justify-center hover:bg-muted rounded" title="More options">
                   <MoreHorizontal className="h-3.5 w-3.5 text-muted-foreground" />
                 </button>
               </DropdownMenuTrigger>
