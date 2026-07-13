@@ -9,6 +9,7 @@ import { resolvePalette, resolveSequentialColors } from "./chartGenerators/share
 import { simulateColorVision } from "./chartGenerators/shared/colorVision";
 import { applyParameterTemplate, type DashboardParameter } from "./types";
 import { Loader2 } from "lucide-react"; // add this import
+import { useTheme } from "@/hooks/use-theme";
 
 interface ChartAreaProps {
   data: Record<string, unknown>[];
@@ -40,11 +41,20 @@ function buildD3Iframe(code: string, isDark = true): string {
     ? "rgba(148,163,184,0.12)"
     : "rgba(100,116,139,0.12)";
 
+  // Chart-generator code (theme.ts's DARK_BG/PANEL_BG/BORDER/TEXT_*/GRID_DASH)
+  // interpolates these var() names as literal strings at codegen time, so a
+  // generator never needs to know the theme itself — resolving happens here,
+  // once, at the point the actual light/dark theme is known.
+  const themeVars = isDark
+    ? `--dlway-chart-bg:#0f1117; --dlway-chart-panel:#1e293b; --dlway-chart-border:#334155; --dlway-chart-text-dim:#94a3b8; --dlway-chart-text-med:#cbd5e1; --dlway-chart-text-bright:#f1f5f9; --dlway-chart-grid-dash:rgba(148,163,184,0.15);`
+    : `--dlway-chart-bg:#ffffff; --dlway-chart-panel:#f8fafc; --dlway-chart-border:#e2e8f0; --dlway-chart-text-dim:#64748b; --dlway-chart-text-med:#334155; --dlway-chart-text-bright:#0f172a; --dlway-chart-grid-dash:rgba(100,116,139,0.15);`;
+
   return `<!DOCTYPE html>
 <html>
 <head>
 <meta charset="utf-8">
 <style>
+  :root { ${themeVars} }
   * { margin:0; padding:0; box-sizing:border-box; }
   html, body { width:100%; height:100%; background:transparent; overflow:hidden; }
   #scroll-container { width:100%; height:100%; overflow-x:auto; overflow-y:hidden; }
@@ -110,6 +120,66 @@ function buildD3Iframe(code: string, isDark = true): string {
       timer = setTimeout(render, 60);
     }).observe(document.getElementById('scroll-container'));
   }
+
+  // Dashboard PNG export (Dashboard.tsx's exportCanvas): each chart lives in
+  // a sandboxed, cross-origin iframe (deliberately — see the sandbox attr on
+  // the <iframe> below) so html-to-image can never reach in and rasterize it
+  // directly. Instead, on request, this iframe hands back its OWN content —
+  // the <svg> for SVG-based charts, or (for the ~6 HTML-based ones: table,
+  // matrix, highlight-table, card, kpi, multi-row-card) the #html-root div
+  // wrapped in an SVG <foreignObject> — as a self-contained SVG data URL the
+  // parent can draw onto a canvas at this iframe's on-page position. A
+  // <style> clone of the theme vars/axis-text rules is embedded since the
+  // serialized markup no longer has this document's <html><style> around it.
+  var svgNS = 'http://www.w3.org/2000/svg';
+  var themeStyle = ':root{${themeVars.replace(/'/g, "\\'")}} text,.tick text{font-family:ui-sans-serif,system-ui,sans-serif;font-size:11px;fill:${textColor}} .domain{stroke:${gridColor}} .tick line{stroke:${gridColor}}';
+  window.addEventListener('message', function(e) {
+    if (e.data !== 'dlway-capture') return;
+    try {
+      var htmlRoot = document.getElementById('html-root');
+      var svgEl = document.getElementById('chart');
+      var markup, w, h;
+      if (htmlRoot && htmlRoot.style.display !== 'none' && htmlRoot.offsetParent !== null) {
+        var hrect = htmlRoot.getBoundingClientRect();
+        w = Math.max(1, Math.ceil(hrect.width));
+        h = Math.max(1, Math.ceil(hrect.height));
+        var hclone = htmlRoot.cloneNode(true);
+        hclone.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
+        var wrap = document.createElementNS(svgNS, 'svg');
+        wrap.setAttribute('xmlns', svgNS);
+        wrap.setAttribute('width', String(w));
+        wrap.setAttribute('height', String(h));
+        var hstyle = document.createElementNS(svgNS, 'style');
+        hstyle.textContent = themeStyle;
+        wrap.appendChild(hstyle);
+        var fo = document.createElementNS(svgNS, 'foreignObject');
+        fo.setAttribute('width', '100%');
+        fo.setAttribute('height', '100%');
+        fo.appendChild(hclone);
+        wrap.appendChild(fo);
+        markup = new XMLSerializer().serializeToString(wrap);
+      } else if (svgEl && svgEl.style.display !== 'none') {
+        var srect = svgEl.getBoundingClientRect();
+        w = Math.max(1, Math.ceil(srect.width) || parseInt(svgEl.getAttribute('width')) || 1);
+        h = Math.max(1, Math.ceil(srect.height) || parseInt(svgEl.getAttribute('height')) || 1);
+        var sclone = svgEl.cloneNode(true);
+        sclone.setAttribute('xmlns', svgNS);
+        sclone.setAttribute('width', String(w));
+        sclone.setAttribute('height', String(h));
+        var sstyle = document.createElementNS(svgNS, 'style');
+        sstyle.textContent = themeStyle;
+        sclone.insertBefore(sstyle, sclone.firstChild);
+        markup = new XMLSerializer().serializeToString(sclone);
+      } else {
+        window.parent.postMessage({ source: 'dlway-chart', type: 'capture-result' }, '*');
+        return;
+      }
+      var dataUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup);
+      window.parent.postMessage({ source: 'dlway-chart', type: 'capture-result', dataUrl: dataUrl, width: w, height: h }, '*');
+    } catch (err) {
+      window.parent.postMessage({ source: 'dlway-chart', type: 'capture-result' }, '*');
+    }
+  });
 })();
 </script>
 </body>
@@ -135,6 +205,9 @@ export function ChartArea({
   tooltipFields,
   parameters = [],
 }: ChartAreaProps) {
+  const { resolvedTheme } = useTheme();
+  const isDark = resolvedTheme === "dark";
+
   const d3Code = useMemo(() => {
     if (!hasConfig || data.length === 0) return "";
 
@@ -161,7 +234,7 @@ export function ChartArea({
       opacity: marks.opacity,
       showLabels: marks.showLabels,
       showTooltip: marks.showTooltip,
-      isDark: true,
+      isDark,
       palette: resolvedPalette,
       rawGroupByField: groupByField ?? null,
       title: applyParameterTemplate(marks.title, parameters),
@@ -171,6 +244,8 @@ export function ChartArea({
       showLegend: marks.showLegend,
       sortOrder: marks.sortOrder,
       customSortValues: marks.customSortValues,
+      columnSortOrder: marks.columnSortOrder,
+      customColumnSortValues: marks.customColumnSortValues,
       smoothing: marks.smoothing,
       bins: marks.bins,
       showCenterTotal: marks.showCenterTotal,
@@ -216,10 +291,11 @@ export function ChartArea({
     detailField,
     tooltipFields,
     parameters,
+    isDark,
   ]);
 
   // Note: width/height props still used as a cache-bust key so iframe rerenders when widget resizes
-  const iframeSrc = d3Code ? buildD3Iframe(d3Code) : "";
+  const iframeSrc = d3Code ? buildD3Iframe(d3Code, isDark) : "";
   const cacheKey = d3Code;
 
   if (isAggregating) {

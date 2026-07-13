@@ -7,6 +7,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Slider } from "@/components/ui/slider";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -16,7 +17,8 @@ import type { ChartType, DashboardBookmark, DashboardFilters, MarksConfig, SortO
 import { getColorMode } from "./colorModes";
 import { CATEGORICAL_PALETTES, SEQUENTIAL_PALETTES, getPreset } from "./chartGenerators/shared/palettes";
 import { ReferenceMarksEditor } from "./ReferenceMarksEditor";
-import type { ConditionalFormatRule } from "./chartGenerators/shared/conditionalFormat";
+import type { ConditionalFormatRule, ThresholdBasis, ThresholdScope } from "./chartGenerators/shared/conditionalFormat";
+import { CROSSTAB_TYPES } from "./shelfConfig";
 
 interface MarksPanelProps {
   marks: MarksConfig;
@@ -30,6 +32,9 @@ interface MarksPanelProps {
   seriesCount: number;
   /** Distinct values of the Columns-shelf dimension, for the "Custom" sort-order reorder list. */
   sortFieldValues?: (string | number)[];
+  /** matrix/highlight-table/heatmap only: distinct values of the Color-shelf
+   *  (column-pivot) dimension, for the Column Sort "Custom" reorder list. */
+  columnSortFieldValues?: (string | number)[];
   /** For chartType === "button" — the bookmark picker's option list. */
   bookmarks?: DashboardBookmark[];
   customBackground?: { url: string; opacity: number };
@@ -66,6 +71,9 @@ const SORT_ORDER_TYPES = new Set([
   "column", "bar", "clustered-column", "clustered-bar",
   "stacked-column", "stacked-bar-100", "stacked-column-100",
   "donut", "treemap", "funnel", "packed-bubble", "bullet",
+  "line", "dual-line", "combo", "stacked-area", "waterfall",
+  "gantt", "boxplot", "violin", "table", "matrix",
+  "highlight-table", "heatmap", "multi-row-card", "symbol-map",
 ]);
 const SMOOTHING_TYPES = new Set(["line", "dual-line", "combo", "stacked-area"]);
 // The 9 chart types built on chartGenerators/shared/cartesian.ts's shared
@@ -78,7 +86,7 @@ const CARTESIAN_FRAME_TYPES = new Set([
 // No axis (or no meaningfully colorable axis text) — skip the axis-label-color picker.
 const NO_AXIS_TYPES = new Set([
   "donut", "treemap", "packed-bubble", "card", "kpi", "gauge",
-  "multi-row-card", "table", "matrix", "highlight-table", "slicer",
+  "multi-row-card", "table", "matrix", "highlight-table", "slicer", "button",
 ]);
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -89,6 +97,73 @@ function Section({ title, children }: { title: string; children: React.ReactNode
       </label>
       {children}
     </div>
+  );
+}
+
+/** The none/axis-asc/axis-desc/value-asc/value-desc/custom sort dropdown +
+ *  its reorderable list (when "custom" is picked) — used once for a chart's
+ *  single sortable axis, or twice on a crosstab (row axis + column axis,
+ *  independently). */
+function SortControl({
+  title,
+  order,
+  fieldValues,
+  customValues,
+  onChange,
+}: {
+  title: string;
+  order: SortOrder;
+  fieldValues: (string | number)[];
+  customValues: string[] | undefined;
+  onChange: (order: SortOrder, customValues: string[] | undefined) => void;
+}) {
+  return (
+    <Section title={title}>
+      <Select
+        value={order}
+        onValueChange={(opt: SortOrder) =>
+          onChange(opt, opt === "custom" && !customValues?.length ? fieldValues.map(String) : customValues)
+        }
+      >
+        <SelectTrigger className="h-7 text-[10px]">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="none" className="text-[10px]">Default (data order)</SelectItem>
+          <SelectItem value="axis-asc" className="text-[10px]">Sort axis A→Z / 1→9</SelectItem>
+          <SelectItem value="axis-desc" className="text-[10px]">Sort axis Z→A / 9→1</SelectItem>
+          <SelectItem value="desc" className="text-[10px]">Sort by value, High→Low</SelectItem>
+          <SelectItem value="asc" className="text-[10px]">Sort by value, Low→High</SelectItem>
+          <SelectItem value="custom" className="text-[10px]">Custom order…</SelectItem>
+        </SelectContent>
+      </Select>
+      {order === "custom" && (
+        <div className="mt-2 space-y-1 max-h-40 overflow-y-auto border border-studio-border rounded p-1.5">
+          {(customValues?.length ? customValues : fieldValues.map(String)).map((v, i, arr) => (
+            <div key={v} className="flex items-center gap-1 text-[10px] bg-studio-bg rounded px-1.5 py-1">
+              <span className="flex-1 truncate">{v}</span>
+              <button
+                className="disabled:opacity-30 hover:text-primary transition-colors"
+                disabled={i === 0}
+                onClick={() => onChange(order, moveItem(arr, i, i - 1))}
+              >
+                <ChevronUp className="h-3 w-3" />
+              </button>
+              <button
+                className="disabled:opacity-30 hover:text-primary transition-colors"
+                disabled={i === arr.length - 1}
+                onClick={() => onChange(order, moveItem(arr, i, i + 1))}
+              >
+                <ChevronDown className="h-3 w-3" />
+              </button>
+            </div>
+          ))}
+          {fieldValues.length === 0 && (
+            <div className="text-[10px] text-muted-foreground/60 p-1">No dimension on Columns yet.</div>
+          )}
+        </div>
+      )}
+    </Section>
   );
 }
 
@@ -175,6 +250,7 @@ export function MarksPanel({
   chartType,
   seriesCount,
   sortFieldValues = [],
+  columnSortFieldValues = [],
   bookmarks = [],
   customBackground,
   onCustomBackgroundChange,
@@ -185,6 +261,8 @@ export function MarksPanel({
 
   const fontSize = marks.fontSize ?? 11;
   const sortOrder: SortOrder = marks.sortOrder ?? "none";
+  const columnSortOrder: SortOrder = marks.columnSortOrder ?? "none";
+  const isCrosstab = CROSSTAB_TYPES.has(chartType);
   const colorMode = getColorMode(chartType, seriesCount);
   const paletteId = marks.paletteId ?? (colorMode === "sequential" ? "blues" : "default");
   const isCustomPalette = paletteId === "custom";
@@ -484,60 +562,27 @@ export function MarksPanel({
           {(AXIS_TITLE_TYPES.has(chartType) || CARTESIAN_FRAME_TYPES.has(chartType) || LEGEND_TYPES.has(chartType) || SORT_ORDER_TYPES.has(chartType) || SMOOTHING_TYPES.has(chartType)) && (
             <Group title="Axis & Legend">
               {SORT_ORDER_TYPES.has(chartType) && (
-                <Section title="Sort">
-                  <div className="flex gap-1">
-                    {(["none", "desc", "asc", "custom"] as SortOrder[]).map((opt) => (
-                      <Button
-                        key={opt}
-                        size="sm"
-                        variant={sortOrder === opt ? "default" : "outline"}
-                        className="h-6 text-[10px] flex-1 px-1"
-                        onClick={() =>
-                          onMarksChange({
-                            ...marks,
-                            sortOrder: opt,
-                            customSortValues:
-                              opt === "custom" && !marks.customSortValues?.length
-                                ? sortFieldValues.map(String)
-                                : marks.customSortValues,
-                          })
-                        }
-                      >
-                        {opt === "none" ? "Default" : opt === "desc" ? "High→Low" : opt === "asc" ? "Low→High" : "Custom"}
-                      </Button>
-                    ))}
-                  </div>
-                  {sortOrder === "custom" && (
-                    <div className="mt-2 space-y-1 max-h-40 overflow-y-auto border border-studio-border rounded p-1.5">
-                      {(marks.customSortValues?.length ? marks.customSortValues : sortFieldValues.map(String)).map(
-                        (v, i, arr) => (
-                          <div key={v} className="flex items-center gap-1 text-[10px] bg-studio-bg rounded px-1.5 py-1">
-                            <span className="flex-1 truncate">{v}</span>
-                            <button
-                              className="disabled:opacity-30 hover:text-primary transition-colors"
-                              disabled={i === 0}
-                              onClick={() => onMarksChange({ ...marks, customSortValues: moveItem(arr, i, i - 1) })}
-                            >
-                              <ChevronUp className="h-3 w-3" />
-                            </button>
-                            <button
-                              className="disabled:opacity-30 hover:text-primary transition-colors"
-                              disabled={i === arr.length - 1}
-                              onClick={() => onMarksChange({ ...marks, customSortValues: moveItem(arr, i, i + 1) })}
-                            >
-                              <ChevronDown className="h-3 w-3" />
-                            </button>
-                          </div>
-                        ),
-                      )}
-                      {sortFieldValues.length === 0 && (
-                        <div className="text-[10px] text-muted-foreground/60 p-1">
-                          No dimension on Columns yet.
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </Section>
+                <SortControl
+                  title={isCrosstab ? "Row Sort" : "Sort"}
+                  order={sortOrder}
+                  fieldValues={sortFieldValues}
+                  customValues={marks.customSortValues}
+                  onChange={(order, customValues) =>
+                    onMarksChange({ ...marks, sortOrder: order, customSortValues: customValues })
+                  }
+                />
+              )}
+
+              {SORT_ORDER_TYPES.has(chartType) && isCrosstab && (
+                <SortControl
+                  title="Column Sort"
+                  order={columnSortOrder}
+                  fieldValues={columnSortFieldValues}
+                  customValues={marks.customColumnSortValues}
+                  onChange={(order, customValues) =>
+                    onMarksChange({ ...marks, columnSortOrder: order, customColumnSortValues: customValues })
+                  }
+                />
               )}
 
               {SMOOTHING_TYPES.has(chartType) && (
@@ -653,22 +698,86 @@ export function MarksPanel({
                     <option value="none">None</option>
                     <option value="gradient">Gradient (min→max)</option>
                     <option value="sign">Positive / negative</option>
-                    <option value="threshold">Fixed threshold</option>
+                    <option value="threshold">Fixed threshold (flat colors)</option>
+                    <option value="threshold-gradient">Greater-than gradient (light→dark)</option>
                     <option value="percentile">Percentile (25th/75th)</option>
                   </select>
-                  {marks.conditionalFormat?.rule === "threshold" && (
-                    <Input
-                      className="h-7 text-xs"
-                      type="number"
-                      placeholder="Threshold (e.g. 0)"
-                      value={marks.conditionalFormat?.thresholds?.[0] ?? ""}
-                      onChange={(e) =>
-                        onMarksChange({
-                          ...marks,
-                          conditionalFormat: { rule: "threshold", thresholds: [Number(e.target.value)] },
-                        })
-                      }
-                    />
+                  {(marks.conditionalFormat?.rule === "threshold" || marks.conditionalFormat?.rule === "threshold-gradient") && (
+                    <div className="space-y-1.5">
+                      <div className="flex gap-1.5">
+                        <select
+                          className="h-7 flex-1 text-xs rounded border border-studio-border bg-studio-bg px-2"
+                          value={marks.conditionalFormat?.thresholdBasis ?? "fixed"}
+                          onChange={(e) =>
+                            onMarksChange({
+                              ...marks,
+                              conditionalFormat: {
+                                rule: marks.conditionalFormat?.rule ?? "threshold",
+                                thresholds: marks.conditionalFormat?.thresholds,
+                                colors: marks.conditionalFormat?.colors,
+                                thresholdScope: marks.conditionalFormat?.thresholdScope,
+                                thresholdBasis: e.target.value as ThresholdBasis,
+                              },
+                            })
+                          }
+                        >
+                          <option value="fixed">Fixed value…</option>
+                          <option value="avg">Average</option>
+                          <option value="sum">Sum</option>
+                          <option value="min">Min</option>
+                          <option value="max">Max</option>
+                          <option value="median">Median</option>
+                        </select>
+                        <select
+                          className="h-7 w-28 text-xs rounded border border-studio-border bg-studio-bg px-2"
+                          value={marks.conditionalFormat?.thresholdScope ?? "table"}
+                          onChange={(e) =>
+                            onMarksChange({
+                              ...marks,
+                              conditionalFormat: {
+                                ...marks.conditionalFormat,
+                                rule: marks.conditionalFormat?.rule ?? "threshold",
+                                thresholdScope: e.target.value as ThresholdScope,
+                              },
+                            })
+                          }
+                        >
+                          <option value="table">of Values field</option>
+                          <option value="column">of Column</option>
+                          <option value="row">of Row</option>
+                        </select>
+                      </div>
+                      {(marks.conditionalFormat?.thresholdBasis ?? "fixed") === "fixed" && (
+                        <Input
+                          className="h-7 text-xs"
+                          type="number"
+                          placeholder="Threshold (e.g. 0)"
+                          value={marks.conditionalFormat?.thresholds?.[0] ?? ""}
+                          onChange={(e) =>
+                            onMarksChange({
+                              ...marks,
+                              conditionalFormat: {
+                                ...marks.conditionalFormat,
+                                rule: marks.conditionalFormat?.rule ?? "threshold",
+                                thresholds: [Number(e.target.value)],
+                              },
+                            })
+                          }
+                        />
+                      )}
+                      {(marks.conditionalFormat?.thresholdBasis ?? "fixed") !== "fixed" && (
+                        <p className="text-[9px] text-muted-foreground/60">
+                          {(marks.conditionalFormat?.thresholdScope ?? "table") === "table"
+                            ? `Every cell is compared against the ${marks.conditionalFormat?.thresholdBasis} of the whole Values field — e.g. "above the average Life Expectancy overall".`
+                            : `Each cell is compared against the ${marks.conditionalFormat?.thresholdBasis} of its own ${marks.conditionalFormat?.thresholdScope} — useful when columns/rows are on different scales (e.g. a matrix pivoted by Year).`}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  {marks.conditionalFormat?.rule === "threshold-gradient" && (
+                    <p className="text-[9px] text-muted-foreground/60 mt-1.5">
+                      Only cells above the threshold get shaded, from light to dark as the value approaches the column max.
+                    </p>
                   )}
                   <p className="text-[9px] text-muted-foreground/60 mt-1.5">
                     Blank/missing cells are never formatted.

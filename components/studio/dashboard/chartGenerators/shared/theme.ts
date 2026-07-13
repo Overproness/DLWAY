@@ -6,13 +6,20 @@ export const DEFAULT_PALETTE = [
   "#ef4444","#8b5cf6","#ec4899","#3b82f6",
 ];
 
-export const DARK_BG    = "#0f1117";
-export const PANEL_BG   = "#1e293b";
-export const BORDER     = "#334155";
-export const TEXT_DIM   = "#94a3b8";
-export const TEXT_MED   = "#cbd5e1";
-export const TEXT_BRIGHT = "#f1f5f9";
-export const GRID_DASH  = "rgba(148,163,184,0.15)";
+// These resolve to CSS custom properties (defined on the iframe document's
+// :root by ChartArea.buildD3Iframe, switched per the app's actual light/dark
+// theme) rather than literal hex — so every generator that interpolates
+// these into a `.style.xxx`/`.attr("fill"/"stroke")` value automatically
+// tracks the app theme with zero per-generator changes. Do NOT feed these
+// into d3.color()/d3.lab()/d3.interpolate*() — those parse literal CSS color
+// syntax and can't resolve var() references; use a literal hex there instead.
+export const DARK_BG    = "var(--dlway-chart-bg)";
+export const PANEL_BG   = "var(--dlway-chart-panel)";
+export const BORDER     = "var(--dlway-chart-border)";
+export const TEXT_DIM   = "var(--dlway-chart-text-dim)";
+export const TEXT_MED   = "var(--dlway-chart-text-med)";
+export const TEXT_BRIGHT = "var(--dlway-chart-text-bright)";
+export const GRID_DASH  = "var(--dlway-chart-grid-dash)";
 
 export function paletteSnippet(custom?: string[]): string {
   const colors = custom && custom.length > 0 ? custom : DEFAULT_PALETTE;

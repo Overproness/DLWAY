@@ -1,10 +1,14 @@
 import { paletteSnippet, fmtSnippet, tooltipDiv, titleSnippet, TEXT_DIM, TEXT_BRIGHT, BORDER } from "../shared/theme";
+import { applySortOrder, applyColumnSortOrder } from "../shared/dataOps";
 import type { ChartDataRow } from "../types";
 import type { HeatmapChartConfig } from "./types";
 
 export function buildHeatmapCode(data: ChartDataRow[], cfg: HeatmapChartConfig): string {
-  const keys = cfg.measureKeys.slice(0, 8);
+  let keys = cfg.measureKeys.slice(0, 8);
   if (keys.length === 0) return `// Heatmap needs at least one measure`;
+
+  data = applySortOrder(data, keys, cfg.sortOrder, cfg.customSortValues);
+  keys = applyColumnSortOrder(keys, data, cfg.columnSortOrder, cfg.customColumnSortValues);
 
   const op = (cfg.opacity ?? 90) / 100;
   const showLabels = cfg.showLabels ?? false;

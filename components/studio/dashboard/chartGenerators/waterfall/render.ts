@@ -1,11 +1,16 @@
 import { cartesianFrameSnippet, bandPaddingFromBarSize } from "../shared/cartesian";
 import { TEXT_BRIGHT, TEXT_DIM, BORDER } from "../shared/theme";
+import { applySortOrder } from "../shared/dataOps";
 import type { ChartDataRow } from "../types";
 import type { WaterfallChartConfig } from "./types";
 
 export function buildWaterfallCode(data: ChartDataRow[], cfg: WaterfallChartConfig): string {
   const key = cfg.measureKeys[0];
   if (!key) return `// Waterfall needs at least one measure`;
+
+  // "none" (default) preserves incoming step order — the running total below
+  // only makes sense as a meaningful sequence; sorting is opt-in.
+  data = applySortOrder(data, key, cfg.sortOrder, cfg.customSortValues);
 
   const op = (cfg.opacity ?? 90) / 100;
   const showLabels = cfg.showLabels ?? true;

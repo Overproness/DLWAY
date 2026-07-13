@@ -1,13 +1,21 @@
 import { fmtSnippet, paletteSnippet, TEXT_DIM, TEXT_BRIGHT, BORDER, PANEL_BG } from "../shared/theme";
 import { htmlRootSnippet } from "../shared/html";
 import { conditionalFormatSnippet } from "../shared/conditionalFormat";
+import { applySortOrder, applyColumnSortOrder } from "../shared/dataOps";
 import type { ChartDataRow } from "../types";
 import type { MatrixChartConfig } from "./types";
 
 export function buildMatrixCode(data: ChartDataRow[], cfg: MatrixChartConfig): string {
-  const keys = cfg.measureKeys.slice(0, 10);
+  let keys = cfg.measureKeys.slice(0, 10);
   if (keys.length === 0) return `// Matrix needs at least one measure`;
   const showRowTotal = keys.length > 1;
+
+  // Row axis order — "axis-asc"/"axis-desc" sorts rows by name (e.g.
+  // Continent); "asc"/"desc" sorts by the row total across all columns.
+  data = applySortOrder(data, keys, cfg.sortOrder, cfg.customSortValues);
+  // Column axis order — independent of the row order above (e.g. sort the
+  // pivoted Year columns ascending while rows stay alphabetical).
+  keys = applyColumnSortOrder(keys, data, cfg.columnSortOrder, cfg.customColumnSortValues);
 
   return `
 ${paletteSnippet(cfg.palette)}
@@ -73,7 +81,7 @@ data.forEach((d, i) => {
     td.style.padding = "5px 10px";
     td.style.textAlign = "right";
     td.style.borderBottom = "1px solid rgba(148,163,184,0.08)";
-    const bg = colorForCell(k, v);
+    const bg = colorForCell(k, v, d);
     td.style.background = bg;
     td.style.color = bg ? (d3.lab(bg).l > 60 ? "#0f1117" : "${TEXT_BRIGHT}") : "${TEXT_DIM}";
     tr.appendChild(td);

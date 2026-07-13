@@ -1,4 +1,5 @@
 import { paletteSnippet, fmtSnippet, tooltipDiv, titleSnippet, TEXT_DIM, TEXT_BRIGHT, GRID_DASH, BORDER } from "../shared/theme";
+import { applySortOrder } from "../shared/dataOps";
 import type { ChartDataRow } from "../types";
 import type { GanttChartConfig } from "./types";
 
@@ -18,6 +19,10 @@ export function buildGanttCode(
   if (!keyStart) return `// Gantt needs at least one measure`;
   const keyEnd = cfg.measureKeys[1];
   const groupField = cfg.rawGroupByField;
+
+  // Determines lane order (lanes below preserve `data`'s row order).
+  data = applySortOrder(data, keyStart, cfg.sortOrder, cfg.customSortValues);
+
   const op = (cfg.opacity ?? 90) / 100;
   const showTooltip = cfg.showTooltip ?? true;
 

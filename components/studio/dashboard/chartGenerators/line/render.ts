@@ -2,11 +2,19 @@ import { paletteSnippet, fmtSnippet, tooltipDiv, crossFilterEmitSnippet, TEXT_DI
 import { gridLinesSnippet } from "../shared/axis";
 import { resolveReferenceMarks, referenceMarksSnippet } from "../shared/referenceLines";
 import { computeTrendLine, computeMovingAverage, computeForecast, overlayLineSnippet, forecastOverlaySnippet } from "../shared/trend";
+import { applySortOrder } from "../shared/dataOps";
 import type { ChartDataRow } from "../types";
 import type { LineChartConfig } from "./types";
 
 export function buildLineCode(data: ChartDataRow[], cfg: LineChartConfig): string {
   const keys = cfg.measureKeys.slice(0, 4);
+  // "none" (the default) preserves incoming row order — important for a
+  // trend/moving-average/forecast overlay, which assumes chronological
+  // order. "axis-asc"/"axis-desc" (e.g. sort a Year axis ascending) is the
+  // most common reason to sort a line chart; value-based "asc"/"desc" is
+  // also offered for parity with the other chart types, though it will
+  // produce a zigzag line since it's no longer time-ordered.
+  data = applySortOrder(data, keys, cfg.sortOrder, cfg.customSortValues);
   const op = (cfg.opacity ?? 90) / 100;
   const showLabels = cfg.showLabels ?? false;
   const showTooltip = cfg.showTooltip ?? true;
