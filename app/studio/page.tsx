@@ -44,6 +44,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CommandPalette } from "@/components/studio/editor/CommandPalette";
 import { useAccountStore } from "@/lib/account-store";
 import { getBlob, storeBlob } from "@/lib/dataHub/storage";
+import {
+  getGitState,
+  subscribeGitState,
+  ensureGitStoreStarted,
+} from "@/lib/git-store";
 import type {
   DataRegistry,
   DataSource,
@@ -146,7 +151,7 @@ const DEFAULT_SETTINGS: EditorSettings = {
   lineNumbers: "on",
   autoComplete: true,
   suggestionDelay: 300,
-  fontFamily: "'Fira Code', 'Cascadia Code', 'Consolas', monospace",
+  fontFamily: "'Fira Code', monospace",
   cursorBlinking: "smooth",
   renderLineHighlight: "line",
   formatOnPaste: true,
@@ -615,11 +620,21 @@ const Studio = () => {
       }),
     [],
   );
+  const [gitState, setGitState] = useState(getGitState());
+  useEffect(() => {
+    ensureGitStoreStarted();
+    return subscribeGitState(setGitState);
+  }, []);
   const { theme, setTheme, resolvedTheme } = useTheme();
   const [editorInfo, setEditorInfo] = useState({
     line: 1,
     col: 1,
     language: "Python",
+  });
+  const [editorDiagnostics, setEditorDiagnostics] = useState({
+    errors: 0,
+    warnings: 0,
+    formatterAvailable: false,
   });
   const [generatedCode, setGeneratedCode] = useState<string | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
@@ -692,6 +707,13 @@ const Studio = () => {
   const handleCursorChange = useCallback(
     (info: { line: number; col: number; language: string }) => {
       setEditorInfo(info);
+    },
+    [],
+  );
+
+  const handleEditorStatusChange = useCallback(
+    (status: { errors: number; warnings: number; formatterAvailable: boolean }) => {
+      setEditorDiagnostics(status);
     },
     [],
   );
@@ -1054,6 +1076,11 @@ const Studio = () => {
                           if (!disabled) setActiveView(item.id);
                         }}
                         disabled={disabled}
+                        aria-label={
+                          disabled
+                            ? "PrepFlow (Preprocessing) — load data in Data Hub first"
+                            : item.label
+                        }
                         className={`h-12 w-12 flex items-center justify-center rounded-lg transition-colors relative ${
                           activeView === item.id
                             ? "text-studio-icon-active bg-primary/10 border-l-2 border-primary"
@@ -1085,6 +1112,7 @@ const Studio = () => {
                         prev === item.id ? "code" : item.id,
                       )
                     }
+                    aria-label={item.label}
                     className={`h-12 w-12 flex items-center justify-center rounded-lg transition-colors ${
                       activeView === item.id
                         ? "text-studio-icon-active bg-primary/10"
@@ -1125,6 +1153,7 @@ const Studio = () => {
             <CodeEditorView
               showSearch={activeView === "search"}
               onCursorChange={handleCursorChange}
+              onEditorStatusChange={handleEditorStatusChange}
               generatedCode={generatedCode}
               editorRefCallback={handleEditorRef}
               editorSettings={editorSettings}
@@ -1217,6 +1246,11 @@ const Studio = () => {
         line={isCodeView ? editorInfo.line : 1}
         col={isCodeView ? editorInfo.col : 1}
         language={isCodeView ? editorInfo.language : "Python"}
+        spaces={isCodeView ? editorSettings.tabSize : 4}
+        branch={gitState.hasRepo ? gitState.branch.current : undefined}
+        errors={isCodeView ? editorDiagnostics.errors : 0}
+        warnings={isCodeView ? editorDiagnostics.warnings : 0}
+        formatterAvailable={isCodeView ? editorDiagnostics.formatterAvailable : false}
       />
     </div>
   );

@@ -61,13 +61,13 @@ export function StepCard({ step, fittedState, index }: StepCardProps) {
   ];
 
   return (
-    <div className={`border rounded-lg mb-2 ${!step.enabled ? "opacity-50" : ""} ${hasErrors ? "border-red-300" : isStale ? "border-yellow-300" : ""}`}>
+    <div className={`border rounded-lg mb-2 ${!step.enabled ? "opacity-50" : ""} ${hasErrors ? "border-red-300" : isStale ? "border-warning/40" : ""}`}>
       <div className="flex items-center gap-2 px-3 py-2">
         <GripVertical className="w-4 h-4 text-muted-foreground cursor-grab flex-shrink-0" />
         <span className="text-xs text-muted-foreground w-5 flex-shrink-0">{index + 1}</span>
         <Badge className={`text-xs flex-shrink-0 ${colorClass}`}>{transform.category}</Badge>
         <span className="font-medium text-sm flex-1 truncate">{step.label ?? transform.name}</span>
-        {isStale && <Badge variant="outline" className="border-yellow-300 text-xs text-yellow-700">Stale</Badge>}
+        {isStale && <Badge variant="outline" className="border-warning/40 text-xs text-warning">Stale</Badge>}
         {hasErrors && <Badge variant="destructive" className="text-xs">Invalid</Badge>}
         {boundColumns.slice(0, 3).map((column) => (
           <Badge key={column} variant="secondary" className="max-w-[120px] truncate text-xs">
@@ -104,7 +104,7 @@ export function StepCard({ step, fittedState, index }: StepCardProps) {
       {expanded && (
         <div className="border-t px-3 py-3">
           {isStale && (
-            <p className="mb-2 text-xs text-yellow-700">
+            <p className="mb-2 text-xs text-warning">
               Re-run required because this fitted state was invalidated by a schema change.
             </p>
           )}
@@ -113,7 +113,7 @@ export function StepCard({ step, fittedState, index }: StepCardProps) {
             <p className="text-xs text-muted-foreground mb-2">
               {fitSummary}
               {fittedState.diagnostics.length > 0 && (
-                <span className="ml-2 text-yellow-600">{fittedState.diagnostics[0]}</span>
+                <span className="ml-2 text-warning">{fittedState.diagnostics[0]}</span>
               )}
             </p>
           )}

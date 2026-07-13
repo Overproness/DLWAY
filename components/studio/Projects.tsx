@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { FolderKanban, Plus, Pencil, Trash2, Search } from "lucide-react";
+import { FolderKanban, Folder, Plus, Pencil, Trash2, Search } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -243,9 +243,21 @@ export function ProjectsView({
               return (
                 <div
                   key={project.id}
+                  role="button"
+                  tabIndex={0}
                   onClick={() =>
                     !isRenaming && project.id && openProject(project.id)
                   }
+                  onKeyDown={(e) => {
+                    if (
+                      (e.key === "Enter" || e.key === " ") &&
+                      !isRenaming &&
+                      project.id
+                    ) {
+                      e.preventDefault();
+                      openProject(project.id);
+                    }
+                  }}
                   className={`group relative rounded-lg border p-4 transition-all cursor-pointer ${
                     isActive
                       ? "border-primary/50 bg-primary/5"
@@ -253,7 +265,7 @@ export function ProjectsView({
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2 mb-2">
-                    <span className="text-xl shrink-0">📁</span>
+                    <Folder className="h-5 w-5 shrink-0 text-primary/70" />
                     <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                       <button
                         onClick={(e) => {
@@ -279,8 +291,8 @@ export function ProjectsView({
                   </div>
 
                   {isRenaming ? (
-                    <input
-                      className="bg-studio-bg border border-primary rounded px-1.5 py-0.5 text-sm text-foreground outline-none w-full mb-1"
+                    <Input
+                      className="h-7 px-1.5 py-0.5 text-sm mb-1 border-primary"
                       value={renameValue}
                       onChange={(e) => setRenameValue(e.target.value)}
                       onBlur={() => project.id && commitRename(project.id)}
@@ -341,7 +353,11 @@ export function ProjectsView({
                   }
                   className="flex items-center gap-2.5 p-3 rounded-lg border border-studio-border bg-studio-panel hover:border-primary/50 hover:bg-primary/5 transition-all text-left"
                 >
-                  <span className="text-lg shrink-0">{tpl.icon}</span>
+                  {typeof tpl.icon === "string" ? (
+                    <span className="text-lg shrink-0">{tpl.icon}</span>
+                  ) : (
+                    <tpl.icon className="h-5 w-5 shrink-0 text-primary" />
+                  )}
                   <span className="text-sm font-medium text-foreground">
                     {tpl.name}
                   </span>

@@ -3,8 +3,8 @@ import { CHART_REGISTRY, CHART_CATEGORIES } from "@/components/studio/chart-regi
 
 // Inline SVG mini-icons per chart key — PowerBI-style pictograms
 function ChartIcon({ iconName, disabled }: { iconName: string; disabled?: boolean }) {
-  const color = disabled ? "#3f4555" : "#94a3b8";
-  const accent = disabled ? "#4a5068" : "#6366f1";
+  const color = disabled ? "hsl(var(--muted-foreground) / 0.5)" : "hsl(var(--muted-foreground))";
+  const accent = disabled ? "hsl(var(--muted-foreground) / 0.4)" : "hsl(var(--primary))";
 
   const icons: Record<string, React.ReactNode> = {
     "column": (
@@ -182,9 +182,9 @@ function ChartIcon({ iconName, disabled }: { iconName: string; disabled?: boolea
     "waterfall": (
       <svg viewBox="0 0 28 22" fill="none">
         <rect x="2" y="12" width="4" height="8" rx="1" fill={accent}/>
-        <rect x="8" y="8" width="4" height="4" rx="1" fill="#10b981" fillOpacity="0.8"/>
-        <rect x="14" y="5" width="4" height="3" rx="1" fill="#10b981" fillOpacity="0.8"/>
-        <rect x="20" y="9" width="4" height="4" rx="1" fill="#ef4444" fillOpacity="0.8"/>
+        <rect x="8" y="8" width="4" height="4" rx="1" fill="hsl(var(--success))" fillOpacity="0.8"/>
+        <rect x="14" y="5" width="4" height="3" rx="1" fill="hsl(var(--success))" fillOpacity="0.8"/>
+        <rect x="20" y="9" width="4" height="4" rx="1" fill="hsl(var(--destructive))" fillOpacity="0.8"/>
         <line x1="2" y1="20" x2="26" y2="20" stroke={color} strokeWidth="1"/>
       </svg>
     ),
@@ -272,7 +272,7 @@ function ChartIcon({ iconName, disabled }: { iconName: string; disabled?: boolea
       <svg viewBox="0 0 28 22" fill="none">
         <rect x="2" y="4" width="24" height="14" rx="2" stroke={color} strokeWidth="1" fill="none"/>
         <text x="14" y="12" textAnchor="middle" fontSize="7" fontWeight="bold" fill={accent}>1.2M</text>
-        <text x="14" y="18" textAnchor="middle" fontSize="5" fill="#10b981">▲ 8.4%</text>
+        <text x="14" y="18" textAnchor="middle" fontSize="5" fill="hsl(var(--success))">▲ 8.4%</text>
       </svg>
     ),
     "gauge": (

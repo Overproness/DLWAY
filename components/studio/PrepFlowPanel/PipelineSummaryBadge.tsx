@@ -34,7 +34,7 @@ export function PipelineSummaryBadge() {
         </span>
       )}
       {isFitted ? (
-        <Badge variant="default" className="text-xs bg-green-600">Fitted</Badge>
+        <Badge variant="default" className="text-xs bg-success text-success-foreground">Fitted</Badge>
       ) : (
         <Badge variant="secondary" className="text-xs">Not fitted</Badge>
       )}

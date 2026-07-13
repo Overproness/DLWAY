@@ -26,7 +26,7 @@ function DataTable({ df, changedCols, droppedCols, addedCols, isOutput }: TableP
                   key={col.name}
                   className={`px-2 py-1 text-left font-medium whitespace-nowrap ${
                     isDropped ? "line-through text-red-500 bg-red-50" :
-                    isAdded ? "text-green-700 bg-green-50" :
+                    isAdded ? "text-success bg-success/10" :
                     ""
                   }`}
                 >
@@ -97,7 +97,7 @@ export function DataPreview() {
         {previewBefore.rowCount} rows → {previewAfter?.rowCount ?? "?"} rows ({rowDiffStr})
         {" · "}
         {previewBefore.columns.length} cols → {previewAfter?.columns.length ?? "?"} cols
-        {addedCols.size > 0 && <span className="text-green-600"> +{addedCols.size} new</span>}
+        {addedCols.size > 0 && <span className="text-success"> +{addedCols.size} new</span>}
         {droppedCols.size > 0 && <span className="text-red-600"> -{droppedCols.size} dropped</span>}
       </p>
       <div className="grid grid-cols-2 gap-3">

@@ -13,7 +13,7 @@ export function StepValidationErrors({ issues }: { issues: StepValidationIssue[]
         return (
           <div
             key={`${issue.message}-${index}`}
-            className={issue.severity === "error" ? "flex items-start gap-1.5 text-xs text-red-600" : "flex items-start gap-1.5 text-xs text-yellow-700"}
+            className={issue.severity === "error" ? "flex items-start gap-1.5 text-xs text-red-600" : "flex items-start gap-1.5 text-xs text-warning"}
           >
             <Icon className="mt-0.5 h-3 w-3 shrink-0" />
             <span>{issue.message}</span>

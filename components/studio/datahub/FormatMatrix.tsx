@@ -5,6 +5,15 @@ import { CheckCircle2, Circle, ListTree, X } from "lucide-react";
 import { allFormats } from "@/lib/dataHub/formats/registry";
 import "@/lib/dataHub/formats";
 import type { FormatCategory } from "@/lib/dataHub/formats/types";
+import type { DatasetKind } from "@/lib/dataHub/types";
+
+const DATASET_KIND_LABELS: Record<DatasetKind, string> = {
+  tabular: "Tabular",
+  document: "Document",
+  manifest: "Manifest",
+  tensor: "Tensor",
+  geo: "Geospatial",
+};
 
 const CATEGORY_LABELS: Record<FormatCategory, string> = {
   tabular: "Tabular",
@@ -40,7 +49,7 @@ function Capability({ enabled, label }: { enabled: boolean; label: string }) {
   return (
     <span className="inline-flex items-center gap-1" title={label}>
       {enabled ? (
-        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+        <CheckCircle2 className="h-3.5 w-3.5 text-success" />
       ) : (
         <Circle className="h-3.5 w-3.5 text-muted-foreground/30" />
       )}
@@ -83,13 +92,13 @@ export function FormatMatrix({ open, onClose }: { open: boolean; onClose: () => 
 
         <div className="flex items-center gap-4 border-b border-studio-border px-4 py-2 text-[10px] text-muted-foreground">
           <span className="flex items-center gap-1">
-            <CheckCircle2 className="h-3 w-3 text-emerald-500" /> Preview
+            <CheckCircle2 className="h-3 w-3 text-success" /> Preview
           </span>
           <span className="flex items-center gap-1">
-            <CheckCircle2 className="h-3 w-3 text-emerald-500" /> Full import
+            <CheckCircle2 className="h-3 w-3 text-success" /> Full import
           </span>
           <span className="flex items-center gap-1">
-            <CheckCircle2 className="h-3 w-3 text-emerald-500" /> Streams large files
+            <CheckCircle2 className="h-3 w-3 text-success" /> Streams large files
           </span>
         </div>
 
@@ -111,7 +120,9 @@ export function FormatMatrix({ open, onClose }: { open: boolean; onClose: () => 
                         <td className="px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">
                           {format.extensions.join(", ")}
                         </td>
-                        <td className="w-24 px-2.5 py-1.5 text-muted-foreground">{format.datasetKind}</td>
+                        <td className="w-24 px-2.5 py-1.5 text-muted-foreground">
+                          {DATASET_KIND_LABELS[format.datasetKind]}
+                        </td>
                         <td className="w-20 px-2.5 py-1.5">
                           <div className="flex items-center gap-1.5">
                             <Capability enabled={format.capabilities.preview} label="Preview" />
