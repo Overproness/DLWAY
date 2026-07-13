@@ -1,4 +1,5 @@
 import { paletteSnippet, fmtSnippet, tooltipDiv, TEXT_DIM, TEXT_BRIGHT, GRID_DASH, BORDER } from "../shared/theme";
+import { applySortOrder } from "../shared/dataOps";
 import type { ChartDataRow } from "../types";
 import type { DualLineChartConfig } from "./types";
 
@@ -6,6 +7,8 @@ export function buildDualLineCode(data: ChartDataRow[], cfg: DualLineChartConfig
   const keyA = cfg.measureKeys[0];
   const keyB = cfg.measureKeys[1] ?? cfg.measureKeys[0];
   if (!keyA) return `// Dual line needs at least one measure`;
+
+  data = applySortOrder(data, [keyA, keyB], cfg.sortOrder, cfg.customSortValues);
 
   const op = (cfg.opacity ?? 90) / 100;
   const showTooltip = cfg.showTooltip ?? true;

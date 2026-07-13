@@ -1,12 +1,16 @@
 import { paletteSnippet, fmtSnippet, TEXT_DIM, TEXT_BRIGHT, BORDER, PANEL_BG } from "../shared/theme";
 import { htmlRootSnippet } from "../shared/html";
 import { conditionalFormatSnippet } from "../shared/conditionalFormat";
+import { applySortOrder, applyColumnSortOrder } from "../shared/dataOps";
 import type { ChartDataRow } from "../types";
 import type { HighlightTableChartConfig } from "./types";
 
 export function buildHighlightTableCode(data: ChartDataRow[], cfg: HighlightTableChartConfig): string {
-  const keys = cfg.measureKeys.slice(0, 10);
+  let keys = cfg.measureKeys.slice(0, 10);
   if (keys.length === 0) return `// Highlight table needs at least one measure`;
+
+  data = applySortOrder(data, keys, cfg.sortOrder, cfg.customSortValues);
+  keys = applyColumnSortOrder(keys, data, cfg.columnSortOrder, cfg.customColumnSortValues);
 
   return `
 ${paletteSnippet(cfg.palette)}
@@ -14,9 +18,9 @@ ${fmtSnippet}
 const data = ${JSON.stringify(data)};
 const keys = ${JSON.stringify(keys)};
 ${conditionalFormatSnippet(cfg.conditionalFormat ?? { rule: "gradient" })}
-const colorFor = (k, v) => colorForCell(k, v) || "transparent";
-const textColorFor = (k, v) => {
-  const bg = colorForCell(k, v);
+const colorFor = (k, v, row) => colorForCell(k, v, row) || "transparent";
+const textColorFor = (k, v, row) => {
+  const bg = colorForCell(k, v, row);
   if (!bg) return "${TEXT_DIM}";
   return d3.lab(bg).l > 60 ? "#0f1117" : "${TEXT_BRIGHT}";
 };
@@ -67,8 +71,8 @@ data.forEach(d => {
     td.textContent = fmt(v);
     td.style.padding = "5px 10px";
     td.style.textAlign = "right";
-    td.style.background = colorFor(k, raw);
-    td.style.color = textColorFor(k, raw);
+    td.style.background = colorFor(k, raw, d);
+    td.style.color = textColorFor(k, raw, d);
     td.title = k + ": " + v;
     tr.appendChild(td);
   });

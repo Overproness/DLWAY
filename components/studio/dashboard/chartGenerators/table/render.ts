@@ -1,11 +1,16 @@
 import { fmtSnippet, TEXT_DIM, TEXT_BRIGHT, BORDER, PANEL_BG } from "../shared/theme";
 import { htmlRootSnippet } from "../shared/html";
+import { applySortOrder } from "../shared/dataOps";
 import type { ChartDataRow } from "../types";
 import type { TableChartConfig } from "./types";
 
 export function buildTableCode(data: ChartDataRow[], cfg: TableChartConfig): string {
   const keys = cfg.measureKeys.slice(0, 12);
   if (keys.length === 0) return `// Table needs at least one measure`;
+
+  // Initial row order — the in-browser column-header click (below) still
+  // lets the user re-sort by any column afterward.
+  data = applySortOrder(data, keys, cfg.sortOrder, cfg.customSortValues);
 
   return `
 ${fmtSnippet}

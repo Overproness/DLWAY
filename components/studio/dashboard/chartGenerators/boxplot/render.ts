@@ -1,5 +1,6 @@
 import { cartesianFrameSnippet, bandPaddingFromBarSize } from "../shared/cartesian";
 import { TEXT_BRIGHT, TEXT_DIM, BORDER } from "../shared/theme";
+import { applySortOrder } from "../shared/dataOps";
 import type { ChartDataRow } from "../types";
 import type { BoxplotChartConfig } from "./types";
 
@@ -59,6 +60,10 @@ export function buildBoxplotCode(
   const groupField = cfg.rawGroupByField;
   const colorField = cfg.colorKey ?? null;
   const degenerate = !groupField || rawRecords.length === 0;
+
+  // Determines category (x-axis) order below — "asc"/"desc" sorts by this
+  // measure's per-category aggregate, "axis-asc"/"axis-desc" by category name.
+  data = applySortOrder(data, key, cfg.sortOrder, cfg.customSortValues);
 
   // catName -> subName -> raw values (subName is "__all__" with no Color field —
   // a secondary grouping dimension, e.g. Region x Gender per Lab 5's boxplot task).

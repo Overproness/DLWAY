@@ -1,0 +1,221 @@
+// dashboard/shelfConfig.ts
+// Per-chart-type shelf layout — mirrors how Power BI's Visualizations pane
+// relabels/reconfigures its field wells depending on which visual is
+// selected (a Matrix shows Rows/Columns/Values; a bar chart shows Axis/
+// Legend/Values; a scatter shows X/Y/Size/Legend). Everything here is a UI
+// relabeling of the SAME underlying ShelfState roles (columns/rows/color/
+// size/shape/detail/tooltip) — Dashboard.tsx's getWidgetChartData always
+// reads `columns` for the grouping dimension and concatenates
+// `rows`-then-`columns` measures into `measureKeys` in drop order, so a
+// chart type that needs two ordered measures (e.g. scatter's X/Y, gantt's
+// Start/End, bullet's Actual/Target) gets them by putting both wells on the
+// SAME underlying role (multi-field "rows") or by mapping the 2nd measure
+// onto the `columns` role with acceptType "measure" — no data-pipeline
+// changes are needed, only which slots are shown, what they're called, and
+// which field type each accepts.
+import type { ShelfRole } from "./types";
+
+export interface ShelfSlot {
+  role: ShelfRole;
+  label: string;
+  acceptType: "dimension" | "measure" | "any";
+  hint?: string;
+}
+
+// Point/bubble-mark chart types — the only ones with a genuine Size
+// encoding (see chartGenerators/scatter and packed-bubble); also drives
+// Dashboard.tsx's level-of-detail row grouping for these two.
+export const SIZE_CHART_TYPES = new Set(["scatter", "scatter-plot", "packed-bubble"]);
+
+// True Rows x Columns cross-tab visuals — reuse the `columns` shelf for the
+// row-grouping dimension and the `color` shelf (already a "pivot a second
+// dimension into series" mechanism) for the column-pivot dimension. Exported
+// so MarksPanel.tsx can show a separate row/column sort control only here —
+// every other chart type has just one sortable axis.
+export const CROSSTAB_TYPES = new Set(["matrix", "highlight-table", "heatmap"]);
+// Flat row-per-record table — dimension(s) group rows, measures become value
+// columns; no second-dimension column pivot (that's what Matrix is for).
+const FLAT_TABLE_TYPES = new Set(["table"]);
+
+// Two real measures on independent axes, not a dimension+measure pair —
+// `rows` supplies X (drop order 1st), `columns` supplies Y (drop order 2nd),
+// matching measureKeys = [...rows, ...columns] in Dashboard.tsx.
+const XY_SCATTER_TYPES = new Set(["scatter", "scatter-plot"]);
+
+// Single dimension -> slices/segments, single measure -> value. No color/
+// size/shape/detail encoding is read by these generators (see chartGenerators
+// data-contract survey), so those wells are omitted rather than shown dead.
+const CATEGORY_VALUE_TYPES = new Set(["donut", "funnel", "treemap", "waterfall", "ribbon", "decomposition-tree"]);
+
+// No dimension at all — a single aggregate value (+ optional 2nd measure as
+// a comparison target), summed across every row regardless of any grouping.
+const VALUE_ONLY_TYPES = new Set(["card", "kpi", "gauge"]);
+
+// Per-category quartile/density stats computed straight from rawRecords —
+// still need a real Columns dimension to group by (only boxplot also reads
+// a genuine secondary grouping dimension via the Color shelf).
+const STAT_BY_CATEGORY_TYPES = new Set(["boxplot", "violin"]);
+
+const CHART_LABELS: Record<string, { dimension: string; measure: string; measureHint?: string }> = {
+  donut: { dimension: "Legend", measure: "Values" },
+  funnel: { dimension: "Stage", measure: "Value" },
+  treemap: { dimension: "Group", measure: "Size" },
+  waterfall: { dimension: "Category", measure: "Value" },
+  ribbon: { dimension: "Stage", measure: "Value" },
+  "decomposition-tree": { dimension: "Explain By", measure: "Value" },
+};
+
+// How many explicit measures each cartesian-family generator reads
+// positionally off Rows (in drop order) when NOT using the single-measure +
+// Color pivot pattern — see the Default branch below.
+const MULTI_MEASURE_HINTS: Record<string, string> = {
+  "clustered-column": "Up to 4 measures = separate clustered series",
+  "clustered-bar": "Up to 4 measures = separate clustered series",
+  "stacked-column": "Up to 6 measures = separate stacked segments",
+  "stacked-bar-100": "Up to 6 measures = separate stacked segments",
+  "stacked-column-100": "Up to 6 measures = separate stacked segments",
+  "stacked-area": "Up to 6 measures = separate stacked layers",
+  line: "Up to 4 measures = separate line series",
+  "dual-line": "1st = left axis, 2nd = right axis",
+  combo: "1st = bars, 2nd = line overlay",
+};
+
+export function getShelfSlots(chartType: string | undefined): ShelfSlot[] {
+  if (!chartType) return [];
+
+  // SlicerWidget.tsx reads widget.shelves.columns[0] directly — a dimension
+  // renders a checkbox/tile list, a measure renders a numeric dual-handle
+  // range slider (isRange = field.type === "measure" there). Only one field
+  // is ever read, so a single "any"-typed well is correct — the previous
+  // dimension-only default silently blocked dropping a measure at all,
+  // which is why a numeric field like Population couldn't produce a range.
+  if (chartType === "slicer") {
+    return [{ role: "columns", label: "Field", acceptType: "any", hint: "Dimension → list. Measure → range slider." }];
+  }
+  // Bound to a bookmark (picked in MarksPanel), not to data — no shelves.
+  if (chartType === "button") {
+    return [];
+  }
+
+  if (CROSSTAB_TYPES.has(chartType)) {
+    return [
+      { role: "columns", label: "Rows", acceptType: "dimension", hint: "Row grouping" },
+      { role: "color", label: "Columns", acceptType: "dimension", hint: "Column pivot" },
+      { role: "rows", label: "Values", acceptType: "measure", hint: "Aggregated measure" },
+    ];
+  }
+
+  if (FLAT_TABLE_TYPES.has(chartType)) {
+    return [
+      { role: "columns", label: "Columns", acceptType: "dimension", hint: "Group by" },
+      { role: "rows", label: "Values", acceptType: "measure" },
+    ];
+  }
+
+  if (XY_SCATTER_TYPES.has(chartType)) {
+    return [
+      { role: "rows", label: "X", acceptType: "measure", hint: "Horizontal axis measure" },
+      { role: "columns", label: "Y", acceptType: "measure", hint: "Vertical axis measure" },
+      { role: "size", label: "Size", acceptType: "measure", hint: "Bubble radius" },
+      { role: "color", label: "Color", acceptType: "any", hint: "Category legend, or a measure for a color gradient" },
+      { role: "shape", label: "Shape", acceptType: "dimension", hint: "Marker shape by category" },
+      { role: "detail", label: "Detail", acceptType: "dimension", hint: "Point label / extra granularity" },
+      { role: "tooltip", label: "Tooltip", acceptType: "any" },
+    ];
+  }
+
+  if (chartType === "packed-bubble") {
+    // No Columns/dimension well: Dashboard.tsx only reads Size/Color/Detail
+    // for level-of-detail grouping on its row-level path (no Columns
+    // dimension set) — filling Columns instead routes through the plain
+    // aggregated path, which ignores Size/Color/Detail entirely and silently
+    // breaks bubble sizing/coloring. Rows stays as the size fallback for
+    // widgets built before the dedicated Size well existed.
+    return [
+      { role: "rows", label: "Size", acceptType: "measure", hint: "Bubble size (overridden by the Size well below)" },
+      { role: "size", label: "Size", acceptType: "measure" },
+      { role: "color", label: "Color", acceptType: "dimension", hint: "Category legend / grouping" },
+      { role: "detail", label: "Detail", acceptType: "dimension", hint: "Extra grouping / bubble label" },
+    ];
+  }
+
+  if (chartType === "bullet") {
+    return [
+      { role: "columns", label: "Category", acceptType: "dimension" },
+      { role: "rows", label: "Value", acceptType: "measure", hint: "1st = actual, 2nd = target (optional)" },
+    ];
+  }
+
+  if (chartType === "gantt") {
+    return [
+      { role: "columns", label: "Task", acceptType: "dimension", hint: "Lane / task grouping" },
+      { role: "rows", label: "Duration", acceptType: "measure", hint: "1st = start, 2nd = end (optional)" },
+    ];
+  }
+
+  if (chartType === "multi-row-card") {
+    return [
+      { role: "columns", label: "Category", acceptType: "dimension", hint: "One tile per value" },
+      { role: "rows", label: "Values", acceptType: "measure", hint: "Up to 3 measures shown per tile" },
+    ];
+  }
+
+  if (chartType === "symbol-map") {
+    return [
+      { role: "columns", label: "Label", acceptType: "dimension", hint: "Optional point label" },
+      { role: "rows", label: "Location", acceptType: "measure", hint: "1st = longitude, 2nd = latitude" },
+      { role: "size", label: "Size", acceptType: "measure", hint: "Marker size" },
+    ];
+  }
+
+  if (chartType === "histogram") {
+    return [{ role: "rows", label: "Value", acceptType: "measure", hint: "Binned into cfg.bins buckets" }];
+  }
+
+  if (VALUE_ONLY_TYPES.has(chartType)) {
+    return [
+      {
+        role: "rows",
+        label: "Value",
+        acceptType: "measure",
+        hint: chartType === "card" ? "Single aggregate value" : "1st = value, 2nd = target (optional)",
+      },
+    ];
+  }
+
+  if (STAT_BY_CATEGORY_TYPES.has(chartType)) {
+    const slots: ShelfSlot[] = [
+      { role: "columns", label: "Category", acceptType: "dimension" },
+      { role: "rows", label: "Value", acceptType: "measure" },
+    ];
+    if (chartType === "boxplot") {
+      slots.push({ role: "color", label: "Sub-Category", acceptType: "dimension", hint: "Secondary grouping (not a color encoding)" });
+    }
+    return slots;
+  }
+
+  if (CATEGORY_VALUE_TYPES.has(chartType)) {
+    const labels = CHART_LABELS[chartType];
+    return [
+      { role: "columns", label: labels.dimension, acceptType: "dimension" },
+      { role: "rows", label: labels.measure, acceptType: "measure", hint: labels.measureHint },
+    ];
+  }
+
+  // Default: Tableau-style cartesian/mark-based family (bar, column,
+  // clustered-*, stacked-*, line, dual-line, combo, stacked-area). Every
+  // type reached here always requires a real Columns dimension (none are
+  // ROW_LEVEL_CHART_TYPES in Dashboard.tsx), so Detail/Tooltip — which only
+  // affect that row-level path — would sit there doing nothing; omitted.
+  // Color IS legitimate here even for the multi-measure types (clustered-*/
+  // stacked-*/line/dual-line/combo): dropping ONE measure + a Color
+  // dimension pivots that single measure into per-category series via
+  // Dashboard.tsx's generic color-pivot — the standard Tableau way to build
+  // a clustered/stacked/multi-line chart, as an alternative to dropping
+  // several distinct measures directly on Rows.
+  return [
+    { role: "columns", label: "Columns", acceptType: "dimension" },
+    { role: "rows", label: "Rows", acceptType: "measure", hint: MULTI_MEASURE_HINTS[chartType] },
+    { role: "color", label: "Color", acceptType: "dimension", hint: "Pivots a single Rows measure into per-category series" },
+  ];
+}

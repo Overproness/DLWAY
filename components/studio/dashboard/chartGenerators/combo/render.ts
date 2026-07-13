@@ -1,5 +1,6 @@
 import { paletteSnippet, fmtSnippet, tooltipDiv, TEXT_DIM, TEXT_BRIGHT, GRID_DASH, BORDER } from "../shared/theme";
 import { bandPaddingFromBarSize } from "../shared/cartesian";
+import { applySortOrder } from "../shared/dataOps";
 import type { ChartDataRow } from "../types";
 import type { ComboChartConfig } from "./types";
 
@@ -7,6 +8,8 @@ export function buildComboCode(data: ChartDataRow[], cfg: ComboChartConfig): str
   const keyBar = cfg.measureKeys[0];
   const keyLine = cfg.measureKeys[1] ?? cfg.measureKeys[0];
   if (!keyBar) return `// Combo chart needs at least one measure`;
+
+  data = applySortOrder(data, [keyBar, keyLine], cfg.sortOrder, cfg.customSortValues);
 
   const op = (cfg.opacity ?? 90) / 100;
   const showTooltip = cfg.showTooltip ?? true;

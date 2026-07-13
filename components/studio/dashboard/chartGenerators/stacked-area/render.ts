@@ -1,11 +1,14 @@
 import { cartesianFrameSnippet, legendSnippet } from "../shared/cartesian";
 import { TEXT_BRIGHT, TEXT_DIM, BORDER } from "../shared/theme";
+import { applySortOrder } from "../shared/dataOps";
 import type { ChartDataRow } from "../types";
 import type { StackedAreaChartConfig } from "./types";
 
 export function buildStackedAreaCode(data: ChartDataRow[], cfg: StackedAreaChartConfig): string {
   const keys = cfg.measureKeys.slice(0, 6);
   if (keys.length === 0) return `// Stacked area needs at least one measure`;
+
+  data = applySortOrder(data, keys, cfg.sortOrder, cfg.customSortValues);
 
   const op = (cfg.opacity ?? 90) / 100;
   const showTooltip = cfg.showTooltip ?? true;

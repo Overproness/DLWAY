@@ -88,7 +88,11 @@ export type ShelfRole = keyof ShelfState;
 /** Shelves that hold at most one field — a new drop replaces whatever was there. */
 export const SINGLE_FIELD_SHELVES = new Set<ShelfRole>(["color", "size", "shape"]);
 
-export type SortOrder = "none" | "asc" | "desc" | "custom";
+// "asc"/"desc" sort by the measure's value (Tableau's "sort by field"); the
+// "axis-*" variants sort by the category/dimension itself — numerically when
+// every value parses as a number (e.g. a Year column), lexicographically
+// otherwise — matching Tableau/PowerBI's separate "sort axis" control.
+export type SortOrder = "none" | "asc" | "desc" | "axis-asc" | "axis-desc" | "custom";
 
 export type ColorVisionMode = "normal" | "deuteranomaly" | "protanomaly" | "tritanomaly" | "grayscale";
 
@@ -105,10 +109,19 @@ export interface MarksConfig {
   xAxisTitle?: string;
   yAxisTitle?: string;
   showLegend?: boolean;
-  /** Comparison/composition families: order categories by value. */
+  /** Comparison/composition families: order categories by value. For
+   *  matrix/highlight-table/heatmap this orders the ROW axis (Columns
+   *  shelf); the COLUMN axis (Color shelf's pivot) is ordered separately
+   *  by columnSortOrder below — the two axes are independent, like
+   *  Tableau/PowerBI's separate row/column sort on a crosstab. */
   sortOrder?: SortOrder;
   /** Explicit category order, used when sortOrder === "custom". */
   customSortValues?: string[];
+  /** matrix/highlight-table/heatmap only: orders the COLUMN axis (the
+   *  Color-shelf pivot), independent of sortOrder's row ordering. */
+  columnSortOrder?: SortOrder;
+  /** Explicit column order, used when columnSortOrder === "custom". */
+  customColumnSortValues?: string[];
   /** Line / dual-line / combo / stacked-area: curve smoothing (0-1). */
   smoothing?: number;
   /** Histogram: number of bins. */

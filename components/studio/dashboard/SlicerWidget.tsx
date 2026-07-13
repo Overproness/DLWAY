@@ -36,7 +36,8 @@ export function SlicerWidget({ widget, records, onSelectionChange }: SlicerWidge
     if (!fieldId || !records || !isRange) return null;
     const nums = records.map((r) => Number(r[fieldId])).filter((n) => !isNaN(n));
     if (nums.length === 0) return null;
-    return { min: Math.min(...nums), max: Math.max(...nums) };
+    const allIntegers = nums.every((n) => Number.isInteger(n));
+    return { min: Math.min(...nums), max: Math.max(...nums), allIntegers };
   }, [fieldId, records, isRange]);
 
   const filteredValues = query.trim()
@@ -63,20 +64,59 @@ export function SlicerWidget({ widget, records, onSelectionChange }: SlicerWidge
       );
     }
     const [lo, hi] = selection.length === 2 ? (selection as number[]) : [range.min, range.max];
+    const span = range.max - range.min;
+    const step = range.allIntegers ? Math.max(1, Math.round(span / 100)) : span / 100 || 1;
+    const fmt = (n: number) => (range.allIntegers ? Math.round(n).toLocaleString() : (Math.round(n * 100) / 100).toLocaleString());
+    const clamp = (n: number) => Math.min(range.max, Math.max(range.min, n));
+
     return (
       <div className="h-full flex flex-col justify-center gap-3 p-4">
-        <div className="text-[11px] font-medium text-center">{field.name}</div>
+        <div className="text-[11px] font-medium text-center truncate" title={field.name}>
+          {field.name}
+        </div>
+
+        <div className="flex items-center justify-between text-[9px] text-muted-foreground/60 px-0.5">
+          <span>Min {fmt(range.min)}</span>
+          <span>Max {fmt(range.max)}</span>
+        </div>
+
         <Slider
           value={[lo, hi]}
           min={range.min}
           max={range.max}
-          step={(range.max - range.min) / 100 || 1}
+          step={step}
           onValueChange={(v) => onSelectionChange(v)}
+          className="[&_[role=slider]]:cursor-grab [&_[role=slider]]:active:cursor-grabbing"
         />
-        <div className="flex items-center justify-between text-[10px] text-muted-foreground">
-          <span>{Math.round(lo * 100) / 100}</span>
-          <span>{Math.round(hi * 100) / 100}</span>
+
+        <div className="flex items-center gap-1.5 justify-center">
+          <Input
+            type="number"
+            className="h-6 w-20 text-[10px] text-center px-1"
+            value={fmt(lo).replace(/,/g, "")}
+            min={range.min}
+            max={hi}
+            step={step}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              if (!isNaN(v)) onSelectionChange([clamp(Math.min(v, hi)), hi]);
+            }}
+          />
+          <span className="text-[10px] text-muted-foreground shrink-0">to</span>
+          <Input
+            type="number"
+            className="h-6 w-20 text-[10px] text-center px-1"
+            value={fmt(hi).replace(/,/g, "")}
+            min={lo}
+            max={range.max}
+            step={step}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              if (!isNaN(v)) onSelectionChange([lo, clamp(Math.max(v, lo))]);
+            }}
+          />
         </div>
+
         <Button size="sm" variant="ghost" className="h-5 text-[10px] self-center" onClick={() => onSelectionChange([])}>
           Reset
         </Button>

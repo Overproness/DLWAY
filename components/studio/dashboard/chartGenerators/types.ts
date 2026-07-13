@@ -32,9 +32,14 @@ export interface VisualChartConfig {
   yAxisTitle?: string;
   /** Whether to render the series legend (default true when there are multiple series). */
   showLegend?: boolean;
-  sortOrder?: "none" | "asc" | "desc" | "custom";
+  sortOrder?: "none" | "asc" | "desc" | "axis-asc" | "axis-desc" | "custom";
   /** Explicit category order, used when sortOrder === "custom". */
   customSortValues?: string[];
+  /** matrix/highlight-table/heatmap only: orders the COLUMN axis (the
+   *  Color-shelf pivot), independent of sortOrder's row ordering. */
+  columnSortOrder?: "none" | "asc" | "desc" | "axis-asc" | "axis-desc" | "custom";
+  /** Explicit column order, used when columnSortOrder === "custom". */
+  customColumnSortValues?: string[];
   /** Line / dual-line / combo / stacked-area: curve smoothing (0-1). */
   smoothing?: number;
   /** Histogram: number of bins. */

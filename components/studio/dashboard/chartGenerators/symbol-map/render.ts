@@ -1,4 +1,5 @@
 import { paletteSnippet, fmtSnippet, tooltipDiv, TEXT_DIM, TEXT_BRIGHT, BORDER } from "../shared/theme";
+import { applySortOrder } from "../shared/dataOps";
 import type { ChartDataRow } from "../types";
 import type { SymbolMapChartConfig } from "./types";
 
@@ -9,8 +10,14 @@ import type { SymbolMapChartConfig } from "./types";
 export function buildSymbolMapCode(data: ChartDataRow[], cfg: SymbolMapChartConfig): string {
   const keyLon = cfg.measureKeys[0];
   if (!keyLon) return `// Symbol map needs at least one measure (longitude)`;
+
+  data = applySortOrder(data, keyLon, cfg.sortOrder, cfg.customSortValues);
+
   const keyLat = cfg.measureKeys[1] ?? null;
-  const keySize = cfg.measureKeys[2] ?? null;
+  // Size shelf (cfg.sizeKey) is the primary source, matching every other
+  // bubble-encoded chart (scatter, packed-bubble); measureKeys[2] is a
+  // fallback for widgets built before the dedicated Size well existed.
+  const keySize = cfg.sizeKey ?? cfg.measureKeys[2] ?? null;
 
   const op = (cfg.opacity ?? 90) / 100;
   const showLabels = cfg.showLabels ?? false;

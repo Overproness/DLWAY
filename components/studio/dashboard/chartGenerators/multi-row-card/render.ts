@@ -1,11 +1,14 @@
 import { fmtSnippet, TEXT_DIM, TEXT_BRIGHT, BORDER } from "../shared/theme";
 import { htmlRootSnippet } from "../shared/html";
+import { applySortOrder } from "../shared/dataOps";
 import type { ChartDataRow } from "../types";
 import type { MultiRowCardChartConfig } from "./types";
 
 export function buildMultiRowCardCode(data: ChartDataRow[], cfg: MultiRowCardChartConfig): string {
   const keys = cfg.measureKeys.slice(0, 3);
   if (keys.length === 0) return `// Multi-row card needs at least one measure`;
+
+  data = applySortOrder(data, keys, cfg.sortOrder, cfg.customSortValues);
 
   return `
 ${fmtSnippet}

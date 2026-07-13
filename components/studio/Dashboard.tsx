@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, useEffect } from "react";
+import { useState, useCallback, useMemo, useEffect, useRef } from "react";
 import { Download, Copy, X, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toPng } from "html-to-image";
@@ -28,6 +28,7 @@ import { DEFAULT_MARKS, createDashboardPage, createFilterId, createShelfState, c
 import { augmentRecordsWithCalculatedFields, calculatedFieldColumnId } from "./dashboard/calculatedFields";
 import { aggregateValues } from "./dashboard/aggFns";
 import { ParametersPanel } from "./dashboard/ParametersPanel";
+import { getShelfSlots, SIZE_CHART_TYPES } from "./dashboard/shelfConfig";
 import {
   aggregateCursorDataset,
   AggregateResult,
@@ -37,6 +38,7 @@ import { useAccountStore } from "@/lib/account-store";
 import { applyRowFilters, applyTopNFilters, conditionsForWidget, getDistinctValues } from "./dashboard/filterEngine";
 import { FiltersShelf } from "./dashboard/FiltersShelf";
 import { BookmarksPanel } from "./dashboard/BookmarksPanel";
+import { loadDashboardDocument, saveDashboardDocument } from "@/lib/dashboard-store";
 
 function inlineToShared(
   source: Extract<DataSource, { access: "inline" }>,
@@ -78,6 +80,98 @@ function detectColType(
   return "str";
 }
 
+/** Year-like integer columns (e.g. "year", or a plain 4-digit-year column
+ *  regardless of name) read as fully numeric via detectColType, but they're
+ *  a category/date axis, not something to SUM — Tableau/Power BI both treat
+ *  them as a discrete field by default. Caught here so e.g. Gapminder's
+ *  "year" lands in Dimensions and can be dropped straight onto a Columns/
+ *  Rows well without the user having to manually flip its type first. */
+function looksLikeYearColumn(dataset: SharedDataset, header: string): boolean {
+  if (/\byear\b/i.test(header)) return true;
+  const vals = dataset.records.map((r) => r[header]).filter((v) => v !== "" && v != null);
+  if (vals.length === 0) return false;
+  return vals.every((v) => {
+    const n = Number(v);
+    return Number.isInteger(n) && n >= 1000 && n <= 2100;
+  });
+}
+
+// ── PNG export helpers ────────────────────────────────────────────────────
+// Each chart tile renders inside a sandboxed, cross-origin iframe (see
+// ChartArea.tsx's <iframe sandbox="allow-scripts">, deliberately without
+// allow-same-origin so generated D3 code can never touch the parent page).
+// html-to-image (used for the rest of the canvas — widget chrome, native
+// controls like Slicer/Button) can't rasterize a cross-origin iframe's
+// content at all; that's the browser's same-origin policy, not something a
+// library option can work around. So each iframe is asked directly (via
+// postMessage) to hand back its own content as a self-contained SVG image —
+// see ChartArea.tsx's "dlway-capture" listener — which is then drawn on top
+// of the base screenshot at that iframe's exact on-canvas position.
+interface ChartCapture {
+  dataUrl: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+function requestChartCapture(iframe: HTMLIFrameElement, canvasRect: DOMRect): Promise<ChartCapture | null> {
+  const win = iframe.contentWindow;
+  if (!win) return Promise.resolve(null);
+  const rect = iframe.getBoundingClientRect();
+  return new Promise((resolve) => {
+    const onMessage = (e: MessageEvent) => {
+      if (e.source !== win) return;
+      const data = e.data as { source?: string; type?: string; dataUrl?: string } | undefined;
+      if (data?.source !== "dlway-chart" || data?.type !== "capture-result") return;
+      clearTimeout(timer);
+      window.removeEventListener("message", onMessage);
+      resolve(
+        data.dataUrl
+          ? { dataUrl: data.dataUrl, x: rect.left - canvasRect.left, y: rect.top - canvasRect.top, width: rect.width, height: rect.height }
+          : null,
+      );
+    };
+    const timer = setTimeout(() => {
+      window.removeEventListener("message", onMessage);
+      resolve(null);
+    }, 2000);
+    window.addEventListener("message", onMessage);
+    win.postMessage("dlway-capture", "*");
+  });
+}
+
+function loadImageElement(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("Image failed to load"));
+    img.src = src;
+  });
+}
+
+async function compositeChartCaptures(
+  base: HTMLImageElement,
+  captures: ChartCapture[],
+  scale: number,
+): Promise<string> {
+  const canvas = document.createElement("canvas");
+  canvas.width = base.width;
+  canvas.height = base.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return base.src;
+  ctx.drawImage(base, 0, 0);
+  for (const capture of captures) {
+    try {
+      const img = await loadImageElement(capture.dataUrl);
+      ctx.drawImage(img, capture.x * scale, capture.y * scale, capture.width * scale, capture.height * scale);
+    } catch {
+      // Leave this tile's blank area from the base screenshot as-is.
+    }
+  }
+  return canvas.toDataURL("image/png");
+}
+
 const CANVAS_ID = "dashboard-canvas";
 
 // Chart types whose natural unit is a raw row (a point, a value, a distribution)
@@ -92,19 +186,31 @@ const ROW_LEVEL_CHART_TYPES = new Set([
   "histogram",
   "packed-bubble",
 ]);
+// card/kpi/gauge have no Columns well at all (shelfConfig.ts) — a single
+// aggregate value/target, summed (or averaged/etc. per measure) across every
+// row regardless of grouping. Handled separately from ROW_LEVEL_CHART_TYPES
+// below since that path samples to ROW_LEVEL_SAMPLE_SIZE raw rows, which
+// would silently truncate a KPI/gauge total on a dataset bigger than the cap.
+const NO_DIMENSION_CHART_TYPES = new Set(["card", "kpi", "gauge"]);
 const ROW_LEVEL_SAMPLE_SIZE = 5000;
 
-// Chart types that plot individual points/bubbles and can use a Size shelf.
-const SIZE_CHART_TYPES = new Set(["scatter", "scatter-plot", "packed-bubble"]);
-// Marker-shape encoding only makes sense for position-based marks — packed
-// bubbles are always circles by construction (d3.pack()).
-const SHAPE_CHART_TYPES = new Set(["scatter", "scatter-plot"]);
 
 interface DashboardViewProps {
   dataRegistry: DataRegistry;
 }
 
 export function DashboardView({ dataRegistry }: DashboardViewProps) {
+  // ── Persistence — restore a previously-saved dashboard for this project, if
+  // any (see lib/dashboard-store.ts). NOT read via a useState lazy initializer:
+  // this component is server-rendered for the initial HTML (it's "use client"
+  // but still SSR'd, per Next.js default), and localStorage doesn't exist on
+  // the server — a lazy initializer reading it would make the very first
+  // client render's state differ from what the server sent, which is exactly
+  // a React hydration mismatch. So every piece of state below still starts at
+  // the same SSR-safe default it always did, and gets hydrated afterward in
+  // an effect further down (which only ever runs client-side, after mount —
+  // by definition too late to affect the server-rendered HTML).
+
   // ── Multi-dashboard pages ────────────────────────────────────────────────────
   // Each page owns its own widgets + filters; everything else (dataset cache,
   // aggregation cache, field-type overrides) is shared across pages since it's
@@ -409,6 +515,58 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     setCalculatedFields((prev) => prev.filter((c) => c.id !== id));
   }, []);
 
+  // ── Persistence — restore + autosave the whole dashboard with the project ──
+  // See lib/dashboard-store.ts for where this actually lives (a project
+  // asset, mirrored to .dlway/visualizations/dashboard.json for disk-backed
+  // folders). Every piece of state above starts at its SSR-safe default
+  // (blank single page, no filters/bookmarks/etc.) — deliberately NOT read
+  // from localStorage in a useState lazy initializer, because this component
+  // is server-rendered for the initial HTML (it's "use client" but still
+  // SSR'd) and localStorage doesn't exist on the server. Reading it in an
+  // initializer would make the client's first render produce different
+  // output than what the server sent, i.e. a hydration mismatch. Loading it
+  // here instead, in an effect that only ever runs client-side after mount,
+  // is the correct place for exactly that reason.
+  useEffect(() => {
+    const doc = loadDashboardDocument();
+    if (!doc) return;
+    /* eslint-disable react-hooks/set-state-in-effect -- restoring client-only
+       persisted state post-mount (see the comment above); not something the
+       component could compute during its own render without breaking SSR. */
+    setPages(doc.pages);
+    setActivePageId(doc.activePageId && doc.pages.some((p) => p.id === doc.activePageId) ? doc.activePageId : doc.pages[0].id);
+    setGlobalFilters(doc.globalFilters ?? []);
+    setBookmarks(doc.bookmarks ?? []);
+    setParameters(doc.parameters ?? []);
+    setFieldTypeOverrides(doc.fieldTypeOverrides ?? {});
+    setCalculatedFields(doc.calculatedFields ?? []);
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, []);
+
+  const skipNextAutosaveRef = useRef(true);
+  useEffect(() => {
+    if (skipNextAutosaveRef.current) {
+      // Skip the save that would otherwise fire immediately on mount, before
+      // the hydration effect above has had a chance to load anything (its
+      // setState calls land on the NEXT render, re-firing this effect with
+      // the real data — this only skips the very first, pre-hydration pass).
+      skipNextAutosaveRef.current = false;
+      return;
+    }
+    const timer = setTimeout(() => {
+      saveDashboardDocument({
+        pages,
+        activePageId,
+        globalFilters,
+        bookmarks,
+        parameters,
+        calculatedFields,
+        fieldTypeOverrides,
+      });
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [pages, activePageId, globalFilters, bookmarks, parameters, calculatedFields, fieldTypeOverrides]);
+
   // ── Multi-dataset cache ──────────────────────────────────────────────────────
   const [datasetCache, setDatasetCache] = useState<
     Record<string, SharedDataset>
@@ -554,8 +712,10 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     : null;
 
   // Build dimensions/measures from the selected widget's dataset (for the FieldList).
-  // Numeric-but-categorical columns (e.g. "Year") auto-detect as measures; users can
-  // flip them via fieldTypeOverrides (FieldList's convert button).
+  // Year-like numeric columns auto-detect as dimensions (looksLikeYearColumn);
+  // any other numeric-but-categorical column still lands as a measure by
+  // default — users can flip either way via fieldTypeOverrides (FieldList's
+  // convert button).
   const { activeDimensions, activeMeasures } = useMemo(() => {
     if (!selectedDataset || !selectedWidget?.datasetId)
       return { activeDimensions: [] as Field[], activeMeasures: [] as Field[] };
@@ -564,7 +724,8 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     const meas: Field[] = [];
     selectedDataset.headers.forEach((h) => {
       const override = fieldTypeOverrides[`${datasetId}:${h}`];
-      const t = override ?? (detectColType(selectedDataset, h) === "float64" ? "measure" : "dimension");
+      const autoIsMeasure = detectColType(selectedDataset, h) === "float64" && !looksLikeYearColumn(selectedDataset, h);
+      const t = override ?? (autoIsMeasure ? "measure" : "dimension");
       if (t === "measure") meas.push({ name: h, type: "measure", id: h });
       else dims.push({ name: h, type: "dimension", id: h });
     });
@@ -820,10 +981,30 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
 
       const conditions = effectiveConditionsFor(widget);
 
-      // No dimension in Columns — only row-level chart types (scatter, histogram,
-      // boxplot, packed-bubble) can render this: one mark per raw record instead
-      // of one mark per dimension member. Everything else still needs a dimension.
+      // No dimension in Columns — card/kpi/gauge have no Columns well at all
+      // (single aggregate value/target over the whole dataset); row-level
+      // chart types (scatter, histogram, packed-bubble) render one mark per
+      // raw record instead. Everything else still needs a dimension.
       if (!groupByField) {
+        if (NO_DIMENSION_CHART_TYPES.has(widget.chartType)) {
+          const ds = widget.datasetId ? datasetCache[widget.datasetId] : null;
+          if (!ds) {
+            return { chartData: [], measureKeys: measureFields, hasConfig: false };
+          }
+          const dsRecords = augmentRecordsWithCalculatedFields(
+            ds.records,
+            calculatedFields.filter((cf) => cf.datasetId === widget.datasetId),
+          );
+          const filteredRecords = applyRowFilters(dsRecords, conditions);
+          const vals: Record<string, number> = {};
+          measureFields.forEach((m) => {
+            vals[m] = aggregateValues(
+              filteredRecords.map((row) => Number(row[m]) || 0),
+              aggFor(m),
+            );
+          });
+          return { chartData: [{ name: "Total", ...vals }], measureKeys: measureFields, hasConfig: true };
+        }
         if (!ROW_LEVEL_CHART_TYPES.has(widget.chartType)) {
           return { chartData: [], measureKeys: measureFields, hasConfig: false };
         }
@@ -1040,10 +1221,37 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     const node = document.getElementById(CANVAS_ID);
     if (!node) return;
     try {
-      const dataUrl = await toPng(node, { backgroundColor: "#0f1117" });
+      // skipFonts avoids html-to-image scanning every stylesheet in the
+      // document to embed web fonts — including cross-origin ones it has no
+      // CORS access to (Google Fonts, the Monaco editor CDN CSS, VSCode's
+      // codicon font), which throws a SecurityError reading `cssRules` and
+      // was breaking the export entirely. The dashboard canvas itself only
+      // ever uses system/UI fonts, so there's nothing worth embedding anyway.
+      // backgroundColor reads the canvas's own computed background instead
+      // of a hardcoded color, so the export matches the app's actual
+      // light/dark theme rather than always exporting on a dark fill.
+      const backgroundColor = getComputedStyle(node).backgroundColor || undefined;
+      const canvasRect = node.getBoundingClientRect();
+
+      // Ask every chart iframe for its own content in parallel with the base
+      // screenshot — see the ChartCapture helpers above for why this is
+      // necessary (html-to-image can't see inside them at all).
+      const iframes = Array.from(node.querySelectorAll("iframe"));
+      const [baseDataUrl, captureResults] = await Promise.all([
+        toPng(node, { backgroundColor, skipFonts: true }),
+        Promise.all(iframes.map((iframe) => requestChartCapture(iframe, canvasRect))),
+      ]);
+      const captures = captureResults.filter((c): c is ChartCapture => c !== null);
+
+      const base = await loadImageElement(baseDataUrl);
+      // toPng renders at devicePixelRatio by default, so its output pixel
+      // size doesn't match the CSS-pixel rects captures were measured in.
+      const scale = base.width / (canvasRect.width || base.width);
+      const finalDataUrl = captures.length ? await compositeChartCaptures(base, captures, scale) : baseDataUrl;
+
       const link = document.createElement("a");
       link.download = "dashboard.png";
-      link.href = dataUrl;
+      link.href = finalDataUrl;
       link.click();
     } catch (error) {
       console.error("Export failed:", error);
@@ -1187,85 +1395,19 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           }}
         >
           <div className="border-b border-studio-border bg-studio-panel">
-            <div className="border-b border-studio-border">
-              <Shelf
-                label="Columns"
-                shelfRole="columns"
-                fields={selectedWidget?.shelves.columns ?? []}
-                onDrop={(f, origin) => handleShelfDrop("columns", f, origin)}
-                onRemove={(id) => handleShelfRemove("columns", id)}
-                onChangeAgg={handleShelfAggChange}
-              />
-            </div>
-            <div className="border-b border-studio-border">
-              <Shelf
-                label="Rows"
-                shelfRole="rows"
-                fields={selectedWidget?.shelves.rows ?? []}
-                onDrop={(f, origin) => handleShelfDrop("rows", f, origin)}
-                onRemove={(id) => handleShelfRemove("rows", id)}
-                onChangeAgg={handleShelfAggChange}
-              />
-            </div>
-            <div className="border-b border-studio-border">
-              <Shelf
-                label="Color"
-                shelfRole="color"
-                fields={selectedWidget?.shelves.color ?? []}
-                onDrop={(f, origin) => handleShelfDrop("color", f, origin)}
-                onRemove={(id) => handleShelfRemove("color", id)}
-                onChangeAgg={handleShelfAggChange}
-                // Scatter/bubble can color by a measure (diverging gradient) or a
-                // dimension (categorical legend); every other chart type's Color
-                // shelf drives a categorical pivot, so it only accepts dimensions.
-                acceptType={selectedWidget && SIZE_CHART_TYPES.has(selectedWidget.chartType) ? "any" : "dimension"}
-              />
-            </div>
-            {selectedWidget && SIZE_CHART_TYPES.has(selectedWidget.chartType) && (
-              <div className="border-b border-studio-border">
+            {getShelfSlots(selectedWidget?.chartType).map((slot) => (
+              <div key={slot.role} className="border-b border-studio-border" title={slot.hint}>
                 <Shelf
-                  label="Size"
-                  shelfRole="size"
-                  fields={selectedWidget?.shelves.size ?? []}
-                  onDrop={(f, origin) => handleShelfDrop("size", f, origin)}
-                  onRemove={(id) => handleShelfRemove("size", id)}
+                  label={slot.label}
+                  shelfRole={slot.role}
+                  fields={selectedWidget?.shelves[slot.role] ?? []}
+                  onDrop={(f, origin) => handleShelfDrop(slot.role, f, origin)}
+                  onRemove={(id) => handleShelfRemove(slot.role, id)}
                   onChangeAgg={handleShelfAggChange}
-                  acceptType="measure"
+                  acceptType={slot.acceptType}
                 />
               </div>
-            )}
-            {selectedWidget && SHAPE_CHART_TYPES.has(selectedWidget.chartType) && (
-              <div className="border-b border-studio-border">
-                <Shelf
-                  label="Shape"
-                  shelfRole="shape"
-                  fields={selectedWidget?.shelves.shape ?? []}
-                  onDrop={(f, origin) => handleShelfDrop("shape", f, origin)}
-                  onRemove={(id) => handleShelfRemove("shape", id)}
-                  acceptType="dimension"
-                />
-              </div>
-            )}
-            <div className="border-b border-studio-border">
-              <Shelf
-                label="Detail"
-                shelfRole="detail"
-                fields={selectedWidget?.shelves.detail ?? []}
-                onDrop={(f, origin) => handleShelfDrop("detail", f, origin)}
-                onRemove={(id) => handleShelfRemove("detail", id)}
-                acceptType="dimension"
-              />
-            </div>
-            <div className="border-b border-studio-border">
-              <Shelf
-                label="Tooltip"
-                shelfRole="tooltip"
-                fields={selectedWidget?.shelves.tooltip ?? []}
-                onDrop={(f, origin) => handleShelfDrop("tooltip", f, origin)}
-                onRemove={(id) => handleShelfRemove("tooltip", id)}
-                onChangeAgg={handleShelfAggChange}
-              />
-            </div>
+            ))}
           </div>
         </div>
 
@@ -1514,6 +1656,11 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                   const dimField = selectedWidget?.shelves.columns.find((f) => f.type === "dimension")?.id;
                   if (!dimField || !selectedDatasetAugmented) return [];
                   return getDistinctValues(selectedDatasetAugmented.records, dimField, 500);
+                })()}
+                columnSortFieldValues={(() => {
+                  const colorField = selectedWidget?.shelves.color[0]?.id;
+                  if (!colorField || !selectedDatasetAugmented) return [];
+                  return getDistinctValues(selectedDatasetAugmented.records, colorField, 500);
                 })()}
                 bookmarks={bookmarks}
                 customBackground={selectedWidget?.customBackground}

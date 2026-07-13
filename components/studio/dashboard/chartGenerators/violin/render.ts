@@ -1,5 +1,6 @@
 import { cartesianFrameSnippet, bandPaddingFromBarSize } from "../shared/cartesian";
 import { TEXT_BRIGHT, TEXT_DIM, BORDER } from "../shared/theme";
+import { applySortOrder } from "../shared/dataOps";
 import type { ChartDataRow } from "../types";
 import type { ViolinChartConfig } from "./types";
 
@@ -46,6 +47,9 @@ export function buildViolinCode(
   const showTooltip = cfg.showTooltip ?? true;
   const groupField = cfg.rawGroupByField;
   const degenerate = !groupField || rawRecords.length === 0;
+
+  // Determines category (x-axis) order below.
+  data = applySortOrder(data, key, cfg.sortOrder, cfg.customSortValues);
 
   const groups: Record<string, number[]> = {};
   if (!degenerate) {

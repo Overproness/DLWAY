@@ -1920,6 +1920,36 @@ export function CodeEditorView({
         // browser-backed manifest remains the fallback in that case.
       }
     };
+    // Dashboard visualizations are serializable too; mirror them to their own
+    // file under .dlway/visualizations/ the same way the project manifest is
+    // mirrored to .dlway/project.json above — see lib/dashboard-store.ts.
+    const onWriteVisualization = async (e: Event) => {
+      const detail = (e as CustomEvent).detail as
+        | { projectId?: string; fileName?: string; content?: string }
+        | undefined;
+      const fileName = detail?.fileName?.replace(/[^a-zA-Z0-9._-]/g, "_");
+      if (!detail?.projectId || !fileName || detail.content == null || !rootDirHandleRef.current) {
+        return;
+      }
+      try {
+        const metadataDir = await rootDirHandleRef.current.getDirectoryHandle(
+          ".dlway",
+          { create: true },
+        );
+        const visualsDir = await metadataDir.getDirectoryHandle("visualizations", {
+          create: true,
+        });
+        const fileHandle = await visualsDir.getFileHandle(fileName, {
+          create: true,
+        });
+        const writable = await fileHandle.createWritable();
+        await writable.write(detail.content);
+        await writable.close();
+      } catch {
+        // Browser permissions can be revoked after a folder is opened. The
+        // browser-backed project asset remains the fallback in that case.
+      }
+    };
     // Source control applies file changes (checkout / discard / pull)
     const onApplyChanges = async (e: Event) => {
       const { files, deletions } = (e as CustomEvent).detail as {
@@ -1976,6 +2006,7 @@ export function CodeEditorView({
       "studio:writeProjectManifest",
       onWriteProjectManifest,
     );
+    window.addEventListener("studio:writeVisualization", onWriteVisualization);
     return () => {
       window.removeEventListener("studio:saveFile", onSave);
       window.removeEventListener("studio:saveAll", onSaveAll);
@@ -2001,6 +2032,7 @@ export function CodeEditorView({
         "studio:writeProjectManifest",
         onWriteProjectManifest,
       );
+      window.removeEventListener("studio:writeVisualization", onWriteVisualization);
     };
   }, [
     openTabs,
