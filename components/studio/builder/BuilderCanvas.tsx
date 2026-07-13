@@ -72,29 +72,30 @@ import {
 const MINI_W = 200;
 const MINI_H = 140;
 
-// Category → hex color mapping for minimap SVG rects
-const MINIMAP_NODE_COLORS: Record<string, string> = {
-  input: "#6366f1",
-  dense: "#3b82f6",
-  conv1d: "#06b6d4",
-  conv2d: "#06b6d4",
-  conv3d: "#06b6d4",
-  maxpooling1d: "#8b5cf6",
-  maxpooling2d: "#8b5cf6",
-  averagepooling2d: "#8b5cf6",
-  flatten: "#f59e0b",
-  dropout: "#64748b",
-  batchnorm: "#10b981",
-  lstm: "#ec4899",
-  gru: "#ec4899",
-  embedding: "#f97316",
-  attention: "#a855f7",
-  output: "#22c55e",
-  default: "#94a3b8",
+// Category → hex color mapping for minimap SVG rects (SVG fill needs an actual
+// color value, not a Tailwind class). Kept in sync with layerRegistry.ts's
+// `catColor` category palette so the minimap and the node/palette chips agree
+// on which hue represents which category, instead of two independent guesses.
+const MINIMAP_CATEGORY_COLORS: Record<string, string> = {
+  "Input/Output": "#3b82f6",
+  "Core": "hsl(var(--primary))",
+  "Convolutional": "#a855f7",
+  "Recurrent": "#f59e0b",
+  "Attention / Transformer": "#f43f5e",
+  "Normalization": "#ec4899",
+  "Regularization": "#f97316",
+  "Pooling": "#06b6d4",
+  "Activation": "#84cc16",
+  "Merge/Split": "#6366f1",
+  "Loss": "#ef4444",
+  "Optimizer": "#10b981",
+  "Utility": "#78716c",
 };
+const MINIMAP_DEFAULT_COLOR = "hsl(var(--muted-foreground))";
 
 function getMinimapColor(type: string): string {
-  return MINIMAP_NODE_COLORS[type] ?? MINIMAP_NODE_COLORS.default;
+  const category = getLayerDef(type)?.category;
+  return (category && MINIMAP_CATEGORY_COLORS[category]) || MINIMAP_DEFAULT_COLOR;
 }
 
 interface MinimapProps {
@@ -1238,6 +1239,7 @@ export function BuilderCanvas({
               size="icon"
               className="h-7 w-7"
               onClick={() => setZoom((z) => Math.max(0.2, z - 0.1))}
+              title="Zoom out"
             >
               <ZoomOut className="h-3.5 w-3.5" />
             </Button>
@@ -1249,6 +1251,7 @@ export function BuilderCanvas({
               size="icon"
               className="h-7 w-7"
               onClick={() => setZoom((z) => Math.min(3, z + 0.1))}
+              title="Zoom in"
             >
               <ZoomIn className="h-3.5 w-3.5" />
             </Button>
@@ -1450,8 +1453,8 @@ export function BuilderCanvas({
                     ? "border-red-500/40 text-red-400"
                     : getResourceStatus(modelEstimate.estimatedVRAMBytes, 0) ===
                         "yellow"
-                      ? "border-yellow-500/40 text-yellow-400"
-                      : "border-emerald-500/40 text-emerald-400"
+                      ? "border-warning/40 text-warning"
+                      : "border-success/40 text-success"
                 }`}
               >
                 {formatNumber(modelEstimate.totalParams)} params · ~
@@ -1820,7 +1823,7 @@ export function BuilderCanvas({
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <AlertTriangle className="h-5 w-5 text-yellow-400" />
+              <AlertTriangle className="h-5 w-5 text-warning" />
               Resource Warning
             </DialogTitle>
             <DialogDescription>
@@ -1842,9 +1845,9 @@ export function BuilderCanvas({
                   </span>
                 </div>
                 {modelEstimate.warnings.length > 0 && (
-                  <div className="bg-yellow-500/10 border border-yellow-500/20 rounded-md p-2.5 space-y-1">
+                  <div className="bg-warning/10 border border-warning/20 rounded-md p-2.5 space-y-1">
                     {modelEstimate.warnings.map((w, i) => (
-                      <p key={i} className="text-[11px] text-yellow-400">
+                      <p key={i} className="text-[11px] text-warning">
                         ⚠ {w}
                       </p>
                     ))}
@@ -1873,7 +1876,7 @@ export function BuilderCanvas({
             <Button
               size="sm"
               variant="outline"
-              className="border-yellow-500/30 text-yellow-400 hover:bg-yellow-500/10"
+              className="border-warning/30 text-warning hover:bg-warning/10"
               onClick={() => {
                 setShowResourceWarning(false);
                 const code = generateTFJSCode(

@@ -37,14 +37,14 @@ export function ImportQueue({
   if (!items.length) return null;
 
   return (
-    <div className="absolute bottom-3 right-3 z-40 flex w-72 flex-col gap-1.5">
+    <div className="absolute bottom-3 right-3 z-40 flex max-h-[60vh] w-72 flex-col gap-1.5 overflow-y-auto">
       {items.map((item) => (
         <div
           key={item.id}
           className="flex items-center gap-2 rounded-md border border-studio-border bg-studio-panel px-2.5 py-2 text-xs shadow-lg"
         >
           {item.status === "done" ? (
-            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success" />
           ) : item.status === "error" ? (
             <XCircle className="h-3.5 w-3.5 shrink-0 text-destructive" />
           ) : (
@@ -55,8 +55,8 @@ export function ImportQueue({
             <p className="truncate text-[10px] text-muted-foreground">
               {item.status === "error"
                 ? (item.error ?? "Import failed")
-                : item.status === "indexing" && item.progressRows
-                  ? `Indexing… ${item.progressRows.toLocaleString()} rows`
+                : (item.status === "indexing" || item.status === "parsing") && item.progressRows
+                  ? `${STAGE_LABEL[item.status]} ${item.progressRows.toLocaleString()} rows`
                   : STAGE_LABEL[item.status]}
             </p>
           </div>

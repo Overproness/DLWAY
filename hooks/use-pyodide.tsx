@@ -18,6 +18,12 @@ interface InstallPackagesResult {
   installed: string[];
 }
 
+export interface SyntaxCheckError {
+  line: number;
+  col: number;
+  message: string;
+}
+
 export function usePyodide() {
   const workerRef = useRef<Worker | null>(null);
   const [status, setStatus] = useState<PyodideStatus>("loading");
@@ -135,6 +141,30 @@ export function usePyodide() {
     []
   );
 
+  // Syntax-only check, deliberately independent of `status` — it must stay
+  // callable while status is "ready" without itself flipping status to
+  // "running" (that would misleadingly suggest code is executing, and would
+  // block a real Run from being gated on "ready" a moment later).
+  const checkSyntax = useCallback(
+    (code: string): Promise<SyntaxCheckError | null> => {
+      return new Promise((resolve) => {
+        if (!workerRef.current) {
+          resolve(null);
+          return;
+        }
+        const id = String(++runIdCounter.current);
+        const handler = (e: MessageEvent) => {
+          if (e.data.id !== id || e.data.type !== "syntax-check-result") return;
+          workerRef.current?.removeEventListener("message", handler);
+          resolve(e.data.error ?? null);
+        };
+        workerRef.current.addEventListener("message", handler);
+        workerRef.current.postMessage({ type: "check-syntax", code, id });
+      });
+    },
+    [],
+  );
+
   const stop = useCallback(() => {
     workerRef.current?.terminate();
     callbacksRef.current.forEach((cb) => {
@@ -146,5 +176,5 @@ export function usePyodide() {
     spawnWorker();
   }, [spawnWorker]);
 
-  return { status, runCode, installPackages, stop };
+  return { status, runCode, installPackages, checkSyntax, stop };
 }

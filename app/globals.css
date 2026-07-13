@@ -61,6 +61,8 @@
   --studio-line-number: 240 5% 70%;
   --success: 152 64% 38%;
   --success-foreground: 152 70% 14%;
+  --warning: 38 92% 50%;
+  --warning-foreground: 38 92% 16%;
 }
 
 .dark {
@@ -115,6 +117,8 @@
   --studio-line-number: 240 5% 36%;
   --success: 152 60% 44%;
   --success-foreground: 152 65% 82%;
+  --warning: 38 95% 58%;
+  --warning-foreground: 38 90% 85%;
 }
 
 /* ------------------------------------------------------------------
@@ -180,6 +184,9 @@
 
   --color-success: hsl(var(--success));
   --color-success-foreground: hsl(var(--success-foreground));
+
+  --color-warning: hsl(var(--warning));
+  --color-warning-foreground: hsl(var(--warning-foreground));
 
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-display: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;

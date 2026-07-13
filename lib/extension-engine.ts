@@ -422,3 +422,9 @@ export function applyExtensionEffects(monaco: any) {
   registerPrettier(monaco);
   syncAutoSave();
 }
+
+/** Whether a real formatter is registered and enabled for a Monaco language id
+ * (e.g. "javascript", "python") — for status-bar display, not a fake always-on check. */
+export function isFormatterAvailable(languageId: string): boolean {
+  return languageId in PRETTIER_PARSERS && isEnabled("prettier.prettier-vscode");
+}

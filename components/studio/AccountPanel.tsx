@@ -348,7 +348,7 @@ function TwoFactorSetupDialog({
           <>
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2">
-                <CheckCircle2 className="h-5 w-5 text-green-500" />
+                <CheckCircle2 className="h-5 w-5 text-success" />
                 Two-Factor Enabled
               </DialogTitle>
               <DialogDescription>
@@ -492,7 +492,7 @@ function SetPasswordDialog({
           <>
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2">
-                <CheckCircle2 className="h-5 w-5 text-green-500" />
+                <CheckCircle2 className="h-5 w-5 text-success" />
                 Password Set
               </DialogTitle>
               <DialogDescription>
@@ -854,7 +854,7 @@ export function AccountPanel() {
                   {svc.connected ? (
                     <Badge
                       variant="outline"
-                      className="text-[10px] text-green-400 border-green-400/30"
+                      className="text-[10px] text-success border-success/30"
                     >
                       Connected
                     </Badge>

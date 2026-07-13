@@ -1,6 +1,32 @@
 import { useState, useCallback, useMemo, useEffect } from "react";
-import { Download, Copy, X, Plus } from "lucide-react";
+import { Download, Copy, X, Plus, Pencil, Link2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogCancel,
+  AlertDialogAction,
+} from "@/components/ui/alert-dialog";
+import { buttonVariants } from "@/components/ui/button";
 import { toPng } from "html-to-image";
 import { FieldList } from "./dashboard/FieldList";
 import { Shelf } from "./dashboard/Shelf";
@@ -8,6 +34,7 @@ import { MarksPanel } from "./dashboard/MarksPanel";
 import { ChartTypePalette } from "./dashboard/ChartTypePalette";
 import { CanvasWidget } from "./dashboard/CanvasWidget";
 import { openCursorForSource } from "@/lib/dataHub/cursor";
+import { useTheme } from "@/hooks/use-theme";
 import type { DataSource, SharedDataset } from "@/lib/dataHub/types";
 import { DataHubCell, DataRegistry, CursorDataSource } from "@/lib/dataHub/types";
 import type {
@@ -37,6 +64,8 @@ import { useAccountStore } from "@/lib/account-store";
 import { applyRowFilters, applyTopNFilters, conditionsForWidget, getDistinctValues } from "./dashboard/filterEngine";
 import { FiltersShelf } from "./dashboard/FiltersShelf";
 import { BookmarksPanel } from "./dashboard/BookmarksPanel";
+
+const NO_DATASET = "__none__";
 
 function inlineToShared(
   source: Extract<DataSource, { access: "inline" }>,
@@ -105,6 +134,7 @@ interface DashboardViewProps {
 }
 
 export function DashboardView({ dataRegistry }: DashboardViewProps) {
+  const { resolvedTheme } = useTheme();
   // ── Multi-dashboard pages ────────────────────────────────────────────────────
   // Each page owns its own widgets + filters; everything else (dataset cache,
   // aggregation cache, field-type overrides) is shared across pages since it's
@@ -112,6 +142,13 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   const [pages, setPages] = useState<DashboardPage[]>(() => [createDashboardPage("Dashboard 1")]);
   const [activePageId, setActivePageId] = useState<string>(() => pages[0].id);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Dashboard-tab rename / drill-through-config / delete dialogs (replace
+  // window.prompt/window.confirm so they match the rest of the app's UI).
+  const [renameTarget, setRenameTarget] = useState<DashboardPage | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [drillthroughTarget, setDrillthroughTarget] = useState<DashboardPage | null>(null);
+  const [drillthroughValue, setDrillthroughValue] = useState("");
+  const [deletePageTarget, setDeletePageTarget] = useState<DashboardPage | null>(null);
   // Right rail tab — Format (MarksPanel) vs Filters (FiltersShelf), its own
   // dedicated pane instead of a cramped row squeezed under the shelves.
   const [rightPanelTab, setRightPanelTab] = useState<"format" | "filters">("format");
@@ -1040,7 +1077,12 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     const node = document.getElementById(CANVAS_ID);
     if (!node) return;
     try {
-      const dataUrl = await toPng(node, { backgroundColor: "#0f1117" });
+      // Matches --studio-bg's actual light/dark values (app/globals.css) — html-to-image
+      // rasterizes a cloned node and doesn't reliably resolve `var()` for this option,
+      // so the two theme colors are inlined rather than reading the CSS custom property.
+      const exportBackground =
+        resolvedTheme === "dark" ? "hsl(240, 10%, 3%)" : "hsl(240, 8%, 97%)";
+      const dataUrl = await toPng(node, { backgroundColor: exportBackground });
       const link = document.createElement("a");
       link.download = "dashboard.png";
       link.href = dataUrl;
@@ -1091,12 +1133,11 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
             Dataset
           </span>
-          <select
-            className="h-7 text-xs rounded border border-studio-border bg-studio-bg px-2 min-w-[160px]"
-            value={selectedWidget?.datasetId ?? ""}
+          <Select
+            value={selectedWidget?.datasetId ?? NO_DATASET}
             disabled={!selectedId}
-            onChange={(e) => {
-              const newId = e.target.value || null;
+            onValueChange={(value) => {
+              const newId = value === NO_DATASET ? null : value;
               if (!selectedId) return;
               updateWidget(selectedId, (w) => ({
                 ...w,
@@ -1105,16 +1146,21 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
               }));
             }}
           >
-            <option value="">No dataset</option>
-            {dataRegistry.sources.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-                {s.access === "cursor"
-                  ? ` (${s.totalRows.toLocaleString()} rows)`
-                  : ""}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger className="h-7 text-xs min-w-[160px]">
+              <SelectValue placeholder="No dataset" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={NO_DATASET}>No dataset</SelectItem>
+              {dataRegistry.sources.map((s) => (
+                <SelectItem key={s.id} value={s.id}>
+                  {s.name}
+                  {s.access === "cursor"
+                    ? ` (${s.totalRows.toLocaleString()} rows)`
+                    : ""}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           {selectedId &&
             selectedWidget?.datasetId &&
             loadingIds.has(selectedWidget.datasetId) && (
@@ -1398,23 +1444,28 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           {pages.map((page) => (
             <div
               key={page.id}
+              role="button"
+              tabIndex={0}
               className={`group flex items-center gap-1 rounded px-2 py-1 text-[11px] cursor-pointer shrink-0 ${
                 page.id === activePageId
                   ? "bg-primary/15 text-primary"
                   : "text-muted-foreground hover:bg-muted/50"
               }`}
               onClick={() => switchPage(page.id)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  switchPage(page.id);
+                }
+              }}
               onDoubleClick={() => {
-                const name = window.prompt("Rename dashboard", page.name);
-                if (name && name.trim()) renamePage(page.id, name.trim());
+                setRenameValue(page.name);
+                setRenameTarget(page);
               }}
               onContextMenu={(e) => {
                 e.preventDefault();
-                const fields = window.prompt(
-                  `Drill-through target field(s) for "${page.name}" — comma-separated, must match Columns dimensions used elsewhere. Leave blank to clear.`,
-                  (page.drillthroughFields ?? []).join(", "),
-                );
-                if (fields !== null) setDrillthroughFields(page.id, fields.split(",").map((f) => f.trim()).filter(Boolean));
+                setDrillthroughValue((page.drillthroughFields ?? []).join(", "));
+                setDrillthroughTarget(page);
               }}
               title="Double-click to rename · right-click to set as a drill-through target"
             >
@@ -1424,6 +1475,28 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                 </span>
               )}
               <span className="max-w-[10rem] truncate">{page.name}</span>
+              <button
+                className="opacity-0 group-hover:opacity-60 hover:!opacity-100 transition-opacity"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setRenameValue(page.name);
+                  setRenameTarget(page);
+                }}
+                title="Rename dashboard"
+              >
+                <Pencil className="h-3 w-3" />
+              </button>
+              <button
+                className="opacity-0 group-hover:opacity-60 hover:!opacity-100 transition-opacity"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setDrillthroughValue((page.drillthroughFields ?? []).join(", "));
+                  setDrillthroughTarget(page);
+                }}
+                title="Configure drill-through target"
+              >
+                <Link2 className="h-3 w-3" />
+              </button>
               <button
                 className="opacity-0 group-hover:opacity-60 hover:!opacity-100 transition-opacity"
                 onClick={(e) => {
@@ -1439,7 +1512,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                   className="opacity-0 group-hover:opacity-60 hover:!opacity-100 transition-opacity"
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (window.confirm(`Delete "${page.name}"?`)) removePage(page.id);
+                    setDeletePageTarget(page);
                   }}
                   title="Delete dashboard"
                 >
@@ -1457,6 +1530,112 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           </button>
         </div>
       </div>
+
+      {/* Rename dashboard */}
+      <Dialog
+        open={!!renameTarget}
+        onOpenChange={(open) => !open && setRenameTarget(null)}
+      >
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Rename dashboard</DialogTitle>
+          </DialogHeader>
+          <Input
+            value={renameValue}
+            onChange={(e) => setRenameValue(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && renameTarget && renameValue.trim()) {
+                renamePage(renameTarget.id, renameValue.trim());
+                setRenameTarget(null);
+              }
+            }}
+            autoFocus
+          />
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setRenameTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => {
+                if (renameTarget && renameValue.trim()) {
+                  renamePage(renameTarget.id, renameValue.trim());
+                }
+                setRenameTarget(null);
+              }}
+            >
+              Rename
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Configure drill-through target field(s) */}
+      <Dialog
+        open={!!drillthroughTarget}
+        onOpenChange={(open) => !open && setDrillthroughTarget(null)}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              Drill-through target — &quot;{drillthroughTarget?.name}&quot;
+            </DialogTitle>
+          </DialogHeader>
+          <p className="text-xs text-muted-foreground">
+            Comma-separated field name(s), matching Columns dimensions used elsewhere. Leave blank to clear.
+          </p>
+          <Input
+            value={drillthroughValue}
+            onChange={(e) => setDrillthroughValue(e.target.value)}
+            placeholder="e.g. region, product"
+            autoFocus
+          />
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setDrillthroughTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => {
+                if (drillthroughTarget) {
+                  setDrillthroughFields(
+                    drillthroughTarget.id,
+                    drillthroughValue.split(",").map((f) => f.trim()).filter(Boolean),
+                  );
+                }
+                setDrillthroughTarget(null);
+              }}
+            >
+              Save
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete dashboard confirmation */}
+      <AlertDialog
+        open={!!deletePageTarget}
+        onOpenChange={(open) => !open && setDeletePageTarget(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete &quot;{deletePageTarget?.name}&quot;?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This can&apos;t be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (deletePageTarget) removePage(deletePageTarget.id);
+                setDeletePageTarget(null);
+              }}
+              className={buttonVariants({ variant: "destructive" })}
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Right rail — Format (MarksPanel) / Filters (FiltersShelf) tabs, width animates in/out */}
       <div

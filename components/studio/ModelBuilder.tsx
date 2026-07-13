@@ -1,8 +1,18 @@
 import { useCallback, useState } from "react";
+import { toast } from "sonner";
 import { BuilderCanvas } from "./builder/BuilderCanvas";
 import { openCursorForSource } from "@/lib/dataHub/cursor";
 import type { DataHubCell, DataSource, DataRegistry } from "@/lib/dataHub/types";
 import { upsertAsset, setActiveAsset } from "@/lib/project-store";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+
+const NO_DATASET = "__none__";
 
 // Cap on how many rows a cursor dataset materializes into — enough for real
 // training without pulling an arbitrarily large file fully into memory.
@@ -41,8 +51,8 @@ export function ModelBuilderView({
         }
       : null;
 
-  const handleDatasetChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const newId = e.target.value || null;
+  const handleDatasetChange = (value: string) => {
+    const newId = value === NO_DATASET ? null : value;
     onDataRegistryChange((prev) => ({ ...prev, activeId: newId }));
   };
 
@@ -99,6 +109,10 @@ export function ModelBuilderView({
         activeId: id,
       }));
       setActiveAsset("datasetId", id);
+    } catch (err) {
+      toast.error(
+        `Could not materialize sample: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setMaterializing(false);
     }
@@ -111,24 +125,28 @@ export function ModelBuilderView({
         <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
           Dataset
         </span>
-        <select
-          className="h-7 text-xs rounded border border-studio-border bg-studio-bg px-2 min-w-[160px]"
-          value={activeSource?.id ?? ""}
-          onChange={handleDatasetChange}
+        <Select
+          value={activeSource?.id ?? NO_DATASET}
+          onValueChange={handleDatasetChange}
         >
-          <option value="">No dataset</option>
-          {dataRegistry.sources.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-              {s.access === "cursor"
-                ? ` (${s.totalRows.toLocaleString()} rows, sampled)`
-                : ""}
-            </option>
-          ))}
-        </select>
+          <SelectTrigger className="h-7 text-xs min-w-[160px]">
+            <SelectValue placeholder="No dataset" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={NO_DATASET}>No dataset</SelectItem>
+            {dataRegistry.sources.map((s) => (
+              <SelectItem key={s.id} value={s.id}>
+                {s.name}
+                {s.access === "cursor"
+                  ? ` (${s.totalRows.toLocaleString()} rows, sampled)`
+                  : ""}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
         {activeSource && activeSource.access === "cursor" && (
           <div className="flex items-center gap-2">
-            <span className="text-[10px] text-yellow-400">
+            <span className="text-[10px] text-warning">
               Large datasets can&apos;t be trained on directly —
             </span>
             <button
