@@ -112,6 +112,8 @@ interface BaseDataSourceFields {
   size?: number;
   addedAt: number;
   inferredSchema?: DatasetSchema;
+  /** Absent/undefined means "data_hub" (back-compat: sources created before this field existed). */
+  origin?: "data_hub" | "preprocessing_output";
 }
 
 /**

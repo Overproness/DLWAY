@@ -1,5 +1,10 @@
 // Side-effect imports only — each module calls registerTransform() on load.
 
+export * from "./combine/join";
+export * from "./combine/union";
+
+export * from "./row/filterRows";
+
 export * from "./structural/castType";
 export * from "./structural/pivot";
 export * from "./structural/melt";
@@ -8,14 +13,30 @@ export * from "./structural/dropEmptyRecords";
 export * from "./structural/asOfJoin";
 export * from "./structural/schemaDiscovery";
 export * from "./structural/promoteHeader";
+export * from "./structural/renameColumn";
+export * from "./structural/reorderColumns";
+export * from "./structural/columnSelect";
+export * from "./structural/splitColumn";
+export * from "./structural/mergeColumns";
+export * from "./structural/formatColumn";
+
+export * from "./row/sortRows";
+
+export * from "./aggregate/aggregateGroupBy";
+
+export * from "./derive/deriveColumn";
+
+export * from "./code/customCode";
 
 export * from "./cleaning/dropMissingRows";
+export * from "./cleaning/standardizeValues";
 export * from "./cleaning/imputeStatistic";
 export * from "./cleaning/deduplicateRows";
 export * from "./cleaning/imputeConstant";
 export * from "./cleaning/fillForwardBackward";
 export * from "./cleaning/outlierFlag";
 export * from "./cleaning/winsorize";
+export * from "./cleaning/outlierTreatment";
 export * from "./cleaning/bin";
 export * from "./cleaning/dropConstantColumns";
 export * from "./cleaning/fuzzyCluster";

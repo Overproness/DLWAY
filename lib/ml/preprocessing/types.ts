@@ -49,12 +49,39 @@ export type TransformCategory =
   | "featureEngineering"
   | "imaging"
   | "audio"
-  | "specialized";
+  | "specialized"
+  | "combine"
+  | "row"
+  | "aggregate"
+  | "derive"
+  | "code";
 
 // ── Params schema (for dynamic UI form generation) ────────────────────────────
 
 export interface ParamsFieldSchema {
-  type: "string" | "number" | "boolean" | "select" | "multiselect" | "columns";
+  type:
+    | "string"
+    | "number"
+    | "boolean"
+    | "select"
+    | "multiselect"
+    | "columns"
+    // Row-filter condition builder — {column, operator, value}[] (see transforms/row/filterRows.ts).
+    | "conditions"
+    // Join key column pairs — {left, right}[].
+    | "keyPairs"
+    // Sort keys — {column, direction}[] (sort_rows).
+    | "sortKeys"
+    // Standardize-values from→to groups — {fromValues, toValue}[].
+    | "mappings"
+    // Column rename pairs — {oldName, newName}[] (rename_column).
+    | "renames"
+    // Single-line expression input with column-name autocomplete (derive_column).
+    | "formula"
+    // Multi-line code editor (custom_code step).
+    | "code"
+    // Group-by aggregation specs — {column, function, outputName}[] (aggregate_group_by).
+    | "aggregations";
   label: string;
   description?: string;
   default?: unknown;
@@ -108,6 +135,13 @@ export interface Transform<
   readonly workerRequired: boolean;
   /** true = transform() is a no-op at inference time (SMOTE, splitting, etc.). */
   readonly trainingOnly: boolean;
+  /**
+   * true = this transform talks to a sandbox (Pyodide/JS) that lives in its own dedicated
+   * Web Worker and cannot be reached from inside preprocessing-worker.ts. PipelineRunner still
+   * executes it the same way; the caller (PrepFlowPanel) must run the whole pipeline on the
+   * main thread instead of dispatching to usePreprocessingWorker when any step sets this.
+   */
+  readonly mainThreadOnly?: boolean;
 
   /**
    * Computes statistics from training data.
@@ -125,6 +159,32 @@ export interface Transform<
 
   /** Convenience method: fit then transform in one call. */
   fitTransform(df: DataFrame, params: P): { result: TransformResult; state: S };
+
+  /**
+   * Async counterparts of fit/transform — implemented ONLY by mainThreadOnly transforms
+   * (e.g. custom_code) that must await a sandbox worker (Pyodide/JS) reachable only from the
+   * main thread. When present, PipelineRunner prefers these over fit/transform/fitTransform.
+   * Kept as separate optional methods (rather than widening fit/transform to return
+   * `S | Promise<S>`) so the ~50 existing synchronous transforms — whose fitTransform bodies
+   * chain `this.fit`/`this.transform` — don't need to change at all.
+   */
+  fitAsync?(df: DataFrame, params: P): Promise<{ result: TransformResult; state: S }>;
+  transformAsync?(df: DataFrame, params: P, state: S): Promise<TransformResult>;
+
+  /**
+   * true = this transform takes multiple input DataFrames (join, union, split-dataset-as-input-
+   * consumer) rather than one. Implemented via fitMulti/transformMulti instead of widening
+   * fit/transform to accept `DataFrame[]`, for the same reason fitAsync/transformAsync are
+   * separate methods: the ~60 existing single-input transforms' fitTransform bodies chain
+   * `this.fit`/`this.transform` and must not need to change. The graph runner
+   * (lib/ml/preprocessing/graph/graphRunner.ts) checks this flag and calls fitMulti/
+   * transformMulti instead, passing inputs in the connected edges' target-handle order (e.g.
+   * join's ["left", "right"], union's [primary, ...secondary]).
+   */
+  readonly multiInput?: boolean;
+  fitMulti?(inputs: DataFrame[], params: P): S;
+  transformMulti?(inputs: DataFrame[], params: P, state: S): TransformResult;
+  fitTransformMulti?(inputs: DataFrame[], params: P): { result: TransformResult; state: S };
 
   /** Human-readable summary of what was fitted (shown in StepCard tooltip). */
   describeFit?(state: S): string;
@@ -372,6 +432,54 @@ export function deserializeDataFrame(sdf: SerializedDataFrame): DataFrame {
     return { name, type, values };
   });
   return { columns, rowCount: sdf.rowCount };
+}
+
+// ── Row-filter condition (shared by filter_rows and the column-header Filter dropdown) ────────
+
+export type FilterOperator =
+  | "eq" | "neq" | "gt" | "lt" | "gte" | "lte"
+  | "contains" | "starts_with" | "ends_with"
+  | "is_null" | "is_not_null" | "in_list" | "between";
+
+export interface FilterCondition {
+  column: string;
+  operator: FilterOperator;
+  value?: string;
+  /** Second bound for "between". */
+  valueTo?: string;
+}
+
+// ── Standardize-values mapping (shared by standardize_values and the column-header dropdown) ──
+
+export interface ValueMapping {
+  fromValues: string[];
+  toValue: string;
+}
+
+// ── Column rename pair (shared by rename_column and its ParamsForm field) ─────────────────────
+
+export interface ColumnRename {
+  oldName: string;
+  newName: string;
+}
+
+// ── Sort key (shared by sort_rows and its ParamsForm field) ───────────────────────────────────
+
+export interface SortKey {
+  column: string;
+  direction: "asc" | "desc";
+}
+
+// ── Group-by aggregation spec (shared by aggregate_group_by and its ParamsForm field) ─────────
+
+export type AggregationFunction =
+  | "sum" | "avg" | "min" | "max" | "count" | "count_distinct"
+  | "median" | "std_dev" | "first" | "last";
+
+export interface Aggregation {
+  column: string;
+  function: AggregationFunction;
+  outputName: string;
 }
 
 export function getTransferables(sdf: SerializedDataFrame): Transferable[] {

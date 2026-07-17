@@ -131,6 +131,48 @@ export function validatePipeline(
   );
 }
 
+/**
+ * Dry-run schema check (PLAN 6.1): walks the pipeline in its CURRENT step order, tracking which
+ * columns are actually available at each point (starting from the source schema, adding each
+ * step's declared output columns as it goes), and flags any step whose input/target columns
+ * aren't available yet — i.e. an ordering dependency a reorder or upstream edit would break.
+ * This is a superset check on top of validateStepAgainstSchema, which only validates against the
+ * static source schema and doesn't know that step order matters for columns created mid-pipeline
+ * (rename output, derive_column, split_column, etc). Returns human-readable warnings; callers
+ * decide whether to block or just surface them (PLAN says warn, not block).
+ */
+export function simulateSchemaThroughSteps(
+  pipeline: PreprocessingPipeline | null,
+  schema: DatasetSchema | null,
+): string[] {
+  if (!pipeline || !schema) return [];
+  const available = new Set(schema.columns.map((column) => column.name));
+  const warnings: string[] = [];
+
+  for (const step of pipeline.steps) {
+    if (!step.enabled) continue;
+    const transform = getTransform(step.transformId);
+    if (!transform) continue;
+
+    const binding = computeStepBinding(step, transform);
+    const missing = [...binding.inputColumns, ...binding.targetColumns].filter((column) => !available.has(column));
+    if (missing.length) {
+      warnings.push(
+        `"${step.label ?? transform.name}" references column(s) not yet available at this point in the pipeline: ${missing.join(", ")}.`,
+      );
+    }
+
+    binding.outputColumns.forEach((column) => available.add(column));
+    for (const [paramName, field] of Object.entries(transform.paramsSchema.properties)) {
+      if (!field.allowNewColumn) continue;
+      const value = step.params[paramName];
+      if (typeof value === "string" && value) available.add(value);
+    }
+  }
+
+  return warnings;
+}
+
 export function staleStepsForDrift(
   pipeline: PreprocessingPipeline | null,
   removedColumns: string[],

@@ -245,7 +245,7 @@ loadPyodideInstance().catch((err) => {
 });
 
 self.onmessage = async (e) => {
-  const { type, code, id, packages } = e.data;
+  const { type, code, id, packages, dataIn, dataInName, captureVar } = e.data;
 
   if (type === "run") {
     interrupted = false;
@@ -257,6 +257,13 @@ self.onmessage = async (e) => {
     }
 
     try {
+      // Optional data-in/data-out extension used by the preprocessing custom_code step
+      // (lib/ml/preprocessing/sandboxBridge.ts) — the Copilot's run_python tool never sets
+      // these, so this is a no-op for that caller.
+      if (dataIn !== undefined) {
+        pyodide.globals.set(dataInName || "df", pyodide.toPy(dataIn));
+      }
+
       // Wrap matplotlib to capture figures as base64 PNGs
       const wrappedCode = `
 import sys
@@ -287,6 +294,19 @@ ${code}
 `;
 
       await pyodide.runPythonAsync(wrappedCode);
+
+      if (captureVar) {
+        try {
+          const resultPy = pyodide.globals.get(captureVar);
+          const resultJs = resultPy && typeof resultPy.toJs === "function"
+            ? resultPy.toJs({ dict_converter: Object.fromEntries })
+            : resultPy;
+          self.postMessage({ type: "data-result", id, data: resultJs });
+          if (resultPy && typeof resultPy.destroy === "function") resultPy.destroy();
+        } catch (err) {
+          self.postMessage({ type: "error", text: `Could not read back "${captureVar}": ${String(err)}`, id });
+        }
+      }
     } catch (err) {
       self.postMessage({ type: "error", text: String(err), id });
     }

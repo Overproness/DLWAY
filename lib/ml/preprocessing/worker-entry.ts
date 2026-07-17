@@ -36,7 +36,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
   try {
     if (msg.type === "fit-transform") {
       const df = deserializeDataFrame(msg.dataFrame);
-      const { pipeline, df: outDf, log } = PipelineRunner.fitTransform(msg.pipeline, df);
+      const { pipeline, df: outDf, log } = await PipelineRunner.fitTransform(msg.pipeline, df);
       const outSdf = serializeDataFrame(outDf);
       const response: WorkerResponse = {
         type: "result",
@@ -46,7 +46,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       postWorkerMessage(response, getTransferables(outSdf));
     } else if (msg.type === "transform-only") {
       const df = deserializeDataFrame(msg.dataFrame);
-      const { df: outDf, log } = PipelineRunner.transform(msg.pipeline, df);
+      const { df: outDf, log } = await PipelineRunner.transform(msg.pipeline, df);
       const outSdf = serializeDataFrame(outDf);
       const response: WorkerResponse = {
         type: "result",
@@ -57,7 +57,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
     } else if (msg.type === "fit-step") {
       const df = deserializeDataFrame(msg.dataFrame);
       const singleStep = { ...msg.pipeline, steps: [msg.step] };
-      const { pipeline: fitted } = PipelineRunner.fitTransform(singleStep, df);
+      const { pipeline: fitted } = await PipelineRunner.fitTransform(singleStep, df);
       const fittedState = fitted.fittedStates[msg.step.id];
       const response: WorkerResponse = { type: "fitted-step", id, fittedState };
       postWorkerMessage(response);

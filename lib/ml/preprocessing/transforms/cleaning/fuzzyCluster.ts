@@ -1,5 +1,6 @@
 import type { Transform, DataFrame, TransformResult } from "../../types";
 import { registerTransform } from "../../registry";
+import { levenshtein } from "../../stringDistance";
 
 interface Params {
   columns?: string[];
@@ -7,24 +8,6 @@ interface Params {
   maxUniqueValues: number;
 }
 interface State { clusterMaps: Record<string, Record<string, string>>; }
-
-/** Levenshtein distance via DP. O(m × n). */
-function levenshtein(a: string, b: string): number {
-  if (a === b) return 0;
-  const m = a.length, n = b.length;
-  const prev = Array.from({ length: n + 1 }, (_, i) => i);
-  const curr = new Array<number>(n + 1);
-  for (let i = 1; i <= m; i++) {
-    curr[0] = i;
-    for (let j = 1; j <= n; j++) {
-      curr[j] = a[i - 1] === b[j - 1]
-        ? prev[j - 1]
-        : 1 + Math.min(prev[j], curr[j - 1], prev[j - 1]);
-    }
-    curr.forEach((v, k) => prev[k] = v);
-  }
-  return prev[n];
-}
 
 /** Union-Find for clustering. */
 class UnionFind {

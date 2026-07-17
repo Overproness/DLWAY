@@ -96,7 +96,7 @@ self.onmessage = async (e) => {
       processedCode
     );
 
-    const result = fn(
+    let result = fn(
       customConsole, sandboxProcess, buildRequire(filename || "script.js"),
       filename || "script.js", "/workspace",
       setTimeout, clearTimeout, setInterval, clearInterval,
@@ -106,7 +106,17 @@ self.onmessage = async (e) => {
     );
 
     if (result instanceof Promise) {
-      await result;
+      result = await result;
+    }
+
+    // Used by the preprocessing custom_code step (lib/ml/preprocessing/sandboxBridge.ts) to get
+    // back the script's returned rows — other callers of this worker ignore this message type.
+    if (result !== undefined) {
+      try {
+        self.postMessage({ type: "result", data: result, id });
+      } catch {
+        self.postMessage({ type: "error", text: "Script's return value isn't serializable across the worker boundary.", id });
+      }
     }
   } catch (err) {
     if (!timedOut) {

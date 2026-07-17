@@ -1803,12 +1803,28 @@ export function DataHubView({
     const fileToRemove = internalFiles.find(
       (f) => f.name === name && f.folder === folder,
     );
-    if (fileToRemove?.blobKey) {
-      deleteBlob(fileToRemove.blobKey).catch(() => {});
-    }
-    if (fileToRemove?.rowIndexKey) {
-      deleteBlob(fileToRemove.rowIndexKey).catch(() => {});
-    }
+    // Remove from registry and the matching project asset.
+    const asset = dataRegistry.sources.find(
+      (source) => source.name === name && source.folderPath === folder,
+    );
+    // Collect every OPFS blob key this dataset could have created. fileToRemove.blobKey is
+    // unreliable once a project has been reloaded — the internalFiles restore mapping zeroes
+    // blobKey/rowIndexKey out for inline sources — so also fall back to the authoritative
+    // DataSource fields (asset.blobKey/rowIndexKey/inlineSpillKey), which is what was actually
+    // persisted at ingest time. Without this, deleting a dataset after a reload silently leaked
+    // its "dataset-<id>" blob in OPFS forever.
+    const blobKeysToDelete = new Set(
+      [
+        fileToRemove?.blobKey,
+        fileToRemove?.rowIndexKey,
+        asset?.blobKey,
+        asset?.rowIndexKey,
+        asset?.access === "inline" ? asset.inlineSpillKey : undefined,
+      ].filter((key): key is string => !!key),
+    );
+    blobKeysToDelete.forEach((key) => {
+      deleteBlob(key).catch(() => {});
+    });
     setInternalFiles((prev) =>
       prev.filter((f) => !(f.name === name && f.folder === folder)),
     );
@@ -1816,13 +1832,6 @@ export function DataHubView({
       setSelectedInternalFile(null);
       setHeaders([]);
       setRows([]);
-    }
-    // Remove from registry and the matching project asset.
-    const asset = dataRegistry.sources.find(
-      (source) => source.name === name && source.folderPath === folder,
-    );
-    if (asset?.access === "inline" && asset.inlineSpillKey) {
-      deleteBlob(asset.inlineSpillKey).catch(() => {});
     }
     if (asset) removeAsset(asset.id);
     onDataRegistryChange((prev) => {

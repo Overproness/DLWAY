@@ -1,8 +1,21 @@
-import type { Transform, DataFrame, TransformResult } from "../../types";
+import type { Transform, DataFrame, TransformResult, ColumnType } from "../../types";
 import { registerTransform } from "../../registry";
 
+export type CastTargetType = "float64" | "int64" | "string" | "boolean" | "datetime";
+export type CastOnFailure = "null" | "error" | "keep_original";
+
+export interface ColumnCastSpec {
+  targetType: CastTargetType;
+  /** null: failed values become null (default, previous behavior). error: the whole cast run
+   *  is flagged via assertionPassed=false and diagnostics, values still null out (there's no
+   *  row-level abort concept in this engine — "error" surfaces the problem instead of silently
+   *  proceeding, matching PLAN 3.6's per-column on_failure options). keep_original: failed
+   *  values keep their pre-cast value instead of being nulled. */
+  onFailure: CastOnFailure;
+}
+
 interface Params {
-  columns: Record<string, "float64" | "int64" | "string" | "boolean" | "datetime">;
+  columns: Record<string, ColumnCastSpec>;
 }
 interface State {
   columns: Params["columns"];
@@ -13,39 +26,43 @@ const castType: Transform<Params, State> = {
   name: "Data Type Casting",
   category: "structural",
   priority: 10,
-  description: "Cast columns to specified data types.",
+  description: "Cast columns to specified data types, with a per-column on-failure behavior.",
   workerRequired: false,
   trainingOnly: false,
   paramsSchema: {
     properties: {
+      // Edited via the bespoke Type Cast node panel's per-column table (column / current type /
+      // target type / on-failure) — doesn't map onto any existing generic field type.
       columns: {
         type: "string",
-        label: "Column→Type map",
-        description: "JSON object mapping column names to target types",
+        label: "Column cast specs (edit via node panel)",
+        description: "JSON object mapping column names to {targetType, onFailure}",
         default: "{}",
       },
     },
     required: ["columns"],
   },
 
-  fit(df: DataFrame, params: Params): State {
+  fit(_df: DataFrame, params: Params): State {
     return { columns: params.columns };
   },
 
-  transform(df: DataFrame, params: Params, state: State): TransformResult {
+  transform(df: DataFrame, _params: Params, state: State): TransformResult {
     const diagnostics: string[] = [];
+    let assertionPassed = true;
     let currentDf = df;
-    for (const [colName, targetType] of Object.entries(state.columns)) {
+    for (const [colName, spec] of Object.entries(state.columns)) {
       const colIdx = currentDf.columns.findIndex(c => c.name === colName);
       if (colIdx < 0) { diagnostics.push(`Column "${colName}" not found`); continue; }
       const col = currentDf.columns[colIdx];
-      let nullCount = 0;
+      const targetType = spec.targetType;
+      let failCount = 0;
       const newValues = col.values.map(v => {
         if (v == null) return null;
         try {
           if (targetType === "float64" || targetType === "int64") {
             const n = Number(v);
-            if (Number.isNaN(n)) { nullCount++; return null; }
+            if (Number.isNaN(n)) { failCount++; return spec.onFailure === "keep_original" ? v : null; }
             return targetType === "int64" ? Math.trunc(n) : n;
           }
           if (targetType === "boolean") {
@@ -53,21 +70,28 @@ const castType: Transform<Params, State> = {
           }
           if (targetType === "datetime") {
             const d = new Date(String(v));
-            if (Number.isNaN(d.getTime())) { nullCount++; return null; }
+            if (Number.isNaN(d.getTime())) { failCount++; return spec.onFailure === "keep_original" ? v : null; }
             return d.toISOString();
           }
           return String(v);
         } catch {
-          nullCount++;
-          return null;
+          failCount++;
+          return spec.onFailure === "keep_original" ? v : null;
         }
       });
-      if (nullCount > 0) diagnostics.push(`"${colName}": ${nullCount} values failed cast to ${targetType} → null`);
+      if (failCount > 0) {
+        const outcome = spec.onFailure === "keep_original" ? "kept original value" : "→ null";
+        diagnostics.push(`"${colName}": ${failCount} values failed cast to ${targetType} (${outcome})`);
+        if (spec.onFailure === "error") assertionPassed = false;
+      }
       const newColumns = [...currentDf.columns];
-      newColumns[colIdx] = { name: colName, type: targetType, values: newValues };
+      // Values may be a mix of the target type and pass-through originals (keep_original), so
+      // the column's declared type only updates to targetType when nothing was kept as-is.
+      const columnType: ColumnType = failCount > 0 && spec.onFailure === "keep_original" ? col.type : targetType;
+      newColumns[colIdx] = { name: colName, type: columnType, values: newValues };
       currentDf = { ...currentDf, columns: newColumns };
     }
-    return { df: currentDf, diagnostics };
+    return { df: currentDf, diagnostics, assertionPassed };
   },
 
   fitTransform(df: DataFrame, params: Params) {

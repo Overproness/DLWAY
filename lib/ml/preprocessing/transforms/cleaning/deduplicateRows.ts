@@ -1,21 +1,51 @@
 import type { Transform, DataFrame, TransformResult } from "../../types";
 import { registerTransform } from "../../registry";
+import { levenshtein } from "../../stringDistance";
 
-interface Params { columns?: string[]; keepFirst: boolean; }
-interface State {}
+interface Params { columns?: string[]; keepFirst: boolean; fuzzy?: boolean; fuzzyThreshold?: number; }
+type State = object;
+
+/** Bounds the O(n²) pairwise comparison for fuzzy dedupe — beyond this many distinct row keys,
+ *  fuzzy grouping is skipped and dedupe falls back to exact-match only (diagnostics note this). */
+const MAX_FUZZY_KEYS = 2000;
+
+function rowKey(df: DataFrame, targetIdx: number[], i: number): string {
+  return JSON.stringify(targetIdx.map(ci => df.columns[ci].values[i]));
+}
+
+/** Maps each row's exact key to a canonical key — its own key normally, or the first-seen key
+ *  in its similarity cluster when fuzzy matching is enabled (Levenshtein below threshold). */
+function buildCanonicalKeyMap(exactKeys: string[], threshold: number): Map<string, string> {
+  const uniqueKeys = [...new Set(exactKeys)];
+  const canonical = new Map<string, string>();
+  if (uniqueKeys.length > MAX_FUZZY_KEYS) {
+    uniqueKeys.forEach(k => canonical.set(k, k));
+    return canonical;
+  }
+  for (const key of uniqueKeys) {
+    let match: string | null = null;
+    for (const existing of canonical.values()) {
+      if (levenshtein(key, existing) <= threshold) { match = existing; break; }
+    }
+    canonical.set(key, match ?? key);
+  }
+  return canonical;
+}
 
 const deduplicateRows: Transform<Params, State> = {
   id: "deduplicate-rows",
   name: "Record Deduplication",
   category: "cleaning",
   priority: 10,
-  description: "Remove duplicate rows based on selected columns.",
+  description: "Remove duplicate rows based on selected columns — exact match, or fuzzy (near-duplicate) match.",
   workerRequired: false,
   trainingOnly: false,
   paramsSchema: {
     properties: {
       columns: { type: "multiselect", label: "Columns to check (empty = all)", default: [], columnRole: "input" },
       keepFirst: { type: "boolean", label: "Keep first occurrence", default: true },
+      fuzzy: { type: "boolean", label: "Fuzzy (near-duplicate) match", default: false },
+      fuzzyThreshold: { type: "number", label: "Fuzzy max edit distance", minimum: 1, maximum: 10, default: 2 },
     },
   },
 
@@ -25,19 +55,22 @@ const deduplicateRows: Transform<Params, State> = {
     const targetIdx = params.columns?.length
       ? params.columns.map(n => df.columns.findIndex(c => c.name === n)).filter(i => i >= 0)
       : df.columns.map((_, i) => i);
+    const exactKeys = Array.from({ length: df.rowCount }, (_, i) => rowKey(df, targetIdx, i));
+    const canonicalMap = params.fuzzy ? buildCanonicalKeyMap(exactKeys, params.fuzzyThreshold ?? 2) : null;
+    const skippedFuzzy = params.fuzzy && new Set(exactKeys).size > MAX_FUZZY_KEYS;
+
     const seen = new Set<string>();
     const mask: boolean[] = [];
     for (let i = 0; i < df.rowCount; i++) {
-      const key = JSON.stringify(targetIdx.map(ci => df.columns[ci].values[i]));
+      const key = canonicalMap ? canonicalMap.get(exactKeys[i])! : exactKeys[i];
       if (seen.has(key)) { mask.push(false); }
       else { seen.add(key); mask.push(true); }
     }
     const kept = mask.filter(Boolean).length;
     const columns = df.columns.map(c => ({ ...c, values: c.values.filter((_, i) => mask[i]) }));
-    return {
-      df: { ...df, columns, rowCount: kept },
-      diagnostics: [`Removed ${df.rowCount - kept} duplicate rows`],
-    };
+    const diagnostics = [`Removed ${df.rowCount - kept} duplicate rows${params.fuzzy ? " (fuzzy)" : ""}`];
+    if (skippedFuzzy) diagnostics.push(`⚠ Too many distinct values for fuzzy grouping — fell back to exact match`);
+    return { df: { ...df, columns, rowCount: kept }, diagnostics };
   },
 
   fitTransform(df: DataFrame, params: Params) {

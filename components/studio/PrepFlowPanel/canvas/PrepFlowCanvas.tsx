@@ -1,0 +1,210 @@
+"use client";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import {
+  ReactFlow, ReactFlowProvider, Background, Controls, MiniMap, useReactFlow,
+  applyNodeChanges, applyEdgeChanges,
+  type Connection, type NodeChange, type EdgeChange, type NodeTypes, type Edge,
+} from "@xyflow/react";
+import "@xyflow/react/dist/style.css";
+import { usePrepFlowStore } from "../../../../lib/ml/preprocessing/prepFlowStore";
+import { getTransform } from "../../../../lib/ml/preprocessing/registry";
+import type { NodeResult, PrepFlowNode } from "../../../../lib/ml/preprocessing/graph/types";
+import { SourceNode } from "./SourceNode";
+import { StepNode } from "./StepNode";
+import { OutputNode } from "./OutputNode";
+import { PALETTE_DRAG_MIME } from "./NodePalette";
+
+const nodeTypes: NodeTypes = { source: SourceNode, step: StepNode, output: OutputNode };
+const EMPTY_NODES: PrepFlowNode[] = [];
+const EMPTY_EDGES: Edge[] = [];
+
+// Explicit, high-contrast defaults so a connection is unmistakably visible against the dotted
+// background regardless of theme — React Flow's own default stroke is a very light gray that's
+// easy to miss, which was read as "the connection didn't work" even when it had.
+const EDGE_STYLE = { stroke: "#64748b", strokeWidth: 2 };
+const EDGE_WARNING_STYLE = { stroke: "hsl(38 92% 50%)", strokeWidth: 2 };
+
+interface PrepFlowCanvasProps {
+  onOpenNodeConfig: (nodeId: string) => void;
+}
+
+/** Non-blocking schema-compatibility hint for a join's two inputs (PLAN §3.3): true when neither
+ *  connected input's columns share an obviously-matching name. Computed fresh on every render
+ *  from the CURRENT inputs — not baked into the edge at connect time — so it disappears the
+ *  moment the user picks compatible keys manually in the join panel, instead of permanently
+ *  showing a stale "no match" label the user has already resolved. */
+function hasNoObviousKeyOverlap(leftId: string | undefined, rightId: string | undefined, nodeResults: Record<string, NodeResult>): boolean {
+  if (!leftId || !rightId) return false;
+  const left = nodeResults[leftId];
+  const right = nodeResults[rightId];
+  if (left?.status !== "ok" || right?.status !== "ok") return false;
+  const leftCols = new Set(left.df.columns.map((c) => c.name.toLowerCase()));
+  return !right.df.columns.some((c) => leftCols.has(c.name.toLowerCase()));
+}
+
+function CanvasInner({ onOpenNodeConfig }: PrepFlowCanvasProps) {
+  const graph = usePrepFlowStore((s) => s.graph);
+  const setNodePosition = usePrepFlowStore((s) => s.setNodePosition);
+  const setEdges = usePrepFlowStore((s) => s.setEdges);
+  const connectEdge = usePrepFlowStore((s) => s.connectEdge);
+  const removeEdge = usePrepFlowStore((s) => s.removeEdge);
+  const removeNode = usePrepFlowStore((s) => s.removeNode);
+  const setSelectedNode = usePrepFlowStore((s) => s.setSelectedNode);
+  const selectedNodeId = usePrepFlowStore((s) => s.selectedNodeId);
+  const nodeResults = usePrepFlowStore((s) => s.nodeResults);
+  const addNode = usePrepFlowStore((s) => s.addNode);
+  const { fitView, screenToFlowPosition } = useReactFlow();
+  const lastCenteredRef = useRef<string | null>(null);
+  const isDraggingRef = useRef(false);
+
+  const storeNodes = graph?.nodes ?? EMPTY_NODES;
+  const edges = graph?.edges ?? EMPTY_EDGES;
+
+  // Nodes render from LOCAL state, not straight from the store: a drag fires a position
+  // NodeChange on every mouse-move frame, and writing each one into the Zustand store would
+  // replace `graph` (and every subscriber re-renders — OutlinePanel's topo-sort, StatusBar,
+  // PrepFlowGrid, this component itself) 60 times a second, which is exactly what made the
+  // canvas feel laggy. Local state absorbs the drag frames; only the final position (dragging
+  // === false) is committed to the store. Skips re-syncing from the store while a drag is in
+  // flight so an unrelated external update (e.g. a background Run finishing) can't clobber the
+  // in-progress drag.
+  const [localNodes, setLocalNodes] = useState<PrepFlowNode[]>(storeNodes);
+  useEffect(() => {
+    if (isDraggingRef.current) return;
+    setLocalNodes(storeNodes);
+  }, [storeNodes]);
+
+  useEffect(() => {
+    if (!selectedNodeId || selectedNodeId === lastCenteredRef.current) return;
+    if (!localNodes.some((n) => n.id === selectedNodeId)) return;
+    lastCenteredRef.current = selectedNodeId;
+    fitView({ nodes: [{ id: selectedNodeId }], duration: 300, maxZoom: 1.2 });
+  }, [selectedNodeId, localNodes, fitView]);
+
+  const onNodesChange = useCallback((changes: NodeChange[]) => {
+    setLocalNodes((prev) => applyNodeChanges(changes.filter((c) => c.type !== "remove"), prev) as PrepFlowNode[]);
+    for (const change of changes) {
+      if (change.type === "position" && change.position) {
+        if (change.dragging) { isDraggingRef.current = true; continue; }
+        isDraggingRef.current = false;
+        setNodePosition(change.id, change.position);
+      } else if (change.type === "remove") {
+        const node = localNodes.find((n) => n.id === change.id);
+        if (node && node.data.kind !== "source") removeNode(change.id);
+      }
+    }
+  }, [localNodes, removeNode, setNodePosition]);
+
+  const onEdgesChange = useCallback((changes: EdgeChange[]) => {
+    for (const change of changes) {
+      if (change.type === "remove") removeEdge(change.id);
+    }
+    const remaining = changes.filter((c) => c.type !== "remove");
+    if (remaining.length) setEdges(applyEdgeChanges(remaining, edges));
+  }, [edges, setEdges, removeEdge]);
+
+  const onConnect = useCallback((connection: Connection) => {
+    if (!connection.source || !connection.target) return;
+    const targetNode = localNodes.find((n) => n.id === connection.target);
+    if (!targetNode || targetNode.data.kind !== "step") return;
+    const transform = getTransform(targetNode.data.transformId);
+    if (!transform) return;
+
+    // Port cardinality (PLAN §3.3): single-input transforms accept exactly one edge; multiInput
+    // ones (join/union) accept one edge per distinct handle.
+    const existingInputs = edges.filter((e) => e.target === connection.target);
+    const maxInputs = transform.multiInput ? Infinity : 1;
+    const sameHandleTaken = existingInputs.some((e) => e.targetHandle === connection.targetHandle);
+    if (sameHandleTaken || existingInputs.length >= maxInputs) return;
+
+    const edge: Edge = {
+      id: `edge-${crypto.randomUUID()}`,
+      source: connection.source,
+      target: connection.target,
+      sourceHandle: connection.sourceHandle,
+      targetHandle: connection.targetHandle,
+      animated: false,
+      style: EDGE_STYLE,
+    };
+    connectEdge(edge);
+  }, [localNodes, edges, connectEdge]);
+
+  // Re-derives each join edge's compatibility hint from CURRENT state on every render (see
+  // hasNoObviousKeyOverlap above) instead of trusting a label baked in at connect time — this is
+  // also where every edge gets its explicit, high-contrast stroke.
+  const displayEdges = useMemo(() => {
+    return edges.map((edge) => {
+      const targetNode = localNodes.find((n) => n.id === edge.target);
+      if (targetNode?.data.kind === "step" && targetNode.data.transformId === "join") {
+        const keyPairs = (targetNode.data.params as { keyPairs?: unknown[] }).keyPairs;
+        const alreadyConfigured = Array.isArray(keyPairs) && keyPairs.length > 0;
+        const leftEdge = edges.find((e) => e.target === edge.target && e.targetHandle === "left");
+        const rightEdge = edges.find((e) => e.target === edge.target && e.targetHandle === "right");
+        const showWarning = !alreadyConfigured && hasNoObviousKeyOverlap(leftEdge?.source, rightEdge?.source, nodeResults);
+        return {
+          ...edge,
+          label: showWarning ? "No matching column names — pick join keys manually." : undefined,
+          style: showWarning ? EDGE_WARNING_STYLE : EDGE_STYLE,
+        };
+      }
+      return { ...edge, style: EDGE_STYLE };
+    });
+  }, [edges, localNodes, nodeResults]);
+
+  // Drag-and-drop from NodePalette (PLAN §3.2): drop creates an unconfigured node with ZERO
+  // params at the cursor position — no auto-populated defaults, matching the redesign's explicit
+  // "nothing hardcoded until the user configures it" requirement.
+  const onDragOver = useCallback((e: DragEvent) => {
+    if (e.dataTransfer.types.includes(PALETTE_DRAG_MIME)) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+    }
+  }, []);
+
+  const onDrop = useCallback((e: DragEvent) => {
+    const transformId = e.dataTransfer.getData(PALETTE_DRAG_MIME);
+    if (!transformId || !getTransform(transformId)) return;
+    e.preventDefault();
+    const position = screenToFlowPosition({ x: e.clientX, y: e.clientY });
+    const node: PrepFlowNode = {
+      id: `step-${crypto.randomUUID()}`,
+      type: "step",
+      position,
+      data: { kind: "step", transformId, params: {}, enabled: true, status: "not_configured" },
+    };
+    addNode(node);
+    setSelectedNode(node.id);
+  }, [screenToFlowPosition, addNode, setSelectedNode]);
+
+  return (
+    <ReactFlow
+      nodes={localNodes}
+      edges={displayEdges}
+      nodeTypes={nodeTypes}
+      onNodesChange={onNodesChange}
+      onEdgesChange={onEdgesChange}
+      onConnect={onConnect}
+      onNodeClick={(_, node) => setSelectedNode(node.id)}
+      onNodeDoubleClick={(_, node) => { if (node.data.kind === "step") onOpenNodeConfig(node.id); }}
+      onPaneClick={() => setSelectedNode(null)}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      deleteKeyCode={["Backspace", "Delete"]}
+      elevateNodesOnSelect={false}
+      fitView
+      className="bg-studio-bg"
+    >
+      <Background gap={16} />
+      <Controls />
+      <MiniMap pannable zoomable className="!bg-studio-panel" />
+    </ReactFlow>
+  );
+}
+
+export function PrepFlowCanvas(props: PrepFlowCanvasProps) {
+  return (
+    <ReactFlowProvider>
+      <CanvasInner {...props} />
+    </ReactFlowProvider>
+  );
+}

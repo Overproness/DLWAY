@@ -14,11 +14,11 @@ export interface LabelIssueSummary {
   topIssues: LabelIssue[];
 }
 
-export function extractLabelIssueSummary(
+export async function extractLabelIssueSummary(
   pipeline: PreprocessingPipeline,
   df: DataFrame,
   topK = 20,
-): LabelIssueSummary {
+): Promise<LabelIssueSummary> {
   // Find the label noise diagnostics step in the pipeline
   const noiseStep = pipeline.steps.find(s => s.transformId === "label-noise-diagnostics" && s.enabled);
   if (!noiseStep) {
@@ -26,7 +26,7 @@ export function extractLabelIssueSummary(
   }
 
   // Run transform-only to get the output with quality scores
-  const { df: out } = PipelineRunner.transform(pipeline, df);
+  const { df: out } = await PipelineRunner.transform(pipeline, df);
 
   const qualityCol = out.columns.find(c => c.name === "label_quality_score");
   const issueCol = out.columns.find(c => c.name === "is_label_issue");
