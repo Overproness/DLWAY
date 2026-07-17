@@ -6,19 +6,47 @@ import { Label } from "../../ui/label";
 import { usePrepFlowStore } from "../../../lib/ml/preprocessing/prepFlowStore";
 import type { Transform, PipelineStep, ParamsFieldSchema } from "../../../lib/ml/preprocessing/types";
 import { ColumnTypeIcon } from "./ColumnTypeIcon";
+import { KeyPairsField } from "./fields/KeyPairsField";
+import { SortKeysField } from "./fields/SortKeysField";
+import { ConditionsField } from "./fields/ConditionsField";
+import { MappingsField } from "./fields/MappingsField";
+import { RenamesField } from "./fields/RenamesField";
+import { FormulaInput } from "./fields/FormulaInput";
+import { CodeEditorField } from "./fields/CodeEditorField";
+import { AggregationsField } from "./fields/AggregationsField";
+import { LARGE_DATASET_THRESHOLD } from "../../../lib/ml/preprocessing/constants";
 
 interface ParamsFormProps {
   step: PipelineStep;
   transform: Transform;
+  /** Called with the next full params object on every field edit — NodeConfigPanel owns the
+   *  local draft state and only commits it to the node on Apply. */
+  onParamsChange: (params: Record<string, unknown>) => void;
 }
 
-export function ParamsForm({ step, transform }: ParamsFormProps) {
-  const updateStep = usePrepFlowStore(s => s.updateStep);
+// Fuzzy matching (join's fuzzyMatch, deduplicate-rows' fuzzy) is O(n·m) — warn before enabling
+// it against a large dataset rather than letting the user discover the slowdown at Run time.
+// Transforms run partly inside a Web Worker with no DOM access, so this confirm has to live
+// here in the UI layer, at the point the param is actually toggled on.
+const FUZZY_PARAM_KEYS = new Set(["fuzzy", "fuzzyMatch"]);
+
+export function ParamsForm({ step, transform, onParamsChange }: ParamsFormProps) {
   const inputSchema = usePrepFlowStore(s => s.inputSchema);
   const availableColumns = inputSchema?.columns ?? [];
 
   const setParam = (key: string, value: unknown) => {
-    updateStep(step.id, { params: { ...step.params, [key]: value } });
+    if (
+      FUZZY_PARAM_KEYS.has(key) &&
+      value === true &&
+      (inputSchema?.rowCount ?? 0) > LARGE_DATASET_THRESHOLD
+    ) {
+      const proceed = window.confirm(
+        `Fuzzy matching is slow on large datasets (this one has ${inputSchema!.rowCount.toLocaleString()} rows, ` +
+        `above the ${LARGE_DATASET_THRESHOLD.toLocaleString()}-row guardrail). Enable anyway?`,
+      );
+      if (!proceed) return;
+    }
+    onParamsChange({ ...step.params, [key]: value });
   };
 
   const isCompatible = (schema: ParamsFieldSchema, columnName: string) => {
@@ -130,6 +158,22 @@ export function ParamsForm({ step, transform }: ParamsFormProps) {
                   <span className="text-xs text-muted-foreground">Load a dataset to see columns</span>
                 )}
               </div>
+            ) : schema.type === "keyPairs" ? (
+              <KeyPairsField value={(value as never) ?? []} onChange={(v) => setParam(key, v)} />
+            ) : schema.type === "sortKeys" ? (
+              <SortKeysField value={(value as never) ?? []} onChange={(v) => setParam(key, v)} />
+            ) : schema.type === "conditions" ? (
+              <ConditionsField value={(value as never) ?? []} onChange={(v) => setParam(key, v)} />
+            ) : schema.type === "mappings" ? (
+              <MappingsField value={(value as never) ?? []} onChange={(v) => setParam(key, v)} />
+            ) : schema.type === "renames" ? (
+              <RenamesField value={(value as never) ?? []} onChange={(v) => setParam(key, v)} />
+            ) : schema.type === "formula" ? (
+              <FormulaInput value={String(value ?? "")} onChange={(v) => setParam(key, v)} />
+            ) : schema.type === "code" ? (
+              <CodeEditorField value={String(value ?? "")} onChange={(v) => setParam(key, v)} />
+            ) : schema.type === "aggregations" ? (
+              <AggregationsField value={(value as never) ?? []} onChange={(v) => setParam(key, v)} />
             ) : (
               <Input
                 type="text"

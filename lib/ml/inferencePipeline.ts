@@ -66,7 +66,7 @@ export async function runInference(
     case "tabular": {
       let tabularValues: Record<string, number> = input.values;
       if (artifact.prepFlow) {
-        const processed = applyPrepFlow(artifact.prepFlow, input.values as Record<string, unknown>);
+        const processed = await applyPrepFlow(artifact.prepFlow, input.values as Record<string, unknown>);
         tabularValues = Object.fromEntries(
           Object.entries(processed).map(([k, v]) => [k, v != null ? Number(v) : 0])
         );

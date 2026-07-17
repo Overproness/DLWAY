@@ -1190,8 +1190,12 @@ const Studio = () => {
           >
             <PrepFlowPanel
               activeDataset={activeDataset}
+              availableDatasets={dataRegistry.sources}
               onOpenDataHub={() => setActiveView("data")}
               onSampleLoaded={handlePrepFlowSampleLoaded}
+              onMaterialize={(source) => {
+                setDataRegistry((prev) => ({ sources: [...prev.sources, source], activeId: prev.activeId }));
+              }}
             />
           </div>
           <div

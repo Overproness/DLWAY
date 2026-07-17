@@ -1,0 +1,184 @@
+import type { Transform, DataFrame, TransformResult, Column, CellValue, ColumnType } from "../../types";
+import { registerTransform } from "../../registry";
+
+type ColumnAlignment = "by_name" | "by_position";
+type MismatchStrategy = "fill_null" | "error" | "coerce_type";
+
+interface Params {
+  columnAlignment: ColumnAlignment;
+  schemaMismatchStrategy: MismatchStrategy;
+  /** Per secondary-input-index (1-based; input 0 is the primary/left branch) manual column
+   *  mapping: source column name -> target output column name, or null to leave it unmapped
+   *  (excluded from that input's contribution — any target column it might otherwise have
+   *  matched by name is filled null for that input's rows instead). Only consulted when set;
+   *  by-name auto-matching still applies to any column not mentioned here. */
+  columnMappings: Record<number, Record<string, string | null>>;
+}
+type State = Params;
+
+function widenType(a: ColumnType, b: ColumnType): ColumnType {
+  if (a === b) return a;
+  if ((a === "int64" && b === "float64") || (a === "float64" && b === "int64")) return "float64";
+  return "string";
+}
+
+function coerceValue(v: CellValue, targetType: ColumnType): CellValue {
+  if (v == null) return null;
+  if (targetType === "float64" || targetType === "int64") {
+    const n = Number(v);
+    return Number.isNaN(n) ? null : n;
+  }
+  return String(v);
+}
+
+/** Applies this input's manual column mapping (if any): renames mapped columns, drops columns
+ *  explicitly mapped to null. Columns with no entry pass through unchanged (still eligible for
+ *  by-name auto-matching against other inputs). */
+function applyColumnMapping(frame: DataFrame, mapping: Record<string, string | null> | undefined): DataFrame {
+  if (!mapping) return frame;
+  const columns: Column[] = [];
+  for (const col of frame.columns) {
+    if (!(col.name in mapping)) { columns.push(col); continue; }
+    const target = mapping[col.name];
+    if (target == null) continue; // explicitly unmapped — drop from this input's contribution
+    columns.push({ ...col, name: target });
+  }
+  return { ...frame, columns };
+}
+
+const union: Transform<Params, State> = {
+  id: "union",
+  name: "Union / Append",
+  category: "combine",
+  priority: 9,
+  description: "Stack two or more connected nodes vertically.",
+  workerRequired: false,
+  trainingOnly: false,
+  multiInput: true,
+  paramsSchema: {
+    properties: {
+      columnAlignment: {
+        type: "select", label: "Column alignment", default: "by_name",
+        enum: ["by_name", "by_position"],
+      },
+      schemaMismatchStrategy: {
+        type: "select", label: "On schema mismatch", default: "fill_null",
+        enum: ["fill_null", "error", "coerce_type"],
+      },
+      // Edited via the bespoke Union node panel's per-input mapping table (a nested record
+      // keyed by input index — doesn't map onto any existing generic field type).
+      columnMappings: { type: "string", label: "Column mappings (edit via node panel)", default: "{}" },
+    },
+    required: ["columnAlignment"],
+  },
+
+  validateParams(): string | null {
+    return null;
+  },
+
+  // Not invoked at runtime — multiInput: true routes execution through fitMulti/transformMulti.
+  fit(): State {
+    return { columnAlignment: "by_name", schemaMismatchStrategy: "fill_null", columnMappings: {} };
+  },
+  transform(df: DataFrame): TransformResult {
+    return { df, diagnostics: ["skipped — multiInput transform, use fitMulti/transformMulti"] };
+  },
+  fitTransform(df: DataFrame, params: Params) {
+    const state = this.fit(df, params);
+    return { result: this.transform(df, params, state), state };
+  },
+
+  fitMulti(_inputs: DataFrame[], params: Params): State {
+    return {
+      columnAlignment: params.columnAlignment ?? "by_name",
+      schemaMismatchStrategy: params.schemaMismatchStrategy ?? "fill_null",
+      columnMappings: params.columnMappings ?? {},
+    };
+  },
+
+  transformMulti(inputs: DataFrame[], _params: Params, state: State): TransformResult {
+    const diagnostics: string[] = [];
+    const frames = inputs.map((frame, i) => applyColumnMapping(frame, state.columnMappings[i]));
+    const [primary] = frames;
+
+    if (state.columnAlignment === "by_position") {
+      const width = primary.columns.length;
+      const outColumns: Column[] = primary.columns.map((c) => ({ name: c.name, type: c.type, values: [...c.values] }));
+      for (let fi = 1; fi < frames.length; fi++) {
+        const frame = frames[fi];
+        if (frame.columns.length !== width) {
+          if (state.schemaMismatchStrategy === "error") {
+            diagnostics.push(`Input ${fi} has ${frame.columns.length} columns, expected ${width} — skipped.`);
+            continue;
+          }
+          diagnostics.push(`Input ${fi} has ${frame.columns.length} columns (expected ${width}); padded/truncated.`);
+        }
+        for (let c = 0; c < width; c++) {
+          const srcCol = frame.columns[c];
+          for (let r = 0; r < frame.rowCount; r++) {
+            outColumns[c].values.push(srcCol ? coerceValue(srcCol.values[r], outColumns[c].type) : null);
+          }
+        }
+      }
+      const rowCount = outColumns[0]?.values.length ?? 0;
+      diagnostics.unshift(`Unioned ${frames.length} inputs by position → ${rowCount} rows`);
+      return { df: { columns: outColumns, rowCount }, diagnostics };
+    }
+
+    // by_name
+    const allNames: string[] = [];
+    const seen = new Set<string>();
+    const typeByName = new Map<string, ColumnType>();
+    for (const frame of frames) {
+      for (const col of frame.columns) {
+        if (!seen.has(col.name)) {
+          seen.add(col.name);
+          allNames.push(col.name);
+          typeByName.set(col.name, col.type);
+        } else {
+          typeByName.set(col.name, widenType(typeByName.get(col.name)!, col.type));
+        }
+      }
+    }
+
+    if (state.schemaMismatchStrategy === "error") {
+      const gaps = frames
+        .map((frame, i) => {
+          const names = new Set(frame.columns.map((c) => c.name));
+          const missing = allNames.filter((n) => !names.has(n));
+          return missing.length ? `input ${i}: missing ${missing.join(", ")}` : null;
+        })
+        .filter((g): g is string => g != null);
+      if (gaps.length) {
+        return { df: primary, diagnostics: [`Union blocked — schema mismatch (${gaps.join("; ")})`], assertionPassed: false };
+      }
+    }
+
+    const outColumns: Column[] = allNames.map((name) => ({ name, type: typeByName.get(name)!, values: [] }));
+    let totalRows = 0;
+    for (const frame of frames) {
+      const colByName = new Map(frame.columns.map((c) => [c.name, c]));
+      for (let r = 0; r < frame.rowCount; r++) {
+        for (const outCol of outColumns) {
+          const srcCol = colByName.get(outCol.name);
+          outCol.values.push(srcCol ? coerceValue(srcCol.values[r], outCol.type) : null);
+        }
+      }
+      totalRows += frame.rowCount;
+    }
+    diagnostics.push(`Unioned ${frames.length} inputs by name → ${totalRows} rows, ${allNames.length} columns`);
+    return { df: { columns: outColumns, rowCount: totalRows }, diagnostics };
+  },
+
+  fitTransformMulti(inputs: DataFrame[], params: Params) {
+    const state = this.fitMulti!(inputs, params);
+    return { result: this.transformMulti!(inputs, params, state), state };
+  },
+
+  describeFit(state: State) {
+    return `${state.columnAlignment} alignment`;
+  },
+};
+
+registerTransform(union);
+export { union };

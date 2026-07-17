@@ -3,6 +3,8 @@ import type {
   PreprocessingPipeline,
   PipelineStep,
   FittedStepState,
+  Transform,
+  TransformResult,
 } from "./types";
 import { requireTransform } from "./registry";
 
@@ -12,16 +14,37 @@ export interface PipelineRunResult {
   log: string[];
 }
 
+/** Prefers fitAsync (mainThreadOnly transforms) over the synchronous fitTransform. */
+async function runFitTransform(
+  t: Transform,
+  df: DataFrame,
+  params: unknown,
+): Promise<{ result: TransformResult; state: unknown }> {
+  if (t.fitAsync) return t.fitAsync(df, params as never);
+  return t.fitTransform(df, params as never);
+}
+
+/** Prefers transformAsync (mainThreadOnly transforms) over the synchronous transform. */
+async function runTransform(
+  t: Transform,
+  df: DataFrame,
+  params: unknown,
+  state: unknown,
+): Promise<TransformResult> {
+  if (t.transformAsync) return t.transformAsync(df, params as never, state as never);
+  return t.transform(df, params as never, state as never);
+}
+
 export class PipelineRunner {
   /**
    * Fits all enabled steps sequentially and returns a pipeline with
    * fittedStates populated, plus the fully transformed DataFrame.
    * Runs inside preprocessing-worker.ts for heavy pipelines.
    */
-  static fitTransform(
+  static async fitTransform(
     pipeline: PreprocessingPipeline,
     df: DataFrame,
-  ): PipelineRunResult {
+  ): Promise<PipelineRunResult> {
     const log: string[] = [];
     let currentDf = df;
     const fittedStates = { ...pipeline.fittedStates };
@@ -30,7 +53,7 @@ export class PipelineRunner {
       if (!step.enabled) continue;
       try {
         const t = requireTransform(step.transformId);
-        const { result, state } = t.fitTransform(currentDf, step.params as never);
+        const { result, state } = await runFitTransform(t, currentDf, step.params);
         fittedStates[step.id] = {
           stepId: step.id,
           transformId: step.transformId,
@@ -62,10 +85,10 @@ export class PipelineRunner {
    * Skips steps where transform.trainingOnly === true.
    * Uses stored fittedStates — never re-fits.
    */
-  static transform(
+  static async transform(
     pipeline: PreprocessingPipeline,
     df: DataFrame,
-  ): { df: DataFrame; log: string[] } {
+  ): Promise<{ df: DataFrame; log: string[] }> {
     const log: string[] = [];
     let currentDf = df;
 
@@ -82,10 +105,11 @@ export class PipelineRunner {
           log.push(`[${step.label ?? t.name}] WARNING: no fitted state — step skipped`);
           continue;
         }
-        const result = t.transform(
+        const result = await runTransform(
+          t,
           currentDf,
-          step.params as never,
-          fittedState.state as never,
+          step.params,
+          fittedState.state,
         );
         log.push(`[${step.label ?? t.name}] ${result.diagnostics.join("; ") || "ok"}`);
         if (result.assertionPassed === false) {
@@ -106,11 +130,11 @@ export class PipelineRunner {
    * Data is threaded from the start; already-fitted steps before the first re-fit
    * step use their stored transform() results to feed into re-fit steps.
    */
-  static incrementalFit(
+  static async incrementalFit(
     pipeline: PreprocessingPipeline,
     df: DataFrame,
     stepsToRefit: string[],
-  ): PipelineRunResult {
+  ): Promise<PipelineRunResult> {
     const refitSet = new Set(stepsToRefit);
     const log: string[] = [];
     let currentDf = df;
@@ -122,7 +146,7 @@ export class PipelineRunner {
         const t = requireTransform(step.transformId);
         if (refitSet.has(step.id) || !fittedStates[step.id]) {
           // Re-fit this step
-          const { result, state } = t.fitTransform(currentDf, step.params as never);
+          const { result, state } = await runFitTransform(t, currentDf, step.params);
           fittedStates[step.id] = {
             stepId: step.id,
             transformId: step.transformId,
@@ -135,7 +159,7 @@ export class PipelineRunner {
         } else {
           // Apply existing fitted state
           if (t.trainingOnly) continue;
-          const result = t.transform(currentDf, step.params as never, fittedStates[step.id].state as never);
+          const result = await runTransform(t, currentDf, step.params, fittedStates[step.id].state);
           log.push(`[${step.label ?? t.name}] (cached) ${result.diagnostics.join("; ") || "ok"}`);
           currentDf = result.df;
         }

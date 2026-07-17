@@ -1,8 +1,30 @@
 import type { ColumnType } from "./types";
-import type { ColumnMeta, DatasetSchema, SchemaDriftReport } from "./columnSchema";
+import type { ColumnMeta, DatasetSchema, SchemaDriftReport, SemanticType } from "./columnSchema";
 import { SAMPLE_LIMIT, SAMPLE_VALUES_LIMIT } from "./constants";
 
 type RawCell = string | number | boolean | null | undefined;
+
+// Priority-ordered per PLAN 3.6: email > phone > currency > percentage > (date/datetime/int/
+// float/bool/string handled separately below) > category (low-cardinality fallback). No
+// geospatial detector — lat/long pairs and GeoJSON need more context than a per-value regex can
+// give; "geospatial" stays a selectable type in the override menu without auto-detection.
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PHONE_RE = /^\+?[\d\s().-]{7,}\d$/;
+const CURRENCY_RE = /^[+-]?[$€£¥]\s?\d[\d,]*(\.\d+)?$|^\d[\d,]*(\.\d+)?\s?[$€£¥]$/;
+const PERCENTAGE_RE = /^[+-]?\d+(\.\d+)?\s?%$/;
+
+/** Detects a semantic "hint" subtype from sample values — purely a UI display aid, never used
+ *  for transform compatibility checks (those still key off ColumnType, see columnSchema.ts). */
+export function inferSemanticType(nonNullValues: string[], uniqueRatio: number): SemanticType | undefined {
+  if (nonNullValues.length === 0) return undefined;
+  const sample = nonNullValues.slice(0, 50).map((v) => v.trim());
+  if (sample.every((v) => EMAIL_RE.test(v))) return "email";
+  if (sample.every((v) => PHONE_RE.test(v)) && sample.some((v) => /\d{3}/.test(v))) return "phone";
+  if (sample.every((v) => CURRENCY_RE.test(v))) return "currency";
+  if (sample.every((v) => PERCENTAGE_RE.test(v))) return "percentage";
+  if (sample.length >= 20 && uniqueRatio < 0.05) return "category";
+  return undefined;
+}
 
 export function inferSchema(
   datasetId: string,
@@ -86,7 +108,11 @@ function inferColumn(name: string, values: RawCell[]): ColumnMeta {
     if (sampleValues.length >= SAMPLE_VALUES_LIMIT) break;
   }
 
-  return { name, type, nullable, uniqueCount: uniqueValues.size, sampleValues, min, max, meanLength };
+  const semanticType = type === "string"
+    ? inferSemanticType(nonNull.map(String), uniqueValues.size / nonNull.length)
+    : undefined;
+
+  return { name, type, nullable, uniqueCount: uniqueValues.size, sampleValues, min, max, meanLength, semanticType };
 }
 
 function isDatelike(value: string): boolean {

@@ -1,295 +1,313 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef } from "react";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../ui/tabs";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "../../ui/button";
-import { ScrollArea } from "../../ui/scroll-area";
-import { Progress } from "../../ui/progress";
-import { Database, Loader2, Play, Save } from "lucide-react";
+import { Badge } from "../../ui/badge";
+import { Database, Loader2, Play, Save, HardDriveDownload, Undo2, Redo2, Terminal, Workflow as WorkflowIcon, LayoutGrid } from "lucide-react";
 import type { DataSource, ParsedDataset } from "../../../lib/dataHub/types";
-import type { DatasetSchema, ColumnMeta } from "../../../lib/ml/preprocessing/columnSchema";
 import { usePrepFlowStore } from "../../../lib/ml/preprocessing/prepFlowStore";
-import { usePreprocessingWorker } from "../../../hooks/use-preprocessing-worker";
-import { useDatasetBridge } from "../../../hooks/use-dataset-bridge";
+import { useAttachedDatasetsBridge } from "../../../hooks/use-attached-datasets-bridge";
+import { runGraph } from "../../../lib/ml/preprocessing/graph/graphRunner";
+import { resolveDisplayNodeId } from "../../../lib/ml/preprocessing/graph/graphUtils";
+import { dataFrameToSchema } from "../../../lib/ml/preprocessing/graph/schemaAtNode";
+import { flattenGraphToPipeline } from "../../../lib/ml/preprocessing/graph/flatten";
 import { serializePrepFlow } from "../../../lib/ml/preprocessing/serialization";
-import { deserializeDataFrame } from "../../../lib/ml/preprocessing/types";
-import type { DataFrame, PreprocessingPipeline } from "../../../lib/ml/preprocessing/types";
-import { markDependentsStale, setActiveAsset, upsertAsset } from "../../../lib/project-store";
-import { StepCard } from "./StepCard";
-import { AddStepMenu } from "./AddStepMenu";
-import { DataPreview } from "./DataPreview";
-import { PipelineSummaryBadge } from "./PipelineSummaryBadge";
-import { LLMWranglingDialog } from "./LLMWranglingDialog";
+import type { PreprocessingPipeline } from "../../../lib/ml/preprocessing/types";
+import { markDependentsStale, recordLineage, setActiveAsset, upsertAsset } from "../../../lib/project-store";
+import { materializeStepOutput, nextVersionedName } from "../../../lib/dataHub/materialize";
+import { DatasetBrowserPanel } from "./DatasetBrowserPanel";
+import { PrepFlowCanvas } from "./canvas/PrepFlowCanvas";
+import { OutlinePanel } from "./canvas/OutlinePanel";
+import { NodeConfigPanel } from "./canvas/NodeConfigPanel";
+import { PrepFlowGrid } from "./PrepFlowGrid";
+import { StatusBar } from "./StatusBar";
 import { PrepFlowEmptyState } from "./PrepFlowEmptyState";
-import { SchemaDriftBanner } from "./SchemaDriftBanner";
 
 interface PrepFlowPanelProps {
   activeDataset: DataSource | null;
-  /** Initial pipeline to load (e.g. from project asset) */
+  /** All Data Hub sources, attachable to this workflow as Source nodes. */
+  availableDatasets?: DataSource[];
+  /** Kept for caller compatibility (project asset restore) — the graph canvas is the sole
+   *  authoring surface now, so this legacy linear pipeline shape is no longer loaded on open. */
   initialPipeline?: PreprocessingPipeline;
-  /** Called with serialized PrepFlowArtifact on save */
+  /** Called with a serialized PrepFlowArtifact when Save flattens the active chain (see
+   *  flatten.ts) for Model Builder's inference-replay path. */
   onSave?: (artifact: unknown) => void;
+  /** Called with a new Data Hub DataSource when a node's output is materialized. */
+  onMaterialize?: (source: DataSource) => void;
   onOpenDataHub?: () => void;
   onSampleLoaded?: (datasetId: string, parsed: ParsedDataset) => void;
 }
 
-function schemaFromDataFrame(base: DatasetSchema, df: DataFrame, datasetName: string): DatasetSchema {
-  const columns: ColumnMeta[] = df.columns.map((column) => {
-    const nonNull = column.values.filter((value) => value !== null && value !== "");
-    const numeric = nonNull
-      .map((value) => (typeof value === "number" ? value : Number(value)))
-      .filter((value) => !Number.isNaN(value));
-    const sampleValues: ColumnMeta["sampleValues"] = [];
-    const seen = new Set<string>();
-    for (const value of nonNull) {
-      const key = String(value);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      sampleValues.push(typeof value === "number" ? value : String(value));
-      if (sampleValues.length >= 5) break;
-    }
-    const stringLengths = column.type === "string" ? nonNull.map((value) => String(value).length) : [];
-    return {
-      name: column.name,
-      type: column.type,
-      nullable: nonNull.length < column.values.length,
-      uniqueCount: new Set(nonNull.map((value) => String(value))).size,
-      sampleValues,
-      min: numeric.length ? Math.min(...numeric) : undefined,
-      max: numeric.length ? Math.max(...numeric) : undefined,
-      meanLength: stringLengths.length
-        ? stringLengths.reduce((sum, value) => sum + value, 0) / stringLengths.length
-        : undefined,
-    };
-  });
-
-  return {
-    ...base,
-    datasetName,
-    rowCount: df.rowCount,
-    columns,
-    inferredAt: Date.now(),
-  };
-}
-
-export function PrepFlowPanel({ activeDataset, initialPipeline, onSave, onOpenDataHub, onSampleLoaded }: PrepFlowPanelProps) {
+/** Main PrepFlow tab shell — the canvas-first, drag-and-drop node-graph editor. Every attached
+ *  dataset is an undeletable Source node; transforms are dropped from the palette (in
+ *  DatasetBrowserPanel's "Nodes" tab) as unconfigured nodes and wired up by drawing connections;
+ *  every node's full parameter set is edited through NodeConfigPanel. Replaces the old "Add
+ *  Step" linear-ledger UX entirely. */
+export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMaterialize, onOpenDataHub }: PrepFlowPanelProps) {
   const {
-    pipeline, setPipeline, previewBefore, previewAfter,
-    runStatus, runProgress, runLog, setRunStatus, setPreview, appendLog, clearLog,
-    inputSchema, bridgeStatus, schemaDrift, staleStepIds, stepValidation,
-    autoPreviewPending, clearAutoPreviewPending, clearSchemaDrift, clearStaleSteps,
+    graph, ensureGraph, attachedDatasetIds, attachDataset, reconcileSourceNodes, nodeResults, setNodeResult,
+    updateNodeData, setAvailableDatasets, runStatus, setRunStatus, runLog, appendLog, clearLog,
+    undoGraph, redoGraph, graphPast, graphFuture, selectedNodeId,
   } = usePrepFlowStore();
+  const [configNodeId, setConfigNodeId] = useState<string | null>(null);
+  const [showLog, setShowLog] = useState(false);
+  const [centerView, setCenterView] = useState<"canvas" | "grid">("canvas");
+  const [materializing, setMaterializing] = useState(false);
 
-  const { ready, fitTransform } = usePreprocessingWorker();
-  useDatasetBridge(activeDataset, { onSampleLoaded });
+  useAttachedDatasetsBridge();
 
   useEffect(() => {
-    if (initialPipeline && !pipeline) setPipeline(initialPipeline);
-  }, [initialPipeline, pipeline, setPipeline]);
+    ensureGraph();
+  }, [ensureGraph]);
 
-  const paramSignature = useMemo(
-    () => pipeline?.steps.map((step) => JSON.stringify({
-      id: step.id,
-      enabled: step.enabled,
-      transformId: step.transformId,
-      params: step.params,
-    })).join("|") ?? "",
-    [pipeline?.steps],
-  );
-  const lastParamSignatureRef = useRef<string | null>(null);
-  const paramDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    setAvailableDatasets(availableDatasets ?? []);
+  }, [availableDatasets, setAvailableDatasets]);
 
-  const hasValidationErrors = useMemo(
-    () => pipeline?.steps.some((step) =>
-      stepValidation[step.id]?.errors.some((issue) => issue.severity === "error"),
-    ) ?? false,
-    [pipeline?.steps, stepValidation],
+  // Every dataset already attached to the workflow auto-appears as a Source node (PLAN §3.1) —
+  // the primary activeDataset gets attached on open so there's no manual "add dataset" step
+  // required to get started.
+  useEffect(() => {
+    if (activeDataset && !attachedDatasetIds.includes(activeDataset.id)) {
+      attachDataset(activeDataset.id, activeDataset.name);
+    }
+  }, [activeDataset, attachedDatasetIds, attachDataset]);
+
+  // Defensive cleanup: collapses any duplicate/orphaned Source nodes back to exactly one per
+  // attached dataset — see reconcileSourceNodes' own comment for when this can otherwise happen.
+  useEffect(() => {
+    reconcileSourceNodes();
+  }, [attachedDatasetIds, reconcileSourceNodes]);
+
+  const displayNodeId = useMemo(
+    () => resolveDisplayNodeId(graph, selectedNodeId, nodeResults),
+    [graph, selectedNodeId, nodeResults],
   );
+  const displayResult = displayNodeId ? nodeResults[displayNodeId] : undefined;
 
   const handleRun = useCallback(async () => {
-    if (!pipeline || !previewBefore) return;
+    if (!graph) return;
     setRunStatus("running");
     clearLog();
     try {
-      const result = await fitTransform(pipeline, previewBefore);
-      const outDf = deserializeDataFrame(result.dataFrame);
-      setPreview(previewBefore, outDf);
-      // Update fitted states in store
-      setPipeline(result.pipeline);
-      result.diagnostics.forEach(d => appendLog(d));
-      clearStaleSteps();
-      clearSchemaDrift();
+      await runGraph(graph.nodes, graph.edges, nodeResults, {
+        onNodeResult: setNodeResult,
+        onNodeStatus: (nodeId, status, errorMessage) => updateNodeData(nodeId, { status, errorMessage }),
+      });
+      appendLog("Graph run complete.");
       setRunStatus("done");
     } catch (e) {
       appendLog(`Error: ${String(e)}`);
       setRunStatus("error");
     }
-  }, [appendLog, clearLog, clearSchemaDrift, clearStaleSteps, fitTransform, pipeline, previewBefore, setPipeline, setPreview, setRunStatus]);
-
-  useEffect(() => {
-    if (!autoPreviewPending || runStatus === "running") return;
-    clearAutoPreviewPending();
-    void handleRun();
-  }, [autoPreviewPending, clearAutoPreviewPending, handleRun, runStatus]);
-
-  useEffect(() => {
-    if (lastParamSignatureRef.current === null) {
-      lastParamSignatureRef.current = paramSignature;
-      return;
-    }
-    if (lastParamSignatureRef.current === paramSignature) return;
-    lastParamSignatureRef.current = paramSignature;
-    if (!pipeline || !previewBefore || runStatus === "running" || hasValidationErrors) return;
-    if (paramDebounceRef.current) clearTimeout(paramDebounceRef.current);
-    paramDebounceRef.current = setTimeout(() => {
-      usePrepFlowStore.getState().triggerAutoPreview();
-    }, 1000);
-    return () => {
-      if (paramDebounceRef.current) clearTimeout(paramDebounceRef.current);
-    };
-  }, [hasValidationErrors, paramSignature, pipeline, previewBefore, runStatus]);
+  }, [graph, nodeResults, setRunStatus, clearLog, setNodeResult, updateNodeData, appendLog]);
 
   const handleSave = () => {
-    if (!pipeline || !previewBefore || !previewAfter || !inputSchema) return;
-    const outputSchema = schemaFromDataFrame(inputSchema, previewAfter, `${inputSchema.datasetName} output`);
-    const artifact = serializePrepFlow(
-      pipeline,
-      inputSchema,
-      outputSchema,
-      previewBefore.rowCount,
-      inputSchema.datasetId,
-      inputSchema.datasetName,
-    );
-    const asset = upsertAsset({
-      id: pipeline.id,
-      type: "prepFlow",
-      name: pipeline.name,
-      status: "ready",
-      module: "prepFlow",
-      inputs: [inputSchema.datasetId],
-      metadata: { artifact },
-    });
-    if (asset) {
-      setActiveAsset("prepFlowId", asset.id);
-      markDependentsStale(asset.id);
+    if (!graph || !displayNodeId || displayResult?.status !== "ok") return;
+    try {
+      const { pipeline, inputDatasetId, inputDatasetName } = flattenGraphToPipeline(graph, displayNodeId, graph.name);
+      const inputResult = nodeResults[`source-${inputDatasetId}`];
+      const inputDf = inputResult?.status === "ok" ? inputResult.df : displayResult.df;
+      const inputSchema = dataFrameToSchema(inputDf, inputDatasetId, inputDatasetName);
+      const outputSchema = dataFrameToSchema(displayResult.df, inputDatasetId, `${inputDatasetName} output`);
+      const artifact = serializePrepFlow(pipeline, inputSchema, outputSchema, inputDf.rowCount, inputDatasetId, inputDatasetName);
+      const asset = upsertAsset({
+        id: pipeline.id,
+        type: "prepFlow",
+        name: pipeline.name,
+        status: "ready",
+        module: "prepFlow",
+        inputs: [inputDatasetId],
+        metadata: { artifact },
+      });
+      if (asset) {
+        setActiveAsset("prepFlowId", asset.id);
+        markDependentsStale(asset.id);
+      }
+      onSave?.(artifact);
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : String(err));
     }
-    onSave?.(artifact);
   };
 
-  const progressPct = runProgress
-    ? Math.round((runProgress.stepIndex / Math.max(runProgress.totalSteps, 1)) * 100)
-    : 0;
+  const handleMaterialize = async () => {
+    if (!displayNodeId || displayResult?.status !== "ok" || materializing) return;
+    const node = graph?.nodes.find((n) => n.id === displayNodeId);
+    const baseName = node?.data.kind === "step" ? (node.data.label ?? node.data.transformId) : "prepflow_output";
+    const existingNames = (availableDatasets ?? []).map((s) => s.name);
+    const name = window.prompt("Name for the new dataset", nextVersionedName(baseName, existingNames));
+    if (!name) return;
+    setMaterializing(true);
+    appendLog(`Materializing "${name}"…`);
+    try {
+      const newSource = await materializeStepOutput(displayResult.df, name);
+      onMaterialize?.(newSource);
+      // Auto-attach so the materialized output immediately shows up as a Source node on the
+      // canvas too, not just in Data Hub — attachDataset only needs the id to exist in
+      // attachedDatasetIds; the bridge resolves it once `availableDatasets` (pushed down from
+      // Data Hub via the onMaterialize callback above) catches up on the next render.
+      attachDataset(newSource.id, newSource.name);
+      // id MUST match newSource.id — Data Hub's delete handler (DataHub.tsx::removeFile) looks
+      // up the ProjectAsset by the DataSource's own id to clean it up when the dataset is
+      // deleted; without this, upsertAsset mints an unrelated random id and the asset (plus its
+      // lineage links) is orphaned in the project store forever on delete.
+      //
+      // blobKey + schema.headers MUST be present in metadata — app/studio/page.tsx's
+      // dataSourceFromAsset() (the function that rebuilds dataRegistry.sources from
+      // project.assets on every page load) requires both to reconstruct a DataSource; without
+      // them it returns null and this asset is silently skipped, which is why materialized
+      // datasets were disappearing on refresh even though their row data was already sitting in
+      // OPFS under newSource.blobKey the whole time. Mirrors the metadata shape the normal Data
+      // Hub ingest path writes (app/studio/page.tsx's upsertAsset call for uploaded files).
+      const asset = upsertAsset({
+        id: newSource.id,
+        type: "dataset",
+        name,
+        status: "ready",
+        module: "prepFlow",
+        inputs: attachedDatasetIds,
+        metadata: {
+          origin: "preprocessing_output",
+          workflowId: graph?.id,
+          format: newSource.format,
+          blobKey: newSource.blobKey,
+          schema: { headers: newSource.headers },
+          rowCount: displayResult.df.rowCount,
+          columnCount: displayResult.df.columns.length,
+        },
+      });
+      if (asset) recordLineage(attachedDatasetIds, asset.id);
+      appendLog(`Materialized "${name}" — ${displayResult.df.rowCount.toLocaleString()} row(s).`);
+    } catch (err) {
+      appendLog(`Error materializing "${name}": ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setMaterializing(false);
+    }
+  };
 
   if (!activeDataset) {
     return <PrepFlowEmptyState onOpenDataHub={onOpenDataHub} />;
   }
 
   return (
-    <div className="flex flex-col h-full">
-      <div className="flex items-center gap-2 p-3 border-b flex-wrap">
-        <span className="font-semibold text-sm">PrepFlow</span>
-        <PipelineSummaryBadge />
-        {bridgeStatus === "inferring" && (
+    <div className="flex h-full flex-col overflow-hidden bg-studio-bg">
+      <div className="flex flex-wrap items-center gap-2 border-b border-studio-border bg-studio-panel px-3 py-2">
+        <span className="text-sm font-semibold">PrepFlow</span>
+        {runStatus === "running" && (
           <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
             <Loader2 className="h-3 w-3 animate-spin" />
-            Preparing dataset
+            Running
           </span>
         )}
         <div className="ml-auto flex items-center gap-2">
-          <LLMWranglingDialog />
-          <AddStepMenu />
-          <Button
-            size="sm"
-            onClick={handleRun}
-            disabled={!ready || !pipeline || runStatus === "running" || !previewBefore || hasValidationErrors}
-            className={`gap-1.5 ${staleStepIds.length > 0 ? "bg-warning text-warning-foreground hover:bg-warning/90" : ""}`}
-          >
+          <Button size="sm" variant="ghost" onClick={undoGraph} disabled={graphPast.length === 0} className="h-7 w-7 p-0" title="Undo">
+            <Undo2 className="h-3.5 w-3.5" />
+          </Button>
+          <Button size="sm" variant="ghost" onClick={redoGraph} disabled={graphFuture.length === 0} className="h-7 w-7 p-0" title="Redo">
+            <Redo2 className="h-3.5 w-3.5" />
+          </Button>
+          <Button size="sm" onClick={handleRun} disabled={!graph || runStatus === "running"} className="gap-1.5">
             <Play className="w-3.5 h-3.5" />
-            {staleStepIds.length > 0 ? "Re-fit & Run" : "Run"}
+            Run
           </Button>
           <Button
             size="sm"
             variant="outline"
             onClick={handleSave}
-            disabled={runStatus !== "done"}
+            disabled={displayResult?.status !== "ok"}
             className="gap-1.5"
+            title="Save the active chain as a Model Builder-compatible preprocessing artifact"
           >
             <Save className="w-3.5 h-3.5" />
             Save
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={handleMaterialize}
+            disabled={displayResult?.status !== "ok" || materializing}
+            className="gap-1.5"
+            title="Save the selected node's output as a new Data Hub dataset"
+          >
+            {materializing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <HardDriveDownload className="w-3.5 h-3.5" />}
+            {materializing ? "Materializing…" : "Materialize"}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setShowLog((v) => !v)}
+            className={`gap-1.5 ${showLog ? "bg-muted" : ""}`}
+          >
+            <Terminal className="w-3.5 h-3.5" />
+            Log
+            {runLog.length > 0 && <Badge variant="secondary" className="h-4 px-1 text-[10px]">{runLog.length}</Badge>}
           </Button>
         </div>
       </div>
 
       {activeDataset.queryBacked && (
-        <div className="mx-3 mt-2 flex items-center gap-1.5 rounded border border-dashed px-2 py-1 text-xs text-muted-foreground">
+        <div className="mx-3 mt-2 flex items-center gap-1.5 rounded border border-dashed border-studio-border px-2 py-1 text-xs text-muted-foreground">
           <Database className="h-3 w-3" />
           Using a preview sample from the database for PrepFlow previews.
         </div>
       )}
 
-      {schemaDrift?.hasDrift && (
-        <SchemaDriftBanner
-          report={schemaDrift}
-          staleCount={staleStepIds.length}
-          onDismiss={clearSchemaDrift}
-          onRun={handleRun}
-        />
-      )}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <DatasetBrowserPanel activeDataset={activeDataset} onOpenDataHub={onOpenDataHub} />
 
-      {runStatus === "running" && runProgress && (
-        <div className="px-3 py-2 border-b">
-          <div className="flex justify-between text-xs text-muted-foreground mb-1">
-            <span>{runProgress.stepName}</span>
-            <span>{runProgress.stepIndex}/{runProgress.totalSteps}</span>
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <div className="flex flex-shrink-0 items-center justify-between border-b border-studio-border bg-studio-panel px-3 py-1.5">
+            <div className="inline-flex rounded-md border border-studio-border p-0.5">
+              <Button
+                size="sm"
+                variant={centerView === "canvas" ? "secondary" : "ghost"}
+                className="h-6 gap-1 px-2 text-xs"
+                onClick={() => setCenterView("canvas")}
+              >
+                <WorkflowIcon className="h-3 w-3" /> Canvas
+              </Button>
+              <Button
+                size="sm"
+                variant={centerView === "grid" ? "secondary" : "ghost"}
+                className="h-6 gap-1 px-2 text-xs"
+                onClick={() => setCenterView("grid")}
+              >
+                <LayoutGrid className="h-3 w-3" /> Grid
+              </Button>
+            </div>
           </div>
-          <Progress value={progressPct} className="h-1.5" />
+
+          {/* Only one of Canvas/Grid is mounted at a time — React Flow does no work while
+             hidden, and the tab switch is a clean unmount/remount rather than a display:none
+             toggle, which is what keeps this feeling snappy instead of laggy. */}
+          <div className="min-h-0 flex-1 overflow-hidden">
+            {centerView === "canvas" ? (
+              <PrepFlowCanvas onOpenNodeConfig={setConfigNodeId} />
+            ) : (
+              <PrepFlowGrid />
+            )}
+          </div>
+
+          {showLog && (
+            <div className="h-32 flex-shrink-0 overflow-auto border-t border-studio-border bg-studio-bg p-2">
+              {runLog.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No log entries yet. Run the graph first.</p>
+              ) : (
+                <div className="space-y-0.5 font-mono text-xs">
+                  {runLog.map((line, i) => (
+                    <p key={i} className={line.startsWith("Error") ? "text-red-600" : ""}>{line}</p>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
-      )}
 
-      <Tabs defaultValue="pipeline" className="flex-1 flex flex-col min-h-0">
-        <TabsList className="mx-3 mt-2 w-fit">
-          <TabsTrigger value="pipeline" className="text-xs">Pipeline</TabsTrigger>
-          <TabsTrigger value="preview" className="text-xs">Preview</TabsTrigger>
-          <TabsTrigger value="log" className="text-xs">Log</TabsTrigger>
-        </TabsList>
+        <OutlinePanel onOpenNodeConfig={setConfigNodeId} />
+      </div>
 
-        <TabsContent value="pipeline" className="flex-1 min-h-0 mt-0">
-          <ScrollArea className="h-full p-3">
-            {!pipeline || pipeline.steps.length === 0 ? (
-              <div className="text-center text-sm text-muted-foreground py-12">
-                <p>No steps yet.</p>
-                <p className="text-xs mt-1">Click Add Step to build your pipeline.</p>
-              </div>
-            ) : (
-              pipeline.steps.map((step, i) => (
-                <StepCard
-                  key={step.id}
-                  step={step}
-                  index={i}
-                  fittedState={pipeline.fittedStates[step.id]}
-                />
-              ))
-            )}
-          </ScrollArea>
-        </TabsContent>
-
-        <TabsContent value="preview" className="flex-1 min-h-0 mt-0 p-3 overflow-auto">
-          <DataPreview />
-        </TabsContent>
-
-        <TabsContent value="log" className="flex-1 min-h-0 mt-0">
-          <ScrollArea className="h-full p-3">
-            {runLog.length === 0 ? (
-              <p className="text-xs text-muted-foreground">No log entries yet. Run the pipeline first.</p>
-            ) : (
-              <div className="space-y-0.5 font-mono text-xs">
-                {runLog.map((line, i) => (
-                  <p key={i} className={line.startsWith("Error") || line.includes("FAIL") || line.includes("DRIFT") ? "text-red-600" : ""}>{line}</p>
-                ))}
-              </div>
-            )}
-          </ScrollArea>
-        </TabsContent>
-      </Tabs>
+      <NodeConfigPanel nodeId={configNodeId} onClose={() => setConfigNodeId(null)} />
+      <StatusBar />
     </div>
   );
 }

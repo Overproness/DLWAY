@@ -1,0 +1,71 @@
+"use client";
+import { Plus, X } from "lucide-react";
+import { Button } from "../../../ui/button";
+import { Input } from "../../../ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../../ui/select";
+import { useSchemaColumnNames } from "./useSchemaColumns";
+import type { Aggregation, AggregationFunction } from "../../../../lib/ml/preprocessing/types";
+
+const FUNCTIONS: AggregationFunction[] = [
+  "sum", "avg", "min", "max", "count", "count_distinct", "median", "std_dev", "first", "last",
+];
+
+interface AggregationsFieldProps {
+  value: Aggregation[];
+  onChange: (value: Aggregation[]) => void;
+}
+
+export function AggregationsField({ value, onChange }: AggregationsFieldProps) {
+  const columns = useSchemaColumnNames();
+  const aggregations = value ?? [];
+
+  const update = (index: number, patch: Partial<Aggregation>) => {
+    onChange(aggregations.map((a, i) => (i === index ? { ...a, ...patch } : a)));
+  };
+
+  return (
+    <div className="space-y-2">
+      {aggregations.map((a, i) => (
+        <div key={i} className="flex flex-wrap items-center gap-1.5 rounded border p-1.5">
+          <Select value={a.column} onValueChange={(v) => update(i, { column: v })}>
+            <SelectTrigger className="h-8 w-[120px] text-xs"><SelectValue placeholder="Column…" /></SelectTrigger>
+            <SelectContent>
+              {columns.map((c) => <SelectItem key={c} value={c} className="text-xs">{c}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          <Select value={a.function} onValueChange={(v) => update(i, { function: v as AggregationFunction })}>
+            <SelectTrigger className="h-8 w-[110px] text-xs"><SelectValue placeholder="Function…" /></SelectTrigger>
+            <SelectContent>
+              {FUNCTIONS.map((f) => <SelectItem key={f} value={f} className="text-xs">{f}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          <Input
+            className="h-8 flex-1 min-w-[100px] text-xs"
+            value={a.outputName}
+            placeholder="Output name"
+            onChange={(e) => update(i, { outputName: e.target.value })}
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8 flex-shrink-0"
+            onClick={() => onChange(aggregations.filter((_, idx) => idx !== i))}
+          >
+            <X className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      ))}
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="gap-1.5"
+        onClick={() => onChange([...aggregations, { column: columns[0] ?? "", function: "sum", outputName: "" }])}
+      >
+        <Plus className="h-3.5 w-3.5" />
+        Add aggregation
+      </Button>
+    </div>
+  );
+}

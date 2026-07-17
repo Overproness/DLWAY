@@ -5,11 +5,11 @@ import { applyPrepFlow } from "../inferencePipelineAdapter";
 
 export function buildServeTimePreprocessor(
   artifact: { prepFlow?: PrepFlowArtifact; featureNames?: string[] },
-): ((rawInput: Record<string, unknown>) => Record<string, number>) | null {
+): ((rawInput: Record<string, unknown>) => Promise<Record<string, number>>) | null {
   if (!artifact.prepFlow) return null;
   const prepFlow = artifact.prepFlow;
-  return (rawInput: Record<string, unknown>): Record<string, number> => {
-    const processed = applyPrepFlow(prepFlow, rawInput);
+  return async (rawInput: Record<string, unknown>): Promise<Record<string, number>> => {
+    const processed = await applyPrepFlow(prepFlow, rawInput);
     // Coerce all values to numbers for the tabular preprocessor
     const result: Record<string, number> = {};
     for (const [k, v] of Object.entries(processed)) {
