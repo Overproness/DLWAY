@@ -126,6 +126,24 @@ async function verifyJwt(token: string, secret: string): Promise<Record<string, 
   }
 }
 
+/**
+ * Verify a JWT and require its `typ` claim to match exactly. Access, refresh,
+ * and 2FA-challenge tokens are all `{ sub }`-shaped and (access/challenge)
+ * share JWT_SECRET, so without this check any one of them would verify
+ * successfully wherever another is expected — e.g. a pre-2FA challenge token
+ * would work as a full access token. `typ` is the only thing that tells them
+ * apart.
+ */
+async function verifyTypedJwt(
+  token: string,
+  secret: string,
+  expectedTyp: string,
+): Promise<Record<string, unknown> | null> {
+  const payload = await verifyJwt(token, secret);
+  if (!payload || payload.typ !== expectedTyp) return null;
+  return payload;
+}
+
 // ─── Token pair ───────────────────────────────────────────────────────────────
 
 interface TokenClaims {
@@ -142,8 +160,8 @@ export interface IssuedTokens {
 
 export async function signTokens(claims: TokenClaims): Promise<IssuedTokens> {
   const [accessToken, refreshToken] = await Promise.all([
-    signJwt(claims,           requireEnv("JWT_SECRET"),         ACCESS_TTL_S),
-    signJwt({ sub: claims.sub }, requireEnv("JWT_REFRESH_SECRET"), REFRESH_TTL_S),
+    signJwt({ ...claims, typ: "access" },  requireEnv("JWT_SECRET"),         ACCESS_TTL_S),
+    signJwt({ sub: claims.sub, typ: "refresh" }, requireEnv("JWT_REFRESH_SECRET"), REFRESH_TTL_S),
   ]);
 
   await saveRefreshToken(refreshToken, claims.sub);
@@ -158,7 +176,7 @@ export async function signTokens(claims: TokenClaims): Promise<IssuedTokens> {
 export async function verifyAccessToken(
   token: string,
 ): Promise<(TokenClaims & { iat: number; exp: number }) | null> {
-  const payload = await verifyJwt(token, requireEnv("JWT_SECRET"));
+  const payload = await verifyTypedJwt(token, requireEnv("JWT_SECRET"), "access");
   if (!payload) return null;
   return payload as unknown as TokenClaims & { iat: number; exp: number };
 }
@@ -166,7 +184,7 @@ export async function verifyAccessToken(
 export async function verifyRefreshToken(
   token: string,
 ): Promise<{ sub: string } | null> {
-  const payload = await verifyJwt(token, requireEnv("JWT_REFRESH_SECRET"));
+  const payload = await verifyTypedJwt(token, requireEnv("JWT_REFRESH_SECRET"), "refresh");
   if (!payload) return null;
   return payload as unknown as { sub: string };
 }
@@ -190,13 +208,13 @@ export function setRefreshCookie(res: NextResponse, token: string): void {
 const TWO_FACTOR_CHALLENGE_TTL = 5 * 60; // 5 minutes
 
 export async function signTwoFactorChallenge(sub: string): Promise<string> {
-  return signJwt({ sub }, requireEnv("JWT_SECRET"), TWO_FACTOR_CHALLENGE_TTL);
+  return signJwt({ sub, typ: "2fa_challenge" }, requireEnv("JWT_SECRET"), TWO_FACTOR_CHALLENGE_TTL);
 }
 
 export async function verifyTwoFactorChallenge(
   token: string,
 ): Promise<{ sub: string } | null> {
-  const payload = await verifyJwt(token, requireEnv("JWT_SECRET"));
+  const payload = await verifyTypedJwt(token, requireEnv("JWT_SECRET"), "2fa_challenge");
   if (!payload) return null;
   return payload as unknown as { sub: string };
 }

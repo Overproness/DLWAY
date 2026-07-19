@@ -1,6 +1,9 @@
 import { NextRequest } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
 import { toOpenAIMessages, toOpenAITools, createOpenAIToAnthropicAdapter } from "@/lib/copilot/provider-adapter";
+import { requireUser } from "@/lib/api-auth";
+import { rateLimit } from "@/lib/rate-limit";
+import { assertSafeExternalUrl, allowPrivateHostsFor } from "@/lib/net/ssrf-guard";
 
 // Agent-mode route: a thin streaming proxy. The agent loop lives in the
 // browser (lib/copilot/agent-loop.ts) — this route just relays one raw
@@ -114,7 +117,16 @@ function cleanBaseUrl(url: string): string {
   return url.replace(/\/+$/, "");
 }
 
+const RATE_LIMIT_PER_MINUTE = 20;
+
 export async function POST(request: NextRequest) {
+  const auth = await requireUser(request);
+  if (!auth.ok) return auth.response;
+
+  if (!rateLimit(`copilot-agent:${auth.user.id}`, RATE_LIMIT_PER_MINUTE, 60_000)) {
+    return Response.json({ error: "Rate limit exceeded. Try again shortly." }, { status: 429 });
+  }
+
   let parsed: ReturnType<typeof validate>;
   try {
     parsed = validate(await request.json());
@@ -128,6 +140,15 @@ export async function POST(request: NextRequest) {
   const encoder = new TextEncoder();
 
   if (body.provider === "openai-compatible") {
+    const validatedBaseUrl = await assertSafeExternalUrl(cleanBaseUrl(body.baseUrl!), {
+      allowedProtocols: ["https:", "http:"],
+      // Self-hosted local LLM servers (Ollama, LM Studio, vLLM, ...) commonly
+      // live on http://localhost or a private LAN address — see allowPrivateHostsFor.
+      allowPrivateAddress: allowPrivateHostsFor("AI_PROVIDER_ALLOW_PRIVATE_HOST"),
+    });
+    if (!validatedBaseUrl.ok) {
+      return Response.json({ error: `Invalid baseUrl: ${validatedBaseUrl.error}` }, { status: 400 });
+    }
     return handleOpenAICompatible(request, body, encoder);
   }
 

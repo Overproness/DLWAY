@@ -6,6 +6,7 @@ import {
   decryptDatabaseSecrets,
   encryptDatabaseSecrets,
 } from "./crypto";
+import { evictPool } from "./pool";
 import type {
   DatabaseConnectionConfig,
   DatabaseConnectionInput,
@@ -16,8 +17,12 @@ import type {
 } from "./types";
 
 function sanitizeConfig(config: DatabaseConnectionConfig): DatabaseConnectionConfig {
-  const rest = { ...(config || {}) };
+  const rest = { ...(config || {}) } as DatabaseConnectionConfig & { allowPrivateHost?: boolean };
   delete rest.connectionString;
+  // Never trust a client-supplied override of the SSRF guard — whether to
+  // allow private/internal hosts is an operator (env var) decision only.
+  // See lib/database/security.ts's assertConnectionHostAllowed.
+  delete rest.allowPrivateHost;
   return rest;
 }
 
@@ -95,6 +100,10 @@ export async function updateConnectionForUser(
   }
   doc.schemaCache = null;
   await doc.save();
+  // Config/secrets may have just changed (new host, rotated password, ...) —
+  // forget any pooled connection so the next query opens a fresh one instead
+  // of reusing stale credentials/host.
+  await evictPool(connectionId);
   return publicConnection(doc);
 }
 
@@ -104,6 +113,7 @@ export async function deleteConnectionForUser(
 ): Promise<boolean> {
   await connectDB();
   const result = await DatabaseConnection.deleteOne({ userId, connectionId });
+  await evictPool(connectionId);
   return result.deletedCount === 1;
 }
 

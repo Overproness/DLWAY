@@ -8,12 +8,21 @@ import {
   findUserByEmail
 } from "@/app/api/auth/_lib";
 import { logger } from "@/lib/logger";
+import { rateLimit, clientIp } from "@/lib/rate-limit";
 
 export async function POST(req: NextRequest) {
   const start = Date.now();
 
   try {
     logger.info({ route: "/api/auth/signup" }, "Signup request received");
+
+    if (!rateLimit(`signup:ip:${clientIp(req)}`, 10, 60_000)) {
+      logger.warn("Signup rate limit exceeded");
+      return NextResponse.json(
+        { error: "Too many signup attempts. Please try again in a minute." },
+        { status: 429 }
+      );
+    }
 
     // 1. Parse + validate body
     const body = await req.json().catch(() => null);

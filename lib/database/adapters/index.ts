@@ -4,7 +4,6 @@ import type {
   AdapterPreviewOptions,
   ColumnMeta,
   DatabaseAdapter,
-  DatabaseConnectionConfig,
   DatabaseEngine,
   DatabaseRowsResult,
   SchemaMeta,
@@ -14,7 +13,6 @@ import type {
 } from "../types";
 import { rowsFromRecords } from "../rows";
 import {
-  assertConnectionHostAllowed,
   buildBigQueryTableName,
   buildMysqlTableName,
   buildSqlTableName,
@@ -29,6 +27,7 @@ import { httpAdapter } from "./http";
 import { vectorAdapter } from "./vector";
 import { sqlAggregate, sqlEstimatedCount, type SqlClient } from "./sql-shared";
 import { mongoAggregate, mongoEstimatedCount } from "./mongodb";
+import { getPostgresPool, getMysqlPool, getMongoClient } from "../pool";
 
 function displayTable(ref: TableRef): string {
   return [ref.database, ref.schema, ref.name].filter(Boolean).join(".");
@@ -72,31 +71,13 @@ function rowLimit(options: AdapterPreviewOptions | undefined, mode: "preview" | 
   return mode === "preview" ? clampPreviewLimit(options?.limit) : clampBatchLimit(options?.limit);
 }
 
+// Borrows from a per-connection pg.Pool rather than opening a fresh
+// TCP+TLS connection per call — pool.query() acquires/releases a pooled
+// connection per query, so this is a drop-in replacement for the single
+// long-lived `client` callers below already expect. See lib/database/pool.ts.
 async function withPostgresClient<T>(ctx: AdapterContext, fn: (client: any) => Promise<T>): Promise<T> {
-  const { connection } = ctx;
-  const config = connection.config as DatabaseConnectionConfig;
-  const mergedConfig = { ...config, connectionString: connection.secrets.connectionString };
-  assertConnectionHostAllowed(mergedConfig);
-  const pg = await import("pg");
-  const Client = (pg as any).Client;
-  const client = new Client({
-    connectionString: connection.secrets.connectionString,
-    host: config.host,
-    port: config.port,
-    database: config.database,
-    user: config.username,
-    password: connection.secrets.password,
-    ssl: config.ssl ? { rejectUnauthorized: false } : undefined,
-    connectionTimeoutMillis: 10_000,
-    query_timeout: 30_000,
-    statement_timeout: 30_000,
-  });
-  await client.connect();
-  try {
-    return await fn(client);
-  } finally {
-    await client.end().catch(() => undefined);
-  }
+  const pool = await getPostgresPool(ctx);
+  return fn(pool);
 }
 
 function makePostgresAdapter(engine: "postgres" | "redshift"): DatabaseAdapter {
@@ -180,27 +161,11 @@ function makePostgresAdapter(engine: "postgres" | "redshift"): DatabaseAdapter {
   };
 }
 
+// Same pooling story as withPostgresClient — mysql2's pool.execute() has the
+// same signature as a single connection's, so callers are unchanged.
 async function withMysqlConnection<T>(ctx: AdapterContext, fn: (connection: any) => Promise<T>): Promise<T> {
-  const { connection } = ctx;
-  const config = connection.config as DatabaseConnectionConfig;
-  assertConnectionHostAllowed({ ...config, connectionString: connection.secrets.connectionString });
-  const mysql = await import("mysql2/promise");
-  const client = await (mysql as any).createConnection({
-    uri: connection.secrets.connectionString,
-    host: config.host,
-    port: config.port,
-    database: config.database,
-    user: config.username,
-    password: connection.secrets.password,
-    ssl: config.ssl ? {} : undefined,
-    connectTimeout: 10_000,
-    multipleStatements: false,
-  });
-  try {
-    return await fn(client);
-  } finally {
-    await client.end().catch(() => undefined);
-  }
+  const pool = await getMysqlPool(ctx);
+  return fn(pool);
 }
 
 // mysql2's connection.execute() returns a [rows, fields] tuple, not {rows} — adapt it to SqlClient.
@@ -290,17 +255,12 @@ function mongoUri(ctx: AdapterContext): string {
   return `mongodb://${auth}${host}${port}/${cfg.database || "admin"}`;
 }
 
+// MongoClient already pools internally — the fix here is simply to stop
+// closing it after every call, so it actually gets to reuse its pool instead
+// of tearing down and reconnecting from scratch each time.
 async function withMongo<T>(ctx: AdapterContext, fn: (client: any) => Promise<T>): Promise<T> {
-  const uri = mongoUri(ctx);
-  assertConnectionHostAllowed({ ...ctx.connection.config, connectionString: uri });
-  const { MongoClient } = await import("mongodb");
-  const client = new MongoClient(uri, { serverSelectionTimeoutMS: 10_000 });
-  await client.connect();
-  try {
-    return await fn(client);
-  } finally {
-    await client.close().catch(() => undefined);
-  }
+  const client = await getMongoClient(ctx, mongoUri(ctx));
+  return fn(client);
 }
 
 function inferMongoColumns(records: Record<string, unknown>[]): ColumnMeta[] {

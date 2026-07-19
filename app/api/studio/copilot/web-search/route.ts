@@ -1,5 +1,7 @@
 import { NextRequest } from "next/server";
 import { JSDOM } from "jsdom";
+import { requireUser } from "@/lib/api-auth";
+import { rateLimit } from "@/lib/rate-limit";
 
 // Zero-cost web search proxy backing the web_search tool (Phase 2). Scrapes
 // DuckDuckGo's no-JS HTML results page — no API key, no billing, but the
@@ -9,20 +11,7 @@ import { JSDOM } from "jsdom";
 export const runtime = "nodejs";
 export const maxDuration = 15;
 
-const requestLog = new Map<string, number[]>();
 const RATE_LIMIT_PER_MINUTE = 10;
-
-function rateLimit(key: string): boolean {
-  const now = Date.now();
-  const recent = (requestLog.get(key) ?? []).filter((ts) => now - ts < 60_000);
-  recent.push(now);
-  requestLog.set(key, recent);
-  return recent.length <= RATE_LIMIT_PER_MINUTE;
-}
-
-function clientKey(request: NextRequest): string {
-  return request.headers.get("x-forwarded-for")?.split(",")[0].trim() || "unknown";
-}
 
 function resolveDdgRedirect(href: string): string {
   try {
@@ -35,7 +24,10 @@ function resolveDdgRedirect(href: string): string {
 }
 
 export async function POST(request: NextRequest) {
-  if (!rateLimit(clientKey(request))) {
+  const auth = await requireUser(request);
+  if (!auth.ok) return auth.response;
+
+  if (!rateLimit(`web-search:${auth.user.id}`, RATE_LIMIT_PER_MINUTE, 60_000)) {
     return Response.json({ error: "Rate limit exceeded (10 requests/minute). Try again shortly." }, { status: 429 });
   }
 

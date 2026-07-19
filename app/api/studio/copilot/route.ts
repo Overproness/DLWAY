@@ -1,7 +1,11 @@
 import { NextRequest } from "next/server";
 import type { AISettings } from "@/lib/account-store";
+import { requireUser } from "@/lib/api-auth";
+import { rateLimit } from "@/lib/rate-limit";
+import { assertSafeExternalUrl, allowPrivateHostsFor } from "@/lib/net/ssrf-guard";
 
 export const runtime = "nodejs";
+const RATE_LIMIT_PER_MINUTE = 20;
 
 interface ChatMessage {
   role: "system" | "user" | "assistant";
@@ -30,7 +34,15 @@ async function readError(response: Response): Promise<string> {
 }
 
 async function openAICompatible(settings: AISettings, messages: ChatMessage[]) {
-  const endpoint = `${cleanBaseUrl(settings.baseUrl)}/chat/completions`;
+  const base = cleanBaseUrl(settings.baseUrl);
+  const validated = await assertSafeExternalUrl(base, {
+    allowedProtocols: ["https:", "http:"],
+    allowPrivateAddress: allowPrivateHostsFor("AI_PROVIDER_ALLOW_PRIVATE_HOST"),
+  });
+  if (!validated.ok) {
+    return Response.json({ error: `Invalid AI provider base URL: ${validated.error}` }, { status: 400 });
+  }
+  const endpoint = `${base}/chat/completions`;
   const upstream = await fetch(endpoint, {
     method: "POST",
     headers: {
@@ -166,6 +178,13 @@ async function anthropic(settings: AISettings, messages: ChatMessage[]) {
 }
 
 export async function POST(request: NextRequest) {
+  const auth = await requireUser(request);
+  if (!auth.ok) return auth.response;
+
+  if (!rateLimit(`copilot-chat:${auth.user.id}`, RATE_LIMIT_PER_MINUTE, 60_000)) {
+    return Response.json({ error: "Rate limit exceeded. Try again shortly." }, { status: 429 });
+  }
+
   const body = (await request.json()) as {
     settings?: AISettings;
     messages?: ChatMessage[];

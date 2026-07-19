@@ -59,6 +59,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // findOrCreateOAuthUser links to any existing account with this email —
+    // without this check, an unverified email on the Firebase project (e.g.
+    // an email/password sign-up nobody confirmed) could log straight into
+    // someone else's existing password-protected account.
+    if (!decoded.email_verified) {
+      logger.warn({ uid: decoded.uid, email: decoded.email }, "Google token email not verified");
+
+      return NextResponse.json(
+        { error: "Email is not verified with this provider." },
+        { status: 400 }
+      );
+    }
+
     logger.info(
       {
         provider: "google",

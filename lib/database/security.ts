@@ -1,5 +1,5 @@
-import net from "net";
 import type { DatabaseConnectionConfig, TableRef } from "./types";
+import { resolvesToPrivateAddress } from "@/lib/net/ssrf-guard";
 
 const DEFAULT_PREVIEW_LIMIT = 200;
 const MAX_PREVIEW_LIMIT = 1000;
@@ -21,42 +21,6 @@ export function normalizeOffset(offset?: number): number {
   return Number.isFinite(requested) && requested > 0 ? Math.floor(requested) : 0;
 }
 
-function isPrivateIPv4(host: string): boolean {
-  const parts = host.split(".").map((part) => Number(part));
-  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part))) return false;
-  const [a, b] = parts;
-  return (
-    a === 10 ||
-    a === 127 ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 169 && b === 254) ||
-    a === 0
-  );
-}
-
-function isPrivateIPv6(host: string): boolean {
-  const normalized = host.toLowerCase();
-  return (
-    normalized === "::1" ||
-    normalized === "::" ||
-    normalized.startsWith("fc") ||
-    normalized.startsWith("fd") ||
-    normalized.startsWith("fe80")
-  );
-}
-
-export function isBlockedHost(host: string): boolean {
-  const normalized = host.trim().replace(/^\[|\]$/g, "").toLowerCase();
-  if (!normalized) return false;
-  if (["localhost", "localhost.localdomain"].includes(normalized)) return true;
-  if (normalized.endsWith(".local") || normalized.endsWith(".localhost")) return true;
-  const ipVersion = net.isIP(normalized);
-  if (ipVersion === 4) return isPrivateIPv4(normalized);
-  if (ipVersion === 6) return isPrivateIPv6(normalized);
-  return false;
-}
-
 export function getHostCandidates(config: DatabaseConnectionConfig): string[] {
   const hosts = new Set<string>();
   if (config.host) hosts.add(config.host);
@@ -72,17 +36,35 @@ export function getHostCandidates(config: DatabaseConnectionConfig): string[] {
   return [...hosts];
 }
 
-export function assertConnectionHostAllowed(config: DatabaseConnectionConfig) {
-  const allowPrivate =
-    config.allowPrivateHost === true ||
+/**
+ * Whether to allow connecting to a private/internal host at all — a server
+ * operator's call (env var / non-production), never the client's. This used
+ * to also honor a client-supplied `config.allowPrivateHost` flag, which let
+ * any user disable the SSRF guard on their own connection by just setting it
+ * to true in the request body; that flag has been removed from what the
+ * client can set (see sanitizeConfig in lib/database/service.ts).
+ */
+function allowPrivateHosts(): boolean {
+  return (
     process.env.DB_CONNECT_ALLOW_PRIVATE_HOSTS === "true" ||
-    process.env.NODE_ENV !== "production";
-  if (allowPrivate) return;
-  const blocked = getHostCandidates(config).find(isBlockedHost);
-  if (blocked) {
-    throw new Error(
-      `Private database host "${blocked}" is blocked. Set DB_CONNECT_ALLOW_PRIVATE_HOSTS=true only in trusted deployments.`,
-    );
+    process.env.NODE_ENV !== "production"
+  );
+}
+
+/**
+ * Blocks connecting to a private/internal address. Resolves hostnames via
+ * DNS rather than only pattern-matching the literal string, so a public
+ * hostname that happens to resolve to an internal IP (DNS rebinding) is
+ * caught too, not just literal `localhost`/`127.0.0.1`-style inputs.
+ */
+export async function assertConnectionHostAllowed(config: DatabaseConnectionConfig): Promise<void> {
+  if (allowPrivateHosts()) return;
+  for (const host of getHostCandidates(config)) {
+    if (await resolvesToPrivateAddress(host)) {
+      throw new Error(
+        `Private database host "${host}" is blocked. Set DB_CONNECT_ALLOW_PRIVATE_HOSTS=true only in trusted deployments.`,
+      );
+    }
   }
 }
 

@@ -1,9 +1,10 @@
 import { NextRequest } from "next/server";
-import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
 import { JSDOM } from "jsdom";
 import { Readability } from "@mozilla/readability";
 import TurndownService from "turndown";
+import { requireUser } from "@/lib/api-auth";
+import { assertSafeExternalUrl } from "@/lib/net/ssrf-guard";
+import { rateLimit } from "@/lib/rate-limit";
 
 // CORS-safe fetch proxy for the web_fetch tool (copilot-agent-plan.md Phase 1.3).
 // No API key involved — this is a utility proxy, not an LLM call.
@@ -15,90 +16,9 @@ const DEFAULT_MAX_BYTES = 100 * 1024;
 const HARD_MAX_BYTES = 500 * 1024;
 const FETCH_TIMEOUT_MS = 10_000;
 const RATE_LIMIT_PER_MINUTE = 10;
+const MAX_REDIRECTS = 5;
 
 const turndown = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced" });
-
-// Best-effort in-memory rate limiter. Resets on cold start — acceptable for
-// a utility proxy where the worst case is a slightly generous limit.
-const requestLog = new Map<string, number[]>();
-
-function rateLimit(key: string): boolean {
-  const now = Date.now();
-  const recent = (requestLog.get(key) ?? []).filter((ts) => now - ts < 60_000);
-  recent.push(now);
-  requestLog.set(key, recent);
-  return recent.length <= RATE_LIMIT_PER_MINUTE;
-}
-
-function clientKey(request: NextRequest): string {
-  return request.headers.get("x-forwarded-for")?.split(",")[0].trim() || "unknown";
-}
-
-function isPrivateIPv4(ip: string): boolean {
-  const parts = ip.split(".").map(Number);
-  if (parts.length !== 4 || parts.some((p) => Number.isNaN(p))) return true;
-  const [a, b] = parts;
-  if (a === 10) return true;
-  if (a === 127) return true;
-  if (a === 0) return true;
-  if (a === 169 && b === 254) return true; // link-local / cloud metadata
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
-  return false;
-}
-
-function isPrivateIPv6(ip: string): boolean {
-  const normalized = ip.toLowerCase();
-  if (normalized === "::1") return true;
-  if (normalized.startsWith("fe80:")) return true; // link-local
-  if (normalized.startsWith("fc") || normalized.startsWith("fd")) return true; // unique local
-  if (normalized.startsWith("::ffff:")) return isPrivateIPv4(normalized.slice(7));
-  return false;
-}
-
-function isPrivateAddress(ip: string): boolean {
-  const version = isIP(ip);
-  if (version === 4) return isPrivateIPv4(ip);
-  if (version === 6) return isPrivateIPv6(ip);
-  return true; // unrecognized — fail closed
-}
-
-const BLOCKED_HOSTNAMES = new Set(["localhost", "metadata.google.internal"]);
-
-async function validateUrl(raw: string): Promise<{ ok: true; url: URL } | { ok: false; error: string }> {
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    return { ok: false, error: "Invalid URL" };
-  }
-  if (url.protocol !== "https:") {
-    return { ok: false, error: "Only https:// URLs are allowed" };
-  }
-  if (url.username || url.password) {
-    return { ok: false, error: "URLs with embedded credentials are not allowed" };
-  }
-  const hostname = url.hostname.toLowerCase();
-  if (BLOCKED_HOSTNAMES.has(hostname)) {
-    return { ok: false, error: "This host is not allowed" };
-  }
-  const directIpVersion = isIP(hostname);
-  if (directIpVersion && isPrivateAddress(hostname)) {
-    return { ok: false, error: "Requests to private/internal addresses are not allowed" };
-  }
-  if (!directIpVersion) {
-    try {
-      const { address } = await lookup(hostname);
-      if (isPrivateAddress(address)) {
-        return { ok: false, error: "This host resolves to a private/internal address" };
-      }
-    } catch {
-      return { ok: false, error: "Could not resolve host" };
-    }
-  }
-  return { ok: true, url };
-}
 
 function htmlToMarkdown(html: string, baseUrl: string): string {
   try {
@@ -114,8 +34,40 @@ function htmlToMarkdown(html: string, baseUrl: string): string {
   }
 }
 
+/**
+ * Fetches `url` while re-validating every redirect hop against the SSRF
+ * guard. `fetch(..., { redirect: "follow" })` only validates the URL you
+ * hand it, not the hops it silently follows afterward — an attacker's HTTPS
+ * server could 302 to a private address and sail through a one-time check.
+ * Following redirects manually keeps every hop covered.
+ */
+async function fetchValidated(startUrl: URL): Promise<Response> {
+  let current = startUrl;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const res = await fetch(current.toString(), {
+      headers: { Accept: "text/html,text/plain,application/json" },
+      redirect: "manual",
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+    const isRedirect = res.status >= 300 && res.status < 400;
+    const location = res.headers.get("location");
+    if (!isRedirect || !location) return res;
+
+    const next = new URL(location, current);
+    const validated = await assertSafeExternalUrl(next.toString());
+    if (!validated.ok) {
+      throw new Error(`Redirect to a disallowed URL: ${validated.error}`);
+    }
+    current = validated.url;
+  }
+  throw new Error("Too many redirects");
+}
+
 export async function POST(request: NextRequest) {
-  if (!rateLimit(clientKey(request))) {
+  const auth = await requireUser(request);
+  if (!auth.ok) return auth.response;
+
+  if (!rateLimit(`web-fetch:${auth.user.id}`, RATE_LIMIT_PER_MINUTE, 60_000)) {
     return Response.json({ error: "Rate limit exceeded (10 requests/minute). Try again shortly." }, { status: 429 });
   }
 
@@ -131,20 +83,16 @@ export async function POST(request: NextRequest) {
   }
   const maxBytes = Math.min(HARD_MAX_BYTES, Math.max(1024, body.maxBytes ?? DEFAULT_MAX_BYTES));
 
-  const validated = await validateUrl(body.url.trim());
+  const validated = await assertSafeExternalUrl(body.url.trim());
   if (!validated.ok) {
     return Response.json({ error: validated.error }, { status: 400 });
   }
 
   let upstream: Response;
   try {
-    upstream = await fetch(validated.url.toString(), {
-      headers: { Accept: "text/html,text/plain,application/json" },
-      redirect: "follow",
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
+    upstream = await fetchValidated(validated.url);
   } catch (err) {
-    const message = err instanceof Error && err.name === "TimeoutError" ? "Request timed out" : "Fetch failed";
+    const message = err instanceof Error && err.name === "TimeoutError" ? "Request timed out" : (err instanceof Error ? err.message : "Fetch failed");
     return Response.json({ error: message }, { status: 502 });
   }
 
@@ -161,7 +109,7 @@ export async function POST(request: NextRequest) {
 
   let content: string;
   if (contentType.includes("text/html")) {
-    content = htmlToMarkdown(rawText, validated.url.toString());
+    content = htmlToMarkdown(rawText, upstream.url || validated.url.toString());
   } else {
     content = rawText;
   }
@@ -169,5 +117,5 @@ export async function POST(request: NextRequest) {
     content += `\n\n[...truncated at ${maxBytes} bytes...]`;
   }
 
-  return Response.json({ url: validated.url.toString(), contentType, content, truncated });
+  return Response.json({ url: upstream.url || validated.url.toString(), contentType, content, truncated });
 }

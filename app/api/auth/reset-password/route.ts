@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { consumePasswordResetToken, setUserPassword } from "@/lib/db-helpers";
+import { consumePasswordResetToken, setUserPassword, deleteAllRefreshTokensForUser } from "@/lib/db-helpers";
 import { hashPassword } from "@/app/api/auth/_lib";
 import { logger } from "@/lib/logger";
 
@@ -36,7 +36,12 @@ export async function POST(req: NextRequest) {
     const passwordHash = await hashPassword(password);
     await setUserPassword(userId, passwordHash);
 
-    logger.info({ userId }, "Password reset successful");
+    // A password reset is often a response to a compromised account — leaving
+    // existing sessions alive would let an attacker who already has a
+    // refresh token keep using it after the "legitimate" owner resets.
+    await deleteAllRefreshTokensForUser(userId);
+
+    logger.info({ userId }, "Password reset successful, sessions revoked");
 
     return NextResponse.json({
       ok: true,

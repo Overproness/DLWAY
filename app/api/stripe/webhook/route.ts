@@ -15,6 +15,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { updateUserPlan, getUserByStripeCustomerId } from "@/lib/db-helpers";
 import { logger } from "@/lib/logger";
+import connectDB from "@/lib/db";
+import { ProcessedWebhookEvent } from "@/lib/models";
 
 async function getStripe() {
   const { default: Stripe } = await import("stripe");
@@ -51,6 +53,23 @@ export async function POST(req: NextRequest) {
     }
 
     logger.info({ eventType: event.type }, "Stripe webhook received");
+
+    // Idempotency: Stripe retries delivery on anything but a 2xx response,
+    // and the same event can legitimately arrive more than once even
+    // without a retry. The unique index on eventId makes this insert fail
+    // for a duplicate — that's the actual "only one delivery wins" guarantee
+    // under concurrent/racing deliveries, not just this in-process check.
+    try {
+      await connectDB();
+      await ProcessedWebhookEvent.create({ eventId: event.id });
+    } catch (err: unknown) {
+      const isDuplicateKey = typeof err === "object" && err !== null && "code" in err && (err as { code: unknown }).code === 11000;
+      if (isDuplicateKey) {
+        logger.info({ eventId: event.id, eventType: event.type }, "Duplicate Stripe webhook delivery — already processed");
+        return NextResponse.json({ received: true, duplicate: true });
+      }
+      throw err;
+    }
 
     switch (event.type) {
       case "checkout.session.completed": {
@@ -89,13 +108,23 @@ export async function POST(req: NextRequest) {
         }
 
         const status = subscription.status as "active" | "canceled" | "past_due" | "incomplete";
-        // Map Stripe price to plan type — fallback to "pro"
+        // Map Stripe price to plan type. An unrecognized priceId used to
+        // silently fall back to "pro" — e.g. a past_due subscription on an
+        // unmapped price would get upgraded rather than left alone. Safer to
+        // leave the plan as-is and flag it for a human than guess.
         const priceId = subscription.items?.data?.[0]?.price?.id;
-        let planType: "free" | "pro" | "max" = "pro";
+        let planType: "free" | "pro" | "max" | null = null;
         if (priceId === process.env.STRIPE_PRO_PRICE_ID) planType = "pro";
         else if (priceId === process.env.STRIPE_MAX_PRICE_ID) planType = "max";
 
-        await updateUserPlan(user.userId as string, planType, {
+        if (!planType) {
+          logger.error(
+            { customerId, priceId, userId: user.userId },
+            "Stripe subscription.updated with an unrecognized price ID — leaving plan unchanged, only syncing status",
+          );
+        }
+
+        await updateUserPlan(user.userId as string, planType ?? (user.plan as "free" | "pro" | "max"), {
           subscriptionStatus: status,
         });
 

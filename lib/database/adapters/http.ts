@@ -22,7 +22,7 @@ function authHeaders(ctx: AdapterContext): Record<string, string> {
 }
 
 async function fetchJson(ctx: AdapterContext, url: string): Promise<unknown> {
-  assertConnectionHostAllowed(ctx.connection.config);
+  await assertConnectionHostAllowed(ctx.connection.config);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {

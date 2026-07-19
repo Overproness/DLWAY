@@ -1,3 +1,20 @@
+import type { ReactNode } from "react";
+
+// Renders `**bold**` and `` `inline code` `` as actual React elements rather
+// than HTML strings — assistant messages can contain text pulled from tool
+// output (web_fetch/web_search results, file contents, etc.), so anything
+// that goes through dangerouslySetInnerHTML here is a stored-XSS sink. React
+// escapes text children by default, so building elements directly instead of
+// interpolating HTML closes that off without needing a sanitizer.
+function renderBoldSegments(text: string, keyPrefix: string): ReactNode[] {
+  return text.split(/(\*\*[^*]+\*\*)/g).map((segment, i) => {
+    if (segment.startsWith("**") && segment.endsWith("**") && segment.length >= 4) {
+      return <strong key={`${keyPrefix}-b-${i}`}>{segment.slice(2, -2)}</strong>;
+    }
+    return segment ? <span key={`${keyPrefix}-t-${i}`}>{segment}</span> : null;
+  });
+}
+
 export function MarkdownMessage({ content }: { content: string }) {
   const parts = content.split(/(```[\s\S]*?```)/g);
   return (
@@ -26,12 +43,7 @@ export function MarkdownMessage({ content }: { content: string }) {
                   </code>
                 );
               }
-              return (
-                <span
-                  key={j}
-                  dangerouslySetInnerHTML={{ __html: ip.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>") }}
-                />
-              );
+              return <span key={j}>{renderBoldSegments(ip, `${i}-${j}`)}</span>;
             })}
           </span>
         );
