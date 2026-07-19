@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import crypto from "crypto";
 import {
   verifyTwoFactorChallenge,
   signTokens,
@@ -10,12 +11,34 @@ import {
 import { verifyTotp, generateEmailCode } from "@/lib/2fa";
 import { sendTwoFactorCode } from "@/lib/email";
 import { logger } from "@/lib/logger";
+import { rateLimit, clientIp } from "@/lib/rate-limit";
 
 const COOKIE = "dlway_refresh";
+
+// A 6-digit email code / 6-digit TOTP has too small a keyspace to leave
+// unlimited guesses against — cap attempts per challenge (not just per
+// minute) so a fixed 5-minute-lived challenge token can't be brute forced
+// even at a slow, rate-limit-evading pace. Keyed by a hash of the token
+// rather than the raw value so it isn't held in memory longer than needed.
+const MAX_ATTEMPTS_PER_CHALLENGE = 5;
+// Matches the challenge token's own TTL (app/api/auth/_lib.ts) — no point
+// counting attempts past the point the token itself stops verifying.
+const TWO_FACTOR_CHALLENGE_WINDOW_MS = 5 * 60_000;
+
+function challengeAttemptKey(token: string): string {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
 
 export async function POST(req: NextRequest) {
   try {
     logger.info({ route: "/api/auth/2fa/verify" }, "2FA verification request");
+
+    if (!rateLimit(`2fa-verify:ip:${clientIp(req)}`, 20, 60_000)) {
+      return NextResponse.json(
+        { error: "Too many attempts. Please try again in a minute." },
+        { status: 429 },
+      );
+    }
 
     const { twoFactorToken, code } = await req.json().catch(() => ({}));
 
@@ -23,6 +46,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { error: "Token and code are required." },
         { status: 400 },
+      );
+    }
+
+    if (!rateLimit(challengeAttemptKey(twoFactorToken), MAX_ATTEMPTS_PER_CHALLENGE, TWO_FACTOR_CHALLENGE_WINDOW_MS)) {
+      logger.warn("2FA challenge exceeded max attempts");
+      return NextResponse.json(
+        { error: "Too many incorrect attempts. Please sign in again." },
+        { status: 429 },
       );
     }
 

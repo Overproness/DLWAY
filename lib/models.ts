@@ -130,6 +130,7 @@ export const PasswordResetToken =
         userId:    { type: String, required: true },
         expiresAt: { type: Date,   required: true },
       },
+      { expireAfterSeconds: 0 },
     ),
   );
 
@@ -167,4 +168,22 @@ export const DatabaseConnection =
   mongoose.model<IDatabaseConnection>(
     "DatabaseConnection",
     DatabaseConnectionSchema,
+  );
+
+// Records Stripe webhook event IDs we've already applied, so a retried
+// delivery (Stripe retries on anything but a 2xx, and the same event can
+// legitimately be delivered more than once) doesn't double-apply a plan
+// change. The unique index on eventId is what actually enforces
+// "first writer wins" under concurrent delivery — see app/api/stripe/webhook.
+export const ProcessedWebhookEvent =
+  mongoose.models.ProcessedWebhookEvent ??
+  mongoose.model(
+    "ProcessedWebhookEvent",
+    new Schema(
+      {
+        eventId: { type: String, required: true, unique: true },
+        processedAt: { type: Date, default: () => new Date() },
+      },
+      { expireAfterSeconds: 60 * 60 * 24 * 30 },
+    ),
   );

@@ -1,21 +1,52 @@
 import { NextRequest, NextResponse } from "next/server";
+import crypto from "crypto";
 import { signTokens, setRefreshCookie } from "@/app/api/auth/_lib";
 import { findOrCreateOAuthUser } from "@/lib/db-helpers";
 import { logger } from "@/lib/logger";
+import { GITHUB_OAUTH_STATE_COOKIE } from "../../githubState";
+
+function clearStateCookie(res: NextResponse) {
+  res.cookies.set(GITHUB_OAUTH_STATE_COOKIE, "", {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+    maxAge: 0,
+  });
+}
+
+function safeEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  return bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
+}
 
 export async function GET(req: NextRequest) {
   const start = Date.now();
   const code = req.nextUrl.searchParams.get("code");
+  const state = req.nextUrl.searchParams.get("state");
+  const expectedState = req.cookies.get(GITHUB_OAUTH_STATE_COOKIE)?.value;
 
   try {
     logger.info({ route: "/api/auth/callback/github" }, "GitHub OAuth callback received");
 
+    if (!expectedState || !state || !safeEqual(state, expectedState)) {
+      logger.warn("GitHub OAuth state mismatch — possible CSRF, rejecting callback");
+      const res = NextResponse.redirect(
+        `${process.env.NEXT_PUBLIC_APP_URL}/login?error=oauth_state_mismatch`
+      );
+      clearStateCookie(res);
+      return res;
+    }
+
     if (!code) {
       logger.warn("Missing OAuth code in callback");
 
-      return NextResponse.redirect(
+      const res = NextResponse.redirect(
         `${process.env.NEXT_PUBLIC_APP_URL}/login?error=no_code`
       );
+      clearStateCookie(res);
+      return res;
     }
 
     logger.debug("OAuth code received, exchanging token");
@@ -121,6 +152,8 @@ export async function GET(req: NextRequest) {
       maxAge: 15 * 60,
     });
 
+    clearStateCookie(res);
+
     logger.info(
       {
         userId: user.id,
@@ -137,8 +170,10 @@ export async function GET(req: NextRequest) {
       "GitHub OAuth callback failed"
     );
 
-    return NextResponse.redirect(
+    const res = NextResponse.redirect(
       `${process.env.NEXT_PUBLIC_APP_URL}/login?error=oauth_failed`
     );
+    clearStateCookie(res);
+    return res;
   }
 }

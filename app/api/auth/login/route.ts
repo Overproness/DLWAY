@@ -12,6 +12,7 @@ import {
 import { logger } from "@/lib/logger";
 import { generateEmailCode } from "@/lib/2fa";
 import { sendTwoFactorCode } from "@/lib/email";
+import { rateLimit, clientIp } from "@/lib/rate-limit";
 
 export async function POST(req: NextRequest) {
   const start = Date.now();
@@ -30,6 +31,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { error: "Email and password are required." },
         { status: 400 }
+      );
+    }
+
+    // Two limits: a generous per-IP ceiling (shared IPs/NAT) and a tighter
+    // per-account ceiling so a single targeted credential-stuffing attempt
+    // gets throttled even if it's spread across many source IPs.
+    if (!rateLimit(`login:ip:${clientIp(req)}`, 20, 60_000) || !rateLimit(`login:email:${email.toLowerCase()}`, 8, 60_000)) {
+      logger.warn({ email }, "Login rate limit exceeded");
+      return NextResponse.json(
+        { error: "Too many login attempts. Please try again in a minute." },
+        { status: 429 }
       );
     }
 

@@ -2,6 +2,30 @@ import { User, RefreshToken, PasswordResetToken } from "@/lib/models";
 import type { StoredUser } from "@/app/api/auth/_lib";
 import connectDB from "@/lib/db";
 import crypto from "crypto";
+import { decodeSymmetricKey, encryptString, decryptString, type EncryptedPayload } from "@/lib/crypto/secretBox";
+
+// 2FA secrets (TOTP seeds, and the transient email-OTP code reused as a
+// "secret") fully reconstruct a user's second factor, so — like DB
+// connection secrets — they're encrypted at rest rather than stored as a
+// plain string. Uses its own key/env var rather than sharing
+// DB_CONNECTION_ENCRYPTION_KEY so the two features stay independently
+// rotatable.
+const APP_ENCRYPTION_KEY_ENV = "APP_ENCRYPTION_KEY";
+
+function appEncryptionKey(): Buffer {
+  const configured = process.env[APP_ENCRYPTION_KEY_ENV];
+  if (!configured) throw new Error(`Missing env var: ${APP_ENCRYPTION_KEY_ENV}`);
+  return decodeSymmetricKey(configured, APP_ENCRYPTION_KEY_ENV);
+}
+
+function encryptTwoFactorSecret(secret: string): string {
+  return JSON.stringify(encryptString(secret, appEncryptionKey()));
+}
+
+function decryptTwoFactorSecret(stored: string): string {
+  const payload = JSON.parse(stored) as EncryptedPayload;
+  return decryptString(payload, appEncryptionKey());
+}
 
 export async function findUserById(id: string): Promise<StoredUser | null> {
   await connectDB();
@@ -66,23 +90,37 @@ export async function findOrCreateOAuthUser(
 
 const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
 
+// Refresh tokens are bearer credentials good for 7 days — store a hash
+// rather than the raw value (same reasoning as PasswordResetToken below) so
+// a database read/leak doesn't hand out live sessions directly.
+function hashRefreshToken(token: string): string {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
+
 export async function saveRefreshToken(token: string, userId: string): Promise<void> {
   await connectDB();
+  const hashed = hashRefreshToken(token);
   await RefreshToken.updateOne(
-    { token },
-    { token, userId, expiresAt: new Date(Date.now() + SEVEN_DAYS) },
+    { token: hashed },
+    { token: hashed, userId, expiresAt: new Date(Date.now() + SEVEN_DAYS) },
     { upsert: true }
   );
 }
 
 export async function deleteRefreshToken(token: string): Promise<void> {
   await connectDB();
-  await RefreshToken.deleteOne({ token });
+  await RefreshToken.deleteOne({ token: hashRefreshToken(token) });
 }
 
 export async function isRefreshTokenValid(token: string): Promise<boolean> {
   await connectDB();
-  return !!(await RefreshToken.findOne({ token }));
+  return !!(await RefreshToken.findOne({ token: hashRefreshToken(token) }));
+}
+
+/** Revokes every refresh token for a user — used after a password reset so a leaked/stolen session can't survive it. */
+export async function deleteAllRefreshTokensForUser(userId: string): Promise<void> {
+  await connectDB();
+  await RefreshToken.deleteMany({ userId });
 }
 
 // ─── Password Reset Tokens ──────────────────────────────────────────────────────
@@ -120,7 +158,7 @@ export async function setTwoFactorSecret(userId: string, secret: string): Promis
   await connectDB();
   await User.updateOne(
     { userId },
-    { $set: { twoFactorSecret: secret } },
+    { $set: { twoFactorSecret: encryptTwoFactorSecret(secret) } },
   );
 }
 
@@ -146,7 +184,8 @@ export async function disableTwoFactor(userId: string): Promise<void> {
 export async function getTwoFactorSecret(userId: string): Promise<string | null> {
   await connectDB();
   const user = await User.findOne({ userId }).lean<{ twoFactorSecret: string | null }>();
-  return user?.twoFactorSecret ?? null;
+  if (!user?.twoFactorSecret) return null;
+  return decryptTwoFactorSecret(user.twoFactorSecret);
 }
 
 export async function getUserTwoFactorInfo(

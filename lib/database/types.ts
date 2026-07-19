@@ -27,7 +27,6 @@ export interface DatabaseConnectionConfig {
   dataset?: string;
   location?: string;
   authMode?: "password" | "connectionString" | "serviceAccount" | "privateKey" | "none" | "bearer" | "header" | "basic";
-  allowPrivateHost?: boolean;
   options?: Record<string, string | number | boolean>;
   // REST/GraphQL ("http") connector
   baseUrl?: string;
