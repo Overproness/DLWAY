@@ -16,12 +16,16 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { AdapterContext, DatabaseConnectionConfig } from "./types";
 import { assertConnectionHostAllowed } from "./security";
+import { evictTableMetaCache } from "./schemaCache";
 
 declare global {
   var _dlwayDbPools: {
     postgres: Map<string, any>;
     mysql: Map<string, any>;
     mongo: Map<string, any>;
+    mssql: Map<string, any>;
+    snowflake: Map<string, any>;
+    bigquery: Map<string, any>;
   } | undefined;
 }
 
@@ -29,6 +33,9 @@ const registry = globalThis._dlwayDbPools ?? (globalThis._dlwayDbPools = {
   postgres: new Map(),
   mysql: new Map(),
   mongo: new Map(),
+  mssql: new Map(),
+  snowflake: new Map(),
+  bigquery: new Map(),
 });
 
 export async function getPostgresPool(ctx: AdapterContext): Promise<any> {
@@ -108,6 +115,93 @@ export async function getMongoClient(ctx: AdapterContext, uri: string): Promise<
   return client;
 }
 
+// mssql's own ConnectionPool is itself a pool (like pg.Pool) — the adapter
+// used to open one, run one query, and close it again on every single call.
+// Cached the same way as the postgres pool above.
+export async function getMssqlPool(ctx: AdapterContext): Promise<any> {
+  const cacheKey = ctx.connection.id;
+  const existing = registry.mssql.get(cacheKey);
+  if (existing) return existing;
+
+  const config = ctx.connection.config as DatabaseConnectionConfig;
+  await assertConnectionHostAllowed({ ...config, connectionString: ctx.connection.secrets.connectionString });
+
+  const sql = await import("mssql");
+  const pool = ctx.connection.secrets.connectionString
+    ? new (sql as any).ConnectionPool(ctx.connection.secrets.connectionString)
+    : new (sql as any).ConnectionPool({
+        server: config.host,
+        port: config.port,
+        database: config.database,
+        user: config.username,
+        password: ctx.connection.secrets.password,
+        connectTimeout: 10_000,
+        requestTimeout: 30_000,
+        pool: { max: 5, idleTimeoutMillis: 5 * 60_000 },
+        options: {
+          encrypt: config.ssl ?? true,
+          trustServerCertificate: !config.ssl,
+        },
+      });
+  pool.on("error", () => {
+    registry.mssql.delete(cacheKey);
+  });
+  await pool.connect();
+  registry.mssql.set(cacheKey, pool);
+  return pool;
+}
+
+// snowflake-sdk has no built-in pool — createConnection() opens one physical
+// connection, and the previous code paid its ~1-3s connect handshake on
+// every single preview/aggregate call, then immediately destroyed it. Caching
+// the single connection (same lifetime model as the Mongo client above) turns
+// every call after the first into a reused, already-authenticated session.
+export async function getSnowflakeConnection(ctx: AdapterContext): Promise<any> {
+  const cacheKey = ctx.connection.id;
+  const existing = registry.snowflake.get(cacheKey);
+  if (existing) return existing;
+
+  const config = ctx.connection.config as DatabaseConnectionConfig;
+  await assertConnectionHostAllowed({ ...config, connectionString: ctx.connection.secrets.connectionString });
+
+  const sfModule = await import("snowflake-sdk");
+  const snowflake = (sfModule as any).default || sfModule;
+  const connection = snowflake.createConnection({
+    account: config.account,
+    username: config.username,
+    password: ctx.connection.secrets.password,
+    privateKey: ctx.connection.secrets.privateKey,
+    warehouse: config.warehouse,
+    database: config.database,
+    schema: config.schema,
+    role: config.role,
+    application: "DLWAY",
+  });
+  await new Promise<void>((resolve, reject) => {
+    connection.connect((err: Error | undefined) => (err ? reject(err) : resolve()));
+  });
+  registry.snowflake.set(cacheKey, connection);
+  return connection;
+}
+
+// BigQuery's client construction re-parses the service-account JSON and
+// re-initializes a GoogleAuth instance (which caches OAuth tokens on itself)
+// on every call — caching the client lets token/keep-alive reuse actually happen.
+export async function getBigQueryClient(ctx: AdapterContext): Promise<any> {
+  const cacheKey = ctx.connection.id;
+  const existing = registry.bigquery.get(cacheKey);
+  if (existing) return existing;
+
+  const config = ctx.connection.config as DatabaseConnectionConfig;
+  const credentials = ctx.connection.secrets.serviceAccountJson
+    ? JSON.parse(ctx.connection.secrets.serviceAccountJson)
+    : undefined;
+  const { BigQuery } = await import("@google-cloud/bigquery");
+  const client = new BigQuery({ projectId: config.projectId, credentials, location: config.location });
+  registry.bigquery.set(cacheKey, client);
+  return client;
+}
+
 /** Closes and forgets any pooled resources for a connection — call whenever its config/secrets change or it's deleted. */
 export async function evictPool(connectionId: string): Promise<void> {
   const pg = registry.postgres.get(connectionId);
@@ -125,4 +219,16 @@ export async function evictPool(connectionId: string): Promise<void> {
     registry.mongo.delete(connectionId);
     await mongo.close().catch(() => undefined);
   }
+  const mssql = registry.mssql.get(connectionId);
+  if (mssql) {
+    registry.mssql.delete(connectionId);
+    await mssql.close().catch(() => undefined);
+  }
+  const snowflake = registry.snowflake.get(connectionId);
+  if (snowflake) {
+    registry.snowflake.delete(connectionId);
+    await new Promise<void>((resolve) => snowflake.destroy(() => resolve()));
+  }
+  registry.bigquery.delete(connectionId);
+  evictTableMetaCache(connectionId);
 }

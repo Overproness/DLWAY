@@ -48,8 +48,15 @@ export async function listConnectionsForUser(
   userId: string,
 ): Promise<DatabaseConnectionPublic[]> {
   await connectDB();
-  const docs = await DatabaseConnection.find({ userId }).sort({ updatedAt: -1 });
-  return docs.map((doc) => publicConnection(doc as IDatabaseConnection));
+  // publicConnection() never reads encryptedSecrets — excluding it (the
+  // largest field on the doc) and using .lean() (skip Mongoose document
+  // hydration for docs we only ever read from) cuts real work on what's
+  // typically the "list all my connections" landing-page query.
+  const docs = await DatabaseConnection.find({ userId })
+    .select("-encryptedSecrets")
+    .sort({ updatedAt: -1 })
+    .lean<IDatabaseConnection[]>();
+  return docs.map((doc) => publicConnection(doc));
 }
 
 export async function createConnectionForUser(

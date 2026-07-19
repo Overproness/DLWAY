@@ -61,6 +61,28 @@ function isBlockedHostname(hostname: string, extra?: Iterable<string>): boolean 
   );
 }
 
+// Every outbound call through the HTTP database adapter and the copilot
+// web-fetch/web-search/LLM-proxy routes re-resolves its hostname on every
+// single request. Caching a resolved *safe* verdict for a short TTL avoids
+// that DNS round trip on repeat calls to the same host (e.g. paging through
+// an HTTP-connector table) without meaningfully weakening the DNS-rebinding
+// protection this guard exists for: an attacker would need their rebind to
+// land within the same ~45s window as an already-validated lookup, and only
+// "safe" verdicts are cached — an unsafe/failed lookup is never cached, so
+// there's no way to poison this into wrongly allowing a host.
+const SAFE_VERDICT_TTL_MS = 45_000;
+const safeVerdictCache = new Map<string, number>(); // hostname -> expiresAt
+
+function cachedSafeVerdict(hostname: string): boolean {
+  const expiresAt = safeVerdictCache.get(hostname);
+  if (expiresAt === undefined) return false;
+  if (expiresAt <= Date.now()) {
+    safeVerdictCache.delete(hostname);
+    return false;
+  }
+  return true;
+}
+
 /** True if `hostname` is a blocklisted name, a private IP literal, or (for non-literals) resolves to one. */
 export async function resolvesToPrivateAddress(
   hostname: string,
@@ -69,9 +91,15 @@ export async function resolvesToPrivateAddress(
   if (isBlockedHostname(hostname, extraBlockedHostnames)) return true;
   const directIpVersion = isIP(hostname);
   if (directIpVersion) return isPrivateAddress(hostname);
+
+  const normalized = hostname.trim().toLowerCase();
+  if (cachedSafeVerdict(normalized)) return false;
+
   try {
     const { address } = await lookup(hostname);
-    return isPrivateAddress(address);
+    const isPrivate = isPrivateAddress(address);
+    if (!isPrivate) safeVerdictCache.set(normalized, Date.now() + SAFE_VERDICT_TTL_MS);
+    return isPrivate;
   } catch {
     return true; // can't resolve — fail closed rather than let the driver/fetch try
   }

@@ -33,7 +33,16 @@ export async function GET(req: NextRequest) {
 
     await connectDB();
 
-    const user = await User.findOne({ userId: decoded.sub }).lean();
+    // Project only what this route returns (and $slice activity server-side
+    // instead of fetching the whole array — e.g. twoFactorSecret — just to
+    // throw it away in JS).
+    const user = await User.findOne({ userId: decoded.sub })
+      .select({
+        userId: 1, name: 1, email: 1, plan: 1, provider: 1, passwordHash: 1,
+        twoFactorEnabled: 1, twoFactorMethod: 1, usage: 1, connectedServices: 1,
+        activity: { $slice: 10 },
+      })
+      .lean();
 
     if (!user) {
       logger.warn({ userId: decoded.sub }, "User not found");
@@ -70,7 +79,7 @@ export async function GET(req: NextRequest) {
         // Fall back to old field name for existing docs not yet migrated
         modelsDeployed: (user as any).usage?.modelsDeployed ?? (user as any).usage?.modelsTrained ?? 0,
       },
-      activity: ((user as any).activity ?? []).slice(0, 10),
+      activity: (user as any).activity ?? [],
       connectedServices: (user as any).connectedServices,
     });
   } catch (err) {

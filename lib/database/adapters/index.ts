@@ -27,7 +27,8 @@ import { httpAdapter } from "./http";
 import { vectorAdapter } from "./vector";
 import { sqlAggregate, sqlEstimatedCount, type SqlClient } from "./sql-shared";
 import { mongoAggregate, mongoEstimatedCount } from "./mongodb";
-import { getPostgresPool, getMysqlPool, getMongoClient } from "../pool";
+import { getPostgresPool, getMysqlPool, getMongoClient, getSnowflakeConnection, getBigQueryClient } from "../pool";
+import { getCachedTableMeta } from "../schemaCache";
 
 function displayTable(ref: TableRef): string {
   return [ref.database, ref.schema, ref.name].filter(Boolean).join(".");
@@ -145,7 +146,7 @@ function makePostgresAdapter(engine: "postgres" | "redshift"): DatabaseAdapter {
       return withPostgresClient(ctx, async (client) => {
         const limit = rowLimit(options, "batch");
         const offset = normalizeOffset(options?.offset);
-        const meta = await this.describeTable(ctx, table);
+        const meta = await getCachedTableMeta(ctx, table, () => this.describeTable(ctx, table));
         const tableName = buildSqlTableName(table);
         const sql = ensureSingleStatement(`select * from ${tableName} limit $1 offset $2`);
         const result = await client.query(sql, [limit, offset]);
@@ -230,7 +231,7 @@ const mysqlAdapter: DatabaseAdapter = {
     return withMysqlConnection(ctx, async (connection) => {
       const limit = rowLimit(options, "batch");
       const offset = normalizeOffset(options?.offset);
-      const meta = await this.describeTable(ctx, table);
+      const meta = await getCachedTableMeta(ctx, table, () => this.describeTable(ctx, table));
       const sql = ensureSingleStatement(`select * from ${buildMysqlTableName(table)} limit ? offset ?`);
       const [rows] = await connection.execute(sql, [limit, offset]);
       return rowsFromRecords(rows as Record<string, unknown>[], meta.columns, meta.rowCountEstimate, offset, limit);
@@ -288,20 +289,25 @@ const mongoAdapter: DatabaseAdapter = {
         const listed = await client.db("admin").admin().listDatabases();
         databases = listed.databases.map((db: { name: string }) => db.name);
       } catch {}
-      const metas: TableMeta[] = [];
-      for (const database of databases) {
-        const collections = await client.db(database).listCollections().toArray();
-        collections.forEach((collection: { name: string; type?: string }) => {
-          const ref: TableRef = {
-            engine: "mongodb",
-            kind: "collection",
-            database,
-            schema: database,
-            name: collection.name,
-          };
-          metas.push({ ref: { ...ref, displayName: displayTable(ref) } });
-        });
-      }
+      // Independent per-database calls — listing them concurrently rather
+      // than one at a time matters once there's more than a handful of
+      // databases on the server.
+      const perDatabase = await Promise.all(
+        databases.map(async (database) => {
+          const collections = await client.db(database).listCollections().toArray();
+          return collections.map((collection: { name: string; type?: string }) => {
+            const ref: TableRef = {
+              engine: "mongodb",
+              kind: "collection",
+              database,
+              schema: database,
+              name: collection.name,
+            };
+            return { ref: { ...ref, displayName: displayTable(ref) } };
+          });
+        }),
+      );
+      const metas: TableMeta[] = perDatabase.flat();
       return groupTables("mongodb", ctx.connection.id, metas);
     });
   },
@@ -327,7 +333,7 @@ const mongoAdapter: DatabaseAdapter = {
       const db = client.db(table.database || ctx.connection.config.database);
       const records = await db.collection(table.name).find({}).skip(offset).limit(limit).toArray();
       const cleaned = records.map((record: Record<string, unknown>) => ({ ...record, _id: String(record._id) }));
-      const meta = await this.describeTable(ctx, table);
+      const meta = await getCachedTableMeta(ctx, table, () => this.describeTable(ctx, table));
       return rowsFromRecords(cleaned, meta.columns, meta.rowCountEstimate, offset, limit);
     });
   },
@@ -343,29 +349,12 @@ const mongoAdapter: DatabaseAdapter = {
   },
 };
 
+// Borrows the per-connection cached Snowflake session rather than opening a
+// fresh one (a 1-3s handshake) and destroying it on every single call — see
+// getSnowflakeConnection in lib/database/pool.ts.
 async function withSnowflake<T>(ctx: AdapterContext, fn: (connection: any) => Promise<T>): Promise<T> {
-  const config = ctx.connection.config;
-  const sfModule = await import("snowflake-sdk");
-  const snowflake = (sfModule as any).default || sfModule;
-  const connection = snowflake.createConnection({
-    account: config.account,
-    username: config.username,
-    password: ctx.connection.secrets.password,
-    privateKey: ctx.connection.secrets.privateKey,
-    warehouse: config.warehouse,
-    database: config.database,
-    schema: config.schema,
-    role: config.role,
-    application: "DLWAY",
-  });
-  await new Promise<void>((resolve, reject) => {
-    connection.connect((err: Error | undefined) => (err ? reject(err) : resolve()));
-  });
-  try {
-    return await fn(connection);
-  } finally {
-    await new Promise<void>((resolve) => connection.destroy(() => resolve()));
-  }
+  const connection = await getSnowflakeConnection(ctx);
+  return fn(connection);
 }
 
 function snowflakeExec(connection: any, sqlText: string, binds: unknown[] = []): Promise<Record<string, unknown>[]> {
@@ -439,7 +428,7 @@ const snowflakeAdapter: DatabaseAdapter = {
     return withSnowflake(ctx, async (connection) => {
       const limit = rowLimit(options, "batch");
       const offset = normalizeOffset(options?.offset);
-      const meta = await this.describeTable(ctx, table);
+      const meta = await getCachedTableMeta(ctx, table, () => this.describeTable(ctx, table));
       const rows = await snowflakeExec(
         connection,
         `select * from ${buildSqlTableName(table)} limit ? offset ?`,
@@ -456,47 +445,41 @@ const snowflakeAdapter: DatabaseAdapter = {
   },
 };
 
-function bigQueryClient(ctx: AdapterContext): any {
-  const config = ctx.connection.config;
-  const credentials = ctx.connection.secrets.serviceAccountJson
-    ? JSON.parse(ctx.connection.secrets.serviceAccountJson)
-    : undefined;
-  return { projectId: config.projectId, credentials, location: config.location };
-}
-
 const bigQueryAdapter: DatabaseAdapter = {
   engine: "bigquery",
   async test(ctx) {
-    const { BigQuery } = await import("@google-cloud/bigquery");
-    const client = new BigQuery(bigQueryClient(ctx));
+    const client = await getBigQueryClient(ctx);
     await client.getDatasets({ maxResults: 1 });
     return { ok: true, message: "bigquery connection succeeded" };
   },
   async listSchemas(ctx) {
-    const { BigQuery } = await import("@google-cloud/bigquery");
-    const client = new BigQuery(bigQueryClient(ctx));
+    const client = await getBigQueryClient(ctx);
     const [datasets] = await client.getDatasets();
-    const metas: TableMeta[] = [];
-    for (const dataset of datasets) {
-      const datasetId = dataset.id;
-      const [tables] = await dataset.getTables();
-      tables.forEach((table) => {
-        if (!table.id || !datasetId) return;
-        const ref: TableRef = {
-          engine: "bigquery",
-          kind: table.metadata?.type === "VIEW" ? "view" : "table",
-          database: String(ctx.connection.config.projectId),
-          schema: datasetId,
-          name: table.id,
-        };
-        metas.push({ ref: { ...ref, displayName: displayTable(ref) } });
-      });
-    }
+    // Independent per-dataset calls — fan them out concurrently instead of
+    // walking datasets one at a time.
+    const perDataset = await Promise.all(
+      datasets.map(async (dataset: any) => {
+        const datasetId = dataset.id;
+        if (!datasetId) return [];
+        const [tables] = await dataset.getTables();
+        return tables.flatMap((table: any) => {
+          if (!table.id) return [];
+          const ref: TableRef = {
+            engine: "bigquery",
+            kind: table.metadata?.type === "VIEW" ? "view" : "table",
+            database: String(ctx.connection.config.projectId),
+            schema: datasetId,
+            name: table.id,
+          };
+          return [{ ref: { ...ref, displayName: displayTable(ref) } }];
+        });
+      }),
+    );
+    const metas: TableMeta[] = perDataset.flat();
     return groupTables("bigquery", ctx.connection.id, metas);
   },
   async describeTable(ctx, table) {
-    const { BigQuery } = await import("@google-cloud/bigquery");
-    const client = new BigQuery(bigQueryClient(ctx));
+    const client = await getBigQueryClient(ctx);
     const dataset = client.dataset(table.schema || String(ctx.connection.config.dataset));
     const tableClient = dataset.table(table.name);
     const [metadata] = await tableClient.getMetadata();
@@ -516,11 +499,10 @@ const bigQueryAdapter: DatabaseAdapter = {
     return this.queryBatch(ctx, table, { ...options, limit: clampPreviewLimit(options?.limit) });
   },
   async queryBatch(ctx, table, options) {
-    const { BigQuery } = await import("@google-cloud/bigquery");
-    const client = new BigQuery(bigQueryClient(ctx));
+    const client = await getBigQueryClient(ctx);
     const limit = rowLimit(options, "batch");
     const offset = normalizeOffset(options?.offset);
-    const meta = await this.describeTable(ctx, table);
+    const meta = await getCachedTableMeta(ctx, table, () => this.describeTable(ctx, table));
     const sql = ensureSingleStatement(
       `select * from ${buildBigQueryTableName(table, String(ctx.connection.config.projectId || ""))} limit @limit offset @offset`,
     );
@@ -535,8 +517,7 @@ const bigQueryAdapter: DatabaseAdapter = {
   // sql-shared.ts's SqlClient assumes, so these are implemented directly
   // against the BigQuery client rather than through the shared SQL helpers.
   async aggregate(ctx, table, spec) {
-    const { BigQuery } = await import("@google-cloud/bigquery");
-    const client = new BigQuery(bigQueryClient(ctx));
+    const client = await getBigQueryClient(ctx);
     const groupCol = quoteSqlIdentifier(spec.groupBy, "`");
     const selectParts = [
       `${groupCol} AS name`,

@@ -63,6 +63,50 @@ async function fetchValidated(startUrl: URL): Promise<Response> {
   throw new Error("Too many redirects");
 }
 
+/**
+ * Reads a response body up to `maxBytes` and stops, instead of buffering the
+ * whole thing via arrayBuffer() first and truncating afterward — a
+ * multi-hundred-MB (or unbounded) upstream body used to be downloaded in
+ * full before the maxBytes cap was ever applied, so a hostile or oversized
+ * URL could exhaust lambda memory/bandwidth and the 30s time budget even
+ * though only ~100KB was ever going to be used.
+ */
+async function readUpToLimit(response: Response, maxBytes: number): Promise<{ bytes: Uint8Array; truncated: boolean }> {
+  if (!response.body) {
+    const buf = new Uint8Array(await response.arrayBuffer());
+    return buf.byteLength > maxBytes
+      ? { bytes: buf.slice(0, maxBytes), truncated: true }
+      : { bytes: buf, truncated: false };
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  let truncated = false;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (total + value.byteLength > maxBytes) {
+      chunks.push(value.subarray(0, maxBytes - total));
+      total = maxBytes;
+      truncated = true;
+      await reader.cancel().catch(() => undefined);
+      break;
+    }
+    chunks.push(value);
+    total += value.byteLength;
+  }
+
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { bytes, truncated };
+}
+
 export async function POST(request: NextRequest) {
   const auth = await requireUser(request);
   if (!auth.ok) return auth.response;
@@ -101,11 +145,8 @@ export async function POST(request: NextRequest) {
   }
 
   const contentType = upstream.headers.get("content-type") ?? "";
-  const rawBuffer = await upstream.arrayBuffer();
-  const truncated = rawBuffer.byteLength > maxBytes;
-  const rawText = new TextDecoder().decode(
-    truncated ? rawBuffer.slice(0, maxBytes) : rawBuffer,
-  );
+  const { bytes: rawBytes, truncated } = await readUpToLimit(upstream, maxBytes);
+  const rawText = new TextDecoder().decode(rawBytes);
 
   let content: string;
   if (contentType.includes("text/html")) {

@@ -34,10 +34,20 @@ function sweepIfDue(now: number) {
 export function rateLimit(key: string, limit: number, windowMs: number): boolean {
   const now = Date.now();
   sweepIfDue(now);
-  const bucket = buckets.get(key) ?? { hits: [] };
-  bucket.hits = bucket.hits.filter((ts) => now - ts < windowMs);
+  const bucket = buckets.get(key);
+  if (!bucket) {
+    buckets.set(key, { hits: [now] });
+    return true;
+  }
+  // hits are pushed in increasing time order, so the stale prefix can be
+  // dropped with a single indexOf + splice instead of allocating a new
+  // filtered array (and a throwaway closure) on every call.
+  let staleCount = 0;
+  while (staleCount < bucket.hits.length && now - bucket.hits[staleCount] >= windowMs) {
+    staleCount++;
+  }
+  if (staleCount > 0) bucket.hits.splice(0, staleCount);
   bucket.hits.push(now);
-  buckets.set(key, bucket);
   return bucket.hits.length <= limit;
 }
 

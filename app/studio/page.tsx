@@ -1,16 +1,6 @@
 "use client";
 
 import { LogoMark } from "@/components/brand/Logo";
-import { AccountPanel } from "@/components/studio/AccountPanel";
-import { CodeEditorView } from "@/components/studio/CodeEditor";
-import { DashboardView } from "@/components/studio/Dashboard";
-import { DataHubView } from "@/components/studio/DataHub";
-import { DeploymentView } from "@/components/studio/Deployment";
-import { ModelBuilderView } from "@/components/studio/ModelBuilder";
-import { PrepFlowPanel } from "@/components/studio/PrepFlowPanel";
-import { ProjectsView } from "@/components/studio/Projects";
-import { SettingsPanel } from "@/components/studio/SettingsPanel";
-import { SourceControlView } from "@/components/studio/SourceControl";
 import { StatusBar } from "@/components/studio/StatusBar";
 import { Button } from "@/components/ui/button";
 import {
@@ -27,6 +17,7 @@ import {
   Database,
   FolderKanban,
   GitBranch,
+  Loader2,
   Monitor,
   Moon,
   Rocket,
@@ -39,6 +30,7 @@ import {
   Workflow,
 } from "lucide-react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 // Extensions module temporarily disabled — import { ExtensionsView } from "@/components/studio/Extensions";
 import { CommandPalette } from "@/components/studio/editor/CommandPalette";
@@ -68,6 +60,63 @@ import {
   subscribeWorkspace,
 } from "@/lib/workspace-store";
 import type { OnMount } from "@monaco-editor/react";
+
+// Every Studio view used to be a static import, so opening /studio pulled
+// in all nine panels — TensorFlow.js (via Deployment/ModelBuilder's
+// lib/ml/* imports), Monaco (CodeEditor + SourceControl's DiffEditor),
+// isomorphic-git, recharts, d3 templates — into one bundle and mounted them
+// all at once, regardless of which single view the user actually opens
+// first. next/dynamic + ssr:false code-splits each into its own chunk that
+// only loads when its view is actually visited; see the visitedViews gating
+// below for the "only mount once visited, stay mounted after" half of this.
+function ViewLoadingFallback() {
+  return (
+    <div className="flex-1 flex items-center justify-center h-full">
+      <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+    </div>
+  );
+}
+
+const ProjectsView = dynamic(
+  () => import("@/components/studio/Projects").then((m) => m.ProjectsView),
+  { ssr: false, loading: ViewLoadingFallback },
+);
+const CodeEditorView = dynamic(
+  () => import("@/components/studio/CodeEditor").then((m) => m.CodeEditorView),
+  { ssr: false, loading: ViewLoadingFallback },
+);
+const ModelBuilderView = dynamic(
+  () => import("@/components/studio/ModelBuilder").then((m) => m.ModelBuilderView),
+  { ssr: false, loading: ViewLoadingFallback },
+);
+const DataHubView = dynamic(
+  () => import("@/components/studio/DataHub").then((m) => m.DataHubView),
+  { ssr: false, loading: ViewLoadingFallback },
+);
+const PrepFlowPanel = dynamic(
+  () => import("@/components/studio/PrepFlowPanel").then((m) => m.PrepFlowPanel),
+  { ssr: false, loading: ViewLoadingFallback },
+);
+const DashboardView = dynamic(
+  () => import("@/components/studio/Dashboard").then((m) => m.DashboardView),
+  { ssr: false, loading: ViewLoadingFallback },
+);
+const DeploymentView = dynamic(
+  () => import("@/components/studio/Deployment").then((m) => m.DeploymentView),
+  { ssr: false, loading: ViewLoadingFallback },
+);
+const AccountPanel = dynamic(
+  () => import("@/components/studio/AccountPanel").then((m) => m.AccountPanel),
+  { ssr: false, loading: ViewLoadingFallback },
+);
+const SettingsPanel = dynamic(
+  () => import("@/components/studio/SettingsPanel").then((m) => m.SettingsPanel),
+  { ssr: false, loading: ViewLoadingFallback },
+);
+const SourceControlView = dynamic(
+  () => import("@/components/studio/SourceControl").then((m) => m.SourceControlView),
+  { ssr: false, loading: ViewLoadingFallback },
+);
 
 const isMac =
   typeof window !== "undefined"
@@ -526,6 +575,15 @@ const Studio = () => {
   }, []);
 
   const [activeView, setActiveView] = useState<StudioView>("code");
+  // Views mount lazily on first visit and then stay mounted (matching the
+  // pre-existing "hidden via CSS for state persistence" behavior) — see the
+  // dynamic() definitions above.
+  const [visitedViews, setVisitedViews] = useState<Set<StudioView>>(
+    () => new Set([activeView]),
+  );
+  useEffect(() => {
+    setVisitedViews((prev) => (prev.has(activeView) ? prev : new Set(prev).add(activeView)));
+  }, [activeView]);
   const [workspaceName, setWorkspaceName] = useState(() => {
     const workspace = getWorkspace();
     return workspace.projectOpened ? workspace.projectName : "No project";
@@ -1130,13 +1188,17 @@ const Studio = () => {
           </div>
         </aside>
 
-        {/* View Content — all views always mounted, hidden via CSS for state persistence */}
+        {/* View Content — each view lazy-mounts on first visit (dynamic
+            import), then stays mounted and is hidden via CSS afterward so
+            its state persists across tab switches. */}
         <div className="flex-1 flex flex-col overflow-hidden relative">
           <div
             style={{ display: activeView === "projects" ? "flex" : "none" }}
             className="flex-1 flex-col overflow-hidden h-full"
           >
-            <ProjectsView onNavigateToCode={() => setActiveView("code")} />
+            {visitedViews.has("projects") && (
+              <ProjectsView onNavigateToCode={() => setActiveView("code")} />
+            )}
           </div>
           {/* Code / Search / Copilot views share the same CodeEditorView */}
           <div
@@ -1150,89 +1212,101 @@ const Studio = () => {
             }}
             className="flex-1 flex-col overflow-hidden h-full"
           >
-            <CodeEditorView
-              showSearch={activeView === "search"}
-              onCursorChange={handleCursorChange}
-              onEditorStatusChange={handleEditorStatusChange}
-              generatedCode={generatedCode}
-              editorRefCallback={handleEditorRef}
-              editorSettings={editorSettings}
-              onEditorSettingsChange={setEditorSettings}
-              showCopilot={activeView === "copilot"}
-              dataRegistry={dataRegistry}
-              onModelEstimate={setCodeModelEstimate}
-              onOpenProjectsView={() => setActiveView("projects")}
-            />
+            {(visitedViews.has("code") ||
+              visitedViews.has("search") ||
+              visitedViews.has("copilot")) && (
+              <CodeEditorView
+                showSearch={activeView === "search"}
+                onCursorChange={handleCursorChange}
+                onEditorStatusChange={handleEditorStatusChange}
+                generatedCode={generatedCode}
+                editorRefCallback={handleEditorRef}
+                editorSettings={editorSettings}
+                onEditorSettingsChange={setEditorSettings}
+                showCopilot={activeView === "copilot"}
+                dataRegistry={dataRegistry}
+                onModelEstimate={setCodeModelEstimate}
+                onOpenProjectsView={() => setActiveView("projects")}
+              />
+            )}
           </div>
           <div
             style={{ display: activeView === "model" ? "flex" : "none" }}
             className="flex-1 flex-col overflow-hidden h-full"
           >
-            <ModelBuilderView
-              onGenerateCode={handleGenerateCode}
-              dataRegistry={dataRegistry}
-              onDataRegistryChange={setDataRegistry}
-              sharedDataset={activeDataset}
-            />
+            {visitedViews.has("model") && (
+              <ModelBuilderView
+                onGenerateCode={handleGenerateCode}
+                dataRegistry={dataRegistry}
+                onDataRegistryChange={setDataRegistry}
+                sharedDataset={activeDataset}
+              />
+            )}
           </div>
           <div
             style={{ display: activeView === "data" ? "flex" : "none" }}
             className="flex-1 flex-col overflow-hidden h-full"
           >
-            <DataHubView
-              dataRegistry={dataRegistry}
-              onDataRegistryChange={setDataRegistry}
-            />
+            {visitedViews.has("data") && (
+              <DataHubView
+                dataRegistry={dataRegistry}
+                onDataRegistryChange={setDataRegistry}
+              />
+            )}
           </div>
           <div
             style={{ display: activeView === "prepflow" ? "flex" : "none" }}
             className="flex-1 flex-col overflow-hidden h-full"
           >
-            <PrepFlowPanel
-              activeDataset={activeDataset}
-              availableDatasets={dataRegistry.sources}
-              onOpenDataHub={() => setActiveView("data")}
-              onSampleLoaded={handlePrepFlowSampleLoaded}
-              onMaterialize={(source) => {
-                setDataRegistry((prev) => ({ sources: [...prev.sources, source], activeId: prev.activeId }));
-              }}
-            />
+            {visitedViews.has("prepflow") && (
+              <PrepFlowPanel
+                activeDataset={activeDataset}
+                availableDatasets={dataRegistry.sources}
+                onOpenDataHub={() => setActiveView("data")}
+                onSampleLoaded={handlePrepFlowSampleLoaded}
+                onMaterialize={(source) => {
+                  setDataRegistry((prev) => ({ sources: [...prev.sources, source], activeId: prev.activeId }));
+                }}
+              />
+            )}
           </div>
           <div
             style={{ display: activeView === "dashboard" ? "flex" : "none" }}
             className="flex-1 flex-col overflow-hidden h-full"
           >
-            <DashboardView dataRegistry={dataRegistry} />
+            {visitedViews.has("dashboard") && <DashboardView dataRegistry={dataRegistry} />}
           </div>
           <div
             style={{ display: activeView === "deploy" ? "flex" : "none" }}
             className="flex-1 flex-col overflow-hidden h-full"
           >
-            <DeploymentView />
+            {visitedViews.has("deploy") && <DeploymentView />}
           </div>
           <div
             style={{ display: activeView === "user" ? "flex" : "none" }}
             className="flex-1 flex-col overflow-hidden h-full"
           >
-            <AccountPanel />
+            {visitedViews.has("user") && <AccountPanel />}
           </div>
           <div
             style={{ display: activeView === "settings" ? "flex" : "none" }}
             className="flex-1 flex-col overflow-hidden h-full"
           >
-            <SettingsPanel
-              settings={editorSettings}
-              onSettingsChange={setEditorSettings}
-              shortcuts={shortcuts}
-              onShortcutsChange={setShortcuts}
-              defaultShortcuts={DEFAULT_SHORTCUTS}
-            />
+            {visitedViews.has("settings") && (
+              <SettingsPanel
+                settings={editorSettings}
+                onSettingsChange={setEditorSettings}
+                shortcuts={shortcuts}
+                onShortcutsChange={setShortcuts}
+                defaultShortcuts={DEFAULT_SHORTCUTS}
+              />
+            )}
           </div>
           <div
             style={{ display: activeView === "git" ? "flex" : "none" }}
             className="flex-1 flex-col overflow-hidden h-full"
           >
-            <SourceControlView />
+            {visitedViews.has("git") && <SourceControlView />}
           </div>
           {/* Extensions module disabled
             <div

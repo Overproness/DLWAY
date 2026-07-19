@@ -119,12 +119,25 @@ function cleanBaseUrl(url: string): string {
 
 const RATE_LIMIT_PER_MINUTE = 20;
 
+// Generous upper bound on the *whole* request body (messages + tools +
+// system + everything else JSON-encodes to). Checked against Content-Length
+// before the body is ever parsed, so an oversized request is rejected
+// without paying to JSON.parse() it first. This is a fast-path only — a
+// client can omit or lie about Content-Length, so validate()'s own
+// MAX_MESSAGES_BYTES check after parsing remains the actual enforcement.
+const MAX_REQUEST_BODY_BYTES = 4 * 1024 * 1024;
+
 export async function POST(request: NextRequest) {
   const auth = await requireUser(request);
   if (!auth.ok) return auth.response;
 
   if (!rateLimit(`copilot-agent:${auth.user.id}`, RATE_LIMIT_PER_MINUTE, 60_000)) {
     return Response.json({ error: "Rate limit exceeded. Try again shortly." }, { status: 429 });
+  }
+
+  const contentLength = Number(request.headers.get("content-length") ?? "");
+  if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_BODY_BYTES) {
+    return Response.json({ error: "Request body too large" }, { status: 413 });
   }
 
   let parsed: ReturnType<typeof validate>;

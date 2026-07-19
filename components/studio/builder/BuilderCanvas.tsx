@@ -394,8 +394,12 @@ export function BuilderCanvas({
         return [
           ...sliced,
           {
-            nodes: JSON.parse(JSON.stringify(n)),
-            connections: JSON.parse(JSON.stringify(c)),
+            // structuredClone is the engine-native deep clone (no
+            // serialize-to-text-then-reparse round trip) — BuilderNodeData/
+            // Connection are plain id/number/string data, so it's a safe
+            // drop-in for the JSON.parse(JSON.stringify(...)) this replaced.
+            nodes: structuredClone(n),
+            connections: structuredClone(c),
           },
         ];
       });
