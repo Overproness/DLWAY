@@ -94,12 +94,23 @@ export function ChatMode({ editorRef, activeFile, fileContent }: ChatModeProps) 
   const [showQuickActions, setShowQuickActions] = useState(true);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  // SSE delivers content in many small chunks (often 20-60/s) — flushing a
+  // setMessages() per chunk re-renders the full message list that often.
+  // Coalescing same-frame chunks into one rAF-scheduled flush cuts that to
+  // at most one render per animation frame regardless of chunk rate.
+  const streamFlushRafRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [messages]);
+
+  useEffect(() => {
+    return () => {
+      if (streamFlushRafRef.current !== null) cancelAnimationFrame(streamFlushRafRef.current);
+    };
+  }, []);
 
   const sendMessage = useCallback(
     async (userContent: string) => {
@@ -166,6 +177,19 @@ Help the user understand, improve, or extend their code. Format code in markdown
 
         setMessages((prev) => [...prev, { role: "assistant", content: "" }]);
 
+        const flushAssistantContent = () => {
+          setMessages((prev) =>
+            prev.map((m, i) => (i === prev.length - 1 && m.role === "assistant" ? { ...m, content: assistantContent } : m)),
+          );
+        };
+        const scheduleFlush = () => {
+          if (streamFlushRafRef.current !== null) return;
+          streamFlushRafRef.current = requestAnimationFrame(() => {
+            streamFlushRafRef.current = null;
+            flushAssistantContent();
+          });
+        };
+
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
@@ -184,15 +208,21 @@ Help the user understand, improve, or extend their code. Format code in markdown
               const chunk = parsed.choices?.[0]?.delta?.content;
               if (chunk) {
                 assistantContent += chunk;
-                setMessages((prev) =>
-                  prev.map((m, i) => (i === prev.length - 1 && m.role === "assistant" ? { ...m, content: assistantContent } : m)),
-                );
+                scheduleFlush();
               }
             } catch {
               /* partial JSON */
             }
           }
         }
+
+        // Guarantee the final content is committed even if a flush was still
+        // pending (or the last chunk arrived after the last scheduled frame).
+        if (streamFlushRafRef.current !== null) {
+          cancelAnimationFrame(streamFlushRafRef.current);
+          streamFlushRafRef.current = null;
+        }
+        flushAssistantContent();
       } catch (err) {
         const errMsg = err instanceof Error ? err.message : "Unknown error";
         setMessages((prev) => [

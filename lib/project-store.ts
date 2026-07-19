@@ -134,6 +134,23 @@ const MAX_ACTIVITY = 100;
 const canUseStorage = () => typeof window !== "undefined";
 const manifestKey = (projectId: string) => `${MANIFEST_KEY_PREFIX}${projectId}`;
 
+// ─── In-memory read cache for the saved-projects list ──────────────────────
+// Every debounced autosave (CodeEditor's persistSession -> upsertProject)
+// used to re-parse the ENTIRE saved-projects list — including every
+// project's full fileContents, easily several MB combined — just to filter
+// one entry out and prepend the updated one, all on the main thread while
+// the user is typing. Caching the parsed list turns repeat reads within a
+// tab into an O(1) lookup. saveProjectList keeps the cache in sync with
+// this tab's own writes; a `storage` event (which only fires for changes
+// made by a *different* tab/window — same-tab writes never trigger it)
+// invalidates it so another tab's changes aren't missed.
+let projectsListCache: SavedSession[] | null = null;
+if (canUseStorage()) {
+  window.addEventListener("storage", (event) => {
+    if (event.key === PROJECTS_KEY || event.key === null) projectsListCache = null;
+  });
+}
+
 function notifyProjectsChanged() {
   if (canUseStorage()) {
     window.dispatchEvent(new CustomEvent("studio:projectsChanged"));
@@ -257,7 +274,14 @@ function writeManifest(project: StudioProject, notify = true): StudioProject {
   if (canUseStorage()) {
     try {
       const serialized = JSON.stringify(next);
-      if (new Blob([serialized]).size <= MAX_MANIFEST_BYTES) {
+      // Fast approximate byte-size check instead of constructing a real
+      // Blob just to measure one — JS strings are UTF-16 internally, so
+      // `.length * 2` is a cheap (no encoding pass) upper bound that's
+      // exact for ASCII content (the overwhelming majority of a project
+      // manifest: ids, names, timestamps) and still safely conservative
+      // for the rest. This is a soft pre-check, not the sole guard — the
+      // try/catch around setItem below still catches an actual quota error.
+      if (serialized.length * 2 <= MAX_MANIFEST_BYTES) {
         localStorage.setItem(manifestKey(next.id), serialized);
       } else {
         console.warn(
@@ -626,15 +650,17 @@ export function importProjectManifest(
 
 export function loadSavedProjects(): SavedSession[] {
   if (!canUseStorage()) return [];
+  if (projectsListCache) return projectsListCache;
   try {
     const projects = JSON.parse(
       localStorage.getItem(PROJECTS_KEY) || "[]",
     ) as SavedSession[];
-    return Array.isArray(projects)
+    projectsListCache = Array.isArray(projects)
       ? projects
           .filter((project) => project.id && project.fileContents)
           .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
       : [];
+    return projectsListCache;
   } catch {
     return [];
   }
@@ -642,8 +668,12 @@ export function loadSavedProjects(): SavedSession[] {
 
 export function saveProjectList(projects: SavedSession[]) {
   if (!canUseStorage()) return;
+  const trimmed = projects.slice(0, 20);
   try {
-    localStorage.setItem(PROJECTS_KEY, JSON.stringify(projects.slice(0, 20)));
+    localStorage.setItem(PROJECTS_KEY, JSON.stringify(trimmed));
+    // Keep the cache in sync with what we just wrote instead of waiting for
+    // the next loadSavedProjects() to re-parse it back out of storage.
+    projectsListCache = trimmed;
   } catch {
     /* quota */
   }

@@ -13,8 +13,22 @@
 // The same serialize/deserialize logic is hand-ported as plain JS directly
 // inside tfjs-worker.js (search for "dlway" in that file). Keep both in sync.
 
-import * as tf from "@tensorflow/tfjs";
+// Type-only — this file is reachable from CodeEditor.tsx (the default
+// Studio view) via modelRegistry.ts's isValidModelArtifactFile, which never
+// touches tf at runtime. A *value* import here used to pull the whole tfjs
+// bundle into that path regardless (ES modules evaluate every top-level
+// import when the module loads, whether or not the specific export you
+// wanted uses it), even though the two functions below that actually run tf
+// at runtime (serializeModelArtifact/deserializeModelArtifact) are only
+// ever called from the Deployment view. Those two now import it lazily —
+// see loadTf().
+import type * as tf from "@tensorflow/tfjs";
 import type { PrepFlowArtifact } from "./preprocessing/serialization";
+
+let tfPromise: Promise<typeof import("@tensorflow/tfjs")> | null = null;
+function loadTf(): Promise<typeof import("@tensorflow/tfjs")> {
+  return (tfPromise ??= import("@tensorflow/tfjs"));
+}
 
 export const MODEL_ARTIFACT_FORMAT_VERSION = 1 as const;
 
@@ -129,6 +143,7 @@ export async function serializeModelArtifact(
   model: tf.LayersModel,
   meta: SaveModelArtifactMeta,
 ): Promise<ModelArtifactFile> {
+  const tf = await loadTf();
   let captured: tf.io.ModelArtifacts | null = null;
   await model.save(
     tf.io.withSaveHandler(async (artifacts) => {
@@ -173,6 +188,7 @@ export async function serializeModelArtifact(
 export async function deserializeModelArtifact(
   file: ModelArtifactFile,
 ): Promise<tf.LayersModel> {
+  const tf = await loadTf();
   const weightData = base64ToArrayBuffer(file.weightDataBase64);
   return tf.loadLayersModel(
     tf.io.fromMemory(file.topology as object, file.weightSpecs, weightData),

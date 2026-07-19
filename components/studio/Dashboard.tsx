@@ -997,7 +997,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   );
 
   // ── Chart data per widget ────────────────────────────────────────────────────
-  const getWidgetChartData = useCallback(
+  const computeWidgetChartData = useCallback(
     (widget: DashboardWidget) => {
       const source = dataRegistry.sources.find(
         (s) => s.id === widget.datasetId,
@@ -1251,6 +1251,58 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       return { chartData: applyTopNFilters(chartData, conditions), measureKeys: measureFields, hasConfig: true };
     },
     [datasetCache, aggregateCache, dataRegistry.sources, effectiveConditionsFor, calculatedFields],
+  );
+
+  // computeWidgetChartData re-groups/re-aggregates a widget's full dataset —
+  // it used to run fresh for every widget on every render (hover, selection,
+  // an unrelated widget being dragged, ...), which for an inline dataset
+  // means re-scanning every row each time. Widgets render in a widgets.map()
+  // loop, so a real per-item useMemo isn't available (hooks can't run a
+  // variable number of times) — this is a manual memo cache keyed by widget
+  // id instead. The cache key covers everything the computation actually
+  // reads: the widget's chart-relevant config (chart type, dataset id,
+  // shelves — deliberately excluding x/y/w/h, so dragging or resizing a
+  // widget doesn't invalidate its own cached data), the effective filter
+  // conditions, and the identity of the three large shared structures the
+  // computation closes over. A miss just falls through to the exact
+  // original computation, so a wrong/stale cache key can only cost a
+  // redundant recompute — never wrong chart data.
+  const chartDataMemoRef = useRef<
+    Map<
+      string,
+      {
+        fp: string;
+        datasetCache: typeof datasetCache;
+        aggregateCache: typeof aggregateCache;
+        calculatedFields: typeof calculatedFields;
+        result: ReturnType<typeof computeWidgetChartData>;
+      }
+    >
+  >(new Map());
+
+  const getWidgetChartData = useCallback(
+    (widget: DashboardWidget) => {
+      const fp = JSON.stringify({
+        chartType: widget.chartType,
+        datasetId: widget.datasetId,
+        shelves: widget.shelves,
+        conditions: effectiveConditionsFor(widget),
+      });
+      const cached = chartDataMemoRef.current.get(widget.id);
+      if (
+        cached &&
+        cached.fp === fp &&
+        cached.datasetCache === datasetCache &&
+        cached.aggregateCache === aggregateCache &&
+        cached.calculatedFields === calculatedFields
+      ) {
+        return cached.result;
+      }
+      const result = computeWidgetChartData(widget);
+      chartDataMemoRef.current.set(widget.id, { fp, datasetCache, aggregateCache, calculatedFields, result });
+      return result;
+    },
+    [computeWidgetChartData, effectiveConditionsFor, datasetCache, aggregateCache, calculatedFields],
   );
 
   // ── Export ──────────────────────────────────────────────────────────────────

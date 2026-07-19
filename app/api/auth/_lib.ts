@@ -3,15 +3,22 @@
  */
 
 import { NextResponse } from "next/server";
-import bcrypt from "bcryptjs";
+// Native binding (libuv threadpool), not the pure-JS bcryptjs — bcryptjs's
+// "async" hash/compare still runs bcrypt's actual work as synchronous JS in
+// chunks on the main thread, so at SALT_ROUNDS=12 it was costing ~200-500ms
+// of real event-loop-blocking CPU per login/signup request. The native
+// binding hands that work to libuv's threadpool instead, and produces the
+// same $2a$/$2b$ hash format, so existing stored hashes keep verifying
+// without any migration.
+import bcrypt from "bcrypt";
 import {
-  findUserByEmail, findUserById, createUser,
+  findUserByEmail, findUserByEmailForLogin, findUserById, createUser,
   saveRefreshToken, deleteRefreshToken, isRefreshTokenValid,
   getUserTwoFactorInfo, getTwoFactorSecret, setTwoFactorSecret,
   enableTwoFactor, disableTwoFactor,
 } from "@/lib/db-helpers";
 
-export { findUserByEmail, findUserById, createUser,
+export { findUserByEmail, findUserByEmailForLogin, findUserById, createUser,
          saveRefreshToken, deleteRefreshToken, isRefreshTokenValid,
          getUserTwoFactorInfo, getTwoFactorSecret, setTwoFactorSecret,
          enableTwoFactor, disableTwoFactor };
@@ -68,14 +75,26 @@ function b64urlStr(str: string): string {
   return b64url(toArrayBuffer(new TextEncoder().encode(str)));
 }
 
-async function importKey(secret: string): Promise<CryptoKey> {
-  return crypto.subtle.importKey(
+// HMAC key import is pure CPU (SHA-256 setup) with no dependency on request
+// state, and every access/refresh-token sign or verify — i.e. every
+// authenticated request — was re-importing it from scratch. The secret is a
+// fixed env var for the process lifetime, so the derived CryptoKey can be
+// cached and reused instead.
+const keyCache = new Map<string, Promise<CryptoKey>>();
+
+function importKey(secret: string): Promise<CryptoKey> {
+  const cached = keyCache.get(secret);
+  if (cached) return cached;
+  const promise = crypto.subtle.importKey(
     "raw",
     toArrayBuffer(new TextEncoder().encode(secret)),  // ← fixed
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign", "verify"]
   );
+  keyCache.set(secret, promise);
+  promise.catch(() => keyCache.delete(secret));
+  return promise;
 }
 
 async function signJwt(payload: object, secret: string, ttlSeconds: number): Promise<string> {

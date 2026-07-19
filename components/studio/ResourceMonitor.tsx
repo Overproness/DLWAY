@@ -99,27 +99,35 @@ export function ResourceMonitor({
 
   // Rolling history (ref to avoid re-renders every second)
   const historyRef = useRef<HistoryPoint[]>([]);
+  // Read inside the interval below via ref rather than as an effect
+  // dependency — see the comment on that effect for why.
+  const resourceStatsRef = useRef(resourceStats);
+  resourceStatsRef.current = resourceStats;
 
-  // Update heap info every 1s
+  // Single 1Hz tick drives both the heap-info state and the rolling
+  // history. These used to be two separate setInterval effects, and the
+  // history one listed [heapInfo, resourceStats] as dependencies — since
+  // heapInfo itself changes every ~1s (and resourceStats can change many
+  // times a second during active training), that effect was tearing down
+  // and recreating its setInterval on almost every tick instead of running
+  // on a steady cadence. One interval with no dependencies (reading current
+  // values via refs) fixes both the churn and the resulting irregular
+  // history sampling.
   useEffect(() => {
-    const update = () => setHeapInfo(getJSHeapInfo());
-    update();
-    const id = setInterval(update, 1000);
+    const tick = () => {
+      const heap = getJSHeapInfo();
+      setHeapInfo(heap);
+      const heapPct = heap ? Math.round((heap.usedJSHeapSize / heap.jsHeapSizeLimit) * 100) : 0;
+      const stats = resourceStatsRef.current;
+      const gpuAllocated = stats?.numBytesInGPUAllocated || 0;
+      const gpuUsed = stats?.numBytesInGPU || 0;
+      const gpu = gpuAllocated > 0 ? Math.round((gpuUsed / gpuAllocated) * 100) : 0;
+      historyRef.current = [...historyRef.current.slice(-59), { t: Date.now(), heap: heapPct, gpu }];
+    };
+    tick();
+    const id = setInterval(tick, 1000);
     return () => clearInterval(id);
   }, []);
-
-  // Record history every 1s, trigger sparkline re-render every 5s
-  useEffect(() => {
-    const id = setInterval(() => {
-      const heap = heapInfo ? Math.round((heapInfo.usedJSHeapSize / heapInfo.jsHeapSizeLimit) * 100) : 0;
-      const gpuAllocated = resourceStats?.numBytesInGPUAllocated || 0;
-      const gpuUsed = resourceStats?.numBytesInGPU || 0;
-      const gpu = gpuAllocated > 0 ? Math.round((gpuUsed / gpuAllocated) * 100) : 0;
-
-      historyRef.current = [...historyRef.current.slice(-59), { t: Date.now(), heap, gpu }];
-    }, 1000);
-    return () => clearInterval(id);
-  }, [heapInfo, resourceStats]);
 
   // Re-render sparklines every 5s
   useEffect(() => {

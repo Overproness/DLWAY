@@ -41,6 +41,37 @@ export async function findUserByEmail(email: string): Promise<StoredUser | null>
   return { id: u.userId, name: u.name, email: u.email, passwordHash: u.passwordHash };
 }
 
+export interface StoredUserWithTwoFactor extends StoredUser {
+  twoFactorEnabled: boolean;
+  twoFactorMethod: "authenticator" | "email" | null;
+}
+
+/**
+ * Combines what login needs — credentials plus 2FA status — into a single
+ * query. The login route used to call findUserByEmail() and
+ * getUserTwoFactorInfo() back to back, each re-fetching the same document.
+ */
+export async function findUserByEmailForLogin(email: string): Promise<StoredUserWithTwoFactor | null> {
+  await connectDB();
+  const u = await User.findOne({ email: email.toLowerCase() }).lean<{
+    userId: string;
+    name: string;
+    email: string;
+    passwordHash: string;
+    twoFactorEnabled: boolean;
+    twoFactorMethod: "authenticator" | "email" | null;
+  }>();
+  if (!u) return null;
+  return {
+    id: u.userId,
+    name: u.name,
+    email: u.email,
+    passwordHash: u.passwordHash,
+    twoFactorEnabled: u.twoFactorEnabled,
+    twoFactorMethod: u.twoFactorMethod,
+  };
+}
+
 export async function createUser(user: Omit<StoredUser, "id"> & { id?: string }): Promise<StoredUser> {
   await connectDB();
   const userId = user.id ?? crypto.randomUUID();

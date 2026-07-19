@@ -3,10 +3,8 @@ import {
   verifyPassword,
   signTokens,
   setRefreshCookie,
-  findUserByEmail,
+  findUserByEmailForLogin,
   signTwoFactorChallenge,
-  getUserTwoFactorInfo,
-  getTwoFactorSecret,
   setTwoFactorSecret,
 } from "../_lib";
 import { logger } from "@/lib/logger";
@@ -47,7 +45,9 @@ export async function POST(req: NextRequest) {
 
     logger.info({ email }, "Login request validated");
 
-    const user = await findUserByEmail(email);
+    // One query for credentials + 2FA status — this used to be two
+    // sequential User.findOne() calls for the same document.
+    const user = await findUserByEmailForLogin(email);
 
     const INVALID = "Invalid email or password.";
 
@@ -73,16 +73,13 @@ export async function POST(req: NextRequest) {
 
     logger.info({ email, userId: user.id }, "Credentials verified");
 
-    // Check if 2FA is enabled for this user
-    const twoFactorInfo = await getUserTwoFactorInfo(user.id);
-
-    if (twoFactorInfo?.enabled) {
-      logger.info({ userId: user.id, method: twoFactorInfo.method }, "2FA required");
+    if (user.twoFactorEnabled) {
+      logger.info({ userId: user.id, method: user.twoFactorMethod }, "2FA required");
 
       const challengeToken = await signTwoFactorChallenge(user.id);
 
       // If email 2FA, generate + send the code now
-      if (twoFactorInfo.method === "email") {
+      if (user.twoFactorMethod === "email") {
         const code = generateEmailCode();
         await setTwoFactorSecret(user.id, code); // store code temporarily as "secret"
         await sendTwoFactorCode(user.email, code);
@@ -91,7 +88,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         requiresTwoFactor: true,
         twoFactorToken: challengeToken,
-        method: twoFactorInfo.method,
+        method: user.twoFactorMethod,
       });
     }
 

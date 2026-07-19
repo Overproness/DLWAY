@@ -103,36 +103,43 @@ const UserSchema = new Schema<IUser>({
   subscriptionStatus:   { type: String, enum: ["active", "canceled", "past_due", "incomplete", null], default: null },
 }, { timestamps: true });
 
+// getUserByStripeCustomerId (lib/db-helpers.ts) is queried on every
+// customer.subscription.* webhook — without this it's a full collection scan.
+// Sparse because most users never have a Stripe customer id.
+UserSchema.index({ stripeCustomerId: 1 }, { sparse: true });
+
 export const User =
   mongoose.models.User ?? mongoose.model<IUser>("User", UserSchema);
 
+// `expireAfterSeconds` is an *index* option, not a schema option — passing it
+// as the second arg to `new Schema(...)` (as this used to) is silently
+// ignored by Mongoose, so no TTL index was ever created and these two
+// collections grew forever (one doc per login / per password-reset request).
+// It has to be declared via an explicit `.index()` call on the field Mongo
+// should expire against.
+const RefreshTokenSchema = new Schema({
+  token:     { type: String, required: true, unique: true },
+  userId:    { type: String, required: true },
+  expiresAt: { type: Date,   required: true },
+});
+RefreshTokenSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+// Powers deleteAllRefreshTokensForUser (revoke-all-sessions after a password
+// reset) — without this it's a full collection scan.
+RefreshTokenSchema.index({ userId: 1 });
+
 export const RefreshToken =
-  mongoose.models.RefreshToken ??
-  mongoose.model(
-    "RefreshToken",
-    new Schema(
-      {
-        token:     { type: String, required: true, unique: true },
-        userId:    { type: String, required: true },
-        expiresAt: { type: Date,   required: true },
-      },
-      { expireAfterSeconds: 0 },
-    ),
-  );
+  mongoose.models.RefreshToken ?? mongoose.model("RefreshToken", RefreshTokenSchema);
+
+const PasswordResetTokenSchema = new Schema({
+  token:     { type: String, required: true, unique: true },
+  userId:    { type: String, required: true },
+  expiresAt: { type: Date,   required: true },
+});
+PasswordResetTokenSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
 export const PasswordResetToken =
   mongoose.models.PasswordResetToken ??
-  mongoose.model(
-    "PasswordResetToken",
-    new Schema(
-      {
-        token:     { type: String, required: true, unique: true },
-        userId:    { type: String, required: true },
-        expiresAt: { type: Date,   required: true },
-      },
-      { expireAfterSeconds: 0 },
-    ),
-  );
+  mongoose.model("PasswordResetToken", PasswordResetTokenSchema);
 
 const DatabaseConnectionSchema = new Schema<IDatabaseConnection>(
   {
@@ -175,15 +182,14 @@ export const DatabaseConnection =
 // legitimately be delivered more than once) doesn't double-apply a plan
 // change. The unique index on eventId is what actually enforces
 // "first writer wins" under concurrent delivery — see app/api/stripe/webhook.
+const ProcessedWebhookEventSchema = new Schema({
+  eventId: { type: String, required: true, unique: true },
+  processedAt: { type: Date, default: () => new Date() },
+});
+// See the RefreshToken/PasswordResetToken comment above — this must be a
+// real index, not a (silently ignored) Schema option.
+ProcessedWebhookEventSchema.index({ processedAt: 1 }, { expireAfterSeconds: 60 * 60 * 24 * 30 });
+
 export const ProcessedWebhookEvent =
   mongoose.models.ProcessedWebhookEvent ??
-  mongoose.model(
-    "ProcessedWebhookEvent",
-    new Schema(
-      {
-        eventId: { type: String, required: true, unique: true },
-        processedAt: { type: Date, default: () => new Date() },
-      },
-      { expireAfterSeconds: 60 * 60 * 24 * 30 },
-    ),
-  );
+  mongoose.model("ProcessedWebhookEvent", ProcessedWebhookEventSchema);

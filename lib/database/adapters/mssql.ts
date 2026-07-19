@@ -3,13 +3,11 @@ import type {
   AdapterContext,
   ColumnMeta,
   DatabaseAdapter,
-  DatabaseConnectionConfig,
   TableMeta,
   TableRef,
 } from "../types";
 import { rowsFromRecords } from "../rows";
 import {
-  assertConnectionHostAllowed,
   buildSqlTableName,
   clampBatchLimit,
   clampPreviewLimit,
@@ -17,6 +15,8 @@ import {
   normalizeOffset,
   quoteSqlIdentifier,
 } from "../security";
+import { getMssqlPool } from "../pool";
+import { getCachedTableMeta } from "../schemaCache";
 
 function displayTable(ref: TableRef): string {
   return [ref.database, ref.schema, ref.name].filter(Boolean).join(".");
@@ -31,32 +31,13 @@ function normalizeColumns(rows: Record<string, unknown>[]): ColumnMeta[] {
   }));
 }
 
+// Borrows from the per-connection cached ConnectionPool rather than opening
+// a fresh one and closing it after every single call — see getMssqlPool in
+// lib/database/pool.ts. Every caller below ignores the first (`_sql`)
+// argument; it's kept only so call sites don't need to change shape.
 async function withMssqlPool<T>(ctx: AdapterContext, fn: (sql: any, pool: any) => Promise<T>): Promise<T> {
-  const { connection } = ctx;
-  const config = connection.config as DatabaseConnectionConfig;
-  assertConnectionHostAllowed({ ...config, connectionString: connection.secrets.connectionString });
-  const sql = await import("mssql");
-  const pool = connection.secrets.connectionString
-    ? new (sql as any).ConnectionPool(connection.secrets.connectionString)
-    : new (sql as any).ConnectionPool({
-        server: config.host,
-        port: config.port,
-        database: config.database,
-        user: config.username,
-        password: connection.secrets.password,
-        connectTimeout: 10_000,
-        requestTimeout: 30_000,
-        options: {
-          encrypt: config.ssl ?? true,
-          trustServerCertificate: !config.ssl,
-        },
-      });
-  await pool.connect();
-  try {
-    return await fn(sql, pool);
-  } finally {
-    await pool.close().catch(() => undefined);
-  }
+  const pool = await getMssqlPool(ctx);
+  return fn(undefined, pool);
 }
 
 export const mssqlAdapter: DatabaseAdapter = {
@@ -126,7 +107,7 @@ export const mssqlAdapter: DatabaseAdapter = {
     return withMssqlPool(ctx, async (_sql, pool) => {
       const limit = options?.limit != null ? clampBatchLimit(options.limit) : clampBatchLimit();
       const offset = normalizeOffset(options?.offset);
-      const meta = await this.describeTable(ctx, table);
+      const meta = await getCachedTableMeta(ctx, table, () => this.describeTable(ctx, table));
       const orderBy = meta.columns?.[0]?.name;
       if (!orderBy) {
         return rowsFromRecords([], meta.columns, meta.rowCountEstimate, offset, limit);

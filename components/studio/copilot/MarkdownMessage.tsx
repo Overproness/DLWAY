@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 
 // Renders `**bold**` and `` `inline code` `` as actual React elements rather
 // than HTML strings — assistant messages can contain text pulled from tool
@@ -15,7 +15,13 @@ function renderBoldSegments(text: string, keyPrefix: string): ReactNode[] {
   });
 }
 
-export function MarkdownMessage({ content }: { content: string }) {
+// During streaming, every SSE chunk appends to the *last* message and
+// re-renders the whole message list — without memoization, every earlier
+// (already-finished) message re-ran this regex split/parse pipeline on every
+// single chunk, making total render work grow quadratically with response
+// length. Memoizing means only the message whose `content` actually changed
+// (the one being streamed into) re-parses.
+export const MarkdownMessage = memo(function MarkdownMessage({ content }: { content: string }) {
   const parts = content.split(/(```[\s\S]*?```)/g);
   return (
     <div className="text-xs leading-5 space-y-1.5 text-foreground">
@@ -50,7 +56,7 @@ export function MarkdownMessage({ content }: { content: string }) {
       })}
     </div>
   );
-}
+});
 
 export function extractCodeBlocks(text: string): string[] {
   const regex = /```(?:\w+)?\n?([\s\S]*?)```/g;
