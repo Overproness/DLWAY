@@ -6,6 +6,7 @@
 // and is mirrored to .dlway/project.json by CodeEditor for disk-backed folders.
 
 import type { FileItem } from "@/components/studio/CodeEditor";
+import { deleteBlob } from "@/lib/dataHub/storage";
 
 export interface SavedSession {
   id?: string;
@@ -688,9 +689,25 @@ export function upsertProject(session: SavedSession) {
   notifyProjectsChanged();
 }
 
-/** Remove a saved project, its manifest, and recents/active references. */
-export function deleteProject(id: string) {
-  saveProjectList(loadSavedProjects().filter((project) => project.id !== id));
+/** Remove a saved project, its manifest, recents/active references, and every OPFS blob any of
+ *  its assets ever wrote (`dataset-<id>`, materialize's `inline-spill-<id>`, query-backed row
+ *  indexes, …). Without this, deleting a project only dropped its metadata — the underlying blobs
+ *  DataHub/materialize.ts wrote via storeBlob() were never referenced again but stayed in OPFS
+ *  forever, since nothing else in the app enumerates a project's assets to clean them up (compare
+ *  DataHub.tsx's own removeFile, which does the equivalent for a single dataset). */
+export async function deleteProject(id: string) {
+  const project = readManifest(id);
+  if (project) {
+    const blobKeys = new Set<string>();
+    for (const asset of Object.values(project.assets)) {
+      for (const field of ["blobKey", "rowIndexKey", "inlineSpillKey"]) {
+        const value = asset.metadata[field];
+        if (typeof value === "string") blobKeys.add(value);
+      }
+    }
+    await Promise.allSettled([...blobKeys].map((key) => deleteBlob(key)));
+  }
+  saveProjectList(loadSavedProjects().filter((p) => p.id !== id));
   if (canUseStorage()) {
     try {
       localStorage.removeItem(manifestKey(id));

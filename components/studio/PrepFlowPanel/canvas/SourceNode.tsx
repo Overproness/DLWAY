@@ -1,7 +1,7 @@
 "use client";
 import { memo } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { Database, FileText, RefreshCw } from "lucide-react";
+import { Database, FileText, RefreshCw, Trash2 } from "lucide-react";
 import { usePrepFlowStore } from "../../../../lib/ml/preprocessing/prepFlowStore";
 import { refreshAttachedDataset } from "../../../../hooks/use-attached-datasets-bridge";
 import type { PrepFlowNode, SourceNodeData } from "../../../../lib/ml/preprocessing/graph/types";
@@ -15,10 +15,11 @@ import type { PrepFlowNode, SourceNodeData } from "../../../../lib/ml/preprocess
 export const SourceNode = memo(function SourceNode({ id, data, selected }: NodeProps<PrepFlowNode & { data: SourceNodeData }>) {
   const result = usePrepFlowStore((s) => s.nodeResults[id]);
   const source = usePrepFlowStore((s) => s.availableDatasets.find((ds) => ds.id === data.datasetId));
+  const detachDataset = usePrepFlowStore((s) => s.detachDataset);
 
   return (
     <div
-      className={`w-[180px] rounded-lg border-2 bg-studio-panel px-3 py-2 shadow-sm ${selected ? "border-primary" : "border-studio-border"}`}
+      className={`group w-[180px] rounded-lg border-2 bg-studio-panel px-3 py-2 shadow-sm ${selected ? "border-primary" : "border-studio-border"}`}
     >
       <div className="flex items-center gap-1.5">
         {source?.sourceKind === "databaseQuery" ? (
@@ -27,14 +28,29 @@ export const SourceNode = memo(function SourceNode({ id, data, selected }: NodeP
           <FileText className="h-3.5 w-3.5 flex-shrink-0 text-sky-600" />
         )}
         <span className="truncate text-xs font-semibold" title={data.datasetName}>{data.datasetName}</span>
-        <button
-          type="button"
-          onClick={(e) => { e.stopPropagation(); refreshAttachedDataset(data.datasetId); }}
-          title="Refresh sample"
-          className="ml-auto flex-shrink-0 text-muted-foreground hover:text-foreground"
-        >
-          <RefreshCw className="h-3 w-3" />
-        </button>
+        <div className="ml-auto hidden flex-shrink-0 items-center gap-1 group-hover:flex">
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); refreshAttachedDataset(data.datasetId); }}
+            title="Refresh sample"
+            className="text-muted-foreground hover:text-foreground"
+          >
+            <RefreshCw className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (window.confirm(`Remove "${data.datasetName}" from this PrepFlow? Any steps built on it will need to be reconfigured.`)) {
+                detachDataset(data.datasetId);
+              }
+            }}
+            title="Remove from PrepFlow"
+            className="text-muted-foreground hover:text-destructive"
+          >
+            <Trash2 className="h-3 w-3" />
+          </button>
+        </div>
       </div>
       <p className="mt-1 text-[10px] uppercase tracking-wide text-sky-700">Source</p>
       <p className="mt-0.5 text-[10px] text-muted-foreground">

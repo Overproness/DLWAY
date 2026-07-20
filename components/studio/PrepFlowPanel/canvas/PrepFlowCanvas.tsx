@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import {
-  ReactFlow, ReactFlowProvider, Background, Controls, MiniMap, useReactFlow,
+  ReactFlow, ReactFlowProvider, Background, Controls, MiniMap, useReactFlow, useKeyPress,
   applyNodeChanges, applyEdgeChanges,
   type Connection, type NodeChange, type EdgeChange, type NodeTypes, type Edge,
 } from "@xyflow/react";
@@ -13,6 +13,7 @@ import { SourceNode } from "./SourceNode";
 import { StepNode } from "./StepNode";
 import { OutputNode } from "./OutputNode";
 import { PALETTE_DRAG_MIME } from "./NodePalette";
+import { DATASET_DRAG_MIME } from "../DatasetBrowserPanel";
 
 const nodeTypes: NodeTypes = { source: SourceNode, step: StepNode, output: OutputNode };
 const EMPTY_NODES: PrepFlowNode[] = [];
@@ -53,6 +54,8 @@ function CanvasInner({ onOpenNodeConfig }: PrepFlowCanvasProps) {
   const selectedNodeId = usePrepFlowStore((s) => s.selectedNodeId);
   const nodeResults = usePrepFlowStore((s) => s.nodeResults);
   const addNode = usePrepFlowStore((s) => s.addNode);
+  const attachDataset = usePrepFlowStore((s) => s.attachDataset);
+  const attachedDatasetIds = usePrepFlowStore((s) => s.attachedDatasetIds);
   const { fitView, screenToFlowPosition } = useReactFlow();
   const lastCenteredRef = useRef<string | null>(null);
   const isDraggingRef = useRef(false);
@@ -73,6 +76,21 @@ function CanvasInner({ onOpenNodeConfig }: PrepFlowCanvasProps) {
     if (isDraggingRef.current) return;
     setLocalNodes(storeNodes);
   }, [storeNodes]);
+
+  // Ctrl/Cmd+A selects every node so a bulk Delete/Backspace (deleteKeyCode below) can clear the
+  // canvas in one shot — React Flow ships shift-drag box selection and click/multi-click but no
+  // "select all". actInsideInputWithModifier:false keeps this from hijacking native text
+  // select-all while editing a node's label or a NodeConfigPanel field. Source nodes end up
+  // selected too, but they're already exempt from deletion below (attach/detach only), so a
+  // select-all-then-delete only clears step/output nodes as intended.
+  const selectAllPressed = useKeyPress(["Meta+a", "Control+a"], { actInsideInputWithModifier: false });
+  const wasSelectAllPressedRef = useRef(false);
+  useEffect(() => {
+    if (selectAllPressed && !wasSelectAllPressedRef.current) {
+      setLocalNodes((prev) => prev.map((n) => (n.selected ? n : { ...n, selected: true } as PrepFlowNode)));
+    }
+    wasSelectAllPressedRef.current = selectAllPressed;
+  }, [selectAllPressed]);
 
   useEffect(() => {
     if (!selectedNodeId || selectedNodeId === lastCenteredRef.current) return;
@@ -153,9 +171,11 @@ function CanvasInner({ onOpenNodeConfig }: PrepFlowCanvasProps) {
 
   // Drag-and-drop from NodePalette (PLAN §3.2): drop creates an unconfigured node with ZERO
   // params at the cursor position — no auto-populated defaults, matching the redesign's explicit
-  // "nothing hardcoded until the user configures it" requirement.
+  // "nothing hardcoded until the user configures it" requirement. Also accepts a drag from
+  // DatasetBrowserPanel's "Datasets" tab, attaching the dropped dataset as a Source node right
+  // where it was dropped instead of the default cascading auto-placement.
   const onDragOver = useCallback((e: DragEvent) => {
-    if (e.dataTransfer.types.includes(PALETTE_DRAG_MIME)) {
+    if (e.dataTransfer.types.includes(PALETTE_DRAG_MIME) || e.dataTransfer.types.includes(DATASET_DRAG_MIME)) {
       e.preventDefault();
       e.dataTransfer.dropEffect = "move";
     }
@@ -163,18 +183,35 @@ function CanvasInner({ onOpenNodeConfig }: PrepFlowCanvasProps) {
 
   const onDrop = useCallback((e: DragEvent) => {
     const transformId = e.dataTransfer.getData(PALETTE_DRAG_MIME);
-    if (!transformId || !getTransform(transformId)) return;
+    if (transformId && getTransform(transformId)) {
+      e.preventDefault();
+      const position = screenToFlowPosition({ x: e.clientX, y: e.clientY });
+      const node: PrepFlowNode = {
+        id: `step-${crypto.randomUUID()}`,
+        type: "step",
+        position,
+        data: { kind: "step", transformId, params: {}, enabled: true, status: "not_configured" },
+      };
+      addNode(node);
+      setSelectedNode(node.id);
+      return;
+    }
+
+    const datasetPayload = e.dataTransfer.getData(DATASET_DRAG_MIME);
+    if (!datasetPayload) return;
     e.preventDefault();
+    let dataset: { id: string; name: string };
+    try {
+      dataset = JSON.parse(datasetPayload);
+    } catch {
+      return;
+    }
     const position = screenToFlowPosition({ x: e.clientX, y: e.clientY });
-    const node: PrepFlowNode = {
-      id: `step-${crypto.randomUUID()}`,
-      type: "step",
-      position,
-      data: { kind: "step", transformId, params: {}, enabled: true, status: "not_configured" },
-    };
-    addNode(node);
-    setSelectedNode(node.id);
-  }, [screenToFlowPosition, addNode, setSelectedNode]);
+    if (!attachedDatasetIds.includes(dataset.id)) {
+      attachDataset(dataset.id, dataset.name, position);
+    }
+    setSelectedNode(`source-${dataset.id}`);
+  }, [screenToFlowPosition, addNode, setSelectedNode, attachDataset, attachedDatasetIds]);
 
   return (
     <ReactFlow

@@ -41,7 +41,7 @@ interface PrepFlowState {
   graphFuture: PreprocessingGraph[];
 
   ensureGraph: () => void;
-  attachDataset: (datasetId: string, datasetName: string) => void;
+  attachDataset: (datasetId: string, datasetName: string, position?: { x: number; y: number }) => void;
   reconcileSourceNodes: () => void;
   detachDataset: (datasetId: string) => void;
   addNode: (node: PrepFlowNode) => void;
@@ -99,14 +99,14 @@ export const usePrepFlowStore = create<PrepFlowState>()((set, get) => ({
     if (!get().graph) set({ graph: emptyGraph() });
   },
 
-  attachDataset: (datasetId, datasetName) => {
+  attachDataset: (datasetId, datasetName, position) => {
     get().ensureGraph();
     const graph = get().graph!;
     if (get().attachedDatasetIds.includes(datasetId)) return;
     const node: PrepFlowNode = {
       id: `source-${datasetId}`,
       type: "source",
-      position: nextNodePosition(graph.nodes),
+      position: position ?? nextNodePosition(graph.nodes),
       data: { kind: "source", datasetId, datasetName },
     };
     set({
@@ -121,10 +121,19 @@ export const usePrepFlowStore = create<PrepFlowState>()((set, get) => ({
   // dev-time HMR module reloads (a fresh store instance picking up graph state that outlived the
   // datasets it referenced) or a stale-closure double-attach race can otherwise leave orphaned or
   // duplicated Source nodes sitting on the canvas. Safe to call anytime; a no-op when clean.
+  //
+  // Also cross-checks against `availableDatasets` (the live Data Hub registry, pushed down every
+  // render by PrepFlowPanel) rather than trusting `attachedDatasetIds` alone: DataHub's own
+  // delete path (DataHub.tsx's removeFile) has no knowledge of PrepFlow and never calls
+  // detachDataset, so a dataset deleted there would otherwise leave its Source node — and its
+  // attachedDatasetIds entry — stranded on the canvas forever, showing a dataset that no longer
+  // exists.
   reconcileSourceNodes: () => {
     const graph = get().graph;
     if (!graph) return;
-    const attachedSet = new Set(get().attachedDatasetIds);
+    const liveIds = new Set(get().availableDatasets.map((d) => d.id));
+    const attachedDatasetIds = get().attachedDatasetIds;
+    const attachedSet = new Set(attachedDatasetIds.filter((id) => liveIds.has(id)));
     const seenNodeIds = new Set<string>();
     const seenDatasetIds = new Set<string>();
     const nodes = graph.nodes.filter((n) => {
@@ -137,12 +146,17 @@ export const usePrepFlowStore = create<PrepFlowState>()((set, get) => ({
       }
       return true;
     });
-    if (nodes.length === graph.nodes.length) return;
+    const attachedChanged = attachedSet.size !== attachedDatasetIds.length;
+    if (nodes.length === graph.nodes.length && !attachedChanged) return;
     const keptIds = new Set(nodes.map((n) => n.id));
     const edges = graph.edges.filter((e) => keptIds.has(e.source) && keptIds.has(e.target));
     const nodeResults = { ...get().nodeResults };
     graph.nodes.forEach((n) => { if (!keptIds.has(n.id)) delete nodeResults[n.id]; });
-    set({ graph: { ...graph, nodes, edges, updatedAt: Date.now() }, nodeResults });
+    set({
+      graph: { ...graph, nodes, edges, updatedAt: Date.now() },
+      nodeResults,
+      ...(attachedChanged ? { attachedDatasetIds: [...attachedSet] } : {}),
+    });
   },
 
   detachDataset: (datasetId) => {

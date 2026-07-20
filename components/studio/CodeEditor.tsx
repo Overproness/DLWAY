@@ -1513,6 +1513,10 @@ export function CodeEditorView({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rootDirHandleRef = useRef<any>(null);
   const [hasDiskAccess, setHasDiskAccess] = useState(false);
+  // Guards the "lost disk access" toast to fire once per loss instead of once per failed
+  // autosave — a stale/revoked handle fails every subsequent write identically, and without this
+  // the debounced save-on-type effect would re-toast on every keystroke.
+  const diskAccessLostWarnedRef = useRef(false);
 
   // ── Dataset selection (which DataRegistry source powers hubData) ──────────
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(
@@ -2287,6 +2291,34 @@ export function CodeEditorView({
   ];
 
   // ─── Disk I/O via File System Access API ──────────────────────────────────
+  // The File System Access API throws these when the handle it was given no longer resolves to
+  // a real, permitted directory — the folder was deleted/moved/renamed outside the browser, its
+  // drive was unmounted, or the permission grant was revoked. Any other error (a transient I/O
+  // failure, quota, etc.) doesn't mean the connection itself is gone, so it's left to the
+  // caller's own handling.
+  const isDirectoryGoneError = (e: unknown): boolean =>
+    e instanceof DOMException &&
+    (e.name === "NotFoundError" || e.name === "NotAllowedError" || e.name === "InvalidStateError");
+
+  // Shared by every disk op below: on first detecting the folder is gone, drops the stale handle
+  // (so later ops fail fast via the `!rootDirHandleRef.current` guards instead of re-triggering
+  // this same failure) and warns once — not once per failed autosave keystroke. The project stays
+  // open with whatever's in memory; only disk persistence stops.
+  const handleDiskAccessLost = useCallback((e: unknown): boolean => {
+    if (!isDirectoryGoneError(e) || !rootDirHandleRef.current) return false;
+    rootDirHandleRef.current = null;
+    setHasDiskAccess(false);
+    if (!diskAccessLostWarnedRef.current) {
+      diskAccessLostWarnedRef.current = true;
+      toast.error("Lost access to this project's folder", {
+        description:
+          "It may have been moved, deleted, or unmounted outside the browser. Your work is still here in the editor, but changes won't be saved to disk until you reopen the folder.",
+        duration: 10000,
+      });
+    }
+    return true;
+  }, []);
+
   const getParentDirHandle = async (path: string, create = true) => {
     // ← default true
     const root = rootDirHandleRef.current;
@@ -2312,11 +2344,11 @@ export function CodeEditorView({
         await writable.close();
         return true;
       } catch (e) {
-        console.error(`Failed to write ${path} to disk:`, e);
+        if (!handleDiskAccessLost(e)) console.error(`Failed to write ${path} to disk:`, e);
         return false;
       }
     },
-    [],
+    [handleDiskAccessLost],
   );
 
   const deleteFromDisk = useCallback(
@@ -2327,11 +2359,12 @@ export function CodeEditorView({
         if (!dir) return false;
         await dir.removeEntry(path.split("/").pop()!, { recursive });
         return true;
-      } catch {
+      } catch (e) {
+        handleDiskAccessLost(e);
         return false;
       }
     },
-    [],
+    [handleDiskAccessLost],
   );
 
   const createFolderOnDisk = useCallback(
@@ -2343,11 +2376,12 @@ export function CodeEditorView({
           dir = await dir.getDirectoryHandle(part, { create: true });
         }
         return true;
-      } catch {
+      } catch (e) {
+        handleDiskAccessLost(e);
         return false;
       }
     },
-    [],
+    [handleDiskAccessLost],
   );
 
   // Resolves (creating if needed) the project's models/ and checkpoints/
@@ -2368,10 +2402,12 @@ export function CodeEditorView({
           });
         return { modelsDirHandle, checkpointsDirHandle };
       } catch (e) {
-        console.error("Failed to resolve models/checkpoints directories:", e);
+        if (!handleDiskAccessLost(e)) {
+          console.error("Failed to resolve models/checkpoints directories:", e);
+        }
         return null;
       }
-    }, []);
+    }, [handleDiskAccessLost]);
 
   const openFolder = async () => {
     if ("showDirectoryPicker" in window) {
@@ -2395,6 +2431,7 @@ export function CodeEditorView({
         const projectId = manifestProjectId || createProjectId(dir.name);
         rootDirHandleRef.current = dir;
         setHasDiskAccess(true);
+        diskAccessLostWarnedRef.current = false;
         setCurrentProjectId(projectId);
         setActiveProjectId(projectId);
         saveProject(ensureProject(projectId, dir.name));
@@ -2629,6 +2666,7 @@ export function CodeEditorView({
         });
         rootDirHandleRef.current = projectDir;
         setHasDiskAccess(true);
+        diskAccessLostWarnedRef.current = false;
       } catch (e: any) {
         if (e.name !== "AbortError") {
           toast.error(
