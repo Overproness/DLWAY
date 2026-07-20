@@ -3,6 +3,69 @@ import { NextRequest, NextResponse } from "next/server";
 const PROTECTED = ["/studio"];
 const AUTH_ROUTES = ["/login", "/signup"];
 
+// Third-party hosts the app legitimately loads script/worker content from at
+// runtime: @monaco-editor/react's default loader and the Pyodide/TFJS Web
+// Workers (public/pyodide-worker.js, tfjs-worker.js) pull their runtime from
+// jsdelivr via <script>/importScripts, and the sandboxed D3 chart iframe
+// (components/studio/dashboard/ChartArea.tsx, srcDoc — inherits this
+// document's CSP since srcdoc has no response of its own to carry a header)
+// loads d3 from the same CDN.
+const JSDELIVR = "https://cdn.jsdelivr.net";
+const SANDBOX_WORKER_PATHS = ["/pyodide-worker.js", "/js-sandbox-worker.js", "/tfjs-worker.js"];
+
+// Baseline CSP for the app itself. Deliberately omits 'unsafe-eval': the
+// only code paths that need full eval()/new Function() are the JS/Python
+// sandbox Web Workers, which run untrusted user/LLM-authored code by design
+// (gated behind an explicit permission prompt — see lib/copilot/tools/fs.ts)
+// and are isolated in their own worker realm with no DOM/cookie access.
+// Those get their own, separately-scoped CSP below instead of loosening this
+// one for every page. 'wasm-unsafe-eval' (a narrower grant than 'unsafe-eval',
+// WebAssembly-only) covers Pyodide/TFJS's WASM backends.
+//
+// script-src carries a per-request nonce (not a static allowlist) because
+// Next's own RSC-streaming hydration scripts are emitted as inline <script>
+// tags — without a nonce they trip 'script-src' and the page never hydrates.
+//
+// 'unsafe-eval' is added only in development: React dev mode uses eval() to
+// reconstruct call stacks for its debugging features and warns without it.
+// React never calls eval() in production, so prod keeps the tighter policy.
+const IS_DEV = process.env.NODE_ENV !== "production";
+
+function buildAppCsp(nonce: string) {
+  return [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' 'wasm-unsafe-eval'${IS_DEV ? " 'unsafe-eval'" : ""} blob: ${JSDELIVR}`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https:",
+    "font-src 'self' data:",
+    // Broad on purpose: DataHub/database connectors are a "load data from any
+    // API/DB the user points us at" feature, so connect-src can't be scoped to
+    // a fixed allowlist without breaking that. The narrower directives above
+    // (script-src, object-src, frame-ancestors, base-uri, form-action) carry
+    // most of this policy's actual XSS/clickjacking defense.
+    "connect-src 'self' https: wss: blob: data:",
+    `worker-src 'self' blob: ${JSDELIVR}`,
+    "frame-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+}
+
+// The JS/Python sandbox workers execute arbitrary user/LLM-authored code as
+// their core function — they need 'unsafe-eval' for new Function()/eval().
+// Scoped to just these worker script responses (a worker's own HTTP response
+// headers govern its execution realm) rather than the whole app.
+const SANDBOX_WORKER_CSP = [
+  "default-src 'self'",
+  `script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval' blob: ${JSDELIVR}`,
+  `connect-src 'self' https: wss: blob:`,
+  `worker-src 'self' blob: ${JSDELIVR}`,
+  "object-src 'none'",
+  "base-uri 'self'",
+].join("; ");
+
 export function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const hasRefreshToken = req.cookies.has("dlway_refresh");
@@ -19,9 +82,23 @@ export function proxy(req: NextRequest) {
     }
   }
 
-  return NextResponse.next();
+  if (SANDBOX_WORKER_PATHS.includes(pathname)) {
+    const response = NextResponse.next();
+    response.headers.set("Content-Security-Policy", SANDBOX_WORKER_CSP);
+    return response;
+  }
+
+  const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
+  const csp = buildAppCsp(nonce);
+
+  const requestHeaders = new Headers(req.headers);
+  requestHeaders.set("x-nonce", nonce);
+
+  const response = NextResponse.next({ request: { headers: requestHeaders } });
+  response.headers.set("Content-Security-Policy", csp);
+  return response;
 }
 
 export const config = {
-  matcher: ["/studio/:path*", "/login", "/signup"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
 };
