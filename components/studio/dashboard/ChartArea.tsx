@@ -32,7 +32,18 @@ interface ChartAreaProps {
   parameters?: DashboardParameter[];
 }
 
+// This document's CSP carries a per-request nonce (proxy.ts) that Next stamps onto its own
+// inline scripts automatically; a srcDoc iframe inherits the same CSP (it has no HTTP response
+// of its own to carry a header) but its content is a plain string we build ourselves, so we have
+// to find and stamp the nonce by hand. app/layout.tsx exposes it via this <meta> tag.
+function getCspNonce(): string {
+  if (typeof document === "undefined") return "";
+  return document.querySelector('meta[name="csp-nonce"]')?.getAttribute("content") ?? "";
+}
+
 function buildD3Iframe(code: string, isDark = true): string {
+  const nonce = getCspNonce();
+  const nonceAttr = nonce ? ` nonce="${nonce}"` : "";
   // Transparent — the tile's own bg-studio-panel shows through, so the chart
   // always matches the surrounding card instead of a hardcoded (and
   // mismatched) near-black fill.
@@ -78,8 +89,8 @@ function buildD3Iframe(code: string, isDark = true): string {
     <svg id="chart"></svg>
   </div>
 </div>
-<script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
-<script>
+<script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"${nonceAttr}></script>
+<script${nonceAttr}>
 (function() {
   function render() {
     const container = document.getElementById('scroll-container');
