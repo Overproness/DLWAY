@@ -35,9 +35,12 @@ function buildAppCsp(nonce: string) {
   return [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'wasm-unsafe-eval'${IS_DEV ? " 'unsafe-eval'" : ""} blob: ${JSDELIVR}`,
-    "style-src 'self' 'unsafe-inline'",
+    // Monaco's default loader (@monaco-editor/react) pulls editor.main.css
+    // and its codicon webfont from the same jsdelivr CDN as its JS runtime —
+    // needs the same allowance here, not just in script-src/worker-src.
+    `style-src 'self' 'unsafe-inline' ${JSDELIVR}`,
     "img-src 'self' data: blob: https:",
-    "font-src 'self' data:",
+    `font-src 'self' data: ${JSDELIVR}`,
     // Broad on purpose: DataHub/database connectors are a "load data from any
     // API/DB the user points us at" feature, so connect-src can't be scoped to
     // a fixed allowlist without breaking that. The narrower directives above

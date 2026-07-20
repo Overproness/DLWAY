@@ -1,4 +1,11 @@
 "use client";
+// Side-effect import: registers every transform (registry.ts's registerTransform) on the main
+// thread. Without this, the registry is only ever populated inside the preprocessing Web Worker
+// (worker-entry.ts) — a separate JS realm — so every main-thread lookup (NodePalette's
+// getAllTransforms(), StepNode's getTransform(), graphRunner's requireTransform()) sees an empty
+// registry: the Nodes palette renders nothing, existing Step nodes silently render null, and
+// Run throws "Unknown transform id".
+import "../../../lib/ml/preprocessing/transforms/index";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "../../ui/button";
 import { Badge } from "../../ui/badge";
