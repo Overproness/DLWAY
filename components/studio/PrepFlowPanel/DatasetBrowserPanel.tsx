@@ -18,11 +18,17 @@ function rowCountLabel(source: DataSource): string {
   return `${n.toLocaleString()} rows`;
 }
 
+/** Drag payload MIME for dragging an unattached dataset row straight onto the canvas — mirrors
+ *  NodePalette's PALETTE_DRAG_MIME so PrepFlowCanvas's onDrop can tell the two kinds of drag
+ *  apart. Payload is `{id, name}` JSON so the drop handler doesn't need a second store lookup. */
+export const DATASET_DRAG_MIME = "application/prepflow-dataset-attach";
+
 /** Left panel of the PrepFlow tab: "Datasets" tab attaches/detaches Data Hub datasets to this
- *  workflow — attaching creates an always-present Source node on the canvas (PLAN §3.1), no
- *  picker/dropdown involved, so every dataset is equally usable in any join/union by drawing a
- *  connection to it (this replaces the old datasetPicker mechanism the "one dataset green,
- *  other grey" report was about). "Nodes" tab is the draggable transform-node palette (§3.2). */
+ *  workflow — attaching (via the checkbox, or by dragging a row onto the canvas) creates an
+ *  always-present Source node, no picker/dropdown involved, so every dataset is equally usable in
+ *  any join/union by drawing a connection to it (this replaces the old datasetPicker mechanism
+ *  the "one dataset green, other grey" report was about). Unchecking (or the Source node's own
+ *  trash icon on canvas) detaches it. "Nodes" tab is the draggable transform-node palette (§3.2). */
 export function DatasetBrowserPanel({ activeDataset, onOpenDataHub }: DatasetBrowserPanelProps) {
   const availableDatasets = usePrepFlowStore((s) => s.availableDatasets);
   const attachedDatasetIds = usePrepFlowStore((s) => s.attachedDatasetIds);
@@ -61,7 +67,13 @@ export function DatasetBrowserPanel({ activeDataset, onOpenDataHub }: DatasetBro
                 return (
                   <label
                     key={source.id}
-                    className="flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 hover:bg-muted/50"
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData(DATASET_DRAG_MIME, JSON.stringify({ id: source.id, name: source.name }));
+                      e.dataTransfer.effectAllowed = "copy";
+                    }}
+                    title={`Drag onto the canvas, or check to attach "${source.name}"`}
+                    className="flex cursor-grab items-center gap-2 rounded-sm px-2 py-1.5 hover:bg-muted/50 active:cursor-grabbing"
                   >
                     <Checkbox
                       checked={attached}

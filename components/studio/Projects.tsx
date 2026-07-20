@@ -118,17 +118,17 @@ export function ProjectsView({
     }
   };
 
-  const confirmDelete = () => {
+  const confirmDelete = async () => {
     const target = deleteTarget;
     if (!target?.id) return;
-    deleteProject(target.id);
+    setDeleteTarget(null);
+    await deleteProject(target.id);
     window.dispatchEvent(
       new CustomEvent("studio:projectDeleted", {
         detail: { projectId: target.id },
       }),
     );
     toast.info(`Deleted "${target.projectName}"`);
-    setDeleteTarget(null);
   };
 
   const createFromTemplate = (key: keyof typeof TEMPLATES) => {

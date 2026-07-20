@@ -378,6 +378,12 @@ const sidebarIcons: { id: StudioView; icon: typeof Code; label: string }[] = [
   { id: "deploy", icon: Rocket, label: "Deployment" },
 ];
 
+// Every view is project-scoped except these three — Projects (how you open/create one),
+// Account, and Settings are usable with no project open. Everything else needs *some* project
+// active (browser-only or disk-backed; see projectOpen in the Studio component) before it's
+// clickable, so there's no way to end up editing/wrangling data with nowhere for it to land.
+const UNGATED_VIEWS = new Set<StudioView>(["projects", "user", "settings"]);
+
 const bottomIcons: { id: StudioView; icon: typeof User; label: string }[] = [
   { id: "copilot", icon: Sparkles, label: `AI Copilot (${cmdKey}⇧A)` },
   { id: "user", icon: User, label: "Account" },
@@ -575,6 +581,10 @@ const Studio = () => {
   }, []);
 
   const [activeView, setActiveView] = useState<StudioView>("code");
+  // Starts false to match SSR (no localStorage there); the subscribeProject effect below
+  // corrects it immediately post-mount from the real, persisted active-project id. Every tab but
+  // Projects/Account/Settings is gated behind this — see GATED_VIEWS and the sidebar render below.
+  const [projectOpen, setProjectOpen] = useState(false);
   // Views mount lazily on first visit and then stay mounted (matching the
   // pre-existing "hidden via CSS for state persistence" behavior) — see the
   // dynamic() definitions above.
@@ -584,6 +594,14 @@ const Studio = () => {
   useEffect(() => {
     setVisitedViews((prev) => (prev.has(activeView) ? prev : new Set(prev).add(activeView)));
   }, [activeView]);
+  // Bounces off a gated view the moment there's no open project to back it — covers closing the
+  // active project (CodeEditor's closeProject) or deleting it (Projects.tsx) while sitting on,
+  // say, Data Hub. Waits for `mounted` so this doesn't fire on projectOpen's default-false SSR
+  // value and yank a returning user (who does have a project) into Projects for one frame.
+  useEffect(() => {
+    if (!mounted || projectOpen) return;
+    if (!UNGATED_VIEWS.has(activeView)) setActiveView("projects");
+  }, [mounted, projectOpen, activeView]);
   const [workspaceName, setWorkspaceName] = useState(() => {
     const workspace = getWorkspace();
     return workspace.projectOpened ? workspace.projectName : "No project";
@@ -595,6 +613,7 @@ const Studio = () => {
   useEffect(() => {
     let cancelled = false;
     const syncProjectData = async (project: StudioProject | null) => {
+      setProjectOpen(!!project);
       const nextRegistry = await dataRegistryFromProject(project);
       if (!cancelled) {
         setDataRegistry(nextRegistry);
@@ -1127,18 +1146,20 @@ const Studio = () => {
               <Tooltip key={item.id} delayDuration={300}>
                 <TooltipTrigger asChild>
                   {(() => {
-                    const disabled = item.id === "prepflow" && !activeDataset;
+                    const projectGated = mounted && !projectOpen && !UNGATED_VIEWS.has(item.id);
+                    const disabled = projectGated || (item.id === "prepflow" && !activeDataset);
+                    const disabledReason = projectGated
+                      ? "Open a project first"
+                      : item.id === "prepflow" && !activeDataset
+                        ? "PrepFlow (Preprocessing) — load data in Data Hub first"
+                        : null;
                     return (
                       <button
                         onClick={() => {
                           if (!disabled) setActiveView(item.id);
                         }}
                         disabled={disabled}
-                        aria-label={
-                          disabled
-                            ? "PrepFlow (Preprocessing) — load data in Data Hub first"
-                            : item.label
-                        }
+                        aria-label={disabledReason ?? item.label}
                         className={`h-12 w-12 flex items-center justify-center rounded-lg transition-colors relative ${
                           activeView === item.id
                             ? "text-studio-icon-active bg-primary/10 border-l-2 border-primary"
@@ -1153,38 +1174,47 @@ const Studio = () => {
                   })()}
                 </TooltipTrigger>
                 <TooltipContent side="right" className="text-xs">
-                  {item.id === "prepflow" && !activeDataset
-                    ? "Load data in Data Hub first"
-                    : item.label}
+                  {mounted && !projectOpen && !UNGATED_VIEWS.has(item.id)
+                    ? "Open a project first"
+                    : item.id === "prepflow" && !activeDataset
+                      ? "Load data in Data Hub first"
+                      : item.label}
                 </TooltipContent>
               </Tooltip>
             ))}
           </div>
           <div className="space-y-2">
-            {bottomIcons.map((item) => (
-              <Tooltip key={item.id} delayDuration={300}>
-                <TooltipTrigger asChild>
-                  <button
-                    onClick={() =>
-                      setActiveView((prev) =>
-                        prev === item.id ? "code" : item.id,
-                      )
-                    }
-                    aria-label={item.label}
-                    className={`h-12 w-12 flex items-center justify-center rounded-lg transition-colors ${
-                      activeView === item.id
-                        ? "text-studio-icon-active bg-primary/10"
-                        : "text-studio-icon hover:text-foreground hover:bg-muted"
-                    }`}
-                  >
-                    <item.icon className="h-6 w-6" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="right" className="text-xs">
-                  {item.label}
-                </TooltipContent>
-              </Tooltip>
-            ))}
+            {bottomIcons.map((item) => {
+              const projectGated = mounted && !projectOpen && !UNGATED_VIEWS.has(item.id);
+              return (
+                <Tooltip key={item.id} delayDuration={300}>
+                  <TooltipTrigger asChild>
+                    <button
+                      onClick={() => {
+                        if (projectGated) return;
+                        setActiveView((prev) =>
+                          prev === item.id ? "code" : item.id,
+                        );
+                      }}
+                      disabled={projectGated}
+                      aria-label={projectGated ? "Open a project first" : item.label}
+                      className={`h-12 w-12 flex items-center justify-center rounded-lg transition-colors ${
+                        activeView === item.id
+                          ? "text-studio-icon-active bg-primary/10"
+                          : projectGated
+                            ? "text-studio-icon/40 cursor-not-allowed"
+                            : "text-studio-icon hover:text-foreground hover:bg-muted"
+                      }`}
+                    >
+                      <item.icon className="h-6 w-6" />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="right" className="text-xs">
+                    {projectGated ? "Open a project first" : item.label}
+                  </TooltipContent>
+                </Tooltip>
+              );
+            })}
           </div>
         </aside>
 

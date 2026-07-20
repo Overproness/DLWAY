@@ -1,6 +1,6 @@
 "use client";
 import type { ReactNode } from "react";
-import { CheckCircle2, XCircle, AlertTriangle, Circle, Trash2, FileText, HardDriveDownload } from "lucide-react";
+import { CheckCircle2, XCircle, AlertTriangle, Circle, Trash2, HardDriveDownload } from "lucide-react";
 import { ScrollArea } from "../../../ui/scroll-area";
 import { Switch } from "../../../ui/switch";
 import { usePrepFlowStore } from "../../../../lib/ml/preprocessing/prepFlowStore";
@@ -21,10 +21,13 @@ const STATUS_ICON: Record<string, ReactNode> = {
 
 /**
  * "Applied Steps", re-scoped for the graph canvas (PLAN §5 + the explicit ask to keep an Applied
- * Steps list users can delete from): a READ-ONLY outline mirroring the canvas graph in
- * topological order (sources → steps → outputs). Clicking a row selects + centers that node on
- * the canvas (PrepFlowCanvas.tsx reacts to selectedNodeId) and opens its config panel for step
- * nodes. It never *adds* anything — that's the palette's job now, not this list's.
+ * Steps list users can delete from): a READ-ONLY outline mirroring the canvas graph's steps and
+ * outputs, in topological order. Source nodes are deliberately excluded — they're datasets, not
+ * "applied steps", and now have their own management surface (DatasetBrowserPanel's checkbox/drag
+ * and the Source node's own trash icon on canvas); listing them here just duplicated that with no
+ * way to act on them. Clicking a row selects + centers that node on the canvas
+ * (PrepFlowCanvas.tsx reacts to selectedNodeId) and opens its config panel for step nodes. It
+ * never *adds* anything — that's the palette's job now, not this list's.
  */
 export function OutlinePanel({ onOpenNodeConfig }: OutlinePanelProps) {
   const graph = usePrepFlowStore((s) => s.graph);
@@ -33,12 +36,13 @@ export function OutlinePanel({ onOpenNodeConfig }: OutlinePanelProps) {
   const removeNode = usePrepFlowStore((s) => s.removeNode);
   const updateNodeData = usePrepFlowStore((s) => s.updateNodeData);
 
-  let ordered = graph?.nodes ?? [];
+  let sorted = graph?.nodes ?? [];
   try {
-    if (graph) ordered = topologicalSort(graph.nodes, graph.edges);
+    if (graph) sorted = topologicalSort(graph.nodes, graph.edges);
   } catch {
     // cycle shouldn't be reachable via the UI's connection rules — fall back to insertion order
   }
+  const ordered = sorted.filter((n) => n.data.kind !== "source");
 
   return (
     <aside className="flex w-72 flex-shrink-0 flex-col overflow-hidden border-l border-studio-border bg-studio-sidebar">
@@ -50,24 +54,17 @@ export function OutlinePanel({ onOpenNodeConfig }: OutlinePanelProps) {
       <ScrollArea className="min-w-0 flex-1 p-2">
         {ordered.length === 0 ? (
           <div className="py-12 text-center text-sm text-muted-foreground">
-            <p>No nodes yet.</p>
-            <p className="mt-1 text-xs">Attach a dataset or drag a node from the palette.</p>
+            <p>No steps yet.</p>
+            <p className="mt-1 text-xs">Drag a node from the palette to build on your attached dataset(s).</p>
           </div>
         ) : (
           ordered.map((node) => {
             const isSelected = node.id === selectedNodeId;
             if (node.data.kind === "source") {
-              return (
-                <button
-                  key={node.id}
-                  onClick={() => setSelectedNode(node.id)}
-                  className={`mb-1 flex w-full min-w-0 items-center gap-1.5 rounded-lg border px-2 py-1.5 text-left ${isSelected ? "border-primary" : "border-studio-border"}`}
-                >
-                  <FileText className="h-3 w-3 flex-shrink-0 text-sky-600" />
-                  <span className="min-w-0 flex-1 truncate text-xs" title={node.data.datasetName}>{node.data.datasetName}</span>
-                  <span className="flex-shrink-0 text-[9px] uppercase text-sky-700">Source</span>
-                </button>
-              );
+              // Excluded from `ordered` above — sources aren't "applied steps" and are managed
+              // from DatasetBrowserPanel / the Source node's own trash icon instead. Kept as an
+              // exhaustiveness fallback only.
+              return null;
             }
             if (node.data.kind === "output") {
               return (

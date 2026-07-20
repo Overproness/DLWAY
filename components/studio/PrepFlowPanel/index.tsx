@@ -81,10 +81,13 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
   }, [activeDataset, attachedDatasetIds, attachDataset]);
 
   // Defensive cleanup: collapses any duplicate/orphaned Source nodes back to exactly one per
-  // attached dataset — see reconcileSourceNodes' own comment for when this can otherwise happen.
+  // attached dataset, and drops Source nodes for datasets Data Hub no longer has — see
+  // reconcileSourceNodes' own comment for when this can otherwise happen. Re-runs on
+  // availableDatasets too (not just attachedDatasetIds) since a dataset getting deleted in Data
+  // Hub changes the former, not the latter.
   useEffect(() => {
     reconcileSourceNodes();
-  }, [attachedDatasetIds, reconcileSourceNodes]);
+  }, [attachedDatasetIds, availableDatasets, reconcileSourceNodes]);
 
   const displayNodeId = useMemo(
     () => resolveDisplayNodeId(graph, selectedNodeId, nodeResults),
