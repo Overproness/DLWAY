@@ -45,6 +45,7 @@ import {
 import { delimiterForFormat } from "@/lib/dataHub/lineCursorFormat";
 import {
   buildManifestTable,
+  unionExtraHeaders,
   type ManifestRowInput,
 } from "@/lib/dataHub/parse/manifestRows";
 import { parseDatasetViaPyodide } from "@/lib/dataHub/pyodideBridge";
@@ -833,6 +834,8 @@ export function DataHubView({
             "stl",
             "gltf",
             "glb",
+            "nifti",
+            "dicom",
             "binary",
             "database",
           ];
@@ -1070,6 +1073,187 @@ export function DataHubView({
     [onDataRegistryChange, toast],
   );
 
+  // ─── Media manifest rows (images/audio/video) ─────────────────────────────
+  // Shared by addFile's per-file path and the folder-batch merge paths in
+  // handleOpenFolder/handleDroppedFiles below — extracted so a whole folder of
+  // labeled images can be merged into ONE manifest table instead of one
+  // one-row dataset per file, without changing addFile's per-file contract.
+
+  interface MediaBatchItem {
+    row: ManifestRowInput;
+    extraHeaders: string[];
+    loaded: LoadedFile;
+  }
+
+  const buildMediaManifestRow = useCallback(
+    async (
+      file: File,
+      folder: string | undefined,
+      formatId: string,
+      // Reuse the caller's queue item (addFile already pushed one for this
+      // file) instead of creating a second, never-finished entry. Batch
+      // callers (handleOpenFolder/handleDroppedFiles) omit this, so each
+      // file in a folder import still gets its own progress entry.
+      existingQueueId?: string,
+    ): Promise<MediaBatchItem | null> => {
+      const queueId = existingQueueId ?? genId();
+      if (!existingQueueId) {
+        pushQueueItem({ id: queueId, name: file.name, status: "reading" });
+      }
+      const id = genId();
+      const mediaKey = `media-${id}`;
+      try {
+        await storeBlob(mediaKey, file);
+        updateQueueItem(queueId, { status: "parsing" });
+        const meta = await workerParseMediaMeta(file, formatId).catch(
+          () => ({}) as MediaMeta,
+        );
+        const isImageFile =
+          formatId === "image" || formatId === "tiff" || formatId === "heic";
+        const isVolumeFile = formatId === "nifti" || formatId === "dicom";
+        const manifestRow: ManifestRowInput = {
+          sample_id: id,
+          media_ref: mediaKey,
+          file_name: file.name,
+          folder: folder ?? "",
+          size_bytes: file.size,
+          label: folder ? folder.split("/").pop() || "" : "",
+        };
+        let extraHeaders: string[];
+        if (isImageFile) {
+          manifestRow.width = meta.width ?? "";
+          manifestRow.height = meta.height ?? "";
+          extraHeaders = ["width", "height", "label"];
+          if (meta.georeferenced) {
+            manifestRow.bbox = meta.bbox ? JSON.stringify(meta.bbox) : "";
+            manifestRow.epsg_code = meta.epsgCode ?? "";
+            extraHeaders = ["width", "height", "bbox", "epsg_code", "label"];
+          }
+        } else if (isVolumeFile) {
+          if (formatId === "nifti") {
+            manifestRow.width = meta.width ?? "";
+            manifestRow.height = meta.height ?? "";
+            manifestRow.depth = meta.depth ?? "";
+            manifestRow.timepoints = meta.timepoints ?? "";
+            manifestRow.voxel_dtype = meta.voxelDtype ?? "";
+            manifestRow.pixel_dims = meta.pixelDims ? JSON.stringify(meta.pixelDims) : "";
+            extraHeaders = [
+              "width",
+              "height",
+              "depth",
+              "timepoints",
+              "voxel_dtype",
+              "pixel_dims",
+              "label",
+            ];
+          } else {
+            manifestRow.rows = meta.rows ?? "";
+            manifestRow.columns = meta.columns ?? "";
+            manifestRow.modality = meta.modality ?? "";
+            manifestRow.bits_allocated = meta.bitsAllocated ?? "";
+            extraHeaders = ["rows", "columns", "modality", "bits_allocated", "label"];
+          }
+        } else {
+          manifestRow.duration_s = meta.durationSec ?? "";
+          manifestRow.sample_rate = meta.sampleRate ?? "";
+          manifestRow.channels = meta.channels ?? "";
+          manifestRow.codec = meta.codec ?? "";
+          manifestRow.title = meta.title ?? "";
+          manifestRow.artist = meta.artist ?? "";
+          extraHeaders = [
+            "duration_s",
+            "sample_rate",
+            "channels",
+            "codec",
+            "title",
+            "artist",
+            "label",
+          ];
+        }
+        const { headers, rows } = buildManifestTable([manifestRow], extraHeaders);
+        const loaded: LoadedFile = {
+          id,
+          name: file.name,
+          file,
+          folder,
+          size: file.size,
+          type: formatId as LoadedFile["type"],
+          parsed: { headers, rows },
+        };
+        finishQueueItem(queueId, { status: "done" });
+        return { row: manifestRow, extraHeaders, loaded };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        updateQueueItem(queueId, { status: "error", error: message });
+        toast({ title: "Failed to load media file", description: message });
+        deleteBlob(mediaKey).catch(() => {});
+        return null;
+      }
+    },
+    [pushQueueItem, updateQueueItem, finishQueueItem, workerParseMediaMeta, toast],
+  );
+
+  // Registers a (possibly merged) media manifest LoadedFile into the file
+  // browser + project registry — the tail end shared by a single media file
+  // and a merged folder-batch dataset alike.
+  const registerMediaResult = useCallback(
+    (loaded: LoadedFile) => {
+      setInternalFiles((prev) => {
+        const idx = prev.findIndex(
+          (f) => f.name === loaded.name && f.folder === loaded.folder,
+        );
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = loaded;
+          return next;
+        }
+        return [...prev, loaded];
+      });
+      emitToRegistry(loaded, loaded.id);
+      bumpCounter("datasetsLoaded");
+      logActivity(`Loaded dataset ${loaded.name}`);
+    },
+    [emitToRegistry],
+  );
+
+  // Merges N per-file media manifest rows (gathered while walking a folder)
+  // into ONE manifest table/dataset, so a folder of class-labeled images
+  // (train/cats/*.jpg, train/dogs/*.jpg) becomes one trainable N-row dataset
+  // instead of N one-row datasets.
+  const buildMergedMediaLoaded = useCallback(
+    (items: MediaBatchItem[], batchName: string): LoadedFile => {
+      const headersUnion = unionExtraHeaders(items.map((it) => it.extraHeaders));
+      const { headers, rows } = buildManifestTable(items.map((it) => it.row), headersUnion);
+      const size = items.reduce(
+        (sum, it) => sum + (typeof it.row.size_bytes === "number" ? it.row.size_bytes : 0),
+        0,
+      );
+      return {
+        id: genId(),
+        name: batchName,
+        file: new File([], batchName),
+        folder: undefined,
+        size,
+        type: items[0].loaded.type,
+        parsed: { headers, rows },
+      };
+    },
+    [],
+  );
+
+  // Picks a dataset name for a merged batch: the shared top-level folder
+  // segment if every item came from the same root, otherwise a generic
+  // fallback (drag-and-drop has no single canonical root the way a directory
+  // picker's dirHandle.name does — a user can drag multiple sibling folders
+  // or loose files together in one drop).
+  function resolveBatchName(folders: (string | undefined)[], count: number): string {
+    const roots = new Set(
+      folders.map((f) => (f ? f.split("/")[0] : "")).filter(Boolean),
+    );
+    if (roots.size === 1) return [...roots][0]!;
+    return `Imported media (${count} files)`;
+  }
+
   // ─── Load file content ────────────────────────────────────────────────────
   // addFileRef lets the archive branch recurse (unzip -> addFile each entry)
   // without addFile referencing its own useCallback binding directly.
@@ -1152,6 +1336,12 @@ export function DataHubView({
       const isImage =
         formatId === "image" || formatId === "tiff" || formatId === "heic";
       const isAudioVideo = formatId === "audio" || formatId === "video";
+      // NIfTI/DICOM scans routinely exceed MAX_READ_BYTES (a 4D fMRI series can be
+      // hundreds of MB to multi-GB) — readNiftiMeta/readDicomMeta only ever read a
+      // small bounded header prefix, never the whole file, so — like isAudioVideo —
+      // this must stay exempt from the size guard below or large scans silently fall
+      // into the opaque-blob bucket and never reach the manifest branch at all.
+      const isVolume = formatId === "nifti" || formatId === "dicom";
       // Plain raster images only — tiff/heic metadata readers still read the
       // whole file into memory (see mediaDispatch.ts), so they stay behind
       // the size guard below until those readers do header-only reads.
@@ -1206,7 +1396,8 @@ export function DataHubView({
         !isMainThreadDoc &&
         !isPyodideBridge &&
         !isSafeRasterImage &&
-        !isAudioVideo
+        !isAudioVideo &&
+        !isVolume
       ) {
         const id = genId();
         const blobKey = `dataset-${id}`;
@@ -1374,88 +1565,16 @@ export function DataHubView({
 
       // ---------- Media path: stores the file as a blob, then builds a one-row
       // manifest dataset from its metadata (image dimensions/EXIF, or audio/video
-      // duration/codec/tags). ----------
-      if (isImage || isAudioVideo) {
-        const id = genId();
-        const mediaKey = `media-${id}`;
-        try {
-          updateQueueItem(queueId, { status: "reading" });
-          await storeBlob(mediaKey, file);
-          updateQueueItem(queueId, { status: "parsing" });
-          const meta = await workerParseMediaMeta(file, formatId).catch(
-            () => ({}) as MediaMeta,
-          );
-          const manifestRow: ManifestRowInput = {
-            sample_id: id,
-            media_ref: mediaKey,
-            file_name: file.name,
-            folder: folder ?? "",
-            size_bytes: file.size,
-            label: folder ? folder.split("/").pop() || "" : "",
-          };
-          let extraHeaders: string[];
-          if (isImage) {
-            manifestRow.width = meta.width ?? "";
-            manifestRow.height = meta.height ?? "";
-            extraHeaders = ["width", "height", "label"];
-            if (meta.georeferenced) {
-              manifestRow.bbox = meta.bbox ? JSON.stringify(meta.bbox) : "";
-              manifestRow.epsg_code = meta.epsgCode ?? "";
-              extraHeaders = ["width", "height", "bbox", "epsg_code", "label"];
-            }
-          } else {
-            manifestRow.duration_s = meta.durationSec ?? "";
-            manifestRow.sample_rate = meta.sampleRate ?? "";
-            manifestRow.channels = meta.channels ?? "";
-            manifestRow.codec = meta.codec ?? "";
-            manifestRow.title = meta.title ?? "";
-            manifestRow.artist = meta.artist ?? "";
-            extraHeaders = [
-              "duration_s",
-              "sample_rate",
-              "channels",
-              "codec",
-              "title",
-              "artist",
-              "label",
-            ];
-          }
-          const { headers, rows } = buildManifestTable(
-            [manifestRow],
-            extraHeaders,
-          );
-          const loaded: LoadedFile = {
-            id,
-            name: file.name,
-            file,
-            folder,
-            size: file.size,
-            type: formatId as LoadedFile["type"],
-            parsed: { headers, rows },
-          };
-          setInternalFiles((prev) => {
-            const idx = prev.findIndex(
-              (f) => f.name === file.name && f.folder === folder,
-            );
-            if (idx >= 0) {
-              const next = [...prev];
-              next[idx] = loaded;
-              return next;
-            }
-            return [...prev, loaded];
-          });
-          emitToRegistry(loaded, id);
-          bumpCounter("datasetsLoaded");
-          logActivity(`Loaded dataset ${file.name}`);
-          finishQueueItem(queueId, { status: "done" });
-          return { loaded, id };
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          updateQueueItem(queueId, { status: "error", error: message });
-          toast({ title: "Failed to load media file", description: message });
-          deleteBlob(mediaKey).catch(() => {});
+      // duration/codec/tags). Folder-batch imports (handleOpenFolder/
+      // handleDroppedFiles) call buildMediaManifestRow directly instead, so they
+      // can merge many files into one dataset — see registerMediaResult. ----------
+      if (isImage || isAudioVideo || isVolume) {
+        const result = await buildMediaManifestRow(file, folder, formatId, queueId);
+        if (!result) {
           return { loaded: null as unknown as LoadedFile, id: "" };
         }
+        registerMediaResult(result.loaded);
+        return { loaded: result.loaded, id: result.loaded.id };
       }
 
       // ---------- Inline path (existing) ----------
@@ -1613,13 +1732,14 @@ export function DataHubView({
       toast,
       workerParseText,
       workerParseBinary,
-      workerParseMediaMeta,
       indexFile,
       extractArchive,
       onDataRegistryChange,
       pushQueueItem,
       updateQueueItem,
       finishQueueItem,
+      buildMediaManifestRow,
+      registerMediaResult,
     ],
   );
   useEffect(() => {
@@ -1663,6 +1783,12 @@ export function DataHubView({
       if (pickerWindow.showDirectoryPicker) {
         const dirHandle = await pickerWindow.showDirectoryPicker();
         const loadedResults: LoadedFile[] = [];
+        // Images/audio/video encountered while walking this folder are
+        // collected here instead of registered one-by-one, so a folder of
+        // class-labeled images (train/cats/*.jpg, train/dogs/*.jpg) becomes
+        // ONE trainable N-row dataset instead of N one-row datasets — see
+        // buildMergedMediaLoaded.
+        const mediaBatch: MediaBatchItem[] = [];
 
         const scanDir = async (
           handle: PickedDirectoryHandle,
@@ -1673,9 +1799,23 @@ export function DataHubView({
           for await (const [name, entry] of handle.entries()) {
             if (entry.kind === "file") {
               const file = await entry.getFile();
-              const { loaded, id } = await addFile(file, folderPath);
-
-              if (loaded) loadedResults.push(loaded);
+              const detection = await detectFileFormat(file);
+              const fid = detection.formatId;
+              const isMediaFile =
+                fid === "image" ||
+                fid === "tiff" ||
+                fid === "heic" ||
+                fid === "audio" ||
+                fid === "video" ||
+                fid === "nifti" ||
+                fid === "dicom";
+              if (isMediaFile) {
+                const result = await buildMediaManifestRow(file, folderPath, fid);
+                if (result) mediaBatch.push(result);
+              } else {
+                const { loaded } = await addFile(file, folderPath);
+                if (loaded) loadedResults.push(loaded);
+              }
             } else if (entry.kind === "directory" && depth < 2) {
               await scanDir(entry, `${folderPath}/${name}`, depth + 1);
             }
@@ -1683,6 +1823,15 @@ export function DataHubView({
         };
 
         await scanDir(dirHandle, dirHandle.name, 0);
+
+        if (mediaBatch.length === 1) {
+          registerMediaResult(mediaBatch[0].loaded);
+          loadedResults.unshift(mediaBatch[0].loaded);
+        } else if (mediaBatch.length > 1) {
+          const merged = buildMergedMediaLoaded(mediaBatch, dirHandle.name);
+          registerMediaResult(merged);
+          loadedResults.unshift(merged);
+        }
 
         const firstLoaded = loadedResults[0];
         if (firstLoaded) {
@@ -1740,9 +1889,37 @@ export function DataHubView({
     async (dropped: DroppedFile[]) => {
       setIsLoading(true);
       const loadedResults: LoadedFile[] = [];
+      const mediaBatch: MediaBatchItem[] = [];
       for (const { file, folderPath } of dropped) {
-        const { loaded } = await addFile(file, folderPath);
-        if (loaded) loadedResults.push(loaded);
+        const detection = await detectFileFormat(file);
+        const fid = detection.formatId;
+        const isMediaFile =
+          fid === "image" ||
+          fid === "tiff" ||
+          fid === "heic" ||
+          fid === "audio" ||
+          fid === "video";
+        if (isMediaFile) {
+          const result = await buildMediaManifestRow(file, folderPath, fid);
+          if (result) mediaBatch.push(result);
+        } else {
+          const { loaded } = await addFile(file, folderPath);
+          if (loaded) loadedResults.push(loaded);
+        }
+      }
+      if (mediaBatch.length === 1) {
+        registerMediaResult(mediaBatch[0].loaded);
+        loadedResults.unshift(mediaBatch[0].loaded);
+      } else if (mediaBatch.length > 1) {
+        // Drag-and-drop has no single canonical root the way a directory
+        // picker's dirHandle.name does — resolve a sensible batch name.
+        const batchName = resolveBatchName(
+          mediaBatch.map((it) => it.loaded.folder),
+          mediaBatch.length,
+        );
+        const merged = buildMergedMediaLoaded(mediaBatch, batchName);
+        registerMediaResult(merged);
+        loadedResults.unshift(merged);
       }
       const firstLoaded = loadedResults[0];
       if (firstLoaded) {
@@ -1754,7 +1931,7 @@ export function DataHubView({
       }
       setIsLoading(false);
     },
-    [addFile],
+    [addFile, buildMediaManifestRow, registerMediaResult, buildMergedMediaLoaded],
   );
 
   const selectFile = (f: LoadedFile) => {
@@ -1813,6 +1990,21 @@ export function DataHubView({
     // DataSource fields (asset.blobKey/rowIndexKey/inlineSpillKey), which is what was actually
     // persisted at ingest time. Without this, deleting a dataset after a reload silently leaked
     // its "dataset-<id>" blob in OPFS forever.
+    // Manifest datasets (images/audio/video — single-file or a merged folder
+    // batch, see buildMergedMediaLoaded) carry one extra OPFS blob PER ROW via
+    // a "media_ref" column, none of which match the dataset's own top-level
+    // blobKey (that key only holds the manifest table itself). Without this,
+    // every media_ref blob leaks in OPFS forever on delete.
+    const mediaRefBlobKeys: string[] = [];
+    if (asset?.access === "inline") {
+      const mediaRefIdx = asset.headers.indexOf("media_ref");
+      if (mediaRefIdx >= 0) {
+        for (const row of asset.rows) {
+          const key = row[mediaRefIdx];
+          if (typeof key === "string" && key) mediaRefBlobKeys.push(key);
+        }
+      }
+    }
     const blobKeysToDelete = new Set(
       [
         fileToRemove?.blobKey,
@@ -1820,11 +2012,25 @@ export function DataHubView({
         asset?.blobKey,
         asset?.rowIndexKey,
         asset?.access === "inline" ? asset.inlineSpillKey : undefined,
+        ...mediaRefBlobKeys,
       ].filter((key): key is string => !!key),
     );
     blobKeysToDelete.forEach((key) => {
       deleteBlob(key).catch(() => {});
     });
+    // Large PrepFlow materializations are also mirrored to .dlway/datasets/<projectId>/ on disk
+    // (see lib/dataHub/materialize.ts) — clean that copy up too, or it's left behind forever.
+    // Only the authoritative DataSource (asset) carries diskPath; LoadedFile doesn't.
+    const diskPath = asset?.diskPath;
+    if (diskPath) {
+      const projectId = getActiveProject()?.id;
+      const fileName = diskPath.split("/").pop();
+      if (projectId && fileName) {
+        window.dispatchEvent(
+          new CustomEvent("studio:deleteDataset", { detail: { projectId, fileName } }),
+        );
+      }
+    }
     setInternalFiles((prev) =>
       prev.filter((f) => !(f.name === name && f.folder === folder)),
     );

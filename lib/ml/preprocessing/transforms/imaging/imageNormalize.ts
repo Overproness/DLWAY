@@ -1,5 +1,8 @@
-import type { Transform, DataFrame, TransformResult } from "../../types";
+import type { Transform, DataFrame, TransformResult, Column, CellValue } from "../../types";
+import { dfReplaceColumn } from "../../types";
 import { registerTransform } from "../../registry";
+import { decodeImagePixels, storeProcessedMedia } from "./imageIO";
+import { encodeNpyFloat32 } from "@/lib/dataHub/npyWriter";
 
 interface Params { column: string; channelMeans?: number[]; channelStds?: number[]; }
 interface State { channelMeans: number[]; channelStds: number[]; }
@@ -50,6 +53,52 @@ const imageNormalize: Transform<Params, State> = {
 
   describeFit(state: State) {
     return `mean=[${state.channelMeans.map(v => v.toFixed(3)).join(",")}]`;
+  },
+
+  // Real pixel work — normalized values routinely go negative (mean-shifted), so they can't
+  // round-trip through a standard 0–255 image codec the way imageAugment's output can; stored
+  // as a .npy float32 tensor blob instead, same as imageResize's output.
+  async transformAsync(df: DataFrame, params: Params, state: State): Promise<TransformResult> {
+    const col = df.columns.find((c) => c.name === params.column);
+    if (!col) return { df, diagnostics: [`Column "${params.column}" not found`] };
+    const numChannels = state.channelMeans.length;
+    const newValues: CellValue[] = [];
+    let failed = 0;
+    for (const cell of col.values) {
+      if (typeof cell !== "string" || !cell) {
+        newValues.push(null);
+        continue;
+      }
+      const decoded = await decodeImagePixels(cell);
+      if (!decoded) {
+        newValues.push(null);
+        failed++;
+        continue;
+      }
+      const { width, height, data } = decoded;
+      const out = new Float32Array(width * height * numChannels);
+      for (let i = 0; i < width * height; i++) {
+        for (let c = 0; c < numChannels; c++) {
+          const raw = data[i * 4 + c] / 255;
+          out[i * numChannels + c] = (raw - state.channelMeans[c]) / state.channelStds[c];
+        }
+      }
+      const blob = encodeNpyFloat32(out, [height, width, numChannels]);
+      const key = await storeProcessedMedia(blob, "prepflow-image-normalize");
+      newValues.push(key);
+    }
+    const newCol: Column = { ...col, values: newValues };
+    const diagnostics = [
+      `image-normalize: normalized ${df.rowCount - failed}/${df.rowCount} image(s) — mean=[${state.channelMeans.map((v) => v.toFixed(3)).join(", ")}] std=[${state.channelStds.map((v) => v.toFixed(3)).join(", ")}]; each output cell is now a .npy tensor blob key`,
+    ];
+    if (failed) diagnostics.push(`${failed} row(s) could not be decoded and were left blank.`);
+    return { df: dfReplaceColumn(df, newCol), diagnostics };
+  },
+
+  async fitAsync(df: DataFrame, params: Params) {
+    const state = this.fit(df, params);
+    const result = await this.transformAsync!(df, params, state);
+    return { result, state };
   },
 };
 

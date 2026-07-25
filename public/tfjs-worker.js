@@ -306,9 +306,47 @@ async function dlwayReadArtifact(dirHandle, filename) {
   return JSON.parse(await file.text());
 }
 
+// ── Image tensor loading (dlway.loadImageTensor) ───────────────────────────
+// Mirrors lib/dataHub/storage.ts's OPFS layout exactly (ROOT_DIR = "dlway-datasets") so a
+// manifest row's media_ref key (written by DataHub.tsx's buildMediaManifestRow when an image
+// folder is imported) resolves here too — OPFS is an origin-scoped store available in both
+// window and Worker contexts, so this worker can read it directly without any main-thread
+// blob-transfer plumbing.
+const DLWAY_MEDIA_ROOT_DIR = "dlway-datasets";
+
+async function dlwayLoadMediaBlob(key) {
+  const opfsRoot = await navigator.storage.getDirectory();
+  const dir = await opfsRoot.getDirectoryHandle(DLWAY_MEDIA_ROOT_DIR);
+  const handle = await dir.getFileHandle(key);
+  return handle.getFile();
+}
+
+/** Decodes a manifest row's media_ref into a [height, width, channels] float32 tensor in [0,1],
+ *  ready to tf.stack() into a training batch. createImageBitmap/OffscreenCanvas are available in
+ *  this classic Worker the same as on the main thread — no DOM/document access needed. */
+async function dlwayLoadImageTensor(mediaKey, height, width, channels) {
+  const file = await dlwayLoadMediaBlob(mediaKey);
+  const bitmap = await createImageBitmap(file);
+  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(bitmap, 0, 0);
+  const imageData = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
+  return tf.tidy(() => {
+    const pixels = tf.browser.fromPixels(imageData, channels);
+    const resized = tf.image.resizeBilinear(pixels, [height, width]);
+    return resized.toFloat().div(255);
+  });
+}
+
 // Exposed to eval'd user/generated code as the `dlway` sandbox global,
 // alongside `console`/`tf`/`process` (see the AsyncFunction call below).
 const dlway = {
+  /** Decodes+resizes a manifest row's media_ref (an OPFS key, see DataHub.tsx) into a
+   *  ready-to-batch tensor — used by generateTFJSCode's image-dataset training loop. */
+  async loadImageTensor(mediaKey, height, width, channels = 3) {
+    return dlwayLoadImageTensor(mediaKey, height, width, channels);
+  },
+
   /** Reads one query-backed Data Hub batch through the server-side database proxy. */
   async datasetBatch(options = {}) {
     const token = options.token || self.__dlwayDataSourceToken || "";

@@ -1,5 +1,8 @@
-import type { Transform, DataFrame, TransformResult } from "../../types";
+import type { Transform, DataFrame, TransformResult, Column, CellValue } from "../../types";
+import { dfReplaceColumn } from "../../types";
 import { registerTransform } from "../../registry";
+import { decodeImagePixels, storeProcessedMedia } from "./imageIO";
+import { encodeNpyFloat32 } from "@/lib/dataHub/npyWriter";
 
 interface Params { column: string; targetHeight: number; targetWidth: number; channels: 1 | 3 | 4; method: "bilinear" | "nearest"; }
 interface State { targetHeight: number; targetWidth: number; channels: 1 | 3 | 4; method: string; }
@@ -79,6 +82,53 @@ const imageResize: Transform<Params, State> = {
   fitTransform(df: DataFrame, params: Params) {
     const state = this.fit(df, params);
     return { result: this.transform(df, params, state), state };
+  },
+
+  // Real pixel work — decodes each row's media_ref (or data: URL), resizes via the
+  // bilinear/nearest helpers above, and stores the result as a .npy tensor blob (not a
+  // re-encoded image — the resize helpers can target 1/3/4 channels, which doesn't map
+  // cleanly onto canvas ImageData's fixed RGBA layout the way imageAugment's output does).
+  async transformAsync(df: DataFrame, params: Params, state: State): Promise<TransformResult> {
+    const col = df.columns.find((c) => c.name === params.column);
+    if (!col) return { df, diagnostics: [`Column "${params.column}" not found`] };
+    const resizeFn = state.method === "nearest" ? nearestResize : bilinearResize;
+    const newValues: CellValue[] = [];
+    let failed = 0;
+    for (const cell of col.values) {
+      if (typeof cell !== "string" || !cell) {
+        newValues.push(null);
+        continue;
+      }
+      const decoded = await decodeImagePixels(cell);
+      if (!decoded) {
+        newValues.push(null);
+        failed++;
+        continue;
+      }
+      const resized = resizeFn(
+        decoded.data,
+        decoded.height,
+        decoded.width,
+        state.targetHeight,
+        state.targetWidth,
+        state.channels,
+      );
+      const blob = encodeNpyFloat32(resized, [state.targetHeight, state.targetWidth, state.channels]);
+      const key = await storeProcessedMedia(blob, "prepflow-image-resize");
+      newValues.push(key);
+    }
+    const newCol: Column = { ...col, values: newValues };
+    const diagnostics = [
+      `image-resize: resized ${df.rowCount - failed}/${df.rowCount} image(s) to ${state.targetHeight}×${state.targetWidth}×${state.channels} (${state.method}); each output cell is now a .npy tensor blob key`,
+    ];
+    if (failed) diagnostics.push(`${failed} row(s) could not be decoded and were left blank.`);
+    return { df: dfReplaceColumn(df, newCol), diagnostics };
+  },
+
+  async fitAsync(df: DataFrame, params: Params) {
+    const state = this.fit(df, params);
+    const result = await this.transformAsync!(df, params, state);
+    return { result, state };
   },
 };
 

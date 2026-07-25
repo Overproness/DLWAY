@@ -22,3 +22,22 @@ export function buildManifestTable(rows: ManifestRowInput[], extraHeaders: strin
   const tableRows = rows.map((row) => headers.map((h) => row[h] ?? ""));
   return { headers, rows: tableRows };
 }
+
+/**
+ * Merges per-file `extraHeaders` lists (e.g. image rows contribute width/height/label, audio/video
+ * rows contribute duration_s/sample_rate/.../label) into one deduped, first-seen-order list — used
+ * when combining a folder of mixed media files into a single manifest table via buildManifestTable.
+ */
+export function unionExtraHeaders(headerLists: string[][]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const list of headerLists) {
+    for (const h of list) {
+      if (!seen.has(h)) {
+        seen.add(h);
+        result.push(h);
+      }
+    }
+  }
+  return result;
+}

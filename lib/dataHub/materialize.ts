@@ -2,6 +2,18 @@ import type { DataFrame } from "../ml/preprocessing/types";
 import type { DataHubCell, InlineDataSource } from "./types";
 import { INLINE_SPILL_PREVIEW_ROWS, shouldSpillInline } from "./inlineSpill";
 import { storeBlob } from "./storage";
+import { getActiveProjectId } from "../project-store";
+import { getWorkspace } from "../workspace-store";
+
+/**
+ * Above this size, a materialized dataset is also mirrored to the project's real disk folder
+ * (".dlway/datasets/<projectId>/<id>.json") rather than living only in OPFS. OPFS remains the
+ * store every read goes through — the disk copy is a durable, user-visible backup so large
+ * materializations survive things like OPFS quota eviction or the user copying the project
+ * folder elsewhere. Only applies when the current project is disk-backed (see
+ * getWorkspace().hasDiskAccess) — browser-only projects have no directory handle to write to.
+ */
+export const DATASET_DISK_PERSIST_THRESHOLD_BYTES = 5 * 1024 * 1024; // 5 MB
 
 function dfToParsed(df: DataFrame): { headers: string[]; rows: DataHubCell[][] } {
   const headers = df.columns.map((c) => c.name);
@@ -33,12 +45,38 @@ export function nextVersionedName(base: string, existingNames: string[]): string
   return `${base}_v${v}`;
 }
 
+/** Fire-and-forget mirror of a materialized dataset blob to ".dlway/datasets/<projectId>/<id>.json"
+ *  on the project's real disk folder, for datasets at/above DATASET_DISK_PERSIST_THRESHOLD_BYTES.
+ *  CodeEditor.tsx is the sole owner of the File System Access directory handle, so — mirroring the
+ *  existing "studio:writeVisualization"/"studio:writeProjectManifest" convention — this just
+ *  dispatches an event for it to handle; there is no confirmation path back to the caller (same as
+ *  those two), so the returned `diskPath` is optimistic, not a guarantee the write landed. Silently
+ *  no-ops for browser-only (non-disk-backed) projects.
+ */
+function mirrorToDiskIfLarge(id: string, blob: Blob): string | undefined {
+  if (typeof window === "undefined") return undefined;
+  if (blob.size < DATASET_DISK_PERSIST_THRESHOLD_BYTES) return undefined;
+  if (!getWorkspace().hasDiskAccess) return undefined;
+  const projectId = getActiveProjectId();
+  if (!projectId) return undefined;
+
+  const fileName = `${id}.json`;
+  window.dispatchEvent(
+    new CustomEvent("studio:writeDataset", {
+      detail: { projectId, fileName, blob },
+    }),
+  );
+  return `.dlway/datasets/${projectId}/${fileName}`;
+}
+
 /** Converts a preprocessing step's output DataFrame into a new Data Hub DataSource, persisting
  *  the full rows to OPFS the same way DataHub's own file-ingest path does (blobKey + inlineSpill
  *  for large outputs) — see DataHub.tsx::emitToRegistry for the pattern this mirrors. Tags the
  *  result `origin: "preprocessing_output"` (PLAN 4.2) so Data Hub / Model Builder can tell it
  *  apart from a directly-ingested source. Snapshot semantics: this is a one-time materialization
  *  of the step's current output, not a live view (PLAN 4.2 Option A — the recommended MVP).
+ *  Datasets at/above DATASET_DISK_PERSIST_THRESHOLD_BYTES are additionally mirrored to disk —
+ *  see mirrorToDiskIfLarge above.
  */
 export async function materializeStepOutput(df: DataFrame, name: string): Promise<InlineDataSource> {
   const { headers, rows } = dfToParsed(df);
@@ -47,6 +85,7 @@ export async function materializeStepOutput(df: DataFrame, name: string): Promis
   const blob = new Blob([JSON.stringify({ headers, rows })], { type: "application/json" });
   await storeBlob(blobKey, blob);
   const records = toRecords(headers, rows);
+  const diskPath = mirrorToDiskIfLarge(id, blob);
 
   const full: InlineDataSource = {
     access: "inline",
@@ -63,6 +102,7 @@ export async function materializeStepOutput(df: DataFrame, name: string): Promis
     addedAt: Date.now(),
     origin: "preprocessing_output",
     sourceKind: "file",
+    diskPath,
   };
 
   if (!shouldSpillInline(headers, rows)) return full;

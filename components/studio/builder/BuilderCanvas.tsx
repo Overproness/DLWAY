@@ -1474,41 +1474,60 @@ export function BuilderCanvas({
         {/* Dataset input-shape hint banner */}
         {sharedDataset &&
           !nodes.some((n) => n.type === "input") &&
-          !hintDismissed && (
-            <div className="shrink-0 flex items-center gap-3 px-4 py-2 border-b border-studio-border bg-primary/5 text-[11px]">
-              <div className="flex items-center gap-2 flex-1">
-                <Database className="h-3.5 w-3.5 text-primary shrink-0" />
-                <span className="text-foreground">
-                  <strong>{sharedDataset.name}</strong> has{" "}
-                  <strong>{sharedDataset.headers.length} features</strong>. Try
-                  adding an <strong>Input</strong> layer with shape{" "}
-                  <code className="bg-muted px-1 rounded text-primary font-mono">
-                    [{sharedDataset.headers.length}]
-                  </code>
-                  .
-                </span>
+          !hintDismissed &&
+          (() => {
+            // Image-manifest datasets (from folder/media imports — see DataHub.tsx's
+            // buildMediaManifestRow) carry sample_id/media_ref/width/height columns rather than
+            // flat numeric features; suggest an [H, W, 3] input shape from the first row's actual
+            // image dimensions instead of a meaningless "N manifest columns" flat shape.
+            const isImageManifest =
+              sharedDataset.headers.includes("media_ref") &&
+              sharedDataset.headers.includes("sample_id");
+            const firstRow = sharedDataset.records?.[0];
+            const suggestedShape = isImageManifest
+              ? [Number(firstRow?.height) || 224, Number(firstRow?.width) || 224, 3]
+              : [sharedDataset.headers.length];
+            const shapeStr = suggestedShape.join(", ");
+            return (
+              <div className="shrink-0 flex items-center gap-3 px-4 py-2 border-b border-studio-border bg-primary/5 text-[11px]">
+                <div className="flex items-center gap-2 flex-1">
+                  <Database className="h-3.5 w-3.5 text-primary shrink-0" />
+                  <span className="text-foreground">
+                    <strong>{sharedDataset.name}</strong>{" "}
+                    {isImageManifest ? (
+                      <>is an image dataset ({sharedDataset.records?.length ?? "?"} images)</>
+                    ) : (
+                      <>
+                        has <strong>{sharedDataset.headers.length} features</strong>
+                      </>
+                    )}
+                    . Try adding an <strong>Input</strong> layer with shape{" "}
+                    <code className="bg-muted px-1 rounded text-primary font-mono">
+                      [{shapeStr}]
+                    </code>
+                    .
+                  </span>
+                </div>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 text-[10px] text-primary hover:bg-primary/10 px-2 shrink-0"
+                  onClick={() => {
+                    addNode("input", undefined, undefined, { shape: shapeStr });
+                    setHintDismissed(true);
+                  }}
+                >
+                  Add Input Layer
+                </Button>
+                <button
+                  className="h-5 w-5 flex items-center justify-center rounded hover:bg-muted shrink-0"
+                  onClick={() => setHintDismissed(true)}
+                >
+                  <X className="h-3 w-3 text-muted-foreground" />
+                </button>
               </div>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-6 text-[10px] text-primary hover:bg-primary/10 px-2 shrink-0"
-                onClick={() => {
-                  addNode("input", undefined, undefined, {
-                    units: sharedDataset.headers.length,
-                  });
-                  setHintDismissed(true);
-                }}
-              >
-                Add Input Layer
-              </Button>
-              <button
-                className="h-5 w-5 flex items-center justify-center rounded hover:bg-muted shrink-0"
-                onClick={() => setHintDismissed(true)}
-              >
-                <X className="h-3 w-3 text-muted-foreground" />
-              </button>
-            </div>
-          )}
+            );
+          })()}
 
         {/* Canvas */}
         <div

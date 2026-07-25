@@ -78,6 +78,8 @@ export interface LoadedFile {
     | "stl"
     | "gltf"
     | "glb"
+    | "nifti"
+    | "dicom"
     | "binary"
     | "database";
   databaseBinding?: DatabaseDatasetBinding;
@@ -114,6 +116,13 @@ interface BaseDataSourceFields {
   inferredSchema?: DatasetSchema;
   /** Absent/undefined means "data_hub" (back-compat: sources created before this field existed). */
   origin?: "data_hub" | "preprocessing_output";
+  /**
+   * Set when the dataset was also mirrored to the project's real disk folder (in addition to
+   * OPFS, which remains the authoritative store reads go through) — see
+   * DATASET_DISK_PERSIST_THRESHOLD_BYTES in lib/dataHub/materialize.ts. Path is relative to the
+   * project root, e.g. ".dlway/datasets/<projectId>/<id>.json".
+   */
+  diskPath?: string;
 }
 
 /**

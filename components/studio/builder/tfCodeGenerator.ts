@@ -46,6 +46,8 @@ function tfLayer(node: BuilderNodeData, isFirst: boolean, inputShape?: number[])
     // ── Convolutional ────────────────────────────────────────────────────────
     case "conv2d":
       return `tf.layers.conv2d({ filters: ${c.out_channels || 32}, kernelSize: ${c.kernel_size || 3}, strides: ${c.stride || 1}, padding: '${c.padding || "same"}', activation: '${c.activation || "relu"}'${shapeStr} })`;
+    case "conv3d":
+      return `tf.layers.conv3d({ filters: ${c.out_channels || 32}, kernelSize: ${c.kernel_size || 3}, strides: ${c.stride || 1}, padding: '${c.padding || "same"}'${shapeStr} })`;
     case "conv1d":
       return `tf.layers.conv1d({ filters: ${c.out_channels || 32}, kernelSize: ${c.kernel_size || 3}, strides: ${c.stride || 1}, padding: '${c.padding || "same"}', activation: '${c.activation || "relu"}'${shapeStr} })`;
     case "conv2d_transpose":
@@ -166,12 +168,26 @@ export function generateTFJSCode(
   const moduleNodes = sorted.filter(n => !skipTypes.has(n.type) && n.type !== "input" && n.type !== "output");
   const { loss, optimizer } = getLossAndOptimizer(sorted);
 
-  // Determine input shape from dataset or input node config
+  // Image-manifest datasets (from folder/media imports — see DataHub.tsx's
+  // buildMediaManifestRow) carry sample_id/media_ref/width/height/label columns rather than flat
+  // numeric features.
+  const isImageManifest =
+    !!dataset && dataset.headers.includes("media_ref") && dataset.headers.includes("sample_id");
+
+  // Determine input shape from dataset or input node config. The "input" layer's only declared
+  // field is `shape` (a comma-separated dims string — see layerRegistry.ts), not `units`; reading
+  // `units` here meant editing the visible Shape field in the UI had no effect on generated code.
   let inputShape: number[] = [];
   if (inputNodes.length > 0) {
     const inp = inputNodes[0];
-    const units = Number(inp.config.units);
-    if (!isNaN(units) && units > 0) inputShape = [units];
+    const parsedShape = String(inp.config.shape ?? "")
+      .split(",")
+      .map((s) => parseInt(s.trim(), 10))
+      .filter((n) => !isNaN(n) && n > 0);
+    if (parsedShape.length > 0) inputShape = parsedShape;
+  } else if (isImageManifest && dataset) {
+    const firstRow = dataset.records?.[0];
+    inputShape = [Number(firstRow?.height) || 224, Number(firstRow?.width) || 224, 3];
   } else if (dataset) {
     inputShape = [dataset.headers.length];
   }
@@ -253,52 +269,110 @@ export function generateTFJSCode(
   lines.push("");
 
   if (dataset) {
+    const labelHeader = dataset.headers[dataset.headers.length - 1];
+    // Baked in at generation time from the currently-loaded rows/preview — if the full dataset
+    // has label values not present here (e.g. a query-backed source whose preview didn't see
+    // every class), regenerate this code after loading more rows.
+    const labelValues = dataset.records?.length
+      ? Array.from(new Set(dataset.records.map((r) => String(r[labelHeader])))).sort()
+      : [];
+    const labelValuesLiteral = JSON.stringify(labelValues);
+
     lines.push("// ─── Training with Data Hub dataset ─────────────────────────────────────────");
-    lines.push("// hubData is auto-injected when you click Run while a dataset is loaded.");
-    lines.push("// Access it via: hubData, dataHeaders, dataName");
-    if (dataset.queryBacked) {
-      lines.push("// Query-backed database datasets also expose: dlway.datasetBatches(), dlway.loadDatasetRows()");
-      lines.push("//");
-      lines.push("// Example streaming loop for database-backed training:");
-      lines.push("// const TOTAL_EPOCHS = 10;");
-      lines.push("// for (let epoch = __startEpoch; epoch < TOTAL_EPOCHS; epoch++) {");
-      lines.push("//   for await (const batch of dlway.datasetBatches({ limit: 1000 })) {");
-      lines.push("//     const features = batch.records.map(r => dataHeaders.slice(0, -1).map(h => +r[h]));");
-      lines.push("//     const labels = batch.records.map(r => +r[dataHeaders[dataHeaders.length - 1]]);");
-      lines.push("//     const xs = tf.tensor2d(features);");
-      lines.push("//     const ys = tf.oneHot(tf.tensor1d(labels, 'int32'), numClasses);");
-      lines.push("//     const history = await model.fit(xs, ys, { epochs: 1, batchSize: 32 });");
-      lines.push("//     xs.dispose(); ys.dispose();");
-      lines.push("//     console.log(`Epoch ${epoch + 1}: loss=${history.history.loss?.[0]}`);");
-      lines.push("//   }");
+    lines.push("// hubData/dataHeaders are auto-injected when you click Run while a dataset is loaded.");
+    if (!isImageManifest) {
+      lines.push(`// Convention: the last column ("${labelHeader}") is the label, all others are features.`);
+    }
+    lines.push(`const labelValues = ${labelValuesLiteral};`);
+    lines.push("const numClasses = labelValues.length;");
+    lines.push("");
+
+    if (isImageManifest) {
+      lines.push("// Image dataset — each row's media_ref is an OPFS key; dlway.loadImageTensor decodes");
+      lines.push("// + resizes it to the configured input shape inside this worker.");
+      lines.push(`const IMG_HEIGHT = ${inputShape[0] || 224};`);
+      lines.push(`const IMG_WIDTH = ${inputShape[1] || 224};`);
+      lines.push(`const IMG_CHANNELS = ${inputShape[2] || 3};`);
+      lines.push("const BATCH_SIZE = 16;");
+      lines.push("const TOTAL_EPOCHS = 10;");
+      lines.push("");
+      lines.push("async function loadImageBatch(rows) {");
+      lines.push("  const tensors = await Promise.all(");
+      lines.push("    rows.map((r) => dlway.loadImageTensor(r.media_ref, IMG_HEIGHT, IMG_WIDTH, IMG_CHANNELS)),");
+      lines.push("  );");
+      lines.push("  const xs = tf.stack(tensors);");
+      lines.push("  tensors.forEach((t) => t.dispose());");
+      lines.push("  const ys = tf.oneHot(tf.tensor1d(rows.map((r) => labelValues.indexOf(String(r.label))), 'int32'), numClasses);");
+      lines.push("  return { xs, ys };");
+      lines.push("}");
+      lines.push("");
+      lines.push("for (let epoch = __startEpoch; epoch < TOTAL_EPOCHS; epoch++) {");
+      lines.push("  let epochLoss = 0, batches = 0;");
+      lines.push("  for (let i = 0; i < hubData.length; i += BATCH_SIZE) {");
+      lines.push("    const rows = hubData.slice(i, i + BATCH_SIZE);");
+      lines.push("    const { xs, ys } = await loadImageBatch(rows);");
+      lines.push("    const history = await model.fit(xs, ys, { epochs: 1, batchSize: rows.length });");
+      lines.push("    xs.dispose(); ys.dispose();");
+      lines.push("    epochLoss += history.history.loss?.[0] ?? 0;");
+      lines.push("    batches++;");
+      lines.push("  }");
+      lines.push("  console.log(`Epoch ${epoch + 1}: loss=${(epochLoss / Math.max(1, batches)).toFixed(4)}`);");
       if (checkpointFrequency > 0) {
-        lines.push(`//   if ((epoch + 1) % ${checkpointFrequency} === 0) await dlway.saveCheckpoint(model, ${modelNameLiteral}, epoch + 1, TOTAL_EPOCHS, {});`);
+        lines.push(`  if ((epoch + 1) % ${checkpointFrequency} === 0) {`);
+        lines.push(`    await dlway.saveCheckpoint(model, ${modelNameLiteral}, epoch + 1, TOTAL_EPOCHS, {});`);
+        lines.push("  }");
       }
-      lines.push("// }");
-      lines.push("//");
+      lines.push("}");
+    } else if (dataset.queryBacked) {
+      lines.push("// Query-backed database dataset — streams pages via dlway.datasetBatches() rather");
+      lines.push("// than relying on hubData (which only holds the preview, not the full table).");
+      lines.push("const TOTAL_EPOCHS = 10;");
+      lines.push("const featureHeaders = dataHeaders.slice(0, -1);");
+      lines.push("const labelHeader = dataHeaders[dataHeaders.length - 1];");
+      lines.push("");
+      lines.push("for (let epoch = __startEpoch; epoch < TOTAL_EPOCHS; epoch++) {");
+      lines.push("  for await (const batch of dlway.datasetBatches({ limit: 1000 })) {");
+      lines.push("    const features = batch.records.map((r) => featureHeaders.map((h) => Number(r[h]) || 0));");
+      lines.push("    const labels = batch.records.map((r) => labelValues.indexOf(String(r[labelHeader])));");
+      lines.push("    const xs = tf.tensor2d(features);");
+      lines.push("    const ys = tf.oneHot(tf.tensor1d(labels, 'int32'), numClasses);");
+      lines.push("    const history = await model.fit(xs, ys, { epochs: 1, batchSize: 32 });");
+      lines.push("    xs.dispose(); ys.dispose();");
+      lines.push("    console.log(`Epoch ${epoch + 1}: loss=${history.history.loss?.[0]}`);");
+      lines.push("  }");
+      if (checkpointFrequency > 0) {
+        lines.push(`  if ((epoch + 1) % ${checkpointFrequency} === 0) {`);
+        lines.push(`    await dlway.saveCheckpoint(model, ${modelNameLiteral}, epoch + 1, TOTAL_EPOCHS, {});`);
+        lines.push("  }");
+      }
+      lines.push("}");
+    } else {
+      lines.push("const TOTAL_EPOCHS = 10;");
+      lines.push("const featureHeaders = dataHeaders.slice(0, -1);");
+      lines.push("const labelHeader = dataHeaders[dataHeaders.length - 1];");
+      lines.push("const xs = tf.tensor2d(hubData.map((r) => featureHeaders.map((h) => Number(r[h]) || 0)));");
+      lines.push("const ys = tf.oneHot(tf.tensor1d(hubData.map((r) => labelValues.indexOf(String(r[labelHeader]))), 'int32'), numClasses);");
+      lines.push("");
+      lines.push("await model.fit(xs, ys, {");
+      lines.push("  epochs: TOTAL_EPOCHS,");
+      lines.push("  initialEpoch: __startEpoch,");
+      lines.push("  batchSize: 32,");
+      lines.push("  callbacks: {");
+      lines.push("    onEpochEnd: async (epoch, logs) => {");
+      lines.push("      console.log(`Epoch ${epoch + 1}: loss=${logs.loss.toFixed(4)}`);");
+      if (checkpointFrequency > 0) {
+        lines.push(`      if ((epoch + 1) % ${checkpointFrequency} === 0) {`);
+        lines.push(`        await dlway.saveCheckpoint(model, ${modelNameLiteral}, epoch + 1, TOTAL_EPOCHS, { loss: logs.loss, accuracy: logs.acc });`);
+        lines.push("      }");
+      }
+      lines.push("    },");
+      lines.push("  },");
+      lines.push("});");
+      lines.push("xs.dispose(); ys.dispose();");
     }
-    lines.push("//");
-    lines.push("// Example (adapt feature/label extraction to your dataset, then run):");
-    lines.push("// const TOTAL_EPOCHS = 10;");
-    lines.push("// const features = hubData.map(r => dataHeaders.slice(0, -1).map(h => +r[h]));");
-    lines.push("// const labels   = hubData.map(r => +r[dataHeaders[dataHeaders.length - 1]]);");
-    lines.push("// const xs = tf.tensor2d(features);");
-    lines.push("// const ys = tf.oneHot(tf.tensor1d(labels, 'int32'), numClasses);");
-    lines.push("// await model.fit(xs, ys, {");
-    lines.push("//   epochs: TOTAL_EPOCHS,");
-    lines.push("//   initialEpoch: __startEpoch,");
-    lines.push("//   callbacks: {");
-    lines.push("//     onEpochEnd: async (epoch, logs) => {");
-    lines.push("//       console.log(`Epoch ${epoch + 1}: loss=${logs.loss.toFixed(4)}`);");
-    if (checkpointFrequency > 0) {
-      lines.push(`//       if ((epoch + 1) % ${checkpointFrequency} === 0) {`);
-      lines.push(`//         await dlway.saveCheckpoint(model, ${modelNameLiteral}, epoch + 1, TOTAL_EPOCHS, { loss: logs.loss, accuracy: logs.acc });`);
-      lines.push("//       }");
-    }
-    lines.push("//     },");
-    lines.push("//   },");
-    lines.push("// });");
-    lines.push(`// await dlway.saveModel(model, ${modelNameLiteral}, ${modalityLiteral});`);
+    lines.push("");
+    lines.push(`await dlway.saveModel(model, ${modelNameLiteral}, ${modalityLiteral});`);
+    lines.push(`console.log('✓ Training complete — model "' + ${modelNameLiteral} + '" saved.');`);
   } else {
     lines.push("// ─── Quick training demo (synthetic data) ────────────────────────────────────");
     if (inputShape.length > 0) {

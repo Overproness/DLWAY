@@ -47,6 +47,16 @@ export interface MediaMeta {
   georeferenced?: boolean;
   bbox?: [number, number, number, number];
   epsgCode?: number;
+  // NIfTI (.nii/.nii.gz)
+  depth?: number;
+  timepoints?: number;
+  voxelDtype?: string;
+  pixelDims?: number[];
+  // DICOM (.dcm)
+  rows?: number;
+  columns?: number;
+  modality?: string;
+  bitsAllocated?: number;
 }
 
 // Some binary parsers (notably SheetJS/xlsx, which has known ReDoS CVEs in
@@ -224,6 +234,14 @@ export function useFormatParser() {
             georeferenced: data.georeferenced,
             bbox: data.bbox,
             epsgCode: data.epsgCode,
+            depth: data.depth,
+            timepoints: data.timepoints,
+            voxelDtype: data.voxelDtype,
+            pixelDims: data.pixelDims,
+            rows: data.rows,
+            columns: data.columns,
+            modality: data.modality,
+            bitsAllocated: data.bitsAllocated,
           });
         },
         reject,
