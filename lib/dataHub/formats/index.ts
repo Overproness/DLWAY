@@ -24,3 +24,5 @@ export * from "./defs/geo";
 export * from "./defs/hdf5";
 export * from "./defs/scientific";
 export * from "./defs/tensors";
+export * from "./defs/nifti";
+export * from "./defs/dicom";

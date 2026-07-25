@@ -184,6 +184,10 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
           schema: { headers: newSource.headers },
           rowCount: displayResult.df.rowCount,
           columnCount: displayResult.df.columns.length,
+          size: newSource.size,
+          // Set only when the dataset was large enough to also be mirrored to
+          // .dlway/datasets/<projectId>/ on disk — see DATASET_DISK_PERSIST_THRESHOLD_BYTES.
+          diskPath: newSource.diskPath,
         },
       });
       if (asset) recordLineage(attachedDatasetIds, asset.id);

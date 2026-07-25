@@ -2008,6 +2008,69 @@ export function CodeEditorView({
         // browser-backed project asset remains the fallback in that case.
       }
     };
+    // PrepFlow materializations at/above DATASET_DISK_PERSIST_THRESHOLD_BYTES are mirrored to
+    // .dlway/datasets/<projectId>/ on disk, same idiom as onWriteVisualization above — see
+    // lib/dataHub/materialize.ts. OPFS (blobKey) remains the store reads go through; this is a
+    // best-effort backup copy, so failures here are silent.
+    const onWriteDataset = async (e: Event) => {
+      const detail = (e as CustomEvent).detail as
+        | { projectId?: string; fileName?: string; blob?: Blob }
+        | undefined;
+      const projectId = detail?.projectId?.replace(/[^a-zA-Z0-9._-]/g, "_");
+      const fileName = detail?.fileName?.replace(/[^a-zA-Z0-9._-]/g, "_");
+      if (!projectId || !fileName || !detail?.blob || !rootDirHandleRef.current) {
+        return;
+      }
+      try {
+        const metadataDir = await rootDirHandleRef.current.getDirectoryHandle(
+          ".dlway",
+          { create: true },
+        );
+        const datasetsDir = await metadataDir.getDirectoryHandle("datasets", {
+          create: true,
+        });
+        const projectDir = await datasetsDir.getDirectoryHandle(projectId, {
+          create: true,
+        });
+        const fileHandle = await projectDir.getFileHandle(fileName, {
+          create: true,
+        });
+        const writable = await fileHandle.createWritable();
+        // Stream rather than buffer — materialized datasets can be large (see storeBlob in
+        // lib/dataHub/storage.ts, which this mirrors).
+        await detail.blob.stream().pipeTo(writable);
+      } catch {
+        // Browser permissions can be revoked after a folder is opened. OPFS remains the
+        // authoritative copy either way.
+      }
+    };
+    // Symmetric cleanup for the mirror above — fired when a materialized dataset with a
+    // diskPath is deleted (DataHub.tsx::removeFile). Without this, deleting a large
+    // materialized dataset would leave its disk file behind forever even though its OPFS blob
+    // and project asset are gone.
+    const onDeleteDataset = async (e: Event) => {
+      const detail = (e as CustomEvent).detail as
+        | { projectId?: string; fileName?: string }
+        | undefined;
+      const projectId = detail?.projectId?.replace(/[^a-zA-Z0-9._-]/g, "_");
+      const fileName = detail?.fileName?.replace(/[^a-zA-Z0-9._-]/g, "_");
+      if (!projectId || !fileName || !rootDirHandleRef.current) return;
+      try {
+        const metadataDir = await rootDirHandleRef.current.getDirectoryHandle(
+          ".dlway",
+          { create: true },
+        );
+        const datasetsDir = await metadataDir.getDirectoryHandle("datasets", {
+          create: true,
+        });
+        const projectDir = await datasetsDir.getDirectoryHandle(projectId, {
+          create: true,
+        });
+        await projectDir.removeEntry(fileName);
+      } catch {
+        // Already gone, or permissions revoked — nothing else to do.
+      }
+    };
     // Source control applies file changes (checkout / discard / pull)
     const onApplyChanges = async (e: Event) => {
       const { files, deletions } = (e as CustomEvent).detail as {
@@ -2065,6 +2128,8 @@ export function CodeEditorView({
       onWriteProjectManifest,
     );
     window.addEventListener("studio:writeVisualization", onWriteVisualization);
+    window.addEventListener("studio:writeDataset", onWriteDataset);
+    window.addEventListener("studio:deleteDataset", onDeleteDataset);
     return () => {
       window.removeEventListener("studio:saveFile", onSave);
       window.removeEventListener("studio:saveAll", onSaveAll);
@@ -2091,6 +2156,8 @@ export function CodeEditorView({
         onWriteProjectManifest,
       );
       window.removeEventListener("studio:writeVisualization", onWriteVisualization);
+      window.removeEventListener("studio:writeDataset", onWriteDataset);
+      window.removeEventListener("studio:deleteDataset", onDeleteDataset);
     };
   }, [
     openTabs,

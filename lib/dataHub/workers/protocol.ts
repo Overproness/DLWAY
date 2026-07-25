@@ -59,6 +59,16 @@ export interface MediaMetaResult {
   georeferenced?: boolean; // set for a TIFF carrying GeoTIFF tags
   bbox?: [number, number, number, number];
   epsgCode?: number;
+  // NIfTI (.nii/.nii.gz)
+  depth?: number;
+  timepoints?: number;
+  voxelDtype?: string;
+  pixelDims?: number[];
+  // DICOM (.dcm)
+  rows?: number;
+  columns?: number;
+  modality?: string;
+  bitsAllocated?: number;
 }
 
 export type ParsedResult = ParsedTableResult | IndexResult | ArchiveEntryResult | MediaMetaResult;

@@ -31,5 +31,15 @@ export async function dispatchMediaMeta(formatId: string, file: File): Promise<M
     const meta = await readMediaMeta(file);
     return { kind: "media-meta", ...meta };
   }
+  if (formatId === "nifti") {
+    const { readNiftiMeta } = await import("../parse/nifti");
+    const meta = await readNiftiMeta(file);
+    return { kind: "media-meta", ...meta };
+  }
+  if (formatId === "dicom") {
+    const { readDicomMeta } = await import("../parse/dicom");
+    const meta = await readDicomMeta(file);
+    return { kind: "media-meta", ...meta };
+  }
   throw new Error(`Unsupported format for media worker: "${formatId}"`);
 }
