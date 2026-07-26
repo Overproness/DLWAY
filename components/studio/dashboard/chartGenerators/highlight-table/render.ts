@@ -56,6 +56,17 @@ tableEl.appendChild(thead);
 const tbody = document.createElement("tbody");
 data.forEach(d => {
   const tr = document.createElement("tr");
+  tr.style.transition = "opacity .1s, background .1s";
+  // Highlight action: hovering one row (e.g. a Segment) highlights it and dims every other
+  // row, so its related cells (e.g. sub-categories) read together at a glance.
+  tr.addEventListener("mouseover", () => {
+    tbody.querySelectorAll("tr").forEach(r => { r.style.opacity = r === tr ? "1" : "0.35"; });
+    tr.style.background = "rgba(99,102,241,0.12)";
+  });
+  tr.addEventListener("mouseout", () => {
+    tbody.querySelectorAll("tr").forEach(r => { r.style.opacity = "1"; });
+    tr.style.background = "";
+  });
   const nameTd = document.createElement("td");
   nameTd.textContent = d.name;
   nameTd.style.padding = "5px 10px";

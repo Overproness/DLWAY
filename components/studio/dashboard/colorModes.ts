@@ -23,7 +23,7 @@ const ALWAYS_CATEGORICAL = new Set([
 ]);
 
 // Intensity/value-encoded — needs a gradient, not discrete swatches.
-const SEQUENTIAL = new Set(["heatmap", "highlight-table"]);
+const SEQUENTIAL = new Set(["heatmap", "highlight-table", "choropleth"]);
 
 /** `seriesCount` = number of active series (measures, or color-shelf values post-pivot). */
 export function getColorMode(chartType: string, seriesCount: number): ColorMode {

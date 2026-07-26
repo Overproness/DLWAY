@@ -153,6 +153,14 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     iconName: "packed-bubble",
     description: "Circles sized by value, packed together.",
   },
+  {
+    key: "word-cloud",
+    label: "Word Cloud",
+    category: "distribution",
+    templateKey: "word_cloud",
+    iconName: "word-cloud",
+    description: "Words sized by frequency/value, spiral-packed to fill the space.",
+  },
 
   // ── Composition ────────────────────────────────────────────────────────────
   {
@@ -245,6 +253,14 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     iconName: "decomposition-tree",
     description: "Drill-down tree for root-cause analysis.",
   },
+  {
+    key: "network-diagram",
+    label: "Network Diagram",
+    category: "relationship",
+    templateKey: "network_diagram",
+    iconName: "network-diagram",
+    description: "Force-directed node-edge graph, e.g. airports connected by flight routes.",
+  },
 
   // ── Flow ───────────────────────────────────────────────────────────────────
   {
@@ -271,7 +287,7 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     category: "geographic",
     templateKey: "symbol_map",
     iconName: "symbol-map",
-    description: "Sized / colored symbols at plotted coordinates (no basemap tiles).",
+    description: "Sized / colored symbols at plotted coordinates, with an optional basemap outline.",
   },
   {
     key: "choropleth",
@@ -279,8 +295,7 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     category: "geographic",
     templateKey: "choropleth",
     iconName: "choropleth",
-    description: "Regions filled by measure value.",
-    comingSoon: true,
+    description: "Regions filled by measure value, with a bundled world/US-states basemap.",
   },
   {
     key: "density-map",
@@ -324,6 +339,14 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     templateKey: "multi_row_card",
     iconName: "multi-row-card",
     description: "Grid of KPI tiles.",
+  },
+  {
+    key: "smart-narrative",
+    label: "Smart Narrative",
+    category: "kpi",
+    templateKey: "smart_narrative",
+    iconName: "smart-narrative",
+    description: "Auto-generated text summary: top category, its share of total, and trend direction.",
   },
 
   // ── Controls ───────────────────────────────────────────────────────────────

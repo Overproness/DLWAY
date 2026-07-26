@@ -12,6 +12,7 @@ export function buildBarCode(data: ChartDataRow[], cfg: BarChartConfig): string 
 
   const op = (cfg.opacity ?? 90) / 100;
   const showLabels = cfg.showLabels ?? false;
+  const secondaryKey = cfg.showSecondaryLabel ? cfg.measureKeys[1] : undefined;
   const showTooltip = cfg.showTooltip ?? true;
   const labelFontSize = Math.max(8, (cfg.fontSize ?? 10) - 1);
 
@@ -34,6 +35,8 @@ export function buildBarCode(data: ChartDataRow[], cfg: BarChartConfig): string 
     titleColor: cfg.titleColor,
     axisLabelColor: cfg.axisLabelColor,
     referenceMarks: cfg.referenceMarks,
+    annotations: cfg.annotations,
+    zoomEnabled: cfg.zoomEnabled,
     yAxisMin: cfg.yAxisMin,
     yAxisMax: cfg.yAxisMax,
     displayUnit: cfg.displayUnit,
@@ -45,7 +48,8 @@ ${frame}
 ${crossFilterEmitSnippet(cfg.rawGroupByField, cfg.widgetId, cfg.urlAction)}
 
 const key = ${JSON.stringify(key)};
-const barsData = data.map(d => ({ name: d.name, v: +d[key] || 0 }));
+const secondaryKey = ${JSON.stringify(secondaryKey ?? null)};
+const barsData = data.map(d => ({ name: d.name, v: +d[key] || 0, v2: secondaryKey ? (+d[secondaryKey] || 0) : null }));
 const bh = catScale.bandwidth();
 const zeroX = valScale(0);
 
@@ -95,7 +99,7 @@ seriesG.selectAll(".bar-label").data(barsData).join("text")
   .attr("x", d => Math.max(valScale(d.v), zeroX) + 6)
   .attr("y", d => catScale(d.name) + bh / 2 + 3)
   .style("font-size", "${labelFontSize}px").style("fill", "${TEXT_DIM}")
-  .text(d => fmt(d.v));` : ""}
+  .text(d => d.v2 !== null ? \`\${fmt(d.v)} (\${fmt(d.v2)})\` : fmt(d.v));` : ""}
 
 let focusIdx = -1;
 d3.select(window).on("keydown.bar", function(event) {

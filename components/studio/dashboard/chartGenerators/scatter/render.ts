@@ -1,4 +1,4 @@
-import { paletteSnippet, fmtSnippet, tooltipDiv, titleSnippet, crossFilterEmitSnippet, TEXT_DIM, TEXT_BRIGHT, GRID_DASH, BORDER } from "../shared/theme";
+import { paletteSnippet, fmtSnippet, tooltipDiv, titleSnippet, crossFilterEmitSnippet, TEXT_DIM, TEXT_BRIGHT, GRID_DASH, BORDER, PANEL_BG } from "../shared/theme";
 import { DIVERGING_PALETTES } from "../shared/palettes";
 import { kmeans } from "../shared/kmeans";
 import type { ChartDataRow } from "../types";
@@ -12,6 +12,7 @@ export function buildScatterCode(data: ChartDataRow[], cfg: ScatterChartConfig):
   const keyColor = cfg.colorKey ?? null;
   const keyShape = cfg.shapeKey ?? null;
   const tooltipKeys = cfg.tooltipKeys ?? [];
+  const playKey = cfg.playAxisKey ?? null;
 
   // k-means "color by cluster" mode (Lab 7) — takes precedence over a bound
   // Color field when active, computed once here rather than emitted as
@@ -64,6 +65,7 @@ const keySize = ${JSON.stringify(keySize)};
 const keyColor = ${JSON.stringify(keyColor)};
 const keyShape = ${JSON.stringify(keyShape)};
 const tooltipKeys = ${JSON.stringify(tooltipKeys)};
+const playKey = ${JSON.stringify(playKey)};
 const divergingColors = ${JSON.stringify(divergingColors)};
 const clusterLabels = ${JSON.stringify(clusterLabels)};
 const outlierFlags = ${JSON.stringify(outlierFlags)};
@@ -76,8 +78,20 @@ const points = data.map((d, i) => ({
   color: clusterLabels ? clusterLabels[i] : (keyColor ? d[keyColor] : null),
   shape: keyShape ? d[keyShape] : null,
   outlier: outlierFlags ? outlierFlags[i] : false,
+  frame: playKey ? String(d[playKey] ?? "") : null,
   raw: d,
 }));
+
+// ── Play Axis (Gapminder-style animation) — group points into frames by the
+// play field's distinct values, sorted numerically when every value parses
+// as a number (e.g. Year), lexicographically otherwise.
+const frameValues = playKey
+  ? Array.from(new Set(points.map(d => d.frame))).sort((a, b) => {
+      const na = +a, nb = +b;
+      return (!isNaN(na) && !isNaN(nb)) ? na - nb : String(a).localeCompare(String(b));
+    })
+  : [];
+const pointsInFrame = (idx) => (playKey && frameValues.length > 0) ? points.filter(d => d.frame === frameValues[idx]) : points;
 
 const marginTop = 20 + ${titleH}, marginRight = 20, marginBottom = 46, marginLeft = 58;
 const svgWidth = Math.max(width, 280);
@@ -148,64 +162,174 @@ ${yAxisLabel ? `
 yAxisG.append("text").attr("transform", "rotate(-90)").attr("x", -h / 2).attr("y", -42)
   .attr("text-anchor", "middle").style("font-size", "${fontSize}px").style("fill", "${TEXT_DIM}").text(${JSON.stringify(yAxisLabel)});` : ""}
 
-const dots = g.selectAll(".dot")
-  .data(points)
-  .join(keyShape ? "path" : "circle")
-  .attr("class", "interactive-mark")
-  ${keyShape ? `.attr("transform", d => \`translate(\${x(d.x)},\${y(d.y)})\`)
-  .attr("d", symbolPath)` : `.attr("cx", d => x(d.x)).attr("cy", d => y(d.y))
-  .attr("r", d => rScale(d.size ?? 0))`}
-  .attr("fill", d => colorScale(d.color))
-  .attr("fill-opacity", ${op})
-  .attr("stroke", "#0f1117").attr("stroke-width", 1)
-  .style("cursor", ${colorIsDimension} ? "pointer" : "default");
+// A prior render() pass's Play Axis interval must be stopped before this pass builds a new
+// one — render() re-runs this whole script on resize/data-change without reloading the iframe,
+// so a stale window-scoped timer would otherwise keep firing against detached DOM/closures.
+if (window.__dlwayPlayTimer) { clearInterval(window.__dlwayPlayTimer); window.__dlwayPlayTimer = null; }
 
-${showTooltip ? `
-dots
-  .on("mouseover", function(event, d) {
-    d3.select(this).raise().attr("stroke", "${TEXT_BRIGHT}").attr("stroke-width", 2);
-    dots.filter(function() { return this !== event.currentTarget; }).attr("fill-opacity", 0.2);
-    const sizeLine = keySize ? \`<br/><span style="color:${TEXT_DIM}">\${keySize}</span>: <span style="color:${TEXT_BRIGHT}">\${fmt(d.size)}</span>\` : "";
-    const colorLine = clusterLabels ? \`<br/><span style="color:${TEXT_BRIGHT}">\${d.color}</span>\` : (keyColor ? \`<br/><span style="color:${TEXT_DIM}">\${keyColor}</span>: <span style="color:${TEXT_BRIGHT}">\${colorIsNumeric ? fmt(d.color) : d.color}</span>\` : "");
-    const shapeLine = keyShape ? \`<br/><span style="color:${TEXT_DIM}">\${keyShape}</span>: <span style="color:${TEXT_BRIGHT}">\${d.shape}</span>\` : "";
-    const extraLines = tooltipKeys.map(k => \`<br/><span style="color:${TEXT_DIM}">\${k}</span>: <span style="color:${TEXT_BRIGHT}">\${fmt(+d.raw[k]) !== "NaN" && typeof d.raw[k] === "number" ? fmt(d.raw[k]) : d.raw[k]}</span>\`).join("");
-    showTip(\`<div style="font-weight:600;margin-bottom:4px;color:${TEXT_BRIGHT};border-bottom:1px solid ${BORDER};padding-bottom:4px">\${d.name}</div><span style="color:${TEXT_DIM}">\${keyX}</span>: <span style="color:${TEXT_BRIGHT}">\${fmt(d.x)}</span>\${keyY ? '<br/><span style="color:${TEXT_DIM}">' + keyY + '</span>: <span style="color:${TEXT_BRIGHT}">' + fmt(d.y) + '</span>' : ''}\${sizeLine}\${colorLine}\${shapeLine}\${extraLines}\`, event);
-  })
-  .on("mousemove", event => tip.style("left", (event.clientX + 14) + "px").style("top", (event.clientY - 32) + "px"))
-  .on("mouseout", function() {
-    dots.attr("stroke", "#0f1117").attr("stroke-width", 1).attr("fill-opacity", ${op});
-    hideTip();
-  });` : ""}
-
+let dots;
 let selectedName = null;
-dots.on("click", function(event, d) {
-  event.stopPropagation();
-  selectedName = selectedName === d.name ? null : d.name;
-  dots.attr("fill-opacity", dd => !selectedName || dd.name === selectedName ? ${op} : 0.15);
-  ${colorIsDimension ? `__dlwayEmit("cross-filter", d.color);` : ""}
-});
+
+function attachDotInteractions(sel) {
+  ${showTooltip ? `
+  sel
+    .on("mouseover", function(event, d) {
+      d3.select(this).raise().attr("stroke", "${TEXT_BRIGHT}").attr("stroke-width", 2);
+      // Group-hover: with a bound categorical Color field, highlight every point sharing the
+      // hovered point's color value (e.g. "hover one customer, dim everyone outside their
+      // Loyalty Tier") instead of only the single hovered mark.
+      const sameGroup = keyColor && !colorIsNumeric;
+      dots.attr("fill-opacity", dd => (sameGroup ? dd.color === d.color : dd === d) ? ${op} : 0.2);
+      const sizeLine = keySize ? \`<br/><span style="color:${TEXT_DIM}">\${keySize}</span>: <span style="color:${TEXT_BRIGHT}">\${fmt(d.size)}</span>\` : "";
+      const colorLine = clusterLabels ? \`<br/><span style="color:${TEXT_BRIGHT}">\${d.color}</span>\` : (keyColor ? \`<br/><span style="color:${TEXT_DIM}">\${keyColor}</span>: <span style="color:${TEXT_BRIGHT}">\${colorIsNumeric ? fmt(d.color) : d.color}</span>\` : "");
+      const shapeLine = keyShape ? \`<br/><span style="color:${TEXT_DIM}">\${keyShape}</span>: <span style="color:${TEXT_BRIGHT}">\${d.shape}</span>\` : "";
+      const extraLines = tooltipKeys.map(k => \`<br/><span style="color:${TEXT_DIM}">\${k}</span>: <span style="color:${TEXT_BRIGHT}">\${fmt(+d.raw[k]) !== "NaN" && typeof d.raw[k] === "number" ? fmt(d.raw[k]) : d.raw[k]}</span>\`).join("");
+      showTip(\`<div style="font-weight:600;margin-bottom:4px;color:${TEXT_BRIGHT};border-bottom:1px solid ${BORDER};padding-bottom:4px">\${d.name}</div><span style="color:${TEXT_DIM}">\${keyX}</span>: <span style="color:${TEXT_BRIGHT}">\${fmt(d.x)}</span>\${keyY ? '<br/><span style="color:${TEXT_DIM}">' + keyY + '</span>: <span style="color:${TEXT_BRIGHT}">' + fmt(d.y) + '</span>' : ''}\${sizeLine}\${colorLine}\${shapeLine}\${extraLines}\`, event);
+    })
+    .on("mousemove", event => tip.style("left", (event.clientX + 14) + "px").style("top", (event.clientY - 32) + "px"))
+    .on("mouseout", function() {
+      dots.attr("stroke", "#0f1117").attr("stroke-width", 1).attr("fill-opacity", ${op});
+      hideTip();
+    });` : ""}
+  sel.on("click", function(event, d) {
+    event.stopPropagation();
+    selectedName = selectedName === d.name ? null : d.name;
+    dots.attr("fill-opacity", dd => !selectedName || dd.name === selectedName ? ${op} : 0.15);
+    ${colorIsDimension ? `__dlwayEmit("cross-filter", d.color);` : ""}
+  });
+}
+
+// Renders one Play Axis frame (or the whole dataset when there's no Play Axis, idx unused).
+// A keyed join (by point name) + enter/update/exit transitions is what makes points glide to
+// their new position across frames instead of the chart just flickering to new dots.
+function renderFrame(idx) {
+  const frameData = pointsInFrame(idx);
+  dots = g.selectAll(".dot")
+    .data(frameData, d => d.name)
+    .join(
+      enter => enter.append(${keyShape ? `"path"` : `"circle"`})
+        .attr("class", "interactive-mark")
+        ${keyShape
+          ? `.attr("transform", d => \`translate(\${x(d.x)},\${y(d.y)})\`).attr("d", symbolPath)`
+          : `.attr("cx", d => x(d.x)).attr("cy", d => y(d.y)).attr("r", 0)`}
+        .attr("fill", d => colorScale(d.color))
+        .attr("fill-opacity", 0)
+        .attr("stroke", "#0f1117").attr("stroke-width", 1)
+        .style("cursor", ${colorIsDimension} ? "pointer" : "default")
+        .call(sel => sel.transition().duration(400)
+          ${keyShape ? "" : `.attr("r", d => rScale(d.size ?? 0))`}
+          .attr("fill-opacity", ${op})),
+      update => update.call(sel => sel.transition().duration(400)
+        ${keyShape
+          ? `.attr("transform", d => \`translate(\${x(d.x)},\${y(d.y)})\`)`
+          : `.attr("cx", d => x(d.x)).attr("cy", d => y(d.y)).attr("r", d => rScale(d.size ?? 0))`}
+        .attr("fill", d => colorScale(d.color))),
+      exit => exit.call(sel => sel.transition().duration(300)
+        ${keyShape ? "" : `.attr("r", 0)`}
+        .attr("fill-opacity", 0).remove()),
+    );
+  attachDotInteractions(dots);
+
+  ${showLabels ? `
+  g.selectAll(".dot-label").data(frameData, d => d.name)
+    .join(
+      enter => enter.append("text").attr("class", "dot-label")
+        .attr("x", d => x(d.x) + rScale(d.size ?? 0) + 4).attr("y", d => y(d.y) + 3)
+        .style("font-size", "8.5px").style("fill", "${TEXT_DIM}").style("opacity", 0)
+        .text(d => d.name)
+        .call(sel => sel.transition().duration(400).style("opacity", 1)),
+      update => update.call(sel => sel.transition().duration(400)
+        .attr("x", d => x(d.x) + rScale(d.size ?? 0) + 4).attr("y", d => y(d.y) + 3)),
+      exit => exit.transition().duration(300).style("opacity", 0).remove(),
+    );` : ""}
+
+  ${outlierFlags ? `
+  const outliers = frameData.filter(d => d.outlier);
+  g.selectAll(".outlier-ring").data(outliers, d => d.name).join("circle")
+    .attr("class", "outlier-ring")
+    .attr("cx", d => x(d.x)).attr("cy", d => y(d.y))
+    .attr("r", d => rScale(d.size ?? 0) + 4)
+    .attr("fill", "none").attr("stroke", "#ef4444").attr("stroke-width", 1.5).attr("stroke-dasharray", "2,2");
+  g.selectAll(".outlier-label").data(outliers, d => d.name).join("text")
+    .attr("class", "outlier-label")
+    .attr("x", d => x(d.x)).attr("y", d => y(d.y) - rScale(d.size ?? 0) - 6)
+    .attr("text-anchor", "middle")
+    .style("font-size", "8.5px").style("font-weight", "600").style("fill", "#ef4444")
+    .text(d => d.name);` : ""}
+
+  if (playKey && frameValues.length > 0) {
+    const frameLabel = document.getElementById("play-frame-label");
+    if (frameLabel) frameLabel.textContent = frameValues[idx];
+    const scrub = document.getElementById("play-scrub");
+    if (scrub) scrub.value = String(idx);
+  }
+}
+
+renderFrame(0);
 svg_.on("click.deselect", () => { selectedName = null; dots.attr("fill-opacity", ${op}); });
 
-${showLabels ? `
-g.selectAll(".dot-label").data(points).join("text")
-  .attr("class", "dot-label")
-  .attr("x", d => x(d.x) + rScale(d.size ?? 0) + 4).attr("y", d => y(d.y) + 3)
-  .style("font-size", "8.5px").style("fill", "${TEXT_DIM}")
-  .text(d => d.name);` : ""}
+// ── Play Axis controls — play/pause + scrubber, an HTML overlay pinned to the
+// bottom of the chart tile (siblings of the svg aren't cleared between
+// render() passes, so it's explicitly removed-and-rebuilt each time).
+if (playKey && frameValues.length > 1) {
+  const inner = document.getElementById("chart-inner");
+  const stale = document.getElementById("play-controls");
+  if (stale) stale.remove();
 
-${outlierFlags ? `
-const outliers = points.filter(d => d.outlier);
-g.selectAll(".outlier-ring").data(outliers).join("circle")
-  .attr("class", "outlier-ring")
-  .attr("cx", d => x(d.x)).attr("cy", d => y(d.y))
-  .attr("r", d => rScale(d.size ?? 0) + 4)
-  .attr("fill", "none").attr("stroke", "#ef4444").attr("stroke-width", 1.5).attr("stroke-dasharray", "2,2");
-g.selectAll(".outlier-label").data(outliers).join("text")
-  .attr("class", "outlier-label")
-  .attr("x", d => x(d.x)).attr("y", d => y(d.y) - rScale(d.size ?? 0) - 6)
-  .attr("text-anchor", "middle")
-  .style("font-size", "8.5px").style("font-weight", "600").style("fill", "#ef4444")
-  .text(d => d.name);` : ""}
+  const bar = document.createElement("div");
+  bar.id = "play-controls";
+  Object.assign(bar.style, {
+    position: "absolute", left: "8px", right: "8px", bottom: "6px",
+    display: "flex", alignItems: "center", gap: "8px",
+    background: "${PANEL_BG}", border: "1px solid ${BORDER}", borderRadius: "6px",
+    padding: "4px 8px", fontSize: "10px", color: "${TEXT_DIM}", zIndex: "5",
+  });
+
+  const playBtn = document.createElement("button");
+  playBtn.textContent = "▶";
+  Object.assign(playBtn.style, { border: "none", background: "none", color: "${TEXT_BRIGHT}", cursor: "pointer", fontSize: "11px", lineHeight: "1" });
+  bar.appendChild(playBtn);
+
+  const scrub = document.createElement("input");
+  scrub.type = "range";
+  scrub.id = "play-scrub";
+  scrub.min = "0";
+  scrub.max = String(frameValues.length - 1);
+  scrub.value = "0";
+  scrub.style.flex = "1";
+  bar.appendChild(scrub);
+
+  const frameLabel = document.createElement("span");
+  frameLabel.id = "play-frame-label";
+  frameLabel.textContent = frameValues[0];
+  Object.assign(frameLabel.style, { minWidth: "40px", textAlign: "right", color: "${TEXT_BRIGHT}", fontWeight: "600" });
+  bar.appendChild(frameLabel);
+
+  inner.style.position = "relative";
+  inner.appendChild(bar);
+
+  let currentIdx = 0;
+  let playing = false;
+  const stepTo = (idx) => { currentIdx = Math.max(0, Math.min(frameValues.length - 1, idx)); renderFrame(currentIdx); };
+  const stopPlaying = () => {
+    playing = false;
+    playBtn.textContent = "▶";
+    if (window.__dlwayPlayTimer) { clearInterval(window.__dlwayPlayTimer); window.__dlwayPlayTimer = null; }
+  };
+  scrub.addEventListener("input", () => { stopPlaying(); stepTo(+scrub.value); });
+  playBtn.addEventListener("click", () => {
+    if (playing) { stopPlaying(); return; }
+    playing = true;
+    playBtn.textContent = "⏸";
+    if (currentIdx >= frameValues.length - 1) currentIdx = -1;
+    window.__dlwayPlayTimer = setInterval(() => {
+      currentIdx++;
+      if (currentIdx >= frameValues.length) currentIdx = 0;
+      stepTo(currentIdx);
+      if (currentIdx >= frameValues.length - 1) stopPlaying();
+    }, 900);
+  });
+}
 
 ${showLegend ? `
 if (colorLegendValues.length > 1 || shapeLegendValues.length > 1) {

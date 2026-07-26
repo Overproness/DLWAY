@@ -1,9 +1,68 @@
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { X } from "lucide-react";
-import type { AggFn, Field, ShelfRole } from "./types";
+import { X, Zap } from "lucide-react";
+import type { AggFn, DashboardParameter, Field, ShelfRole } from "./types";
 import { AGG_LABELS, AGG_OPTIONS } from "./aggFns";
+
+/** Small lightning-bolt affordance that lets a field pill bind to a list-kind parameter,
+ *  so its underlying column can be swapped at view time (Tableau's "use as parameter"). */
+function ParamBindButton({
+  field,
+  parameters,
+  onChangeParam,
+}: {
+  field: Field;
+  parameters: DashboardParameter[];
+  onChangeParam: (fieldId: string, paramId: string | undefined) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  if (parameters.length === 0) return null;
+  const bound = parameters.find((p) => p.id === field.paramId);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          className={`p-0 leading-none ${bound ? "text-amber-400" : "text-muted-foreground/50 hover:text-muted-foreground"}`}
+          title={bound ? `Bound to parameter "${bound.name}"` : "Bind to a parameter"}
+          onClick={(e) => {
+            e.stopPropagation();
+            setOpen(true);
+          }}
+        >
+          <Zap className="h-2.5 w-2.5" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent className="w-40 p-1" align="start">
+        <button
+          className={`w-full text-left px-2 py-1 text-[10px] rounded hover:bg-muted/50 transition-colors ${
+            !field.paramId ? "text-primary font-semibold" : ""
+          }`}
+          onClick={() => {
+            onChangeParam(field.id, undefined);
+            setOpen(false);
+          }}
+        >
+          None (fixed field)
+        </button>
+        {parameters.map((p) => (
+          <button
+            key={p.id}
+            className={`w-full text-left px-2 py-1 text-[10px] rounded hover:bg-muted/50 transition-colors ${
+              field.paramId === p.id ? "text-primary font-semibold" : ""
+            }`}
+            onClick={() => {
+              onChangeParam(field.id, p.id);
+              setOpen(false);
+            }}
+          >
+            {p.name}
+          </button>
+        ))}
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 // Field pills already on a shelf are draggable back out — carries the same
 // "application/json" Field payload FieldList uses, plus this shelf's own
@@ -19,6 +78,9 @@ interface ShelfProps {
   onRemove: (fieldId: string) => void;
   onChangeAgg?: (fieldId: string, agg: AggFn) => void;
   acceptType?: "dimension" | "measure" | "any";
+  /** List-kind parameters available for binding — omit/empty to hide the bind affordance entirely. */
+  parameters?: DashboardParameter[];
+  onChangeParam?: (fieldId: string, paramId: string | undefined) => void;
 }
 
 function dragFieldOut(e: React.DragEvent, field: Field, shelfRole: ShelfRole) {
@@ -32,15 +94,20 @@ function AggBadge({
   shelfRole,
   onRemove,
   onChangeAgg,
+  parameters,
+  onChangeParam,
 }: {
   field: Field;
   shelfRole: ShelfRole;
   onRemove: (id: string) => void;
   onChangeAgg?: (id: string, agg: AggFn) => void;
+  parameters?: DashboardParameter[];
+  onChangeParam?: (fieldId: string, paramId: string | undefined) => void;
 }) {
   const [open, setOpen] = useState(false);
   const agg = field.agg ?? "sum";
-  const label = `${AGG_LABELS[agg]}(${field.name})`;
+  const boundParam = parameters?.find((p) => p.id === field.paramId);
+  const label = boundParam ? boundParam.name : `${AGG_LABELS[agg]}(${field.name})`;
 
   const badge = (
     <Badge
@@ -51,6 +118,9 @@ function AggBadge({
       onClick={() => onChangeAgg && setOpen(true)}
     >
       {label}
+      {parameters && onChangeParam && (
+        <ParamBindButton field={field} parameters={parameters} onChangeParam={onChangeParam} />
+      )}
       <X
         className="h-2.5 w-2.5 cursor-pointer hover:text-destructive transition-colors"
         onClick={(e) => {
@@ -86,7 +156,17 @@ function AggBadge({
   );
 }
 
-export function Shelf({ label, shelfRole, fields, onDrop, onRemove, onChangeAgg, acceptType = "any" }: ShelfProps) {
+export function Shelf({
+  label,
+  shelfRole,
+  fields,
+  onDrop,
+  onRemove,
+  onChangeAgg,
+  acceptType = "any",
+  parameters,
+  onChangeParam,
+}: ShelfProps) {
   const [dragOver, setDragOver] = useState(false);
 
   return (
@@ -116,7 +196,15 @@ export function Shelf({ label, shelfRole, fields, onDrop, onRemove, onChangeAgg,
       <div className="flex items-center gap-1.5 flex-wrap flex-1">
         {fields.map((f) =>
           f.type === "measure" ? (
-            <AggBadge key={f.id} field={f} shelfRole={shelfRole} onRemove={onRemove} onChangeAgg={onChangeAgg} />
+            <AggBadge
+              key={f.id}
+              field={f}
+              shelfRole={shelfRole}
+              onRemove={onRemove}
+              onChangeAgg={onChangeAgg}
+              parameters={parameters}
+              onChangeParam={onChangeParam}
+            />
           ) : (
             <Badge
               key={f.id}
@@ -125,7 +213,10 @@ export function Shelf({ label, shelfRole, fields, onDrop, onRemove, onChangeAgg,
               onDragStart={(e) => dragFieldOut(e, f, shelfRole)}
               className="text-[10px] h-5 gap-1 cursor-grab active:cursor-grabbing bg-accent/10 border-accent/30 text-accent"
             >
-              {f.name}
+              {parameters?.find((p) => p.id === f.paramId)?.name ?? f.name}
+              {parameters && onChangeParam && (
+                <ParamBindButton field={f} parameters={parameters} onChangeParam={onChangeParam} />
+              )}
               <X
                 className="h-2.5 w-2.5 cursor-pointer hover:text-destructive transition-colors"
                 onClick={() => onRemove(f.id)}

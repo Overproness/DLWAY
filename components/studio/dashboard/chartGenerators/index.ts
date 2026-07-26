@@ -42,6 +42,11 @@ import { highlightTable } from "./highlight-table";
 
 import { symbolMap } from "./symbol-map";
 
+import { smartNarrative } from "./smart-narrative";
+import { wordCloud } from "./word-cloud";
+import { networkDiagram } from "./network-diagram";
+import { choropleth } from "./choropleth";
+
 // ── charts with no feasible client-side implementation yet ───────────────────
 // (true geographic renders need bundled boundary/topology data; see _stubs.ts)
 import * as stubs from "./_stubs";
@@ -90,7 +95,7 @@ const generatorMap: Record<string, ChartGenerator> = {
   "highlight-table": highlightTable,
 
   "symbol-map": symbolMap,
-  "choropleth": stubs.choropleth,
+  "choropleth": choropleth,
   "density-map": stubs.densityMap,
   "polygon-map": stubs.polygonMap,
 
@@ -98,7 +103,9 @@ const generatorMap: Record<string, ChartGenerator> = {
   "azure-maps": stubs.azureMaps,
   "key-influencers": stubs.keyInfluencers,
   "qa-visual": stubs.qaVisual,
-  "smart-narrative": stubs.smartNarrative,
+  "smart-narrative": smartNarrative,
+  "word-cloud": wordCloud,
+  "network-diagram": networkDiagram,
 };
 
 export function getGenerator(key: string): ChartGenerator | undefined {

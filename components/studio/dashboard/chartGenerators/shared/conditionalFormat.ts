@@ -82,10 +82,15 @@ const colorForCell = (k, v) => {
   }
 
   if (rule === "gradient") {
+    // Explicit low->high stops (default red->white->green), NOT the chart's categorical/
+    // sequential palette — those aren't guaranteed to run low-to-high in a meaningful order,
+    // so falling back to COLORS here silently broke the "lowest=red, highest=green" ask.
+    const colorsExpr =
+      config?.colors && config.colors.length >= 2 ? JSON.stringify(config.colors) : `["#b91c1c", "#f4f4f5", "#15803d"]`;
     return `
 const __cfExtent = {};
 ${keysVar}.forEach(k => { __cfExtent[k] = d3.extent(${dataVar}, d => +d[k] || 0); });
-const __cfGradient = d3.interpolateRgbBasis(COLORS);
+const __cfGradient = d3.interpolateRgbBasis(${colorsExpr});
 const colorForCell = (k, v) => {
   if (v === null || v === undefined || v === "") return "";
   const [lo, hi] = __cfExtent[k] || [0, 1];

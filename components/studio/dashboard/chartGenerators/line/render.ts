@@ -37,14 +37,17 @@ export function buildLineCode(data: ChartDataRow[], cfg: LineChartConfig): strin
 
   const resolvedRefMarks = resolveReferenceMarks(data, cfg.referenceMarks, keys[0] ?? "");
   const trendSnippet = cfg.trendLine && keys[0]
-    ? overlayLineSnippet("trendVals", computeTrendLine(data, keys[0]), "#f59e0b", "Trend")
+    ? overlayLineSnippet("trendVals", computeTrendLine(data, keys[0], cfg.trendLineModel ?? "linear"), "#f59e0b", "Trend")
     : "";
   const maWindow = Math.max(0, cfg.movingAverageWindow ?? 0);
   const movingAvgSnippet = maWindow > 1 && keys[0]
     ? overlayLineSnippet("maVals", computeMovingAverage(data, keys[0], maWindow), "#22d3ee", `${maWindow}-pt avg`)
     : "";
   const forecastSnippet = forecastPeriods > 0 && keys[0]
-    ? forecastOverlaySnippet(computeForecast(data, keys[0], forecastPeriods), "#a78bfa")
+    ? forecastOverlaySnippet(
+        computeForecast(data, keys[0], forecastPeriods, cfg.forecastModel ?? "linear", cfg.forecastConfidence ?? 1),
+        "#a78bfa",
+      )
     : "";
 
   return `

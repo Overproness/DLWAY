@@ -36,6 +36,8 @@ export function buildClusteredColumnCode(data: ChartDataRow[], cfg: ClusteredCol
     titleColor: cfg.titleColor,
     axisLabelColor: cfg.axisLabelColor,
     referenceMarks: cfg.referenceMarks,
+    annotations: cfg.annotations,
+    zoomEnabled: cfg.zoomEnabled,
     yAxisMin: cfg.yAxisMin,
     yAxisMax: cfg.yAxisMax,
     displayUnit: cfg.displayUnit,

@@ -14,6 +14,7 @@ import type {
   DashboardPage,
   FilterCondition,
   DashboardBookmark,
+  DashboardStory,
   DashboardParameter,
   CalculatedField,
 } from "@/components/studio/dashboard/types";
@@ -30,6 +31,7 @@ export interface DashboardDocument {
   activePageId: string;
   globalFilters: FilterCondition[];
   bookmarks: DashboardBookmark[];
+  stories?: DashboardStory[];
   parameters: DashboardParameter[];
   calculatedFields: CalculatedField[];
   fieldTypeOverrides: Record<string, "dimension" | "measure">;

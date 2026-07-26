@@ -26,9 +26,12 @@ interface CanvasWidgetProps {
   shapeField?: string | null;
   detailField?: string | null;
   tooltipFields?: string[];
+  playAxisField?: string | null;
   bookmarks?: DashboardBookmark[];
   onApplyBookmark?: (bookmark: DashboardBookmark) => void;
   parameters?: DashboardParameter[];
+  /** Pops the widget's drillPath back to `toLevel` entries (0 = fully reset to the top level). */
+  onDrillUp?: (widgetId: string, toLevel: number) => void;
 }
 
 export function CanvasWidget({
@@ -50,11 +53,19 @@ export function CanvasWidget({
   shapeField,
   detailField,
   tooltipFields,
+  playAxisField,
   bookmarks,
   onApplyBookmark,
   parameters,
+  onDrillUp,
 }: CanvasWidgetProps) {
   const handleClass = "widget-drag-handle";
+  // Columns holding 2+ dimension fields forms a drill-down hierarchy (treemap/matrix) —
+  // outer->inner, e.g. [Country, Age]. drillPath tracks which values are already selected at
+  // the shallower levels; there's a deeper level to drill into while it's shorter than that.
+  const hierarchyDimCount = widget.shelves.columns.filter((f) => f.type === "dimension").length;
+  const drillPath = widget.drillPath ?? [];
+  const hasDeeperLevel = hierarchyDimCount > 1 && drillPath.length < hierarchyDimCount - 1;
 
   return (
     <Rnd
@@ -141,6 +152,33 @@ export function CanvasWidget({
             {widget.marks.title}
           </div>
         )}
+        {drillPath.length > 0 && (
+          <div className="shrink-0 flex items-center gap-1 px-2.5 py-1 text-[10px] border-b border-studio-border bg-primary/5 overflow-x-auto">
+            <button
+              className="text-primary hover:underline shrink-0"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDrillUp?.(widget.id, 0);
+              }}
+            >
+              All
+            </button>
+            {drillPath.map((value, i) => (
+              <span key={i} className="flex items-center gap-1 shrink-0">
+                <span className="text-muted-foreground">/</span>
+                <button
+                  className={`hover:underline ${i === drillPath.length - 1 ? "text-foreground font-semibold" : "text-primary"}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDrillUp?.(widget.id, i + 1);
+                  }}
+                >
+                  {value}
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
         <div className="flex-1 min-h-0">
           {widget.chartType === "slicer" ? (
             <SlicerWidget
@@ -188,6 +226,8 @@ export function CanvasWidget({
               detailField={detailField}
               tooltipFields={tooltipFields}
               parameters={parameters}
+              drillDownEnabled={hasDeeperLevel}
+              playAxisField={playAxisField}
             />
           )}
         </div>

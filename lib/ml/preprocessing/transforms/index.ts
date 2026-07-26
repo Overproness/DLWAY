@@ -17,6 +17,7 @@ export * from "./structural/renameColumn";
 export * from "./structural/reorderColumns";
 export * from "./structural/columnSelect";
 export * from "./structural/splitColumn";
+export * from "./structural/explodeToRows";
 export * from "./structural/mergeColumns";
 export * from "./structural/formatColumn";
 
@@ -30,7 +31,9 @@ export * from "./code/customCode";
 
 export * from "./cleaning/dropMissingRows";
 export * from "./cleaning/standardizeValues";
+export * from "./cleaning/normalizeDelimitedTokens";
 export * from "./cleaning/imputeStatistic";
+export * from "./cleaning/interpolateNumeric";
 export * from "./cleaning/deduplicateRows";
 export * from "./cleaning/imputeConstant";
 export * from "./cleaning/fillForwardBackward";
@@ -38,6 +41,7 @@ export * from "./cleaning/outlierFlag";
 export * from "./cleaning/winsorize";
 export * from "./cleaning/outlierTreatment";
 export * from "./cleaning/bin";
+export * from "./cleaning/percentileFlag";
 export * from "./cleaning/dropConstantColumns";
 export * from "./cleaning/fuzzyCluster";
 export * from "./cleaning/labelNoiseDiagnostics";

@@ -61,7 +61,10 @@ const castType: Transform<Params, State> = {
         if (v == null) return null;
         try {
           if (targetType === "float64" || targetType === "int64") {
-            const n = Number(v);
+            // Strip thousands separators ("1,234" -> "1234") before parsing — Number() doesn't
+            // do this itself and would otherwise fail every comma-grouped numeric string.
+            const cleaned = typeof v === "string" ? v.trim().replace(/,/g, "") : v;
+            const n = Number(cleaned);
             if (Number.isNaN(n)) { failCount++; return spec.onFailure === "keep_original" ? v : null; }
             return targetType === "int64" ? Math.trunc(n) : n;
           }

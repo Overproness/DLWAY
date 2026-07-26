@@ -1,6 +1,9 @@
 // dashboard/types.ts
 import type { ChartTypeMeta } from "@/components/studio/chart-registry"; // adjust path
 import type { ReferenceLineSpec } from "./chartGenerators/shared/referenceLines";
+import type { AnnotationSpec } from "./chartGenerators/shared/annotations";
+import type { TrendLineModel, ForecastModel } from "./chartGenerators/shared/trend";
+import type { GeoScope } from "./chartGenerators/shared/geo";
 import type { DisplayUnit, NumberFormatKind } from "./chartGenerators/shared/format";
 import type { ConditionalFormatConfig } from "./chartGenerators/shared/conditionalFormat";
 
@@ -16,6 +19,11 @@ export interface Field {
   calc?: boolean;
   /** Aggregation function for measures (default "sum" when unset — preserves prior behavior). */
   agg?: AggFn;
+  /** When set, this field's actual column (id/name) is resolved at data-read time from a
+   *  list-kind DashboardParameter's current value instead of being fixed — e.g. a "Measure"
+   *  parameter listing Sales/Profit/Quantity lets the user swap which one drives this shelf
+   *  slot without re-dragging fields. See resolveWidgetShelvesForParams in Dashboard.tsx. */
+  paramId?: string;
 }
 
 // ── Calculated fields (Tableau-style formula fields) ──────────────────────────
@@ -78,15 +86,20 @@ export interface ShelfState {
   detail: Field[];
   /** Tooltip shelf — extra fields appended to the tooltip only. */
   tooltip: Field[];
+  /** Play Axis shelf (scatter only) — a dimension whose distinct sorted values become
+   *  animation frames (Gapminder-style "Play" button + scrubber), e.g. Year. Kept separate
+   *  from Detail/Color since a proper animated scatter needs point identity (Detail), a color
+   *  group (Color), AND a time dimension (this) all at once. */
+  playAxis: Field[];
 }
 
 export function createShelfState(): ShelfState {
-  return { columns: [], rows: [], color: [], size: [], shape: [], detail: [], tooltip: [] };
+  return { columns: [], rows: [], color: [], size: [], shape: [], detail: [], tooltip: [], playAxis: [] };
 }
 
 export type ShelfRole = keyof ShelfState;
 /** Shelves that hold at most one field — a new drop replaces whatever was there. */
-export const SINGLE_FIELD_SHELVES = new Set<ShelfRole>(["color", "size", "shape"]);
+export const SINGLE_FIELD_SHELVES = new Set<ShelfRole>(["color", "size", "shape", "playAxis"]);
 
 // "asc"/"desc" sort by the measure's value (Tableau's "sort by field"); the
 // "axis-*" variants sort by the category/dimension itself — numerically when
@@ -100,6 +113,9 @@ export interface MarksConfig {
   barSize: number;
   opacity: number;
   showLabels: boolean;
+  /** bar/column only: also append the 2nd shelved measure's formatted value to the label
+   *  (e.g. "$1.2K (18%)") when 2+ measures are on Rows. */
+  showSecondaryLabel?: boolean;
   showTooltip: boolean;
   /** Chart title rendered on the tile itself (header bar + inside the chart). */
   title?: string;
@@ -126,6 +142,9 @@ export interface MarksConfig {
   smoothing?: number;
   /** Histogram: number of bins. */
   bins?: number;
+  /** Histogram: drive bin count from a number-range parameter's current value instead of the
+   *  fixed `bins` field — resolved in ChartArea.tsx before the generator sees it. */
+  binsParamId?: string;
   /** Donut: show the center total + caption. */
   showCenterTotal?: boolean;
   /** Named palette preset id (see chartGenerators/shared/palettes.ts), or "custom" to use customPalette. */
@@ -136,6 +155,8 @@ export interface MarksConfig {
   /** Accessibility preview: simulates a color-vision deficiency (or grayscale)
    *  by transforming the resolved palette before it's injected into the D3 code. */
   colorVisionMode?: ColorVisionMode;
+  /** Choropleth/symbol-map: which bundled basemap topology to render — default "world". */
+  geoScope?: GeoScope;
   /** Overrides the auto-computed value-axis domain (Power BI's fixed axis min/max). */
   yAxisMin?: number;
   yAxisMax?: number;
@@ -144,12 +165,22 @@ export interface MarksConfig {
   numberFormat?: NumberFormatKind;
   /** Constant/average/min/max reference lines + shaded bands. */
   referenceMarks?: ReferenceLineSpec[];
-  /** Linear-regression trend line overlay for the first measure (line chart). */
+  /** Point annotations — a marker + callout label pinned to one category's value. */
+  annotations?: AnnotationSpec[];
+  /** Adds a bottom-pinned zoom/scroll slider once the chart is wider than its tile. */
+  zoomEnabled?: boolean;
+  /** Trend line overlay for the first measure (line chart). */
   trendLine?: boolean;
+  /** Trend line regression model — default "linear". */
+  trendLineModel?: TrendLineModel;
   /** Rolling-window mean overlay for the first measure; 0/undefined = off. */
   movingAverageWindow?: number;
-  /** Naive linear extrapolation past the last point, ± 1 stdev band; 0/undefined = off. */
+  /** Forecast projection past the last point, ± confidence band; 0/undefined = off. */
   forecastPeriods?: number;
+  /** Forecast model — default "linear". */
+  forecastModel?: ForecastModel;
+  /** Forecast confidence-band width, as a multiple of the residual stdev (1 = ~68%, ~2 = ~95%). */
+  forecastConfidence?: number;
   /** Cell background rule for table/matrix/highlight-table. */
   conditionalFormat?: ConditionalFormatConfig;
   /** Slicer layout — checkbox list (default) or a tile/button grid. */
@@ -180,6 +211,11 @@ export interface DashboardWidget {
   sliceSelection?: (string | number)[];
   /** Background image behind the chart (tile chrome, not the chart's own SVG). */
   customBackground?: { url: string; opacity: number };
+  /** Drill-down state (treemap/matrix/bar/column): when Columns holds 2+ dimension fields
+   *  (outer->inner hierarchy), this is the chain of category values already drilled into —
+   *  e.g. ["USA"] while hierarchy is [Country, Age] groups by Age within USA only. Distinct
+   *  from drill-through (DrillthroughContext below), which navigates to a whole other page. */
+  drillPath?: string[];
 }
 
 // ── Filters (Power BI-style Filters well: field + condition + scope) ─────────
@@ -243,6 +279,25 @@ export interface DashboardBookmark {
   crossFilter: CrossFilterState | null;
   sliceSelections: Record<string, (string | number)[]>;
   selectedWidgetId: string | null;
+  /** Story-point caption — set when this bookmark is used as a step in a DashboardStory.
+   *  Optional so a bookmark can keep serving its original standalone purpose either way. */
+  caption?: string;
+}
+
+// ── Stories (Tableau-style sequential narrative) ──────────────────────────────
+// A story is literally "an ordered list of existing bookmarks" rather than a parallel
+// snapshot system — each step replays a bookmark (via the existing applyBookmark()) and shows
+// its caption, exactly like Tableau's story points are dashboard/sheet snapshots + text.
+export interface DashboardStory {
+  id: string;
+  name: string;
+  pointBookmarkIds: string[];
+}
+
+export function createStoryId(): string {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `story-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
 export const DEFAULT_MARKS: MarksConfig = {

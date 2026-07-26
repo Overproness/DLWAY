@@ -13,16 +13,45 @@ import { Slider } from "@/components/ui/slider";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
-import type { ChartType, DashboardBookmark, DashboardFilters, MarksConfig, SortOrder } from "./types";
+import type { ChartType, DashboardBookmark, DashboardFilters, DashboardParameter, MarksConfig, SortOrder } from "./types";
 import { getColorMode } from "./colorModes";
 import { CATEGORICAL_PALETTES, SEQUENTIAL_PALETTES, getPreset } from "./chartGenerators/shared/palettes";
 import { ReferenceMarksEditor } from "./ReferenceMarksEditor";
+import { AnnotationsEditor } from "./AnnotationsEditor";
 import type { ConditionalFormatRule, ThresholdBasis, ThresholdScope } from "./chartGenerators/shared/conditionalFormat";
 import { CROSSTAB_TYPES } from "./shelfConfig";
 
 // Radix's Select requires a non-empty item value, so "no bookmark chosen"
 // needs a real sentinel string rather than "".
 const NO_BOOKMARK = "__none__";
+
+// Per-rule color-stop labels/defaults for the Conditional Formatting swatches — kept in one
+// place since conditionalFormatSnippet's fallback defaults (conditionalFormat.ts) must match.
+const CF_COLOR_SLOTS: Record<Exclude<ConditionalFormatRule, "none">, { label: string; defaultHex: string }[]> = {
+  sign: [
+    { label: "Negative", defaultHex: "#b91c1c" },
+    { label: "Positive", defaultHex: "#15803d" },
+  ],
+  gradient: [
+    { label: "Low", defaultHex: "#b91c1c" },
+    { label: "Mid", defaultHex: "#f4f4f5" },
+    { label: "High", defaultHex: "#15803d" },
+  ],
+  threshold: [
+    { label: "Below", defaultHex: "#b91c1c" },
+    { label: "Mid", defaultHex: "#d97706" },
+    { label: "Above", defaultHex: "#15803d" },
+  ],
+  "threshold-gradient": [
+    { label: "Start", defaultHex: "#1e293b" },
+    { label: "End", defaultHex: "#6366f1" },
+  ],
+  percentile: [
+    { label: "<25th", defaultHex: "#b91c1c" },
+    { label: "Mid", defaultHex: "#d97706" },
+    { label: ">75th", defaultHex: "#15803d" },
+  ],
+};
 
 interface MarksPanelProps {
   marks: MarksConfig;
@@ -43,6 +72,8 @@ interface MarksPanelProps {
   bookmarks?: DashboardBookmark[];
   customBackground?: { url: string; opacity: number };
   onCustomBackgroundChange?: (bg: { url: string; opacity: number } | undefined) => void;
+  /** For chartType === "histogram" — number-kind parameters that can drive bin count. */
+  parameters?: DashboardParameter[];
 }
 
 function moveItem<T>(arr: T[], from: number, to: number): T[] {
@@ -77,7 +108,7 @@ const SORT_ORDER_TYPES = new Set([
   "donut", "treemap", "funnel", "packed-bubble", "bullet",
   "line", "dual-line", "combo", "stacked-area", "waterfall",
   "gantt", "boxplot", "violin", "table", "matrix",
-  "highlight-table", "heatmap", "multi-row-card", "symbol-map",
+  "highlight-table", "heatmap", "multi-row-card", "symbol-map", "word-cloud",
 ]);
 const SMOOTHING_TYPES = new Set(["line", "dual-line", "combo", "stacked-area"]);
 // The 9 chart types built on chartGenerators/shared/cartesian.ts's shared
@@ -91,6 +122,7 @@ const CARTESIAN_FRAME_TYPES = new Set([
 const NO_AXIS_TYPES = new Set([
   "donut", "treemap", "packed-bubble", "card", "kpi", "gauge",
   "multi-row-card", "table", "matrix", "highlight-table", "slicer", "button",
+  "smart-narrative", "word-cloud", "network-diagram", "choropleth",
 ]);
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -258,7 +290,9 @@ export function MarksPanel({
   bookmarks = [],
   customBackground,
   onCustomBackgroundChange,
+  parameters = [],
 }: MarksPanelProps) {
+  const numberParameters = parameters.filter((p) => p.kind === "number");
   const segmentEntries = Object.entries(filters.segments);
   const regionEntries = Object.entries(filters.regions);
   const [openPickerIndex, setOpenPickerIndex] = useState<number | null>(null);
@@ -342,12 +376,49 @@ export function MarksPanel({
 
             {chartType === "histogram" && (
               <Section title={`Bins — ${marks.bins ?? 12}`}>
-                <Slider
-                  value={[marks.bins ?? 12]}
-                  onValueChange={([v]) => onMarksChange({ ...marks, bins: v })}
-                  min={4}
-                  max={40}
-                />
+                {numberParameters.length > 0 && (
+                  <Select
+                    value={marks.binsParamId ?? "__none__"}
+                    onValueChange={(value) =>
+                      onMarksChange({ ...marks, binsParamId: value === "__none__" ? undefined : value })
+                    }
+                  >
+                    <SelectTrigger className="h-7 w-full text-xs mb-1.5">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__none__">Fixed value</SelectItem>
+                      {numberParameters.map((p) => (
+                        <SelectItem key={p.id} value={p.id}>{p.name} (parameter)</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+                {!marks.binsParamId && (
+                  <Slider
+                    value={[marks.bins ?? 12]}
+                    onValueChange={([v]) => onMarksChange({ ...marks, bins: v })}
+                    min={4}
+                    max={40}
+                  />
+                )}
+              </Section>
+            )}
+
+            {(chartType === "choropleth" || chartType === "symbol-map") && (
+              <Section title="Basemap">
+                <Select
+                  value={marks.geoScope ?? "world"}
+                  onValueChange={(value) => onMarksChange({ ...marks, geoScope: value as MarksConfig["geoScope"] })}
+                >
+                  <SelectTrigger className="h-7 w-full text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="world">World (countries)</SelectItem>
+                    <SelectItem value="us-states">US (states)</SelectItem>
+                  </SelectContent>
+                </Select>
               </Section>
             )}
 
@@ -371,6 +442,15 @@ export function MarksPanel({
                 />
                 <span className="text-xs ml-2">Show values</span>
               </div>
+              {marks.showLabels && (chartType === "bar" || chartType === "column") && seriesCount > 1 && (
+                <div className="flex items-center mt-1.5">
+                  <Checkbox
+                    checked={marks.showSecondaryLabel ?? false}
+                    onCheckedChange={(c) => onMarksChange({ ...marks, showSecondaryLabel: !!c })}
+                  />
+                  <span className="text-xs ml-2">Also show 2nd measure in label</span>
+                </div>
+              )}
             </Section>
 
             <Section title="Tooltip">
@@ -678,6 +758,13 @@ export function MarksPanel({
                       </SelectContent>
                     </Select>
                   </div>
+                  <div className="flex items-center mt-2">
+                    <Checkbox
+                      checked={marks.zoomEnabled ?? false}
+                      onCheckedChange={(c) => onMarksChange({ ...marks, zoomEnabled: !!c })}
+                    />
+                    <span className="text-xs ml-2">Zoom slider</span>
+                  </div>
                 </Section>
               )}
 
@@ -707,6 +794,16 @@ export function MarksPanel({
                 </Section>
               )}
 
+              {CARTESIAN_FRAME_TYPES.has(chartType) && (
+                <Section title="Annotations">
+                  <AnnotationsEditor
+                    annotations={marks.annotations ?? []}
+                    onChange={(annotations) => onMarksChange({ ...marks, annotations })}
+                    categoryValues={sortFieldValues}
+                  />
+                </Section>
+              )}
+
               {(chartType === "matrix" || chartType === "highlight-table") && (
                 <Section title="Conditional Formatting">
                   <Select
@@ -730,6 +827,30 @@ export function MarksPanel({
                       <SelectItem value="percentile">Percentile (25th/75th)</SelectItem>
                     </SelectContent>
                   </Select>
+                  {(() => {
+                    const rule = marks.conditionalFormat?.rule;
+                    if (!rule || rule === "none") return null;
+                    return (
+                      <div className="flex gap-2 mb-2">
+                        {CF_COLOR_SLOTS[rule].map((slot, i) => (
+                          <div key={slot.label} className="flex flex-col items-center gap-0.5">
+                            <ColorSwatch
+                              color={marks.conditionalFormat?.colors?.[i]}
+                              fallback={slot.defaultHex}
+                              onChange={(hex) => {
+                                const colors = [
+                                  ...(marks.conditionalFormat?.colors ?? CF_COLOR_SLOTS[rule].map((s) => s.defaultHex)),
+                                ];
+                                colors[i] = hex;
+                                onMarksChange({ ...marks, conditionalFormat: { ...marks.conditionalFormat!, rule, colors } });
+                              }}
+                            />
+                            <span className="text-[8px] text-muted-foreground/60">{slot.label}</span>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })()}
                   {(marks.conditionalFormat?.rule === "threshold" || marks.conditionalFormat?.rule === "threshold-gradient") && (
                     <div className="space-y-1.5">
                       <div className="flex gap-1.5">
@@ -843,13 +964,30 @@ export function MarksPanel({
 
               {chartType === "line" && (
                 <Section title="Trend / Forecast">
-                  <div className="flex items-center mb-2">
+                  <div className="flex items-center mb-1.5">
                     <Checkbox
                       checked={marks.trendLine ?? false}
                       onCheckedChange={(c) => onMarksChange({ ...marks, trendLine: !!c })}
                     />
                     <span className="text-xs ml-2">Trend line</span>
                   </div>
+                  {marks.trendLine && (
+                    <Select
+                      value={marks.trendLineModel ?? "linear"}
+                      onValueChange={(value) => onMarksChange({ ...marks, trendLineModel: value as MarksConfig["trendLineModel"] })}
+                    >
+                      <SelectTrigger className="h-7 w-full text-xs mb-2">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="linear">Linear</SelectItem>
+                        <SelectItem value="polynomial2">Polynomial (degree 2)</SelectItem>
+                        <SelectItem value="polynomial3">Polynomial (degree 3)</SelectItem>
+                        <SelectItem value="exponential">Exponential</SelectItem>
+                        <SelectItem value="logarithmic">Logarithmic</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  )}
                   <div className="mb-2">
                     <label className="text-[10px] text-muted-foreground mb-1 block">
                       Moving average {marks.movingAverageWindow ? `(${marks.movingAverageWindow}-pt)` : "(off)"}
@@ -872,6 +1010,36 @@ export function MarksPanel({
                       max={12}
                     />
                   </div>
+                  {(marks.forecastPeriods ?? 0) > 0 && (
+                    <div className="grid grid-cols-2 gap-1.5 mt-1.5">
+                      <Select
+                        value={marks.forecastModel ?? "linear"}
+                        onValueChange={(value) => onMarksChange({ ...marks, forecastModel: value as MarksConfig["forecastModel"] })}
+                      >
+                        <SelectTrigger className="h-7 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="linear">Linear</SelectItem>
+                          <SelectItem value="exponential-smoothing">Exp. smoothing</SelectItem>
+                          <SelectItem value="moving-average">Moving average</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <Select
+                        value={String(marks.forecastConfidence ?? 1)}
+                        onValueChange={(value) => onMarksChange({ ...marks, forecastConfidence: Number(value) })}
+                      >
+                        <SelectTrigger className="h-7 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="1">±1σ (~68%)</SelectItem>
+                          <SelectItem value="1.5">±1.5σ (~87%)</SelectItem>
+                          <SelectItem value="2">±2σ (~95%)</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
                 </Section>
               )}
             </Group>

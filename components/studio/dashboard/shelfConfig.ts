@@ -45,7 +45,7 @@ const XY_SCATTER_TYPES = new Set(["scatter", "scatter-plot"]);
 // Single dimension -> slices/segments, single measure -> value. No color/
 // size/shape/detail encoding is read by these generators (see chartGenerators
 // data-contract survey), so those wells are omitted rather than shown dead.
-const CATEGORY_VALUE_TYPES = new Set(["donut", "funnel", "treemap", "waterfall", "ribbon", "decomposition-tree"]);
+const CATEGORY_VALUE_TYPES = new Set(["donut", "funnel", "treemap", "waterfall", "ribbon", "decomposition-tree", "smart-narrative", "word-cloud", "choropleth"]);
 
 // No dimension at all — a single aggregate value (+ optional 2nd measure as
 // a comparison target), summed across every row regardless of any grouping.
@@ -63,6 +63,9 @@ const CHART_LABELS: Record<string, { dimension: string; measure: string; measure
   waterfall: { dimension: "Category", measure: "Value" },
   ribbon: { dimension: "Stage", measure: "Value" },
   "decomposition-tree": { dimension: "Explain By", measure: "Value" },
+  "smart-narrative": { dimension: "Category", measure: "Value" },
+  "word-cloud": { dimension: "Word", measure: "Size" },
+  choropleth: { dimension: "Region", measure: "Value", measureHint: "Region name must match the basemap (e.g. country or US state name)" },
 };
 
 // How many explicit measures each cartesian-family generator reads
@@ -97,6 +100,19 @@ export function getShelfSlots(chartType: string | undefined): ShelfSlot[] {
     return [];
   }
 
+  // Edge list (Source -> Target, weighted) — reuses the exact same generic "single measure +
+  // Color-dimension pivot" aggregation every other chart gets from Dashboard.tsx when a
+  // dimension is dropped on Color (see the long comment there), just relabeled: Source is the
+  // row-grouping dimension, Target is the Color-pivot dimension, and each pivoted cell becomes
+  // one edge's weight. No new aggregation path needed.
+  if (chartType === "network-diagram") {
+    return [
+      { role: "columns", label: "Source", acceptType: "dimension", hint: "Edge source node" },
+      { role: "color", label: "Target", acceptType: "dimension", hint: "Edge target node" },
+      { role: "rows", label: "Weight", acceptType: "measure", hint: "Edge weight / thickness" },
+    ];
+  }
+
   if (CROSSTAB_TYPES.has(chartType)) {
     return [
       { role: "columns", label: "Rows", acceptType: "dimension", hint: "Row grouping" },
@@ -121,6 +137,7 @@ export function getShelfSlots(chartType: string | undefined): ShelfSlot[] {
       { role: "shape", label: "Shape", acceptType: "dimension", hint: "Marker shape by category" },
       { role: "detail", label: "Detail", acceptType: "dimension", hint: "Point label / extra granularity" },
       { role: "tooltip", label: "Tooltip", acceptType: "any" },
+      { role: "playAxis", label: "Play Axis", acceptType: "dimension", hint: "Animate over this field's values (e.g. Year) — adds a Play button" },
     ];
   }
 

@@ -4,6 +4,7 @@
 import { paletteSnippet, fmtSnippet, tooltipDiv, TEXT_DIM, TEXT_BRIGHT, GRID_DASH } from "./theme";
 import { buildFmtSnippet, isDefaultFormat, type DisplayUnit, type NumberFormatKind } from "./format";
 import { resolveReferenceMarks, referenceMarksSnippet, type ReferenceLineSpec } from "./referenceLines";
+import { resolveAnnotations, annotationsSnippet, type AnnotationSpec } from "./annotations";
 import type { ChartDataRow } from "../types";
 
 export interface CartesianFrameOptions {
@@ -38,6 +39,11 @@ export interface CartesianFrameOptions {
   numberFormat?: NumberFormatKind;
   /** Constant/average/min/max reference lines + shaded bands. */
   referenceMarks?: ReferenceLineSpec[];
+  /** Point annotations (marker + callout label pinned to one category's value). */
+  annotations?: AnnotationSpec[];
+  /** Adds a bottom-pinned range slider that scrubs horizontal scroll position — only rendered
+   *  when the chart is actually wider than its container (many categories). */
+  zoomEnabled?: boolean;
 }
 
 export interface CartesianFrame {
@@ -89,6 +95,7 @@ export function cartesianFrameSnippet(
 
   const useCustomFmt = !isDefaultFormat(opts.displayUnit, opts.numberFormat);
   const resolvedRefMarks = resolveReferenceMarks(data, opts.referenceMarks, keys[0] ?? "");
+  const resolvedAnnotations = resolveAnnotations(data, opts.annotations, keys[0] ?? "");
   const overriddenDomain: [number, number] = [
     opts.yAxisMin ?? opts.valueDomain[0],
     opts.yAxisMax ?? opts.valueDomain[1],
@@ -198,6 +205,30 @@ if (valDomain[0] < 0 && valDomain[1] > 0) {
 }
 
 ${referenceMarksSnippet(resolvedRefMarks)}
+${annotationsSnippet(resolvedAnnotations)}
+
+${opts.zoomEnabled ? `
+// Zoom slider — only meaningful once the chart is actually wider than its container (many
+// categories); scrubs the scroll-container's horizontal position rather than re-scaling marks,
+// which keeps this a single addition here instead of touching every chart type's draw code.
+(function() {
+  const stale = document.getElementById("zoom-slider");
+  if (stale) stale.remove();
+  if (svgWidth <= containerW) return;
+  const zoomBar = document.createElement("input");
+  zoomBar.type = "range";
+  zoomBar.id = "zoom-slider";
+  zoomBar.min = "0";
+  zoomBar.max = "1000";
+  zoomBar.value = "0";
+  zoomBar.title = "Zoom / scroll";
+  Object.assign(zoomBar.style, { position: "fixed", left: "8px", right: "8px", bottom: "2px", zIndex: "6", width: "calc(100% - 16px)", height: "14px" });
+  zoomBar.addEventListener("input", () => {
+    const maxScroll = container.scrollWidth - container.clientWidth;
+    container.scrollLeft = (+zoomBar.value / 1000) * maxScroll;
+  });
+  document.body.appendChild(zoomBar);
+})();` : ""}
 
 const seriesG = g.append("g").attr("clip-path", "url(#plot-clip)");
 `.trim();
