@@ -46,12 +46,13 @@ import type {
   CrossFilterState,
   DrillthroughContext,
   DashboardBookmark,
+  DashboardStory,
   CalculatedField,
   AggFn,
   ShelfRole,
   DashboardParameter,
 } from "./dashboard/types";
-import { DEFAULT_MARKS, createDashboardPage, createFilterId, createShelfState, createCalculatedFieldId, SINGLE_FIELD_SHELVES, createParameterId } from "./dashboard/types";
+import { DEFAULT_MARKS, createDashboardPage, createFilterId, createShelfState, createCalculatedFieldId, SINGLE_FIELD_SHELVES, createParameterId, createStoryId } from "./dashboard/types";
 import { augmentRecordsWithCalculatedFields, calculatedFieldColumnId } from "./dashboard/calculatedFields";
 import { aggregateValues } from "./dashboard/aggFns";
 import { ParametersPanel } from "./dashboard/ParametersPanel";
@@ -65,6 +66,7 @@ import { useAccountStore } from "@/lib/account-store";
 import { applyRowFilters, applyTopNFilters, conditionsForWidget, getDistinctValues } from "./dashboard/filterEngine";
 import { FiltersShelf } from "./dashboard/FiltersShelf";
 import { BookmarksPanel } from "./dashboard/BookmarksPanel";
+import { StoryPanel } from "./dashboard/StoryPanel";
 import { loadDashboardDocument, saveDashboardDocument } from "@/lib/dashboard-store";
 
 const NO_DATASET = "__none__";
@@ -223,6 +225,39 @@ const ROW_LEVEL_CHART_TYPES = new Set([
 const NO_DIMENSION_CHART_TYPES = new Set(["card", "kpi", "gauge"]);
 const ROW_LEVEL_SAMPLE_SIZE = 5000;
 
+// Resolves any shelf field bound to a list-kind parameter (Field.paramId) to that parameter's
+// current value before data is read — a "Measure" parameter listing Sales/Profit/Quantity lets
+// the user swap which column drives a chart without re-dragging fields. Applied once, at the
+// single entry point every aggregation branch in computeWidgetChartData reads shelves from, so
+// none of those branches need their own parameter-awareness.
+function resolveWidgetShelvesForParams(widget: DashboardWidget, parameters: DashboardParameter[]): DashboardWidget {
+  const hasParamField = (Object.keys(widget.shelves) as ShelfRole[]).some((role) =>
+    widget.shelves[role].some((f) => f.paramId),
+  );
+  if (!hasParamField) return widget;
+  const resolveField = (f: Field): Field => {
+    if (!f.paramId) return f;
+    const param = parameters.find((p) => p.id === f.paramId);
+    if (!param || param.kind !== "list") return f;
+    const value = String(param.currentValue);
+    return { ...f, id: value, name: value, calc: false };
+  };
+  const resolveList = (fields: Field[]) => fields.map(resolveField);
+  return {
+    ...widget,
+    shelves: {
+      columns: resolveList(widget.shelves.columns),
+      rows: resolveList(widget.shelves.rows),
+      color: resolveList(widget.shelves.color),
+      size: resolveList(widget.shelves.size),
+      shape: resolveList(widget.shelves.shape),
+      detail: resolveList(widget.shelves.detail),
+      tooltip: resolveList(widget.shelves.tooltip),
+      playAxis: resolveList(widget.shelves.playAxis),
+    },
+  };
+}
+
 
 interface DashboardViewProps {
   dataRegistry: DataRegistry;
@@ -342,6 +377,20 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
 
   const [bookmarks, setBookmarks] = useState<DashboardBookmark[]>([]);
 
+  // ── Stories (ordered bookmark sequences with captions — see types.ts) ──────
+  const [stories, setStories] = useState<DashboardStory[]>([]);
+  const addStory = useCallback((name: string) => {
+    setStories((prev) => [...prev, { id: createStoryId(), name, pointBookmarkIds: [] }]);
+  }, []);
+  const updateStory = useCallback((id: string, updater: (s: DashboardStory) => DashboardStory) => {
+    setStories((prev) => prev.map((s) => (s.id === id ? updater(s) : s)));
+  }, []);
+  const deleteStory = useCallback((id: string) => {
+    setStories((prev) => prev.filter((s) => s.id !== id));
+  }, []);
+  // Which story is currently playing in the StoryPlayer bar, and which step it's on.
+  const [activeStory, setActiveStory] = useState<{ storyId: string; stepIndex: number } | null>(null);
+
   // ── Parameters (minimal: number-range/list values usable in chart titles) ──
   const [parameters, setParameters] = useState<DashboardParameter[]>([]);
   const addParameter = useCallback((p: Omit<DashboardParameter, "id">) => {
@@ -353,6 +402,9 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   const removeParameter = useCallback((id: string) => {
     setParameters((prev) => prev.filter((p) => p.id !== id));
   }, []);
+  // Only list-kind parameters make sense to bind a shelf field to (their values are candidate
+  // field ids/names) — a number-range parameter binds to bin size instead, see MarksPanel.
+  const listParameters = useMemo(() => parameters.filter((p) => p.kind === "list"), [parameters]);
 
   // Floating "Drill through to…" menu, positioned next to the widget that was
   // right-clicked (see the message listener below).
@@ -390,11 +442,16 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           x: Math.max(0, sourceWidget.x + sourceWidget.width - 220),
           y: sourceWidget.y + 8,
         });
+      } else if (msg.type === "drilldown") {
+        if (!msg.widgetId) return;
+        setWidgets((prev) =>
+          prev.map((w) => (w.id === msg.widgetId ? { ...w, drillPath: [...(w.drillPath ?? []), String(msg.value)] } : w)),
+        );
       }
     }
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
-  }, [activePage.crossFilter, activePageId, setCrossFilter, widgets]);
+  }, [activePage.crossFilter, activePageId, setCrossFilter, widgets, setWidgets]);
 
   const navigateDrillthrough = useCallback(
     (targetPageId: string) => {
@@ -471,6 +528,25 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   const deleteBookmark = useCallback((id: string) => {
     setBookmarks((prev) => prev.filter((b) => b.id !== id));
   }, []);
+
+  const updateBookmarkCaption = useCallback((bookmarkId: string, caption: string) => {
+    setBookmarks((prev) => prev.map((b) => (b.id === bookmarkId ? { ...b, caption } : b)));
+  }, []);
+
+  // Jumps the StoryPlayer bar to a given step and replays that step's bookmark.
+  const goToStoryStep = useCallback(
+    (storyId: string, stepIndex: number) => {
+      const story = stories.find((s) => s.id === storyId);
+      if (!story) return;
+      const clamped = Math.max(0, Math.min(stepIndex, story.pointBookmarkIds.length - 1));
+      const bookmark = bookmarks.find((b) => b.id === story.pointBookmarkIds[clamped]);
+      if (bookmark) applyBookmark(bookmark);
+      setActiveStory({ storyId, stepIndex: clamped });
+    },
+    [stories, bookmarks, applyBookmark],
+  );
+
+  const playStory = useCallback((storyId: string) => goToStoryStep(storyId, 0), [goToStoryStep]);
 
   const addPage = useCallback(() => {
     const page = createDashboardPage(`Dashboard ${pages.length + 1}`);
@@ -574,6 +650,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     setActivePageId(doc.activePageId && doc.pages.some((p) => p.id === doc.activePageId) ? doc.activePageId : doc.pages[0].id);
     setGlobalFilters(doc.globalFilters ?? []);
     setBookmarks(doc.bookmarks ?? []);
+    setStories(doc.stories ?? []);
     setParameters(doc.parameters ?? []);
     setFieldTypeOverrides(doc.fieldTypeOverrides ?? {});
     setCalculatedFields(doc.calculatedFields ?? []);
@@ -596,13 +673,14 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         activePageId,
         globalFilters,
         bookmarks,
+        stories,
         parameters,
         calculatedFields,
         fieldTypeOverrides,
       });
     }, 800);
     return () => clearTimeout(timer);
-  }, [pages, activePageId, globalFilters, bookmarks, parameters, calculatedFields, fieldTypeOverrides]);
+  }, [pages, activePageId, globalFilters, bookmarks, stories, parameters, calculatedFields, fieldTypeOverrides]);
 
   // ── Multi-dataset cache ──────────────────────────────────────────────────────
   const [datasetCache, setDatasetCache] = useState<
@@ -841,6 +919,15 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     [setWidgets],
   );
 
+  // Breadcrumb "back" — truncates a widget's drill-down path to its first `toLevel` entries
+  // (0 = fully reset to the top hierarchy level).
+  const handleDrillUp = useCallback(
+    (widgetId: string, toLevel: number) => {
+      updateWidget(widgetId, (w) => ({ ...w, drillPath: (w.drillPath ?? []).slice(0, toLevel) }));
+    },
+    [updateWidget],
+  );
+
   const handleCanvasDrop = (e: React.DragEvent) => {
     e.preventDefault();
     const chartKey = e.dataTransfer.getData("application/chart-type");
@@ -910,6 +997,31 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
             columns: applyAgg(w.shelves.columns),
             rows: applyAgg(w.shelves.rows),
             size: applyAgg(w.shelves.size),
+          },
+        };
+      });
+    },
+    [selectedId, updateWidget],
+  );
+
+  // Binds/unbinds a shelf field to a list-kind parameter — scans every shelf for the same
+  // reason handleShelfAggChange does (a field can live on more than one shelf role).
+  const handleShelfParamChange = useCallback(
+    (fieldId: string, paramId: string | undefined) => {
+      if (!selectedId) return;
+      updateWidget(selectedId, (w) => {
+        const applyParam = (fields: Field[]) => fields.map((f) => (f.id === fieldId ? { ...f, paramId } : f));
+        return {
+          ...w,
+          shelves: {
+            columns: applyParam(w.shelves.columns),
+            rows: applyParam(w.shelves.rows),
+            color: applyParam(w.shelves.color),
+            size: applyParam(w.shelves.size),
+            shape: applyParam(w.shelves.shape),
+            detail: applyParam(w.shelves.detail),
+            tooltip: applyParam(w.shelves.tooltip),
+            playAxis: applyParam(w.shelves.playAxis),
           },
         };
       });
@@ -998,13 +1110,19 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
 
   // ── Chart data per widget ────────────────────────────────────────────────────
   const computeWidgetChartData = useCallback(
-    (widget: DashboardWidget) => {
+    (rawWidget: DashboardWidget) => {
+      const widget = resolveWidgetShelvesForParams(rawWidget, parameters);
       const source = dataRegistry.sources.find(
         (s) => s.id === widget.datasetId,
       );
-      const groupByField = widget.shelves.columns.find(
-        (f) => f.type === "dimension",
-      )?.id;
+      // Drill-down (treemap/matrix): when Columns holds 2+ dimension fields, they form an
+      // outer->inner hierarchy. drillPath (already-selected values at each shallower level)
+      // picks which level is actively grouped-by, and constrains rows to that branch — distinct
+      // from drill-through, which is a separate whole-page navigation (see DrillthroughContext).
+      const hierarchyDims = widget.shelves.columns.filter((f) => f.type === "dimension");
+      const drillPath = widget.drillPath ?? [];
+      const activeLevel = Math.min(drillPath.length, Math.max(hierarchyDims.length - 1, 0));
+      const groupByField = hierarchyDims[activeLevel]?.id;
       const measureFieldObjs = [
         ...widget.shelves.rows.filter((f) => f.type === "measure"),
         ...widget.shelves.columns.filter((f) => f.type === "measure"),
@@ -1016,7 +1134,15 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         return { chartData: [], measureKeys: measureFields, hasConfig: false };
       }
 
-      const conditions = effectiveConditionsFor(widget);
+      const drillConditions: FilterCondition[] = drillPath.slice(0, activeLevel).map((value, i) => ({
+        id: `__drilldown_${i}__`,
+        field: hierarchyDims[i].id,
+        fieldType: "dimension",
+        op: "in",
+        values: [value],
+        scope: "visual",
+      }));
+      const conditions = [...effectiveConditionsFor(widget), ...drillConditions];
 
       // No dimension in Columns — card/kpi/gauge have no Columns well at all
       // (single aggregate value/target over the whole dataset); row-level
@@ -1059,14 +1185,19 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         const shapeField = widget.shelves.shape[0];
         const detailField = widget.shelves.detail[0];
         const tooltipFields = widget.shelves.tooltip;
+        const playAxisField = widget.shelves.playAxis[0];
 
         // Tableau/Power BI semantics: any *dimension* on Color/Shape/Detail
         // raises the mark's level of detail. Color=Continent with nothing
         // else present aggregates every measure down to one mark per
         // continent (not one per raw row) — only an empty Color/Shape/Detail
-        // keeps the chart at true row-level, one mark per record.
+        // keeps the chart at true row-level, one mark per record. Play Axis
+        // (e.g. Year) is included the same way so each animation frame gets
+        // its own aggregated row, but it's tracked separately from the other
+        // three below since it must NEVER end up composited into a mark's
+        // identity/name — that would break frame-to-frame point continuity.
         const lodFieldsMap = new Map<string, Field>();
-        [colorField, shapeField, detailField].forEach((f) => {
+        [colorField, shapeField, detailField, playAxisField].forEach((f) => {
           if (f && f.type === "dimension") lodFieldsMap.set(f.id, f);
         });
         const lodFields = Array.from(lodFieldsMap.values());
@@ -1110,7 +1241,8 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                 ? g.keyParts[detailField.id]
                 : colorField && colorField.type === "dimension"
                   ? g.keyParts[colorField.id]
-                  : lodFields.map((f) => g.keyParts[f.id]).join(" / ");
+                  : lodFields.filter((f) => f.id !== playAxisField?.id).map((f) => g.keyParts[f.id]).join(" / ") ||
+                    g.keyParts[playAxisField?.id ?? ""];
               return { name, ...vals };
             });
           return { chartData, measureKeys: measureFields, hasConfig: true };
@@ -1250,7 +1382,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
 
       return { chartData: applyTopNFilters(chartData, conditions), measureKeys: measureFields, hasConfig: true };
     },
-    [datasetCache, aggregateCache, dataRegistry.sources, effectiveConditionsFor, calculatedFields],
+    [datasetCache, aggregateCache, dataRegistry.sources, effectiveConditionsFor, calculatedFields, parameters],
   );
 
   // computeWidgetChartData re-groups/re-aggregates a widget's full dataset —
@@ -1287,6 +1419,10 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         datasetId: widget.datasetId,
         shelves: widget.shelves,
         conditions: effectiveConditionsFor(widget),
+        // Included so a parameter-bound shelf field (Field.paramId) actually invalidates the
+        // cache when the parameter's current value changes, not just when shelves themselves do.
+        paramValues: parameters.map((p) => p.currentValue),
+        drillPath: widget.drillPath,
       });
       const cached = chartDataMemoRef.current.get(widget.id);
       if (
@@ -1302,7 +1438,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       chartDataMemoRef.current.set(widget.id, { fp, datasetCache, aggregateCache, calculatedFields, result });
       return result;
     },
-    [computeWidgetChartData, effectiveConditionsFor, datasetCache, aggregateCache, calculatedFields],
+    [computeWidgetChartData, effectiveConditionsFor, datasetCache, aggregateCache, calculatedFields, parameters],
   );
 
   // ── Export ──────────────────────────────────────────────────────────────────
@@ -1504,6 +1640,8 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                   onRemove={(id) => handleShelfRemove(slot.role, id)}
                   onChangeAgg={handleShelfAggChange}
                   acceptType={slot.acceptType}
+                  parameters={listParameters}
+                  onChangeParam={handleShelfParamChange}
                 />
               </div>
             ))}
@@ -1548,9 +1686,12 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
               source.connectionId &&
               source.tableRef;
             const isCursor = source?.access === "cursor";
-            const groupByField = widget.shelves.columns.find(
-              (f) => f.type === "dimension",
-            )?.id;
+            // Hierarchy-aware: with 2+ dimension fields on Columns, the active level is
+            // whichever one drillPath hasn't already selected a value for (see the identical
+            // derivation in computeWidgetChartData, which this must stay consistent with).
+            const hierarchyDims = widget.shelves.columns.filter((f) => f.type === "dimension");
+            const activeLevel = Math.min((widget.drillPath ?? []).length, Math.max(hierarchyDims.length - 1, 0));
+            const groupByField = hierarchyDims[activeLevel]?.id;
             const measureFields = [
               ...widget.shelves.rows
                 .filter((f) => f.type === "measure")
@@ -1586,9 +1727,11 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                 shapeField={widget.shelves.shape[0]?.id}
                 detailField={widget.shelves.detail[0]?.id}
                 tooltipFields={widget.shelves.tooltip.map((f) => f.id)}
+                playAxisField={widget.shelves.playAxis[0]?.id}
                 bookmarks={bookmarks}
                 onApplyBookmark={applyBookmark}
                 parameters={parameters}
+                onDrillUp={handleDrillUp}
               />
             );
           })}
@@ -1897,6 +2040,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                 bookmarks={bookmarks}
                 customBackground={selectedWidget?.customBackground}
                 onCustomBackgroundChange={updateCustomBackground}
+                parameters={parameters}
               />
             ) : (
               <FiltersShelf
@@ -1937,6 +2081,18 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           onCapture={captureBookmark}
           onDelete={deleteBookmark}
         />
+        <StoryPanel
+          stories={stories}
+          bookmarks={bookmarks}
+          onAdd={addStory}
+          onUpdate={updateStory}
+          onDelete={(id) => {
+            deleteStory(id);
+            if (activeStory?.storyId === id) setActiveStory(null);
+          }}
+          onUpdateBookmarkCaption={updateBookmarkCaption}
+          onPlay={playStory}
+        />
         {widgets.length > 0 && (
           <Button
             onClick={exportCanvas}
@@ -1947,6 +2103,51 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           </Button>
         )}
       </div>
+
+      {/* Story Player — appears while a story is playing; each Prev/Next replays
+          that step's bookmark (filters/cross-filter/slicer state) via applyBookmark. */}
+      {activeStory && (() => {
+        const story = stories.find((s) => s.id === activeStory.storyId);
+        if (!story) return null;
+        const bookmarkId = story.pointBookmarkIds[activeStory.stepIndex];
+        const bookmark = bookmarks.find((b) => b.id === bookmarkId);
+        return (
+          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 w-[min(90vw,32rem)] rounded-lg border border-studio-border bg-studio-panel shadow-xl px-4 py-2.5">
+            <div className="flex items-center gap-2 mb-1">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-primary">{story.name}</span>
+              <span className="text-[10px] text-muted-foreground ml-auto">
+                {activeStory.stepIndex + 1} / {story.pointBookmarkIds.length}
+              </span>
+              <button className="text-muted-foreground hover:text-foreground" onClick={() => setActiveStory(null)}>
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <p className="text-xs text-foreground/90 mb-2 min-h-[1.5em]">
+              {bookmark?.caption || <span className="italic text-muted-foreground">No caption for this step.</span>}
+            </p>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-6 text-[10px] px-2"
+                disabled={activeStory.stepIndex === 0}
+                onClick={() => goToStoryStep(activeStory.storyId, activeStory.stepIndex - 1)}
+              >
+                ← Prev
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-6 text-[10px] px-2"
+                disabled={activeStory.stepIndex >= story.pointBookmarkIds.length - 1}
+                onClick={() => goToStoryStep(activeStory.storyId, activeStory.stepIndex + 1)}
+              >
+                Next →
+              </Button>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

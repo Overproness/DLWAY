@@ -30,6 +30,10 @@ interface ChartAreaProps {
   detailField?: string | null;
   tooltipFields?: string[];
   parameters?: DashboardParameter[];
+  /** Treemap/matrix drill-down — see VisualChartConfig.drillDownEnabled. */
+  drillDownEnabled?: boolean;
+  /** Scatter Play Axis field (see VisualChartConfig.playAxisKey). */
+  playAxisField?: string | null;
 }
 
 // This document's CSP carries a per-request nonce (proxy.ts) that Next stamps onto its own
@@ -90,6 +94,7 @@ function buildD3Iframe(code: string, isDark = true): string {
   </div>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"${nonceAttr}></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"${nonceAttr}></script>
 <script${nonceAttr}>
 (function() {
   function render() {
@@ -215,6 +220,8 @@ export function ChartArea({
   detailField,
   tooltipFields,
   parameters = [],
+  drillDownEnabled = false,
+  playAxisField,
 }: ChartAreaProps) {
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === "dark";
@@ -239,15 +246,18 @@ export function ChartArea({
       sizeKey: sizeField ?? null,
       shapeKey: shapeField ?? null,
       detailKey: detailField ?? null,
+      playAxisKey: playAxisField ?? null,
       tooltipKeys: tooltipFields ?? [],
       labelKey: "name",
       barSize: marks.barSize,
       opacity: marks.opacity,
       showLabels: marks.showLabels,
+      showSecondaryLabel: marks.showSecondaryLabel,
       showTooltip: marks.showTooltip,
       isDark,
       palette: resolvedPalette,
       rawGroupByField: groupByField ?? null,
+      drillDownEnabled,
       title: applyParameterTemplate(marks.title, parameters),
       fontSize: marks.fontSize,
       xAxisTitle: applyParameterTemplate(marks.xAxisTitle, parameters),
@@ -258,7 +268,9 @@ export function ChartArea({
       columnSortOrder: marks.columnSortOrder,
       customColumnSortValues: marks.customColumnSortValues,
       smoothing: marks.smoothing,
-      bins: marks.bins,
+      bins: marks.binsParamId
+        ? Math.round(Number(parameters.find((p) => p.id === marks.binsParamId)?.currentValue ?? marks.bins ?? 12))
+        : marks.bins,
       showCenterTotal: marks.showCenterTotal,
       widgetId,
       titleColor: marks.titleColor,
@@ -268,13 +280,19 @@ export function ChartArea({
       displayUnit: marks.displayUnit,
       numberFormat: marks.numberFormat,
       referenceMarks: marks.referenceMarks,
+      annotations: marks.annotations,
+      zoomEnabled: marks.zoomEnabled,
       trendLine: marks.trendLine,
+      trendLineModel: marks.trendLineModel,
       movingAverageWindow: marks.movingAverageWindow,
       forecastPeriods: marks.forecastPeriods,
+      forecastModel: marks.forecastModel,
+      forecastConfidence: marks.forecastConfidence,
       conditionalFormat: marks.conditionalFormat,
       urlAction: marks.urlAction,
       clusterK: marks.clusterK,
       outlierStdev: marks.outlierStdev,
+      geoScope: marks.geoScope,
     };
 
     try {
@@ -310,6 +328,8 @@ export function ChartArea({
     detailField,
     tooltipFields,
     parameters,
+    drillDownEnabled,
+    playAxisField,
     isDark,
   ]);
 

@@ -1,12 +1,16 @@
 import { paletteSnippet, fmtSnippet, tooltipDiv, TEXT_DIM, TEXT_BRIGHT, BORDER } from "../shared/theme";
 import { applySortOrder } from "../shared/dataOps";
+import { geoTopologySnippet } from "../shared/geo";
 import type { ChartDataRow } from "../types";
 import type { SymbolMapChartConfig } from "./types";
 
-// No basemap/coastline data is bundled with the app, so this renders points
-// on a plain graticule (longitude/latitude grid) rather than a real map —
-// still an honest, useful "symbol map" in the Power BI sense (sized/colored
-// markers positioned by coordinate), just without tile imagery underneath.
+// Optionally draws a basemap outline (world countries or US states, from the same bundled
+// topology choropleth uses) behind the plotted points — off by default (cfg.geoScope unset),
+// since the lon/lat measures driving this chart aren't guaranteed to actually BE real-world
+// coordinates. When enabled, the basemap is projected through the SAME linear x/y scales the
+// points already use (via d3.geoTransform) rather than a separate geographic projection, so it
+// always lines up with wherever the data's own coordinate range happens to sit — including
+// data confined to one country/region, where a standard-fit projection would zoom out too far.
 export function buildSymbolMapCode(data: ChartDataRow[], cfg: SymbolMapChartConfig): string {
   const keyLon = cfg.measureKeys[0];
   if (!keyLon) return `// Symbol map needs at least one measure (longitude)`;
@@ -22,11 +26,13 @@ export function buildSymbolMapCode(data: ChartDataRow[], cfg: SymbolMapChartConf
   const op = (cfg.opacity ?? 90) / 100;
   const showLabels = cfg.showLabels ?? false;
   const showTooltip = cfg.showTooltip ?? true;
+  const geoScope = cfg.geoScope ?? null;
 
   return `
 ${paletteSnippet(cfg.palette)}
 ${fmtSnippet}
 ${showTooltip ? tooltipDiv : "const showTip=()=>{}; const hideTip=()=>{}; const tip={style:()=>tip};"}
+${geoScope ? geoTopologySnippet(geoScope) : ""}
 
 const data = ${JSON.stringify(data)};
 const keyLon = ${JSON.stringify(keyLon)};
@@ -51,7 +57,7 @@ const svg_ = d3.select(svg);
 svg_.selectAll("*").remove();
 svg_.append("text").attr("x", svgWidth / 2).attr("y", 14).attr("text-anchor", "middle")
   .style("font-size", "9px").style("fill", "${TEXT_DIM}")
-  .text(${JSON.stringify(cfg.title?.trim() || "Symbol map (coordinate plot — no basemap tiles bundled)")});
+  .text(${JSON.stringify(cfg.title?.trim() || (geoScope ? "Symbol map" : "Symbol map (coordinate plot — no basemap)"))});
 
 const g = svg_.append("g").attr("transform", \`translate(\${marginLeft},\${marginTop})\`);
 
@@ -61,6 +67,18 @@ const lonPad = (lonExtent[1] - lonExtent[0]) * 0.1 || 1;
 const latPad = (latExtent[1] - latExtent[0]) * 0.1 || 1;
 const x = d3.scaleLinear().domain([lonExtent[0] - lonPad, lonExtent[1] + lonPad]).range([0, w]);
 const y = d3.scaleLinear().domain([latExtent[0] - latPad, latExtent[1] + latPad]).range([h, 0]);
+
+${geoScope ? `
+// Basemap outline, drawn through the SAME x/y scales the points use (not a separate
+// geographic projection) so it always aligns with wherever this data's own lon/lat range is.
+const basemapProjection = d3.geoTransform({ point(lon, lat) { this.stream.point(x(lon), y(lat)); } });
+const basemapPath = d3.geoPath(basemapProjection);
+g.selectAll(".basemap-region").data(geoFeatures).join("path")
+  .attr("class", "basemap-region")
+  .attr("d", basemapPath)
+  .attr("fill", "rgba(148,163,184,0.06)")
+  .attr("stroke", "rgba(148,163,184,0.3)")
+  .attr("stroke-width", 0.6);` : ""}
 
 g.append("rect").attr("width", w).attr("height", h).attr("fill", "none").attr("stroke", "rgba(148,163,184,0.25)");
 g.append("g").attr("class", "graticule")
@@ -127,6 +145,6 @@ window.addEventListener("message", function(e) {
   }
 });
 
-svg_.attr("role", "img").attr("aria-label", \`Symbol map with \${points.length} points (no basemap tiles)\`);
+svg_.attr("role", "img").attr("aria-label", \`Symbol map with \${points.length} points${geoScope ? " and a basemap outline" : ""}\`);
 `.trim();
 }

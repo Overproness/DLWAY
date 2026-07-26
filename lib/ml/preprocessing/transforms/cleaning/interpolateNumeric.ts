@@ -1,0 +1,97 @@
+import type { Transform, DataFrame, TransformResult } from "../../types";
+import { registerTransform } from "../../registry";
+
+interface Params {
+  method: "linear" | "quadratic";
+  columns?: string[];
+}
+interface State { method: "linear" | "quadratic"; columns?: string[]; }
+
+/** Lagrange interpolation through 2 or 3 (index, value) points, evaluated at `at`. */
+function lagrangeAt(points: [number, number][], at: number): number {
+  let sum = 0;
+  for (let i = 0; i < points.length; i++) {
+    const [xi, yi] = points[i];
+    let term = yi;
+    for (let j = 0; j < points.length; j++) {
+      if (j === i) continue;
+      const [xj] = points[j];
+      term *= (at - xj) / (xi - xj);
+    }
+    sum += term;
+  }
+  return sum;
+}
+
+/** Indices of the `count` nearest non-null numeric entries to `at` (by row-index distance),
+ *  sorted back into ascending index order so the interpolation formula sees them left-to-right. */
+function nearestKnownIndices(values: (number | string | boolean | null)[], at: number, count: number): number[] {
+  const known: number[] = [];
+  for (let i = 0; i < values.length; i++) {
+    if (typeof values[i] === "number") known.push(i);
+  }
+  known.sort((a, b) => Math.abs(a - at) - Math.abs(b - at));
+  return known.slice(0, count).sort((a, b) => a - b);
+}
+
+function interpolateColumn(values: (number | string | boolean | null)[], method: "linear" | "quadratic"): { values: (number | string | boolean | null)[]; filled: number } {
+  const out = [...values];
+  let filled = 0;
+  const wantPoints = method === "quadratic" ? 3 : 2;
+  for (let i = 0; i < out.length; i++) {
+    if (out[i] != null) continue;
+    const neighborIdx = nearestKnownIndices(values, i, wantPoints);
+    if (neighborIdx.length === 0) continue; // no known values at all — nothing to interpolate from
+    if (neighborIdx.length === 1) {
+      out[i] = values[neighborIdx[0]] as number;
+      filled++;
+      continue;
+    }
+    const points: [number, number][] = neighborIdx.map((idx) => [idx, values[idx] as number]);
+    out[i] = lagrangeAt(points, i);
+    filled++;
+  }
+  return { values: out, filled };
+}
+
+const interpolateNumeric: Transform<Params, State> = {
+  id: "interpolate-numeric",
+  name: "Interpolation (Linear / Quadratic)",
+  category: "cleaning",
+  priority: 9,
+  description: "Fill missing numeric values by fitting a line (2 nearest known points) or a quadratic curve (3 nearest known points) through the surrounding data, by row position.",
+  workerRequired: false,
+  trainingOnly: false,
+  paramsSchema: {
+    properties: {
+      method: { type: "select", label: "Method", enum: ["linear", "quadratic"], default: "linear" },
+      columns: { type: "multiselect", label: "Columns (empty = all numeric)", default: [], columnRole: "input", acceptedColumnTypes: ["float64", "int64"] },
+    },
+    required: ["method"],
+  },
+
+  fit(_df: DataFrame, params: Params): State {
+    return { method: params.method, columns: params.columns };
+  },
+
+  transform(df: DataFrame, _params: Params, state: State): TransformResult {
+    const targets = state.columns?.length ? new Set(state.columns) : null;
+    let filledTotal = 0;
+    const columns = df.columns.map((col) => {
+      if (col.type !== "float64" && col.type !== "int64") return col;
+      if (targets && !targets.has(col.name)) return col;
+      const { values, filled } = interpolateColumn(col.values, state.method);
+      filledTotal += filled;
+      return { ...col, values };
+    });
+    return { df: { ...df, columns }, diagnostics: [`Filled ${filledTotal} value(s) via ${state.method} interpolation`] };
+  },
+
+  fitTransform(df: DataFrame, params: Params) {
+    const state = this.fit(df, params);
+    return { result: this.transform(df, params, state), state };
+  },
+};
+
+registerTransform(interpolateNumeric);
+export { interpolateNumeric };

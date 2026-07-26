@@ -31,6 +31,8 @@ export function buildStackedBar100Code(data: ChartDataRow[], cfg: StackedBar100C
     titleColor: cfg.titleColor,
     axisLabelColor: cfg.axisLabelColor,
     referenceMarks: cfg.referenceMarks,
+    annotations: cfg.annotations,
+    zoomEnabled: cfg.zoomEnabled,
     yAxisMin: cfg.yAxisMin,
     yAxisMax: cfg.yAxisMax,
     displayUnit: cfg.displayUnit,

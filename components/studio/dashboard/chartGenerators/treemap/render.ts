@@ -80,7 +80,7 @@ nodes.on("click", function(event, d) {
   selectedName = selectedName === d.data.name ? null : d.data.name;
   nodes.select("rect").attr("stroke", dd => dd.data.name === selectedName ? "${TEXT_BRIGHT}" : "#0f1117")
     .attr("stroke-width", dd => dd.data.name === selectedName ? 2.5 : 1.5);
-  __dlwayEmit("cross-filter", d.data.name);
+  __dlwayEmit(${cfg.drillDownEnabled ? `"drilldown"` : `"cross-filter"`}, d.data.name);
 });
 nodes.on("contextmenu", function(event, d) {
   event.preventDefault();

@@ -1,4 +1,4 @@
-import { fmtSnippet, paletteSnippet, TEXT_DIM, TEXT_BRIGHT, BORDER, PANEL_BG } from "../shared/theme";
+import { fmtSnippet, paletteSnippet, TEXT_DIM, TEXT_BRIGHT, BORDER, PANEL_BG, crossFilterEmitSnippet } from "../shared/theme";
 import { htmlRootSnippet } from "../shared/html";
 import { conditionalFormatSnippet } from "../shared/conditionalFormat";
 import { applySortOrder, applyColumnSortOrder } from "../shared/dataOps";
@@ -24,6 +24,7 @@ const data = ${JSON.stringify(data)};
 const keys = ${JSON.stringify(keys)};
 const showRowTotal = ${showRowTotal};
 ${conditionalFormatSnippet(cfg.conditionalFormat)}
+${crossFilterEmitSnippet(cfg.rawGroupByField, cfg.widgetId, cfg.urlAction)}
 
 ${htmlRootSnippet}
 root.style.height = "100%";
@@ -61,8 +62,22 @@ const grandTotal = d3.sum(colTotals);
 data.forEach((d, i) => {
   const tr = document.createElement("tr");
   tr.style.background = i % 2 === 0 ? "transparent" : "rgba(148,163,184,0.04)";
-  tr.addEventListener("mouseover", () => { tr.style.background = "rgba(99,102,241,0.12)"; });
-  tr.addEventListener("mouseout", () => { tr.style.background = i % 2 === 0 ? "transparent" : "rgba(148,163,184,0.04)"; });
+  tr.style.transition = "opacity .1s";
+  const restBg = i % 2 === 0 ? "transparent" : "rgba(148,163,184,0.04)";
+  // Highlight action: hovering one row (e.g. a Segment) tints it and dims every other row,
+  // so its full set of related column values (e.g. sub-categories) stand out together.
+  tr.addEventListener("mouseover", () => {
+    tbody.querySelectorAll("tr").forEach(r => { r.style.opacity = r === tr ? "1" : "0.35"; });
+    tr.style.background = "rgba(99,102,241,0.12)";
+  });
+  tr.addEventListener("mouseout", () => {
+    tbody.querySelectorAll("tr").forEach(r => { r.style.opacity = "1"; });
+    tr.style.background = restBg;
+  });
+  tr.style.cursor = "pointer";
+  tr.addEventListener("click", () => {
+    __dlwayEmit(${cfg.drillDownEnabled ? `"drilldown"` : `"cross-filter"`}, d.name);
+  });
 
   const nameTd = document.createElement("td");
   nameTd.textContent = d.name;

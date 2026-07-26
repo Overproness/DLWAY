@@ -75,7 +75,9 @@ export function resolveReferenceMarks(
     }
     const value = computeStat(data, measureKey, spec.type ?? "average", spec.value);
     const rounded = Math.round(value * 100) / 100;
-    const label = spec.label ? spec.label.replace("{value}", String(rounded)) : undefined;
+    // toLocaleString adds thousands separators (e.g. 71599 -> "71,599") so a label template
+    // like "Average Profit: {value}" reads the way Tableau/Power BI render it, not as a raw digit run.
+    const label = spec.label ? spec.label.replace("{value}", rounded.toLocaleString("en-US")) : undefined;
     return { id: spec.id, kind: "line", value, color: spec.color, label };
   });
 }

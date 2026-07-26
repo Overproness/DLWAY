@@ -6,6 +6,9 @@
 import type { ChartDataRow } from "../types";
 import { TEXT_DIM } from "./theme";
 
+export type TrendLineModel = "linear" | "polynomial2" | "polynomial3" | "exponential" | "logarithmic";
+export type ForecastModel = "linear" | "exponential-smoothing" | "moving-average";
+
 function linearRegression(values: number[]): { slope: number; intercept: number } {
   const n = values.length;
   if (n === 0) return { slope: 0, intercept: 0 };
@@ -22,9 +25,69 @@ function linearRegression(values: number[]): { slope: number; intercept: number 
   return { slope, intercept };
 }
 
-/** Trend-line values, one per data point, aligned to the same x positions. */
-export function computeTrendLine(data: ChartDataRow[], measureKey: string): number[] {
+/** Solves a small (n x n, n <= 4) linear system via Gaussian elimination with partial pivoting —
+ *  used for polynomial least-squares, where the "system" is the normal equations. */
+function solveLinearSystem(A: number[][], b: number[]): number[] {
+  const n = b.length;
+  const M = A.map((row, i) => [...row, b[i]]);
+  for (let col = 0; col < n; col++) {
+    let pivot = col;
+    for (let row = col + 1; row < n; row++) if (Math.abs(M[row][col]) > Math.abs(M[pivot][col])) pivot = row;
+    [M[col], M[pivot]] = [M[pivot], M[col]];
+    if (Math.abs(M[col][col]) < 1e-12) continue;
+    for (let row = 0; row < n; row++) {
+      if (row === col) continue;
+      const factor = M[row][col] / M[col][col];
+      for (let c = col; c <= n; c++) M[row][c] -= factor * M[col][c];
+    }
+  }
+  return M.map((row, i) => (Math.abs(row[i]) < 1e-12 ? 0 : row[n] / row[i]));
+}
+
+/** Least-squares polynomial fit of `values` (y) against index (x = 0..n-1), degree 2 or 3.
+ *  Builds and solves the normal equations XtX * coeffs = XtY directly (small, fixed-size
+ *  system — a full SVD/QR solver would be overkill for a degree-2/3 fit over a chart's points). */
+function polynomialRegression(values: number[], degree: 2 | 3): number[] {
+  const n = values.length;
+  const terms = degree + 1;
+  const XtX: number[][] = Array.from({ length: terms }, () => new Array(terms).fill(0));
+  const XtY: number[] = new Array(terms).fill(0);
+  for (let i = 0; i < n; i++) {
+    const powers = Array.from({ length: terms }, (_, p) => i ** p);
+    for (let r = 0; r < terms; r++) {
+      for (let c = 0; c < terms; c++) XtX[r][c] += powers[r] * powers[c];
+      XtY[r] += powers[r] * values[i];
+    }
+  }
+  return solveLinearSystem(XtX, XtY); // [c0, c1, c2, ...] for c0 + c1*x + c2*x^2 + ...
+}
+
+/** Trend-line values, one per data point, aligned to the same x positions. Non-linear models
+ *  fall back to a flat line at the series mean when the data can't support them (e.g. log/exp
+ *  need positive values), rather than producing NaN/Infinity points. */
+export function computeTrendLine(data: ChartDataRow[], measureKey: string, model: TrendLineModel = "linear"): number[] {
   const values = data.map((d) => Number(d[measureKey]) || 0);
+  const n = values.length;
+  const mean = values.reduce((s, v) => s + v, 0) / (n || 1);
+
+  if (model === "polynomial2" || model === "polynomial3") {
+    const coeffs = polynomialRegression(values, model === "polynomial2" ? 2 : 3);
+    return values.map((_, i) => coeffs.reduce((s, c, p) => s + c * i ** p, 0));
+  }
+  if (model === "exponential") {
+    if (values.some((v) => v <= 0)) return values.map(() => mean);
+    const { slope, intercept } = linearRegression(values.map((v) => Math.log(v)));
+    return values.map((_, i) => Math.exp(intercept + slope * i));
+  }
+  if (model === "logarithmic") {
+    const logX = values.map((_, i) => Math.log(i + 1));
+    const xMean = logX.reduce((s, v) => s + v, 0) / (n || 1);
+    let num = 0, den = 0;
+    for (let i = 0; i < n; i++) { num += (logX[i] - xMean) * (values[i] - mean); den += (logX[i] - xMean) ** 2; }
+    const slope = den === 0 ? 0 : num / den;
+    const intercept = mean - slope * xMean;
+    return values.map((_, i) => intercept + slope * Math.log(i + 1));
+  }
   const { slope, intercept } = linearRegression(values);
   return values.map((_, i) => slope * i + intercept);
 }
@@ -45,20 +108,59 @@ export interface ForecastResult {
   hi: number[];
 }
 
-/** Naive linear extrapolation of the last N points ± 1 stdev of residuals. */
-export function computeForecast(data: ChartDataRow[], measureKey: string, periods: number): ForecastResult {
+/** Projects `periods` values past the end of the series, plus a ± band scaled by
+ *  `confidenceMultiplier` × the residual stdev (1 = ~68% band, ~2 = ~95%, matching how
+ *  Tableau's forecast prediction-interval widths are commonly described).
+ *  - "linear": least-squares extrapolation (the original/default behavior).
+ *  - "moving-average": flat projection at the mean of the last min(5, n) points.
+ *  - "exponential-smoothing": simple (single) exponential smoothing, alpha = 0.3 — the
+ *    smoothed level is a flat forecast, which is standard SES behavior (no trend component). */
+export function computeForecast(
+  data: ChartDataRow[],
+  measureKey: string,
+  periods: number,
+  model: ForecastModel = "linear",
+  confidenceMultiplier = 1,
+): ForecastResult {
   const values = data.map((d) => Number(d[measureKey]) || 0);
-  const { slope, intercept } = linearRegression(values);
   const n = values.length;
-  const residuals = values.map((v, i) => v - (slope * i + intercept));
+
+  let project: (stepsAhead: number) => number;
+  let residuals: number[];
+
+  if (model === "moving-average") {
+    const windowSize = Math.min(5, n) || 1;
+    const level = values.slice(-windowSize).reduce((s, v) => s + v, 0) / windowSize;
+    project = () => level;
+    residuals = values.map(() => 0);
+    // Residuals against the SAME rolling window the forecast uses, so the confidence band
+    // reflects how much the series actually varies within that window rather than being zero.
+    for (let i = 0; i < n; i++) {
+      const start = Math.max(0, i - windowSize + 1);
+      const slice = values.slice(start, i + 1);
+      const localMean = slice.reduce((s, v) => s + v, 0) / slice.length;
+      residuals[i] = values[i] - localMean;
+    }
+  } else if (model === "exponential-smoothing") {
+    const alpha = 0.3;
+    let level = values[0] ?? 0;
+    const smoothed: number[] = [level];
+    for (let i = 1; i < n; i++) { level = alpha * values[i] + (1 - alpha) * level; smoothed.push(level); }
+    project = () => level;
+    residuals = values.map((v, i) => v - smoothed[i]);
+  } else {
+    const { slope, intercept } = linearRegression(values);
+    project = (stepsAhead: number) => slope * (n - 1 + stepsAhead) + intercept;
+    residuals = values.map((v, i) => v - (slope * i + intercept));
+  }
+
   const variance = residuals.reduce((s, r) => s + r * r, 0) / (n || 1);
-  const stdev = Math.sqrt(variance);
+  const stdev = Math.sqrt(variance) * confidenceMultiplier;
   const fVals: number[] = [];
   const lo: number[] = [];
   const hi: number[] = [];
   for (let i = 1; i <= periods; i++) {
-    const idx = n - 1 + i;
-    const v = slope * idx + intercept;
+    const v = project(i);
     fVals.push(v);
     lo.push(v - stdev);
     hi.push(v + stdev);

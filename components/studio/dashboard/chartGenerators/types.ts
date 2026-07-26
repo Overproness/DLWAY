@@ -1,6 +1,9 @@
 // dashboard/chartGenerators/types.ts
 // Shared types for all D3 chart generators in visual mode.
 import type { ReferenceLineSpec } from "./shared/referenceLines";
+import type { AnnotationSpec } from "./shared/annotations";
+import type { TrendLineModel, ForecastModel } from "./shared/trend";
+import type { GeoScope } from "./shared/geo";
 import type { DisplayUnit, NumberFormatKind } from "./shared/format";
 import type { ConditionalFormatConfig } from "./shared/conditionalFormat";
 
@@ -11,11 +14,14 @@ export interface VisualChartConfig {
   sizeKey?: string | null;     // optional measure for bubble size
   shapeKey?: string | null;    // optional dimension for marker shape (scatter)
   detailKey?: string | null;   // optional dimension for real point names/granularity without encoding
+  playAxisKey?: string | null; // scatter: animate over this dimension's distinct sorted values
   tooltipKeys?: string[];      // optional extra fields appended to the tooltip only
   labelKey?: string | null;    // optional label dimension
   barSize?: number;
   opacity?: number;            // 0–100
   showLabels?: boolean;
+  /** bar/column only: append the 2nd measure key's formatted value to the label. */
+  showSecondaryLabel?: boolean;
   showTooltip?: boolean;
   isDark?: boolean;
   palette?: string[];
@@ -61,12 +67,19 @@ export interface VisualChartConfig {
   numberFormat?: NumberFormatKind;
   /** Constant/average/min/max reference lines + shaded bands. */
   referenceMarks?: ReferenceLineSpec[];
-  /** Linear-regression trend line overlay for the first measure (line chart). */
+  /** Point annotations — a marker + callout label pinned to one category's value. */
+  annotations?: AnnotationSpec[];
+  /** Adds a bottom-pinned zoom/scroll slider once the chart is wider than its tile. */
+  zoomEnabled?: boolean;
+  /** Trend line overlay for the first measure (line chart). */
   trendLine?: boolean;
+  trendLineModel?: TrendLineModel;
   /** Rolling-window mean overlay for the first measure; 0/undefined = off. */
   movingAverageWindow?: number;
-  /** Naive linear extrapolation past the last point, ± 1 stdev band; 0/undefined = off. */
+  /** Forecast projection past the last point, ± confidence band; 0/undefined = off. */
   forecastPeriods?: number;
+  forecastModel?: ForecastModel;
+  forecastConfidence?: number;
   /** Cell background rule for table/matrix/highlight-table. */
   conditionalFormat?: ConditionalFormatConfig;
   /** Templated URL opened on mark click instead of cross-filtering, e.g. "https://example.com/{field}". */
@@ -76,6 +89,12 @@ export interface VisualChartConfig {
   /** Scatter: auto-label + ring points where the Y (or X, if no Y) value falls
    *  outside mean ± N·stdev. 0/undefined = off. */
   outlierStdev?: number;
+  /** Choropleth/symbol-map basemap — which bundled topology to render regions/outlines from. */
+  geoScope?: GeoScope;
+  /** Treemap/matrix: Columns holds 2+ dimension fields (a hierarchy) and there's a level below
+   *  the one currently shown — a click should drill down (emit "drilldown") instead of
+   *  cross-filtering. Computed in CanvasWidget.tsx, which has the widget's shelves + drillPath. */
+  drillDownEnabled?: boolean;
 }
 
 export interface ChartDataRow {
