@@ -2039,7 +2039,25 @@ export function DataHubView({
       setHeaders([]);
       setRows([]);
     }
-    if (asset) removeAsset(asset.id);
+    // PrepFlow pipelines saved against this dataset (see PrepFlowPanel's handleSave) are their
+    // own "prepFlow" project assets, linked only via metadata.artifact.inputDatasetId — not
+    // through the normal inputs/outputs lineage edges removeAsset() already scrubs. Left alone
+    // they'd sit in the project manifest (localStorage) forever, pointing at a dataset id that no
+    // longer exists and can never run again. Same UI already surfaces these as "Linked Pipelines"
+    // (see linkedPipelines/linkedPipelineCountForFile above) — deleting the dataset now deletes
+    // them too instead of leaking orphaned entries.
+    if (asset) {
+      projectAssets
+        .filter((candidate) => {
+          if (candidate.type !== "prepFlow") return false;
+          const artifact = candidate.metadata?.artifact as
+            | { inputDatasetId?: string }
+            | undefined;
+          return artifact?.inputDatasetId === asset.id;
+        })
+        .forEach((pipeline) => removeAsset(pipeline.id));
+      removeAsset(asset.id);
+    }
     onDataRegistryChange((prev) => {
       const sources = prev.sources.filter(
         (s) => !(s.name === name && s.folderPath === folder),
