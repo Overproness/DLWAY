@@ -6,7 +6,6 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -18,7 +17,6 @@ import { verifyTwoFactor, userFromToken } from "@/lib/auth";
 import { toast } from "sonner";
 
 const Login = () => {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -46,7 +44,15 @@ const Login = () => {
         return;
       }
 
-      router.push("/studio");
+      // Hard navigation, not router.push: the refresh-token cookie was just
+      // set by the login response, and proxy.ts's redirect-when-authenticated
+      // check needs a real request to see it. A soft client-side transition
+      // can reuse a stale prefetched/cached RSC payload for "/studio" fetched
+      // before login (e.g. from a <Link> elsewhere), which never re-runs the
+      // proxy check — the nav then silently stalls and the button spins
+      // forever, forcing a manual URL retype. window.location.href always
+      // goes through proxy.ts fresh (matches the Google OAuth button below).
+      window.location.href = "/studio";
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login failed.");
       setLoading(false);
@@ -76,7 +82,7 @@ const Login = () => {
       await useAccountStore.getState().fetchProfile();
 
       toast.success("Signed in successfully");
-      router.push("/studio");
+      window.location.href = "/studio";
     } catch (err) {
       setTwoFactorError(
         err instanceof Error ? err.message : "Invalid verification code.",
