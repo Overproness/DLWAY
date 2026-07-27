@@ -6,7 +6,6 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -15,7 +14,6 @@ import { ArrowRight, Github, Chrome, Loader2 } from "lucide-react";
 import { useAccountStore } from "@/lib/account-store";
 
 const SignUp = () => {
-  const router = useRouter();
   const signUp     = useAccountStore((s) => s.signUp);
   const loading    = useAccountStore((s) => s.loading);
   const error      = useAccountStore((s) => s.error);
@@ -29,7 +27,9 @@ const SignUp = () => {
     clearError();
     try {
       await signUp(name, email, password);
-      router.push("/studio");
+      // Hard navigation — see app/login/page.tsx for why router.push is
+      // unreliable right after the auth cookie is set.
+      window.location.href = "/studio";
     } catch {
       // error is already set in the store — no extra handling needed
     }

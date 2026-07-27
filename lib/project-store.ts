@@ -338,7 +338,9 @@ function mutateProject(
 ) {
   const id = projectId || getActiveProjectId();
   if (!id) return null;
-  const project = loadProject(id);
+  // Read-only lookup on purpose: a stale/deleted active project id must not
+  // resurrect a phantom manifest just because something tried to write to it.
+  const project = readManifest(id);
   if (!project) return null;
   mutate(project);
   return writeManifest(project);
@@ -410,9 +412,19 @@ export function loadProject(projectId: string): StudioProject | null {
   return readManifest(projectId) || ensureProject(projectId, sessionName(projectId));
 }
 
+/**
+ * Reads the currently active project *without* creating one. Intentionally
+ * does not fall back to `loadProject`'s get-or-create behavior: the Studio
+ * shell's project-gating (see UNGATED_VIEWS in app/studio/page.tsx) relies on
+ * this returning null when the active project id points at a manifest that
+ * no longer exists (deleted project, corrupted/cleared storage, or a
+ * disk-backed project whose folder was never actually opened this session) —
+ * otherwise every gated view would silently unlock against a fabricated,
+ * empty, unsaved project.
+ */
 export function getActiveProject(): StudioProject | null {
   const id = getActiveProjectId();
-  return id ? loadProject(id) : null;
+  return id ? readManifest(id) : null;
 }
 
 export function saveProject(project: StudioProject): StudioProject {
@@ -447,7 +459,7 @@ export function getAsset(
   projectId?: string,
 ): ProjectAsset | null {
   return (
-    (projectId ? loadProject(projectId) : getActiveProject())?.assets[assetId] ||
+    (projectId ? readManifest(projectId) : getActiveProject())?.assets[assetId] ||
     null
   );
 }
@@ -456,14 +468,14 @@ export function getAssetsByType(
   type: ProjectAssetType,
   projectId?: string,
 ): ProjectAsset[] {
-  const project = projectId ? loadProject(projectId) : getActiveProject();
+  const project = projectId ? readManifest(projectId) : getActiveProject();
   return Object.values(project?.assets || {})
     .filter((asset) => asset.type === type)
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 export function getProjectAssets(projectId?: string): ProjectAsset[] {
-  const project = projectId ? loadProject(projectId) : getActiveProject();
+  const project = projectId ? readManifest(projectId) : getActiveProject();
   return Object.values(project?.assets || {}).sort(
     (a, b) => b.updatedAt - a.updatedAt,
   );
@@ -619,7 +631,7 @@ export function markDependentsStale(
 }
 
 export function exportProjectManifest(projectId?: string): string | null {
-  const project = projectId ? loadProject(projectId) : getActiveProject();
+  const project = projectId ? readManifest(projectId) : getActiveProject();
   return project ? JSON.stringify(project, null, 2) : null;
 }
 
@@ -740,7 +752,7 @@ export function renameProject(id: string, name: string): SavedSession | null {
     updatedAt: Date.now(),
   };
   saveProjectList([updated, ...projects.filter((project) => project.id !== id)]);
-  const project = loadProject(id);
+  const project = readManifest(id);
   if (project) writeManifest({ ...project, name });
   notifyProjectsChanged();
   return updated;
