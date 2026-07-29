@@ -4,7 +4,7 @@
 // zone; clicking an existing chip opens a popover to configure operator +
 // values. Scope itself is fixed by which zone the field was dropped into —
 // to change scope, remove the chip and drop it in a different zone.
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -56,7 +56,14 @@ function FilterChip({
   onRemove: (id: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const distinct = condition.fieldType === "dimension" ? getDistinctValues(records, condition.field) : [];
+  // Full-dataset scan (getDistinctValues) — memoized so it only re-runs when
+  // the bound dataset or the filtered field actually changes, not on every
+  // unrelated re-render of this chip (matches SlicerWidget's own handling of
+  // the identical computation).
+  const distinct = useMemo(
+    () => (condition.fieldType === "dimension" ? getDistinctValues(records, condition.field) : []),
+    [condition.fieldType, condition.field, records],
+  );
 
   const summary = (() => {
     switch (condition.op) {
@@ -78,11 +85,13 @@ function FilterChip({
       <PopoverTrigger asChild>
         <Badge
           variant="outline"
-          className="text-[10px] h-6 gap-1 cursor-pointer bg-accent/10 border-accent/30 text-accent"
+          className="text-[10px] h-6 gap-1 cursor-pointer bg-accent/10 border-accent/30 text-accent max-w-[11rem]"
         >
-          {condition.field}: {summary}
+          <span className="truncate min-w-0" title={`${condition.field}: ${summary}`}>
+            {condition.field}: {summary}
+          </span>
           <X
-            className="h-2.5 w-2.5 cursor-pointer hover:text-destructive transition-colors"
+            className="h-2.5 w-2.5 cursor-pointer hover:text-destructive transition-colors shrink-0"
             onClick={(e) => {
               e.stopPropagation();
               onRemove(condition.id);

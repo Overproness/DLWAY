@@ -38,7 +38,7 @@ export function DatasetBrowserPanel({ activeDataset, onOpenDataHub }: DatasetBro
   const attachedSet = useMemo(() => new Set(attachedDatasetIds), [attachedDatasetIds]);
 
   return (
-    <aside className="flex w-60 flex-shrink-0 flex-col border-r border-studio-border bg-studio-sidebar">
+    <aside className="flex w-full h-full flex-col bg-studio-sidebar">
       <Tabs defaultValue="datasets" className="flex min-h-0 flex-1 flex-col">
         <TabsList className="mx-2 mt-2 w-fit">
           <TabsTrigger value="datasets" className="text-xs">Datasets</TabsTrigger>

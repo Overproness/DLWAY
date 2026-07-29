@@ -30,7 +30,7 @@ export function ApprovalCard({
 
       {isDiff && <DiffView hunks={detail} />}
       {isCode && (
-        <pre className="text-[10.5px] font-mono px-2 py-1.5 whitespace-pre-wrap max-h-48 overflow-y-auto">
+        <pre className="text-[10.5px] font-mono px-2 py-1.5 whitespace-pre-wrap max-h-48 overflow-y-auto overflow-x-auto">
           {(detail as { code: string }).code}
         </pre>
       )}
@@ -59,17 +59,17 @@ export function ApprovalCard({
           </div>
         </div>
       ) : (
-        <div className="flex gap-1.5 p-2">
+        <div className="flex flex-wrap gap-1.5 p-2">
           <Button size="sm" className="h-6 text-[10px] px-2 bg-primary" onClick={() => onDecision({ allow: true })}>
             Allow
           </Button>
           <Button
             size="sm"
             variant="secondary"
-            className="h-6 text-[10px] px-2"
+            className="h-6 text-[10px] px-2 max-w-full"
             onClick={() => onDecision({ allow: true, always: true })}
           >
-            Always allow {request.tool}
+            <span className="truncate min-w-0">Always allow {request.tool}</span>
           </Button>
           <Button size="sm" variant="outline" className="h-6 text-[10px] px-2" onClick={() => setRejecting(true)}>
             Reject

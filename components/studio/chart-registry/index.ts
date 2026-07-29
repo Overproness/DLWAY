@@ -306,6 +306,14 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     description: "Heatmap overlay on a geographic base.",
     comingSoon: true,
   },
+  {
+    key: "azure-maps",
+    label: "Azure Map",
+    category: "geographic",
+    templateKey: "azure_map",
+    iconName: "azure-maps",
+    description: "Interactive, pannable/zoomable basemap with Bubble and Heat map layers.",
+  },
 
   // ── KPI ────────────────────────────────────────────────────────────────────
   {

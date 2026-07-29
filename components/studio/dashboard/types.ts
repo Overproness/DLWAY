@@ -157,6 +157,8 @@ export interface MarksConfig {
   colorVisionMode?: ColorVisionMode;
   /** Choropleth/symbol-map: which bundled basemap topology to render — default "world". */
   geoScope?: GeoScope;
+  /** Azure Map: which layer to render on the interactive tile basemap — default "bubble". */
+  azureMapLayer?: "bubble" | "heatmap";
   /** Overrides the auto-computed value-axis domain (Power BI's fixed axis min/max). */
   yAxisMin?: number;
   yAxisMax?: number;
@@ -191,9 +193,14 @@ export interface MarksConfig {
   buttonBookmarkId?: string;
   /** Scatter: color points by k-means cluster (over x/y) instead of a Color field; 0/undefined = off. */
   clusterK?: number;
+  /** Scatter: when clusterK is active, also mark each cluster's centroid with a distinct symbol. */
+  showClusterCentroids?: boolean;
   /** Scatter: auto-label + ring points where the Y (or X, if no Y) value falls
    *  outside mean ± N·stdev. 0/undefined = off. */
   outlierStdev?: number;
+  /** Histogram: overlay a fitted Gaussian (normal) PDF curve, scaled so its area matches the
+   *  histogram's total count — the standard "does this look normally distributed" EDA check. */
+  showGaussianOverlay?: boolean;
 }
 
 export interface DashboardWidget {

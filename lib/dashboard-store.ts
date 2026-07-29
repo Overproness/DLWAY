@@ -18,6 +18,7 @@ import type {
   DashboardParameter,
   CalculatedField,
 } from "@/components/studio/dashboard/types";
+import { createShelfState } from "@/components/studio/dashboard/types";
 import { getActiveProjectId, getAsset, upsertAsset } from "@/lib/project-store";
 
 // Dashboard.tsx models a single dashboard (multiple pages within it) per
@@ -48,13 +49,32 @@ function isDashboardDocument(value: unknown): value is DashboardDocument {
   );
 }
 
+/** Merges a persisted widget's shelves over the current ShelfState shape. A document saved
+ *  before a shelf role existed (e.g. playAxis, added for the animated-scatter feature) round-trips
+ *  through JSON with that key simply absent — every renderer that reads widget.shelves.<role>[0]
+ *  (Dashboard.tsx, ChartArea.tsx, chartGenerators/*) assumes the array is always there and throws
+ *  "Cannot read properties of undefined" otherwise. Spreading the widget's own shelves last means
+ *  any role it does have still wins; only genuinely missing roles fall back to []. */
+function normalizeDashboardDocument(doc: DashboardDocument): DashboardDocument {
+  return {
+    ...doc,
+    pages: doc.pages.map((page) => ({
+      ...page,
+      widgets: page.widgets.map((widget) => ({
+        ...widget,
+        shelves: { ...createShelfState(), ...widget.shelves },
+      })),
+    })),
+  };
+}
+
 /** Loads the persisted dashboard for a project, or null if none was ever saved. */
 export function loadDashboardDocument(projectId?: string): DashboardDocument | null {
   const id = projectId || getActiveProjectId();
   if (!id) return null;
   const asset = getAsset(DASHBOARD_ASSET_ID, id);
   const doc = asset?.metadata?.document;
-  return isDashboardDocument(doc) ? doc : null;
+  return isDashboardDocument(doc) ? normalizeDashboardDocument(doc) : null;
 }
 
 /**

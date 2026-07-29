@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { memo, useState } from "react";
 import { ChevronRight, ListTodo, Circle, CircleDot, CheckCircle2 } from "lucide-react";
 import type { TodoItem } from "@/lib/copilot/types";
 
@@ -10,7 +10,9 @@ const STATUS_ICON: Record<TodoItem["status"], React.ReactNode> = {
   done: <CheckCircle2 className="h-2.5 w-2.5 text-emerald-500" />,
 };
 
-export function TodoPanel({ todos }: { todos: TodoItem[] }) {
+// Memoized: same rationale as the other per-block transcript components —
+// bails out unless this panel's own `todos` array actually changed.
+export const TodoPanel = memo(function TodoPanel({ todos }: { todos: TodoItem[] }) {
   const [collapsed, setCollapsed] = useState(false);
   if (todos.length === 0) return null;
   const done = todos.filter((t) => t.status === "done").length;
@@ -43,4 +45,4 @@ export function TodoPanel({ todos }: { todos: TodoItem[] }) {
       )}
     </div>
   );
-}
+});

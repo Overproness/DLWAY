@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { memo, useState } from "react";
 import { ChevronRight, Loader2, Check, X, Ban, Users } from "lucide-react";
 import type { UISubagentBlock } from "./transcript-types";
 import { MarkdownMessage } from "./MarkdownMessage";
@@ -12,7 +12,8 @@ const STATUS_ICON: Record<UISubagentBlock["status"], React.ReactNode> = {
   aborted: <Ban className="h-2.5 w-2.5 text-muted-foreground" />,
 };
 
-export function SubagentCard({ block }: { block: UISubagentBlock }) {
+// Memoized: same rationale as ToolCallCard — one per transcript block.
+export const SubagentCard = memo(function SubagentCard({ block }: { block: UISubagentBlock }) {
   const [expanded, setExpanded] = useState(false);
 
   return (
@@ -23,8 +24,8 @@ export function SubagentCard({ block }: { block: UISubagentBlock }) {
       >
         <ChevronRight className={`h-2.5 w-2.5 shrink-0 transition-transform ${expanded ? "rotate-90" : ""}`} />
         <Users className="h-2.5 w-2.5 text-muted-foreground shrink-0" />
-        <span className="text-[11px] font-medium text-foreground">{block.label}</span>
-        <span className="text-[10px] text-muted-foreground truncate">{block.prompt}</span>
+        <span className="text-[11px] font-medium text-foreground truncate min-w-0 max-w-[10rem]" title={block.label}>{block.label}</span>
+        <span className="text-[10px] text-muted-foreground truncate min-w-0 flex-1" title={block.prompt}>{block.prompt}</span>
         <span className="ml-auto shrink-0">{STATUS_ICON[block.status]}</span>
       </button>
       {expanded && block.result && (
@@ -34,4 +35,4 @@ export function SubagentCard({ block }: { block: UISubagentBlock }) {
       )}
     </div>
   );
-}
+});

@@ -41,6 +41,7 @@ import { matrix } from "./matrix";
 import { highlightTable } from "./highlight-table";
 
 import { symbolMap } from "./symbol-map";
+import { azureMaps } from "./azure-maps";
 
 import { smartNarrative } from "./smart-narrative";
 import { wordCloud } from "./word-cloud";
@@ -100,7 +101,7 @@ const generatorMap: Record<string, ChartGenerator> = {
   "polygon-map": stubs.polygonMap,
 
   "shape-map": stubs.shapeMap,
-  "azure-maps": stubs.azureMaps,
+  "azure-maps": azureMaps,
   "key-influencers": stubs.keyInfluencers,
   "qa-visual": stubs.qaVisual,
   "smart-narrative": smartNarrative,

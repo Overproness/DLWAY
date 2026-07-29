@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { HardDrive, Trash2, X, AlertTriangle, RefreshCw } from "lucide-react";
+import { HardDrive, Trash2, X, AlertTriangle, RefreshCw, Sparkles } from "lucide-react";
 import { listBlobs, deleteBlob, type BlobEntry } from "@/lib/dataHub/storage";
 import { getStorageEstimate, isNearQuota, type StorageEstimate } from "@/lib/dataHub/quota";
+import { sweepOrphanedBlobs } from "@/lib/project-store";
 import { useToast } from "@/hooks/use-toast";
 import {
   AlertDialog,
@@ -37,6 +38,8 @@ export function StorageManager({ open, onClose }: { open: boolean; onClose: () =
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<BlobEntry | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [sweeping, setSweeping] = useState(false);
+  const [sweepConfirmOpen, setSweepConfirmOpen] = useState(false);
   const { toast } = useToast();
 
   const refresh = useCallback(async () => {
@@ -74,6 +77,36 @@ export function StorageManager({ open, onClose }: { open: boolean; onClose: () =
     [toast],
   );
 
+  // Finds and removes every OPFS blob no saved project's assets reference anymore — the general
+  // fix for a class of bug this app has hit more than once: a blob key silently dropped from a
+  // reconstructed dataset's metadata (see lib/project-store.ts's sweepOrphanedBlobs) leaks
+  // permanently, since no future *correctly-written* deletion path can find a reference that was
+  // already lost by the time it runs. This is the one path that can still find and remove it —
+  // it works from "what actually exists" against "what's actually still referenced," not from
+  // trusting any single dataset's own (possibly already-incomplete) metadata.
+  const handleSweep = useCallback(async () => {
+    setSweeping(true);
+    try {
+      const { deletedKeys, freedBytes, failedKeys } = await sweepOrphanedBlobs();
+      await refresh();
+      if (deletedKeys.length === 0) {
+        toast({ title: "Nothing to clean up", description: "No orphaned files were found." });
+      } else {
+        toast({
+          title: `Removed ${deletedKeys.length} orphaned file${deletedKeys.length === 1 ? "" : "s"}`,
+          description: `Freed ${formatBytes(freedBytes)}.${failedKeys.length ? ` ${failedKeys.length} couldn't be removed.` : ""}`,
+        });
+      }
+    } catch (err) {
+      toast({
+        title: "Clean-up failed",
+        description: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setSweeping(false);
+    }
+  }, [toast, refresh]);
+
   if (!open) return null;
 
   const loading = blobs === null && !loadError;
@@ -89,9 +122,20 @@ export function StorageManager({ open, onClose }: { open: boolean; onClose: () =
             <HardDrive className="h-4 w-4 text-primary" />
             <span className="text-sm font-semibold">Local Storage</span>
           </div>
-          <button onClick={onClose} className="flex h-7 w-7 items-center justify-center rounded hover:bg-muted">
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => setSweepConfirmOpen(true)}
+              disabled={sweeping || loading}
+              title="Remove files no dataset references anymore"
+              className="flex items-center gap-1.5 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              {sweeping ? "Cleaning up…" : "Clean up orphaned files"}
+            </button>
+            <button onClick={onClose} className="flex h-7 w-7 items-center justify-center rounded hover:bg-muted">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         <div className="border-b border-studio-border p-4">
@@ -189,6 +233,31 @@ export function StorageManager({ open, onClose }: { open: boolean; onClose: () =
               className={buttonVariants({ variant: "destructive" })}
             >
               Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={sweepConfirmOpen} onOpenChange={setSweepConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Clean up orphaned files?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Removes every file here that no dataset in any of your saved projects references
+              anymore. Files still in use by a dataset — including datasets in projects other than
+              the one you have open — are left alone. This can&apos;t be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                setSweepConfirmOpen(false);
+                void handleSweep();
+              }}
+              className={buttonVariants({ variant: "destructive" })}
+            >
+              Clean up
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

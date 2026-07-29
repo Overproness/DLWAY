@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { Loader2, Sparkles, RotateCcw, Plug } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -132,6 +132,18 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
   const abortControllerRef = useRef<AbortController | null>(null);
   const checkpointsRef = useRef<Map<string, TurnCheckpoint>>(new Map());
   const scrollRef = useRef<HTMLDivElement>(null);
+  // Text/thinking deltas arrive in many small chunks per second — flushing a
+  // setTurns() per chunk re-renders the ENTIRE turn list (every earlier tool
+  // call/diff/subagent card in the conversation, not just the streaming
+  // block), the same class of bug fixed in BuilderCanvas's node-drag path.
+  // ChatMode already coalesces its own stream into one rAF-scheduled flush
+  // per frame; runTurn below mirrors that for onTextDelta/onThinkingDelta.
+  const streamFlushRafRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (streamFlushRafRef.current !== null) cancelAnimationFrame(streamFlushRafRef.current);
+    };
+  }, []);
 
   const notify = useCallback((message: string, kind: NotifyKind) => {
     if (kind === "error") toast.error(message);
@@ -254,6 +266,41 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
       let activeThinkingId: string | null = null;
       const toolStart = new Map<string, number>();
 
+      // Coalesced text/thinking delta buffers — see streamFlushRafRef above.
+      let pendingTextId: string | null = null;
+      let pendingText = "";
+      let pendingThinkingId: string | null = null;
+      let pendingThinking = "";
+      const flushPendingDeltas = () => {
+        if (streamFlushRafRef.current !== null) {
+          cancelAnimationFrame(streamFlushRafRef.current);
+          streamFlushRafRef.current = null;
+        }
+        if (pendingTextId && pendingText) {
+          const id = pendingTextId;
+          const delta = pendingText;
+          pendingText = "";
+          updateAssistantBlocks(assistantTurnId, (blocks) =>
+            blocks.map((b) => (b.kind === "text" && b.id === id ? { ...b, text: b.text + delta } : b)),
+          );
+        }
+        if (pendingThinkingId && pendingThinking) {
+          const id = pendingThinkingId;
+          const delta = pendingThinking;
+          pendingThinking = "";
+          updateAssistantBlocks(assistantTurnId, (blocks) =>
+            blocks.map((b) => (b.kind === "thinking" && b.id === id ? { ...b, text: b.text + delta } : b)),
+          );
+        }
+      };
+      const scheduleFlush = () => {
+        if (streamFlushRafRef.current !== null) return;
+        streamFlushRafRef.current = requestAnimationFrame(() => {
+          streamFlushRafRef.current = null;
+          flushPendingDeltas();
+        });
+      };
+
       const onPrompt = (req: PermissionRequest): Promise<PermissionDecision> => {
         if (req.tool !== "exit_plan" && Array.isArray(req.detail) && req.toolCallId) {
           const toolCallId = req.toolCallId;
@@ -337,10 +384,9 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
             const id = activeTextId;
             updateAssistantBlocks(assistantTurnId, (blocks) => [...blocks, { kind: "text", id, text, streaming: true }]);
           } else {
-            const id = activeTextId;
-            updateAssistantBlocks(assistantTurnId, (blocks) =>
-              blocks.map((b) => (b.kind === "text" && b.id === id ? { ...b, text: b.text + text } : b)),
-            );
+            pendingTextId = activeTextId;
+            pendingText += text;
+            scheduleFlush();
           }
         },
         onThinkingDelta(text) {
@@ -349,13 +395,13 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
             const id = activeThinkingId;
             updateAssistantBlocks(assistantTurnId, (blocks) => [...blocks, { kind: "thinking", id, text, streaming: true }]);
           } else {
-            const id = activeThinkingId;
-            updateAssistantBlocks(assistantTurnId, (blocks) =>
-              blocks.map((b) => (b.kind === "thinking" && b.id === id ? { ...b, text: b.text + text } : b)),
-            );
+            pendingThinkingId = activeThinkingId;
+            pendingThinking += text;
+            scheduleFlush();
           }
         },
         onToolCallStart(id, name) {
+          flushPendingDeltas();
           activeTextId = null;
           activeThinkingId = null;
           toolStart.set(id, Date.now());
@@ -385,12 +431,14 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
           recordApiRequest();
         },
         onTurnComplete(summary) {
+          flushPendingDeltas();
           updateAssistantBlocks(assistantTurnId, (blocks) => [
             ...blocks,
             { kind: "summary", usage: summary.usage, cost: summary.cost, iterations: summary.iterations, model: summary.cost.modelId },
           ]);
         },
         onError(message) {
+          flushPendingDeltas();
           updateAssistantBlocks(assistantTurnId, (blocks) => [
             ...blocks,
             { kind: "text", id: newId(), text: `Error: ${message}`, streaming: false },
@@ -470,6 +518,7 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
       } catch (err) {
         toast.error(err instanceof Error ? err.message : "Agent turn failed");
       } finally {
+        flushPendingDeltas();
         setIsRunning(false);
         abortControllerRef.current = null;
         setPendingApproval(null);
@@ -573,7 +622,12 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
 
   const lastTurn = turns[turns.length - 1];
   const waitingForFirstToken = isRunning && lastTurn?.role === "assistant" && (lastTurn.blocks?.length ?? 0) === 0 && !pendingApproval;
-  const commands = getAllCommands(getWorkspace().files);
+  // getAllCommands scans every workspace file (frontmatter parsing per
+  // candidate path) — memoized on the files reference so it doesn't re-run
+  // on every render (every streamed delta, every keystroke in the composer),
+  // only when the workspace's files object actually changes.
+  const workspaceFiles = getWorkspace().files;
+  const commands = useMemo(() => getAllCommands(workspaceFiles), [workspaceFiles]);
   const connectedServerCount = mcpConnections.filter((c) => c.status === "connected").length;
 
   return (

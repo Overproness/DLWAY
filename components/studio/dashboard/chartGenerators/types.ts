@@ -86,11 +86,18 @@ export interface VisualChartConfig {
   urlAction?: string;
   /** Scatter: color points by k-means cluster (over x/y) instead of a Color field; 0/undefined = off. */
   clusterK?: number;
+  /** Scatter: when clusterK is active, also mark each cluster's centroid with a distinct symbol. */
+  showClusterCentroids?: boolean;
   /** Scatter: auto-label + ring points where the Y (or X, if no Y) value falls
    *  outside mean ± N·stdev. 0/undefined = off. */
   outlierStdev?: number;
+  /** Histogram: overlay a fitted Gaussian (normal) PDF curve, scaled so its area matches the
+   *  histogram's total count — the standard "does this look normally distributed" EDA check. */
+  showGaussianOverlay?: boolean;
   /** Choropleth/symbol-map basemap — which bundled topology to render regions/outlines from. */
   geoScope?: GeoScope;
+  /** Azure Map: "bubble" (sized/colored markers) or "heatmap" (weighted density) layer. */
+  azureMapLayer?: "bubble" | "heatmap";
   /** Treemap/matrix: Columns holds 2+ dimension fields (a hierarchy) and there's a level below
    *  the one currently shown — a click should drill down (emit "drilldown") instead of
    *  cross-filtering. Computed in CanvasWidget.tsx, which has the widget's shelves + drillPath. */

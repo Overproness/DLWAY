@@ -2,7 +2,8 @@ import type { Transform, DataFrame, TransformResult } from "../../types";
 import { registerTransform } from "../../registry";
 import { makeLcg } from "../imbalance/smote";
 
-interface Params { trainFraction: number; valFraction: number; testFraction: number; stratify: boolean; randomSeed: number; }
+type SplitMode = "random" | "stratified" | "sequential";
+interface Params { trainFraction: number; valFraction: number; testFraction: number; splitMode: SplitMode; randomSeed: number; }
 interface State { trainIndices: number[]; valIndices: number[]; testIndices: number[]; }
 
 const splitDataset: Transform<Params, State> = {
@@ -10,7 +11,7 @@ const splitDataset: Transform<Params, State> = {
   name: "Dataset Split (Train / Val / Test)",
   category: "mlprep",
   priority: 9,
-  description: "Assign each row to a train, validation, or test split; optionally stratified by target column.",
+  description: "Assign each row to a train, validation, or test split — random, stratified by target column, or sequential (no shuffling, for time-series data).",
   workerRequired: false,
   trainingOnly: true,
   paramsSchema: {
@@ -18,7 +19,10 @@ const splitDataset: Transform<Params, State> = {
       trainFraction: { type: "number", label: "Train fraction", minimum: 0.01, maximum: 0.99, default: 0.7 },
       valFraction: { type: "number", label: "Validation fraction", minimum: 0, maximum: 0.99, default: 0.15 },
       testFraction: { type: "number", label: "Test fraction", minimum: 0, maximum: 0.99, default: 0.15 },
-      stratify: { type: "boolean", label: "Stratify by target column", default: false },
+      splitMode: {
+        type: "select", label: "Split mode", enum: ["random", "stratified", "sequential"], default: "random",
+        description: "Random: shuffle then split. Stratified: shuffle within each target-class group so class proportions are preserved. Sequential: no shuffling — takes rows in their existing order (first N rows = train, next = val, rest = test), for time-series data where a random split would leak future rows into training.",
+      },
       randomSeed: { type: "number", label: "Random seed", default: 42 },
     },
     required: ["trainFraction"],
@@ -29,6 +33,7 @@ const splitDataset: Transform<Params, State> = {
     const train = params.trainFraction ?? 0.7;
     const val = params.valFraction ?? 0.15;
     const n = df.rowCount;
+    const splitMode = params.splitMode ?? "random";
 
     const shuffle = (arr: number[]) => {
       for (let i = arr.length - 1; i > 0; i--) {
@@ -38,8 +43,18 @@ const splitDataset: Transform<Params, State> = {
       return arr;
     };
 
-    let indices: number[];
-    if (params.stratify) {
+    if (splitMode === "sequential") {
+      // No shuffling — preserves row order, so a "train" fraction is always the EARLIEST rows.
+      // This is the only mode safe for time-series data: a random or stratified split would let
+      // future rows leak into the training set, which a model would never legitimately see at
+      // prediction time.
+      const t = Math.round(n * train);
+      const v = Math.round(n * val);
+      const allIndices = Array.from({ length: n }, (_, i) => i);
+      return { trainIndices: allIndices.slice(0, t), valIndices: allIndices.slice(t, t + v), testIndices: allIndices.slice(t + v) };
+    }
+
+    if (splitMode === "stratified") {
       const targetColName = (params as unknown as Record<string, unknown>)["_targetColumn"] as string | undefined;
       const targetCol = targetColName ? df.columns.find(c => c.name === targetColName) : null;
       if (targetCol) {
@@ -63,7 +78,7 @@ const splitDataset: Transform<Params, State> = {
       }
     }
 
-    indices = shuffle(Array.from({ length: n }, (_, i) => i));
+    const indices = shuffle(Array.from({ length: n }, (_, i) => i));
     const t = Math.round(n * train);
     const v = Math.round(n * val);
     return { trainIndices: indices.slice(0, t), valIndices: indices.slice(t, t + v), testIndices: indices.slice(t + v) };

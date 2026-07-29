@@ -1,6 +1,7 @@
 import { DropZone } from "@/components/studio/datahub/DropZone";
 import { FormatBadge } from "@/components/studio/datahub/FormatBadge";
 import { FormatMatrix } from "@/components/studio/datahub/FormatMatrix";
+import { ImportFromUrl } from "@/components/studio/datahub/ImportFromUrl";
 import {
   ImportQueue,
   type ImportQueueItem,
@@ -9,6 +10,11 @@ import { PreviewRouter } from "@/components/studio/datahub/PreviewRouter";
 import { StorageManager } from "@/components/studio/datahub/StorageManager";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  ResizablePanelGroup,
+  ResizablePanel,
+  ResizableHandle,
+} from "@/components/ui/resizable";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import type { MediaMeta } from "@/hooks/use-format-parser";
 import { useFormatParser } from "@/hooks/use-format-parser";
@@ -75,6 +81,7 @@ import {
   Filter,
   FolderOpen,
   HardDrive,
+  Link2,
   Loader2,
   PlugZap,
   RefreshCw,
@@ -88,7 +95,7 @@ import {
   Workflow,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 function parseJSONTable(text: string): {
   headers: string[];
@@ -280,7 +287,13 @@ type FilePickerWindow = Window & {
   showDirectoryPicker?: () => Promise<PickedDirectoryHandle>;
 };
 // ─── Main Component ───────────────────────────────────────────────────────────
-export function DataHubView({
+// Memoized: Studio keeps every tab mounted simultaneously as siblings under
+// one top-level page component, so without this, unrelated state changes
+// elsewhere (e.g. cursor position in the Code tab) re-render this whole view
+// — including the full-dataset scans below — even while Data Hub isn't the
+// active tab. `dataRegistry`/`onDataRegistryChange` are stable across those
+// unrelated re-renders (state + setState from page.tsx), so memo bails out.
+export const DataHubView = memo(function DataHubView({
   dataRegistry,
   onDataRegistryChange,
 }: DataHubViewProps) {
@@ -331,6 +344,7 @@ export function DataHubView({
   const [databasePanelOpen, setDatabasePanelOpen] = useState(false);
   const [storageManagerOpen, setStorageManagerOpen] = useState(false);
   const [formatMatrixOpen, setFormatMatrixOpen] = useState(false);
+  const [importFromUrlOpen, setImportFromUrlOpen] = useState(false);
   const [databaseConnections, setDatabaseConnections] = useState<
     DatabaseConnectionPublic[]
   >([]);
@@ -1775,7 +1789,7 @@ export function DataHubView({
     setIsLoading(false);
   };
 
-  // ─── Open folder picker (recursive, 2 levels deep) ─────────────────────
+  // ─── Open folder picker (recursive) ─────────────────────────────────────
   const handleOpenFolder = async () => {
     setIsLoading(true);
     try {
@@ -1789,15 +1803,28 @@ export function DataHubView({
         // ONE trainable N-row dataset instead of N one-row datasets — see
         // buildMergedMediaLoaded.
         const mediaBatch: MediaBatchItem[] = [];
+        // Matches dropEntries.ts's DataTransfer-drop walker: generous enough that no realistic
+        // extracted-zip/Kaggle folder structure hits the depth cap, with a total-file safety
+        // valve (independent of depth) so a pathologically wide tree can't run away either.
+        const FOLDER_MAX_DEPTH = 12;
+        const FOLDER_MAX_FILES = 20000;
+        let filesSeen = 0;
+        let truncated = false;
 
         const scanDir = async (
           handle: PickedDirectoryHandle,
           folderPath: string,
           depth: number,
         ) => {
-          if (depth > 2) return;
+          if (depth > FOLDER_MAX_DEPTH || truncated) return;
           for await (const [name, entry] of handle.entries()) {
+            if (truncated) return;
             if (entry.kind === "file") {
+              if (filesSeen >= FOLDER_MAX_FILES) {
+                truncated = true;
+                return;
+              }
+              filesSeen++;
               const file = await entry.getFile();
               const detection = await detectFileFormat(file);
               const fid = detection.formatId;
@@ -1816,13 +1843,19 @@ export function DataHubView({
                 const { loaded } = await addFile(file, folderPath);
                 if (loaded) loadedResults.push(loaded);
               }
-            } else if (entry.kind === "directory" && depth < 2) {
+            } else if (entry.kind === "directory" && depth < FOLDER_MAX_DEPTH) {
               await scanDir(entry, `${folderPath}/${name}`, depth + 1);
             }
           }
         };
 
         await scanDir(dirHandle, dirHandle.name, 0);
+        if (truncated) {
+          toast({
+            title: `Stopped after ${FOLDER_MAX_FILES.toLocaleString()} files`,
+            description: "This folder contained more files than that — only the first batch was imported.",
+          });
+        }
 
         if (mediaBatch.length === 1) {
           registerMediaResult(mediaBatch[0].loaded);
@@ -1884,6 +1917,24 @@ export function DataHubView({
     setIsLoading(false);
     e.target.value = "";
   };
+
+  // ─── Import from URL — fetches client-side, then reuses addFile's normal
+  // format-detection/ingest pipeline (same code path as a manual upload).
+  const handleImportFromUrl = useCallback(
+    async (file: File) => {
+      setIsLoading(true);
+      const { loaded } = await addFile(file);
+      if (loaded) {
+        setSelectedInternalFile(loaded);
+        if (loaded.parsed) {
+          setHeaders(loaded.parsed.headers);
+          setRows(loaded.parsed.rows);
+        }
+      }
+      setIsLoading(false);
+    },
+    [addFile],
+  );
 
   const handleDroppedFiles = useCallback(
     async (dropped: DroppedFile[]) => {
@@ -2092,31 +2143,64 @@ export function DataHubView({
         );
       })
     : [];
+  // One pass over projectAssets building id -> count, instead of re-scanning
+  // all assets (and re-finding the source) for every file row on every
+  // render — this list is rendered once per loaded file, so that was
+  // O(files * assets) work repeated on every unrelated re-render too.
+  const linkedPipelineCountBySourceId = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const asset of projectAssets) {
+      if (asset.type !== "prepFlow") continue;
+      const artifact = asset.metadata?.artifact as { inputDatasetId?: string } | undefined;
+      const id = artifact?.inputDatasetId;
+      if (!id) continue;
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+    return counts;
+  }, [projectAssets]);
   const linkedPipelineCountForFile = (file: LoadedFile) => {
     const source = dataRegistry.sources.find(
       (item) => item.name === file.name && item.folderPath === file.folder,
     );
-    if (!source) return 0;
-    return projectAssets.filter((asset) => {
-      const artifact = asset.metadata?.artifact as
-        | { inputDatasetId?: string }
-        | undefined;
-      return (
-        asset.type === "prepFlow" && artifact?.inputDatasetId === source.id
-      );
-    }).length;
+    return source ? (linkedPipelineCountBySourceId.get(source.id) ?? 0) : 0;
   };
 
   // ─── Dataset Info ──────────────────────────────────────────────────────────
-  const dtypes = activeHeaders.length
-    ? [
-        ...new Set(
-          activeHeaders.map((_, colIdx) =>
-            detectDtype(activeRows.map((r) => r[colIdx])),
-          ),
-        ),
-      ].join(", ")
-    : "—";
+  // Scans every row for every column (O(rows * cols)) — memoized so it only
+  // re-runs when the active dataset actually changes, not on every render
+  // triggered by unrelated state elsewhere in the Studio shell.
+  const dtypes = useMemo(() => {
+    if (!activeHeaders.length) return "—";
+    return [
+      ...new Set(
+        activeHeaders.map((_, colIdx) => detectDtype(activeRows.map((r) => r[colIdx]))),
+      ),
+    ].join(", ");
+  }, [activeHeaders, activeRows]);
+
+  // Per-column name/dtype/min/max for the Columns panel table — single pass
+  // per column instead of the two (dtype + numeric filter) the inline JSX
+  // used to redo on every render, and a manual min/max loop instead of
+  // `Math.min(...arr)`, which can blow the call stack on a large column.
+  const columnStats = useMemo(
+    () =>
+      activeHeaders.map((col, ci) => {
+        const colData = activeRows.map((r) => r[ci]);
+        const dtype = detectDtype(colData);
+        let min = Infinity;
+        let max = -Infinity;
+        let hasNumeric = false;
+        for (const v of colData) {
+          if (v === null || v === undefined || isNaN(Number(v))) continue;
+          const n = Number(v);
+          hasNumeric = true;
+          if (n < min) min = n;
+          if (n > max) max = n;
+        }
+        return { col, dtype, min: hasNumeric ? min : null, max: hasNumeric ? max : null };
+      }),
+    [activeHeaders, activeRows],
+  );
 
   const selectedDatabaseConnection =
     databaseConnections.find(
@@ -2963,6 +3047,11 @@ export function DataHubView({
           open={formatMatrixOpen}
           onClose={() => setFormatMatrixOpen(false)}
         />
+        <ImportFromUrl
+          open={importFromUrlOpen}
+          onClose={() => setImportFromUrlOpen(false)}
+          onImport={handleImportFromUrl}
+        />
         <ImportQueue items={importQueue} onDismiss={dismissQueueItem} />
         <input
           ref={fileInputRef}
@@ -3021,6 +3110,14 @@ export function DataHubView({
               <Server className="h-4 w-4" />
               Connect Database
             </Button>
+            <Button
+              variant="outline"
+              className="gap-2 text-xs"
+              onClick={() => setImportFromUrlOpen(true)}
+            >
+              <Link2 className="h-4 w-4" />
+              Import from URL
+            </Button>
           </div>
           <div className="flex flex-wrap gap-1.5 justify-center max-w-sm">
             {supportedFormatLabels.map((t) => (
@@ -3052,7 +3149,7 @@ export function DataHubView({
   return (
     <DropZone
       onFiles={handleDroppedFiles}
-      className="flex-1 flex overflow-hidden"
+      className="flex-1 overflow-hidden"
     >
       {renderDatabasePanel()}
       <StorageManager
@@ -3062,6 +3159,11 @@ export function DataHubView({
       <FormatMatrix
         open={formatMatrixOpen}
         onClose={() => setFormatMatrixOpen(false)}
+      />
+      <ImportFromUrl
+        open={importFromUrlOpen}
+        onClose={() => setImportFromUrlOpen(false)}
+        onImport={handleImportFromUrl}
       />
       <ImportQueue items={importQueue} onDismiss={dismissQueueItem} />
       <input
@@ -3073,8 +3175,10 @@ export function DataHubView({
         onChange={handleInputChange}
       />
 
+      <ResizablePanelGroup direction="horizontal" className="h-full">
       {/* File list sidebar */}
-      <aside className="w-56 bg-studio-sidebar border-r border-studio-border flex flex-col">
+      <ResizablePanel id="datahub-files" order={1} defaultSize={18} minSize={12} maxSize={30}>
+      <aside className="w-full h-full bg-studio-sidebar flex flex-col">
         <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border flex items-center justify-between">
           Files
           <div className="flex gap-1">
@@ -3098,6 +3202,13 @@ export function DataHubView({
               className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
             >
               <Server className="h-3.5 w-3.5" />
+            </button>
+            <button
+              onClick={() => setImportFromUrlOpen(true)}
+              title="Import from URL"
+              className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
+            >
+              <Link2 className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
@@ -3177,17 +3288,20 @@ export function DataHubView({
           </button>
         </ScrollArea>
       </aside>
+      </ResizablePanel>
+      <ResizableHandle withHandle />
 
       {/* Preview area */}
-      <div className="flex-1 flex flex-col overflow-hidden">
-        <div className="h-10 border-b border-studio-border bg-studio-panel flex items-center justify-between px-3">
-          <div className="flex items-center gap-2">
-            <Table className="h-4 w-4 text-muted-foreground" />
-            <span className="text-xs font-medium">
+      <ResizablePanel id="datahub-preview" order={2} minSize={30}>
+      <div className="h-full flex flex-col overflow-hidden">
+        <div className="h-10 border-b border-studio-border bg-studio-panel flex items-center justify-between gap-3 px-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <Table className="h-4 w-4 text-muted-foreground shrink-0" />
+            <span className="text-xs font-medium truncate" title={selectedFile?.name}>
               {selectedFile?.name ?? "No file selected"}
             </span>
             {activeHeaders.length > 0 && (
-              <Badge variant="outline" className="text-[10px] h-5">
+              <Badge variant="outline" className="text-[10px] h-5 shrink-0">
                 {selectedSource?.access === "cursor"
                   ? selectedSource.totalRows.toLocaleString()
                   : activeRows.length}{" "}
@@ -3195,7 +3309,7 @@ export function DataHubView({
               </Badge>
             )}
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 shrink-0">
             <Button variant="ghost" size="sm" className="h-7 text-xs gap-1.5">
               <Filter className="h-3 w-3" /> Filter
             </Button>
@@ -3217,9 +3331,12 @@ export function DataHubView({
           </div>
         )}
       </div>
+      </ResizablePanel>
 
       {/* Right info panel */}
-      <aside className="w-60 bg-studio-sidebar border-l border-studio-border flex flex-col">
+      <ResizableHandle withHandle />
+      <ResizablePanel id="datahub-info" order={3} defaultSize={20} minSize={14} maxSize={32}>
+      <aside className="w-full h-full bg-studio-sidebar flex flex-col">
         <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border">
           Dataset Info
         </div>
@@ -3300,41 +3417,26 @@ export function DataHubView({
                   </tr>
                 </thead>
                 <tbody>
-                  {activeHeaders.map((col, ci) => {
-                    const colData = activeRows.map((r) => r[ci]);
-                    const dtype = detectDtype(colData);
-                    const numericVals = colData
-                      .filter(
-                        (v) =>
-                          v !== null && v !== undefined && !isNaN(Number(v)),
-                      )
-                      .map(Number);
-                    return (
-                      <tr
-                        key={col}
-                        className="border-b border-studio-border/30"
-                      >
-                        <td className="py-1 max-w-[90px] truncate">{col}</td>
-                        <td className="py-1 text-muted-foreground">{dtype}</td>
-                        <td className="py-1 text-right">
-                          {numericVals.length
-                            ? Math.min(...numericVals).toLocaleString()
-                            : "—"}
-                        </td>
-                        <td className="py-1 text-right">
-                          {numericVals.length
-                            ? Math.max(...numericVals).toLocaleString()
-                            : "—"}
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {columnStats.map(({ col, dtype, min, max }) => (
+                    <tr key={col} className="border-b border-studio-border/30">
+                      <td className="py-1 max-w-[90px] truncate">{col}</td>
+                      <td className="py-1 text-muted-foreground">{dtype}</td>
+                      <td className="py-1 text-right">
+                        {min !== null ? min.toLocaleString() : "—"}
+                      </td>
+                      <td className="py-1 text-right">
+                        {max !== null ? max.toLocaleString() : "—"}
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </ScrollArea>
           </div>
         )}
       </aside>
+      </ResizablePanel>
+      </ResizablePanelGroup>
     </DropZone>
   );
-}
+});

@@ -25,7 +25,7 @@ export interface ShelfSlot {
 // Point/bubble-mark chart types — the only ones with a genuine Size
 // encoding (see chartGenerators/scatter and packed-bubble); also drives
 // Dashboard.tsx's level-of-detail row grouping for these two.
-export const SIZE_CHART_TYPES = new Set(["scatter", "scatter-plot", "packed-bubble"]);
+export const SIZE_CHART_TYPES = new Set(["scatter", "scatter-plot", "packed-bubble", "azure-maps"]);
 
 // True Rows x Columns cross-tab visuals — reuse the `columns` shelf for the
 // row-grouping dimension and the `color` shelf (already a "pivot a second
@@ -174,6 +174,24 @@ export function getShelfSlots(chartType: string | undefined): ShelfSlot[] {
     return [
       { role: "columns", label: "Category", acceptType: "dimension", hint: "One tile per value" },
       { role: "rows", label: "Values", acceptType: "measure", hint: "Up to 3 measures shown per tile" },
+    ];
+  }
+
+  // Real interactive tile basemap (Leaflet) with a Bubble/Heat map layer toggle — Power BI's
+  // Azure Map visual. Modeled on XY_SCATTER_TYPES, not symbol-map: Latitude sits on `columns` as
+  // a MEASURE (not a dimension), so Dashboard.tsx's hierarchyDims filter (dimension-only) finds
+  // nothing there, groupByField stays undefined, and the widget takes the SIZE_CHART_TYPES
+  // row-level path above — which is what lets Size/Legend/Detail encode raw points instead of
+  // being forced through the generic "one measure + Color pivot" aggregation (that path would
+  // pivot categories into wide columns, not usable for a lat/lon pair per point).
+  if (chartType === "azure-maps") {
+    return [
+      { role: "rows", label: "Longitude", acceptType: "measure" },
+      { role: "columns", label: "Latitude", acceptType: "measure" },
+      { role: "size", label: "Size", acceptType: "measure", hint: "Bubble radius / heat weight" },
+      { role: "color", label: "Legend", acceptType: "dimension", hint: "Category color legend (Bubble layer)" },
+      { role: "detail", label: "Detail", acceptType: "dimension", hint: "Point label / extra granularity" },
+      { role: "tooltip", label: "Tooltip", acceptType: "any" },
     ];
   }
 

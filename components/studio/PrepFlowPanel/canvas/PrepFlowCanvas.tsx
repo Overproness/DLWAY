@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } fro
 import {
   ReactFlow, ReactFlowProvider, Background, Controls, MiniMap, useReactFlow, useKeyPress,
   applyNodeChanges, applyEdgeChanges,
-  type Connection, type NodeChange, type EdgeChange, type NodeTypes, type Edge,
+  type Connection, type NodeChange, type EdgeChange, type NodeTypes, type EdgeTypes, type Edge,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { usePrepFlowStore } from "../../../../lib/ml/preprocessing/prepFlowStore";
@@ -12,10 +12,15 @@ import type { NodeResult, PrepFlowNode } from "../../../../lib/ml/preprocessing/
 import { SourceNode } from "./SourceNode";
 import { StepNode } from "./StepNode";
 import { OutputNode } from "./OutputNode";
+import { DeletableEdge } from "./DeletableEdge";
 import { PALETTE_DRAG_MIME } from "./NodePalette";
 import { DATASET_DRAG_MIME } from "../DatasetBrowserPanel";
 
 const nodeTypes: NodeTypes = { source: SourceNode, step: StepNode, output: OutputNode };
+// Registered under "default" — every edge PrepFlowCanvas creates (onConnect above) omits `type`,
+// so React Flow already falls back to whichever type is registered as "default"; this transparently
+// swaps in the hover-delete-button variant with no per-edge changes needed.
+const edgeTypes: EdgeTypes = { default: DeletableEdge };
 const EMPTY_NODES: PrepFlowNode[] = [];
 const EMPTY_EDGES: Edge[] = [];
 
@@ -218,6 +223,7 @@ function CanvasInner({ onOpenNodeConfig }: PrepFlowCanvasProps) {
       nodes={localNodes}
       edges={displayEdges}
       nodeTypes={nodeTypes}
+      edgeTypes={edgeTypes}
       onNodesChange={onNodesChange}
       onEdgesChange={onEdgesChange}
       onConnect={onConnect}

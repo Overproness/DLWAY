@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect } from "react";
+import { memo, useState, useRef, useCallback, useEffect, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
@@ -16,6 +16,74 @@ interface Message {
 
 const DEFAULT_OPENAI_COMPAT_MODEL = "gpt-4.1-mini";
 const COPILOT_USAGE_KEY = "studio:copilotUsage";
+
+// Memoized per-message list item: extractCodeBlocks does a global regex scan
+// of the message content — this used to run twice (once for the "has code"
+// check, once again on click) directly in the messages.map() body on EVERY
+// render of the whole list, including every rAF-flushed streaming update of
+// whichever message is still in progress. Memoized + computed once here, so
+// finished messages don't get re-scanned just because a later message in the
+// same conversation is still streaming.
+const ChatMessageItem = memo(function ChatMessageItem({
+  msg,
+  isLoading,
+  insertAtCursor,
+}: {
+  msg: Message;
+  isLoading: boolean;
+  insertAtCursor: (code: string) => void;
+}) {
+  const codeBlocks = useMemo(() => extractCodeBlocks(msg.content), [msg.content]);
+  return (
+    <div className={`space-y-1 ${msg.role === "user" ? "items-end" : "items-start"} flex flex-col`}>
+      <div className="flex items-center gap-1.5">
+        {msg.role === "assistant" ? (
+          <div className="h-4 w-4 rounded-full bg-primary/20 flex items-center justify-center shrink-0">
+            <Sparkles className="h-2.5 w-2.5 text-primary" />
+          </div>
+        ) : (
+          <div className="h-4 w-4 rounded-full bg-muted flex items-center justify-center shrink-0">
+            <Bot className="h-2.5 w-2.5 text-muted-foreground" />
+          </div>
+        )}
+        <span className="text-[10px] text-muted-foreground font-medium">{msg.role === "assistant" ? "Copilot" : "You"}</span>
+      </div>
+
+      <div
+        className={`ml-5.5 rounded-lg px-3 py-2 max-w-full ${
+          msg.role === "user" ? "bg-primary/10 border border-primary/20" : "bg-studio-bg border border-studio-border"
+        }`}
+      >
+        {msg.role === "assistant" ? <MarkdownMessage content={msg.content} /> : <p className="text-xs text-foreground">{msg.content}</p>}
+      </div>
+
+      {msg.role === "assistant" && msg.content && !isLoading && (
+        <div className="ml-5.5 flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-5 px-2 text-[10px] text-muted-foreground hover:text-foreground"
+            onClick={() => navigator.clipboard.writeText(msg.content).then(() => toast.success("Copied!"))}
+          >
+            <Copy className="h-2.5 w-2.5 mr-1" />
+            Copy
+          </Button>
+          {codeBlocks.length > 0 && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-5 px-2 text-[10px] text-primary hover:text-primary hover:bg-primary/10"
+              onClick={() => insertAtCursor(codeBlocks[0])}
+            >
+              <Code2 className="h-2.5 w-2.5 mr-1" />
+              Insert at cursor
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+});
 
 interface ChatModeProps {
   editorRef?: React.MutableRefObject<Parameters<OnMount>[0] | null>;
@@ -268,11 +336,11 @@ Help the user understand, improve, or extend their code. Format code in markdown
     <div className="h-full flex flex-col">
       {activeFile && (
         <div className="px-3 py-1.5 border-b border-studio-border shrink-0">
-          <div className="flex items-center gap-1.5">
-            <span className="text-[10px] text-muted-foreground">Context:</span>
-            <div className="flex items-center gap-1 bg-primary/10 border border-primary/20 rounded px-1.5 py-0.5">
-              <FileCode className="h-2.5 w-2.5 text-primary" />
-              <span className="text-[10px] text-primary font-mono">{activeFile}</span>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-[10px] text-muted-foreground shrink-0">Context:</span>
+            <div className="flex items-center gap-1 min-w-0 bg-primary/10 border border-primary/20 rounded px-1.5 py-0.5">
+              <FileCode className="h-2.5 w-2.5 text-primary shrink-0" />
+              <span className="text-[10px] text-primary font-mono truncate min-w-0" title={activeFile}>{activeFile}</span>
             </div>
           </div>
         </div>
@@ -300,56 +368,7 @@ Help the user understand, improve, or extend their code. Format code in markdown
         )}
 
         {messages.map((msg, i) => (
-          <div key={i} className={`space-y-1 ${msg.role === "user" ? "items-end" : "items-start"} flex flex-col`}>
-            <div className="flex items-center gap-1.5">
-              {msg.role === "assistant" ? (
-                <div className="h-4 w-4 rounded-full bg-primary/20 flex items-center justify-center shrink-0">
-                  <Sparkles className="h-2.5 w-2.5 text-primary" />
-                </div>
-              ) : (
-                <div className="h-4 w-4 rounded-full bg-muted flex items-center justify-center shrink-0">
-                  <Bot className="h-2.5 w-2.5 text-muted-foreground" />
-                </div>
-              )}
-              <span className="text-[10px] text-muted-foreground font-medium">{msg.role === "assistant" ? "Copilot" : "You"}</span>
-            </div>
-
-            <div
-              className={`ml-5.5 rounded-lg px-3 py-2 max-w-full ${
-                msg.role === "user" ? "bg-primary/10 border border-primary/20" : "bg-studio-bg border border-studio-border"
-              }`}
-            >
-              {msg.role === "assistant" ? <MarkdownMessage content={msg.content} /> : <p className="text-xs text-foreground">{msg.content}</p>}
-            </div>
-
-            {msg.role === "assistant" && msg.content && !isLoading && (
-              <div className="ml-5.5 flex items-center gap-1">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-5 px-2 text-[10px] text-muted-foreground hover:text-foreground"
-                  onClick={() => navigator.clipboard.writeText(msg.content).then(() => toast.success("Copied!"))}
-                >
-                  <Copy className="h-2.5 w-2.5 mr-1" />
-                  Copy
-                </Button>
-                {extractCodeBlocks(msg.content).length > 0 && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-5 px-2 text-[10px] text-primary hover:text-primary hover:bg-primary/10"
-                    onClick={() => {
-                      const blocks = extractCodeBlocks(msg.content);
-                      insertAtCursor(blocks[0]);
-                    }}
-                  >
-                    <Code2 className="h-2.5 w-2.5 mr-1" />
-                    Insert at cursor
-                  </Button>
-                )}
-              </div>
-            )}
-          </div>
+          <ChatMessageItem key={i} msg={msg} isLoading={isLoading} insertAtCursor={insertAtCursor} />
         ))}
 
         {isLoading && (

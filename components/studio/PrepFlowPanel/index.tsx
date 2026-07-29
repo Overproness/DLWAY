@@ -9,6 +9,7 @@ import "../../../lib/ml/preprocessing/transforms/index";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "../../ui/button";
 import { Badge } from "../../ui/badge";
+import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "../../ui/resizable";
 import { Database, Loader2, Play, Save, HardDriveDownload, Undo2, Redo2, Terminal, Workflow as WorkflowIcon, LayoutGrid } from "lucide-react";
 import type { DataSource, ParsedDataset } from "../../../lib/dataHub/types";
 import { usePrepFlowStore } from "../../../lib/ml/preprocessing/prepFlowStore";
@@ -57,6 +58,7 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
     undoGraph, redoGraph, graphPast, graphFuture, selectedNodeId,
   } = usePrepFlowStore();
   const [configNodeId, setConfigNodeId] = useState<string | null>(null);
+  const closeConfigPanel = useCallback(() => setConfigNodeId(null), []);
   const [showLog, setShowLog] = useState(false);
   const [centerView, setCenterView] = useState<"canvas" | "grid">("canvas");
   const [materializing, setMaterializing] = useState(false);
@@ -188,6 +190,13 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
           // Set only when the dataset was large enough to also be mirrored to
           // .dlway/datasets/<projectId>/ on disk — see DATASET_DISK_PERSIST_THRESHOLD_BYTES.
           diskPath: newSource.diskPath,
+          // Set only when materializeStepOutput() also spilled the full rows to a second
+          // "inline-spill-<id>" OPFS blob (shouldSpillInline). Without persisting this, that
+          // blob's key existed only on the in-memory newSource object for this session — the
+          // reconstructed DataSource on the next project load had no way to know it existed,
+          // so DataHub.tsx's removeFile() could never find it to delete, and it leaked in OPFS
+          // forever even after the dataset itself was removed.
+          inlineSpillKey: newSource.inlineSpillKey,
         },
       });
       if (asset) recordLineage(attachedDatasetIds, asset.id);
@@ -266,10 +275,14 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <DatasetBrowserPanel activeDataset={activeDataset} onOpenDataHub={onOpenDataHub} />
+      <ResizablePanelGroup direction="horizontal" className="min-h-0 flex-1 overflow-hidden">
+        <ResizablePanel id="dataset-browser" order={1} defaultSize={18} minSize={12} maxSize={30}>
+          <DatasetBrowserPanel activeDataset={activeDataset} onOpenDataHub={onOpenDataHub} />
+        </ResizablePanel>
+        <ResizableHandle withHandle />
 
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <ResizablePanel id="prepflow-center" order={2} minSize={30}>
+        <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
           <div className="flex flex-shrink-0 items-center justify-between border-b border-studio-border bg-studio-panel px-3 py-1.5">
             <div className="inline-flex rounded-md border border-studio-border p-0.5">
               <Button
@@ -316,11 +329,15 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
             </div>
           )}
         </div>
+        </ResizablePanel>
 
-        <OutlinePanel onOpenNodeConfig={setConfigNodeId} />
-      </div>
+        <ResizableHandle withHandle />
+        <ResizablePanel id="outline" order={3} defaultSize={20} minSize={14} maxSize={34}>
+          <OutlinePanel onOpenNodeConfig={setConfigNodeId} />
+        </ResizablePanel>
+      </ResizablePanelGroup>
 
-      <NodeConfigPanel nodeId={configNodeId} onClose={() => setConfigNodeId(null)} />
+      <NodeConfigPanel nodeId={configNodeId} onClose={closeConfigPanel} />
       <StatusBar />
     </div>
   );

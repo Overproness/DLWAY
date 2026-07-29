@@ -944,10 +944,10 @@ function NpmPanel({
         {installedPackages.map((pkg) => (
           <div
             key={pkg.name}
-            className="flex items-center justify-between text-xs py-1 border-b border-studio-border last:border-0"
+            className="flex items-center justify-between gap-2 text-xs py-1 border-b border-studio-border last:border-0"
           >
-            <span className="font-mono text-foreground">{pkg.name}</span>
-            <span className="text-muted-foreground">{pkg.version}</span>
+            <span className="font-mono text-foreground truncate min-w-0" title={pkg.name}>{pkg.name}</span>
+            <span className="text-muted-foreground shrink-0">{pkg.version}</span>
           </div>
         ))}
       </div>
@@ -1612,8 +1612,12 @@ export function CodeEditorView({
   );
 
   // ── Editor state ──────────────────────────────────────────────────────────
-  const [cursorLine, setCursorLine] = useState(1);
-  const [cursorCol, setCursorCol] = useState(1);
+  // Cursor position is reported to the parent (status bar) on every move, which happens at
+  // typing/navigation frequency — tracking it as component state would re-render this entire
+  // ~4000-line view (file tree, terminal, tabs, everything) on every keystroke, the same
+  // drag-lag bug class fixed elsewhere in the Studio. A ref + direct callback avoids the
+  // render entirely; only `currentLang` changing (switching files) needs an actual effect.
+  const cursorPosRef = useRef({ line: 1, col: 1 });
   const [diagnosticCounts, setDiagnosticCounts] = useState({ errors: 0, warnings: 0 });
   const [formatterAvailable, setFormatterAvailable] = useState(false);
   const [splitMode, setSplitMode] = useState(false);
@@ -1777,6 +1781,12 @@ export function CodeEditorView({
   const languageMap = useMemo(() => buildLanguageMap(fileTree), [fileTree]);
   const currentLang =
     extToLang[activeFile.split(".").pop() || ""] || "Plain Text";
+  // Read from the cursor-move handler below (registered once at Monaco mount) instead of
+  // closing over `currentLang` directly, which would go stale after the first file switch.
+  const currentLangRef = useRef(currentLang);
+  useEffect(() => {
+    currentLangRef.current = currentLang;
+  }, [currentLang]);
   const isModified = useCallback(
     (name: string) => modifiedFiles.has(name),
     [modifiedFiles],
@@ -1823,13 +1833,16 @@ export function CodeEditorView({
     onModelEstimate?.(codeEstimate);
   }, [codeEstimate, onModelEstimate]);
 
+  // Fires on mount and whenever the active file's language changes (switching tabs) — the
+  // per-keystroke cursor-move case is reported directly from the Monaco callback below instead,
+  // without going through component state/a render.
   useEffect(() => {
     onCursorChange?.({
-      line: cursorLine,
-      col: cursorCol,
+      line: cursorPosRef.current.line,
+      col: cursorPosRef.current.col,
       language: currentLang,
     });
-  }, [cursorLine, cursorCol, currentLang, onCursorChange]);
+  }, [currentLang, onCursorChange]);
 
   // Real Monaco diagnostics for the active model — reads whatever markers
   // Monaco's own language services (or the pyodide-syntax check below)
@@ -3996,7 +4009,12 @@ except SyntaxError:
   }, [searchQuery, fileContents, matchCase, matchWholeWord, useRegex]);
 
   useEffect(() => {
-    if (showSearch) runSearch();
+    if (!showSearch) return;
+    // Debounced: runSearch scans every open file's content line-by-line with
+    // a regex — re-running it on every single keystroke of the query is real
+    // work repeated needlessly while the user is still typing.
+    const timer = window.setTimeout(() => runSearch(), 200);
+    return () => window.clearTimeout(timer);
   }, [searchQuery, matchCase, matchWholeWord, useRegex, showSearch, runSearch]);
 
   const handleReplaceAll = () => {
@@ -4041,13 +4059,17 @@ except SyntaxError:
     }, 200);
   };
 
-  const groupedResults = searchResults
-    ? searchResults.matches.reduce<Record<string, SearchMatch[]>>((acc, m) => {
-        if (!acc[m.fileName]) acc[m.fileName] = [];
-        acc[m.fileName].push(m);
-        return acc;
-      }, {})
-    : {};
+  const groupedResults = useMemo(
+    () =>
+      searchResults
+        ? searchResults.matches.reduce<Record<string, SearchMatch[]>>((acc, m) => {
+            if (!acc[m.fileName]) acc[m.fileName] = [];
+            acc[m.fileName].push(m);
+            return acc;
+          }, {})
+        : {},
+    [searchResults],
+  );
 
   // ─── Explorer file operations ─────────────────────────────────────────────
   const toggleFolder = (name: string) => {
@@ -4635,8 +4657,12 @@ except SyntaxError:
     setMonacoInstance(monaco);
     applyExtensionEffects(monaco);
     editor.onDidChangeCursorPosition((e) => {
-      setCursorLine(e.position.lineNumber);
-      setCursorCol(e.position.column);
+      cursorPosRef.current = { line: e.position.lineNumber, col: e.position.column };
+      onCursorChange?.({
+        line: e.position.lineNumber,
+        col: e.position.column,
+        language: currentLangRef.current,
+      });
     });
     // Any marker change can affect the active model's counts (and cheap to
     // recompute), so no need to filter by which URI changed.
@@ -4912,7 +4938,7 @@ except SyntaxError:
     const monacoLang = getMonacoLanguage(file);
 
     return (
-      <div className="h-full flex flex-col bg-studio-panel">
+      <div className="@container h-full flex flex-col bg-studio-panel">
         <div className="flex items-center border-b border-studio-border bg-studio-tab-inactive shrink-0">
           <div className="flex-1 flex overflow-x-auto">
             {openTabs.map((tab) => (
@@ -4940,13 +4966,13 @@ except SyntaxError:
             ))}
           </div>
           {isPrimary && (
-            <div className="flex items-center gap-1 px-2 shrink-0">
+            <div className="flex items-center gap-1 px-2 shrink-0 overflow-x-auto max-w-full">
               {/* TF.js status indicator */}
-              <div className="flex items-center gap-1.5 mr-1">
+              <div className="flex items-center gap-1.5 mr-1 shrink-0">
                 <span
-                  className={`h-2 w-2 rounded-full ${tfjsStatus === "ready" ? "bg-success" : tfjsStatus === "loading" ? "bg-warning animate-pulse" : tfjsStatus === "running" ? "bg-primary animate-pulse" : "bg-red-400"}`}
+                  className={`h-2 w-2 rounded-full shrink-0 ${tfjsStatus === "ready" ? "bg-success" : tfjsStatus === "loading" ? "bg-warning animate-pulse" : tfjsStatus === "running" ? "bg-primary animate-pulse" : "bg-red-400"}`}
                 />
-                <span className="text-xs text-muted-foreground/60 font-mono hidden lg:block">
+                <span className="text-xs text-muted-foreground/60 font-mono hidden @xl:block">
                   {tfjsStatus === "loading"
                     ? "TF.js loading…"
                     : tfjsStatus === "ready"
@@ -4958,11 +4984,11 @@ except SyntaxError:
               </div>
               {resourceStats?.backend === "webgpu" && gpuKind !== "unknown" && (
                 <div
-                  className="flex items-center gap-1.5 mr-1"
+                  className="flex items-center gap-1.5 mr-1 shrink-0"
                   title={gpuAdapterInfo?.description || ""}
                 >
                   <span
-                    className={`h-2 w-2 rounded-full ${
+                    className={`h-2 w-2 rounded-full shrink-0 ${
                       gpuKind === "dedicated"
                         ? "bg-success"
                         : gpuKind === "integrated"
@@ -4970,7 +4996,7 @@ except SyntaxError:
                           : "bg-red-400"
                     }`}
                   />
-                  <span className="text-xs text-muted-foreground/60 font-mono hidden lg:block">
+                  <span className="text-xs text-muted-foreground/60 font-mono hidden @xl:block">
                     {gpuKind === "dedicated"
                       ? "Dedicated GPU"
                       : gpuKind === "integrated"
@@ -5115,10 +5141,10 @@ except SyntaxError:
           )}
         </div>
 
-        <div className="flex items-center gap-2 px-4 py-2 text-sm text-muted-foreground border-b border-studio-border bg-studio-panel shrink-0">
-          <span>{projectName}</span>
-          <ChevronRight className="h-4 w-4" />
-          <span className="text-foreground">{file}</span>
+        <div className="flex min-w-0 items-center gap-2 px-4 py-2 text-sm text-muted-foreground border-b border-studio-border bg-studio-panel shrink-0">
+          <span className="shrink-0">{projectName}</span>
+          <ChevronRight className="h-4 w-4 shrink-0" />
+          <span className="text-foreground truncate min-w-0" title={file}>{file}</span>
         </div>
 
         <div className="flex-1 overflow-hidden">
@@ -5171,12 +5197,12 @@ except SyntaxError:
   const renderTerminal = () => (
     <div className="h-full bg-studio-terminal flex flex-col border-t border-studio-border">
       <div className="flex items-center justify-between border-b border-studio-border shrink-0">
-        <div className="flex">
+        <div className="flex flex-1 min-w-0 overflow-x-auto">
           {termTabs.map((tab) => (
             <button
               key={tab}
               onClick={() => setActiveTermTab(tab)}
-              className={`px-4 py-2 text-sm border-b-2 transition-colors flex items-center gap-2 ${
+              className={`px-4 py-2 text-sm border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${
                 activeTermTab === tab
                   ? "border-primary text-foreground"
                   : "border-transparent text-muted-foreground hover:text-foreground"
@@ -5196,7 +5222,7 @@ except SyntaxError:
         <Button
           variant="ghost"
           size="icon"
-          className="h-8 w-8 mr-1"
+          className="h-8 w-8 mr-1 shrink-0"
           onClick={() => setTerminalOpen(false)}
         >
           <X className="h-4 w-4" />
@@ -5703,11 +5729,11 @@ except SyntaxError:
                   <ResizablePanel defaultSize={terminalOpen ? 65 : 100}>
                     {splitMode && splitFile ? (
                       <ResizablePanelGroup direction="horizontal">
-                        <ResizablePanel defaultSize={50}>
+                        <ResizablePanel defaultSize={50} minSize={25}>
                           {renderEditorPane(activeFile, true)}
                         </ResizablePanel>
                         <ResizableHandle />
-                        <ResizablePanel defaultSize={50}>
+                        <ResizablePanel defaultSize={50} minSize={25}>
                           {renderEditorPane(splitFile, false)}
                         </ResizablePanel>
                       </ResizablePanelGroup>
@@ -5739,11 +5765,11 @@ except SyntaxError:
               <ResizablePanel defaultSize={terminalOpen ? 65 : 100}>
                 {splitMode && splitFile ? (
                   <ResizablePanelGroup direction="horizontal">
-                    <ResizablePanel defaultSize={50}>
+                    <ResizablePanel defaultSize={50} minSize={25}>
                       {renderEditorPane(activeFile, true)}
                     </ResizablePanel>
                     <ResizableHandle />
-                    <ResizablePanel defaultSize={50}>
+                    <ResizablePanel defaultSize={50} minSize={25}>
                       {renderEditorPane(splitFile, false)}
                     </ResizablePanel>
                   </ResizablePanelGroup>

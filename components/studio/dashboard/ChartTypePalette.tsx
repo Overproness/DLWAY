@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { CHART_REGISTRY, CHART_CATEGORIES } from "@/components/studio/chart-registry";
 
@@ -262,6 +263,17 @@ function ChartIcon({ iconName, disabled }: { iconName: string; disabled?: boolea
         <circle cx="12" cy="12" r="1.5" fill={accent} fillOpacity="0.9"/>
       </svg>
     ),
+    "azure-maps": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="1" y="1" width="26" height="20" rx="2" stroke={color} strokeWidth="0.75" strokeOpacity="0.5"/>
+        <line x1="10" y1="1" x2="10" y2="21" stroke={color} strokeWidth="0.5" strokeOpacity="0.35"/>
+        <line x1="19" y1="1" x2="19" y2="21" stroke={color} strokeWidth="0.5" strokeOpacity="0.35"/>
+        <line x1="1" y1="8" x2="27" y2="8" stroke={color} strokeWidth="0.5" strokeOpacity="0.35"/>
+        <line x1="1" y1="15" x2="27" y2="15" stroke={color} strokeWidth="0.5" strokeOpacity="0.35"/>
+        <path d="M15,4 C11.5,4 9,6.5 9,9.7 C9,13.5 15,19 15,19 C15,19 21,13.5 21,9.7 C21,6.5 18.5,4 15,4 Z" fill={accent} fillOpacity="0.85"/>
+        <circle cx="15" cy="9.5" r="2.2" fill="white" fillOpacity="0.9"/>
+      </svg>
+    ),
     "card": (
       <svg viewBox="0 0 28 22" fill="none">
         <rect x="2" y="4" width="24" height="14" rx="2" stroke={color} strokeWidth="1" fill="none"/>
@@ -361,7 +373,10 @@ const CATEGORY_LABELS: Record<string, string> = {
   controls: "Controls",
 };
 
-export function ChartTypePalette() {
+// Memoized: zero props, renders a static ~40-chart-type icon grid that can
+// never change without a code deploy — bails unconditionally on any
+// Dashboard re-render (widget edit, drag-end, filter change, etc.).
+export const ChartTypePalette = memo(function ChartTypePalette() {
   const handleDragStart = (e: React.DragEvent, chartKey: string) => {
     e.dataTransfer.setData("application/chart-type", chartKey);
     e.dataTransfer.effectAllowed = "copy";
@@ -433,4 +448,4 @@ export function ChartTypePalette() {
       </div>
     </TooltipProvider>
   );
-}
+});

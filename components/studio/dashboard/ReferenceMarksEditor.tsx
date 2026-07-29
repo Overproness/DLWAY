@@ -21,7 +21,7 @@ function newId(): string {
     : `ref-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-const STAT_OPTIONS: ReferenceStatType[] = ["average", "min", "max", "constant"];
+const STAT_OPTIONS: ReferenceStatType[] = ["average", "median", "min", "max", "constant"];
 
 function MarkEditor({ spec, onSave }: { spec: ReferenceLineSpec; onSave: (s: ReferenceLineSpec) => void }) {
   const [local, setLocal] = useState(spec);

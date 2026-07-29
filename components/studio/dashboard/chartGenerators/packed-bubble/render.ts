@@ -1,4 +1,4 @@
-import { paletteSnippet, fmtSnippet, tooltipDiv, titleSnippet, crossFilterEmitSnippet, TEXT_BRIGHT, BORDER } from "../shared/theme";
+import { paletteSnippet, fmtSnippet, rowLabelSnippet, tooltipDiv, titleSnippet, crossFilterEmitSnippet, TEXT_BRIGHT, BORDER } from "../shared/theme";
 import { applySortOrder } from "../shared/dataOps";
 import type { ChartDataRow } from "../types";
 import type { PackedBubbleChartConfig } from "./types";
@@ -20,6 +20,7 @@ export function buildPackedBubbleCode(data: ChartDataRow[], cfg: PackedBubbleCha
   return `
 ${paletteSnippet(cfg.palette)}
 ${fmtSnippet}
+${rowLabelSnippet}
 ${showTooltip ? tooltipDiv : "const showTip=()=>{}; const hideTip=()=>{}; const tip={style:()=>tip};"}
 
 const data = ${JSON.stringify(data)};
@@ -56,10 +57,13 @@ nodes.append("circle")
   .attr("stroke", "#0f1117").attr("stroke-width", 1.5);
 
 ${showLabels ? `
-nodes.filter(d => d.r > 22).append("text")
+nodes.filter(d => d.r > 22 && rowLabel(d.data.name)).append("text")
   .attr("text-anchor", "middle").attr("dy", "-0.2em")
   .style("font-size", d => Math.min(12, d.r / 3.2) + "px").style("font-weight", "600").style("fill", "#0f1117")
-  .text(d => d.data.name.length > d.r / 3.5 ? d.data.name.slice(0, Math.max(1, Math.floor(d.r / 3.5))) + "…" : d.data.name);
+  .text(d => {
+    const label = rowLabel(d.data.name);
+    return label.length > d.r / 3.5 ? label.slice(0, Math.max(1, Math.floor(d.r / 3.5))) + "…" : label;
+  });
 nodes.filter(d => d.r > 28).append("text")
   .attr("text-anchor", "middle").attr("dy", "1.1em")
   .style("font-size", d => Math.min(10, d.r / 3.6) + "px").style("fill", "#0f1117").style("opacity", 0.75)
@@ -72,7 +76,8 @@ nodes
     nodes.filter(function() { return this !== event.currentTarget; }).select("circle").attr("opacity", 0.3);
     const pct = ((d.data.v / total) * 100).toFixed(1);
     const colorLine = keyColor ? \`<br/><span style="opacity:.7">\${keyColor}</span>: \${d.data.color}\` : "";
-    showTip(\`<div style="font-weight:600;margin-bottom:4px;color:${TEXT_BRIGHT};border-bottom:1px solid ${BORDER};padding-bottom:4px">\${d.data.name}</div><span style="color:${TEXT_BRIGHT};font-weight:600">\${fmt(d.data.v)}</span> (\${pct}%)\${colorLine}\`, event);
+    const nameLine = rowLabel(d.data.name) ? \`<div style="font-weight:600;margin-bottom:4px;color:${TEXT_BRIGHT};border-bottom:1px solid ${BORDER};padding-bottom:4px">\${rowLabel(d.data.name)}</div>\` : "";
+    showTip(\`\${nameLine}<span style="color:${TEXT_BRIGHT};font-weight:600">\${fmt(d.data.v)}</span> (\${pct}%)\${colorLine}\`, event);
   })
   .on("mousemove", event => tip.style("left", (event.clientX + 14) + "px").style("top", (event.clientY - 32) + "px"))
   .on("mouseout", function() {

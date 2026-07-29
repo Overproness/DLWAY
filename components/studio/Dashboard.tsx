@@ -102,9 +102,19 @@ function detectColType(
   dataset: SharedDataset,
   header: string,
 ): "float64" | "str" | "mixed" {
-  const vals = dataset.records.map((r) => r[header]);
+  // Blank/missing cells are excluded from the ratio (not just from the numerator) — a real-world
+  // CSV column like Latitude/Longitude that's numeric everywhere it HAS a value but has a handful
+  // of blank rows (missing geodata, trailing empty rows, …) used to count every blank against the
+  // numeric ratio and fall all the way to "str", silently reclassifying it as a dimension — which
+  // then made it undroppable on any measure-only shelf well (e.g. Azure Map's Latitude/Longitude,
+  // scatter's X/Y) even though downstream aggregation already treats blanks as 0/ignorable
+  // (`Number(row[m]) || 0`) everywhere else.
+  const vals = dataset.records
+    .map((r) => r[header])
+    .filter((v) => v !== "" && v != null);
+  if (vals.length === 0) return "str";
   const numericCount = vals.filter(
-    (v) => typeof v === "number" || (v !== "" && !isNaN(Number(v))),
+    (v) => typeof v === "number" || !isNaN(Number(v)),
   ).length;
   if (numericCount === vals.length) return "float64";
   if (numericCount === 0) return "str";
@@ -216,6 +226,7 @@ const ROW_LEVEL_CHART_TYPES = new Set([
   "scatter-plot",
   "histogram",
   "packed-bubble",
+  "azure-maps",
 ]);
 // card/kpi/gauge have no Columns well at all (shelfConfig.ts) — a single
 // aggregate value/target, summed (or averaged/etc. per measure) across every
@@ -865,6 +876,21 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     return { ...selectedDataset, records: augmentRecordsWithCalculatedFields(selectedDataset.records, cfs) };
   }, [selectedDataset, selectedWidget?.datasetId, calculatedFields]);
 
+  // Full-dataset scans for the Marks panel's sort-by-value dropdowns —
+  // memoized so they only re-run when the relevant dimension/color field or
+  // the dataset itself changes, not on every unrelated Dashboard re-render
+  // while the Format tab happens to be open.
+  const sortFieldValues = useMemo(() => {
+    const dimField = selectedWidget?.shelves.columns.find((f) => f.type === "dimension")?.id;
+    if (!dimField || !selectedDatasetAugmented) return [];
+    return getDistinctValues(selectedDatasetAugmented.records, dimField, 500);
+  }, [selectedWidget, selectedDatasetAugmented]);
+  const columnSortFieldValues = useMemo(() => {
+    const colorField = selectedWidget?.shelves.color[0]?.id;
+    if (!colorField || !selectedDatasetAugmented) return [];
+    return getDistinctValues(selectedDatasetAugmented.records, colorField, 500);
+  }, [selectedWidget, selectedDatasetAugmented]);
+
   const handleToggleFieldType = useCallback(
     (field: Field) => {
       if (!selectedWidget?.datasetId) return;
@@ -1441,6 +1467,22 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     [computeWidgetChartData, effectiveConditionsFor, datasetCache, aggregateCache, calculatedFields, parameters],
   );
 
+  // `widget.shelves.tooltip.map(f => f.id)` below would otherwise allocate a
+  // new array every render even when the tooltip shelf hasn't changed, which
+  // defeats both CanvasWidget's memo and ChartArea's own d3Code useMemo
+  // (tooltipFields sits in its dependency array) — same cache-by-id idiom as
+  // chartDataMemoRef above, keyed on the joined field ids instead of a
+  // computed fingerprint since that's cheap and exact here.
+  const tooltipFieldsCacheRef = useRef<Map<string, { key: string; ids: string[] }>>(new Map());
+  const getTooltipFields = useCallback((widget: DashboardWidget): string[] => {
+    const ids = widget.shelves.tooltip.map((f) => f.id);
+    const key = ids.join(",");
+    const cached = tooltipFieldsCacheRef.current.get(widget.id);
+    if (cached && cached.key === key) return cached.ids;
+    tooltipFieldsCacheRef.current.set(widget.id, { key, ids });
+    return ids;
+  }, []);
+
   // ── Export ──────────────────────────────────────────────────────────────────
   const exportCanvas = async () => {
     const node = document.getElementById(CANVAS_ID);
@@ -1711,7 +1753,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                 key={widget.id}
                 widget={widget}
                 selected={widget.id === selectedId}
-                onSelect={(id) => setSelectedId(id)}
+                onSelect={setSelectedId}
                 onRemove={removeWidget}
                 onResizeStop={updateWidgetSize}
                 onDragStop={updateWidgetPosition}
@@ -1726,7 +1768,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                 sizeField={widget.shelves.size[0]?.id}
                 shapeField={widget.shelves.shape[0]?.id}
                 detailField={widget.shelves.detail[0]?.id}
-                tooltipFields={widget.shelves.tooltip.map((f) => f.id)}
+                tooltipFields={getTooltipFields(widget)}
                 playAxisField={widget.shelves.playAxis[0]?.id}
                 bookmarks={bookmarks}
                 onApplyBookmark={applyBookmark}
@@ -2027,16 +2069,8 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                       : [...selectedWidget.shelves.rows, ...selectedWidget.shelves.columns].filter((f) => f.type === "measure").length
                     : 1
                 }
-                sortFieldValues={(() => {
-                  const dimField = selectedWidget?.shelves.columns.find((f) => f.type === "dimension")?.id;
-                  if (!dimField || !selectedDatasetAugmented) return [];
-                  return getDistinctValues(selectedDatasetAugmented.records, dimField, 500);
-                })()}
-                columnSortFieldValues={(() => {
-                  const colorField = selectedWidget?.shelves.color[0]?.id;
-                  if (!colorField || !selectedDatasetAugmented) return [];
-                  return getDistinctValues(selectedDatasetAugmented.records, colorField, 500);
-                })()}
+                sortFieldValues={sortFieldValues}
+                columnSortFieldValues={columnSortFieldValues}
                 bookmarks={bookmarks}
                 customBackground={selectedWidget?.customBackground}
                 onCustomBackgroundChange={updateCustomBackground}

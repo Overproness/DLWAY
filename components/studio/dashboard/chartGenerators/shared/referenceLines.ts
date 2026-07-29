@@ -7,7 +7,7 @@
 import type { ChartDataRow } from "../types";
 import { TEXT_DIM, TEXT_BRIGHT } from "./theme";
 
-export type ReferenceStatType = "constant" | "average" | "min" | "max";
+export type ReferenceStatType = "constant" | "average" | "median" | "min" | "max";
 
 export interface ReferenceLineSpec {
   id: string;
@@ -51,6 +51,11 @@ function computeStat(data: ChartDataRow[], measureKey: string, type: ReferenceSt
   switch (type) {
     case "average":
       return values.reduce((s, v) => s + v, 0) / values.length;
+    case "median": {
+      const sorted = [...values].sort((a, b) => a - b);
+      const mid = Math.floor(sorted.length / 2);
+      return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+    }
     case "min":
       return Math.min(...values);
     case "max":
