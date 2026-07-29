@@ -24,6 +24,12 @@ interface RunOptions {
   onError: (text: string) => void;
   onDone: () => void;
   onModelSaved?: (info: ModelSavedInfo) => void;
+  /** Structured training-result payload from a classical-ML run's dlway.reportMetrics() call —
+   *  see classicalCodeGenerator.ts and tfjs-worker.js's dlway.reportMetrics for the producer side.
+   *  Shape varies by algorithm (`metrics.kind`/`metrics.algorithm` discriminate it); left as
+   *  unknown here since RunOptions is generic across every kind of TF.js run, not just classical
+   *  ML ones. */
+  onMetrics?: (metrics: unknown) => void;
 }
 
 // FileSystemDirectoryHandle isn't fully covered by this project's TS DOM lib
@@ -79,6 +85,8 @@ export function useTFJS() {
         if (cb) cb.onError(text);
       } else if (type === "model-saved") {
         cb?.onModelSaved?.(e.data as ModelSavedInfo);
+      } else if (type === "metrics") {
+        cb?.onMetrics?.(e.data.metrics);
       } else if (type === "done") {
         setStatus("ready");
         if (cb) {

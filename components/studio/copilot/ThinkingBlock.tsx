@@ -1,9 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { memo, useState } from "react";
 import { ChevronRight, Brain } from "lucide-react";
 
-export function ThinkingBlock({ text, streaming }: { text: string; streaming: boolean }) {
+// Memoized: rendered once per transcript block, and a streaming response
+// appends many deltas per second to ONE block — without this, every delta
+// re-renders every earlier thinking block in the same conversation too.
+export const ThinkingBlock = memo(function ThinkingBlock({ text, streaming }: { text: string; streaming: boolean }) {
   const [collapsed, setCollapsed] = useState(true);
   if (!text) return null;
 
@@ -22,4 +25,4 @@ export function ThinkingBlock({ text, streaming }: { text: string; streaming: bo
       )}
     </div>
   );
-}
+});

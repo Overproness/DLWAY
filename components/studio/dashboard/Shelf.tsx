@@ -114,10 +114,10 @@ function AggBadge({
       variant="outline"
       draggable
       onDragStart={(e) => dragFieldOut(e, field, shelfRole)}
-      className={`text-[10px] h-5 gap-1 cursor-grab active:cursor-grabbing bg-primary/10 border-primary/30 text-primary`}
+      className={`text-[10px] h-5 gap-1 cursor-grab active:cursor-grabbing bg-primary/10 border-primary/30 text-primary max-w-[10rem]`}
       onClick={() => onChangeAgg && setOpen(true)}
     >
-      {label}
+      <span className="truncate min-w-0" title={label}>{label}</span>
       {parameters && onChangeParam && (
         <ParamBindButton field={field} parameters={parameters} onChangeParam={onChangeParam} />
       )}
@@ -211,9 +211,11 @@ export function Shelf({
               variant="outline"
               draggable
               onDragStart={(e) => dragFieldOut(e, f, shelfRole)}
-              className="text-[10px] h-5 gap-1 cursor-grab active:cursor-grabbing bg-accent/10 border-accent/30 text-accent"
+              className="text-[10px] h-5 gap-1 cursor-grab active:cursor-grabbing bg-accent/10 border-accent/30 text-accent max-w-[10rem]"
             >
-              {parameters?.find((p) => p.id === f.paramId)?.name ?? f.name}
+              <span className="truncate min-w-0" title={parameters?.find((p) => p.id === f.paramId)?.name ?? f.name}>
+                {parameters?.find((p) => p.id === f.paramId)?.name ?? f.name}
+              </span>
               {parameters && onChangeParam && (
                 <ParamBindButton field={f} parameters={parameters} onChangeParam={onChangeParam} />
               )}

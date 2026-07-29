@@ -1,6 +1,6 @@
 // Categorized layer palette sidebar with search + drag-to-add + templates
 
-import { useState } from "react";
+import { memo, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,10 @@ interface LayerPaletteProps {
   onLoadTemplate: (idx: number) => void;
 }
 
-export function LayerPalette({ onAddNode, templates, onLoadTemplate }: LayerPaletteProps) {
+// Memoized: this lists every layer category/type, so it shouldn't re-render
+// just because BuilderCanvas re-rendered for an unrelated reason (typing the
+// model name, toggling grid-snap, etc.) — only when its own props change.
+export const LayerPalette = memo(function LayerPalette({ onAddNode, templates, onLoadTemplate }: LayerPaletteProps) {
   const [search, setSearch] = useState("");
   const [expandedCats, setExpandedCats] = useState<Set<string>>(new Set(["Input/Output", "Core", "Convolutional"]));
   const [showTemplates, setShowTemplates] = useState(false);
@@ -40,7 +43,7 @@ export function LayerPalette({ onAddNode, templates, onLoadTemplate }: LayerPale
   };
 
   return (
-    <aside className="w-56 bg-studio-sidebar border-r border-studio-border flex flex-col shrink-0">
+    <aside className="w-full h-full bg-studio-sidebar flex flex-col">
       <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border flex items-center justify-between">
         <span>Layers</span>
         <Button
@@ -125,4 +128,4 @@ export function LayerPalette({ onAddNode, templates, onLoadTemplate }: LayerPale
       </ScrollArea>
     </aside>
   );
-}
+});

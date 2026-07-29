@@ -31,7 +31,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 // Extensions module temporarily disabled — import { ExtensionsView } from "@/components/studio/Extensions";
 import { CommandPalette } from "@/components/studio/editor/CommandPalette";
 import { useAccountStore } from "@/lib/account-store";
@@ -77,46 +77,53 @@ function ViewLoadingFallback() {
   );
 }
 
-const ProjectsView = dynamic(
+// Every view below is memoized: all ~11 Studio tabs are always-mounted
+// siblings under this one page component's ~15 useState hooks, so without
+// memo, any of that state changing (e.g. a cursor move in the Code tab)
+// re-renders every OTHER tab's full tree too, not just the active one. The
+// props each view receives are either stable setState functions or the
+// useCallback-wrapped handlers above, so memo's shallow comparison actually
+// bails out in practice.
+const ProjectsView = memo(dynamic(
   () => import("@/components/studio/Projects").then((m) => m.ProjectsView),
   { ssr: false, loading: ViewLoadingFallback },
-);
-const CodeEditorView = dynamic(
+));
+const CodeEditorView = memo(dynamic(
   () => import("@/components/studio/CodeEditor").then((m) => m.CodeEditorView),
   { ssr: false, loading: ViewLoadingFallback },
-);
-const ModelBuilderView = dynamic(
+));
+const ModelBuilderView = memo(dynamic(
   () => import("@/components/studio/ModelBuilder").then((m) => m.ModelBuilderView),
   { ssr: false, loading: ViewLoadingFallback },
-);
-const DataHubView = dynamic(
+));
+const DataHubView = memo(dynamic(
   () => import("@/components/studio/DataHub").then((m) => m.DataHubView),
   { ssr: false, loading: ViewLoadingFallback },
-);
-const PrepFlowPanel = dynamic(
+));
+const PrepFlowPanel = memo(dynamic(
   () => import("@/components/studio/PrepFlowPanel").then((m) => m.PrepFlowPanel),
   { ssr: false, loading: ViewLoadingFallback },
-);
-const DashboardView = dynamic(
+));
+const DashboardView = memo(dynamic(
   () => import("@/components/studio/Dashboard").then((m) => m.DashboardView),
   { ssr: false, loading: ViewLoadingFallback },
-);
-const DeploymentView = dynamic(
+));
+const DeploymentView = memo(dynamic(
   () => import("@/components/studio/Deployment").then((m) => m.DeploymentView),
   { ssr: false, loading: ViewLoadingFallback },
-);
-const AccountPanel = dynamic(
+));
+const AccountPanel = memo(dynamic(
   () => import("@/components/studio/AccountPanel").then((m) => m.AccountPanel),
   { ssr: false, loading: ViewLoadingFallback },
-);
-const SettingsPanel = dynamic(
+));
+const SettingsPanel = memo(dynamic(
   () => import("@/components/studio/SettingsPanel").then((m) => m.SettingsPanel),
   { ssr: false, loading: ViewLoadingFallback },
-);
-const SourceControlView = dynamic(
+));
+const SourceControlView = memo(dynamic(
   () => import("@/components/studio/SourceControl").then((m) => m.SourceControlView),
   { ssr: false, loading: ViewLoadingFallback },
-);
+));
 
 const isMac =
   typeof window !== "undefined"
@@ -436,6 +443,16 @@ async function dataSourceFromAsset(
       parsed: (legacyDataset as { parsed?: ParsedDataset }).parsed,
       inferredSchema: legacyDataset.inferredSchema,
       addedAt: legacyDataset.addedAt || asset.createdAt,
+      // blobKey/rowIndexKey/inlineSpillKey were being dropped here — DataHub.tsx's removeFile
+      // cleanup reads them off the reconstructed DataSource to know which OPFS blobs to delete,
+      // so a dataset reconstructed through this legacy branch (every normal DataHub-ingested
+      // file — see the nested `dataset` field addFile writes into asset.metadata) could never
+      // have its blobs cleaned up once dataRegistry.sources was rebuilt from the project
+      // manifest (which happens moments after ingest, via the studio:projectChanged listener
+      // below, not just after a reload) — the underlying OPFS blob leaked forever on delete.
+      blobKey: legacyDataset.blobKey,
+      rowIndexKey: legacyDataset.rowIndexKey,
+      inlineSpillKey: (legacyDataset as { inlineSpillKey?: string }).inlineSpillKey,
     };
   }
 
@@ -459,6 +476,8 @@ async function dataSourceFromAsset(
     : [];
   const rowIndexKey =
     typeof metadata.rowIndexKey === "string" ? metadata.rowIndexKey : null;
+  const inlineSpillKey =
+    typeof metadata.inlineSpillKey === "string" ? metadata.inlineSpillKey : undefined;
 
   if (rowIndexKey) {
     const rowIndex = await readJsonBlob<RowIndex>(rowIndexKey);
@@ -520,6 +539,7 @@ async function dataSourceFromAsset(
     records,
     rowCountEstimate,
     blobKey,
+    inlineSpillKey,
     addedAt: asset.createdAt,
   };
 }
@@ -801,6 +821,18 @@ const Studio = () => {
 
   const handleEditorRef = useCallback((ref: Parameters<OnMount>[0] | null) => {
     editorRef.current = ref;
+  }, []);
+
+  // Stable callbacks for the always-mounted view components below — every
+  // tab is a sibling under this one component's state, so an inline arrow
+  // here (a fresh function every render) would defeat that view's own
+  // React.memo the moment ANY of this component's ~15 state variables
+  // changes (e.g. a cursor move while on a completely different tab).
+  const handleNavigateToCode = useCallback(() => setActiveView("code"), []);
+  const handleOpenProjectsView = useCallback(() => setActiveView("projects"), []);
+  const handleOpenDataHubView = useCallback(() => setActiveView("data"), []);
+  const handlePrepFlowMaterialize = useCallback((source: DataSource) => {
+    setDataRegistry((prev) => ({ sources: [...prev.sources, source], activeId: prev.activeId }));
   }, []);
 
   // Command palette action handler
@@ -1227,7 +1259,7 @@ const Studio = () => {
             className="flex-1 flex-col overflow-hidden h-full"
           >
             {visitedViews.has("projects") && (
-              <ProjectsView onNavigateToCode={() => setActiveView("code")} />
+              <ProjectsView onNavigateToCode={handleNavigateToCode} />
             )}
           </div>
           {/* Code / Search / Copilot views share the same CodeEditorView */}
@@ -1256,7 +1288,7 @@ const Studio = () => {
                 showCopilot={activeView === "copilot"}
                 dataRegistry={dataRegistry}
                 onModelEstimate={setCodeModelEstimate}
-                onOpenProjectsView={() => setActiveView("projects")}
+                onOpenProjectsView={handleOpenProjectsView}
               />
             )}
           </div>
@@ -1292,11 +1324,9 @@ const Studio = () => {
               <PrepFlowPanel
                 activeDataset={activeDataset}
                 availableDatasets={dataRegistry.sources}
-                onOpenDataHub={() => setActiveView("data")}
+                onOpenDataHub={handleOpenDataHubView}
                 onSampleLoaded={handlePrepFlowSampleLoaded}
-                onMaterialize={(source) => {
-                  setDataRegistry((prev) => ({ sources: [...prev.sources, source], activeId: prev.activeId }));
-                }}
+                onMaterialize={handlePrepFlowMaterialize}
               />
             )}
           </div>

@@ -113,11 +113,16 @@ const SORT_ORDER_TYPES = new Set([
 const SMOOTHING_TYPES = new Set(["line", "dual-line", "combo", "stacked-area"]);
 // The 9 chart types built on chartGenerators/shared/cartesian.ts's shared
 // frame — the only ones wired for axis min/max override, display units, and
-// reference lines/bands (see cartesian.ts's CartesianFrameOptions).
+// the zoom slider (see cartesian.ts's CartesianFrameOptions).
 const CARTESIAN_FRAME_TYPES = new Set([
   "column", "bar", "clustered-column", "clustered-bar",
   "stacked-column", "stacked-bar-100", "waterfall", "stacked-area", "boxplot", "violin",
 ]);
+// Reference lines/bands specifically: CARTESIAN_FRAME_TYPES above, plus histogram (vertical
+// mean/median/min/max lines against the binned measure) and scatter (horizontal lines against
+// the Y measure, e.g. a residual plot's y=0 line) — each wired individually in their own
+// render.ts rather than through cartesian.ts's shared frame, since neither chart type uses it.
+const REFERENCE_LINE_TYPES = new Set([...CARTESIAN_FRAME_TYPES, "histogram", "scatter"]);
 // No axis (or no meaningfully colorable axis text) — skip the axis-label-color picker.
 const NO_AXIS_TYPES = new Set([
   "donut", "treemap", "packed-bubble", "card", "kpi", "gauge",
@@ -312,7 +317,8 @@ export function MarksPanel({
     chartType === "highlight-table" ||
     chartType === "scatter" ||
     chartType === "scatter-plot" ||
-    chartType === "line";
+    chartType === "line" ||
+    chartType === "histogram";
 
   return (
     // No w-* or shrink-0 here — the animated wrapper in Dashboard.tsx owns sizing
@@ -402,6 +408,30 @@ export function MarksPanel({
                     max={40}
                   />
                 )}
+                <div className="flex items-center mt-2">
+                  <Checkbox
+                    checked={marks.showGaussianOverlay ?? false}
+                    onCheckedChange={(c) => onMarksChange({ ...marks, showGaussianOverlay: !!c })}
+                  />
+                  <span className="text-xs ml-2">Gaussian (normal) curve overlay</span>
+                </div>
+              </Section>
+            )}
+
+            {chartType === "azure-maps" && (
+              <Section title="Layer">
+                <Select
+                  value={marks.azureMapLayer ?? "bubble"}
+                  onValueChange={(value) => onMarksChange({ ...marks, azureMapLayer: value as MarksConfig["azureMapLayer"] })}
+                >
+                  <SelectTrigger className="h-7 w-full text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="bubble">Bubble layer</SelectItem>
+                    <SelectItem value="heatmap">Heat map layer</SelectItem>
+                  </SelectContent>
+                </Select>
               </Section>
             )}
 
@@ -785,7 +815,7 @@ export function MarksPanel({
           {/* ── Analytics — reference lines, conditional formatting, clustering/outliers, trend/forecast ── */}
           {hasAnalyticsSection && (
             <Group title="Analytics" defaultOpen={false}>
-              {CARTESIAN_FRAME_TYPES.has(chartType) && (
+              {REFERENCE_LINE_TYPES.has(chartType) && (
                 <Section title="Reference Lines">
                   <ReferenceMarksEditor
                     marks={marks.referenceMarks ?? []}
@@ -946,6 +976,15 @@ export function MarksPanel({
                     <p className="text-[9px] text-muted-foreground/60 mt-1.5">
                       Groups points by x/y into k clusters (k-means), overriding Color. 0 = off.
                     </p>
+                    {(marks.clusterK ?? 0) > 1 && (
+                      <div className="flex items-center mt-2">
+                        <Checkbox
+                          checked={marks.showClusterCentroids ?? false}
+                          onCheckedChange={(c) => onMarksChange({ ...marks, showClusterCentroids: !!c })}
+                        />
+                        <span className="text-xs ml-2">Show cluster centroids</span>
+                      </div>
+                    )}
                   </Section>
                   <Section title={`Outlier Detection ${marks.outlierStdev ? `(±${marks.outlierStdev}σ)` : "(off)"}`}>
                     <Slider

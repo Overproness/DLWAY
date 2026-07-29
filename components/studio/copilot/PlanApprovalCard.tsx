@@ -52,7 +52,7 @@ export function PlanApprovalCard({
           </div>
         </div>
       ) : (
-        <div className="flex gap-1.5 p-2 border-t border-primary/20">
+        <div className="flex flex-wrap gap-1.5 p-2 border-t border-primary/20">
           <Button size="sm" className="h-6 text-[10px] px-2 bg-primary" onClick={() => onDecision({ allow: true })}>
             Approve &amp; run
           </Button>

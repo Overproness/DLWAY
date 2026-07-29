@@ -1,4 +1,5 @@
 import { paletteSnippet, fmtSnippet, tooltipDiv, titleSnippet, TEXT_DIM, TEXT_BRIGHT, GRID_DASH, BORDER } from "../shared/theme";
+import { resolveReferenceMarks, referenceMarksSnippet } from "../shared/referenceLines";
 import type { HistogramChartConfig } from "./types";
 
 export function buildHistogramCode(rawRecords: Record<string, unknown>[], cfg: HistogramChartConfig): string {
@@ -17,6 +18,20 @@ export function buildHistogramCode(rawRecords: Record<string, unknown>[], cfg: H
   const values = rawRecords
     .map((r) => Number(r[key]))
     .filter((v) => Number.isFinite(v));
+
+  // Reference lines (mean/median/min/max) resolve against the raw values, not the binned counts
+  // — a "median" line means the median of the underlying measure, not of bin heights. Faked-up
+  // ChartDataRow-shaped objects since resolveReferenceMarks only reads `Number(d[measureKey])`.
+  const refMarks = resolveReferenceMarks(
+    values.map((v) => ({ name: "", [key]: v })),
+    cfg.referenceMarks,
+    key,
+  );
+
+  const showGaussianOverlay = cfg.showGaussianOverlay ?? false;
+  const mean = values.length ? values.reduce((s, v) => s + v, 0) / values.length : 0;
+  const variance = values.length ? values.reduce((s, v) => s + (v - mean) ** 2, 0) / values.length : 0;
+  const std = Math.sqrt(variance);
 
   return `
 ${paletteSnippet(cfg.palette)}
@@ -46,11 +61,32 @@ if (values.length === 0) {
   const x = d3.scaleLinear().domain(d3.extent(values)).nice().range([0, w]);
   const binGen = d3.bin().domain(x.domain()).thresholds(${binCount});
   const bins = binGen(values);
-  const y = d3.scaleLinear().domain([0, d3.max(bins, b => b.length) || 1]).nice().range([h, 0]);
+
+  // Gaussian PDF overlay — scaled by N*binWidth so its area matches the histogram's total count
+  // (the standard way to compare a fitted normal curve against actual bin heights). Computed
+  // before the y-domain below so the curve's peak doesn't get clipped by an axis sized only to
+  // the tallest bar.
+  const mean = ${JSON.stringify(mean)};
+  const std = ${JSON.stringify(std)};
+  const binWidth = bins[0] ? (bins[0].x1 - bins[0].x0) : (w > 0 ? (x.domain()[1] - x.domain()[0]) / ${binCount} : 1);
+  const gaussianPdfPoints = (${showGaussianOverlay} && std > 0)
+    ? d3.range(x.domain()[0], x.domain()[1], (x.domain()[1] - x.domain()[0]) / 200 || 1)
+        .map(v => ({ v, density: (1 / (std * Math.sqrt(2 * Math.PI))) * Math.exp(-0.5 * ((v - mean) / std) ** 2) * values.length * binWidth }))
+    : [];
+
+  const y = d3.scaleLinear()
+    .domain([0, Math.max(d3.max(bins, b => b.length) || 1, d3.max(gaussianPdfPoints, d => d.density) || 0)])
+    .nice().range([h, 0]);
 
   g.append("g").attr("class", "grid")
     .call(d3.axisLeft(y).ticks(5).tickSize(-w).tickFormat(() => ""))
     .call(a => { a.select(".domain").remove(); a.selectAll("line").style("stroke", "${GRID_DASH}").style("stroke-dasharray", "3,3"); });
+
+  // Reference lines (mean/median/min/max of the raw measure) — drawn against the X scale
+  // (vertical lines spanning the plot height), before the bars so bars paint on top.
+  const valScale = x;
+  const horizontal = true;
+  ${referenceMarksSnippet(refMarks)}
 
   const xAxisG = g.append("g").attr("transform", \`translate(0,\${h})\`).call(d3.axisBottom(x).ticks(6).tickFormat(fmt));
   xAxisG.select(".domain").remove();
@@ -77,6 +113,13 @@ if (values.length === 0) {
     .attr("height", b => h - y(b.length))
     .attr("fill", COLORS[0])
     .attr("opacity", ${op});
+
+  if (gaussianPdfPoints.length > 0) {
+    const gaussLine = d3.line().x(d => x(d.v)).y(d => y(d.density)).curve(d3.curveBasis);
+    g.append("path").datum(gaussianPdfPoints).attr("class", "gaussian-overlay")
+      .attr("fill", "none").attr("stroke", "${TEXT_BRIGHT}").attr("stroke-width", 2)
+      .attr("d", gaussLine);
+  }
 
   ${showTooltip ? `
   bars

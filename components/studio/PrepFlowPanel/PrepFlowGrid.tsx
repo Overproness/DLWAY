@@ -15,9 +15,14 @@ const GRID_ROWS = 100;
  *  engine (a value is either present or null), so this is a two-way split, not the three-way
  *  valid/null/invalid split the reference spec describes. */
 function QualityBar({ column }: { column: Column }) {
-  const total = column.values.length || 1;
-  const nullCount = column.values.filter((v) => v == null).length;
-  const validPct = Math.round(((total - nullCount) / total) * 100);
+  // Full column scan — memoized on the column's own values so it doesn't
+  // re-run every time PrepFlowGrid re-renders because some OTHER node's
+  // result changed (nodeResults is subscribed as a whole object below).
+  const validPct = useMemo(() => {
+    const total = column.values.length || 1;
+    const nullCount = column.values.filter((v) => v == null).length;
+    return Math.round(((total - nullCount) / total) * 100);
+  }, [column.values]);
   return (
     <div className="mt-1 h-[3px] w-full overflow-hidden rounded-full bg-muted" title={`${validPct}% valid`}>
       <div className={`h-full ${validPct === 100 ? "bg-success/70" : validPct < 70 ? "bg-warning" : "bg-success/70"}`} style={{ width: `${validPct}%` }} />
@@ -45,7 +50,16 @@ export function PrepFlowGrid() {
   const result = displayNodeId ? nodeResults[displayNodeId] : undefined;
   const df = result?.status === "ok" ? result.df : null;
 
-  if (!df || !displayNodeId) {
+  // O(rows * cols) schema derivation — memoized on the specific displayed
+  // dataframe so it doesn't re-run every time PrepFlowGrid re-renders due to
+  // an unrelated node's result changing elsewhere in the graph (nodeResults
+  // is subscribed as a whole object above).
+  const nodeSchema = useMemo(
+    () => (df && displayNodeId ? dataFrameToSchema(df, displayNodeId, "current") : null),
+    [df, displayNodeId],
+  );
+
+  if (!df || !displayNodeId || !nodeSchema) {
     return (
       <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
         {graph?.nodes.length ? "Select a node on the canvas to preview its output…" : "Attach a dataset to get started…"}
@@ -53,7 +67,6 @@ export function PrepFlowGrid() {
     );
   }
 
-  const nodeSchema = dataFrameToSchema(df, displayNodeId, "current");
   const schemaMap = new Map(nodeSchema.columns.map((column) => [column.name, column]));
   const columnFormats = (df.metadata?.columnFormats as Record<string, ColumnFormatSpec> | undefined) ?? {};
 

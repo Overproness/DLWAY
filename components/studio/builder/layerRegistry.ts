@@ -55,6 +55,7 @@ export const CATEGORIES = [
   "Merge/Split",
   "Loss",
   "Optimizer",
+  "Classical ML",
   "Utility",
 ] as const;
 
@@ -74,6 +75,7 @@ const catColor: Record<string, string> = {
   "Merge/Split":            "border-indigo-500/50 bg-indigo-500/10 text-indigo-400",
   "Loss":                   "border-red-500/50 bg-red-500/10 text-red-400",
   "Optimizer":              "border-emerald-500/50 bg-emerald-500/10 text-emerald-400",
+  "Classical ML":           "border-teal-500/50 bg-teal-500/10 text-teal-400",
   "Utility":                "border-stone-500/50 bg-stone-400/10 text-stone-400",
 };
 
@@ -375,6 +377,122 @@ export const LAYER_REGISTRY: LayerDef[] = [
   def("adafactor", "Adafactor", "Optimizer", "⚙", 1, 0, [
     { key: "lr", label: "Learning Rate", type: "number", default: 0.001, min: 0.000001, max: 10, step: 0.0001 },
   ], "Adafactor optimizer (memory-efficient)"),
+
+  // Classical ML — unlike every node above, these aren't a "layer" that gets
+  // stitched into a tf.sequential() stack. Each one is a complete, self-
+  // contained training algorithm; classicalCodeGenerator.ts detects a node
+  // whose type is in CLASSICAL_ALGORITHM_TYPES and generates a full
+  // hand-rolled training script for it instead of routing through
+  // tfCodeGenerator.ts's NN layer-stacking path. They still slot between
+  // Input and Output like a Dense layer would (inputs:1, outputs:1) so the
+  // existing canvas/palette/properties-panel machinery needs zero changes —
+  // see layerRegistry.ts's own module doc comment for why LAYER_REGISTRY is
+  // the single source of truth every other builder component reads from.
+  //
+  // Convention (matches the NN training path in tfCodeGenerator.ts): the
+  // LAST column of the bound dataset is the target/label; everything else is
+  // a feature. Reorder columns first (PrepFlow's "Reorder Columns" step) if
+  // your target isn't already last.
+  def("linear_regression", "Linear Regression", "Classical ML", "📈", 1, 1, [
+    { key: "method", label: "Fit Method", type: "select", default: "normal_equation", options: [
+      { value: "normal_equation", label: "Closed-form (Normal Equation)" },
+      { value: "gradient_descent", label: "Gradient Descent" },
+    ], description: "Normal equation is exact and instant; gradient descent shows a loss curve" },
+    { key: "learningRate", label: "Learning Rate", type: "number", default: 0.05, min: 0.0000001, max: 5, step: 0.001 },
+    { key: "iterations", label: "Iterations", type: "number", default: 500, min: 1, max: 100000 },
+  ], "Simple or multiple linear regression — closed-form or gradient descent"),
+
+  def("logistic_regression", "Logistic Regression", "Classical ML", "🔀", 1, 1, [
+    { key: "regularization", label: "Regularization", type: "select", default: "none", options: [
+      { value: "none", label: "None" },
+      { value: "l1", label: "L1 (Lasso)" },
+      { value: "l2", label: "L2 (Ridge)" },
+      { value: "elasticnet", label: "ElasticNet" },
+    ] },
+    { key: "regStrength", label: "Reg. Strength (λ)", type: "number", default: 0.01, min: 0, max: 100, step: 0.001 },
+    { key: "l1Ratio", label: "L1 Ratio (ElasticNet)", type: "slider", default: 0.5, min: 0, max: 1, step: 0.05 },
+    { key: "learningRate", label: "Learning Rate", type: "number", default: 0.1, min: 0.0000001, max: 5, step: 0.001 },
+    { key: "iterations", label: "Iterations", type: "number", default: 1000, min: 1, max: 100000 },
+    { key: "threshold", label: "Decision Threshold", type: "slider", default: 0.5, min: 0.01, max: 0.99, step: 0.01 },
+  ], "Binary logistic regression from scratch — sigmoid, cost function, gradient descent, optional L1/L2/ElasticNet"),
+
+  def("decision_tree", "Decision Tree", "Classical ML", "🌳", 1, 1, [
+    { key: "algorithm", label: "Algorithm", type: "select", default: "id3", options: [
+      { value: "id3", label: "ID3 (entropy / information gain)" },
+      { value: "c45", label: "C4.5 (gain ratio, continuous splits, pruning)" },
+    ], description: "ID3 only splits categorical features multi-way; C4.5 adds continuous-feature thresholds, missing-value handling, and gain ratio" },
+    { key: "maxDepth", label: "Max Depth", type: "number", default: 6, min: 1, max: 50 },
+    { key: "minSamplesSplit", label: "Min Samples to Split", type: "number", default: 2, min: 2, max: 1000 },
+    { key: "pruning", label: "Post-Pruning (C4.5 only)", type: "select", default: "on", options: [
+      { value: "on", label: "On (reduced-error pruning)" },
+      { value: "off", label: "Off" },
+    ] },
+  ], "Decision tree classifier — ID3 (entropy/info gain, categorical multi-way splits) or C4.5 (gain ratio, continuous thresholds, missing-value handling, reduced-error pruning)"),
+
+  def("random_forest", "Random Forest", "Classical ML", "🌲", 1, 1, [
+    { key: "taskType", label: "Task", type: "select", default: "classification", options: [
+      { value: "classification", label: "Classification" },
+      { value: "regression", label: "Regression" },
+    ] },
+    { key: "numTrees", label: "Number of Trees", type: "number", default: 50, min: 1, max: 500 },
+    { key: "maxDepth", label: "Max Depth", type: "number", default: 8, min: 1, max: 50 },
+    { key: "minSamplesSplit", label: "Min Samples to Split", type: "number", default: 2, min: 2, max: 1000 },
+    { key: "maxFeatures", label: "Max Features per Split", type: "select", default: "sqrt", options: [
+      { value: "sqrt", label: "sqrt(n_features)" },
+      { value: "log2", label: "log2(n_features)" },
+      { value: "all", label: "All features" },
+    ] },
+  ], "Random Forest — bagged decision trees with random feature subsetting per split; majority vote (classification) or averaging (regression), out-of-bag error estimate, feature importance"),
+
+  def("adaboost", "AdaBoost", "Classical ML", "🚀", 1, 1, [
+    { key: "numEstimators", label: "Number of Stumps", type: "number", default: 50, min: 1, max: 500 },
+  ], "AdaBoost.M1 — binary classification via a weighted ensemble of decision stumps, iteratively reweighting misclassified examples"),
+
+  def("knn", "K-Nearest Neighbors", "Classical ML", "📍", 1, 1, [
+    { key: "k", label: "K (neighbors)", type: "number", default: 5, min: 1, max: 100 },
+    { key: "metric", label: "Distance Metric", type: "select", default: "euclidean", options: [
+      { value: "euclidean", label: "Euclidean" },
+      { value: "manhattan", label: "Manhattan" },
+    ] },
+    { key: "weighting", label: "Vote Weighting", type: "select", default: "uniform", options: [
+      { value: "uniform", label: "Uniform" },
+      { value: "distance", label: "Distance-weighted" },
+    ] },
+  ], "K-Nearest Neighbors classifier — lazy, instance-based; Euclidean/Manhattan distance (categorical features contribute a mismatch term), optional distance-weighted voting. Scale numeric features first (PrepFlow's Z-score/Min-Max step) for best results."),
+
+  def("kmeans", "K-Means", "Classical ML", "🎯", 1, 1, [
+    { key: "k", label: "Number of Clusters (K)", type: "number", default: 3, min: 1, max: 50 },
+    { key: "initMethod", label: "Initialization", type: "select", default: "kmeans++", options: [
+      { value: "kmeans++", label: "K-Means++" },
+      { value: "random", label: "Random points" },
+    ] },
+    { key: "maxIterations", label: "Max Iterations", type: "number", default: 100, min: 1, max: 2000 },
+    { key: "numInit", label: "Number of Restarts", type: "number", default: 10, min: 1, max: 50, description: "Runs Lloyd's algorithm this many times from different initializations and keeps the lowest-inertia result" },
+  ], "K-Means clustering — Lloyd's algorithm with K-Means++ or random initialization, multiple restarts, inertia + elbow-curve (WCSS vs K) reporting. Unsupervised — the target/last column, if present, is ignored and only used for post-hoc cluster-purity reporting."),
+
+  def("naive_bayes", "Naive Bayes", "Classical ML", "🎲", 1, 1, [
+    { key: "variant", label: "Variant", type: "select", default: "gaussian", options: [
+      { value: "gaussian", label: "Gaussian (continuous features)" },
+      { value: "multinomial", label: "Multinomial (count features, e.g. word counts)" },
+      { value: "bernoulli", label: "Bernoulli (binary features, e.g. word present/absent)" },
+    ] },
+    { key: "alpha", label: "Laplace Smoothing (α)", type: "number", default: 1, min: 0, max: 100, step: 0.1, description: "Only applies to Multinomial/Bernoulli" },
+  ], "Naive Bayes classifier — Gaussian, Multinomial, or Bernoulli variant, computed in log-space with optional Laplace smoothing for the discrete variants. Multi-class supported; non-numeric feature columns are dropped (encode them via PrepFlow first)."),
+
+  def("svm", "Support Vector Machine", "Classical ML", "⚔️", 1, 1, [
+    { key: "regStrength", label: "Regularization (λ)", type: "number", default: 0.01, min: 0.0001, max: 10, step: 0.001 },
+    { key: "learningRate", label: "Learning Rate", type: "number", default: 0.01, min: 0.0000001, max: 5, step: 0.001 },
+    { key: "iterations", label: "Iterations", type: "number", default: 1000, min: 1, max: 100000 },
+  ], "Linear Support Vector Machine — binary classification via hinge loss + full-batch gradient descent (soft margin), L2 regularization"),
+
+  def("density_estimation", "Gaussian Fit / Parzen Window", "Classical ML", "📊", 1, 1, [
+    { key: "method", label: "Method", type: "select", default: "gaussian", options: [
+      { value: "gaussian", label: "Gaussian Fit (parametric)" },
+      { value: "parzen", label: "Parzen Window (KDE)" },
+    ] },
+    { key: "epsilonPercentile", label: "Anomaly Threshold (percentile)", type: "number", default: 5, min: 0.1, max: 50, step: 0.1, description: "Rows with density below this percentile are flagged as anomalies" },
+    { key: "bandwidth", label: "Bandwidth (Parzen only)", type: "number", default: 1, min: 0.01, max: 50, step: 0.01 },
+  ], "Density estimation — parametric Gaussian fit (per-feature mean/variance, assumes feature independence) or non-parametric Parzen window (Gaussian KDE), with percentile-based anomaly flagging. Unsupervised; a trailing label column, if present, is used only for a post-hoc anomaly precision/recall report."),
 
   // Utility
   def("comment", "Comment", "Utility", "💬", 0, 0, [

@@ -1,4 +1,5 @@
 // dashboard/CanvasWidget.tsx
+import { memo } from "react";
 import { Rnd } from "react-rnd";
 import { X, GripVertical, Pencil, Bookmark as BookmarkIcon } from "lucide-react";
 import { ChartArea } from "./ChartArea";
@@ -34,7 +35,11 @@ interface CanvasWidgetProps {
   onDrillUp?: (widgetId: string, toLevel: number) => void;
 }
 
-export function CanvasWidget({
+// Memoized: the canvas can hold many widgets, and editing/dragging/resizing
+// ONE of them shouldn't re-render every other widget's chart. Callers must
+// keep this component's props reference-stable (see Dashboard.tsx's
+// getTooltipFields / stable onSelect) or memo silently does nothing.
+export const CanvasWidget = memo(function CanvasWidget({
   widget,
   selected,
   onSelect,
@@ -234,4 +239,4 @@ export function CanvasWidget({
       </div>
     </Rnd>
   );
-}
+});

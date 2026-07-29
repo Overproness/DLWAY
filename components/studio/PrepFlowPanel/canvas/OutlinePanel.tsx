@@ -45,7 +45,7 @@ export function OutlinePanel({ onOpenNodeConfig }: OutlinePanelProps) {
   const ordered = sorted.filter((n) => n.data.kind !== "source");
 
   return (
-    <aside className="flex w-72 flex-shrink-0 flex-col overflow-hidden border-l border-studio-border bg-studio-sidebar">
+    <aside className="flex w-full h-full flex-col overflow-hidden bg-studio-sidebar">
       <div className="flex items-center justify-between border-b border-studio-border px-3 py-2">
         <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
           Applied Steps{ordered.length ? ` (${ordered.length})` : ""}

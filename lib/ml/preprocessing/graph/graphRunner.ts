@@ -23,6 +23,17 @@ function okResult(result: NodeResult): result is Extract<NodeResult, { status: "
  * Always recomputes every reachable step node from its live inputs (no dirty-tracking / partial
  * caching) — mirrors the old linear PipelineRunner's "Run re-executes everything" behavior,
  * trading a bit of redundant work for never showing a stale result.
+ *
+ * Runs every transform on the main thread, unlike the old linear PipelineRunner (which
+ * preprocessing-worker.ts/worker-entry.ts can run off-thread). The graph model's arbitrary DAG
+ * shape (multiple source nodes, multiInput join/union) doesn't map onto that worker's
+ * single-pipeline/single-DataFrame protocol without a real protocol extension, and getting a
+ * DataFrame (de)serialization boundary wrong would risk silently corrupting the user's data —
+ * worse than a slow Run. Until that's built and verified end-to-end, this at least keeps the tab
+ * responsive on a large dataset by yielding to the browser between each node instead of blocking
+ * for the whole Run in one synchronous stretch: `onNodeStatus`/`onNodeResult` already fire
+ * per-node, so the UI now actually gets to paint that incremental progress rather than only
+ * updating once everything is done.
  */
 export async function runGraph(
   nodes: PrepFlowNode[],
@@ -46,6 +57,11 @@ export async function runGraph(
 
     const transform = requireTransform(node.data.transformId);
     if (transform.validateParams?.(node.data.params as never)) continue; // params incomplete
+
+    // Yield to the browser before each node's (synchronous, main-thread) transform runs — see
+    // the module comment above. setTimeout rather than requestAnimationFrame so this keeps
+    // making progress even if the user switches away from the PrepFlow tab mid-run.
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
 
     try {
       let df: DataFrame;

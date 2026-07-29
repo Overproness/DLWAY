@@ -3,9 +3,16 @@
 // cluster" mode for scatter plots (Lab 7's cluster analysis). Deterministic
 // (evenly-spaced initial centroids, no randomness) so the same data always
 // produces the same clusters.
-export function kmeans(points: [number, number][], k: number, iterations = 25): number[] {
+export interface KMeansResult {
+  assignments: number[];
+  /** Centroid coordinates in the ORIGINAL (x, y) units — denormalized back from the [0,1]
+   *  space clustering runs in, so callers can plot them directly against their own x/y scales. */
+  centroids: [number, number][];
+}
+
+export function kmeans(points: [number, number][], k: number, iterations = 25): KMeansResult {
   const n = points.length;
-  if (n === 0 || k <= 0) return [];
+  if (n === 0 || k <= 0) return { assignments: [], centroids: [] };
   const kEff = Math.min(k, n);
 
   // Normalize each dimension to [0,1] so axes with very different scales
@@ -52,5 +59,10 @@ export function kmeans(points: [number, number][], k: number, iterations = 25): 
     centroids = centroids.map((prev, c) => (sums[c][2] > 0 ? [sums[c][0] / sums[c][2], sums[c][1] / sums[c][2]] : prev));
     if (!changed) break;
   }
-  return assignments;
+
+  const denormedCentroids: [number, number][] = centroids.map(([cx, cy]) => [
+    xMax > xMin ? cx * (xMax - xMin) + xMin : xMin,
+    yMax > yMin ? cy * (yMax - yMin) + yMin : yMin,
+  ]);
+  return { assignments, centroids: denormedCentroids };
 }

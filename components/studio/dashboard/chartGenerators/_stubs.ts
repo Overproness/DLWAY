@@ -38,7 +38,6 @@ export const densityMap          = geoStub("Density Map");
 export const polygonMap          = geoStub("Polygon Map");
 
 export const shapeMap            = stub("Shape Map");
-export const azureMaps           = stub("Azure Maps");
 export const keyInfluencers      = stub("Key Influencers");
 export const qaVisual            = stub("Q&A Visual");
 export const smartNarrative      = stub("Smart Narrative");

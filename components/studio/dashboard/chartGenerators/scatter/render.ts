@@ -1,6 +1,7 @@
-import { paletteSnippet, fmtSnippet, tooltipDiv, titleSnippet, crossFilterEmitSnippet, TEXT_DIM, TEXT_BRIGHT, GRID_DASH, BORDER, PANEL_BG } from "../shared/theme";
+import { paletteSnippet, fmtSnippet, rowLabelSnippet, tooltipDiv, titleSnippet, crossFilterEmitSnippet, TEXT_DIM, TEXT_BRIGHT, GRID_DASH, BORDER, PANEL_BG } from "../shared/theme";
 import { DIVERGING_PALETTES } from "../shared/palettes";
 import { kmeans } from "../shared/kmeans";
+import { resolveReferenceMarks, referenceMarksSnippet } from "../shared/referenceLines";
 import type { ChartDataRow } from "../types";
 import type { ScatterChartConfig } from "./types";
 
@@ -19,12 +20,14 @@ export function buildScatterCode(data: ChartDataRow[], cfg: ScatterChartConfig):
   // runtime D3 code (keeps the generated chart's JS simple).
   const clusterK = Math.max(0, Math.floor(cfg.clusterK ?? 0));
   let clusterLabels: string[] | null = null;
+  let clusterCentroids: [number, number][] | null = null;
   if (clusterK > 1) {
     const xs = data.map((d) => Number(d[keyX]) || 0);
     const ys = keyY ? data.map((d) => Number(d[keyY]) || 0) : xs.map((_, i) => i);
     const pts: [number, number][] = xs.map((x, i) => [x, ys[i]]);
-    const assignments = kmeans(pts, clusterK);
+    const { assignments, centroids } = kmeans(pts, clusterK);
     clusterLabels = assignments.map((a) => `Cluster ${a + 1}`);
+    clusterCentroids = cfg.showClusterCentroids ? centroids : null;
   }
 
   // Statistical outlier flagging (Lab 5/7: value outside mean ± N·stdev),
@@ -51,11 +54,16 @@ export function buildScatterCode(data: ChartDataRow[], cfg: ScatterChartConfig):
   const xAxisLabel = cfg.xAxisTitle?.trim() || keyX;
   const yAxisLabel = cfg.yAxisTitle?.trim() || keyY || "";
   const titleH = cfg.title?.trim() ? 22 : 0;
+  // Reference lines (e.g. a y=0 residual line) default to the Y measure — the axis a residual
+  // plot's "how far off zero" question is actually about — falling back to X only when there's
+  // no bound Y measure at all (a single-measure scatter, Y = row index).
+  const refMarks = resolveReferenceMarks(data, cfg.referenceMarks, keyY ?? keyX);
   const divergingColors = DIVERGING_PALETTES[0].colors;
 
   return `
 ${paletteSnippet(cfg.palette)}
 ${fmtSnippet}
+${rowLabelSnippet}
 ${showTooltip ? tooltipDiv : "const showTip=()=>{}; const hideTip=()=>{}; const tip={style:()=>tip};"}
 
 const data = ${JSON.stringify(data)};
@@ -68,6 +76,7 @@ const tooltipKeys = ${JSON.stringify(tooltipKeys)};
 const playKey = ${JSON.stringify(playKey)};
 const divergingColors = ${JSON.stringify(divergingColors)};
 const clusterLabels = ${JSON.stringify(clusterLabels)};
+const clusterCentroids = ${JSON.stringify(clusterCentroids)};
 const outlierFlags = ${JSON.stringify(outlierFlags)};
 
 const points = data.map((d, i) => ({
@@ -162,6 +171,12 @@ ${yAxisLabel ? `
 yAxisG.append("text").attr("transform", "rotate(-90)").attr("x", -h / 2).attr("y", -42)
   .attr("text-anchor", "middle").style("font-size", "${fontSize}px").style("fill", "${TEXT_DIM}").text(${JSON.stringify(yAxisLabel)});` : ""}
 
+// Reference lines/bands (e.g. a y=0 residual line) — drawn against the Y scale (horizontal
+// lines spanning the plot width), before the points so marks paint on top.
+const valScale = y;
+const horizontal = false;
+${referenceMarksSnippet(refMarks)}
+
 // A prior render() pass's Play Axis interval must be stopped before this pass builds a new
 // one — render() re-runs this whole script on resize/data-change without reloading the iframe,
 // so a stale window-scoped timer would otherwise keep firing against detached DOM/closures.
@@ -184,7 +199,8 @@ function attachDotInteractions(sel) {
       const colorLine = clusterLabels ? \`<br/><span style="color:${TEXT_BRIGHT}">\${d.color}</span>\` : (keyColor ? \`<br/><span style="color:${TEXT_DIM}">\${keyColor}</span>: <span style="color:${TEXT_BRIGHT}">\${colorIsNumeric ? fmt(d.color) : d.color}</span>\` : "");
       const shapeLine = keyShape ? \`<br/><span style="color:${TEXT_DIM}">\${keyShape}</span>: <span style="color:${TEXT_BRIGHT}">\${d.shape}</span>\` : "";
       const extraLines = tooltipKeys.map(k => \`<br/><span style="color:${TEXT_DIM}">\${k}</span>: <span style="color:${TEXT_BRIGHT}">\${fmt(+d.raw[k]) !== "NaN" && typeof d.raw[k] === "number" ? fmt(d.raw[k]) : d.raw[k]}</span>\`).join("");
-      showTip(\`<div style="font-weight:600;margin-bottom:4px;color:${TEXT_BRIGHT};border-bottom:1px solid ${BORDER};padding-bottom:4px">\${d.name}</div><span style="color:${TEXT_DIM}">\${keyX}</span>: <span style="color:${TEXT_BRIGHT}">\${fmt(d.x)}</span>\${keyY ? '<br/><span style="color:${TEXT_DIM}">' + keyY + '</span>: <span style="color:${TEXT_BRIGHT}">' + fmt(d.y) + '</span>' : ''}\${sizeLine}\${colorLine}\${shapeLine}\${extraLines}\`, event);
+      const nameLine = rowLabel(d.name) ? \`<div style="font-weight:600;margin-bottom:4px;color:${TEXT_BRIGHT};border-bottom:1px solid ${BORDER};padding-bottom:4px">\${rowLabel(d.name)}</div>\` : "";
+      showTip(\`\${nameLine}<span style="color:${TEXT_DIM}">\${keyX}</span>: <span style="color:${TEXT_BRIGHT}">\${fmt(d.x)}</span>\${keyY ? '<br/><span style="color:${TEXT_DIM}">' + keyY + '</span>: <span style="color:${TEXT_BRIGHT}">' + fmt(d.y) + '</span>' : ''}\${sizeLine}\${colorLine}\${shapeLine}\${extraLines}\`, event);
     })
     .on("mousemove", event => tip.style("left", (event.clientX + 14) + "px").style("top", (event.clientY - 32) + "px"))
     .on("mouseout", function() {
@@ -236,7 +252,7 @@ function renderFrame(idx) {
       enter => enter.append("text").attr("class", "dot-label")
         .attr("x", d => x(d.x) + rScale(d.size ?? 0) + 4).attr("y", d => y(d.y) + 3)
         .style("font-size", "8.5px").style("fill", "${TEXT_DIM}").style("opacity", 0)
-        .text(d => d.name)
+        .text(d => rowLabel(d.name))
         .call(sel => sel.transition().duration(400).style("opacity", 1)),
       update => update.call(sel => sel.transition().duration(400)
         .attr("x", d => x(d.x) + rScale(d.size ?? 0) + 4).attr("y", d => y(d.y) + 3)),
@@ -255,7 +271,7 @@ function renderFrame(idx) {
     .attr("x", d => x(d.x)).attr("y", d => y(d.y) - rScale(d.size ?? 0) - 6)
     .attr("text-anchor", "middle")
     .style("font-size", "8.5px").style("font-weight", "600").style("fill", "#ef4444")
-    .text(d => d.name);` : ""}
+    .text(d => rowLabel(d.name));` : ""}
 
   if (playKey && frameValues.length > 0) {
     const frameLabel = document.getElementById("play-frame-label");
@@ -267,6 +283,25 @@ function renderFrame(idx) {
 
 renderFrame(0);
 svg_.on("click.deselect", () => { selectedName = null; dots.attr("fill-opacity", ${op}); });
+
+// ── K-Means centroid markers — a bold "X" per cluster center, drawn once (centroids don't
+// change per Play Axis frame, unlike the points themselves) and kept above the dots.
+if (clusterCentroids) {
+  const centroidG = g.append("g").attr("class", "cluster-centroids");
+  clusterCentroids.forEach((c) => {
+    const cx = x(c[0]), cy = y(c[1]);
+    const s = 7;
+    const mark = centroidG.append("g").attr("transform", \`translate(\${cx},\${cy})\`).style("pointer-events", "none");
+    [[-s, -s, s, s], [-s, s, s, -s]].forEach(([x1, y1, x2, y2]) => {
+      mark.append("line").attr("x1", x1).attr("y1", y1).attr("x2", x2).attr("y2", y2)
+        .attr("stroke", "#ffffff").attr("stroke-width", 3.5).attr("stroke-linecap", "round");
+    });
+    [[-s, -s, s, s], [-s, s, s, -s]].forEach(([x1, y1, x2, y2]) => {
+      mark.append("line").attr("x1", x1).attr("y1", y1).attr("x2", x2).attr("y2", y2)
+        .attr("stroke", "#0f1117").attr("stroke-width", 1.5).attr("stroke-linecap", "round");
+    });
+  });
+}
 
 // ── Play Axis controls — play/pause + scrubber, an HTML overlay pinned to the
 // bottom of the chart tile (siblings of the svg aren't cleared between

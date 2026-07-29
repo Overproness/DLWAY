@@ -45,7 +45,7 @@ function getCspNonce(): string {
   return document.querySelector('meta[name="csp-nonce"]')?.getAttribute("content") ?? "";
 }
 
-function buildD3Iframe(code: string, isDark = true): string {
+function buildD3Iframe(code: string, isDark = true, needsLeaflet = false): string {
   const nonce = getCspNonce();
   const nonceAttr = nonce ? ` nonce="${nonce}"` : "";
   // Transparent — the tile's own bg-studio-panel shows through, so the chart
@@ -64,10 +64,20 @@ function buildD3Iframe(code: string, isDark = true): string {
     ? `--dlway-chart-bg:#0f1117; --dlway-chart-panel:#1e293b; --dlway-chart-border:#334155; --dlway-chart-text-dim:#94a3b8; --dlway-chart-text-med:#cbd5e1; --dlway-chart-text-bright:#f1f5f9; --dlway-chart-grid-dash:rgba(148,163,184,0.15);`
     : `--dlway-chart-bg:#ffffff; --dlway-chart-panel:#f8fafc; --dlway-chart-border:#e2e8f0; --dlway-chart-text-dim:#64748b; --dlway-chart-text-med:#334155; --dlway-chart-text-bright:#0f172a; --dlway-chart-grid-dash:rgba(100,116,139,0.15);`;
 
+  // Leaflet's own CSS (tile/control/marker layout) is required for the Azure Map chart type to
+  // render correctly — only injected for that chart type so every other chart's iframe doesn't
+  // pay for an unused stylesheet fetch. jsdelivr is already an allowed style-src host (proxy.ts),
+  // so this needs no nonce (nonces gate script-src, not style-src here).
+  const leafletCss = needsLeaflet
+    ? `<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+  <style>#dlway-map .leaflet-tooltip{background:${isDark ? "#1e293b" : "#f8fafc"};color:${textColor};border:1px solid ${isDark ? "#334155" : "#e2e8f0"};font-size:11px;} #dlway-map .leaflet-tooltip-top:before{border-top-color:${isDark ? "#334155" : "#e2e8f0"};}</style>`
+    : "";
+
   return `<!DOCTYPE html>
 <html>
 <head>
 <meta charset="utf-8">
+${leafletCss}
 <style>
   :root { ${themeVars} }
   * { margin:0; padding:0; box-sizing:border-box; }
@@ -95,6 +105,8 @@ function buildD3Iframe(code: string, isDark = true): string {
 </div>
 <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"${nonceAttr}></script>
 <script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"${nonceAttr}></script>
+${needsLeaflet ? `<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"${nonceAttr}></script>
+<script src="https://cdn.jsdelivr.net/npm/leaflet.heat@0.2.0/dist/leaflet-heat.js"${nonceAttr}></script>` : ""}
 <script${nonceAttr}>
 (function() {
   function render() {
@@ -291,8 +303,11 @@ export function ChartArea({
       conditionalFormat: marks.conditionalFormat,
       urlAction: marks.urlAction,
       clusterK: marks.clusterK,
+      showClusterCentroids: marks.showClusterCentroids,
       outlierStdev: marks.outlierStdev,
+      showGaussianOverlay: marks.showGaussianOverlay,
       geoScope: marks.geoScope,
+      azureMapLayer: marks.azureMapLayer,
     };
 
     try {
@@ -334,7 +349,7 @@ export function ChartArea({
   ]);
 
   // Note: width/height props still used as a cache-bust key so iframe rerenders when widget resizes
-  const iframeSrc = d3Code ? buildD3Iframe(d3Code, isDark) : "";
+  const iframeSrc = d3Code ? buildD3Iframe(d3Code, isDark, chartType === "azure-maps") : "";
   const cacheKey = d3Code;
 
   if (isAggregating) {

@@ -2,6 +2,7 @@
 
 import type { BuilderNodeData, Connection } from "./BuilderCanvas";
 import { inferModality } from "@/lib/ml/modalityHeuristics";
+import { isClassicalGraph, generateClassicalCode } from "./classicalCodeGenerator";
 
 export interface GenerateTFJSCodeOptions {
   modelName?: string;
@@ -161,6 +162,14 @@ export function generateTFJSCode(
   dataset?: { name: string; headers: string[]; rows: (string | number)[][]; records: Record<string, string | number>[]; queryBacked?: boolean } | null,
   options?: GenerateTFJSCodeOptions,
 ): string {
+  // A "Classical ML" node (Linear/Logistic Regression, …) isn't a layer that stitches into a
+  // tf.sequential() stack — it's a complete, self-contained training algorithm. Route the whole
+  // graph to classicalCodeGenerator.ts instead of falling through to the NN-layer path below.
+  // Every call site of generateTFJSCode gets this for free with no changes on their end.
+  if (isClassicalGraph(nodes)) {
+    return generateClassicalCode(nodes, dataset);
+  }
+
   const sorted = topoSort(nodes, connections);
 
   const skipTypes = new Set(["cross_entropy", "mse_loss", "bce_loss", "ctc_loss", "contrastive_loss", "triplet_loss", "adam", "adamw", "sgd", "rmsprop", "lamb", "adafactor", "comment", "group_box"]);

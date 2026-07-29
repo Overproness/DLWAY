@@ -1,13 +1,10 @@
-import { useState, useEffect, useCallback } from "react";
-import { DiffEditor } from "@monaco-editor/react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import {
-  GitBranch, GitCommit, ChevronDown, ChevronRight, Plus, Minus,
-  RefreshCw, Upload, Download, MoreHorizontal, X, Check, GitMerge,
-  FileDiff, Undo2, Loader2, FolderGit2, CloudDownload
+  GitBranch, RefreshCw, Upload, Download, MoreHorizontal,
+  Loader2, FolderGit2, CloudDownload
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -18,34 +15,19 @@ import {
   initRepo, cloneRepo, stagePath, unstagePath,
   commitStaged, getLog, createAndCheckoutBranch, checkoutBranch,
   discardChanges, getHeadContent, pushToRemote, pullFromRemote,
-  type GitFileStatus, type GitCommitInfo, type GitStatusCode,
+  type GitFileStatus, type GitCommitInfo,
 } from "@/lib/git-service";
 import {
   getGitState, subscribeGitState, refreshGitState, ensureGitStoreStarted,
 } from "@/lib/git-store";
 import { getWorkspace, applyFileChanges } from "@/lib/workspace-store";
-import { getGitHubCredentials, logActivity, bumpCounter, timeAgo } from "@/lib/account-store";
-
-const STATUS_COLORS: Record<GitStatusCode, string> = {
-  M: "text-warning",
-  A: "text-success",
-  D: "text-red-400",
-  U: "text-blue-400",
-};
-
-const STATUS_LABEL: Record<GitStatusCode, string> = {
-  M: "Modified",
-  A: "Added",
-  D: "Deleted",
-  U: "Untracked",
-};
-
-interface DiffState {
-  path: string;
-  status: GitStatusCode;
-  original: string;
-  modified: string;
-}
+import { getGitHubCredentials, logActivity, bumpCounter } from "@/lib/account-store";
+import { FileChangesList } from "./sourceControl/FileChangesList";
+import { CommitHistoryList } from "./sourceControl/CommitHistoryList";
+import { CommitMessageBox } from "./sourceControl/CommitMessageBox";
+import { BranchSelector } from "./sourceControl/BranchSelector";
+import { BranchesListSection } from "./sourceControl/BranchesListSection";
+import { DiffViewerOverlay, type DiffState } from "./sourceControl/DiffViewerOverlay";
 
 export function SourceControlView() {
   const { resolvedTheme } = useTheme();
@@ -53,21 +35,18 @@ export function SourceControlView() {
 
   const [gitState, setGitState] = useState(getGitState());
   const { hasRepo, statuses, branch: branchInfo } = gitState;
-  const [commitMessage, setCommitMessage] = useState("");
   const [commits, setCommits] = useState<GitCommitInfo[]>([]);
   const [diff, setDiff] = useState<DiffState | null>(null);
   const [showBranches, setShowBranches] = useState(false);
   const [showLog, setShowLog] = useState(true);
-  const [newBranchName, setNewBranchName] = useState("");
-  const [showNewBranch, setShowNewBranch] = useState(false);
   const [changesExpanded, setChangesExpanded] = useState(true);
   const [stagedExpanded, setStagedExpanded] = useState(true);
   const [busy, setBusy] = useState<string | null>(null); // current long-running op
   const [cloneUrl, setCloneUrl] = useState("");
-  const [, setGitSettingsVersion] = useState(0);
+  const [gitSettingsVersion, setGitSettingsVersion] = useState(0);
 
-  const staged = statuses.filter(s => s.staged);
-  const unstaged = statuses.filter(s => !s.staged || s.partiallyStaged);
+  const staged = useMemo(() => statuses.filter((s) => s.staged), [statuses]);
+  const unstaged = useMemo(() => statuses.filter((s) => !s.staged || s.partiallyStaged), [statuses]);
 
   // ── Refresh ────────────────────────────────────────────────────────────────
   // Branch/status data lives in the shared git store (lib/git-store.ts) so
@@ -124,13 +103,13 @@ export function SourceControlView() {
   }, [refresh]);
 
   // ── Repo lifecycle ─────────────────────────────────────────────────────────
-  const handleInit = () => runOp("Initialize repository", async () => {
+  const handleInit = useCallback(() => runOp("Initialize repository", async () => {
     await initRepo();
     logActivity("Initialized git repository");
     toast.success("Repository initialized");
-  });
+  }), [runOp]);
 
-  const handleClone = () => {
+  const handleClone = useCallback(() => {
     if (!cloneUrl.trim()) { toast.error("Enter a repository URL"); return; }
     runOp("Clone", async () => {
       const files = await cloneRepo(cloneUrl.trim(), phase => setBusy(`Clone: ${phase}`));
@@ -138,38 +117,35 @@ export function SourceControlView() {
       logActivity(`Cloned ${cloneUrl.trim()}`);
       toast.success(`Cloned ${Object.keys(files).length} file(s) into the workspace`);
     });
-  };
+  }, [cloneUrl, runOp]);
 
   // ── Stage / unstage / commit ───────────────────────────────────────────────
-  const handleStage = (f: GitFileStatus) => runOp("Stage", () => stagePath(f.path));
-  const handleUnstage = (f: GitFileStatus) => runOp("Unstage", () => unstagePath(f.path));
-  const handleStageAll = () => runOp("Stage all", async () => {
+  const handleStage = useCallback((f: GitFileStatus) => runOp("Stage", () => stagePath(f.path)), [runOp]);
+  const handleUnstage = useCallback((f: GitFileStatus) => runOp("Unstage", () => unstagePath(f.path)), [runOp]);
+  const handleStageAll = useCallback(() => runOp("Stage all", async () => {
     for (const f of unstaged) await stagePath(f.path);
-  });
-  const handleUnstageAll = () => runOp("Unstage all", async () => {
+  }), [runOp, unstaged]);
+  const handleUnstageAll = useCallback(() => runOp("Unstage all", async () => {
     for (const f of staged) await unstagePath(f.path);
-  });
+  }), [runOp, staged]);
 
-  const handleCommit = () => {
-    if (!commitMessage.trim()) { toast.error("Please enter a commit message"); return; }
-    if (staged.length === 0) { toast.error("No staged changes to commit"); return; }
+  const handleCommit = useCallback((message: string) => {
     runOp("Commit", async () => {
-      const oid = await commitStaged(commitMessage.trim());
+      const oid = await commitStaged(message);
       bumpCounter("commits");
-      logActivity(`Committed: ${commitMessage.trim()}`);
-      toast.success(`Committed ${oid.slice(0, 7)}: "${commitMessage.trim()}"`);
-      setCommitMessage("");
+      logActivity(`Committed: ${message}`);
+      toast.success(`Committed ${oid.slice(0, 7)}: "${message}"`);
     });
-  };
+  }, [runOp]);
 
   // ── Diff / discard ─────────────────────────────────────────────────────────
-  const openDiff = async (f: GitFileStatus) => {
+  const openDiff = useCallback(async (f: GitFileStatus) => {
     const original = (await getHeadContent(f.path)) ?? "";
     const modified = f.status === "D" ? "" : (getWorkspace().files[f.path] ?? "");
     setDiff({ path: f.path, status: f.status, original, modified });
-  };
+  }, []);
 
-  const handleDiscard = (f: GitFileStatus) => runOp("Discard changes", async () => {
+  const handleDiscard = useCallback((f: GitFileStatus) => runOp("Discard changes", async () => {
     if (f.status === "U" || f.status === "A") {
       // File doesn't exist at HEAD — discarding means deleting it
       applyFileChanges({}, [f.path]);
@@ -178,22 +154,18 @@ export function SourceControlView() {
       if (restored !== null) applyFileChanges({ [f.path]: restored });
     }
     toast.success(`Discarded changes in ${f.path}`);
-  });
+  }), [runOp]);
 
   // ── Branches ───────────────────────────────────────────────────────────────
-  const handleCreateBranch = () => {
-    if (!newBranchName.trim()) return;
-    const name = newBranchName.trim();
+  const handleCreateBranch = useCallback((name: string) => {
     runOp("Create branch", async () => {
       await createAndCheckoutBranch(name);
       logActivity(`Created branch ${name}`);
       toast.success(`Switched to new branch '${name}'`);
-      setNewBranchName("");
-      setShowNewBranch(false);
     });
-  };
+  }, [runOp]);
 
-  const handleSwitchBranch = (name: string) => {
+  const handleSwitchBranch = useCallback((name: string) => {
     if (name.startsWith("origin/") || name === branchInfo.current) return;
     runOp("Checkout", async () => {
       const files = await checkoutBranch(name);
@@ -201,72 +173,33 @@ export function SourceControlView() {
       logActivity(`Checked out ${name}`);
       toast.success(`Switched to branch '${name}'`);
     });
-  };
+  }, [runOp, branchInfo]);
 
   // ── Push / pull ────────────────────────────────────────────────────────────
-  const handlePush = () => runOp("Push", async () => {
+  const handlePush = useCallback(() => runOp("Push", async () => {
     const branch = await pushToRemote();
     logActivity(`Pushed ${branch} to origin`);
     toast.success(`Pushed '${branch}' to origin`);
-  });
+  }), [runOp]);
 
-  const handlePull = () => runOp("Pull", async () => {
+  const handlePull = useCallback(() => runOp("Pull", async () => {
     const files = await pullFromRemote();
     applyFileChanges(files);
     logActivity("Pulled from origin");
     toast.success("Pulled latest changes from origin");
-  });
+  }), [runOp]);
 
-  const creds = getGitHubCredentials();
+  // getGitHubCredentials does a synchronous localStorage read + JSON.parse —
+  // memoized against gitSettingsVersion (bumped only by the
+  // studio:githubChanged event) so it doesn't re-run on every keystroke in
+  // the commit-message/branch-name inputs below.
+  const creds = useMemo(() => getGitHubCredentials(), [gitSettingsVersion]);
 
-  // ── File row ───────────────────────────────────────────────────────────────
-  const renderFile = (f: GitFileStatus, isStaged: boolean) => (
-    <div
-      key={`${isStaged ? "s" : "c"}:${f.path}`}
-      className="group flex items-center gap-1 px-2 py-0.5 hover:bg-muted/40 rounded cursor-pointer"
-      onClick={() => openDiff(f)}
-    >
-      <span className={`text-[10px] font-bold w-4 shrink-0 ${STATUS_COLORS[f.status]}`} title={STATUS_LABEL[f.status]}>
-        {f.status}
-      </span>
-      <span className="flex-1 text-xs text-foreground truncate">{f.path}</span>
-      <div className="hidden group-hover:flex items-center gap-0.5">
-        {!isStaged ? (
-          <>
-            <button
-              className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
-              onClick={(e) => { e.stopPropagation(); handleDiscard(f); }}
-              title="Discard changes"
-            >
-              <Undo2 className="h-3 w-3 text-muted-foreground" />
-            </button>
-            <button
-              className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
-              onClick={(e) => { e.stopPropagation(); handleStage(f); }}
-              title="Stage file"
-            >
-              <Plus className="h-3 w-3 text-muted-foreground" />
-            </button>
-          </>
-        ) : (
-          <button
-            className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
-            onClick={(e) => { e.stopPropagation(); handleUnstage(f); }}
-            title="Unstage file"
-          >
-            <Minus className="h-3 w-3 text-muted-foreground" />
-          </button>
-        )}
-        <button
-          className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
-          onClick={(e) => { e.stopPropagation(); openDiff(f); }}
-          title="View diff"
-        >
-          <FileDiff className="h-3 w-3 text-muted-foreground" />
-        </button>
-      </div>
-    </div>
-  );
+  const closeDiff = useCallback(() => setDiff(null), []);
+  const toggleStagedExpanded = useCallback(() => setStagedExpanded((p) => !p), []);
+  const toggleChangesExpanded = useCallback(() => setChangesExpanded((p) => !p), []);
+  const toggleShowLog = useCallback(() => setShowLog((p) => !p), []);
+  const toggleShowBranches = useCallback(() => setShowBranches((p) => !p), []);
 
   // ── No-repo welcome ────────────────────────────────────────────────────────
   if (hasRepo === false) {
@@ -307,7 +240,13 @@ export function SourceControlView() {
   }
 
   return (
-    <div className="h-full flex flex-col bg-studio-sidebar border-r border-studio-border overflow-hidden relative">
+    <div className="h-full flex flex-col bg-studio-sidebar overflow-hidden relative">
+      {/* This panel is styled like a narrow VS Code-style SCM sidebar, but (unlike VS Code) it's
+          mounted as the entire "git" tab with nothing docked beside it — capping its width keeps
+          buttons/inputs at a sane size instead of stretching edge-to-edge on a wide viewport,
+          matching the max-w pattern AccountPanel.tsx/SettingsPanel.tsx already use. The diff
+          viewer below intentionally ignores this cap and covers the full tab via absolute inset-0. */}
+      <div className="flex h-full min-w-0 max-w-md flex-col border-r border-studio-border">
       {/* Header */}
       <div className="px-3 py-2 border-b border-studio-border shrink-0">
         <div className="flex items-center justify-between">
@@ -338,224 +277,60 @@ export function SourceControlView() {
           </div>
         </div>
 
-        {/* Branch selector */}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button className="mt-2 flex items-center gap-1.5 w-full text-xs text-foreground hover:bg-muted/50 px-2 py-1 rounded border border-studio-border">
-              <GitBranch className="h-3.5 w-3.5 text-primary shrink-0" />
-              <span className="flex-1 text-left truncate">{branchInfo.current}</span>
-              <ChevronDown className="h-3 w-3 text-muted-foreground shrink-0" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-56 text-xs">
-            <div className="px-2 py-1.5 text-[10px] text-muted-foreground font-semibold uppercase tracking-wider">Local Branches</div>
-            {branchInfo.local.map(b => (
-              <DropdownMenuItem key={b} onClick={() => handleSwitchBranch(b)}>
-                {b === branchInfo.current && <Check className="h-3.5 w-3.5 mr-2 text-primary" />}
-                <span className={b === branchInfo.current ? "pl-0" : "pl-5"}>{b}</span>
-              </DropdownMenuItem>
-            ))}
-            {branchInfo.remote.length > 0 && (
-              <>
-                <DropdownMenuSeparator />
-                <div className="px-2 py-1.5 text-[10px] text-muted-foreground font-semibold uppercase tracking-wider">Remote</div>
-                {branchInfo.remote.map(b => (
-                  <DropdownMenuItem key={b} disabled>
-                    <GitMerge className="h-3.5 w-3.5 mr-2 opacity-50" />
-                    {b}
-                  </DropdownMenuItem>
-                ))}
-              </>
-            )}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => setShowNewBranch(true)}>
-              <Plus className="h-3.5 w-3.5 mr-2" /> New Branch...
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-
-        {showNewBranch && (
-          <div className="mt-2 flex gap-1">
-            <Input
-              className="h-7 text-xs flex-1"
-              placeholder="Branch name..."
-              value={newBranchName}
-              onChange={e => setNewBranchName(e.target.value)}
-              onKeyDown={e => { if (e.key === "Enter") handleCreateBranch(); if (e.key === "Escape") setShowNewBranch(false); }}
-              autoFocus
-            />
-            <Button size="icon" className="h-7 w-7" onClick={handleCreateBranch}><Check className="h-3.5 w-3.5" /></Button>
-            <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => setShowNewBranch(false)}><X className="h-3.5 w-3.5" /></Button>
-          </div>
-        )}
-
-        {/* Push/Pull buttons */}
-        <div className="mt-2 flex gap-1">
-          <Button size="sm" variant="outline" className="flex-1 h-7 text-xs gap-1" onClick={handlePull} disabled={!!busy}>
-            <Download className="h-3 w-3" /> Pull
-          </Button>
-          <Button size="sm" variant="outline" className="flex-1 h-7 text-xs gap-1" onClick={handlePush} disabled={!!busy}>
-            <Upload className="h-3 w-3" /> Push
-          </Button>
-        </div>
-        {!creds.remoteUrl && (
-          <p className="mt-1.5 text-[10px] text-muted-foreground/60">
-            Push/Pull need a remote URL + token — configure them in the Account view.
-          </p>
-        )}
+        <BranchSelector
+          branchInfo={branchInfo}
+          busy={!!busy}
+          hasRemoteUrl={!!creds.remoteUrl}
+          onSwitchBranch={handleSwitchBranch}
+          onCreateBranch={handleCreateBranch}
+          onPush={handlePush}
+          onPull={handlePull}
+        />
       </div>
 
       <ScrollArea className="flex-1">
         <div className="p-2 space-y-1">
-          {/* Commit message */}
-          <div className="space-y-1">
-            <textarea
-              className="w-full h-16 bg-studio-bg border border-studio-border rounded text-xs p-2 text-foreground resize-none outline-none focus:border-primary placeholder:text-muted-foreground"
-              placeholder="Message (Ctrl+Enter to commit)"
-              value={commitMessage}
-              onChange={e => setCommitMessage(e.target.value)}
-              onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") handleCommit(); }}
-            />
-            <Button
-              className="w-full h-7 text-xs gap-1.5"
-              onClick={handleCommit}
-              disabled={staged.length === 0 || !commitMessage.trim() || !!busy}
-            >
-              <GitCommit className="h-3.5 w-3.5" />
-              Commit ({staged.length} file{staged.length !== 1 ? "s" : ""})
-            </Button>
-          </div>
+          <CommitMessageBox stagedCount={staged.length} busy={!!busy} onCommit={handleCommit} />
 
-          {/* Staged Changes */}
-          <div>
-            <button
-              className="flex items-center gap-1 w-full py-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground"
-              onClick={() => setStagedExpanded(p => !p)}
-            >
-              {stagedExpanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-              STAGED CHANGES
-              <Badge variant="secondary" className="ml-auto h-4 text-[9px] px-1">{staged.length}</Badge>
-            </button>
-            {stagedExpanded && staged.map(f => renderFile(f, true))}
-            {stagedExpanded && staged.length === 0 && (
-              <div className="px-4 py-1 text-[11px] text-muted-foreground/60 italic">No staged changes</div>
-            )}
-          </div>
+          <FileChangesList
+            title="STAGED CHANGES"
+            files={staged}
+            isStaged
+            expanded={stagedExpanded}
+            onToggleExpanded={toggleStagedExpanded}
+            emptyLabel="No staged changes"
+            onOpenDiff={openDiff}
+            onStage={handleStage}
+            onUnstage={handleUnstage}
+            onDiscard={handleDiscard}
+          />
 
-          {/* Changes */}
-          <div>
-            <button
-              className="flex items-center gap-1 w-full py-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground"
-              onClick={() => setChangesExpanded(p => !p)}
-            >
-              {changesExpanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-              CHANGES
-              <Badge variant="secondary" className="ml-auto h-4 text-[9px] px-1">{unstaged.length}</Badge>
-            </button>
-            {changesExpanded && unstaged.map(f => renderFile(f, false))}
-            {changesExpanded && unstaged.length === 0 && (
-              <div className="px-4 py-1 text-[11px] text-muted-foreground/60 italic">Working tree clean</div>
-            )}
-          </div>
+          <FileChangesList
+            title="CHANGES"
+            files={unstaged}
+            isStaged={false}
+            expanded={changesExpanded}
+            onToggleExpanded={toggleChangesExpanded}
+            emptyLabel="Working tree clean"
+            onOpenDiff={openDiff}
+            onStage={handleStage}
+            onUnstage={handleUnstage}
+            onDiscard={handleDiscard}
+          />
 
-          {/* Commit history */}
-          <div>
-            <button
-              className="flex items-center gap-1 w-full py-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground border-t border-studio-border mt-2 pt-2"
-              onClick={() => setShowLog(p => !p)}
-            >
-              {showLog ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-              COMMIT HISTORY
-              <Badge variant="secondary" className="ml-auto h-4 text-[9px] px-1">{commits.length}</Badge>
-            </button>
-            {showLog && commits.length === 0 && (
-              <div className="px-4 py-1 text-[11px] text-muted-foreground/60 italic">No commits yet</div>
-            )}
-            {showLog && commits.map(c => (
-              <div key={c.oid} className="px-2 py-1.5 border-l-2 border-studio-border ml-2 mt-0.5 hover:border-primary">
-                <div className="flex items-center gap-2">
-                  <GitCommit className="h-3 w-3 text-muted-foreground shrink-0" />
-                  <span className="text-xs text-foreground truncate flex-1" title={c.message}>{c.message.split("\n")[0]}</span>
-                </div>
-                <div className="flex items-center gap-2 mt-0.5 pl-5">
-                  <span className="text-[10px] text-muted-foreground font-mono">{c.oid.slice(0, 7)}</span>
-                  <span className="text-[10px] text-muted-foreground">{c.author}</span>
-                  <span className="text-[10px] text-muted-foreground ml-auto">{timeAgo(c.timestamp)}</span>
-                </div>
-              </div>
-            ))}
-          </div>
+          <CommitHistoryList commits={commits} expanded={showLog} onToggleExpanded={toggleShowLog} />
 
-          {/* Branches list */}
-          <div>
-            <button
-              className="flex items-center gap-1 w-full py-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground border-t border-studio-border mt-2 pt-2"
-              onClick={() => setShowBranches(p => !p)}
-            >
-              {showBranches ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-              BRANCHES
-              <Badge variant="secondary" className="ml-auto h-4 text-[9px] px-1">{branchInfo.local.length + branchInfo.remote.length}</Badge>
-            </button>
-            {showBranches && [...branchInfo.local, ...branchInfo.remote].map(b => {
-              const isRemote = b.startsWith("origin/");
-              return (
-                <button
-                  key={b}
-                  className={`flex items-center gap-2 w-full text-left px-2 py-1 text-xs rounded hover:bg-muted/50 ${b === branchInfo.current ? "text-primary" : "text-muted-foreground"}`}
-                  onClick={() => !isRemote && handleSwitchBranch(b)}
-                >
-                  {isRemote
-                    ? <GitMerge className="h-3 w-3 shrink-0 opacity-50" />
-                    : <GitBranch className="h-3 w-3 shrink-0" />
-                  }
-                  <span className="truncate">{b}</span>
-                  {b === branchInfo.current && <Check className="h-3 w-3 ml-auto shrink-0" />}
-                </button>
-              );
-            })}
-          </div>
+          <BranchesListSection
+            branchInfo={branchInfo}
+            expanded={showBranches}
+            onToggleExpanded={toggleShowBranches}
+            onSwitchBranch={handleSwitchBranch}
+          />
         </div>
       </ScrollArea>
+      </div>
 
-      {/* Diff Viewer */}
-      {diff && (
-        <div className="absolute inset-0 z-50 bg-studio-bg flex flex-col">
-          <div className="flex items-center justify-between px-3 py-2 border-b border-studio-border bg-studio-panel shrink-0">
-            <div className="flex items-center gap-2">
-              <span className={`text-xs font-bold ${STATUS_COLORS[diff.status]}`}>{diff.status}</span>
-              <span className="text-xs text-foreground font-medium">{diff.path}</span>
-              <span className="text-[10px] text-muted-foreground">HEAD ↔ working tree</span>
-            </div>
-            <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => setDiff(null)}>
-              <X className="h-3.5 w-3.5" />
-            </Button>
-          </div>
-          <div className="flex-1 overflow-hidden">
-            <DiffEditor
-              height="100%"
-              original={diff.original}
-              modified={diff.modified}
-              language={
-                diff.path.endsWith(".py") ? "python"
-                : diff.path.endsWith(".json") ? "json"
-                : diff.path.endsWith(".ts") || diff.path.endsWith(".tsx") ? "typescript"
-                : diff.path.endsWith(".js") || diff.path.endsWith(".jsx") ? "javascript"
-                : diff.path.endsWith(".md") ? "markdown"
-                : diff.path.endsWith(".css") ? "css"
-                : "plaintext"
-              }
-              theme={monacoTheme}
-              options={{
-                readOnly: true,
-                fontSize: 12,
-                minimap: { enabled: false },
-                renderSideBySide: true,
-                automaticLayout: true,
-              }}
-            />
-          </div>
-        </div>
-      )}
+      {diff && <DiffViewerOverlay diff={diff} monacoTheme={monacoTheme} onClose={closeDiff} />}
     </div>
   );
 }

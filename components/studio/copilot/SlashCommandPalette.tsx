@@ -59,7 +59,7 @@ export function SlashCommandPalette({
             /{cmd.name}
             {cmd.args ? ` ${cmd.args}` : ""}
           </span>
-          <span className="text-[10px] text-muted-foreground truncate">{cmd.description}</span>
+          <span className="text-[10px] text-muted-foreground truncate min-w-0">{cmd.description}</span>
         </button>
       ))}
     </div>

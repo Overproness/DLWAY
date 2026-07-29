@@ -1,5 +1,6 @@
 // Properties panel for selected builder node
 
+import { memo } from "react";
 import { getLayerDef, type FieldDef } from "./layerRegistry";
 import type { BuilderNodeData } from "./BuilderCanvas";
 import type { LayerEstimate } from "./resourceEstimator";
@@ -14,12 +15,22 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 
 interface PropertiesPanelProps {
   node: BuilderNodeData;
-  onUpdateConfig: (key: string, value: string | number) => void;
-  onDelete: () => void;
+  // Takes the node id explicitly (rather than being pre-bound per node at the
+  // call site) so BuilderCanvas.tsx can pass its already-stable
+  // updateNodeConfig/removeNodes callbacks straight through — an inline arrow
+  // function rebuilt on every parent render would defeat this component's
+  // own memo() below.
+  onUpdateConfig: (id: string, key: string, value: string | number) => void;
+  onDelete: (id: string) => void;
   layerEstimate?: LayerEstimate | null;
 }
 
-export function PropertiesPanel({ node, onUpdateConfig, onDelete, layerEstimate }: PropertiesPanelProps) {
+export const PropertiesPanel = memo(function PropertiesPanel({
+  node,
+  onUpdateConfig,
+  onDelete,
+  layerEstimate,
+}: PropertiesPanelProps) {
   const def = getLayerDef(node.type);
   if (!def) return null;
 
@@ -30,7 +41,7 @@ export function PropertiesPanel({ node, onUpdateConfig, onDelete, layerEstimate 
   };
 
   return (
-    <aside className="w-64 bg-studio-sidebar border-l border-studio-border flex flex-col shrink-0">
+    <aside className="w-full h-full bg-studio-sidebar flex flex-col">
       <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border flex items-center gap-1.5">
         <Settings2 className="h-3.5 w-3.5" /> Properties
       </div>
@@ -71,7 +82,7 @@ export function PropertiesPanel({ node, onUpdateConfig, onDelete, layerEstimate 
                 </label>
 
                 {field.type === "select" ? (
-                  <Select value={String(value)} onValueChange={v => onUpdateConfig(field.key, v)}>
+                  <Select value={String(value)} onValueChange={v => onUpdateConfig(node.id, field.key, v)}>
                     <SelectTrigger className="h-8 text-xs">
                       <SelectValue />
                     </SelectTrigger>
@@ -88,7 +99,7 @@ export function PropertiesPanel({ node, onUpdateConfig, onDelete, layerEstimate 
                       max={(field.max || 1) * 100}
                       min={(field.min || 0) * 100}
                       step={(field.step || 0.05) * 100}
-                      onValueChange={([v]) => onUpdateConfig(field.key, v / 100)}
+                      onValueChange={([v]) => onUpdateConfig(node.id, field.key, v / 100)}
                     />
                     <span className="text-[10px] text-muted-foreground">{Number(value).toFixed(2)}</span>
                   </div>
@@ -102,17 +113,17 @@ export function PropertiesPanel({ node, onUpdateConfig, onDelete, layerEstimate 
                     onChange={e => {
                       const v = e.target.value;
                       if (v === "" || v === "-") {
-                        onUpdateConfig(field.key, v as any);
+                        onUpdateConfig(node.id, field.key, v as any);
                       } else {
-                        onUpdateConfig(field.key, Number(v));
+                        onUpdateConfig(node.id, field.key, Number(v));
                       }
                     }}
                     onBlur={() => {
                       const n = Number(value);
                       if (!isNaN(n)) {
-                        onUpdateConfig(field.key, clamp(field, n));
+                        onUpdateConfig(node.id, field.key, clamp(field, n));
                       } else {
-                        onUpdateConfig(field.key, field.default);
+                        onUpdateConfig(node.id, field.key, field.default);
                       }
                     }}
                     className="h-8 text-xs bg-studio-bg border-studio-border"
@@ -120,7 +131,7 @@ export function PropertiesPanel({ node, onUpdateConfig, onDelete, layerEstimate 
                 ) : (
                   <Input
                     value={String(value)}
-                    onChange={e => onUpdateConfig(field.key, e.target.value)}
+                    onChange={e => onUpdateConfig(node.id, field.key, e.target.value)}
                     className="h-8 text-xs bg-studio-bg border-studio-border"
                   />
                 )}
@@ -158,7 +169,7 @@ export function PropertiesPanel({ node, onUpdateConfig, onDelete, layerEstimate 
               variant="destructive"
               size="sm"
               className="w-full text-xs gap-1.5"
-              onClick={onDelete}
+              onClick={() => onDelete(node.id)}
             >
               <Trash2 className="h-3 w-3" /> Remove Node
             </Button>
@@ -167,4 +178,4 @@ export function PropertiesPanel({ node, onUpdateConfig, onDelete, layerEstimate 
       </ScrollArea>
     </aside>
   );
-}
+});

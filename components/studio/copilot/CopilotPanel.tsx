@@ -42,7 +42,7 @@ export function CopilotPanel({ editorRef, activeFile, fileContent, onClose }: Co
 
   return (
     <div className="h-full flex flex-col bg-studio-sidebar border-l border-studio-border">
-      <div className="flex items-center justify-between px-3 py-2 border-b border-studio-border shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-y-1 px-3 py-2 border-b border-studio-border shrink-0">
         <div className="flex items-center gap-2">
           <div className="h-5 w-5 rounded bg-primary/20 flex items-center justify-center">
             <Sparkles className="h-3 w-3 text-primary" />

@@ -35,6 +35,18 @@ const fmt = v => {
   return n % 1 === 0 ? String(n) : n.toFixed(2);
 };`.trim();
 
+// Row-level chart types (scatter/packed-bubble/azure-maps) synthesize "Row <n>" as a raw record's
+// fallback `name` when no Detail/Legend dimension is bound (Dashboard.tsx's
+// computeWidgetChartData, the "true row-level" branch) — needed to keep D3 keyed joins, click
+// selection, and CSV export stable and unique per point, but not something worth showing the user
+// as a label. This strips it back out at DISPLAY time only — the underlying `name` is untouched,
+// so keying/export/selection logic elsewhere in a generator must keep reading `d.name` directly,
+// never `rowLabel(d.name)`. String check, not a regex literal, to avoid any escaping ambiguity
+// once this is embedded inside another template literal.
+export const rowLabelSnippet = `
+const rowLabel = n => (typeof n === "string" && n.indexOf("Row ") === 0 && !isNaN(Number(n.slice(4)))) ? "" : n;
+`.trim();
+
 export const tooltipDiv = `
 const tip = d3.select("body").append("div")
   .attr("class","d3-tooltip")

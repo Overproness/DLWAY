@@ -6,7 +6,7 @@
 // and is mirrored to .dlway/project.json by CodeEditor for disk-backed folders.
 
 import type { FileItem } from "@/components/studio/CodeEditor";
-import { deleteBlob } from "@/lib/dataHub/storage";
+import { deleteBlob, listBlobs } from "@/lib/dataHub/storage";
 
 export interface SavedSession {
   id?: string;
@@ -701,6 +701,22 @@ export function upsertProject(session: SavedSession) {
   notifyProjectsChanged();
 }
 
+// The metadata fields any asset can carry an OPFS blob key under — shared by deleteProject and
+// sweepOrphanedBlobs so the two "what blobs does this project actually reference" scans can't
+// silently drift apart and re-open the same leak from a different angle.
+const DATASET_BLOB_METADATA_FIELDS = ["blobKey", "rowIndexKey", "inlineSpillKey"] as const;
+
+function collectBlobKeys(project: StudioProject): Set<string> {
+  const keys = new Set<string>();
+  for (const asset of Object.values(project.assets)) {
+    for (const field of DATASET_BLOB_METADATA_FIELDS) {
+      const value = asset.metadata[field];
+      if (typeof value === "string") keys.add(value);
+    }
+  }
+  return keys;
+}
+
 /** Remove a saved project, its manifest, recents/active references, and every OPFS blob any of
  *  its assets ever wrote (`dataset-<id>`, materialize's `inline-spill-<id>`, query-backed row
  *  indexes, …). Without this, deleting a project only dropped its metadata — the underlying blobs
@@ -710,14 +726,7 @@ export function upsertProject(session: SavedSession) {
 export async function deleteProject(id: string) {
   const project = readManifest(id);
   if (project) {
-    const blobKeys = new Set<string>();
-    for (const asset of Object.values(project.assets)) {
-      for (const field of ["blobKey", "rowIndexKey", "inlineSpillKey"]) {
-        const value = asset.metadata[field];
-        if (typeof value === "string") blobKeys.add(value);
-      }
-    }
-    await Promise.allSettled([...blobKeys].map((key) => deleteBlob(key)));
+    await Promise.allSettled([...collectBlobKeys(project)].map((key) => deleteBlob(key)));
   }
   saveProjectList(loadSavedProjects().filter((p) => p.id !== id));
   if (canUseStorage()) {
@@ -740,6 +749,71 @@ export async function deleteProject(id: string) {
   }
   if (getActiveProjectId() === id) setActiveProjectId(null);
   notifyProjectsChanged();
+}
+
+export interface OrphanedBlobsResult {
+  deletedKeys: string[];
+  freedBytes: number;
+  failedKeys: string[];
+}
+
+/** Deletes every OPFS blob that isn't referenced by ANY saved project's assets — the actual
+ *  guarantee behind "no leakages," independent of which bug produced the orphan. removeFile()
+ *  (DataHub.tsx) and deleteProject() above both clean up prospectively at the moment of deletion,
+ *  by construction they can only clean up blob keys the app itself still correctly remembers at
+ *  that moment. A key that was ever silently dropped from a reconstructed asset's metadata (the
+ *  exact class of bug this project has hit more than once — see DataSource.inlineSpillKey's
+ *  history in app/studio/page.tsx's dataSourceFromAsset) leaks *permanently*, and no future,
+ *  correctly-written deletion path can retroactively find a reference that was already lost. This
+ *  sweep works from the other direction: read every blob that actually exists, read every blob
+ *  key every saved project's assets actually reference (across ALL projects, not just the active
+ *  one — OPFS is one shared "dlway-datasets" namespace, not scoped per project), and remove
+ *  anything in the first set that isn't in the second. Deliberately does NOT attempt to also
+ *  reconcile per-row `media_ref` blobs (manifest/image-audio-video datasets) — that would require
+ *  reading every inline dataset's full row data just to sweep, which defeats the point; those are
+ *  cleaned up correctly at delete time already (DataHub.tsx's removeFile) and aren't the leak class
+ *  this exists for. */
+export async function sweepOrphanedBlobs(): Promise<OrphanedBlobsResult> {
+  const [blobs, referenced] = await Promise.all([
+    listBlobs(),
+    (async () => {
+      const keys = new Set<string>();
+      // Scans manifest keys directly rather than loadSavedProjects()'s PROJECTS_KEY index — a
+      // project only ever gets a PROJECTS_KEY entry via upsertProject() (CodeEditor's session
+      // save), but setActiveProjectId()/ensureProject() alone (e.g. CodeEditor's openFolder for
+      // a disk-backed folder) creates a real manifest without ever touching PROJECTS_KEY. Trusting
+      // that index here would have made this "safe" cleanup delete blobs a currently-open,
+      // legitimately-referenced project was still using — caught by a test that opens a project
+      // exactly that way and asserts its blob survives the sweep.
+      if (canUseStorage()) {
+        for (let i = 0; i < localStorage.length; i++) {
+          const storageKey = localStorage.key(i);
+          if (!storageKey || !storageKey.startsWith(MANIFEST_KEY_PREFIX)) continue;
+          const project = readManifest(storageKey.slice(MANIFEST_KEY_PREFIX.length));
+          if (!project) continue;
+          for (const key of collectBlobKeys(project)) keys.add(key);
+        }
+      }
+      return keys;
+    })(),
+  ]);
+
+  const orphans = blobs.filter((b) => !referenced.has(b.key));
+  const results = await Promise.allSettled(orphans.map((b) => deleteBlob(b.key)));
+
+  const deletedKeys: string[] = [];
+  const failedKeys: string[] = [];
+  let freedBytes = 0;
+  results.forEach((result, i) => {
+    if (result.status === "fulfilled") {
+      deletedKeys.push(orphans[i].key);
+      freedBytes += orphans[i].size;
+    } else {
+      failedKeys.push(orphans[i].key);
+    }
+  });
+
+  return { deletedKeys, freedBytes, failedKeys };
 }
 
 export function renameProject(id: string, name: string): SavedSession | null {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -408,7 +408,9 @@ function ResultView({ result }: ResultViewProps) {
   );
 }
 
-export function DeploymentView() {
+// Memoized: takes zero props, so this fully eliminates re-renders caused by
+// unrelated state changes in the always-mounted Studio shell (page.tsx).
+export const DeploymentView = memo(function DeploymentView() {
   const [workspace, setWorkspace] = useState<WorkspaceSnapshot>(() => getWorkspace());
   useEffect(() => subscribeWorkspace(setWorkspace), []);
 
@@ -961,4 +963,4 @@ export function DeploymentView() {
       </ScrollArea>
     </div>
   );
-}
+});

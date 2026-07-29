@@ -433,6 +433,20 @@ const dlway = {
     }
   },
 
+  /** Structured training-result payload — classical-ML generated code (classicalCodeGenerator.ts)
+   *  calls this once at the end of a run to hand back metrics/coefficients/loss history/etc. as
+   *  data rather than only console text, so the Model Builder UI can render them (confusion
+   *  matrix, loss curve, ...) instead of the caller having to scrape the terminal output. No-ops
+   *  (with a warning, not a throw) if the payload isn't at least plain-JSON-serializable, since
+   *  this crosses a postMessage structured-clone boundary. */
+  reportMetrics(payload) {
+    try {
+      self.postMessage({ type: "metrics", id: activeRunId, metrics: payload });
+    } catch (e) {
+      self.console.warn(`dlway.reportMetrics() payload could not be sent: ${e && e.message ? e.message : e}`);
+    }
+  },
+
   /** Loads the latest checkpoint for a model name, or null if none exists / no folder is open. */
   async loadCheckpoint(name) {
     if (!checkpointsDirHandle) return null;

@@ -1,6 +1,10 @@
+import { memo } from "react";
 import type { UISummaryBlock } from "./transcript-types";
 
-export function CostFooter({ summary }: { summary: UISummaryBlock }) {
+// Memoized: one of these renders per turn in the transcript; without this it
+// re-renders on every streamed delta of the CURRENT turn too, same as every
+// other per-block transcript component here.
+export const CostFooter = memo(function CostFooter({ summary }: { summary: UISummaryBlock }) {
   const { usage, cost, iterations } = summary;
   const totalInput = usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
   const cacheHitRate = totalInput > 0 ? Math.round((usage.cacheReadTokens / totalInput) * 100) : 0;
@@ -26,4 +30,4 @@ export function CostFooter({ summary }: { summary: UISummaryBlock }) {
       </span>
     </div>
   );
-}
+});

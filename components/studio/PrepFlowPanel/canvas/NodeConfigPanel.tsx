@@ -1,5 +1,6 @@
 "use client";
-import { useEffect, useMemo, useState, type ComponentType } from "react";
+import { memo, useEffect, useMemo, useState, type ComponentType } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetFooter, SheetDescription } from "../../../ui/sheet";
 import { Button } from "../../../ui/button";
 import { usePrepFlowStore } from "../../../../lib/ml/preprocessing/prepFlowStore";
@@ -58,15 +59,20 @@ async function runOnce(transform: Transform, params: Record<string, unknown>, in
  * highest-usage types on top — see nodeForms/ — but every type is fully configurable from here
  * on day one, nothing is hardcoded or unreachable).
  */
-export function NodeConfigPanel({ nodeId, onClose }: NodeConfigPanelProps) {
-  const graph = usePrepFlowStore((s) => s.graph);
-  const nodeResults = usePrepFlowStore((s) => s.nodeResults);
+export const NodeConfigPanel = memo(function NodeConfigPanel({ nodeId, onClose }: NodeConfigPanelProps) {
+  // Narrowed selectors: `graph.nodes.map(...)`/`updateNodeData` in the store always rebuild the
+  // node array with a fresh top-level reference, but preserve the object reference of every node
+  // OTHER than the one being patched. Selecting the specific node (and edges, which only change on
+  // structural connect/disconnect, not on data/status updates) means this panel doesn't re-render
+  // on every node status change elsewhere in the graph during a Run — only subscribing to the
+  // whole `graph` object would.
+  const node = usePrepFlowStore((s) => s.graph?.nodes.find((n) => n.id === nodeId));
+  const edges = usePrepFlowStore((s) => s.graph?.edges);
   const updateNodeData = usePrepFlowStore((s) => s.updateNodeData);
   const setNodeResult = usePrepFlowStore((s) => s.setNodeResult);
   const setInputSchema = usePrepFlowStore((s) => s.setInputSchema);
   const setInputSchemaRight = usePrepFlowStore((s) => s.setInputSchemaRight);
 
-  const node = graph?.nodes.find((n) => n.id === nodeId);
   const stepData = node?.data.kind === "step" ? node.data : undefined;
   const transform = stepData ? getTransform(stepData.transformId) : undefined;
 
@@ -84,8 +90,18 @@ export function NodeConfigPanel({ nodeId, onClose }: NodeConfigPanelProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nodeId]); // only reset the draft when switching to a different node, not on every keystroke
 
-  const inputIds = useMemo(() => (node && graph ? inputNodeIdsInOrder(graph.edges, node.id) : []), [node, graph]);
-  const inputResults = inputIds.map((id) => nodeResults[id]);
+  const inputIds = useMemo(() => (node && edges ? inputNodeIdsInOrder(edges, node.id) : []), [node, edges]);
+  // Narrowed to just this node's own inputs — a bare `s.nodeResults` subscription would re-render
+  // this panel every time ANY node anywhere in the graph finishes executing, not just upstream of
+  // this one. useShallow bails out when none of the specific ids' entries changed identity.
+  const inputResultsMap = usePrepFlowStore(
+    useShallow((s) => {
+      const map: Record<string, NodeResult | undefined> = {};
+      for (const id of inputIds) map[id] = s.nodeResults[id];
+      return map;
+    }),
+  );
+  const inputResults = inputIds.map((id) => inputResultsMap[id]);
   const inputDfs = inputResults
     .filter((r): r is Extract<NodeResult, { status: "ok" }> => r?.status === "ok")
     .map((r) => r.df);
@@ -136,11 +152,14 @@ export function NodeConfigPanel({ nodeId, onClose }: NodeConfigPanelProps) {
     if (paramError) { setError(paramError); return; }
 
     updateNodeData(node.id, { params: draftParams, status: "configured", errorMessage: undefined });
-    // Committing new params invalidates every downstream node's cached result.
-    if (graph) {
-      const descendantIds = getDescendantIds(graph.edges, node.id);
+    // Committing new params invalidates every downstream node's cached result. This only runs on
+    // Apply click, so an imperative getState() read (rather than a reactive subscription) is fine
+    // here and avoids re-rendering the panel on every unrelated graph change.
+    if (edges) {
+      const descendantIds = getDescendantIds(edges, node.id);
+      const latestNodes = usePrepFlowStore.getState().graph?.nodes ?? [];
       for (const id of descendantIds) {
-        const n = graph.nodes.find((nn) => nn.id === id);
+        const n = latestNodes.find((nn) => nn.id === id);
         if (n?.data.kind === "step") updateNodeData(id, { status: "not_configured" });
       }
     }
@@ -201,4 +220,4 @@ export function NodeConfigPanel({ nodeId, onClose }: NodeConfigPanelProps) {
       </SheetContent>
     </Sheet>
   );
-}
+});

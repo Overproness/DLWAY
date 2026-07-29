@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { memo, useState } from "react";
 import { ChevronRight, Loader2, Check, X, Ban, Wrench } from "lucide-react";
 import type { UIToolBlock } from "./transcript-types";
 import { DiffView } from "./DiffView";
@@ -24,7 +24,10 @@ function summarizeInput(name: string, input: unknown): string {
   return "";
 }
 
-export function ToolCallCard({ block }: { block: UIToolBlock }) {
+// Memoized: one per tool call in the transcript — without this, every
+// streamed delta elsewhere in the same turn re-renders every earlier
+// finished tool call/diff too.
+export const ToolCallCard = memo(function ToolCallCard({ block }: { block: UIToolBlock }) {
   const [expanded, setExpanded] = useState(false);
   const inputSummary = summarizeInput(block.name, block.input);
 
@@ -36,8 +39,8 @@ export function ToolCallCard({ block }: { block: UIToolBlock }) {
       >
         <ChevronRight className={`h-2.5 w-2.5 shrink-0 transition-transform ${expanded ? "rotate-90" : ""}`} />
         <Wrench className="h-2.5 w-2.5 text-muted-foreground shrink-0" />
-        <span className="text-[11px] font-mono text-foreground">{block.name}</span>
-        {inputSummary && <span className="text-[10px] text-muted-foreground truncate">{inputSummary}</span>}
+        <span className="text-[11px] font-mono text-foreground truncate min-w-0 max-w-[10rem]" title={block.name}>{block.name}</span>
+        {inputSummary && <span className="text-[10px] text-muted-foreground truncate min-w-0 flex-1" title={inputSummary}>{inputSummary}</span>}
         <span className="ml-auto flex items-center gap-1 shrink-0">
           {block.durationMs !== undefined && (
             <span className="text-[9px] text-muted-foreground/70">{block.durationMs}ms</span>
@@ -55,7 +58,7 @@ export function ToolCallCard({ block }: { block: UIToolBlock }) {
           ))}
           {block.resultText && (
             <pre
-              className={`text-[10.5px] font-mono px-2 py-1.5 whitespace-pre-wrap max-h-48 overflow-y-auto ${
+              className={`text-[10.5px] font-mono px-2 py-1.5 whitespace-pre-wrap max-h-48 overflow-y-auto overflow-x-auto ${
                 block.status === "error" ? "text-red-500" : "text-muted-foreground"
               }`}
             >
@@ -66,4 +69,4 @@ export function ToolCallCard({ block }: { block: UIToolBlock }) {
       )}
     </div>
   );
-}
+});
