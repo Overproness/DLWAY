@@ -26,7 +26,7 @@ import { getLayerDef, getDefaultConfig } from "./layerRegistry";
 import { BuilderNode, type BuilderNodeFlowData } from "./BuilderNode";
 import { BuilderEdge, type BuilderEdgeData } from "./BuilderEdge";
 import { LayerPalette } from "./LayerPalette";
-import { PropertiesPanel } from "./PropertiesPanel";
+import { PropertiesPanel, inferTaskType, DEFAULT_LOSS_BY_TASK_TYPE } from "./PropertiesPanel";
 import { generateTFJSCode } from "./tfCodeGenerator";
 import {
   estimateModelResources,
@@ -148,6 +148,13 @@ export interface SharedDataset {
   queryBacked?: boolean;
   databaseToken?: string;
   serverDatasetId?: string;
+  /** Target column(s)/image shape carried through from PrepFlow (see lib/dataHub/materialize.ts).
+   *  DataSource (app/studio/page.tsx's activeDataset) structurally satisfies this — sharedDataset
+   *  is always really a DataSource under the hood. */
+  modelMeta?: {
+    targetColumns?: string[];
+    imageShape?: [number, number, number];
+  };
 }
 
 interface PersistedModelGraph {
@@ -482,8 +489,10 @@ function CanvasInner({ onGenerateCode, sharedDataset }: BuilderCanvasProps) {
 
   // ─── hint dismissed state ─────────────────────────────────
   const [hintDismissed, setHintDismissed] = useState(false);
+  const [outputHintDismissed, setOutputHintDismissed] = useState(false);
   useEffect(() => {
     setHintDismissed(false);
+    setOutputHintDismissed(false);
   }, [sharedDataset?.name]);
 
   // ─── Node CRUD ────────────────────────────────────────────
@@ -1176,9 +1185,12 @@ function CanvasInner({ onGenerateCode, sharedDataset }: BuilderCanvasProps) {
                   sharedDataset.headers.includes("media_ref") &&
                   sharedDataset.headers.includes("sample_id");
                 const firstRow = sharedDataset.records?.[0];
+                const targetCount = sharedDataset.modelMeta?.targetColumns?.length ?? 0;
+                // Prefer the deterministic shape from a PrepFlow Image Resize step over guessing
+                // from a row's raw (pre-resize) width/height.
                 const suggestedShape = isImageManifest
-                  ? [Number(firstRow?.height) || 224, Number(firstRow?.width) || 224, 3]
-                  : [sharedDataset.headers.length];
+                  ? sharedDataset.modelMeta?.imageShape ?? [Number(firstRow?.height) || 224, Number(firstRow?.width) || 224, 3]
+                  : [Math.max(0, sharedDataset.headers.length - targetCount)];
                 const shapeStr = suggestedShape.join(", ");
                 return (
                   <div className="shrink-0 flex items-center gap-3 px-4 py-2 border-b border-studio-border bg-primary/5 text-[11px]">
@@ -1221,6 +1233,58 @@ function CanvasInner({ onGenerateCode, sharedDataset }: BuilderCanvasProps) {
                 );
               })()}
 
+            {/* Target-column hint banner — offers to create one Output "head" per target column
+               PrepFlow's toolbar marked (see lib/dataHub/materialize.ts's modelMeta threading).
+               Two or more heads switch tfCodeGenerator.ts to a multi-output functional-API model
+               (see that file's module doc comment). */}
+            {sharedDataset &&
+              (sharedDataset.modelMeta?.targetColumns?.length ?? 0) > 0 &&
+              !nodes.some((n) => n.type === "output") &&
+              !outputHintDismissed &&
+              (() => {
+                const targets = sharedDataset.modelMeta!.targetColumns!;
+                return (
+                  <div className="shrink-0 flex items-center gap-3 px-4 py-2 border-b border-studio-border bg-primary/5 text-[11px]">
+                    <div className="flex items-center gap-2 flex-1">
+                      <Database className="h-3.5 w-3.5 text-primary shrink-0" />
+                      <span className="text-foreground">
+                        PrepFlow marked{" "}
+                        <strong>
+                          {targets.length === 1 ? "a target column" : `${targets.length} target columns`}
+                        </strong>
+                        : <code className="bg-muted px-1 rounded text-primary font-mono">{targets.join(", ")}</code>.
+                        Add an <strong>Output</strong> {targets.length === 1 ? "head" : "head for each"}?
+                      </span>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-6 text-[10px] text-primary hover:bg-primary/10 px-2 shrink-0"
+                      onClick={() => {
+                        targets.forEach((column) => {
+                          const taskType = inferTaskType(sharedDataset, column);
+                          addNode("output", undefined, undefined, {
+                            name: column,
+                            targetColumn: column,
+                            taskType,
+                            lossFn: DEFAULT_LOSS_BY_TASK_TYPE[taskType],
+                          });
+                        });
+                        setOutputHintDismissed(true);
+                      }}
+                    >
+                      {targets.length === 1 ? "Add Output head" : `Add ${targets.length} Output heads`}
+                    </Button>
+                    <button
+                      className="h-5 w-5 flex items-center justify-center rounded hover:bg-muted shrink-0"
+                      onClick={() => setOutputHintDismissed(true)}
+                    >
+                      <X className="h-3 w-3 text-muted-foreground" />
+                    </button>
+                  </div>
+                );
+              })()}
+
             <FlowCanvas
               nodes={nodes}
               connections={connections}
@@ -1248,6 +1312,11 @@ function CanvasInner({ onGenerateCode, sharedDataset }: BuilderCanvasProps) {
                 onUpdateConfig={updateNodeConfig}
                 onDelete={removeNode}
                 layerEstimate={modelEstimate?.perLayerParams.get(selectedNode.id) ?? null}
+                sharedDataset={sharedDataset}
+                otherOutputTargets={nodes
+                  .filter((n) => n.type === "output" && n.id !== selectedNode.id)
+                  .map((n) => String(n.config.targetColumn ?? ""))
+                  .filter(Boolean)}
               />
             </ResizablePanel>
           </>

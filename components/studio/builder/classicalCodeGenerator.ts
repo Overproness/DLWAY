@@ -33,6 +33,11 @@ interface DatasetLike {
   rows: (string | number)[][];
   records: Record<string, string | number>[];
   queryBacked?: boolean;
+  /** Set by generateClassicalCode() from an "output" node's configured target column (see
+   *  PropertiesPanel.tsx's dataset-aware dropdown). Undefined falls back to the historical "last
+   *  column is the target" convention, so existing graphs/templates keep generating identical
+   *  code. */
+  targetColumn?: string;
 }
 
 // Shared prelude: reads hubData/dataHeaders, splits into feature columns + the last-column
@@ -42,12 +47,18 @@ interface DatasetLike {
 // parsed as numbers (regression) or kept as strings (classification, for label-value comparison).
 function datasetPrelude(dataset: DatasetLike, targetIsNumeric: boolean): string[] {
   const hasSplitColumn = dataset.headers.includes("split");
+  const resolvedTarget = dataset.targetColumn ?? dataset.headers[dataset.headers.length - 1];
   const lines: string[] = [];
-  lines.push(`// Convention: the last column ("${dataset.headers[dataset.headers.length - 1]}") is the`);
-  lines.push("// target; every other column is a feature. Reorder columns first (PrepFlow's");
-  lines.push("// \"Reorder Columns\" step) if your target isn't already last.");
-  lines.push("const featureHeaders = dataHeaders.slice(0, -1).filter((h) => h !== \"split\");");
-  lines.push("const targetHeader = dataHeaders[dataHeaders.length - 1];");
+  if (dataset.targetColumn) {
+    lines.push(`// Target column: "${resolvedTarget}" (selected via Model Builder's Output node);`);
+    lines.push("// every other column is a feature.");
+  } else {
+    lines.push(`// Convention: the last column ("${resolvedTarget}") is the`);
+    lines.push("// target; every other column is a feature. Add an Output node and pick a target");
+    lines.push("// column in Model Builder to select a different one.");
+  }
+  lines.push(`const targetHeader = ${JSON.stringify(resolvedTarget)};`);
+  lines.push("const featureHeaders = dataHeaders.filter((h) => h !== targetHeader && h !== \"split\");");
   lines.push("const X_all = hubData.map((r) => featureHeaders.map((h) => Number(r[h]) || 0));");
   lines.push(
     targetIsNumeric
@@ -90,12 +101,18 @@ function datasetPrelude(dataset: DatasetLike, targetIsNumeric: boolean): string[
 // code can implement C4.5-style missing-value handling instead of silently coercing to 0.
 function mixedFeaturePrelude(dataset: DatasetLike, targetIsNumeric: boolean = false): string[] {
   const hasSplitColumn = dataset.headers.includes("split");
+  const resolvedTarget = dataset.targetColumn ?? dataset.headers[dataset.headers.length - 1];
   const lines: string[] = [];
-  lines.push(`// Convention: the last column ("${dataset.headers[dataset.headers.length - 1]}") is the`);
-  lines.push("// target; every other column is a feature. Reorder columns first (PrepFlow's");
-  lines.push("// \"Reorder Columns\" step) if your target isn't already last.");
-  lines.push("const featureHeaders = dataHeaders.slice(0, -1).filter((h) => h !== \"split\");");
-  lines.push("const targetHeader = dataHeaders[dataHeaders.length - 1];");
+  if (dataset.targetColumn) {
+    lines.push(`// Target column: "${resolvedTarget}" (selected via Model Builder's Output node);`);
+    lines.push("// every other column is a feature.");
+  } else {
+    lines.push(`// Convention: the last column ("${resolvedTarget}") is the`);
+    lines.push("// target; every other column is a feature. Add an Output node and pick a target");
+    lines.push("// column in Model Builder to select a different one.");
+  }
+  lines.push(`const targetHeader = ${JSON.stringify(resolvedTarget)};`);
+  lines.push("const featureHeaders = dataHeaders.filter((h) => h !== targetHeader && h !== \"split\");");
   lines.push("const __isBlank = (v) => v === null || v === undefined || String(v).trim() === '';");
   lines.push("const __rawX = hubData.map((r) => featureHeaders.map((h) => (__isBlank(r[h]) ? null : r[h])));");
   lines.push(
@@ -1897,6 +1914,17 @@ function buildDensityEstimationCode(node: BuilderNodeData, dataset: DatasetLike)
 /** Generates a full training script for whichever classical-ML node is on the canvas. Only one
  *  is expected at a time — see isClassicalGraph()'s call site in generateTFJSCode for the switch
  *  between this and the NN layer-stacking codegen path. */
+/** Target column(s) configured on any "output" node — see PropertiesPanel.tsx's dataset-aware
+ *  dropdown. Classical ML algorithms here are all single-output (sklearn-style), so only the
+ *  first configured target is ever used; generateClassicalCode() warns in a header comment when
+ *  more than one is configured (that's the signal to use 2+ Output nodes for a neural-net
+ *  multi-output model instead — see tfCodeGenerator.ts's multi-output path). */
+function collectConfiguredTargets(nodes: BuilderNodeData[]): string[] {
+  return nodes
+    .filter((n) => n.type === "output" && String(n.config.targetColumn ?? "").trim().length > 0)
+    .map((n) => String(n.config.targetColumn).trim());
+}
+
 export function generateClassicalCode(
   nodes: BuilderNodeData[],
   dataset: DatasetLike | null | undefined,
@@ -1909,28 +1937,46 @@ export function generateClassicalCode(
     return "// Bind a dataset in the toolbar above to generate training code for this classical ML node.";
   }
 
-  switch (node.type) {
-    case "linear_regression":
-      return buildLinearRegressionCode(node, dataset);
-    case "logistic_regression":
-      return buildLogisticRegressionCode(node, dataset);
-    case "decision_tree":
-      return buildDecisionTreeCode(node, dataset);
-    case "random_forest":
-      return buildRandomForestCode(node, dataset);
-    case "adaboost":
-      return buildAdaBoostCode(node, dataset);
-    case "knn":
-      return buildKNNCode(node, dataset);
-    case "kmeans":
-      return buildKMeansCode(node, dataset);
-    case "naive_bayes":
-      return buildNaiveBayesCode(node, dataset);
-    case "svm":
-      return buildSVMCode(node, dataset);
-    case "density_estimation":
-      return buildDensityEstimationCode(node, dataset);
-    default:
-      return `// ${node.type} — classical ML codegen not implemented yet.`;
-  }
+  const configuredTargets = collectConfiguredTargets(nodes);
+  const effectiveDataset: DatasetLike =
+    configuredTargets.length > 0 ? { ...dataset, targetColumn: configuredTargets[0] } : dataset;
+  const multiTargetWarning =
+    configuredTargets.length > 1
+      ? [
+          `// Note: ${configuredTargets.length} target columns are configured (${configuredTargets.join(", ")}),`,
+          `// but classical ML algorithms only support one target — using "${configuredTargets[0]}". For a`,
+          "// true multi-target model with a separate loss per target, remove this classical ML node and",
+          "// add one Output node per target instead (Model Builder switches to a neural-net multi-output",
+          "// model automatically with 2+ configured Output nodes).",
+          "",
+        ].join("\n")
+      : "";
+  const code = ((): string => {
+    switch (node.type) {
+      case "linear_regression":
+        return buildLinearRegressionCode(node, effectiveDataset);
+      case "logistic_regression":
+        return buildLogisticRegressionCode(node, effectiveDataset);
+      case "decision_tree":
+        return buildDecisionTreeCode(node, effectiveDataset);
+      case "random_forest":
+        return buildRandomForestCode(node, effectiveDataset);
+      case "adaboost":
+        return buildAdaBoostCode(node, effectiveDataset);
+      case "knn":
+        return buildKNNCode(node, effectiveDataset);
+      case "kmeans":
+        return buildKMeansCode(node, effectiveDataset);
+      case "naive_bayes":
+        return buildNaiveBayesCode(node, effectiveDataset);
+      case "svm":
+        return buildSVMCode(node, effectiveDataset);
+      case "density_estimation":
+        return buildDensityEstimationCode(node, effectiveDataset);
+      default:
+        return `// ${node.type} — classical ML codegen not implemented yet.`;
+    }
+  })();
+
+  return multiTargetWarning + code;
 }

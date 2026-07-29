@@ -453,6 +453,7 @@ async function dataSourceFromAsset(
       blobKey: legacyDataset.blobKey,
       rowIndexKey: legacyDataset.rowIndexKey,
       inlineSpillKey: (legacyDataset as { inlineSpillKey?: string }).inlineSpillKey,
+      modelMeta: legacyDataset.modelMeta,
     };
   }
 
@@ -478,6 +479,10 @@ async function dataSourceFromAsset(
     typeof metadata.rowIndexKey === "string" ? metadata.rowIndexKey : null;
   const inlineSpillKey =
     typeof metadata.inlineSpillKey === "string" ? metadata.inlineSpillKey : undefined;
+  // Target column(s) + image shape threaded through from PrepFlow's materialize step (see
+  // lib/dataHub/materialize.ts) — reconstructed here the same way blobKey/inlineSpillKey are, so
+  // Model Builder still sees them after a page reload / project re-open.
+  const modelMeta = metadata.modelMeta as DataSource["modelMeta"] | undefined;
 
   if (rowIndexKey) {
     const rowIndex = await readJsonBlob<RowIndex>(rowIndexKey);
@@ -500,6 +505,7 @@ async function dataSourceFromAsset(
           ? rowCountEstimate
           : rowIndex.totalRows,
       addedAt: asset.createdAt,
+      modelMeta,
     };
   }
 
@@ -541,6 +547,7 @@ async function dataSourceFromAsset(
     blobKey,
     inlineSpillKey,
     addedAt: asset.createdAt,
+    modelMeta,
   };
 }
 

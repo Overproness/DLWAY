@@ -47,6 +47,7 @@ interface PrepFlowState {
   addNode: (node: PrepFlowNode) => void;
   removeNode: (nodeId: string) => void;
   updateNodeData: (nodeId: string, patch: Partial<PrepFlowNodeData>) => void;
+  setTargetColumns: (columns: string[]) => void;
   setNodePosition: (nodeId: string, position: { x: number; y: number }) => void;
   setNodes: (nodes: PrepFlowNode[]) => void;
   setEdges: (edges: Edge[]) => void;
@@ -213,6 +214,13 @@ export const usePrepFlowStore = create<PrepFlowState>()((set, get) => ({
     const graphPast = [...get().graphPast, graph].slice(-GRAPH_HISTORY_LIMIT);
     const nodes = graph.nodes.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, ...patch } as PrepFlowNodeData } : n));
     set({ graph: { ...graph, nodes, updatedAt: Date.now() }, graphPast, graphFuture: [] });
+  },
+
+  setTargetColumns: (targetColumns) => {
+    const graph = get().graph;
+    if (!graph) return;
+    const graphPast = [...get().graphPast, graph].slice(-GRAPH_HISTORY_LIMIT);
+    set({ graph: { ...graph, targetColumns, updatedAt: Date.now() }, graphPast, graphFuture: [] });
   },
 
   setNodePosition: (nodeId, position) => {

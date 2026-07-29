@@ -6,8 +6,6 @@ import { resolveDataSourceSample } from "@/lib/ml/preprocessing/datasetLoader";
 import { inferSchema } from "@/lib/ml/preprocessing/schemaInference";
 import { bridgeToDataFrame } from "@/lib/ml/preprocessing/dataframeBridge";
 
-const SAMPLE_SIZE = 5000;
-
 // Module-level (not per-hook-instance) so every caller shares one resolved-set — SourceNode.tsx
 // used to call the whole hook itself just to reach `refresh`, which meant N source nodes on the
 // canvas ran N redundant copies of the resolution effect below, each re-fetching every attached
@@ -20,9 +18,12 @@ async function resolveDataset(datasetId: string): Promise<void> {
   const source = availableDatasets.find((s) => s.id === datasetId);
   if (!source) return;
   try {
-    const resolved = await resolveDataSourceSample(source, SAMPLE_SIZE);
+    // Reads the full dataset (chunked + yielding for cursor-backed sources — see
+    // resolveDataSourceSample's doc comment) rather than an arbitrary small sample, so every
+    // PrepFlow step actually operates on the whole file, not a 5,000-row preview of it.
+    const resolved = await resolveDataSourceSample(source);
     if (!resolved) {
-      setNodeResult(nodeId, { status: "error", error: "Could not load a preview sample for this dataset." });
+      setNodeResult(nodeId, { status: "error", error: "Could not load this dataset." });
       return;
     }
     const schema = inferSchema(datasetId, source.name, resolved.parsed.headers, resolved.parsed.rows, resolved.sourceKind);

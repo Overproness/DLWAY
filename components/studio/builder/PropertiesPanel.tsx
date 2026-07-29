@@ -2,7 +2,7 @@
 
 import { memo } from "react";
 import { getLayerDef, type FieldDef } from "./layerRegistry";
-import type { BuilderNodeData } from "./BuilderCanvas";
+import type { BuilderNodeData, SharedDataset } from "./BuilderCanvas";
 import type { LayerEstimate } from "./resourceEstimator";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Input } from "@/components/ui/input";
@@ -23,6 +23,41 @@ interface PropertiesPanelProps {
   onUpdateConfig: (id: string, key: string, value: string | number) => void;
   onDelete: (id: string) => void;
   layerEstimate?: LayerEstimate | null;
+  /** Bound dataset — used only by the "output" node type to render a dataset-aware target-column
+   *  dropdown (in place of the generic free-text field) and to infer a default task type. */
+  sharedDataset?: SharedDataset | null;
+  /** Target columns already claimed by other Output nodes on the canvas, so this node's dropdown
+   *  doesn't offer the same column twice (still includes this node's own current value). */
+  otherOutputTargets?: string[];
+}
+
+const LOSS_OPTIONS_BY_TASK_TYPE: Record<string, string[]> = {
+  classification: ["categorical_crossentropy", "sparse_categorical_crossentropy"],
+  binary: ["binary_crossentropy"],
+  regression: ["mse", "mae", "huber"],
+};
+
+/** Exported for BuilderCanvas.tsx's "Add Output head(s)" auto-suggest banner, so both call sites
+ *  agree on which loss a freshly-created Output node should default to. */
+export const DEFAULT_LOSS_BY_TASK_TYPE: Record<string, string> = {
+  classification: "categorical_crossentropy",
+  binary: "binary_crossentropy",
+  regression: "mse",
+};
+
+/** Guesses classification vs. binary vs. regression from the bound dataset's own values for this
+ *  column — a convenience default only; the user can always override taskType/lossFn afterward.
+ *  Exported for BuilderCanvas.tsx's auto-suggest banner (see DEFAULT_LOSS_BY_TASK_TYPE above). */
+export function inferTaskType(sharedDataset: SharedDataset | null | undefined, column: string): string {
+  const records = sharedDataset?.records;
+  if (!records?.length || !column) return "classification";
+  const values = records.map((r) => r[column]).filter((v) => v !== undefined && v !== null && v !== "");
+  if (!values.length) return "classification";
+  const uniqueCount = new Set(values.map(String)).size;
+  if (uniqueCount === 2) return "binary";
+  const allNumeric = values.every((v) => typeof v === "number" || (String(v).trim() !== "" && !isNaN(Number(v))));
+  if (allNumeric && uniqueCount > Math.min(20, values.length * 0.5)) return "regression";
+  return "classification";
 }
 
 export const PropertiesPanel = memo(function PropertiesPanel({
@@ -30,6 +65,8 @@ export const PropertiesPanel = memo(function PropertiesPanel({
   onUpdateConfig,
   onDelete,
   layerEstimate,
+  sharedDataset,
+  otherOutputTargets,
 }: PropertiesPanelProps) {
   const def = getLayerDef(node.type);
   if (!def) return null;
@@ -38,6 +75,21 @@ export const PropertiesPanel = memo(function PropertiesPanel({
     if (field.min !== undefined && val < field.min) return field.min;
     if (field.max !== undefined && val > field.max) return field.max;
     return val;
+  };
+
+  const isOutputNode = node.type === "output";
+  const claimedByOthers = new Set((otherOutputTargets ?? []).filter((c) => c !== node.config.targetColumn));
+
+  const handleTargetColumnChange = (column: string) => {
+    onUpdateConfig(node.id, "targetColumn", column);
+    const taskType = inferTaskType(sharedDataset, column);
+    onUpdateConfig(node.id, "taskType", taskType);
+    onUpdateConfig(node.id, "lossFn", DEFAULT_LOSS_BY_TASK_TYPE[taskType]);
+  };
+
+  const handleTaskTypeChange = (taskType: string) => {
+    onUpdateConfig(node.id, "taskType", taskType);
+    onUpdateConfig(node.id, "lossFn", DEFAULT_LOSS_BY_TASK_TYPE[taskType]);
   };
 
   return (
@@ -81,7 +133,56 @@ export const PropertiesPanel = memo(function PropertiesPanel({
                   )}
                 </label>
 
-                {field.type === "select" ? (
+                {isOutputNode && field.key === "targetColumn" ? (
+                  sharedDataset?.headers?.length ? (
+                    <Select value={String(value)} onValueChange={handleTargetColumnChange}>
+                      <SelectTrigger className="h-8 text-xs">
+                        <SelectValue placeholder="Choose a column" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {sharedDataset.headers
+                          .filter(h => !claimedByOthers.has(h))
+                          .map(h => (
+                            <SelectItem key={h} value={h}>{h}</SelectItem>
+                          ))}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <Input
+                      value={String(value)}
+                      onChange={e => onUpdateConfig(node.id, field.key, e.target.value)}
+                      placeholder="Column name (bind a dataset for a dropdown)"
+                      className="h-8 text-xs bg-studio-bg border-studio-border"
+                    />
+                  )
+                ) : isOutputNode && field.key === "taskType" ? (
+                  <Select value={String(value)} onValueChange={handleTaskTypeChange}>
+                    <SelectTrigger className="h-8 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {field.options?.map(opt => (
+                        <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : isOutputNode && field.key === "lossFn" ? (
+                  <Select value={String(value)} onValueChange={v => onUpdateConfig(node.id, field.key, v)}>
+                    <SelectTrigger className="h-8 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {(field.options ?? [])
+                        .filter(opt =>
+                          (LOSS_OPTIONS_BY_TASK_TYPE[String(node.config.taskType ?? "classification")] ?? [])
+                            .includes(String(opt.value)),
+                        )
+                        .map(opt => (
+                          <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                        ))}
+                    </SelectContent>
+                  </Select>
+                ) : field.type === "select" ? (
                   <Select value={String(value)} onValueChange={v => onUpdateConfig(node.id, field.key, v)}>
                     <SelectTrigger className="h-8 text-xs">
                       <SelectValue />

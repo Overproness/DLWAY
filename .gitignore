@@ -51,6 +51,8 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
+tests/datasets/flights.csv
+
 .claude/
 
 DASHBOARD.md

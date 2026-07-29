@@ -40,6 +40,11 @@ export interface PreprocessingGraph {
   version: number;
   createdAt: number;
   updatedAt: number;
+  /** Columns marked as the prediction target(s) for this workflow. Consumed by target-aware
+   *  transforms (stratified split, SMOTE, target/WoE encoding — see graphRunner.ts's
+   *  `_targetColumn` injection) and carried through materialize.ts into the output dataset's
+   *  `modelMeta` so Model Builder can pre-populate Output node(s) without the user re-selecting. */
+  targetColumns?: string[];
 }
 
 /** Per-node cached execution result — powers "live preview of any node" and lets a node's
