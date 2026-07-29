@@ -10,7 +10,15 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "../../ui/button";
 import { Badge } from "../../ui/badge";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "../../ui/resizable";
-import { Database, Loader2, Play, Save, HardDriveDownload, Undo2, Redo2, Terminal, Workflow as WorkflowIcon, LayoutGrid } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuCheckboxItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+} from "../../ui/dropdown-menu";
+import { Database, Loader2, Save, HardDriveDownload, Undo2, Redo2, Terminal, Workflow as WorkflowIcon, LayoutGrid, Crosshair } from "lucide-react";
 import type { DataSource, ParsedDataset } from "../../../lib/dataHub/types";
 import { usePrepFlowStore } from "../../../lib/ml/preprocessing/prepFlowStore";
 import { useAttachedDatasetsBridge } from "../../../hooks/use-attached-datasets-bridge";
@@ -55,7 +63,7 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
   const {
     graph, ensureGraph, attachedDatasetIds, attachDataset, reconcileSourceNodes, nodeResults, setNodeResult,
     updateNodeData, setAvailableDatasets, runStatus, setRunStatus, runLog, appendLog, clearLog,
-    undoGraph, redoGraph, graphPast, graphFuture, selectedNodeId,
+    undoGraph, redoGraph, graphPast, graphFuture, selectedNodeId, setTargetColumns,
   } = usePrepFlowStore();
   const [configNodeId, setConfigNodeId] = useState<string | null>(null);
   const closeConfigPanel = useCallback(() => setConfigNodeId(null), []);
@@ -97,22 +105,28 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
   );
   const displayResult = displayNodeId ? nodeResults[displayNodeId] : undefined;
 
-  const handleRun = useCallback(async () => {
-    if (!graph) return;
-    setRunStatus("running");
-    clearLog();
-    try {
-      await runGraph(graph.nodes, graph.edges, nodeResults, {
-        onNodeResult: setNodeResult,
-        onNodeStatus: (nodeId, status, errorMessage) => updateNodeData(nodeId, { status, errorMessage }),
-      });
-      appendLog("Graph run complete.");
-      setRunStatus("done");
-    } catch (e) {
-      appendLog(`Error: ${String(e)}`);
-      setRunStatus("error");
+  // Union of every attached Source node's resolved columns — populated by
+  // useAttachedDatasetsBridge as soon as a dataset is attached, no Run required. Powers the
+  // Target picker below without needing the user to run the graph first.
+  const availableColumns = useMemo(() => {
+    const names = new Set<string>();
+    for (const datasetId of attachedDatasetIds) {
+      const result = nodeResults[`source-${datasetId}`];
+      if (result?.status === "ok") result.df.columns.forEach((c) => names.add(c.name));
     }
-  }, [graph, nodeResults, setRunStatus, clearLog, setNodeResult, updateNodeData, appendLog]);
+    return Array.from(names);
+  }, [attachedDatasetIds, nodeResults]);
+
+  const targetColumns = useMemo(() => graph?.targetColumns ?? [], [graph?.targetColumns]);
+  const toggleTargetColumn = useCallback(
+    (column: string) => {
+      const next = targetColumns.includes(column)
+        ? targetColumns.filter((c) => c !== column)
+        : [...targetColumns, column];
+      setTargetColumns(next);
+    },
+    [targetColumns, setTargetColumns],
+  );
 
   const handleSave = () => {
     if (!graph || !displayNodeId || displayResult?.status !== "ok") return;
@@ -142,9 +156,39 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
     }
   };
 
+  // No separate "Run" step anymore (Option B) — Materialize always executes the whole graph
+  // fresh first (so you're never saving a stale result from before your last param edit), the
+  // computed result shows in the preview panel exactly like the old Run did, and only actually
+  // persists once you confirm the dataset name below. Cancelling that prompt — or the graph
+  // failing to run — bails out with nothing saved or changed.
   const handleMaterialize = async () => {
-    if (!displayNodeId || displayResult?.status !== "ok" || materializing) return;
-    const node = graph?.nodes.find((n) => n.id === displayNodeId);
+    if (!graph || materializing) return;
+    setRunStatus("running");
+    clearLog();
+    try {
+      await runGraph(graph.nodes, graph.edges, nodeResults, {
+        onNodeResult: setNodeResult,
+        onNodeStatus: (nodeId, status, errorMessage) => updateNodeData(nodeId, { status, errorMessage }),
+      }, graph.targetColumns);
+      appendLog("Graph run complete.");
+      setRunStatus("done");
+    } catch (e) {
+      appendLog(`Error: ${String(e)}`);
+      setRunStatus("error");
+      return;
+    }
+
+    // Read the just-written store state directly rather than the pre-run `nodeResults`/
+    // `displayNodeId` closure above, which still reflect the graph as it was before this run.
+    const freshResults = usePrepFlowStore.getState().nodeResults;
+    const targetNodeId = resolveDisplayNodeId(graph, selectedNodeId, freshResults);
+    const freshResult = targetNodeId ? freshResults[targetNodeId] : undefined;
+    if (!targetNodeId || freshResult?.status !== "ok") {
+      appendLog("Nothing to materialize — select a node with a successful result first.");
+      return;
+    }
+
+    const node = graph.nodes.find((n) => n.id === targetNodeId);
     const baseName = node?.data.kind === "step" ? (node.data.label ?? node.data.transformId) : "prepflow_output";
     const existingNames = (availableDatasets ?? []).map((s) => s.name);
     const name = window.prompt("Name for the new dataset", nextVersionedName(baseName, existingNames));
@@ -152,7 +196,7 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
     setMaterializing(true);
     appendLog(`Materializing "${name}"…`);
     try {
-      const newSource = await materializeStepOutput(displayResult.df, name);
+      const newSource = await materializeStepOutput(freshResult.df, name, graph?.targetColumns);
       onMaterialize?.(newSource);
       // Auto-attach so the materialized output immediately shows up as a Source node on the
       // canvas too, not just in Data Hub — attachDataset only needs the id to exist in
@@ -184,8 +228,8 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
           format: newSource.format,
           blobKey: newSource.blobKey,
           schema: { headers: newSource.headers },
-          rowCount: displayResult.df.rowCount,
-          columnCount: displayResult.df.columns.length,
+          rowCount: freshResult.df.rowCount,
+          columnCount: freshResult.df.columns.length,
           size: newSource.size,
           // Set only when the dataset was large enough to also be mirrored to
           // .dlway/datasets/<projectId>/ on disk — see DATASET_DISK_PERSIST_THRESHOLD_BYTES.
@@ -197,10 +241,14 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
           // so DataHub.tsx's removeFile() could never find it to delete, and it leaked in OPFS
           // forever even after the dataset itself was removed.
           inlineSpillKey: newSource.inlineSpillKey,
+          // Target column(s) picked in the toolbar above, plus a deterministic image shape from
+          // an Image Resize step — reconstructed by dataSourceFromAsset() so Model Builder can
+          // read newSource.modelMeta again after a project reload (see lib/dataHub/types.ts).
+          modelMeta: newSource.modelMeta,
         },
       });
       if (asset) recordLineage(attachedDatasetIds, asset.id);
-      appendLog(`Materialized "${name}" — ${displayResult.df.rowCount.toLocaleString()} row(s).`);
+      appendLog(`Materialized "${name}" — ${freshResult.df.rowCount.toLocaleString()} row(s).`);
     } catch (err) {
       appendLog(`Error materializing "${name}": ${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -229,10 +277,43 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
           <Button size="sm" variant="ghost" onClick={redoGraph} disabled={graphFuture.length === 0} className="h-7 w-7 p-0" title="Redo">
             <Redo2 className="h-3.5 w-3.5" />
           </Button>
-          <Button size="sm" onClick={handleRun} disabled={!graph || runStatus === "running"} className="gap-1.5">
-            <Play className="w-3.5 h-3.5" />
-            Run
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                size="sm"
+                variant="outline"
+                className="gap-1.5"
+                title="Mark the prediction target column(s) — feeds stratified split, SMOTE, target encoding, and Model Builder's Output node(s)"
+              >
+                <Crosshair className="w-3.5 h-3.5" />
+                {targetColumns.length === 0
+                  ? "Target"
+                  : targetColumns.length === 1
+                    ? `Target: ${targetColumns[0]}`
+                    : `Targets: ${targetColumns.length}`}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="max-h-72 overflow-y-auto">
+              <DropdownMenuLabel>Prediction target column(s)</DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              {availableColumns.length === 0 ? (
+                <div className="px-2 py-1.5 text-xs text-muted-foreground">
+                  No columns resolved yet — attach or run a dataset first.
+                </div>
+              ) : (
+                availableColumns.map((column) => (
+                  <DropdownMenuCheckboxItem
+                    key={column}
+                    checked={targetColumns.includes(column)}
+                    onCheckedChange={() => toggleTargetColumn(column)}
+                    onSelect={(e) => e.preventDefault()}
+                  >
+                    {column}
+                  </DropdownMenuCheckboxItem>
+                ))
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button
             size="sm"
             variant="outline"
@@ -246,14 +327,17 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
           </Button>
           <Button
             size="sm"
-            variant="outline"
             onClick={handleMaterialize}
-            disabled={displayResult?.status !== "ok" || materializing}
+            disabled={!graph || runStatus === "running" || materializing}
             className="gap-1.5"
-            title="Save the selected node's output as a new Data Hub dataset"
+            title="Run the full graph and save the result as a new Data Hub dataset"
           >
-            {materializing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <HardDriveDownload className="w-3.5 h-3.5" />}
-            {materializing ? "Materializing…" : "Materialize"}
+            {runStatus === "running" || materializing ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <HardDriveDownload className="w-3.5 h-3.5" />
+            )}
+            {runStatus === "running" ? "Running…" : materializing ? "Materializing…" : "Materialize"}
           </Button>
           <Button
             size="sm"
@@ -318,7 +402,7 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
           {showLog && (
             <div className="h-32 flex-shrink-0 overflow-auto border-t border-studio-border bg-studio-bg p-2">
               {runLog.length === 0 ? (
-                <p className="text-xs text-muted-foreground">No log entries yet. Run the graph first.</p>
+                <p className="text-xs text-muted-foreground">No log entries yet. Click Materialize first.</p>
               ) : (
                 <div className="space-y-0.5 font-mono text-xs">
                   {runLog.map((line, i) => (

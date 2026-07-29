@@ -37,21 +37,40 @@ const imputeStatistic: Transform<Params, State> = {
   name: "Missing Value Imputation (Statistic)",
   category: "cleaning",
   priority: 10,
-  description: "Fill null values with mean, median, or mode computed from training data.",
+  description: "Fill null values with mean/median (numeric columns) or mode — the equivalent of sklearn's SimpleImputer(strategy='most_frequent') — on numeric or categorical columns, computed from training data.",
   workerRequired: false,
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      strategy: { type: "select", label: "Strategy", enum: ["mean", "median", "mode"], default: "mean" },
-      columns: { type: "multiselect", label: "Columns to impute (empty = all numeric)", default: [], columnRole: "input", acceptedColumnTypes: ["float64", "int64"] },
+      strategy: {
+        type: "select", label: "Strategy", enum: ["mean", "median", "mode"], default: "mean",
+        description: "Mean/median require numeric columns. Mode (most frequent) also works on categorical (text) columns.",
+      },
+      columns: {
+        type: "multiselect",
+        label: "Columns to impute (empty = all eligible columns)",
+        default: [],
+        columnRole: "input",
+        // Mean/median can only ever target numeric columns, but mode/"most frequent" is the
+        // standard strategy for categorical columns (sklearn's SimpleImputer(strategy=
+        // "most_frequent")) — restricting this to numeric types made mode-imputing a string
+        // column (Sex, Embarked, Cabin, …) impossible: it wasn't even selectable here. fit()
+        // below still narrows by the chosen strategy, so picking "mean" doesn't silently try to
+        // average a string column.
+        acceptedColumnTypes: ["float64", "int64", "string", "boolean"],
+      },
     },
     required: ["strategy"],
   },
 
   fit(df: DataFrame, params: Params): State {
+    const isEligible = (type: string) =>
+      params.strategy === "mode"
+        ? type === "float64" || type === "int64" || type === "string" || type === "boolean"
+        : type === "float64" || type === "int64";
     const targets = params.columns?.length
-      ? df.columns.filter(c => params.columns!.includes(c.name))
-      : df.columns.filter(c => c.type === "float64" || c.type === "int64");
+      ? df.columns.filter(c => params.columns!.includes(c.name) && isEligible(c.type))
+      : df.columns.filter(c => isEligible(c.type));
     const fillValues: Record<string, number | string> = {};
     for (const col of targets) {
       if (params.strategy === "mode") {

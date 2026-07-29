@@ -90,9 +90,33 @@ export const LAYER_REGISTRY: LayerDef[] = [
     { key: "shape", label: "Shape", type: "string", default: "28,28,1", description: "Comma-separated dims" },
   ], "Network input tensor with configurable shape"),
 
+  // targetColumn's real UI is a dataset-aware dropdown (PropertiesPanel.tsx special-cases
+  // node.type === "output" to render one instead of this generic free-text field) — the string
+  // default here is only the fallback shown before a dataset is bound. Each Output node is one
+  // "head": with 2+ Output nodes on the canvas, tfCodeGenerator.ts builds a multi-output
+  // tf.model({inputs, outputs}) instead of a single tf.sequential(), one Dense head per node,
+  // combining each head's loss via lossWeight — the same shared-trunk/multi-task-loss mechanism
+  // Faster R-CNN/Mask R-CNN use for their classification + box/mask heads (see that file's
+  // module doc comment). A single Output node keeps today's simple single-loss generated code.
   def("output", "Output", "Input/Output", "📤", 1, 0, [
     { key: "name", label: "Name", type: "string", default: "output" },
-  ], "Network output endpoint"),
+    { key: "targetColumn", label: "Target column", type: "string", default: "" },
+    { key: "taskType", label: "Task type", type: "select", default: "classification", options: [
+      { value: "classification", label: "Classification (multi-class)" },
+      { value: "binary", label: "Binary classification" },
+      { value: "regression", label: "Regression" },
+    ] },
+    { key: "lossFn", label: "Loss function", type: "select", default: "categorical_crossentropy", options: [
+      { value: "categorical_crossentropy", label: "Categorical Crossentropy" },
+      { value: "sparse_categorical_crossentropy", label: "Sparse Categorical Crossentropy" },
+      { value: "binary_crossentropy", label: "Binary Crossentropy" },
+      { value: "mse", label: "Mean Squared Error" },
+      { value: "mae", label: "Mean Absolute Error" },
+      { value: "huber", label: "Huber" },
+    ] },
+    { key: "lossWeight", label: "Loss weight", type: "number", default: 1, min: 0, max: 100, step: 0.1,
+      description: "Only used with 2+ Output nodes — scales this head's contribution to the total loss" },
+  ], "Network output endpoint / prediction target — one per target column"),
 
   def("lambda", "Lambda", "Input/Output", "λ", 1, 1, [
     { key: "expression", label: "Expression", type: "string", default: "x * 2" },

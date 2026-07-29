@@ -40,6 +40,7 @@ export async function runGraph(
   edges: Edge[],
   nodeResults: Record<string, NodeResult>,
   callbacks: GraphRunCallbacks,
+  targetColumns?: string[],
 ): Promise<void> {
   const results: Record<string, NodeResult> = { ...nodeResults };
   const order = topologicalSort(nodes, edges);
@@ -58,6 +59,12 @@ export async function runGraph(
     const transform = requireTransform(node.data.transformId);
     if (transform.validateParams?.(node.data.params as never)) continue; // params incomplete
 
+    // Target-aware transforms (stratified split, SMOTE, target/WoE encoding, data valuation) read
+    // an internal `_targetColumn` param override rather than declaring their own target-column
+    // field — see splitDataset.ts's/targetEncode.ts's own comments. Harmless to merge into every
+    // step's params; only the transforms that actually read `_targetColumn` do anything with it.
+    const params = { ...node.data.params, _targetColumn: targetColumns?.[0] };
+
     // Yield to the browser before each node's (synchronous, main-thread) transform runs — see
     // the module comment above. setTimeout rather than requestAnimationFrame so this keeps
     // making progress even if the user switches away from the PrepFlow tab mid-run.
@@ -69,15 +76,15 @@ export async function runGraph(
 
       if (transform.multiInput) {
         if (inputs.length < 2) continue; // join/union need both ports wired
-        const state = transform.fitMulti!(inputs, node.data.params as never);
-        const result = transform.transformMulti!(inputs, node.data.params as never, state);
+        const state = transform.fitMulti!(inputs, params as never);
+        const result = transform.transformMulti!(inputs, params as never, state);
         if (result.assertionPassed === false) throw new Error(result.diagnostics.join("; ") || "Assertion failed");
         df = result.df; log = result.diagnostics;
       } else {
         const [input] = inputs;
         const { result } = transform.fitAsync
-          ? await transform.fitAsync(input, node.data.params as never)
-          : transform.fitTransform(input, node.data.params as never);
+          ? await transform.fitAsync(input, params as never)
+          : transform.fitTransform(input, params as never);
         if (result.assertionPassed === false) throw new Error(result.diagnostics.join("; ") || "Assertion failed");
         df = result.df; log = result.diagnostics;
       }

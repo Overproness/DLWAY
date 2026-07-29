@@ -78,7 +78,11 @@ function mirrorToDiskIfLarge(id: string, blob: Blob): string | undefined {
  *  Datasets at/above DATASET_DISK_PERSIST_THRESHOLD_BYTES are additionally mirrored to disk —
  *  see mirrorToDiskIfLarge above.
  */
-export async function materializeStepOutput(df: DataFrame, name: string): Promise<InlineDataSource> {
+export async function materializeStepOutput(
+  df: DataFrame,
+  name: string,
+  targetColumns?: string[],
+): Promise<InlineDataSource> {
   const { headers, rows } = dfToParsed(df);
   const id = `prepflow-output-${crypto.randomUUID()}`;
   const blobKey = `dataset-${id}`;
@@ -86,6 +90,14 @@ export async function materializeStepOutput(df: DataFrame, name: string): Promis
   await storeBlob(blobKey, blob);
   const records = toRecords(headers, rows);
   const diskPath = mirrorToDiskIfLarge(id, blob);
+
+  // Rides df.metadata (set by transforms like imageResize.ts) plus the PrepFlow toolbar's target
+  // selection through into the new dataset, so Model Builder doesn't have to re-guess either.
+  const imageShape = df.metadata?.imageShape as [number, number, number] | undefined;
+  const modelMeta =
+    (targetColumns && targetColumns.length > 0) || imageShape
+      ? { targetColumns, imageShape }
+      : undefined;
 
   const full: InlineDataSource = {
     access: "inline",
@@ -103,6 +115,7 @@ export async function materializeStepOutput(df: DataFrame, name: string): Promis
     origin: "preprocessing_output",
     sourceKind: "file",
     diskPath,
+    modelMeta,
   };
 
   if (!shouldSpillInline(headers, rows)) return full;

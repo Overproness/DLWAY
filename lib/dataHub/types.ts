@@ -123,6 +123,16 @@ interface BaseDataSourceFields {
    * project root, e.g. ".dlway/datasets/<projectId>/<id>.json".
    */
   diskPath?: string;
+  /**
+   * Model-relevant metadata carried through from PrepFlow (via materialize.ts) — target column(s)
+   * picked in PrepFlow's toolbar, and a deterministic image input shape from an Image Resize step,
+   * if either was set. Model Builder reads this to pre-populate Output node(s) and infer input
+   * shape instead of guessing from raw row data. Absent for datasets ingested directly in Data Hub.
+   */
+  modelMeta?: {
+    targetColumns?: string[];
+    imageShape?: [number, number, number];
+  };
 }
 
 /**

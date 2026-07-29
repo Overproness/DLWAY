@@ -245,8 +245,11 @@ export interface PreprocessingPipeline {
   version: number;
   createdAt: number;
   updatedAt: number;
-  /** Required by supervised transforms (target encoding, SMOTE, WoE, dataset splitting). */
-  targetColumn?: string;
+  /** Required by supervised transforms (target encoding, SMOTE, WoE, dataset splitting).
+   *  Multiple entries are supported by Model Builder's per-target Output heads; transforms here
+   *  that only understand a single target (stratified split, SMOTE, target/WoE encoding) use the
+   *  first entry — see graphRunner.ts's `_targetColumn` injection. */
+  targetColumns?: string[];
   inputDatasetId?: string;
 }
 

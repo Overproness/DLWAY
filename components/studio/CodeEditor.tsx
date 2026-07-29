@@ -33,6 +33,7 @@ import type {
   DataHubCell,
 } from "@/lib/dataHub/types";
 import { openCursorForSource } from "@/lib/dataHub/cursor";
+import { readCursorFully } from "@/lib/ml/preprocessing/datasetLoader";
 import {
   ChevronRight,
   ChevronDown,
@@ -151,10 +152,11 @@ function inlineToShared(
 
 async function cursorToShared(
   source: Extract<DataSource, { access: "cursor" }>,
-  sampleSize = 5000,
 ): Promise<SharedDataset> {
   const cursor = await openCursorForSource(source);
-  const rows = await cursor.getSampleRows(sampleSize);
+  // Full read in yielding chunks (see datasetLoader.ts's readCursorFully) rather than a 5,000-row
+  // sample — Model Builder's "Run" should train on the whole file, not a preview of it.
+  const rows = await readCursorFully(cursor);
   const records = rows.map((row) => {
     const rec: Record<string, DataHubCell> = {};
     cursor.headers.forEach((h, i) => {

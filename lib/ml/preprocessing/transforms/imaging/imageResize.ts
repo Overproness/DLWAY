@@ -72,9 +72,11 @@ const imageResize: Transform<Params, State> = {
     if (!col) return { df, diagnostics: [`Column "${params.column}" not found`] };
 
     // Store resize params; actual rasterization happens when the UI processes the tensor
-    // The column values remain as data URL strings with resize metadata attached
+    // The column values remain as data URL strings with resize metadata attached. `imageShape`
+    // is the deterministic source of truth Model Builder's input-shape inference prefers over
+    // guessing from a row's raw (pre-resize) width/height — see tfCodeGenerator.ts.
     return {
-      df,
+      df: { ...df, metadata: { ...df.metadata, imageShape: [state.targetHeight, state.targetWidth, state.channels] } },
       diagnostics: [`image-resize: configured ${state.targetHeight}×${state.targetWidth}×${state.channels} (${state.method}); pixel decode requires OffscreenCanvas at runtime`],
     };
   },
@@ -122,7 +124,11 @@ const imageResize: Transform<Params, State> = {
       `image-resize: resized ${df.rowCount - failed}/${df.rowCount} image(s) to ${state.targetHeight}×${state.targetWidth}×${state.channels} (${state.method}); each output cell is now a .npy tensor blob key`,
     ];
     if (failed) diagnostics.push(`${failed} row(s) could not be decoded and were left blank.`);
-    return { df: dfReplaceColumn(df, newCol), diagnostics };
+    const resized = dfReplaceColumn(df, newCol);
+    return {
+      df: { ...resized, metadata: { ...df.metadata, imageShape: [state.targetHeight, state.targetWidth, state.channels] } },
+      diagnostics,
+    };
   },
 
   async fitAsync(df: DataFrame, params: Params) {

@@ -64,6 +64,7 @@ export function flattenGraphToPipeline(graph: PreprocessingGraph, endNodeId: str
     createdAt: graph.createdAt,
     updatedAt: now,
     inputDatasetId,
+    targetColumns: graph.targetColumns,
   };
   return { pipeline, inputDatasetId, inputDatasetName };
 }
