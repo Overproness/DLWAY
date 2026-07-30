@@ -17,6 +17,7 @@ import {
   signOut as authSignOut,
   refreshAccessToken,
   userFromToken,
+  fetchWithTimeout,
   type AuthUser,
   type AuthTokens,
 } from "./auth";
@@ -341,7 +342,7 @@ export const useAccountStore = create<AuthState>((set, get) => ({
     try {
       const token = await get().getValidToken();
 
-      const res = await fetch("/api/user/me", {
+      const res = await fetchWithTimeout("/api/user/me", {
         credentials: "include",
         headers: {
           Authorization: `Bearer ${token}`,
@@ -369,7 +370,15 @@ export const useAccountStore = create<AuthState>((set, get) => ({
       applyTokens(set, result);
       scheduleRefresh(result.expiresAt, get().rehydrate);
       logActivity("Signed in");
-      await get().fetchProfile();
+      // Fire-and-forget, not awaited: the access token + refresh cookie set
+      // above are already all the caller (the login page's redirect to
+      // /studio) needs. Profile data (plan, usage, 2FA status, connected
+      // services) is nice-to-have and fetched independently once the studio
+      // mounts. Awaiting it here used to block the login button's spinner
+      // on this second round-trip — if it was ever slow, the user saw an
+      // infinite spin despite already being authenticated (the cookie was
+      // set by the /login call above regardless of what happens next).
+      void get().fetchProfile();
       return result;
     } catch (err) {
       const message = err instanceof Error ? err.message : "Sign in failed.";
@@ -385,7 +394,8 @@ export const useAccountStore = create<AuthState>((set, get) => ({
       applyTokens(set, tokens);
       scheduleRefresh(tokens.expiresAt, get().rehydrate);
       logActivity("Created account");
-      await get().fetchProfile();
+      // See the matching comment in signIn() — don't block on this.
+      void get().fetchProfile();
     } catch (err) {
       const message = err instanceof Error ? err.message : "Sign up failed.";
       set({ loading: false, error: message });
@@ -408,7 +418,7 @@ export const useAccountStore = create<AuthState>((set, get) => ({
 
     _rehydrating = (async () => {
       try {
-        const res = await fetch("/api/auth/status", { credentials: "include" });
+        const res = await fetchWithTimeout("/api/auth/status", { credentials: "include" });
         if (!res.ok) throw new Error("status check failed");
         const { authenticated } = await res.json();
 
@@ -420,9 +430,11 @@ export const useAccountStore = create<AuthState>((set, get) => ({
         const tokens = await refreshAccessToken();
         applyTokens(set, tokens);
         scheduleRefresh(tokens.expiresAt, get().rehydrate);
-        // Fetch full profile after successful rehydration
-        await get().fetchProfile();
         set({ rehydrated: true });
+        // Fire-and-forget — see the matching comment in signIn(). The app
+        // should be usable (rehydrated: true) as soon as the token refresh
+        // succeeds; profile data fills in independently right after.
+        void get().fetchProfile();
       } catch {
         set({ user: null, accessToken: null, expiresAt: null, loading: false, rehydrated: true });
       } finally {

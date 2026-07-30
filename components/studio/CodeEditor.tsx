@@ -6,6 +6,7 @@ import {
   useMemo,
   type SetStateAction,
 } from "react";
+import dynamic from "next/dynamic";
 import { usePyodide } from "@/hooks/use-pyodide";
 import { useTFJS, type DiskHandles } from "@/hooks/use-tfjs";
 import { useJSSandbox } from "@/hooks/use-js-sandbox";
@@ -118,6 +119,22 @@ import {
   CartesianGrid,
   Tooltip,
 } from "recharts";
+
+// Lazy — pulls in isomorphic-git and the rest of the git stack, which
+// shouldn't be part of this already-heavy chunk unless the Source Control
+// sidebar is actually opened. Mirrors the code-splitting page.tsx does for
+// every top-level Studio view.
+const SourceControlView = dynamic(
+  () => import("@/components/studio/SourceControl").then((m) => m.SourceControlView),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex-1 flex items-center justify-center h-full">
+        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+      </div>
+    ),
+  },
+);
 
 export interface FileItem {
   name: string;
@@ -1480,6 +1497,7 @@ function TrainingChart({
 
 export function CodeEditorView({
   showSearch = false,
+  showSourceControl = false,
   onCursorChange,
   onEditorStatusChange,
   generatedCode,
@@ -1492,6 +1510,11 @@ export function CodeEditorView({
   onOpenProjectsView,
 }: {
   showSearch?: boolean;
+  /** Renders the Source Control panel in the sidebar slot instead of the
+   * file Explorer — mirrors how `showSearch` swaps in the Search panel,
+   * so Source Control behaves like a normal docked VS Code sidebar instead
+   * of taking over the whole tab. */
+  showSourceControl?: boolean;
   onCursorChange?: (info: CodeEditorExports) => void;
   onEditorStatusChange?: (status: CodeEditorStatus) => void;
   generatedCode?: string | null;
@@ -5153,6 +5176,7 @@ except SyntaxError:
           {file ? (
             <Editor
               height="100%"
+              path={file}
               language={monacoLang}
               value={paneCode}
               theme={monacoTheme}
@@ -5540,6 +5564,8 @@ except SyntaxError:
             )}
           </ScrollArea>
         </>
+      ) : showSourceControl ? (
+        <SourceControlView />
       ) : (
         <>
           <div className="px-4 py-3 text-sm font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border shrink-0 flex items-center justify-between">

@@ -13,7 +13,7 @@ import { AuthShell } from "@/components/auth/AuthShell";
 import { ArrowRight, Github, Chrome, Loader2, ShieldCheck } from "lucide-react";
 import { useAccountStore } from "@/lib/account-store";
 import { signInWithGoogle } from "@/lib/firebase";
-import { verifyTwoFactor, userFromToken } from "@/lib/auth";
+import { verifyTwoFactor, userFromToken, fetchWithTimeout } from "@/lib/auth";
 import { toast } from "sonner";
 
 const Login = () => {
@@ -78,8 +78,10 @@ const Login = () => {
         loading: false,
         error: null,
       });
-      // Fetch full profile
-      await useAccountStore.getState().fetchProfile();
+      // Fire-and-forget — tokens are already applied above, so there's
+      // nothing left to wait on before navigating. See the matching comment
+      // in lib/account-store.ts's signIn().
+      void useAccountStore.getState().fetchProfile();
 
       toast.success("Signed in successfully");
       window.location.href = "/studio";
@@ -249,7 +251,7 @@ const Login = () => {
           onClick={async () => {
             try {
               const { idToken } = await signInWithGoogle();
-              await fetch("/api/auth/google", {
+              await fetchWithTimeout("/api/auth/google", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ idToken }),
