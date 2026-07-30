@@ -120,11 +120,6 @@ const SettingsPanel = memo(dynamic(
   () => import("@/components/studio/SettingsPanel").then((m) => m.SettingsPanel),
   { ssr: false, loading: ViewLoadingFallback },
 ));
-const SourceControlView = memo(dynamic(
-  () => import("@/components/studio/SourceControl").then((m) => m.SourceControlView),
-  { ssr: false, loading: ViewLoadingFallback },
-));
-
 const isMac =
   typeof window !== "undefined"
     ? /Mac|iPod|iPhone|iPad/.test(navigator.platform)
@@ -1068,10 +1063,14 @@ const Studio = () => {
     return () => window.removeEventListener("keydown", handler);
   }, [shortcuts, matchShortcut]);
 
+  // "git" (Source Control) is rendered inside CodeEditorView's own sidebar
+  // slot — same mechanism as "search" — rather than as its own full-width
+  // tab, so it needs to share this group too.
   const isCodeView =
     activeView === "code" ||
     activeView === "search" ||
-    activeView === "copilot";
+    activeView === "copilot" ||
+    activeView === "git";
 
   return (
     <div className="h-screen flex flex-col bg-studio-bg overflow-hidden">
@@ -1269,23 +1268,20 @@ const Studio = () => {
               <ProjectsView onNavigateToCode={handleNavigateToCode} />
             )}
           </div>
-          {/* Code / Search / Copilot views share the same CodeEditorView */}
+          {/* Code / Search / Copilot / Source Control views share the same
+              CodeEditorView — Source Control renders in its sidebar slot,
+              exactly like Search does, instead of taking the whole tab. */}
           <div
-            style={{
-              display:
-                activeView === "code" ||
-                activeView === "search" ||
-                activeView === "copilot"
-                  ? "flex"
-                  : "none",
-            }}
+            style={{ display: isCodeView ? "flex" : "none" }}
             className="flex-1 flex-col overflow-hidden h-full"
           >
             {(visitedViews.has("code") ||
               visitedViews.has("search") ||
-              visitedViews.has("copilot")) && (
+              visitedViews.has("copilot") ||
+              visitedViews.has("git")) && (
               <CodeEditorView
                 showSearch={activeView === "search"}
+                showSourceControl={activeView === "git"}
                 onCursorChange={handleCursorChange}
                 onEditorStatusChange={handleEditorStatusChange}
                 generatedCode={generatedCode}
@@ -1369,12 +1365,6 @@ const Studio = () => {
               />
             )}
           </div>
-          <div
-            style={{ display: activeView === "git" ? "flex" : "none" }}
-            className="flex-1 flex-col overflow-hidden h-full"
-          >
-            {visitedViews.has("git") && <SourceControlView />}
-          </div>
           {/* Extensions module disabled
             <div
               style={{ display: activeView === "extensions" ? "flex" : "none" }}
@@ -1386,17 +1376,20 @@ const Studio = () => {
         </div>
       </div>
 
-      {/* Status Bar */}
-      <StatusBar
-        line={isCodeView ? editorInfo.line : 1}
-        col={isCodeView ? editorInfo.col : 1}
-        language={isCodeView ? editorInfo.language : "Python"}
-        spaces={isCodeView ? editorSettings.tabSize : 4}
-        branch={gitState.hasRepo ? gitState.branch.current : undefined}
-        errors={isCodeView ? editorDiagnostics.errors : 0}
-        warnings={isCodeView ? editorDiagnostics.warnings : 0}
-        formatterAvailable={isCodeView ? editorDiagnostics.formatterAvailable : false}
-      />
+      {/* Status Bar — Explorer only; every other module hides it entirely
+          rather than showing stale/placeholder values. */}
+      {activeView === "code" && (
+        <StatusBar
+          line={editorInfo.line}
+          col={editorInfo.col}
+          language={editorInfo.language}
+          spaces={editorSettings.tabSize}
+          branch={gitState.hasRepo ? gitState.branch.current : undefined}
+          errors={editorDiagnostics.errors}
+          warnings={editorDiagnostics.warnings}
+          formatterAvailable={editorDiagnostics.formatterAvailable}
+        />
+      )}
     </div>
   );
 };

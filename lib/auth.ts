@@ -71,8 +71,38 @@ export function userFromToken(token: string): AuthUser | null {
 
 const API = "/api/auth";
 
+// A stalled/dropped connection to any auth endpoint used to hang forever —
+// nothing here ever set a timeout, so a slow DB, a flaky network, or a dev
+// server restart mid-request left the caller's promise pending indefinitely.
+// The most visible symptom: the login button's spinner would never resolve
+// even though the login request itself had already succeeded server-side
+// (the refresh cookie was set) — reloading the page worked instantly because
+// proxy.ts only checks for that cookie, not for any of these calls settling.
+// Failing fast here means the UI can show an error and let the user retry
+// instead of spinning silently for minutes.
+const DEFAULT_TIMEOUT_MS = 15_000;
+
+export async function fetchWithTimeout(
+  input: string,
+  init: RequestInit = {},
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw new Error("Request timed out. Check your connection and try again.");
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function post<T>(path: string, body: object): Promise<T> {
-  const res = await fetch(`${API}${path}`, {
+  const res = await fetchWithTimeout(`${API}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
