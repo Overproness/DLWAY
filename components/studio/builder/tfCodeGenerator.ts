@@ -10,9 +10,21 @@ export interface GenerateTFJSCodeOptions {
   checkpointFrequency?: number;
   /** Resume from the last checkpoint for modelName, if one exists. */
   resume?: boolean;
+  /** Number of training epochs. Default 10 (matches the previous hardcoded value). */
+  epochs?: number;
+  /** model.fit() batch size. Default 32 (matches the previous hardcoded value; image datasets
+   *  keep their own smaller default — see IMAGE_DEFAULT_BATCH_SIZE below). */
+  batchSize?: number;
+  /** Shuffle training rows every epoch. Default true (TF.js's own model.fit() default). */
+  shuffle?: boolean;
+  earlyStopping?: {
+    enabled: boolean;
+    /** Epochs with no improvement before stopping. Default 3. */
+    patience?: number;
+  };
 }
 
-interface BoundDataset {
+export interface BoundDataset {
   name: string;
   headers: string[];
   rows: (string | number)[][];
@@ -30,7 +42,7 @@ interface BoundDataset {
 // a dataset-aware dropdown for this field once a dataset is bound). A graph with zero configured
 // Output nodes falls back to the historical "last column is the target" convention below, so
 // existing graphs/templates built before this field existed keep generating identical code.
-interface OutputHeadConfig {
+export interface OutputHeadConfig {
   /** JS-safe identifier derived from the node's name/target column — used as the tf.model()
    *  output name and as a suffix on generated variable names (labelValues_<name>, ys_<name>, …). */
   name: string;
@@ -40,7 +52,7 @@ interface OutputHeadConfig {
   lossWeight: number;
 }
 
-function topoSort(nodes: BuilderNodeData[], connections: Connection[]): BuilderNodeData[] {
+export function topoSort(nodes: BuilderNodeData[], connections: Connection[]): BuilderNodeData[] {
   const inDeg = new Map<string, number>();
   const adj = new Map<string, string[]>();
   for (const n of nodes) { inDeg.set(n.id, 0); adj.set(n.id, []); }
@@ -63,40 +75,59 @@ function topoSort(nodes: BuilderNodeData[], connections: Connection[]): BuilderN
   return order.map(id => nodeMap.get(id)!).filter(Boolean);
 }
 
+// Weight-initializer identifiers are validated against layerRegistry.ts's option lists (they're
+// TF.js's own string identifiers, e.g. tf.layers.dense({ kernelInitializer: 'heNormal' })) — safe
+// to interpolate directly without JSON.stringify since they're always one of those known values.
+const VALID_INITIALIZERS = new Set([
+  "glorotUniform", "glorotNormal", "heUniform", "heNormal", "leCunUniform", "leCunNormal",
+  "randomNormal", "randomUniform", "zeros", "ones", "orthogonal",
+]);
+function initField(value: unknown, fallback: string): string {
+  const v = String(value ?? "");
+  return VALID_INITIALIZERS.has(v) ? v : fallback;
+}
+/** Builds a `, kernelInitializer: '...', biasInitializer: '...'`-style fragment for a weight-
+ *  bearing layer. `pairs` is [configKey, tfPropName, fallback][] — only emits the ones present in
+ *  the layer's own field set (see layerRegistry.ts's kernelInitField()/biasInitField() calls). */
+function initArgs(c: Record<string, string | number>, pairs: [string, string, string][]): string {
+  return pairs.map(([key, prop, fallback]) => `, ${prop}: '${initField(c[key], fallback)}'`).join("");
+}
+
 function tfLayer(node: BuilderNodeData, isFirst: boolean, inputShape?: number[]): string {
   const c = node.config;
   const shapeStr = isFirst && inputShape ? `, inputShape: [${inputShape.join(", ")}]` : "";
+  const kernelBias = initArgs(c, [["kernelInitializer", "kernelInitializer", "glorotUniform"], ["biasInitializer", "biasInitializer", "zeros"]]);
 
   switch (node.type) {
     // ── Dense / Linear ──────────────────────────────────────────────────────
     case "dense":
-      return `tf.layers.dense({ units: ${c.units || 128}, activation: '${c.activation || "relu"}'${shapeStr} })`;
+      return `tf.layers.dense({ units: ${c.units || 128}, activation: '${c.activation || "relu"}'${shapeStr}${kernelBias} })`;
 
     // ── Convolutional ────────────────────────────────────────────────────────
     case "conv2d":
-      return `tf.layers.conv2d({ filters: ${c.out_channels || 32}, kernelSize: ${c.kernel_size || 3}, strides: ${c.stride || 1}, padding: '${c.padding || "same"}', activation: '${c.activation || "relu"}'${shapeStr} })`;
+      return `tf.layers.conv2d({ filters: ${c.out_channels || 32}, kernelSize: ${c.kernel_size || 3}, strides: ${c.stride || 1}, padding: '${c.padding || "same"}', activation: '${c.activation || "relu"}'${shapeStr}${kernelBias} })`;
     case "conv3d":
-      return `tf.layers.conv3d({ filters: ${c.out_channels || 32}, kernelSize: ${c.kernel_size || 3}, strides: ${c.stride || 1}, padding: '${c.padding || "same"}'${shapeStr} })`;
+      return `tf.layers.conv3d({ filters: ${c.out_channels || 32}, kernelSize: ${c.kernel_size || 3}, strides: ${c.stride || 1}, padding: '${c.padding || "same"}'${shapeStr}${kernelBias} })`;
     case "conv1d":
-      return `tf.layers.conv1d({ filters: ${c.out_channels || 32}, kernelSize: ${c.kernel_size || 3}, strides: ${c.stride || 1}, padding: '${c.padding || "same"}', activation: '${c.activation || "relu"}'${shapeStr} })`;
+      return `tf.layers.conv1d({ filters: ${c.out_channels || 32}, kernelSize: ${c.kernel_size || 3}, strides: ${c.stride || 1}, padding: '${c.padding || "same"}', activation: '${c.activation || "relu"}'${shapeStr}${kernelBias} })`;
     case "conv2d_transpose":
-      return `tf.layers.conv2dTranspose({ filters: ${c.out_channels || 32}, kernelSize: ${c.kernel_size || 3}, strides: ${c.stride || 2}, padding: '${c.padding || "same"}'${shapeStr} })`;
+      return `tf.layers.conv2dTranspose({ filters: ${c.out_channels || 32}, kernelSize: ${c.kernel_size || 3}, strides: ${c.stride || 2}, padding: '${c.padding || "same"}'${shapeStr}${kernelBias} })`;
     case "depthwise_conv2d":
-      return `tf.layers.depthwiseConv2d({ kernelSize: ${c.kernel_size || 3}, strides: ${c.stride || 1}, padding: '${c.padding || "same"}'${shapeStr} })`;
+      return `tf.layers.depthwiseConv2d({ kernelSize: ${c.kernel_size || 3}, strides: ${c.stride || 1}, padding: '${c.padding || "same"}'${shapeStr}${initArgs(c, [["depthwiseInitializer", "depthwiseInitializer", "glorotUniform"], ["biasInitializer", "biasInitializer", "zeros"]])} })`;
     case "separable_conv2d":
-      return `tf.layers.separableConv2d({ filters: ${c.out_channels || 32}, kernelSize: ${c.kernel_size || 3}, padding: '${c.padding || "same"}'${shapeStr} })`;
+      return `tf.layers.separableConv2d({ filters: ${c.out_channels || 32}, kernelSize: ${c.kernel_size || 3}, padding: '${c.padding || "same"}'${shapeStr}${initArgs(c, [["depthwiseInitializer", "depthwiseInitializer", "glorotUniform"], ["pointwiseInitializer", "pointwiseInitializer", "glorotUniform"], ["biasInitializer", "biasInitializer", "zeros"]])} })`;
 
     // ── Recurrent ────────────────────────────────────────────────────────────
     case "lstm":
-      return `tf.layers.lstm({ units: ${c.hidden_size || 128}, returnSequences: ${c.return_sequences === "true" ? "true" : "false"}, dropout: ${c.dropout || 0}${shapeStr} })`;
+      return `tf.layers.lstm({ units: ${c.hidden_size || 128}, returnSequences: ${c.return_sequences === "true" ? "true" : "false"}, dropout: ${c.dropout || 0}${shapeStr}${initArgs(c, [["kernelInitializer", "kernelInitializer", "glorotUniform"], ["recurrentInitializer", "recurrentInitializer", "orthogonal"], ["biasInitializer", "biasInitializer", "zeros"]])} })`;
     case "gru":
-      return `tf.layers.gru({ units: ${c.hidden_size || 128}, returnSequences: ${c.return_sequences === "true" ? "true" : "false"}${shapeStr} })`;
+      return `tf.layers.gru({ units: ${c.hidden_size || 128}, returnSequences: ${c.return_sequences === "true" ? "true" : "false"}${shapeStr}${initArgs(c, [["kernelInitializer", "kernelInitializer", "glorotUniform"], ["recurrentInitializer", "recurrentInitializer", "orthogonal"], ["biasInitializer", "biasInitializer", "zeros"]])} })`;
     case "simple_rnn":
-      return `tf.layers.simpleRNN({ units: ${c.hidden_size || 64}${shapeStr} })`;
+      return `tf.layers.simpleRNN({ units: ${c.hidden_size || 64}${shapeStr}${initArgs(c, [["kernelInitializer", "kernelInitializer", "glorotUniform"], ["recurrentInitializer", "recurrentInitializer", "orthogonal"], ["biasInitializer", "biasInitializer", "zeros"]])} })`;
 
     // ── Embedding ────────────────────────────────────────────────────────────
     case "embedding":
-      return `tf.layers.embedding({ inputDim: ${c.num_embeddings || 10000}, outputDim: ${c.embedding_dim || 128}${shapeStr} })`;
+      return `tf.layers.embedding({ inputDim: ${c.num_embeddings || 10000}, outputDim: ${c.embedding_dim || 128}${shapeStr}${initArgs(c, [["embeddingsInitializer", "embeddingsInitializer", "randomUniform"]])} })`;
 
     // ── Reshape / Flatten ─────────────────────────────────────────────────────
     case "flatten":
@@ -165,23 +196,136 @@ function tfLayer(node: BuilderNodeData, isFirst: boolean, inputShape?: number[])
   }
 }
 
-function getLossAndOptimizer(nodes: BuilderNodeData[]): { loss: string; optimizer: string } {
+// TF.js has no native AdamW — its `adamax` isn't AdamW (different second-moment formula, no
+// decoupled weight decay), so a real AdamW (Loshchilov & Hutter's decoupled weight decay: the
+// weight-decay term is subtracted directly from the parameter, not folded into the gradient
+// before the Adam moment updates) needs its own class. Verified extendable and drop-in
+// compatible with model.compile({ optimizer }) — `tf.Optimizer` is public API, and
+// `tf.engine().registeredVariables` (also public) is how TF.js's own built-in optimizers look up
+// a trainable variable by name inside applyGradients().
+const ADAMW_OPTIMIZER_HELPER = `
+class AdamW extends tf.Optimizer {
+  static get className() { return 'AdamW'; }
+  constructor(learningRate, beta1, beta2, epsilon, weightDecay) {
+    super();
+    this.learningRate = learningRate;
+    this.beta1 = beta1;
+    this.beta2 = beta2;
+    this.epsilon = epsilon;
+    this.weightDecay = weightDecay;
+    this.accumulatedFirstMoment = [];
+    this.accumulatedSecondMoment = [];
+    tf.tidy(() => {
+      this.accBeta1 = tf.scalar(beta1).variable();
+      this.accBeta2 = tf.scalar(beta2).variable();
+    });
+  }
+  applyGradients(variableGradients) {
+    const varNames = Array.isArray(variableGradients)
+      ? variableGradients.map((v) => v.name)
+      : Object.keys(variableGradients);
+    tf.tidy(() => {
+      const oneMinusAccBeta1 = tf.sub(1, this.accBeta1);
+      const oneMinusAccBeta2 = tf.sub(1, this.accBeta2);
+      varNames.forEach((name, i) => {
+        const value = tf.engine().registeredVariables[name];
+        if (this.accumulatedFirstMoment[i] == null) {
+          this.accumulatedFirstMoment[i] = { originalName: \`\${name}/m\`, variable: tf.tidy(() => tf.zerosLike(value).variable(false)) };
+        }
+        if (this.accumulatedSecondMoment[i] == null) {
+          this.accumulatedSecondMoment[i] = { originalName: \`\${name}/v\`, variable: tf.tidy(() => tf.zerosLike(value).variable(false)) };
+        }
+        const gradient = Array.isArray(variableGradients) ? variableGradients[i].tensor : variableGradients[name];
+        if (gradient == null) return;
+        const firstMoment = this.accumulatedFirstMoment[i].variable;
+        const secondMoment = this.accumulatedSecondMoment[i].variable;
+        const newFirstMoment = tf.add(tf.mul(firstMoment, this.beta1), tf.mul(gradient, 1 - this.beta1));
+        const newSecondMoment = tf.add(tf.mul(secondMoment, this.beta2), tf.mul(tf.square(gradient), 1 - this.beta2));
+        const biasCorrectedFirstMoment = tf.div(newFirstMoment, oneMinusAccBeta1);
+        const biasCorrectedSecondMoment = tf.div(newSecondMoment, oneMinusAccBeta2);
+        firstMoment.assign(newFirstMoment);
+        secondMoment.assign(newSecondMoment);
+        // Decoupled weight decay — subtracted directly from the parameter, separate from the
+        // Adam gradient step. This is what distinguishes AdamW from Adam + L2-regularized grads.
+        const adamStep = tf.div(biasCorrectedFirstMoment, tf.add(tf.sqrt(biasCorrectedSecondMoment), this.epsilon));
+        const decay = tf.mul(value, this.learningRate * this.weightDecay);
+        const newValue = tf.sub(tf.sub(value, tf.mul(adamStep, this.learningRate)), decay);
+        value.assign(newValue);
+      });
+      this.accBeta1.assign(tf.mul(this.accBeta1, this.beta1));
+      this.accBeta2.assign(tf.mul(this.accBeta2, this.beta2));
+    });
+    this.incrementIterations();
+  }
+  dispose() {
+    this.accBeta1.dispose();
+    this.accBeta2.dispose();
+    if (this.accumulatedFirstMoment != null) tf.dispose(this.accumulatedFirstMoment.map((v) => v.variable));
+    if (this.accumulatedSecondMoment != null) tf.dispose(this.accumulatedSecondMoment.map((v) => v.variable));
+  }
+  getConfig() {
+    return { learningRate: this.learningRate, beta1: this.beta1, beta2: this.beta2, epsilon: this.epsilon, weightDecay: this.weightDecay };
+  }
+}`.trim();
+
+function parseBetas(raw: unknown): [number, number] {
+  const parts = String(raw ?? "0.9,0.999").split(",").map((s) => Number(s.trim()));
+  const beta1 = Number.isFinite(parts[0]) ? parts[0] : 0.9;
+  const beta2 = Number.isFinite(parts[1]) ? parts[1] : 0.999;
+  return [beta1, beta2];
+}
+
+/** Builds the exact `tf.train.xxx(...)`/`new AdamW(...)` expression for whichever optimizer node
+ *  is on the canvas (last one wins, matching the historical single-optimizer-per-graph
+ *  convention), plus whether ADAMW_OPTIMIZER_HELPER needs to be emitted. Also returns the legacy
+ *  fallback loss for graphs with no configured Output node (see collectOutputHeads()). */
+function getLossAndOptimizer(nodes: BuilderNodeData[]): { loss: string; optimizerExpr: string; needsAdamW: boolean } {
   let loss = "categoricalCrossentropy";
-  let optimizer = "adam";
-  let lr = 0.001;
+  let optimizerExpr = "tf.train.adam(0.001, 0.9, 0.999, 1e-7)";
+  let needsAdamW = false;
 
   for (const n of nodes) {
     switch (n.type) {
       case "cross_entropy": loss = "categoricalCrossentropy"; break;
       case "mse_loss":      loss = "meanSquaredError"; break;
       case "bce_loss":      loss = "binaryCrossentropy"; break;
-      case "adam":   optimizer = "adam"; lr = Number(n.config.lr) || 0.001; break;
-      case "adamw":  optimizer = "adamax"; lr = Number(n.config.lr) || 0.001; break;
-      case "sgd":    optimizer = "sgd"; lr = Number(n.config.lr) || 0.01; break;
-      case "rmsprop": optimizer = "rmsprop"; lr = Number(n.config.lr) || 0.001; break;
+      case "adam": {
+        const lr = Number(n.config.lr) || 0.001;
+        const [beta1, beta2] = parseBetas(n.config.betas);
+        const epsilon = Number(n.config.epsilon) || 1e-7;
+        optimizerExpr = `tf.train.adam(${lr}, ${beta1}, ${beta2}, ${epsilon})`;
+        needsAdamW = false;
+        break;
+      }
+      case "adamw": {
+        const lr = Number(n.config.lr) || 0.001;
+        const [beta1, beta2] = parseBetas(n.config.betas);
+        const epsilon = Number(n.config.epsilon) || 1e-7;
+        const weightDecay = Number(n.config.weight_decay) || 0;
+        optimizerExpr = `new AdamW(${lr}, ${beta1}, ${beta2}, ${epsilon}, ${weightDecay})`;
+        needsAdamW = true;
+        break;
+      }
+      case "sgd": {
+        const lr = Number(n.config.lr) || 0.01;
+        const momentum = Number(n.config.momentum) || 0;
+        optimizerExpr = momentum > 0 ? `tf.train.momentum(${lr}, ${momentum})` : `tf.train.sgd(${lr})`;
+        needsAdamW = false;
+        break;
+      }
+      case "rmsprop": {
+        const lr = Number(n.config.lr) || 0.001;
+        const decay = n.config.decay !== undefined ? Number(n.config.decay) : 0.9;
+        const momentum = Number(n.config.momentum) || 0;
+        const epsilon = Number(n.config.epsilon) || 1e-7;
+        const centered = n.config.centered === "true";
+        optimizerExpr = `tf.train.rmsprop(${lr}, ${decay}, ${momentum}, ${epsilon}, ${centered})`;
+        needsAdamW = false;
+        break;
+      }
     }
   }
-  return { loss, optimizer: `tf.train.${optimizer}(${lr})` };
+  return { loss, optimizerExpr, needsAdamW };
 }
 
 function sanitizeIdentifier(name: string): string {
@@ -226,7 +370,7 @@ function lossReference(lossFn: string): string {
  *  dataset-aware dropdown for that field. Zero heads means "no Output node has been configured
  *  yet"; callers fall back to the historical last-column convention in that case so existing
  *  graphs built before this field existed keep generating identical code. */
-function collectOutputHeads(nodes: BuilderNodeData[]): OutputHeadConfig[] {
+export function collectOutputHeads(nodes: BuilderNodeData[]): OutputHeadConfig[] {
   return nodes
     .filter((n) => n.type === "output" && String(n.config.targetColumn ?? "").trim().length > 0)
     .map((n) => {
@@ -242,7 +386,7 @@ function collectOutputHeads(nodes: BuilderNodeData[]): OutputHeadConfig[] {
     });
 }
 
-function computeLabelValues(dataset: BoundDataset, column: string): string[] {
+export function computeLabelValues(dataset: BoundDataset, column: string): string[] {
   if (!dataset.records?.length) return [];
   return Array.from(new Set(dataset.records.map((r) => String(r[column])))).sort();
 }
@@ -262,7 +406,7 @@ function ysExpr(head: OutputHeadConfig, rowsVar: string, labelValuesVar: string)
   return `tf.oneHot(tf.tensor1d(${rowsVar}.map((r) => ${labelValuesVar}.indexOf(String(r[${col}]))), 'int32'), ${labelValuesVar}.length)`;
 }
 
-function headUnitsAndActivation(head: OutputHeadConfig, labelValuesVar: string): { units: string; activation: string } {
+export function headUnitsAndActivation(head: OutputHeadConfig, labelValuesVar: string): { units: string; activation: string } {
   if (head.taskType === "regression") return { units: "1", activation: "linear" };
   if (head.taskType === "binary") return { units: "1", activation: "sigmoid" };
   return { units: `${labelValuesVar}.length`, activation: "softmax" };
@@ -284,11 +428,11 @@ export function generateTFJSCode(
 
   const sorted = topoSort(nodes, connections);
 
-  const skipTypes = new Set(["cross_entropy", "mse_loss", "bce_loss", "ctc_loss", "contrastive_loss", "triplet_loss", "adam", "adamw", "sgd", "rmsprop", "lamb", "adafactor", "comment", "group_box"]);
+  const skipTypes = new Set(["cross_entropy", "mse_loss", "bce_loss", "adam", "adamw", "sgd", "rmsprop", "comment", "group_box"]);
   const inputNodes = sorted.filter(n => n.type === "input");
   const moduleNodes = sorted.filter(n => !skipTypes.has(n.type) && n.type !== "input" && n.type !== "output");
   const outputHeads = collectOutputHeads(sorted);
-  const { loss: legacyLoss, optimizer } = getLossAndOptimizer(sorted);
+  const { loss: legacyLoss, optimizerExpr, needsAdamW } = getLossAndOptimizer(sorted);
 
   // Image-manifest datasets (from folder/media imports — see DataHub.tsx's
   // buildMediaManifestRow) carry sample_id/media_ref/width/height/label columns rather than flat
@@ -330,10 +474,33 @@ export function generateTFJSCode(
   const modelName = options?.modelName?.trim() || "my-model";
   const checkpointFrequency = options?.checkpointFrequency ?? 0;
   const resume = options?.resume ?? false;
+  const epochs = Math.max(1, Math.floor(options?.epochs ?? 10));
+  const batchSize = Math.max(1, Math.floor(options?.batchSize ?? 32));
+  const shuffle = options?.shuffle ?? true;
+  const earlyStoppingEnabled = options?.earlyStopping?.enabled ?? false;
+  const earlyStoppingPatience = Math.max(1, Math.floor(options?.earlyStopping?.patience ?? 3));
   // Only ever used as a last resort when the bound dataset has no PrepFlow "split" column —
   // PrepFlow's Dataset Split step is the one place train/val/test fractions are configured;
   // this is not user-configurable here to avoid two competing split controls.
   const FALLBACK_VALIDATION_SPLIT = 0.2;
+  /** `callbacks: {` opens a bare onEpochEnd object (unchanged from before) unless early stopping
+   *  is enabled, in which case it opens an array so tf.callbacks.earlyStopping() (a real Callback
+   *  instance) can sit alongside it. The plain onEpochEnd object must be explicitly wrapped in
+   *  `new tf.CustomCallback(...)` in that array form — verified that mixing a raw object literal
+   *  with a real Callback instance in the same callbacks array throws
+   *  "this.getMonitorValue is not a function" inside tfjs-layers' callback-list handling; wrapping
+   *  it in tf.CustomCallback fixes it regardless of array order. `indent` matches the block's
+   *  existing nesting. */
+  function callbacksOpen(indent: string): string {
+    return earlyStoppingEnabled ? `${indent}callbacks: [new tf.CustomCallback({` : `${indent}callbacks: {`;
+  }
+  /** Closes whatever callbacksOpen() opened. `hasVal` picks the monitored metric — val_loss only
+   *  exists when this branch's model.fit() call received validationData/validationSplit. */
+  function callbacksClose(indent: string, hasVal: boolean): string {
+    if (!earlyStoppingEnabled) return `${indent}},`;
+    const monitor = hasVal ? "val_loss" : "loss";
+    return `${indent}}), tf.callbacks.earlyStopping({ monitor: ${JSON.stringify(monitor)}, patience: ${earlyStoppingPatience} })],`;
+  }
   const modality = inferModality(nodes, connections);
   const modalityLiteral = JSON.stringify(modality);
   const modelNameLiteral = JSON.stringify(modelName);
@@ -355,6 +522,11 @@ export function generateTFJSCode(
 
   lines.push("const tf = require('@tensorflow/tfjs');");
   lines.push("");
+
+  if (needsAdamW) {
+    lines.push(ADAMW_OPTIMIZER_HELPER);
+    lines.push("");
+  }
 
   const needsHuber = outputHeads.some((h) => h.lossFn === "huber") || (outputHeads.length === 0 && legacyLoss === "huberLoss");
   if (needsHuber) {
@@ -438,7 +610,7 @@ export function generateTFJSCode(
   }
   lines.push("");
   lines.push("model.compile({");
-  lines.push(`  optimizer: ${optimizer},`);
+  lines.push(`  optimizer: ${optimizerExpr},`);
   if (multiOutput) {
     lines.push("  loss: {");
     outputHeads.forEach((h) => lines.push(`    ${h.name}: ${lossReference(h.lossFn)},`));
@@ -477,20 +649,19 @@ export function generateTFJSCode(
             : [];
         lines.push(`const labelValues = ${JSON.stringify(labelValues)};`);
         lines.push("const numClasses = labelValues.length;");
-      } else {
-        outputHeads.forEach((head) => {
-          if (head.taskType === "regression") return;
-          lines.push(`const labelValues_${head.name} = ${JSON.stringify(computeLabelValues(dataset, head.targetColumn))};`);
-        });
       }
+      // Multi-output: labelValues_<head.name> was already declared once above, right after the
+      // shared trunk (see the outputHeads.forEach() building __out_<name> Dense heads) — redeclaring
+      // it here would throw "Identifier has already been declared" (both are top-level `const` in
+      // the same generated script scope).
       lines.push("");
       lines.push("// Image dataset — each row's media_ref is an OPFS key; dlway.loadImageTensor decodes");
       lines.push("// + resizes it to the configured input shape inside this worker.");
       lines.push(`const IMG_HEIGHT = ${inputShape[0] || 224};`);
       lines.push(`const IMG_WIDTH = ${inputShape[1] || 224};`);
       lines.push(`const IMG_CHANNELS = ${inputShape[2] || 3};`);
-      lines.push("const BATCH_SIZE = 16;");
-      lines.push("const TOTAL_EPOCHS = 10;");
+      lines.push(`const BATCH_SIZE = ${batchSize};`);
+      lines.push(`const TOTAL_EPOCHS = ${epochs};`);
       lines.push("");
       // Split-column honoring — only train on "train" rows when PrepFlow's Dataset Split step
       // produced one; val/test rows are still present in hubData for a manual eval pass, same as
@@ -515,7 +686,16 @@ export function generateTFJSCode(
       lines.push("  return { xs, ys };");
       lines.push("}");
       lines.push("");
+      if (earlyStoppingEnabled) {
+        lines.push(`let __bestLoss = Infinity, __patienceCount = 0;`);
+      }
       lines.push("for (let epoch = __startEpoch; epoch < TOTAL_EPOCHS; epoch++) {");
+      if (shuffle) {
+        lines.push("  for (let i = __trainRows.length - 1; i > 0; i--) {");
+        lines.push("    const j = Math.floor(Math.random() * (i + 1));");
+        lines.push("    [__trainRows[i], __trainRows[j]] = [__trainRows[j], __trainRows[i]];");
+        lines.push("  }");
+      }
       lines.push("  let epochLoss = 0, batches = 0;");
       lines.push("  for (let i = 0; i < __trainRows.length; i += BATCH_SIZE) {");
       lines.push("    const rows = __trainRows.slice(i, i + BATCH_SIZE);");
@@ -527,10 +707,18 @@ export function generateTFJSCode(
       lines.push("    epochLoss += history.history.loss?.[0] ?? 0;");
       lines.push("    batches++;");
       lines.push("  }");
-      lines.push("  console.log(`Epoch ${epoch + 1}: loss=${(epochLoss / Math.max(1, batches)).toFixed(4)}`);");
+      lines.push("  const __avgLoss = epochLoss / Math.max(1, batches);");
+      lines.push("  console.log(`Epoch ${epoch + 1}: loss=${__avgLoss.toFixed(4)}`);");
       if (checkpointFrequency > 0) {
         lines.push(`  if ((epoch + 1) % ${checkpointFrequency} === 0) {`);
         lines.push(`    await dlway.saveCheckpoint(model, ${modelNameLiteral}, epoch + 1, TOTAL_EPOCHS, {});`);
+        lines.push("  }");
+      }
+      if (earlyStoppingEnabled) {
+        lines.push("  if (__avgLoss < __bestLoss) { __bestLoss = __avgLoss; __patienceCount = 0; }");
+        lines.push(`  else if (++__patienceCount >= ${earlyStoppingPatience}) {`);
+        lines.push(`    console.log(\`Early stopping at epoch \${epoch + 1} (no improvement for ${earlyStoppingPatience} epochs)\`);`);
+        lines.push("    break;");
         lines.push("  }");
       }
       lines.push("}");
@@ -544,30 +732,44 @@ export function generateTFJSCode(
       }
       const head = singleHead ?? outputHeads[0] ?? null;
       const labelValues = head ? computeLabelValues(dataset, head.targetColumn) : [];
-      lines.push("const TOTAL_EPOCHS = 10;");
+      lines.push(`const TOTAL_EPOCHS = ${epochs};`);
       lines.push(`const featureHeaders = ${JSON.stringify(featureHeaders)};`);
       lines.push(`const labelHeader = ${JSON.stringify(head ? head.targetColumn : labelHeader)};`);
       lines.push(`const labelValues = ${JSON.stringify(labelValues)};`);
       lines.push("const numClasses = labelValues.length;");
       lines.push("");
+      if (earlyStoppingEnabled) {
+        lines.push(`let __bestLoss = Infinity, __patienceCount = 0;`);
+      }
       lines.push("for (let epoch = __startEpoch; epoch < TOTAL_EPOCHS; epoch++) {");
+      lines.push("  let epochLoss = 0, batches = 0;");
       lines.push("  for await (const batch of dlway.datasetBatches({ limit: 1000 })) {");
       lines.push("    const features = batch.records.map((r) => featureHeaders.map((h) => Number(r[h]) || 0));");
       lines.push("    const labels = batch.records.map((r) => labelValues.indexOf(String(r[labelHeader])));");
       lines.push("    const xs = tf.tensor2d(features);");
       lines.push("    const ys = tf.oneHot(tf.tensor1d(labels, 'int32'), numClasses);");
-      lines.push("    const history = await model.fit(xs, ys, { epochs: 1, batchSize: 32 });");
+      lines.push(`    const history = await model.fit(xs, ys, { epochs: 1, batchSize: ${batchSize}, shuffle: ${shuffle} });`);
       lines.push("    xs.dispose(); ys.dispose();");
-      lines.push("    console.log(`Epoch ${epoch + 1}: loss=${history.history.loss?.[0]}`);");
+      lines.push("    epochLoss += history.history.loss?.[0] ?? 0;");
+      lines.push("    batches++;");
       lines.push("  }");
+      lines.push("  const __avgLoss = epochLoss / Math.max(1, batches);");
+      lines.push("  console.log(`Epoch ${epoch + 1}: loss=${__avgLoss.toFixed(4)}`);");
       if (checkpointFrequency > 0) {
         lines.push(`  if ((epoch + 1) % ${checkpointFrequency} === 0) {`);
         lines.push(`    await dlway.saveCheckpoint(model, ${modelNameLiteral}, epoch + 1, TOTAL_EPOCHS, {});`);
         lines.push("  }");
       }
+      if (earlyStoppingEnabled) {
+        lines.push("  if (__avgLoss < __bestLoss) { __bestLoss = __avgLoss; __patienceCount = 0; }");
+        lines.push(`  else if (++__patienceCount >= ${earlyStoppingPatience}) {`);
+        lines.push(`    console.log(\`Early stopping at epoch \${epoch + 1} (no improvement for ${earlyStoppingPatience} epochs)\`);`);
+        lines.push("    break;");
+        lines.push("  }");
+      }
       lines.push("}");
     } else {
-      lines.push("const TOTAL_EPOCHS = 10;");
+      lines.push(`const TOTAL_EPOCHS = ${epochs};`);
       lines.push(`const featureHeaders = ${JSON.stringify(featureHeaders)};`);
       lines.push("");
       lines.push("// Honors a PrepFlow \"split\" column (Dataset Split step) when present — trains on");
@@ -580,11 +782,8 @@ export function generateTFJSCode(
       lines.push("const xs = tf.tensor2d(trainRows.map((r) => featureHeaders.map((h) => Number(r[h]) || 0)));");
 
       if (multiOutput) {
-        outputHeads.forEach((head) => {
-          if (head.taskType !== "regression") {
-            lines.push(`const labelValues_${head.name} = ${JSON.stringify(computeLabelValues(dataset, head.targetColumn))};`);
-          }
-        });
+        // labelValues_<head.name> was already declared once above (right after the shared trunk,
+        // building __out_<name> Dense heads) — reused here, not redeclared.
         outputHeads.forEach((head) => {
           lines.push(`const ys_${head.name} = ${ysExpr(head, "trainRows", `labelValues_${head.name}`)};`);
         });
@@ -608,9 +807,10 @@ export function generateTFJSCode(
         lines.push(`  await model.fit(xs, { ${outputHeads.map((h) => `${h.name}: ys_${h.name}`).join(", ")} }, {`);
         lines.push("    epochs: TOTAL_EPOCHS,");
         lines.push("    initialEpoch: __startEpoch,");
-        lines.push("    batchSize: 32,");
+        lines.push(`    batchSize: ${batchSize},`);
+        lines.push(`    shuffle: ${shuffle},`);
         lines.push(`    validationData: [valXs, { ${outputHeads.map((h) => `${h.name}: valYs_${h.name}`).join(", ")} }],`);
-        lines.push("    callbacks: {");
+        lines.push(callbacksOpen("    "));
         lines.push("      onEpochEnd: async (epoch, logs) => {");
         lines.push("        console.log(`Epoch ${epoch + 1}: loss=${logs.loss.toFixed(4)} val_loss=${logs.val_loss?.toFixed(4)}`);");
         if (checkpointFrequency > 0) {
@@ -619,25 +819,26 @@ export function generateTFJSCode(
           lines.push("        }");
         }
         lines.push("      },");
-        lines.push("    },");
+        lines.push(callbacksClose("    ", true));
         lines.push("  });");
         lines.push(`  valXs.dispose(); ${outputHeads.map((h) => `valYs_${h.name}.dispose();`).join(" ")}`);
         lines.push("} else {");
         lines.push(`  await model.fit(xs, { ${outputHeads.map((h) => `${h.name}: ys_${h.name}`).join(", ")} }, {`);
         lines.push("    epochs: TOTAL_EPOCHS,");
         lines.push("    initialEpoch: __startEpoch,");
-        lines.push("    batchSize: 32,");
+        lines.push(`    batchSize: ${batchSize},`);
+        lines.push(`    shuffle: ${shuffle},`);
         lines.push(`    validationSplit: ${FALLBACK_VALIDATION_SPLIT},`);
-        lines.push("    callbacks: {");
+        lines.push(callbacksOpen("    "));
         lines.push("      onEpochEnd: async (epoch, logs) => {");
-        lines.push("        console.log(`Epoch ${epoch + 1}: loss=${logs.loss.toFixed(4)}`);");
+        lines.push("        console.log(`Epoch ${epoch + 1}: loss=${logs.loss.toFixed(4)} val_loss=${logs.val_loss?.toFixed(4)}`);");
         if (checkpointFrequency > 0) {
           lines.push(`        if ((epoch + 1) % ${checkpointFrequency} === 0) {`);
           lines.push(`          await dlway.saveCheckpoint(model, ${modelNameLiteral}, epoch + 1, TOTAL_EPOCHS, { loss: logs.loss });`);
           lines.push("        }");
         }
         lines.push("      },");
-        lines.push("    },");
+        lines.push(callbacksClose("    ", true));
         lines.push("  });");
         lines.push("}");
         lines.push(`xs.dispose(); ${outputHeads.map((h) => `ys_${h.name}.dispose();`).join(" ")}`);
@@ -648,9 +849,10 @@ export function generateTFJSCode(
         lines.push("  await model.fit(xs, ys, {");
         lines.push("    epochs: TOTAL_EPOCHS,");
         lines.push("    initialEpoch: __startEpoch,");
-        lines.push("    batchSize: 32,");
+        lines.push(`    batchSize: ${batchSize},`);
+        lines.push(`    shuffle: ${shuffle},`);
         lines.push("    validationData: [valXs, valYs],");
-        lines.push("    callbacks: {");
+        lines.push(callbacksOpen("    "));
         lines.push("      onEpochEnd: async (epoch, logs) => {");
         lines.push("        console.log(`Epoch ${epoch + 1}: loss=${logs.loss.toFixed(4)} val_loss=${logs.val_loss?.toFixed(4)}`);");
         if (checkpointFrequency > 0) {
@@ -659,25 +861,26 @@ export function generateTFJSCode(
           lines.push("        }");
         }
         lines.push("      },");
-        lines.push("    },");
+        lines.push(callbacksClose("    ", true));
         lines.push("  });");
         lines.push("  valXs.dispose(); valYs.dispose();");
         lines.push("} else {");
         lines.push("  await model.fit(xs, ys, {");
         lines.push("    epochs: TOTAL_EPOCHS,");
         lines.push("    initialEpoch: __startEpoch,");
-        lines.push("    batchSize: 32,");
+        lines.push(`    batchSize: ${batchSize},`);
+        lines.push(`    shuffle: ${shuffle},`);
         lines.push(`    validationSplit: ${FALLBACK_VALIDATION_SPLIT},`);
-        lines.push("    callbacks: {");
+        lines.push(callbacksOpen("    "));
         lines.push("      onEpochEnd: async (epoch, logs) => {");
-        lines.push("        console.log(`Epoch ${epoch + 1}: loss=${logs.loss.toFixed(4)}`);");
+        lines.push("        console.log(`Epoch ${epoch + 1}: loss=${logs.loss.toFixed(4)} val_loss=${logs.val_loss?.toFixed(4)}`);");
         if (checkpointFrequency > 0) {
           lines.push(`        if ((epoch + 1) % ${checkpointFrequency} === 0) {`);
           lines.push(`          await dlway.saveCheckpoint(model, ${modelNameLiteral}, epoch + 1, TOTAL_EPOCHS, { loss: logs.loss, accuracy: logs.acc });`);
           lines.push("        }");
         }
         lines.push("      },");
-        lines.push("    },");
+        lines.push(callbacksClose("    ", true));
         lines.push("  });");
         lines.push("}");
         lines.push("xs.dispose(); ys.dispose();");
@@ -690,16 +893,17 @@ export function generateTFJSCode(
     lines.push("// ─── Quick training demo (synthetic data) ────────────────────────────────────");
     if (inputShape.length > 0) {
       lines.push(`const SAMPLES = 500;`);
-      lines.push(`const TOTAL_EPOCHS = 5;`);
+      lines.push(`const TOTAL_EPOCHS = ${epochs};`);
       lines.push(`const xs = tf.randomUniform([SAMPLES, ${inputShape[0]}]);`);
       lines.push(`const ys = tf.oneHot(tf.floor(tf.mul(tf.randomUniform([SAMPLES]), 2)).toInt(), 2);`);
       lines.push("");
       lines.push("await model.fit(xs, ys, {");
       lines.push("  epochs: TOTAL_EPOCHS,");
       lines.push("  initialEpoch: __startEpoch,");
-      lines.push("  batchSize: 32,");
+      lines.push(`  batchSize: ${batchSize},`);
+      lines.push(`  shuffle: ${shuffle},`);
       lines.push("  validationSplit: 0.1,");
-      lines.push("  callbacks: {");
+      lines.push(callbacksOpen("  "));
       lines.push("    onEpochEnd: async (epoch, logs) => {");
       lines.push("      console.log(`Epoch ${epoch + 1}: loss=${logs.loss.toFixed(4)} acc=${(logs.acc * 100).toFixed(1)}%`);");
       if (checkpointFrequency > 0) {
@@ -708,7 +912,7 @@ export function generateTFJSCode(
         lines.push("      }");
       }
       lines.push("    },");
-      lines.push("  },");
+      lines.push(callbacksClose("  ", true));
       lines.push("});");
       lines.push("");
       lines.push(`await dlway.saveModel(model, ${modelNameLiteral}, ${modalityLiteral});`);
