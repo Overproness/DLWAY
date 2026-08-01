@@ -37,6 +37,34 @@ function layerName(node: BuilderNodeData, idx: number): string {
   return `self.${node.type}_${idx}`;
 }
 
+// Maps our shared initializer option values (layerRegistry.ts's kernelInitField()/
+// biasInitField() — same identifiers TF.js uses) to torch.nn.init function names, so a choice
+// made once in the Properties panel produces equivalent behavior in both generated targets.
+const TORCH_INIT_FN: Record<string, string> = {
+  glorotUniform: "xavier_uniform_",
+  glorotNormal: "xavier_normal_",
+  heUniform: "kaiming_uniform_",
+  heNormal: "kaiming_normal_",
+  leCunUniform: "uniform_",
+  leCunNormal: "normal_",
+  randomNormal: "normal_",
+  randomUniform: "uniform_",
+  zeros: "zeros_",
+  ones: "ones_",
+  orthogonal: "orthogonal_",
+};
+/** Emits `nn.init.<fn>_(self.X_i.<param>)` lines for whichever initializer fields this layer type
+ *  declares (see layerRegistry.ts) — a no-op (empty array) for layers with no weights. */
+function initLines(node: BuilderNodeData, idx: number, pairs: [string, string][]): string[] {
+  const name = layerName(node, idx);
+  return pairs
+    .filter(([configKey]) => node.config[configKey] !== undefined)
+    .map(([configKey, param]) => {
+      const fn = TORCH_INIT_FN[String(node.config[configKey])] || "xavier_uniform_";
+      return `        nn.init.${fn}(${name}.${param})`;
+    });
+}
+
 function pyLayer(node: BuilderNodeData, idx: number): string {
   const c = node.config;
   switch (node.type) {
@@ -108,11 +136,11 @@ export function generatePyTorchCode(nodes: BuilderNodeData[], connections: Conne
   const sorted = topoSort(nodes, connections);
   
   // Filter out non-module nodes
-  const skipTypes = new Set(["input", "output", "comment", "group_box", "cross_entropy", "mse_loss", "bce_loss", "ctc_loss", "contrastive_loss", "triplet_loss", "adam", "adamw", "sgd", "rmsprop", "lamb", "adafactor"]);
+  const skipTypes = new Set(["input", "output", "comment", "group_box", "cross_entropy", "mse_loss", "bce_loss", "adam", "adamw", "sgd", "rmsprop"]);
   const moduleNodes = sorted.filter(n => !skipTypes.has(n.type));
   const inputNodes = sorted.filter(n => n.type === "input");
-  const lossNodes = sorted.filter(n => ["cross_entropy", "mse_loss", "bce_loss", "ctc_loss", "contrastive_loss", "triplet_loss"].includes(n.type));
-  const optimNodes = sorted.filter(n => ["adam", "adamw", "sgd", "rmsprop", "lamb", "adafactor"].includes(n.type));
+  const lossNodes = sorted.filter(n => ["cross_entropy", "mse_loss", "bce_loss"].includes(n.type));
+  const optimNodes = sorted.filter(n => ["adam", "adamw", "sgd", "rmsprop"].includes(n.type));
 
   const lines: string[] = [];
   lines.push("import torch");
@@ -128,9 +156,28 @@ export function generatePyTorchCode(nodes: BuilderNodeData[], connections: Conne
     lines.push("        pass");
   }
 
+  // Which torch parameter names a layer's declared initializer fields (layerRegistry.ts) map
+  // onto — separable_conv2d is deliberately absent: it generates a two-module nn.Sequential with
+  // no single `.weight` attribute to initialize.
+  const INIT_PARAM_MAP: Record<string, [string, string][]> = {
+    dense: [["kernelInitializer", "weight"], ["biasInitializer", "bias"]],
+    conv1d: [["kernelInitializer", "weight"], ["biasInitializer", "bias"]],
+    conv2d: [["kernelInitializer", "weight"], ["biasInitializer", "bias"]],
+    conv3d: [["kernelInitializer", "weight"], ["biasInitializer", "bias"]],
+    conv1d_transpose: [["kernelInitializer", "weight"], ["biasInitializer", "bias"]],
+    conv2d_transpose: [["kernelInitializer", "weight"], ["biasInitializer", "bias"]],
+    depthwise_conv2d: [["depthwiseInitializer", "weight"], ["biasInitializer", "bias"]],
+    lstm: [["kernelInitializer", "weight_ih_l0"], ["recurrentInitializer", "weight_hh_l0"], ["biasInitializer", "bias_ih_l0"]],
+    gru: [["kernelInitializer", "weight_ih_l0"], ["recurrentInitializer", "weight_hh_l0"], ["biasInitializer", "bias_ih_l0"]],
+    simple_rnn: [["kernelInitializer", "weight_ih_l0"], ["recurrentInitializer", "weight_hh_l0"], ["biasInitializer", "bias_ih_l0"]],
+    embedding: [["embeddingsInitializer", "weight"]],
+  };
+
   moduleNodes.forEach((node, i) => {
     const layer = pyLayer(node, i);
     lines.push(`        ${layerName(node, i)} = ${layer}`);
+    const pairs = INIT_PARAM_MAP[node.type];
+    if (pairs) lines.push(...initLines(node, i, pairs));
   });
 
   lines.push("");
@@ -177,7 +224,6 @@ export function generatePyTorchCode(nodes: BuilderNodeData[], connections: Conne
       cross_entropy: "nn.CrossEntropyLoss()",
       mse_loss: "nn.MSELoss()",
       bce_loss: "nn.BCELoss()",
-      ctc_loss: "nn.CTCLoss()",
     };
     lines.push(`criterion = ${lossMap[l.type] || "nn.CrossEntropyLoss()"}`);
   }
@@ -185,13 +231,21 @@ export function generatePyTorchCode(nodes: BuilderNodeData[], connections: Conne
   if (optimNodes.length > 0) {
     const o = optimNodes[0];
     const lr = o.config.lr || 0.001;
+    const parseBetas = (raw: unknown): [number, number] => {
+      const parts = String(raw ?? "0.9,0.999").split(",").map((s) => Number(s.trim()));
+      return [Number.isFinite(parts[0]) ? parts[0] : 0.9, Number.isFinite(parts[1]) ? parts[1] : 0.999];
+    };
     const optimMap: Record<string, string> = {
-      adam: `torch.optim.Adam(model.parameters(), lr=${lr})`,
-      adamw: `torch.optim.AdamW(model.parameters(), lr=${lr}, weight_decay=${o.config.weight_decay || 0.01})`,
+      adam: (() => {
+        const [b1, b2] = parseBetas(o.config.betas);
+        return `torch.optim.Adam(model.parameters(), lr=${lr}, betas=(${b1}, ${b2}), eps=${o.config.epsilon || 1e-7})`;
+      })(),
+      adamw: (() => {
+        const [b1, b2] = parseBetas(o.config.betas);
+        return `torch.optim.AdamW(model.parameters(), lr=${lr}, betas=(${b1}, ${b2}), eps=${o.config.epsilon || 1e-7}, weight_decay=${o.config.weight_decay || 0.01})`;
+      })(),
       sgd: `torch.optim.SGD(model.parameters(), lr=${lr}, momentum=${o.config.momentum || 0.9})`,
-      rmsprop: `torch.optim.RMSprop(model.parameters(), lr=${lr})`,
-      lamb: `# LAMB optimizer (use apex or custom impl)\ntorch.optim.Adam(model.parameters(), lr=${lr})`,
-      adafactor: `# Adafactor (use transformers library)\ntorch.optim.Adam(model.parameters(), lr=${lr})`,
+      rmsprop: `torch.optim.RMSprop(model.parameters(), lr=${lr}, alpha=${o.config.decay ?? 0.9}, momentum=${o.config.momentum || 0}, eps=${o.config.epsilon || 1e-7}, centered=${o.config.centered === "true" ? "True" : "False"})`,
     };
     lines.push(`optimizer = ${optimMap[o.type] || `torch.optim.Adam(model.parameters(), lr=${lr})`}`);
   }

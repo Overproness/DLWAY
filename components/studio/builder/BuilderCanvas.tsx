@@ -27,7 +27,14 @@ import { BuilderNode, type BuilderNodeFlowData } from "./BuilderNode";
 import { BuilderEdge, type BuilderEdgeData } from "./BuilderEdge";
 import { LayerPalette } from "./LayerPalette";
 import { PropertiesPanel, inferTaskType, DEFAULT_LOSS_BY_TASK_TYPE } from "./PropertiesPanel";
-import { generateTFJSCode } from "./tfCodeGenerator";
+import {
+  generateTFJSCode,
+  topoSort,
+  collectOutputHeads,
+  computeLabelValues,
+  type GenerateTFJSCodeOptions,
+  type BoundDataset,
+} from "./tfCodeGenerator";
 import {
   estimateModelResources,
   formatNumber,
@@ -65,6 +72,8 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
 import {
   ZoomIn,
   ZoomOut,
@@ -88,6 +97,7 @@ import {
   RotateCcw,
   PanelLeftClose,
   PanelLeftOpen,
+  Settings,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -169,6 +179,11 @@ interface PersistedModelGraph {
     modelName: string;
     checkpointFrequency: number;
     resume: boolean;
+    epochs?: number;
+    batchSize?: number;
+    shuffle?: boolean;
+    earlyStoppingEnabled?: boolean;
+    earlyStoppingPatience?: number;
   };
   datasetId?: string;
 }
@@ -675,6 +690,7 @@ function CanvasInner({ onGenerateCode, sharedDataset }: BuilderCanvasProps) {
   // ─── Validate ─────────────────────────────────────────────
   const validate = useCallback(() => {
     const errors: string[] = [];
+    const warnings: string[] = [];
     const inputNodes = nodes.filter((n) => n.type === "input");
     if (inputNodes.length === 0) errors.push("No Input node found");
 
@@ -689,14 +705,63 @@ function CanvasInner({ onGenerateCode, sharedDataset }: BuilderCanvasProps) {
       }
     }
 
-    if (errors.length === 0) {
+    // Final-layer / Output-node mismatch — tfCodeGenerator.ts's single-output tf.sequential()
+    // path never auto-sizes the last layer to match the target column (only multi-output graphs
+    // get an auto-generated Dense head per Output node, see tfCodeGenerator.ts's module comment
+    // on collectOutputHeads()) — the user's hand-placed final layer's units/activation has to
+    // already match, or model.fit() throws a shape-mismatch error at Train time. Only checked for
+    // a single configured Output node with a bound dataset, since that's the only case where both
+    // "what the graph will build" and "what the data needs" are knowable ahead of time.
+    if (sharedDataset) {
+      const outputHeads = collectOutputHeads(nodes);
+      if (outputHeads.length === 1) {
+        const head = outputHeads[0];
+        // Mirrors tfCodeGenerator.ts's own moduleNodes construction for the sequential path: the
+        // topo-sorted, non-Loss/Optimizer/Utility, non-Input/Output nodes get stacked in order —
+        // its last entry is the layer whose output shape the Output node's expectations apply to.
+        const moduleNodes = topoSort(nodes, connections).filter((n) => {
+          if (n.type === "input" || n.type === "output") return false;
+          const category = getLayerDef(n.type)?.category;
+          return category !== "Loss" && category !== "Optimizer" && category !== "Utility";
+        });
+        const finalLayer = [...moduleNodes].reverse().find((n) => getLayerDef(n.type)?.fields.some((f) => f.key === "units"));
+        if (finalLayer) {
+          const boundDataset: BoundDataset = {
+            name: sharedDataset.name,
+            headers: sharedDataset.headers,
+            rows: sharedDataset.rows,
+            records: sharedDataset.records,
+          };
+          const expectedUnits =
+            head.taskType === "regression" ? 1 : head.taskType === "binary" ? 1 : computeLabelValues(boundDataset, head.targetColumn).length;
+          const expectedActivation = head.taskType === "regression" ? "linear" : head.taskType === "binary" ? "sigmoid" : "softmax";
+          const actualUnits = Number(finalLayer.config.units);
+          const actualActivation = String(finalLayer.config.activation ?? "");
+          const def = getLayerDef(finalLayer.type);
+          if (Number.isFinite(actualUnits) && expectedUnits > 0 && actualUnits !== expectedUnits) {
+            warnings.push(
+              `${def?.label ?? finalLayer.type} has ${actualUnits} units but target column "${head.targetColumn}" expects ${expectedUnits} (${head.taskType}) — training will throw a shape-mismatch error`,
+            );
+          }
+          if (actualActivation && actualActivation !== expectedActivation) {
+            warnings.push(
+              `${def?.label ?? finalLayer.type} uses '${actualActivation}' activation but ${head.taskType} typically expects '${expectedActivation}'`,
+            );
+          }
+        }
+      }
+    }
+
+    if (errors.length === 0 && warnings.length === 0) {
       toast.success("✓ Model is valid! All nodes are connected.");
-    } else {
+    } else if (errors.length > 0) {
       toast.error(
         `Found ${errors.length} issue(s): ${errors.slice(0, 3).join("; ")}${errors.length > 3 ? "..." : ""}`,
       );
+    } else {
+      toast.warning(`${warnings.length} warning(s): ${warnings.slice(0, 2).join("; ")}${warnings.length > 2 ? "..." : ""}`);
     }
-  }, [nodes, connections]);
+  }, [nodes, connections, sharedDataset]);
 
   // ─── Resource estimation (recalculated on graph changes) ──────────────────
   // `nodes` only changes on drag-END now (FlowCanvas absorbs every
@@ -713,9 +778,23 @@ function CanvasInner({ onGenerateCode, sharedDataset }: BuilderCanvasProps) {
   const [modelName, setModelName] = useState("my-model");
   const [checkpointFrequency, setCheckpointFrequency] = useState(1);
   const [resumeEnabled, setResumeEnabled] = useState(false);
-  const codegenOptions = useMemo(
-    () => ({ modelName, checkpointFrequency, resume: resumeEnabled }),
-    [modelName, checkpointFrequency, resumeEnabled],
+  const [showTrainingSettings, setShowTrainingSettings] = useState(false);
+  const [epochs, setEpochs] = useState(10);
+  const [batchSize, setBatchSize] = useState(32);
+  const [shuffle, setShuffle] = useState(true);
+  const [earlyStoppingEnabled, setEarlyStoppingEnabled] = useState(false);
+  const [earlyStoppingPatience, setEarlyStoppingPatience] = useState(3);
+  const codegenOptions = useMemo<GenerateTFJSCodeOptions>(
+    () => ({
+      modelName,
+      checkpointFrequency,
+      resume: resumeEnabled,
+      epochs,
+      batchSize,
+      shuffle,
+      earlyStopping: { enabled: earlyStoppingEnabled, patience: earlyStoppingPatience },
+    }),
+    [modelName, checkpointFrequency, resumeEnabled, epochs, batchSize, shuffle, earlyStoppingEnabled, earlyStoppingPatience],
   );
 
   const persistGraph = useCallback(() => {
@@ -735,7 +814,16 @@ function CanvasInner({ onGenerateCode, sharedDataset }: BuilderCanvasProps) {
           nodes,
           connections,
           viewport: { pan: { x: vp.x, y: vp.y }, zoom: vp.zoom, gridSnap },
-          training: { modelName, checkpointFrequency, resume: resumeEnabled },
+          training: {
+            modelName,
+            checkpointFrequency,
+            resume: resumeEnabled,
+            epochs,
+            batchSize,
+            shuffle,
+            earlyStoppingEnabled,
+            earlyStoppingPatience,
+          },
           datasetId,
         } satisfies PersistedModelGraph,
       },
@@ -754,6 +842,11 @@ function CanvasInner({ onGenerateCode, sharedDataset }: BuilderCanvasProps) {
     modelName,
     nodes,
     resumeEnabled,
+    epochs,
+    batchSize,
+    shuffle,
+    earlyStoppingEnabled,
+    earlyStoppingPatience,
   ]);
 
   // Restore the active graph whenever the active Studio project changes.
@@ -791,6 +884,11 @@ function CanvasInner({ onGenerateCode, sharedDataset }: BuilderCanvasProps) {
         setModelName(graph.training?.modelName || "my-model");
         setCheckpointFrequency(graph.training?.checkpointFrequency || 1);
         setResumeEnabled(graph.training?.resume || false);
+        setEpochs(graph.training?.epochs || 10);
+        setBatchSize(graph.training?.batchSize || 32);
+        setShuffle(graph.training?.shuffle ?? true);
+        setEarlyStoppingEnabled(graph.training?.earlyStoppingEnabled || false);
+        setEarlyStoppingPatience(graph.training?.earlyStoppingPatience || 3);
       }),
     [setViewport],
   );
@@ -1114,6 +1212,21 @@ function CanvasInner({ onGenerateCode, sharedDataset }: BuilderCanvasProps) {
                     Resume from the last checkpoint saved for this model name, if one exists.
                     Restores weights only — the optimizer always restarts fresh, so this is a
                     warm start, not a bit-exact resume.
+                  </TooltipContent>
+                </Tooltip>
+                <Tooltip delayDuration={300}>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 text-xs gap-1"
+                      onClick={() => setShowTrainingSettings(true)}
+                    >
+                      <Settings className="h-3 w-3" /> Training
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom" className="text-xs max-w-[220px]">
+                    Epochs, batch size, shuffle, and early stopping for generated training code
                   </TooltipContent>
                 </Tooltip>
                 <div className="w-px h-5 bg-studio-border mx-1" />
@@ -1448,6 +1561,82 @@ function CanvasInner({ onGenerateCode, sharedDataset }: BuilderCanvasProps) {
               }}
             >
               Run Anyway
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={showTrainingSettings} onOpenChange={setShowTrainingSettings}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Settings className="h-4 w-4" />
+              Training Settings
+            </DialogTitle>
+            <DialogDescription>
+              Applied to every model.fit() call in the generated training code.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 text-sm">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="training-epochs" className="text-xs text-muted-foreground">Epochs</Label>
+                <Input
+                  id="training-epochs"
+                  type="number"
+                  min={1}
+                  value={epochs}
+                  onChange={(e) => setEpochs(Math.max(1, Math.floor(Number(e.target.value) || 1)))}
+                  className="h-8 text-xs bg-studio-bg border-studio-border"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="training-batch-size" className="text-xs text-muted-foreground">Batch Size</Label>
+                <Input
+                  id="training-batch-size"
+                  type="number"
+                  min={1}
+                  value={batchSize}
+                  onChange={(e) => setBatchSize(Math.max(1, Math.floor(Number(e.target.value) || 1)))}
+                  className="h-8 text-xs bg-studio-bg border-studio-border"
+                />
+              </div>
+            </div>
+            <div className="flex items-center justify-between">
+              <Label htmlFor="training-shuffle" className="text-xs">
+                Shuffle training rows every epoch
+              </Label>
+              <Switch id="training-shuffle" checked={shuffle} onCheckedChange={setShuffle} />
+            </div>
+            <div className="flex items-center justify-between">
+              <Label htmlFor="training-early-stopping" className="text-xs">
+                Early stopping
+              </Label>
+              <Switch
+                id="training-early-stopping"
+                checked={earlyStoppingEnabled}
+                onCheckedChange={setEarlyStoppingEnabled}
+              />
+            </div>
+            {earlyStoppingEnabled && (
+              <div className="space-y-1.5 pl-1">
+                <Label htmlFor="training-patience" className="text-xs text-muted-foreground">
+                  Patience (epochs with no improvement before stopping)
+                </Label>
+                <Input
+                  id="training-patience"
+                  type="number"
+                  min={1}
+                  value={earlyStoppingPatience}
+                  onChange={(e) => setEarlyStoppingPatience(Math.max(1, Math.floor(Number(e.target.value) || 1)))}
+                  className="h-8 text-xs bg-studio-bg border-studio-border w-24"
+                />
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            <Button size="sm" onClick={() => setShowTrainingSettings(false)}>
+              Done
             </Button>
           </DialogFooter>
         </DialogContent>

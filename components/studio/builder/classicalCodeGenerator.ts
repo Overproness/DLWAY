@@ -274,13 +274,26 @@ function entropyOf(labels) {
   }
   return h;
 }
+function giniOf(labels) {
+  const counts = classCounts(labels);
+  const n = labels.length;
+  let sumSq = 0;
+  for (const c of Object.values(counts)) {
+    const p = c / n;
+    sumSq += p * p;
+  }
+  return 1 - sumSq;
+}
+function impurityOf(labels, criterion) {
+  return criterion === "gini" ? giniOf(labels) : entropyOf(labels);
+}
 function majorityClass(labels) {
   const counts = classCounts(labels);
   let best = null, bestCount = -1;
   for (const cls of Object.keys(counts)) if (counts[cls] > bestCount) { best = cls; bestCount = counts[cls]; }
   return best;
 }
-function evalCategoricalSplit(rows, labels, fIdx, algorithm) {
+function evalCategoricalSplit(rows, labels, fIdx, algorithm, criterion) {
   const idxs = [];
   for (let i = 0; i < rows.length; i++) if (rows[i][fIdx] !== null) idxs.push(i);
   if (idxs.length === 0) return null;
@@ -291,13 +304,13 @@ function evalCategoricalSplit(rows, labels, fIdx, algorithm) {
   }
   if (Object.keys(groups).length < 2) return null;
   const nonMissingLabels = idxs.map((i) => labels[i]);
-  const parentImpurity = entropyOf(nonMissingLabels);
+  const parentImpurity = impurityOf(nonMissingLabels, criterion);
   const n = idxs.length;
   let weighted = 0;
   let splitInfo = 0;
   for (const groupIdxs of Object.values(groups)) {
     const p = groupIdxs.length / n;
-    weighted += p * entropyOf(groupIdxs.map((i) => labels[i]));
+    weighted += p * impurityOf(groupIdxs.map((i) => labels[i]), criterion);
     if (p > 0) splitInfo -= p * Math.log2(p);
   }
   const infoGain = parentImpurity - weighted;
@@ -305,12 +318,12 @@ function evalCategoricalSplit(rows, labels, fIdx, algorithm) {
   score *= n / rows.length; // C4.5-style penalty for splits evaluated on fewer (non-missing) rows
   return { score, infoGain, groups, type: "categorical", featureIdx: fIdx };
 }
-function evalNumericSplit(rows, labels, fIdx, algorithm) {
+function evalNumericSplit(rows, labels, fIdx, algorithm, criterion) {
   const idxs = [];
   for (let i = 0; i < rows.length; i++) if (rows[i][fIdx] !== null) idxs.push(i);
   if (idxs.length < 2) return null;
   const sorted = [...idxs].sort((a, b) => rows[a][fIdx] - rows[b][fIdx]);
-  const parentImpurity = entropyOf(sorted.map((i) => labels[i]));
+  const parentImpurity = impurityOf(sorted.map((i) => labels[i]), criterion);
   const n = sorted.length;
   let best = null;
   for (let i = 0; i < sorted.length - 1; i++) {
@@ -321,7 +334,7 @@ function evalNumericSplit(rows, labels, fIdx, algorithm) {
     const gtIdxs = sorted.filter((idx) => rows[idx][fIdx] > threshold);
     if (leIdxs.length === 0 || gtIdxs.length === 0) continue;
     const pLe = leIdxs.length / n, pGt = gtIdxs.length / n;
-    const weighted = pLe * entropyOf(leIdxs.map((idx) => labels[idx])) + pGt * entropyOf(gtIdxs.map((idx) => labels[idx]));
+    const weighted = pLe * impurityOf(leIdxs.map((idx) => labels[idx]), criterion) + pGt * impurityOf(gtIdxs.map((idx) => labels[idx]), criterion);
     const infoGain = parentImpurity - weighted;
     let splitInfo = 0;
     if (pLe > 0) splitInfo -= pLe * Math.log2(pLe);
@@ -338,7 +351,7 @@ function buildTree(rows, labels, featureIdxPool, depth, opts) {
   const counts = classCounts(labels);
   if (
     labels.length === 0 ||
-    entropyOf(labels) === 0 ||
+    impurityOf(labels, opts.criterion) === 0 ||
     depth >= opts.maxDepth ||
     labels.length < opts.minSamplesSplit ||
     featureIdxPool.length === 0
@@ -350,8 +363,8 @@ function buildTree(rows, labels, featureIdxPool, depth, opts) {
     const isNumeric = opts.featureIsNumeric[fIdx];
     const candidate =
       opts.algorithm === "c45" && isNumeric
-        ? evalNumericSplit(rows, labels, fIdx, opts.algorithm)
-        : evalCategoricalSplit(rows, labels, fIdx, opts.algorithm);
+        ? evalNumericSplit(rows, labels, fIdx, opts.algorithm, opts.criterion)
+        : evalCategoricalSplit(rows, labels, fIdx, opts.algorithm, opts.criterion);
     if (candidate && (!best || candidate.score > best.score)) best = candidate;
   }
   if (!best || best.score <= 1e-12) {
@@ -467,6 +480,16 @@ function entropyOf(labels) {
   }
   return h;
 }
+function giniOf(labels) {
+  const counts = classCounts(labels);
+  const n = labels.length;
+  let sumSq = 0;
+  for (const c of Object.values(counts)) {
+    const p = c / n;
+    sumSq += p * p;
+  }
+  return 1 - sumSq;
+}
 function majorityClass(labels) {
   const counts = classCounts(labels);
   let best = null, bestCount = -1;
@@ -479,7 +502,12 @@ function rfVariance(values) {
   return values.reduce((s, v) => s + (v - mean) ** 2, 0) / values.length;
 }
 function rfMean(values) { return values.length ? values.reduce((s, v) => s + v, 0) / values.length : 0; }
-function rfImpurity(labels, mode) { return mode === "regression" ? rfVariance(labels) : entropyOf(labels); }
+// Regression trees always split on variance reduction regardless of the criterion setting —
+// Gini/entropy are class-impurity measures and don't apply to a continuous target.
+function rfImpurity(labels, mode, criterion) {
+  if (mode === "regression") return rfVariance(labels);
+  return criterion === "gini" ? giniOf(labels) : entropyOf(labels);
+}
 function rfLeafValue(labels, mode) { return mode === "regression" ? rfMean(labels) : majorityClass(labels); }
 function rfBootstrapSample(n) {
   const idxs = [];
@@ -497,7 +525,7 @@ function rfSampleFeatures(pool, k) {
   }
   return arr.slice(0, Math.min(k, arr.length));
 }
-function rfEvalCategoricalSplit(rows, labels, fIdx, mode) {
+function rfEvalCategoricalSplit(rows, labels, fIdx, mode, criterion) {
   const idxs = [];
   for (let i = 0; i < rows.length; i++) if (rows[i][fIdx] !== null) idxs.push(i);
   if (idxs.length === 0) return null;
@@ -505,17 +533,17 @@ function rfEvalCategoricalSplit(rows, labels, fIdx, mode) {
   for (const i of idxs) { const v = rows[i][fIdx]; (groups[v] = groups[v] || []).push(i); }
   if (Object.keys(groups).length < 2) return null;
   const n = idxs.length;
-  const parentImp = rfImpurity(idxs.map((i) => labels[i]), mode);
+  const parentImp = rfImpurity(idxs.map((i) => labels[i]), mode, criterion);
   let weighted = 0;
-  for (const g of Object.values(groups)) weighted += (g.length / n) * rfImpurity(g.map((i) => labels[i]), mode);
+  for (const g of Object.values(groups)) weighted += (g.length / n) * rfImpurity(g.map((i) => labels[i]), mode, criterion);
   return { score: (parentImp - weighted) * (n / rows.length), groups, type: "categorical", featureIdx: fIdx };
 }
-function rfEvalNumericSplit(rows, labels, fIdx, mode) {
+function rfEvalNumericSplit(rows, labels, fIdx, mode, criterion) {
   const idxs = [];
   for (let i = 0; i < rows.length; i++) if (rows[i][fIdx] !== null) idxs.push(i);
   if (idxs.length < 2) return null;
   const sorted = [...idxs].sort((a, b) => rows[a][fIdx] - rows[b][fIdx]);
-  const parentImp = rfImpurity(sorted.map((i) => labels[i]), mode);
+  const parentImp = rfImpurity(sorted.map((i) => labels[i]), mode, criterion);
   const n = sorted.length;
   let best = null;
   for (let i = 0; i < sorted.length - 1; i++) {
@@ -526,7 +554,7 @@ function rfEvalNumericSplit(rows, labels, fIdx, mode) {
     const gtIdxs = sorted.filter((idx) => rows[idx][fIdx] > threshold);
     if (leIdxs.length === 0 || gtIdxs.length === 0) continue;
     const pLe = leIdxs.length / n, pGt = gtIdxs.length / n;
-    const weighted = pLe * rfImpurity(leIdxs.map((idx) => labels[idx]), mode) + pGt * rfImpurity(gtIdxs.map((idx) => labels[idx]), mode);
+    const weighted = pLe * rfImpurity(leIdxs.map((idx) => labels[idx]), mode, criterion) + pGt * rfImpurity(gtIdxs.map((idx) => labels[idx]), mode, criterion);
     const gain = parentImp - weighted;
     if (!best || gain > best.score) best = { score: gain, threshold, leIdxs, gtIdxs };
   }
@@ -538,7 +566,7 @@ function rfBuildTree(rows, labels, featureIdxPool, depth, opts) {
   const leafVal = rfLeafValue(labels, opts.mode);
   if (
     labels.length === 0 ||
-    rfImpurity(labels, opts.mode) <= 1e-12 ||
+    rfImpurity(labels, opts.mode, opts.criterion) <= 1e-12 ||
     depth >= opts.maxDepth ||
     labels.length < opts.minSamplesSplit ||
     featureIdxPool.length === 0
@@ -549,8 +577,8 @@ function rfBuildTree(rows, labels, featureIdxPool, depth, opts) {
   let best = null;
   for (const fIdx of candidatePool) {
     const candidate = opts.featureIsNumeric[fIdx]
-      ? rfEvalNumericSplit(rows, labels, fIdx, opts.mode)
-      : rfEvalCategoricalSplit(rows, labels, fIdx, opts.mode);
+      ? rfEvalNumericSplit(rows, labels, fIdx, opts.mode, opts.criterion)
+      : rfEvalCategoricalSplit(rows, labels, fIdx, opts.mode, opts.criterion);
     if (candidate && (!best || candidate.score > best.score)) best = candidate;
   }
   if (!best || best.score <= 1e-12) return { leaf: true, prediction: leafVal, samples: labels.length };
@@ -651,22 +679,45 @@ function stumpPredict(stump, row) {
 // pre-encoded to numbers.
 const KNN_HELPERS = `
 // ── K-Nearest Neighbors building blocks (HEOM distance + majority/weighted vote) ──
-function knnDistance(a, b, featureIsNumeric, metric) {
+// euclidean/manhattan are just Minkowski distance with p fixed to 2/1; "minkowski" passes the
+// user's own p. Categorical features still contribute a 0/1 HEOM mismatch term regardless of p
+// (0^p = 0, 1^p = 1, so the term is p-invariant). Cosine is handled separately since it isn't a
+// Minkowski distance — categorical match/mismatch is folded into the dot product as a (1,1) vs
+// (1,0) indicator pair, consistent with HEOM's existing "mismatch term" convention above.
+function knnDistance(a, b, featureIsNumeric, metric, p) {
+  if (metric === "cosine") {
+    let dot = 0, normA = 0, normB = 0;
+    for (let j = 0; j < a.length; j++) {
+      const av = a[j], bv = b[j];
+      if (av === null || bv === null) continue;
+      if (featureIsNumeric[j]) {
+        dot += av * bv; normA += av * av; normB += bv * bv;
+      } else {
+        // Symmetric match indicator: a matching category contributes a unit vector aligned in
+        // both a and b (dot += 1); a mismatch contributes orthogonal unit vectors (norms grow,
+        // dot doesn't) — keeps knnDistance(a, b) === knnDistance(b, a).
+        normA += 1; normB += 1;
+        if (av === bv) dot += 1;
+      }
+    }
+    if (normA === 0 || normB === 0) return 1;
+    return 1 - dot / (Math.sqrt(normA) * Math.sqrt(normB));
+  }
+  const power = metric === "manhattan" ? 1 : metric === "minkowski" ? Math.max(1, p || 2) : 2;
   let sum = 0;
   for (let j = 0; j < a.length; j++) {
     const av = a[j], bv = b[j];
     if (av === null || bv === null) { sum += 1; continue; } // missing value -> max mismatch contribution
     if (featureIsNumeric[j]) {
-      const d = Math.abs(av - bv);
-      sum += metric === "manhattan" ? d : d * d;
+      sum += Math.abs(av - bv) ** power;
     } else {
       sum += av === bv ? 0 : 1;
     }
   }
-  return metric === "manhattan" ? sum : Math.sqrt(sum);
+  return sum ** (1 / power);
 }
-function knnPredict(query, X_train, y_train, featureIsNumeric, k, metric, weighting) {
-  const dists = X_train.map((row, i) => ({ d: knnDistance(query, row, featureIsNumeric, metric), label: y_train[i] }));
+function knnPredict(query, X_train, y_train, featureIsNumeric, k, metric, weighting, p) {
+  const dists = X_train.map((row, i) => ({ d: knnDistance(query, row, featureIsNumeric, metric, p), label: y_train[i] }));
   dists.sort((a, b) => a.d - b.d);
   const neighbors = dists.slice(0, Math.min(k, dists.length));
   const votes = {};
@@ -1045,15 +1096,14 @@ function buildLogisticRegressionCode(node: BuilderNodeData, dataset: DatasetLike
   lines.push(`// Dataset: ${dataset.name}`);
   lines.push("");
   lines.push(...datasetPrelude(dataset, false));
-  lines.push("// Binary classification: the two distinct target values in the TRAIN split become");
-  lines.push('// class 0 (first seen) and class 1 — matches the labs\' "binary values" requirement.');
-  lines.push("const classes = Array.from(new Set(y_train)).slice(0, 2);");
+  lines.push("// Binary target (2 distinct values) trains a single classifier, matching the labs'");
+  lines.push('// "binary values" requirement. 3+ distinct values automatically switch to training one');
+  lines.push("// binary classifier per class (one-vs-rest) and predicting via argmax — see below.");
+  lines.push("const classes = Array.from(new Set(y_train));");
   lines.push("if (classes.length < 2) {");
-  lines.push('  console.error("Logistic Regression needs a target column with 2 distinct values in the training split.");');
+  lines.push('  console.error("Logistic Regression needs a target column with at least 2 distinct values in the training split.");');
   lines.push("}");
-  lines.push("const yTrainBinary = y_train.map((v) => (v === classes[1] ? 1 : 0));");
-  lines.push("const yTestBinary = y_test.map((v) => (v === classes[1] ? 1 : 0));");
-  lines.push('console.log(`Class 0 = "${classes[0]}", Class 1 = "${classes[1]}" (order = first-seen in the training split)`);');
+  lines.push('console.log(`Classes: ${classes.join(", ")}`);');
   lines.push("");
   lines.push("const sigmoid = (z) => 1 / (1 + Math.exp(-z));");
   lines.push("");
@@ -1076,6 +1126,40 @@ function buildLogisticRegressionCode(node: BuilderNodeData, dataset: DatasetLike
   lines.push("  }");
   lines.push("  return cost;");
   lines.push("}");
+  lines.push("// One gradient-descent step of L1/L2/ElasticNet-regularized logistic regression against a");
+  lines.push("// binary 0/1 label vector — shared by the 2-class path and each one-vs-rest classifier below.");
+  lines.push("function trainBinaryLogReg(yBinary) {");
+  lines.push("  let intercept = 0;");
+  lines.push("  let weights = new Array(featureHeaders.length).fill(0);");
+  lines.push("  const trainLossHistory = [];");
+  lines.push("  const valLossHistory = [];");
+  lines.push("  const m = X_train.length;");
+  lines.push("  const yTestBinary = yBinary.test;");
+  lines.push("  for (let iter = 0; iter < ITERATIONS; iter++) {");
+  lines.push("    const preds = X_train.map((row) => sigmoid(intercept + row.reduce((s, x, j) => s + x * weights[j], 0)));");
+  lines.push("    const errors = preds.map((p, i) => p - yBinary.train[i]);");
+  lines.push("    const gradIntercept = errors.reduce((s, e) => s + e, 0) / m;");
+  lines.push("    const gradWeights = weights.map((w, j) => {");
+  lines.push("      let grad = errors.reduce((s, e, i) => s + e * X_train[i][j], 0) / m;");
+  lines.push('      if (REGULARIZATION === "l2") grad += (LAMBDA / m) * w;');
+  lines.push('      else if (REGULARIZATION === "l1") grad += (LAMBDA / m) * Math.sign(w);');
+  lines.push('      else if (REGULARIZATION === "elasticnet") grad += (LAMBDA / m) * (L1_RATIO * Math.sign(w) + (1 - L1_RATIO) * w);');
+  lines.push("      return grad;");
+  lines.push("    });");
+  lines.push("    intercept -= LEARNING_RATE * gradIntercept;");
+  lines.push("    weights = weights.map((w, j) => w - LEARNING_RATE * gradWeights[j]);");
+  lines.push("    const trainCost = costFunction(X_train, yBinary.train, intercept, weights, LAMBDA, L1_RATIO, REGULARIZATION);");
+  lines.push("    const valCost = X_test.length ? costFunction(X_test, yTestBinary, intercept, weights, LAMBDA, L1_RATIO, REGULARIZATION) : trainCost;");
+  lines.push("    trainLossHistory.push(trainCost);");
+  lines.push("    valLossHistory.push(valCost);");
+  lines.push("    if (iter % Math.max(1, Math.floor(ITERATIONS / 10)) === 0 || iter === ITERATIONS - 1) {");
+  lines.push('      console.log(`  Epoch ${iter + 1}/${ITERATIONS}: train_loss=${trainCost.toFixed(4)} val_loss=${valCost.toFixed(4)}`);');
+  lines.push("    }");
+  lines.push("  }");
+  lines.push("  return { intercept, weights, trainLossHistory, valLossHistory };");
+  lines.push("}");
+  lines.push("");
+  lines.push(MULTICLASS_METRICS_HELPERS);
   lines.push("");
   lines.push(`const REGULARIZATION = ${JSON.stringify(regularization)};`);
   lines.push(`const LAMBDA = ${regStrength};`);
@@ -1084,96 +1168,132 @@ function buildLogisticRegressionCode(node: BuilderNodeData, dataset: DatasetLike
   lines.push(`const ITERATIONS = ${iterations};`);
   lines.push(`const THRESHOLD = ${threshold};`);
   lines.push("");
-  lines.push("let intercept = 0;");
-  lines.push("let weights = new Array(featureHeaders.length).fill(0);");
-  lines.push("const trainLossHistory = [];");
-  lines.push("const valLossHistory = [];");
-  lines.push("const m = X_train.length;");
+  lines.push("if (classes.length <= 2) {");
+  lines.push("  // ─── Binary classification: class 0 (first seen) vs. class 1 ─────────────────────");
+  lines.push("  const yTrainBinary = y_train.map((v) => (v === classes[1] ? 1 : 0));");
+  lines.push("  const yTestBinary = y_test.map((v) => (v === classes[1] ? 1 : 0));");
+  lines.push('  console.log(`Class 0 = "${classes[0]}", Class 1 = "${classes[1]}" (order = first-seen in the training split)`);');
   lines.push("");
-  lines.push('console.log("── Before training ──");');
-  lines.push('console.log(`Weights: [${weights.map((w) => w.toFixed(3)).join(", ")}], Intercept: ${intercept.toFixed(3)}`);');
-  lines.push('console.log(`Training cost: ${costFunction(X_train, yTrainBinary, intercept, weights, LAMBDA, L1_RATIO, REGULARIZATION).toFixed(4)}`);');
+  lines.push('  console.log("── Before training ──");');
+  lines.push('  console.log(`Training cost: ${costFunction(X_train, yTrainBinary, 0, new Array(featureHeaders.length).fill(0), LAMBDA, L1_RATIO, REGULARIZATION).toFixed(4)}`);');
   lines.push("");
-  lines.push("for (let iter = 0; iter < ITERATIONS; iter++) {");
-  lines.push("  const preds = X_train.map((row) => sigmoid(intercept + row.reduce((s, x, j) => s + x * weights[j], 0)));");
-  lines.push("  const errors = preds.map((p, i) => p - yTrainBinary[i]);");
-  lines.push("  const gradIntercept = errors.reduce((s, e) => s + e, 0) / m;");
-  lines.push("  const gradWeights = weights.map((w, j) => {");
-  lines.push("    let grad = errors.reduce((s, e, i) => s + e * X_train[i][j], 0) / m;");
-  lines.push('    if (REGULARIZATION === "l2") grad += (LAMBDA / m) * w;');
-  lines.push('    else if (REGULARIZATION === "l1") grad += (LAMBDA / m) * Math.sign(w);');
-  lines.push('    else if (REGULARIZATION === "elasticnet") grad += (LAMBDA / m) * (L1_RATIO * Math.sign(w) + (1 - L1_RATIO) * w);');
-  lines.push("    return grad;");
-  lines.push("  });");
-  lines.push("  intercept -= LEARNING_RATE * gradIntercept;");
-  lines.push("  weights = weights.map((w, j) => w - LEARNING_RATE * gradWeights[j]);");
-  lines.push("  const trainCost = costFunction(X_train, yTrainBinary, intercept, weights, LAMBDA, L1_RATIO, REGULARIZATION);");
-  lines.push("  const valCost = X_test.length ? costFunction(X_test, yTestBinary, intercept, weights, LAMBDA, L1_RATIO, REGULARIZATION) : trainCost;");
-  lines.push("  trainLossHistory.push(trainCost);");
-  lines.push("  valLossHistory.push(valCost);");
-  lines.push("  if (iter % Math.max(1, Math.floor(ITERATIONS / 10)) === 0 || iter === ITERATIONS - 1) {");
-  lines.push('    console.log(`Epoch ${iter + 1}/${ITERATIONS}: train_loss=${trainCost.toFixed(4)} val_loss=${valCost.toFixed(4)}`);');
+  lines.push("  const { intercept, weights, trainLossHistory, valLossHistory } = trainBinaryLogReg({ train: yTrainBinary, test: yTestBinary });");
+  lines.push("");
+  lines.push('  console.log("");');
+  lines.push('  console.log("── After training ──");');
+  lines.push('  console.log(`Weights: [${weights.map((w) => w.toFixed(3)).join(", ")}], Intercept: ${intercept.toFixed(3)}`);');
+  lines.push("");
+  lines.push("  function predictProba(row) { return sigmoid(intercept + row.reduce((s, x, j) => s + x * weights[j], 0)); }");
+  lines.push("  function predictClass(row) { return predictProba(row) >= THRESHOLD ? 1 : 0; }");
+  lines.push("");
+  lines.push("  const testProba = X_test.map(predictProba);");
+  lines.push("  const testPred = testProba.map((p) => (p >= THRESHOLD ? 1 : 0));");
+  lines.push("");
+  lines.push("  let tp = 0, tn = 0, fp = 0, fn = 0;");
+  lines.push("  for (let i = 0; i < yTestBinary.length; i++) {");
+  lines.push("    if (yTestBinary[i] === 1 && testPred[i] === 1) tp++;");
+  lines.push("    else if (yTestBinary[i] === 0 && testPred[i] === 0) tn++;");
+  lines.push("    else if (yTestBinary[i] === 0 && testPred[i] === 1) fp++;");
+  lines.push("    else fn++;");
   lines.push("  }");
+  lines.push("  const accuracy = (tp + tn) / Math.max(1, yTestBinary.length);");
+  lines.push("  const precision = tp + fp > 0 ? tp / (tp + fp) : 0;");
+  lines.push("  const recall = tp + fn > 0 ? tp / (tp + fn) : 0;");
+  lines.push("  const f1 = precision + recall > 0 ? (2 * precision * recall) / (precision + recall) : 0;");
+  lines.push("");
+  lines.push('  console.log("");');
+  lines.push('  console.log("── Confusion Matrix (test set) ──");');
+  lines.push('  console.log(`               Predicted 0   Predicted 1`);');
+  lines.push('  console.log(`Actual 0       ${String(tn).padStart(11)}   ${String(fp).padStart(11)}`);');
+  lines.push('  console.log(`Actual 1       ${String(fn).padStart(11)}   ${String(tp).padStart(11)}`);');
+  lines.push('  console.log("");');
+  lines.push('  console.log("── Test-set Metrics ──");');
+  lines.push('  console.log(`Accuracy:  ${(accuracy * 100).toFixed(2)}%`);');
+  lines.push('  console.log(`Precision: ${(precision * 100).toFixed(2)}%`);');
+  lines.push('  console.log(`Recall:    ${(recall * 100).toFixed(2)}%`);');
+  lines.push('  console.log(`F1-score:  ${(f1 * 100).toFixed(2)}%`);');
+  lines.push("");
+  lines.push('  console.log("");');
+  lines.push('  console.log("── Sample Predictions ──");');
+  lines.push("  X_test.slice(0, 3).forEach((row, i) => {");
+  lines.push('    console.log(`Input: [${row.map((v) => v.toFixed(2)).join(", ")}] → P(class=${classes[1]})=${testProba[i].toFixed(3)} → Predicted: ${testPred[i] === 1 ? classes[1] : classes[0]}, Actual: ${y_test[i]}`);');
+  lines.push("  });");
+  lines.push("");
+  lines.push("  dlway.reportMetrics({");
+  lines.push('    kind: "classification",');
+  lines.push('    algorithm: "logistic_regression",');
+  lines.push("    intercept,");
+  lines.push("    weights,");
+  lines.push("    featureHeaders,");
+  lines.push("    classes,");
+  lines.push("    confusionMatrix: { tp, tn, fp, fn },");
+  lines.push("    metrics: { accuracy, precision, recall, f1 },");
+  lines.push("    trainLossHistory,");
+  lines.push("    valLossHistory,");
+  lines.push("  });");
+  lines.push("} else {");
+  lines.push("  // ─── Multi-class (3+ values): one-vs-rest ─────────────────────────────────────────");
+  lines.push("  // Train one binary classifier per class (class k vs. everything else), predict via");
+  lines.push("  // argmax of P(y=k) across classes — the standard multi-class extension of binary");
+  lines.push("  // logistic regression.");
+  lines.push('  console.log(`Training ${classes.length} one-vs-rest binary classifiers`);');
+  lines.push("  const modelsByClass = classes.map((cls) => {");
+  lines.push('    console.log(`Class "${cls}" vs. rest:`);');
+  lines.push("    const yTrainBinary = y_train.map((v) => (v === cls ? 1 : 0));");
+  lines.push("    const yTestBinary = y_test.map((v) => (v === cls ? 1 : 0));");
+  lines.push("    const model = trainBinaryLogReg({ train: yTrainBinary, test: yTestBinary });");
+  lines.push("    return { cls, ...model };");
+  lines.push("  });");
+  lines.push("");
+  lines.push("  function predictProbaByClass(row) {");
+  lines.push("    return modelsByClass.map((m) => sigmoid(m.intercept + row.reduce((s, x, j) => s + x * m.weights[j], 0)));");
+  lines.push("  }");
+  lines.push("  function predictClassArgmax(row) {");
+  lines.push("    const probs = predictProbaByClass(row);");
+  lines.push("    let bestIdx = 0;");
+  lines.push("    for (let i = 1; i < probs.length; i++) if (probs[i] > probs[bestIdx]) bestIdx = i;");
+  lines.push("    return classes[bestIdx];");
+  lines.push("  }");
+  lines.push("");
+  lines.push("  const y_pred_train = X_train.map(predictClassArgmax);");
+  lines.push("  const y_pred = X_test.map(predictClassArgmax);");
+  lines.push("  const trainResult = multiclassMetrics(y_train, y_pred_train, classes);");
+  lines.push("  const result = multiclassMetrics(y_test, y_pred, classes);");
+  lines.push("");
+  lines.push('  console.log(""); console.log("── Confusion Matrix (test set) ──");');
+  lines.push("  printConfusionMatrix(result);");
+  lines.push('  console.log(""); console.log("── Test-set Metrics ──");');
+  lines.push('  console.log(`Accuracy:        ${(result.accuracy * 100).toFixed(2)}%  (train: ${(trainResult.accuracy * 100).toFixed(2)}%)`);');
+  lines.push('  console.log(`Macro Precision: ${(result.macroPrecision * 100).toFixed(2)}%`);');
+  lines.push('  console.log(`Macro Recall:    ${(result.macroRecall * 100).toFixed(2)}%`);');
+  lines.push('  console.log(`Macro F1:        ${(result.macroF1 * 100).toFixed(2)}%`);');
+  lines.push('  console.log(""); console.log("── Per-class ──");');
+  lines.push("  result.perClass.forEach((p) => {");
+  lines.push('    console.log(`${p.class}: precision=${(p.precision * 100).toFixed(2)}% recall=${(p.recall * 100).toFixed(2)}% f1=${(p.f1 * 100).toFixed(2)}% support=${p.support}`);');
+  lines.push("  });");
+  lines.push("");
+  lines.push('  console.log(""); console.log("── Sample Predictions ──");');
+  lines.push("  X_test.slice(0, 3).forEach((row, i) => {");
+  lines.push('    console.log(`Input: [${row.map((v) => v.toFixed(2)).join(", ")}] → Predicted: ${y_pred[i]}, Actual: ${y_test[i]}`);');
+  lines.push("  });");
+  lines.push("");
+  lines.push("  dlway.reportMetrics({");
+  lines.push('    kind: "classification",');
+  lines.push('    algorithm: "logistic_regression_ovr",');
+  lines.push("    classes,");
+  lines.push("    weightsByClass: modelsByClass.map((m) => ({ class: m.cls, intercept: m.intercept, weights: m.weights })),");
+  lines.push("    featureHeaders,");
+  lines.push("    confusionMatrix: result.matrix,");
+  lines.push("    metrics: { accuracy: result.accuracy, macroPrecision: result.macroPrecision, macroRecall: result.macroRecall, macroF1: result.macroF1, perClass: result.perClass },");
+  lines.push("  });");
   lines.push("}");
-  lines.push("");
-  lines.push('console.log("");');
-  lines.push('console.log("── After training ──");');
-  lines.push('console.log(`Weights: [${weights.map((w) => w.toFixed(3)).join(", ")}], Intercept: ${intercept.toFixed(3)}`);');
-  lines.push("");
-  lines.push("function predictProba(row) { return sigmoid(intercept + row.reduce((s, x, j) => s + x * weights[j], 0)); }");
-  lines.push("function predictClass(row) { return predictProba(row) >= THRESHOLD ? 1 : 0; }");
-  lines.push("");
-  lines.push("const testProba = X_test.map(predictProba);");
-  lines.push("const testPred = testProba.map((p) => (p >= THRESHOLD ? 1 : 0));");
-  lines.push("");
-  lines.push("let tp = 0, tn = 0, fp = 0, fn = 0;");
-  lines.push("for (let i = 0; i < yTestBinary.length; i++) {");
-  lines.push("  if (yTestBinary[i] === 1 && testPred[i] === 1) tp++;");
-  lines.push("  else if (yTestBinary[i] === 0 && testPred[i] === 0) tn++;");
-  lines.push("  else if (yTestBinary[i] === 0 && testPred[i] === 1) fp++;");
-  lines.push("  else fn++;");
-  lines.push("}");
-  lines.push("const accuracy = (tp + tn) / Math.max(1, yTestBinary.length);");
-  lines.push("const precision = tp + fp > 0 ? tp / (tp + fp) : 0;");
-  lines.push("const recall = tp + fn > 0 ? tp / (tp + fn) : 0;");
-  lines.push("const f1 = precision + recall > 0 ? (2 * precision * recall) / (precision + recall) : 0;");
-  lines.push("");
-  lines.push('console.log("");');
-  lines.push('console.log("── Confusion Matrix (test set) ──");');
-  lines.push('console.log(`               Predicted 0   Predicted 1`);');
-  lines.push('console.log(`Actual 0       ${String(tn).padStart(11)}   ${String(fp).padStart(11)}`);');
-  lines.push('console.log(`Actual 1       ${String(fn).padStart(11)}   ${String(tp).padStart(11)}`);');
-  lines.push('console.log("");');
-  lines.push('console.log("── Test-set Metrics ──");');
-  lines.push('console.log(`Accuracy:  ${(accuracy * 100).toFixed(2)}%`);');
-  lines.push('console.log(`Precision: ${(precision * 100).toFixed(2)}%`);');
-  lines.push('console.log(`Recall:    ${(recall * 100).toFixed(2)}%`);');
-  lines.push('console.log(`F1-score:  ${(f1 * 100).toFixed(2)}%`);');
-  lines.push("");
-  lines.push('console.log("");');
-  lines.push('console.log("── Sample Predictions ──");');
-  lines.push("X_test.slice(0, 3).forEach((row, i) => {");
-  lines.push('  console.log(`Input: [${row.map((v) => v.toFixed(2)).join(", ")}] → P(class=${classes[1]})=${testProba[i].toFixed(3)} → Predicted: ${testPred[i] === 1 ? classes[1] : classes[0]}, Actual: ${y_test[i]}`);');
-  lines.push("});");
-  lines.push("");
-  lines.push("dlway.reportMetrics({");
-  lines.push('  kind: "classification",');
-  lines.push('  algorithm: "logistic_regression",');
-  lines.push("  intercept,");
-  lines.push("  weights,");
-  lines.push("  featureHeaders,");
-  lines.push("  classes,");
-  lines.push("  confusionMatrix: { tp, tn, fp, fn },");
-  lines.push("  metrics: { accuracy, precision, recall, f1 },");
-  lines.push("  trainLossHistory,");
-  lines.push("  valLossHistory,");
-  lines.push("});");
 
   return lines.join("\n");
 }
 
 function buildDecisionTreeCode(node: BuilderNodeData, dataset: DatasetLike): string {
   const algorithm = node.config.algorithm === "c45" ? "c45" : "id3";
+  const criterion = node.config.criterion === "gini" ? "gini" : "entropy";
   const maxDepth = Math.max(1, Math.floor(Number(node.config.maxDepth) || 6));
   const minSamplesSplit = Math.max(2, Math.floor(Number(node.config.minSamplesSplit) || 2));
   const pruningOn = algorithm === "c45" && node.config.pruning !== "off";
@@ -1182,7 +1302,7 @@ function buildDecisionTreeCode(node: BuilderNodeData, dataset: DatasetLike): str
   lines.push("// ─── Decision Tree (from scratch) ────────────────────────────────────────────");
   lines.push("// Auto-generated by Model Builder. Edit the graph in Model Builder to regenerate.");
   lines.push(`// Dataset: ${dataset.name}`);
-  lines.push(`// Algorithm: ${algorithm === "c45" ? "C4.5 (gain ratio, continuous thresholds, missing values, pruning)" : "ID3 (entropy / information gain, categorical multi-way splits)"}`);
+  lines.push(`// Algorithm: ${algorithm === "c45" ? "C4.5 (gain ratio, continuous thresholds, missing values, pruning)" : "ID3 (categorical multi-way splits)"}, split criterion: ${criterion === "gini" ? "Gini impurity" : "entropy / information gain"}`);
   lines.push("");
   lines.push(...mixedFeaturePrelude(dataset));
   lines.push("const classes = Array.from(new Set(y_train));");
@@ -1193,10 +1313,11 @@ function buildDecisionTreeCode(node: BuilderNodeData, dataset: DatasetLike): str
   lines.push(MULTICLASS_METRICS_HELPERS);
   lines.push("");
   lines.push(`const ALGORITHM = ${JSON.stringify(algorithm)};`);
+  lines.push(`const CRITERION = ${JSON.stringify(criterion)};`);
   lines.push(`const MAX_DEPTH = ${maxDepth};`);
   lines.push(`const MIN_SAMPLES_SPLIT = ${minSamplesSplit};`);
   lines.push("const featureIdxPool = featureHeaders.map((_, i) => i);");
-  lines.push("const treeOpts = { algorithm: ALGORITHM, maxDepth: MAX_DEPTH, minSamplesSplit: MIN_SAMPLES_SPLIT, featureIsNumeric };");
+  lines.push("const treeOpts = { algorithm: ALGORITHM, criterion: CRITERION, maxDepth: MAX_DEPTH, minSamplesSplit: MIN_SAMPLES_SPLIT, featureIsNumeric };");
   lines.push("");
 
   if (pruningOn) {
@@ -1272,6 +1393,7 @@ function buildRandomForestCode(node: BuilderNodeData, dataset: DatasetLike): str
   const maxFeaturesMode = ["sqrt", "log2", "all"].includes(String(node.config.maxFeatures))
     ? String(node.config.maxFeatures)
     : "sqrt";
+  const criterion = node.config.criterion === "gini" ? "gini" : "entropy";
 
   const lines: string[] = [];
   lines.push("// ─── Random Forest (from scratch) ────────────────────────────────────────────");
@@ -1294,6 +1416,7 @@ function buildRandomForestCode(node: BuilderNodeData, dataset: DatasetLike): str
   lines.push(`const MAX_DEPTH = ${maxDepth};`);
   lines.push(`const MIN_SAMPLES_SPLIT = ${minSamplesSplit};`);
   lines.push(`const MAX_FEATURES_MODE = ${JSON.stringify(maxFeaturesMode)};`);
+  lines.push(`const CRITERION = ${JSON.stringify(criterion)}; // classification only — regression always splits on variance reduction`);
   lines.push("const featureIdxPool = featureHeaders.map((_, i) => i);");
   lines.push(
     "const maxFeatures = MAX_FEATURES_MODE === \"sqrt\" ? Math.max(1, Math.round(Math.sqrt(featureHeaders.length))) : MAX_FEATURES_MODE === \"log2\" ? Math.max(1, Math.round(Math.log2(featureHeaders.length + 1))) : featureHeaders.length;",
@@ -1307,7 +1430,7 @@ function buildRandomForestCode(node: BuilderNodeData, dataset: DatasetLike): str
   lines.push("  const bagRows = bagIdxs.map((i) => X_train[i]);");
   lines.push("  const bagLabels = bagIdxs.map((i) => y_train[i]);");
   lines.push(
-    "  const tree = rfBuildTree(bagRows, bagLabels, featureIdxPool, 0, { mode: TASK_TYPE, maxDepth: MAX_DEPTH, minSamplesSplit: MIN_SAMPLES_SPLIT, maxFeatures, featureIsNumeric });",
+    "  const tree = rfBuildTree(bagRows, bagLabels, featureIdxPool, 0, { mode: TASK_TYPE, criterion: CRITERION, maxDepth: MAX_DEPTH, minSamplesSplit: MIN_SAMPLES_SPLIT, maxFeatures, featureIsNumeric });",
   );
   lines.push("  forest.push(tree);");
   lines.push("  for (const i of oobIdxs) {");
@@ -1516,7 +1639,10 @@ function buildAdaBoostCode(node: BuilderNodeData, dataset: DatasetLike): string 
 
 function buildKNNCode(node: BuilderNodeData, dataset: DatasetLike): string {
   const k = Math.max(1, Math.floor(Number(node.config.k) || 5));
-  const metric = node.config.metric === "manhattan" ? "manhattan" : "euclidean";
+  const metric = ["manhattan", "minkowski", "cosine"].includes(String(node.config.metric))
+    ? String(node.config.metric)
+    : "euclidean";
+  const p = Math.max(1, Math.floor(Number(node.config.p) || 3));
   const weighting = node.config.weighting === "distance" ? "distance" : "uniform";
 
   const lines: string[] = [];
@@ -1536,11 +1662,12 @@ function buildKNNCode(node: BuilderNodeData, dataset: DatasetLike): string {
   lines.push("");
   lines.push(`const K = ${k};`);
   lines.push(`const METRIC = ${JSON.stringify(metric)};`);
+  lines.push(`const MINKOWSKI_P = ${p}; // only used when METRIC === "minkowski"`);
   lines.push(`const WEIGHTING = ${JSON.stringify(weighting)};`);
-  lines.push('console.log(`K=${K}, metric=${METRIC}, weighting=${WEIGHTING}`);');
+  lines.push('console.log(`K=${K}, metric=${METRIC}${METRIC === "minkowski" ? ` (p=${MINKOWSKI_P})` : ""}, weighting=${WEIGHTING}`);');
   lines.push("");
-  lines.push("const y_pred_train = X_train.map((row) => knnPredict(row, X_train, y_train, featureIsNumeric, K, METRIC, WEIGHTING));");
-  lines.push("const y_pred = X_test.map((row) => knnPredict(row, X_train, y_train, featureIsNumeric, K, METRIC, WEIGHTING));");
+  lines.push("const y_pred_train = X_train.map((row) => knnPredict(row, X_train, y_train, featureIsNumeric, K, METRIC, WEIGHTING, MINKOWSKI_P));");
+  lines.push("const y_pred = X_test.map((row) => knnPredict(row, X_train, y_train, featureIsNumeric, K, METRIC, WEIGHTING, MINKOWSKI_P));");
   lines.push("const trainResult = multiclassMetrics(y_train, y_pred_train, classes);");
   lines.push("const result = multiclassMetrics(y_test, y_pred, classes);");
   lines.push("");
@@ -1721,101 +1848,246 @@ function buildSVMCode(node: BuilderNodeData, dataset: DatasetLike): string {
   const lambda = Number(node.config.regStrength) || 0.01;
   const lr = Number(node.config.learningRate) || 0.01;
   const iterations = Math.max(1, Math.floor(Number(node.config.iterations) || 1000));
+  const kernel = ["rbf", "poly"].includes(String(node.config.kernel)) ? String(node.config.kernel) : "linear";
+  const gammaConfig = Number(node.config.gamma) || 0; // 0 = sklearn-style "scale": 1 / n_features
+  const degree = Math.max(1, Math.floor(Number(node.config.degree) || 3));
 
   const lines: string[] = [];
   lines.push("// ─── Support Vector Machine (from scratch) ───────────────────────────────────");
   lines.push("// Auto-generated by Model Builder. Edit the graph in Model Builder to regenerate.");
   lines.push(`// Dataset: ${dataset.name}`);
-  lines.push("// Linear, binary classification — soft-margin hinge loss + full-batch gradient descent.");
+  lines.push(
+    kernel === "linear"
+      ? "// Linear kernel — soft-margin hinge loss + full-batch gradient descent (primal form)."
+      : `// ${kernel === "rbf" ? "RBF" : "Polynomial"} kernel — dual (kernel-matrix) soft-margin SVM trained via projected`,
+  );
+  if (kernel !== "linear") lines.push("// gradient ascent on the dual objective. O(n²) — slow above a few thousand rows.");
+  lines.push("// 2-class targets train a single classifier; 3+ classes automatically train one binary");
+  lines.push("// classifier per class (one-vs-rest) and predict via argmax of the decision score.");
   lines.push("");
   lines.push(...mixedFeaturePrelude(dataset));
-  lines.push("// The two distinct target values in the TRAIN split become class -1 (first seen) and");
-  lines.push('// class +1 — matches the standard SVM {-1, +1} label convention.');
-  lines.push("const classes = Array.from(new Set(y_train)).slice(0, 2);");
+  lines.push("const classes = Array.from(new Set(y_train));");
   lines.push("if (classes.length < 2) {");
-  lines.push('  console.error("SVM needs a target column with 2 distinct values in the training split.");');
+  lines.push('  console.error("SVM needs a target column with at least 2 distinct values in the training split.");');
   lines.push("}");
-  lines.push("const yTrainSigned = y_train.map((v) => (v === classes[1] ? 1 : -1));");
-  lines.push("const yTestSigned = y_test.map((v) => (v === classes[1] ? 1 : -1));");
-  lines.push('console.log(`Class -1 = "${classes[0]}", Class +1 = "${classes[1]}" (order = first-seen in the training split)`);');
+  lines.push('console.log(`Classes: ${classes.join(", ")}`);');
   lines.push("");
   lines.push(MULTICLASS_METRICS_HELPERS);
   lines.push("");
   lines.push(`const LAMBDA = ${lambda};`);
   lines.push(`const LEARNING_RATE = ${lr};`);
   lines.push(`const ITERATIONS = ${iterations};`);
+  lines.push(`const KERNEL = ${JSON.stringify(kernel)};`);
+  lines.push(`const GAMMA = ${gammaConfig} || 1 / Math.max(1, featureHeaders.length);`);
+  lines.push(`const DEGREE = ${degree};`);
   lines.push("const dims = featureHeaders.length;");
   lines.push("const m = X_train.length;");
-  lines.push("let weights = new Array(dims).fill(0);");
-  lines.push("let bias = 0;");
-  lines.push("const lossHistory = [];");
   lines.push("");
-  lines.push("function hingeLoss(X, y, w, b, lambda) {");
-  lines.push("  const reg = 0.5 * lambda * w.reduce((s, wj) => s + wj * wj, 0);");
-  lines.push("  const hinge = X.reduce((s, row, i) => {");
-  lines.push("    const margin = y[i] * (b + row.reduce((s2, x, j) => s2 + x * w[j], 0));");
-  lines.push("    return s + Math.max(0, 1 - margin);");
-  lines.push("  }, 0) / X.length;");
-  lines.push("  return reg + hinge;");
-  lines.push("}");
+
+  if (kernel === "linear") {
+    lines.push("// One full-batch gradient-descent run of soft-margin linear SVM against a signed");
+    lines.push("// (+1/-1) label vector — shared by the 2-class path and each one-vs-rest classifier below.");
+    lines.push("function trainLinearSVM(ySigned) {");
+    lines.push("  let weights = new Array(dims).fill(0);");
+    lines.push("  let bias = 0;");
+    lines.push("  const lossHistory = [];");
+    lines.push("  function hingeLoss(w, b) {");
+    lines.push("    const reg = 0.5 * LAMBDA * w.reduce((s, wj) => s + wj * wj, 0);");
+    lines.push("    const hinge = X_train.reduce((s, row, i) => {");
+    lines.push("      const margin = ySigned[i] * (b + row.reduce((s2, x, j) => s2 + x * w[j], 0));");
+    lines.push("      return s + Math.max(0, 1 - margin);");
+    lines.push("    }, 0) / m;");
+    lines.push("    return reg + hinge;");
+    lines.push("  }");
+    lines.push("  for (let iter = 0; iter < ITERATIONS; iter++) {");
+    lines.push("    const margins = X_train.map((row, i) => ySigned[i] * (bias + row.reduce((s, x, j) => s + x * weights[j], 0)));");
+    lines.push("    const violates = margins.map((mgn) => mgn < 1);");
+    lines.push("    const gradWeights = weights.map((w, j) => {");
+    lines.push("      const hingeGrad = X_train.reduce((s, row, i) => s + (violates[i] ? -ySigned[i] * row[j] : 0), 0) / m;");
+    lines.push("      return LAMBDA * w + hingeGrad;");
+    lines.push("    });");
+    lines.push("    const gradBias = X_train.reduce((s, row, i) => s + (violates[i] ? -ySigned[i] : 0), 0) / m;");
+    lines.push("    weights = weights.map((w, j) => w - LEARNING_RATE * gradWeights[j]);");
+    lines.push("    bias -= LEARNING_RATE * gradBias;");
+    lines.push("    if (iter % Math.max(1, Math.floor(ITERATIONS / 10)) === 0 || iter === ITERATIONS - 1) {");
+    lines.push("      const loss = hingeLoss(weights, bias);");
+    lines.push("      lossHistory.push(loss);");
+    lines.push('      console.log(`  Iteration ${iter + 1}/${ITERATIONS}: hinge_loss=${loss.toFixed(4)}`);');
+    lines.push("    }");
+    lines.push("  }");
+    lines.push("  const trainMargins = X_train.map((row, i) => ySigned[i] * (bias + row.reduce((s, x, j) => s + x * weights[j], 0)));");
+    lines.push("  const supportVectorCount = trainMargins.filter((mgn) => mgn < 1 + 1e-6).length;");
+    lines.push("  const predictScore = (row) => bias + row.reduce((s, x, j) => s + x * weights[j], 0);");
+    lines.push("  return { weights, bias, lossHistory, supportVectorCount, predictScore };");
+    lines.push("}");
+  } else {
+    lines.push("// Kernel function — 'linear' isn't reachable here (that's the primal path above); RBF");
+    lines.push("// (Gaussian) and polynomial are the two kernels available for the dual formulation.");
+    lines.push("function kernelFn(a, b) {");
+    lines.push("  if (KERNEL === \"rbf\") {");
+    lines.push("    let sq = 0;");
+    lines.push("    for (let j = 0; j < a.length; j++) { const d = a[j] - b[j]; sq += d * d; }");
+    lines.push("    return Math.exp(-GAMMA * sq);");
+    lines.push("  }");
+    lines.push("  let dot = 0;");
+    lines.push("  for (let j = 0; j < a.length; j++) dot += a[j] * b[j];");
+    lines.push("  return Math.pow(GAMMA * dot + 1, DEGREE);");
+    lines.push("}");
+    lines.push("console.log(`Computing ${m}×${m} kernel matrix (${KERNEL})…`);");
+    lines.push("if (m > 2000) console.warn(`Kernel SVM is O(n²) — ${m} rows may be slow in-browser. Consider sampling the dataset first.`);");
+    lines.push("const K = new Array(m);");
+    lines.push("for (let i = 0; i < m; i++) {");
+    lines.push("  K[i] = new Array(m);");
+    lines.push("  for (let j = 0; j <= i; j++) { const v = kernelFn(X_train[i], X_train[j]); K[i][j] = v; K[j][i] = v; }");
+    lines.push("}");
+    lines.push("");
+    lines.push("// Dual soft-margin SVM: maximize sum(alpha) - 0.5 * sum_ij(alpha_i alpha_j y_i y_j K_ij)");
+    lines.push("// subject to 0 <= alpha_i <= C, via projected gradient ascent (simpler to implement");
+    lines.push("// correctly than full SMO; slower to converge, fine for this in-browser teaching tool).");
+    lines.push("// C is derived from LAMBDA the same way the primal path's regularization strength scales");
+    lines.push("// the margin — larger LAMBDA -> smaller C -> a wider, more regularized margin.");
+    lines.push("const C = 1 / Math.max(LAMBDA, 1e-8);");
+    lines.push("function trainKernelSVM(ySigned) {");
+    lines.push("  let alpha = new Array(m).fill(0);");
+    lines.push("  const lossHistory = [];");
+    lines.push("  for (let iter = 0; iter < ITERATIONS; iter++) {");
+    lines.push("    for (let k = 0; k < m; k++) {");
+    lines.push("      let sum = 0;");
+    lines.push("      for (let i = 0; i < m; i++) sum += alpha[i] * ySigned[i] * K[k][i];");
+    lines.push("      const grad = 1 - ySigned[k] * sum;");
+    lines.push("      alpha[k] = Math.min(C, Math.max(0, alpha[k] + LEARNING_RATE * grad));");
+    lines.push("    }");
+    lines.push("    if (iter % Math.max(1, Math.floor(ITERATIONS / 10)) === 0 || iter === ITERATIONS - 1) {");
+    lines.push("      let dual = alpha.reduce((s, a) => s + a, 0);");
+    lines.push("      for (let i = 0; i < m; i++) for (let j = 0; j < m; j++) dual -= 0.5 * alpha[i] * alpha[j] * ySigned[i] * ySigned[j] * K[i][j];");
+    lines.push("      lossHistory.push(dual);");
+    lines.push('      console.log(`  Iteration ${iter + 1}/${ITERATIONS}: dual_objective=${dual.toFixed(4)}`);');
+    lines.push("    }");
+    lines.push("  }");
+    lines.push("  const supportVectorIdxs = alpha.map((a, i) => (a > 1e-6 ? i : -1)).filter((i) => i >= 0);");
+    lines.push("  // Bias from the average margin over free support vectors (0 < alpha < C) — the");
+    lines.push("  // standard SMO-style bias estimate; falls back to all support vectors if none are free.");
+    lines.push("  const freeIdxs = supportVectorIdxs.filter((i) => alpha[i] < C - 1e-6);");
+    lines.push("  const biasIdxs = freeIdxs.length ? freeIdxs : supportVectorIdxs;");
+    lines.push("  const rawScore = (i) => {");
+    lines.push("    let s = 0;");
+    lines.push("    for (const j of supportVectorIdxs) s += alpha[j] * ySigned[j] * K[i][j];");
+    lines.push("    return s;");
+    lines.push("  };");
+    lines.push("  const bias = biasIdxs.length ? biasIdxs.reduce((s, i) => s + (ySigned[i] - rawScore(i)), 0) / biasIdxs.length : 0;");
+    lines.push("  const predictScore = (row) => {");
+    lines.push("    let s = bias;");
+    lines.push("    for (const j of supportVectorIdxs) s += alpha[j] * ySigned[j] * kernelFn(X_train[j], row);");
+    lines.push("    return s;");
+    lines.push("  };");
+    lines.push("  return { bias, lossHistory, supportVectorCount: supportVectorIdxs.length, predictScore };");
+    lines.push("}");
+  }
   lines.push("");
-  lines.push("for (let iter = 0; iter < ITERATIONS; iter++) {");
-  lines.push("  const margins = X_train.map((row, i) => yTrainSigned[i] * (bias + row.reduce((s, x, j) => s + x * weights[j], 0)));");
-  lines.push("  const violates = margins.map((mgn) => mgn < 1);");
-  lines.push("  const gradWeights = weights.map((w, j) => {");
-  lines.push("    const hingeGrad = X_train.reduce((s, row, i) => s + (violates[i] ? -yTrainSigned[i] * row[j] : 0), 0) / m;");
-  lines.push("    return LAMBDA * w + hingeGrad;");
+  lines.push(`const trainSVM = ${kernel === "linear" ? "trainLinearSVM" : "trainKernelSVM"};`);
+  lines.push("");
+
+  lines.push("if (classes.length <= 2) {");
+  lines.push("  // ─── Binary classification: class -1 (first seen) vs. class +1 ───────────────────");
+  lines.push("  const yTrainSigned = y_train.map((v) => (v === classes[1] ? 1 : -1));");
+  lines.push("  const yTestSigned = y_test.map((v) => (v === classes[1] ? 1 : -1));");
+  lines.push('  console.log(`Class -1 = "${classes[0]}", Class +1 = "${classes[1]}" (order = first-seen in the training split)`);');
+  lines.push("");
+  lines.push("  const model = trainSVM(yTrainSigned);");
+  lines.push("");
+  lines.push('  console.log(""); console.log("── Model ──");');
+  if (kernel === "linear") {
+    lines.push('  console.log(`Bias: ${model.bias.toFixed(4)}`);');
+    lines.push("  featureHeaders.forEach((h, j) => {");
+    lines.push('    console.log(`Weight (${h}): ${model.weights[j].toFixed(4)}`);');
+    lines.push("  });");
+  } else {
+    lines.push('  console.log(`Bias: ${model.bias.toFixed(4)}, support vectors: ${model.supportVectorCount}/${m}`);');
+  }
+  lines.push("");
+  lines.push("  function svmPredict(row) { return model.predictScore(row) >= 0 ? classes[1] : classes[0]; }");
+  lines.push("  const y_pred_train = X_train.map(svmPredict);");
+  lines.push("  const y_pred = X_test.map(svmPredict);");
+  lines.push("");
+  lines.push('  console.log(""); console.log(`Support vectors: ${model.supportVectorCount} / ${m}`);');
+  lines.push("");
+  lines.push("  const trainResult = multiclassMetrics(y_train, y_pred_train, classes);");
+  lines.push("  const result = multiclassMetrics(y_test, y_pred, classes);");
+  lines.push('  console.log(""); console.log("── Confusion Matrix (test set) ──");');
+  lines.push("  printConfusionMatrix(result);");
+  lines.push('  console.log(""); console.log("── Test-set Metrics ──");');
+  lines.push('  console.log(`Accuracy:        ${(result.accuracy * 100).toFixed(2)}%  (train: ${(trainResult.accuracy * 100).toFixed(2)}%)`);');
+  lines.push('  console.log(`Macro Precision: ${(result.macroPrecision * 100).toFixed(2)}%`);');
+  lines.push('  console.log(`Macro Recall:    ${(result.macroRecall * 100).toFixed(2)}%`);');
+  lines.push('  console.log(`Macro F1:        ${(result.macroF1 * 100).toFixed(2)}%`);');
+  lines.push('  console.log(""); console.log("── Per-class ──");');
+  lines.push("  result.perClass.forEach((p) => {");
+  lines.push('    console.log(`${p.class}: precision=${(p.precision * 100).toFixed(2)}% recall=${(p.recall * 100).toFixed(2)}% f1=${(p.f1 * 100).toFixed(2)}% support=${p.support}`);');
   lines.push("  });");
-  lines.push("  const gradBias = X_train.reduce((s, row, i) => s + (violates[i] ? -yTrainSigned[i] : 0), 0) / m;");
-  lines.push("  weights = weights.map((w, j) => w - LEARNING_RATE * gradWeights[j]);");
-  lines.push("  bias -= LEARNING_RATE * gradBias;");
-  lines.push("  const loss = hingeLoss(X_train, yTrainSigned, weights, bias, LAMBDA);");
-  lines.push("  lossHistory.push(loss);");
-  lines.push("  if (iter % Math.max(1, Math.floor(ITERATIONS / 10)) === 0 || iter === ITERATIONS - 1) {");
-  lines.push('    console.log(`Iteration ${iter + 1}/${ITERATIONS}: hinge_loss=${loss.toFixed(4)}`);');
+  lines.push("");
+  lines.push("  dlway.reportMetrics({");
+  lines.push('    kind: "classification",');
+  lines.push(`    algorithm: ${JSON.stringify(kernel === "linear" ? "svm" : `svm_${kernel}`)},`);
+  if (kernel === "linear") {
+    lines.push("    weights: model.weights,");
+  }
+  lines.push("    bias: model.bias,");
+  lines.push("    featureHeaders,");
+  lines.push("    classes,");
+  lines.push("    supportVectorCount: model.supportVectorCount,");
+  lines.push("    confusionMatrix: result.matrix,");
+  lines.push("    metrics: { accuracy: result.accuracy, macroPrecision: result.macroPrecision, macroRecall: result.macroRecall, macroF1: result.macroF1, perClass: result.perClass },");
+  lines.push("    lossHistory: model.lossHistory,");
+  lines.push("  });");
+  lines.push("} else {");
+  lines.push("  // ─── Multi-class (3+ values): one-vs-rest ─────────────────────────────────────────");
+  lines.push("  // Train one binary SVM per class (class k vs. everything else), predict via argmax of");
+  lines.push("  // the decision score across classes.");
+  lines.push('  console.log(`Training ${classes.length} one-vs-rest SVMs`);');
+  lines.push("  const modelsByClass = classes.map((cls) => {");
+  lines.push('    console.log(`Class "${cls}" vs. rest:`);');
+  lines.push("    const ySigned = y_train.map((v) => (v === cls ? 1 : -1));");
+  lines.push("    const model = trainSVM(ySigned);");
+  lines.push("    return { cls, ...model };");
+  lines.push("  });");
+  lines.push("");
+  lines.push("  function predictClassArgmax(row) {");
+  lines.push("    const scores = modelsByClass.map((m) => m.predictScore(row));");
+  lines.push("    let bestIdx = 0;");
+  lines.push("    for (let i = 1; i < scores.length; i++) if (scores[i] > scores[bestIdx]) bestIdx = i;");
+  lines.push("    return classes[bestIdx];");
   lines.push("  }");
+  lines.push("");
+  lines.push("  const y_pred_train = X_train.map(predictClassArgmax);");
+  lines.push("  const y_pred = X_test.map(predictClassArgmax);");
+  lines.push("  const trainResult = multiclassMetrics(y_train, y_pred_train, classes);");
+  lines.push("  const result = multiclassMetrics(y_test, y_pred, classes);");
+  lines.push('  console.log(""); console.log("── Confusion Matrix (test set) ──");');
+  lines.push("  printConfusionMatrix(result);");
+  lines.push('  console.log(""); console.log("── Test-set Metrics ──");');
+  lines.push('  console.log(`Accuracy:        ${(result.accuracy * 100).toFixed(2)}%  (train: ${(trainResult.accuracy * 100).toFixed(2)}%)`);');
+  lines.push('  console.log(`Macro Precision: ${(result.macroPrecision * 100).toFixed(2)}%`);');
+  lines.push('  console.log(`Macro Recall:    ${(result.macroRecall * 100).toFixed(2)}%`);');
+  lines.push('  console.log(`Macro F1:        ${(result.macroF1 * 100).toFixed(2)}%`);');
+  lines.push('  console.log(""); console.log("── Per-class ──");');
+  lines.push("  result.perClass.forEach((p) => {");
+  lines.push('    console.log(`${p.class}: precision=${(p.precision * 100).toFixed(2)}% recall=${(p.recall * 100).toFixed(2)}% f1=${(p.f1 * 100).toFixed(2)}% support=${p.support}`);');
+  lines.push("  });");
+  lines.push("");
+  lines.push("  dlway.reportMetrics({");
+  lines.push('    kind: "classification",');
+  lines.push(`    algorithm: ${JSON.stringify(kernel === "linear" ? "svm_ovr" : `svm_${kernel}_ovr`)},`);
+  lines.push("    classes,");
+  lines.push(
+    kernel === "linear"
+      ? "    modelsByClass: modelsByClass.map((m) => ({ class: m.cls, weights: m.weights, bias: m.bias, supportVectorCount: m.supportVectorCount })),"
+      : "    modelsByClass: modelsByClass.map((m) => ({ class: m.cls, bias: m.bias, supportVectorCount: m.supportVectorCount })),",
+  );
+  lines.push("    featureHeaders,");
+  lines.push("    confusionMatrix: result.matrix,");
+  lines.push("    metrics: { accuracy: result.accuracy, macroPrecision: result.macroPrecision, macroRecall: result.macroRecall, macroF1: result.macroF1, perClass: result.perClass },");
+  lines.push("  });");
   lines.push("}");
-  lines.push("");
-  lines.push('console.log(""); console.log("── Model ──");');
-  lines.push('console.log(`Bias: ${bias.toFixed(4)}`);');
-  lines.push("featureHeaders.forEach((h, j) => {");
-  lines.push('  console.log(`Weight (${h}): ${weights[j].toFixed(4)}`);');
-  lines.push("});");
-  lines.push("");
-  lines.push("function svmPredict(row) { return bias + row.reduce((s, x, j) => s + x * weights[j], 0) >= 0 ? classes[1] : classes[0]; }");
-  lines.push("const y_pred_train = X_train.map(svmPredict);");
-  lines.push("const y_pred = X_test.map(svmPredict);");
-  lines.push("");
-  lines.push("const trainMargins = X_train.map((row, i) => yTrainSigned[i] * (bias + row.reduce((s, x, j) => s + x * weights[j], 0)));");
-  lines.push("const supportVectorCount = trainMargins.filter((mgn) => mgn < 1 + 1e-6).length;");
-  lines.push('console.log(""); console.log(`Support vectors (training rows with margin < 1): ${supportVectorCount} / ${m}`);');
-  lines.push("");
-  lines.push("const trainResult = multiclassMetrics(y_train, y_pred_train, classes);");
-  lines.push("const result = multiclassMetrics(y_test, y_pred, classes);");
-  lines.push('console.log(""); console.log("── Confusion Matrix (test set) ──");');
-  lines.push("printConfusionMatrix(result);");
-  lines.push('console.log(""); console.log("── Test-set Metrics ──");');
-  lines.push('console.log(`Accuracy:        ${(result.accuracy * 100).toFixed(2)}%  (train: ${(trainResult.accuracy * 100).toFixed(2)}%)`);');
-  lines.push('console.log(`Macro Precision: ${(result.macroPrecision * 100).toFixed(2)}%`);');
-  lines.push('console.log(`Macro Recall:    ${(result.macroRecall * 100).toFixed(2)}%`);');
-  lines.push('console.log(`Macro F1:        ${(result.macroF1 * 100).toFixed(2)}%`);');
-  lines.push('console.log(""); console.log("── Per-class ──");');
-  lines.push("result.perClass.forEach((p) => {");
-  lines.push('  console.log(`${p.class}: precision=${(p.precision * 100).toFixed(2)}% recall=${(p.recall * 100).toFixed(2)}% f1=${(p.f1 * 100).toFixed(2)}% support=${p.support}`);');
-  lines.push("});");
-  lines.push("");
-  lines.push("dlway.reportMetrics({");
-  lines.push('  kind: "classification",');
-  lines.push('  algorithm: "svm",');
-  lines.push("  weights,");
-  lines.push("  bias,");
-  lines.push("  featureHeaders,");
-  lines.push("  classes,");
-  lines.push("  supportVectorCount,");
-  lines.push("  confusionMatrix: result.matrix,");
-  lines.push("  metrics: { accuracy: result.accuracy, macroPrecision: result.macroPrecision, macroRecall: result.macroRecall, macroF1: result.macroF1, perClass: result.perClass },");
-  lines.push("  lossHistory,");
-  lines.push("});");
 
   return lines.join("\n");
 }

@@ -41,6 +41,34 @@ const paddingOptions = [
   { value: "valid", label: "Valid" },
 ];
 
+// Weight-initializer option sets — shared across every weight-bearing layer so the generated
+// code (tfCodeGenerator.ts's tfLayer(), codeGenerator.ts's pyLayer()) has a single source of
+// truth for which initializer identifiers are valid.
+const kernelInitializerOptions = [
+  { value: "glorotUniform", label: "Glorot / Xavier Uniform (default)" },
+  { value: "glorotNormal", label: "Glorot / Xavier Normal" },
+  { value: "heUniform", label: "He Uniform" },
+  { value: "heNormal", label: "He Normal" },
+  { value: "leCunUniform", label: "LeCun Uniform" },
+  { value: "leCunNormal", label: "LeCun Normal" },
+  { value: "randomNormal", label: "Random Normal" },
+  { value: "randomUniform", label: "Random Uniform" },
+  { value: "zeros", label: "Zeros" },
+  { value: "ones", label: "Ones" },
+  { value: "orthogonal", label: "Orthogonal" },
+];
+const biasInitializerOptions = [
+  { value: "zeros", label: "Zeros (default)" },
+  { value: "ones", label: "Ones" },
+  { value: "randomNormal", label: "Random Normal" },
+];
+function kernelInitField(key = "kernelInitializer", label = "Kernel Initializer", defaultValue = "glorotUniform"): FieldDef {
+  return { key, label, type: "select", default: defaultValue, options: kernelInitializerOptions };
+}
+function biasInitField(key = "biasInitializer", label = "Bias Initializer"): FieldDef {
+  return { key, label, type: "select", default: "zeros", options: biasInitializerOptions };
+}
+
 // ─── CATEGORIES ──────────────────────────────────────────────
 export const CATEGORIES = [
   "Input/Output",
@@ -127,11 +155,14 @@ export const LAYER_REGISTRY: LayerDef[] = [
     { key: "units", label: "Units", type: "number", default: 128, min: 1, max: 65536 },
     { key: "activation", label: "Activation", type: "select", default: "relu", options: activationOptions },
     { key: "use_bias", label: "Use Bias", type: "select", default: "true", options: [{ value: "true", label: "Yes" }, { value: "false", label: "No" }] },
+    kernelInitField(),
+    biasInitField(),
   ], "Fully connected layer"),
 
   def("embedding", "Embedding", "Core", "📖", 1, 1, [
     { key: "num_embeddings", label: "Vocab Size", type: "number", default: 10000, min: 1, max: 1000000 },
     { key: "embedding_dim", label: "Embed Dim", type: "number", default: 256, min: 1, max: 8192 },
+    kernelInitField("embeddingsInitializer", "Embeddings Initializer"),
   ], "Lookup table for token embeddings"),
 
   def("flatten", "Flatten", "Core", "▬", 1, 1, [], "Flatten all dims except batch"),
@@ -155,6 +186,8 @@ export const LAYER_REGISTRY: LayerDef[] = [
     { key: "stride", label: "Stride", type: "number", default: 1, min: 1, max: 16 },
     { key: "padding", label: "Padding", type: "select", default: "same", options: paddingOptions },
     { key: "activation", label: "Activation", type: "select", default: "relu", options: activationOptions },
+    kernelInitField(),
+    biasInitField(),
   ], "1D convolution layer"),
 
   def("conv2d", "Conv2D", "Convolutional", "▦", 1, 1, [
@@ -163,6 +196,8 @@ export const LAYER_REGISTRY: LayerDef[] = [
     { key: "stride", label: "Stride", type: "number", default: 1, min: 1, max: 16 },
     { key: "padding", label: "Padding", type: "select", default: "same", options: paddingOptions },
     { key: "activation", label: "Activation", type: "select", default: "relu", options: activationOptions },
+    kernelInitField(),
+    biasInitField(),
   ], "2D convolution layer"),
 
   def("conv3d", "Conv3D", "Convolutional", "▣", 1, 1, [
@@ -170,18 +205,25 @@ export const LAYER_REGISTRY: LayerDef[] = [
     { key: "kernel_size", label: "Kernel", type: "number", default: 3, min: 1, max: 11 },
     { key: "stride", label: "Stride", type: "number", default: 1, min: 1, max: 8 },
     { key: "padding", label: "Padding", type: "select", default: "same", options: paddingOptions },
+    kernelInitField(),
+    biasInitField(),
   ], "3D convolution layer"),
 
   def("depthwise_conv2d", "DepthwiseConv2D", "Convolutional", "⊡", 1, 1, [
     { key: "kernel_size", label: "Kernel", type: "number", default: 3, min: 1, max: 31 },
     { key: "stride", label: "Stride", type: "number", default: 1, min: 1, max: 16 },
     { key: "padding", label: "Padding", type: "select", default: "same", options: paddingOptions },
+    kernelInitField("depthwiseInitializer", "Depthwise Initializer"),
+    biasInitField(),
   ], "Depthwise separable 2D convolution"),
 
   def("separable_conv2d", "SeparableConv2D", "Convolutional", "⊞", 1, 1, [
     { key: "out_channels", label: "Filters", type: "number", default: 64, min: 1, max: 4096 },
     { key: "kernel_size", label: "Kernel", type: "number", default: 3, min: 1, max: 31 },
     { key: "padding", label: "Padding", type: "select", default: "same", options: paddingOptions },
+    kernelInitField("depthwiseInitializer", "Depthwise Initializer"),
+    kernelInitField("pointwiseInitializer", "Pointwise Initializer"),
+    biasInitField(),
   ], "Separable 2D convolution (depthwise + pointwise)"),
 
   def("conv2d_transpose", "Conv2DTranspose", "Convolutional", "▧", 1, 1, [
@@ -189,12 +231,16 @@ export const LAYER_REGISTRY: LayerDef[] = [
     { key: "kernel_size", label: "Kernel", type: "number", default: 3, min: 1, max: 31 },
     { key: "stride", label: "Stride", type: "number", default: 2, min: 1, max: 16 },
     { key: "padding", label: "Padding", type: "select", default: "same", options: paddingOptions },
+    kernelInitField(),
+    biasInitField(),
   ], "Transposed 2D convolution (deconvolution)"),
 
   def("conv1d_transpose", "Conv1DTranspose", "Convolutional", "▥", 1, 1, [
     { key: "out_channels", label: "Filters", type: "number", default: 64, min: 1, max: 4096 },
     { key: "kernel_size", label: "Kernel", type: "number", default: 3, min: 1, max: 31 },
     { key: "stride", label: "Stride", type: "number", default: 2, min: 1, max: 16 },
+    kernelInitField(),
+    biasInitField(),
   ], "Transposed 1D convolution"),
 
   // Recurrent
@@ -203,17 +249,26 @@ export const LAYER_REGISTRY: LayerDef[] = [
     { key: "num_layers", label: "Num Layers", type: "number", default: 1, min: 1, max: 16 },
     { key: "bidirectional", label: "Bidirectional", type: "select", default: "false", options: [{ value: "true", label: "Yes" }, { value: "false", label: "No" }] },
     { key: "dropout", label: "Dropout", type: "slider", default: 0, min: 0, max: 1, step: 0.05 },
+    kernelInitField(),
+    kernelInitField("recurrentInitializer", "Recurrent Initializer", "orthogonal"),
+    biasInitField(),
   ], "Long Short-Term Memory layer"),
 
   def("gru", "GRU", "Recurrent", "⟲", 1, 1, [
     { key: "hidden_size", label: "Hidden Size", type: "number", default: 128, min: 1, max: 8192 },
     { key: "num_layers", label: "Num Layers", type: "number", default: 1, min: 1, max: 16 },
     { key: "bidirectional", label: "Bidirectional", type: "select", default: "false", options: [{ value: "true", label: "Yes" }, { value: "false", label: "No" }] },
+    kernelInitField(),
+    kernelInitField("recurrentInitializer", "Recurrent Initializer", "orthogonal"),
+    biasInitField(),
   ], "Gated Recurrent Unit layer"),
 
   def("simple_rnn", "SimpleRNN", "Recurrent", "⟳", 1, 1, [
     { key: "hidden_size", label: "Hidden Size", type: "number", default: 64, min: 1, max: 4096 },
     { key: "num_layers", label: "Num Layers", type: "number", default: 1, min: 1, max: 8 },
+    kernelInitField(),
+    kernelInitField("recurrentInitializer", "Recurrent Initializer", "orthogonal"),
+    biasInitField(),
   ], "Vanilla recurrent neural network"),
 
   def("bidirectional", "Bidirectional", "Recurrent", "⇄", 1, 1, [
@@ -365,27 +420,32 @@ export const LAYER_REGISTRY: LayerDef[] = [
   ], "Split tensor into multiple outputs"),
 
   // Loss
+  // Note: ctc_loss/contrastive_loss/triplet_loss were removed — they require multi-tensor
+  // inputs (sequence lengths for CTC; paired/tripled embeddings for contrastive/triplet) that
+  // the current single-loss compile() pipeline in tfCodeGenerator.ts/codeGenerator.ts has no way
+  // to wire up. They previously sat on the canvas with zero effect on generated code. Real
+  // support would be a distinct embedding-model feature, not a wiring fix.
   def("cross_entropy", "CrossEntropy", "Loss", "ℒ", 1, 0, [
     { key: "label_smoothing", label: "Label Smoothing", type: "slider", default: 0, min: 0, max: 0.5, step: 0.01 },
   ], "Cross-entropy loss for classification"),
   def("mse_loss", "MSE", "Loss", "ℒ", 1, 0, [], "Mean squared error loss"),
   def("bce_loss", "BCE", "Loss", "ℒ", 1, 0, [], "Binary cross-entropy loss"),
-  def("ctc_loss", "CTC", "Loss", "ℒ", 1, 0, [], "Connectionist temporal classification loss"),
-  def("contrastive_loss", "Contrastive", "Loss", "ℒ", 2, 0, [
-    { key: "margin", label: "Margin", type: "number", default: 1.0, min: 0, max: 10 },
-  ], "Contrastive loss for siamese networks"),
-  def("triplet_loss", "Triplet", "Loss", "ℒ", 3, 0, [
-    { key: "margin", label: "Margin", type: "number", default: 1.0, min: 0, max: 10 },
-  ], "Triplet loss for metric learning"),
 
   // Optimizer
+  // Note: LAMB/Adafactor were removed — TF.js has no native implementation of either, so they
+  // previously sat on the canvas silently training with plain Adam instead. A from-scratch LAMB/
+  // Adafactor optimizer is a distinct undertaking, not a wiring fix.
   def("adam", "Adam", "Optimizer", "⚙", 1, 0, [
     { key: "lr", label: "Learning Rate", type: "number", default: 0.001, min: 0.000001, max: 10, step: 0.0001 },
     { key: "betas", label: "Betas", type: "string", default: "0.9,0.999" },
-    { key: "weight_decay", label: "Weight Decay", type: "number", default: 0, min: 0, max: 1, step: 0.0001 },
+    { key: "epsilon", label: "Epsilon", type: "number", default: 1e-7, min: 1e-10, max: 1, step: 1e-8 },
+    { key: "weight_decay", label: "Weight Decay", type: "number", default: 0, min: 0, max: 1, step: 0.0001,
+      description: "Not supported for plain Adam in the TF.js path — use AdamW for decoupled weight decay" },
   ], "Adam optimizer"),
   def("adamw", "AdamW", "Optimizer", "⚙", 1, 0, [
     { key: "lr", label: "Learning Rate", type: "number", default: 0.001, min: 0.000001, max: 10, step: 0.0001 },
+    { key: "betas", label: "Betas", type: "string", default: "0.9,0.999" },
+    { key: "epsilon", label: "Epsilon", type: "number", default: 1e-7, min: 1e-10, max: 1, step: 1e-8 },
     { key: "weight_decay", label: "Weight Decay", type: "number", default: 0.01, min: 0, max: 1, step: 0.001 },
   ], "AdamW optimizer (decoupled weight decay)"),
   def("sgd", "SGD", "Optimizer", "⚙", 1, 0, [
@@ -394,13 +454,11 @@ export const LAYER_REGISTRY: LayerDef[] = [
   ], "Stochastic gradient descent"),
   def("rmsprop", "RMSProp", "Optimizer", "⚙", 1, 0, [
     { key: "lr", label: "Learning Rate", type: "number", default: 0.001, min: 0.000001, max: 10, step: 0.0001 },
+    { key: "decay", label: "Decay", type: "slider", default: 0.9, min: 0, max: 1, step: 0.01 },
+    { key: "momentum", label: "Momentum", type: "slider", default: 0, min: 0, max: 1, step: 0.01 },
+    { key: "epsilon", label: "Epsilon", type: "number", default: 1e-7, min: 1e-10, max: 1, step: 1e-8 },
+    { key: "centered", label: "Centered", type: "select", default: "false", options: [{ value: "true", label: "Yes" }, { value: "false", label: "No" }] },
   ], "RMSProp optimizer"),
-  def("lamb", "LAMB", "Optimizer", "⚙", 1, 0, [
-    { key: "lr", label: "Learning Rate", type: "number", default: 0.001, min: 0.000001, max: 10, step: 0.0001 },
-  ], "Layer-wise Adaptive Moments (LAMB)"),
-  def("adafactor", "Adafactor", "Optimizer", "⚙", 1, 0, [
-    { key: "lr", label: "Learning Rate", type: "number", default: 0.001, min: 0.000001, max: 10, step: 0.0001 },
-  ], "Adafactor optimizer (memory-efficient)"),
 
   // Classical ML — unlike every node above, these aren't a "layer" that gets
   // stitched into a tf.sequential() stack. Each one is a complete, self-
@@ -438,13 +496,17 @@ export const LAYER_REGISTRY: LayerDef[] = [
     { key: "learningRate", label: "Learning Rate", type: "number", default: 0.1, min: 0.0000001, max: 5, step: 0.001 },
     { key: "iterations", label: "Iterations", type: "number", default: 1000, min: 1, max: 100000 },
     { key: "threshold", label: "Decision Threshold", type: "slider", default: 0.5, min: 0.01, max: 0.99, step: 0.01 },
-  ], "Binary logistic regression from scratch — sigmoid, cost function, gradient descent, optional L1/L2/ElasticNet"),
+  ], "Logistic regression from scratch — sigmoid, cost function, gradient descent, optional L1/L2/ElasticNet. Binary target trains one classifier; 3+ classes automatically train one-vs-rest."),
 
   def("decision_tree", "Decision Tree", "Classical ML", "🌳", 1, 1, [
     { key: "algorithm", label: "Algorithm", type: "select", default: "id3", options: [
       { value: "id3", label: "ID3 (entropy / information gain)" },
       { value: "c45", label: "C4.5 (gain ratio, continuous splits, pruning)" },
     ], description: "ID3 only splits categorical features multi-way; C4.5 adds continuous-feature thresholds, missing-value handling, and gain ratio" },
+    { key: "criterion", label: "Split Criterion", type: "select", default: "entropy", options: [
+      { value: "entropy", label: "Entropy (information gain)" },
+      { value: "gini", label: "Gini Impurity (CART-style)" },
+    ], description: "Which impurity measure scores candidate splits — gain ratio (C4.5) still divides by split info either way" },
     { key: "maxDepth", label: "Max Depth", type: "number", default: 6, min: 1, max: 50 },
     { key: "minSamplesSplit", label: "Min Samples to Split", type: "number", default: 2, min: 2, max: 1000 },
     { key: "pruning", label: "Post-Pruning (C4.5 only)", type: "select", default: "on", options: [
@@ -466,6 +528,10 @@ export const LAYER_REGISTRY: LayerDef[] = [
       { value: "log2", label: "log2(n_features)" },
       { value: "all", label: "All features" },
     ] },
+    { key: "criterion", label: "Split Criterion (classification)", type: "select", default: "entropy", options: [
+      { value: "entropy", label: "Entropy (information gain)" },
+      { value: "gini", label: "Gini Impurity (CART-style)" },
+    ], description: "Regression trees always split on variance reduction regardless of this setting" },
   ], "Random Forest — bagged decision trees with random feature subsetting per split; majority vote (classification) or averaging (regression), out-of-bag error estimate, feature importance"),
 
   def("adaboost", "AdaBoost", "Classical ML", "🚀", 1, 1, [
@@ -477,12 +543,16 @@ export const LAYER_REGISTRY: LayerDef[] = [
     { key: "metric", label: "Distance Metric", type: "select", default: "euclidean", options: [
       { value: "euclidean", label: "Euclidean" },
       { value: "manhattan", label: "Manhattan" },
+      { value: "minkowski", label: "Minkowski (custom power p)" },
+      { value: "cosine", label: "Cosine" },
     ] },
+    { key: "p", label: "Minkowski Power (p)", type: "number", default: 3, min: 1, max: 10, step: 1,
+      description: "Only applies to Minkowski — p=1 is Manhattan, p=2 is Euclidean" },
     { key: "weighting", label: "Vote Weighting", type: "select", default: "uniform", options: [
       { value: "uniform", label: "Uniform" },
       { value: "distance", label: "Distance-weighted" },
     ] },
-  ], "K-Nearest Neighbors classifier — lazy, instance-based; Euclidean/Manhattan distance (categorical features contribute a mismatch term), optional distance-weighted voting. Scale numeric features first (PrepFlow's Z-score/Min-Max step) for best results."),
+  ], "K-Nearest Neighbors classifier — lazy, instance-based; Euclidean/Manhattan/Minkowski/Cosine distance (categorical features contribute a mismatch term), optional distance-weighted voting. Scale numeric features first (PrepFlow's Z-score/Min-Max step) for best results."),
 
   def("kmeans", "K-Means", "Classical ML", "🎯", 1, 1, [
     { key: "k", label: "Number of Clusters (K)", type: "number", default: 3, min: 1, max: 50 },
@@ -504,10 +574,18 @@ export const LAYER_REGISTRY: LayerDef[] = [
   ], "Naive Bayes classifier — Gaussian, Multinomial, or Bernoulli variant, computed in log-space with optional Laplace smoothing for the discrete variants. Multi-class supported; non-numeric feature columns are dropped (encode them via PrepFlow first)."),
 
   def("svm", "Support Vector Machine", "Classical ML", "⚔️", 1, 1, [
+    { key: "kernel", label: "Kernel", type: "select", default: "linear", options: [
+      { value: "linear", label: "Linear (primal, hinge-loss GD)" },
+      { value: "rbf", label: "RBF / Gaussian" },
+      { value: "poly", label: "Polynomial" },
+    ], description: "RBF/poly switch to a dual (kernel-matrix) SVM trained via projected gradient ascent — quadratic in dataset size" },
+    { key: "gamma", label: "Gamma (RBF/poly)", type: "number", default: 0, min: 0, max: 100, step: 0.001,
+      description: "0 = 'scale' (1 / number of features), the common sklearn default" },
+    { key: "degree", label: "Degree (poly only)", type: "number", default: 3, min: 1, max: 10 },
     { key: "regStrength", label: "Regularization (λ)", type: "number", default: 0.01, min: 0.0001, max: 10, step: 0.001 },
     { key: "learningRate", label: "Learning Rate", type: "number", default: 0.01, min: 0.0000001, max: 5, step: 0.001 },
     { key: "iterations", label: "Iterations", type: "number", default: 1000, min: 1, max: 100000 },
-  ], "Linear Support Vector Machine — binary classification via hinge loss + full-batch gradient descent (soft margin), L2 regularization"),
+  ], "Support Vector Machine — multi-class (one-vs-rest) via linear primal hinge-loss gradient descent, or RBF/polynomial kernels via dual gradient ascent, L2 regularization"),
 
   def("density_estimation", "Gaussian Fit / Parzen Window", "Classical ML", "📊", 1, 1, [
     { key: "method", label: "Method", type: "select", default: "gaussian", options: [
