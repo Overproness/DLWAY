@@ -6,6 +6,7 @@
 import { memo, useState } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { getLayerDef } from "./layerRegistry";
+import { getLayerIcon } from "./layerIcons";
 import { Database } from "lucide-react";
 import type { SharedDataset } from "./BuilderCanvas";
 
@@ -39,6 +40,7 @@ export const BuilderNode = memo(function BuilderNode({
     .slice(0, 2)
     .map((f) => `${f.label}: ${data.config[f.key] ?? f.default}`)
     .join(" · ");
+  const Icon = getLayerIcon(def.type);
 
   return (
     <div
@@ -73,7 +75,7 @@ export const BuilderNode = memo(function BuilderNode({
       >
         <div className="px-3 py-2 flex flex-col justify-center">
           <div className="flex items-center gap-1.5">
-            <span className="text-sm opacity-70">{def.icon}</span>
+            <Icon className="h-3.5 w-3.5 opacity-70 shrink-0" />
             <span className="text-xs font-semibold truncate">{def.label}</span>
           </div>
           {configSummary && (

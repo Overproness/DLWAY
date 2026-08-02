@@ -1,10 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { Badge } from "@/components/ui/badge";
-import { Clock, ArrowLeft, User } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Clock, ArrowLeft, User, PenLine, ArrowRight } from "lucide-react";
 
 interface Post {
   slug: string;
@@ -208,24 +210,43 @@ export default function Blog() {
             </button>
           )}
 
-          {/* Category filters */}
-          <div className="flex items-center gap-2 flex-wrap mb-8">
-            {categories.map((cat) => (
-              <button
-                key={cat}
-                onClick={() => setActiveCategory(cat)}
-                className={`px-4 py-1.5 rounded-full text-xs font-medium border transition-colors ${activeCategory === cat ? "bg-primary text-primary-foreground border-primary" : "border-border text-muted-foreground hover:border-primary/50 hover:text-foreground"}`}
-              >
-                {cat}
-              </button>
-            ))}
-          </div>
+          {/* Category filters — only shown once there's enough content to filter */}
+          {posts.length > 0 && (
+            <div className="flex items-center gap-2 flex-wrap mb-8">
+              {categories.map((cat) => (
+                <button
+                  key={cat}
+                  onClick={() => setActiveCategory(cat)}
+                  className={`px-4 py-1.5 rounded-full text-xs font-medium border transition-colors ${activeCategory === cat ? "bg-primary text-primary-foreground border-primary" : "border-border text-muted-foreground hover:border-primary/50 hover:text-foreground"}`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {filtered.length === 0 ? (
-              <div className="flex justify-center col-span-2 items-center py-10 text-muted-foreground text-sm">
-                No blog posted.
+              <div className="col-span-2 flex flex-col items-center text-center py-20 px-6 border border-dashed border-border rounded-2xl">
+                <div className="h-12 w-12 rounded-full bg-primary/10 flex items-center justify-center mb-4">
+                  <PenLine className="h-5 w-5 text-primary" />
+                </div>
+                <h3 className="font-semibold mb-2">We&apos;re still writing</h3>
+                <p className="text-sm text-muted-foreground max-w-sm mb-6">
+                  The first posts are on the way. In the meantime, the Docs and Tutorials
+                  cover everything you need to get building.
+                </p>
+                <div className="flex items-center gap-3">
+                  <Link href="/tutorials">
+                    <Button variant="outline" size="sm" className="gap-1.5">
+                      Browse tutorials <ArrowRight className="h-3.5 w-3.5" />
+                    </Button>
+                  </Link>
+                  <Link href="/docs">
+                    <Button variant="ghost" size="sm">Read the docs</Button>
+                  </Link>
+                </div>
               </div>
             ) : (
               filtered.map((post) => (

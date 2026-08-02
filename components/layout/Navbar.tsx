@@ -15,7 +15,6 @@ const navLinks = [
   { label: "Tutorials", href: "/tutorials" },
   { label: "Blog", href: "/blog" },
   { label: "About", href: "/about" },
-  // { label: "Pricing", href: "/pricing" }, // COMMENTED: not yet live (free launch)
 ];
 
 export function Navbar() {

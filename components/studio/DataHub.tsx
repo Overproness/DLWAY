@@ -2,11 +2,13 @@ import { DropZone } from "@/components/studio/datahub/DropZone";
 import { FormatBadge } from "@/components/studio/datahub/FormatBadge";
 import { FormatMatrix } from "@/components/studio/datahub/FormatMatrix";
 import { ImportFromUrl } from "@/components/studio/datahub/ImportFromUrl";
+import { KaggleImportPanel } from "@/components/studio/datahub/KaggleImportPanel";
 import {
   ImportQueue,
   type ImportQueueItem,
 } from "@/components/studio/datahub/ImportQueue";
 import { PreviewRouter } from "@/components/studio/datahub/PreviewRouter";
+import { EDAPanel } from "@/components/studio/datahub/EDAPanel";
 import { StorageManager } from "@/components/studio/datahub/StorageManager";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -75,6 +77,7 @@ import {
 } from "@/lib/project-store";
 import {
   CheckCircle,
+  CloudDownload,
   Database,
   FileText,
   FileUp,
@@ -260,6 +263,8 @@ function tableDisplayName(ref: TableRef): string {
 interface DataHubViewProps {
   dataRegistry: DataRegistry;
   onDataRegistryChange: React.Dispatch<React.SetStateAction<DataRegistry>>;
+  /** From Settings > Data Analysis. "off" disables the Overview tab entirely. */
+  edaMode?: "off" | "quick" | "complete";
 }
 
 interface PickedFileHandle {
@@ -296,6 +301,7 @@ type FilePickerWindow = Window & {
 export const DataHubView = memo(function DataHubView({
   dataRegistry,
   onDataRegistryChange,
+  edaMode = "quick",
 }: DataHubViewProps) {
   // Internal file list keeps full LoadedFile shape (with file/text/parsed)
   const [internalFiles, setInternalFiles] = useState<LoadedFile[]>([]);
@@ -307,6 +313,9 @@ export const DataHubView = memo(function DataHubView({
   const [appliedOps, setAppliedOps] = useState<string[]>([]);
   const [headers, setHeaders] = useState<string[]>([]);
   const [rows, setRows] = useState<(string | number)[][]>([]);
+  const [previewTab, setPreviewTab] = useState<"table" | "overview">(
+    edaMode === "off" ? "table" : "overview",
+  );
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
   const {
@@ -345,6 +354,7 @@ export const DataHubView = memo(function DataHubView({
   const [storageManagerOpen, setStorageManagerOpen] = useState(false);
   const [formatMatrixOpen, setFormatMatrixOpen] = useState(false);
   const [importFromUrlOpen, setImportFromUrlOpen] = useState(false);
+  const [kaggleImportOpen, setKaggleImportOpen] = useState(false);
   const [databaseConnections, setDatabaseConnections] = useState<
     DatabaseConnectionPublic[]
   >([]);
@@ -1936,6 +1946,45 @@ export const DataHubView = memo(function DataHubView({
     [addFile],
   );
 
+  const handleImportFromKaggle = useCallback(
+    async (file: File, ref: { ownerSlug: string; datasetSlug: string }) => {
+      setIsLoading(true);
+      const { loaded, id } = await addFile(file);
+      if (loaded && id) {
+        setSelectedInternalFile(loaded);
+        if (loaded.parsed) {
+          setHeaders(loaded.parsed.headers);
+          setRows(loaded.parsed.rows);
+        }
+        // addFile/emitToRegistry has no extra-metadata hook, so the Kaggle
+        // provenance tag is applied as a follow-up patch to the just-created
+        // source/asset rather than threaded through the whole ingestion path.
+        const kaggleRef = { ...ref, fileName: file.name, importedAt: Date.now() };
+        onDataRegistryChange((prev) => ({
+          ...prev,
+          sources: prev.sources.map((s) =>
+            s.id === id ? { ...s, origin: "kaggle_import" as const, kaggleRef } : s,
+          ),
+        }));
+        const existingAsset = getActiveProject()?.assets[id];
+        if (existingAsset?.metadata?.dataset) {
+          upsertAsset({
+            id,
+            type: "dataSource",
+            name: existingAsset.name,
+            status: existingAsset.status,
+            module: "dataHub",
+            metadata: {
+              dataset: { ...(existingAsset.metadata.dataset as object), origin: "kaggle_import", kaggleRef },
+            },
+          });
+        }
+      }
+      setIsLoading(false);
+    },
+    [addFile, onDataRegistryChange],
+  );
+
   const handleDroppedFiles = useCallback(
     async (dropped: DroppedFile[]) => {
       setIsLoading(true);
@@ -3052,6 +3101,11 @@ export const DataHubView = memo(function DataHubView({
           onClose={() => setImportFromUrlOpen(false)}
           onImport={handleImportFromUrl}
         />
+        <KaggleImportPanel
+          open={kaggleImportOpen}
+          onClose={() => setKaggleImportOpen(false)}
+          onImport={handleImportFromKaggle}
+        />
         <ImportQueue items={importQueue} onDismiss={dismissQueueItem} />
         <input
           ref={fileInputRef}
@@ -3118,13 +3172,28 @@ export const DataHubView = memo(function DataHubView({
               <Link2 className="h-4 w-4" />
               Import from URL
             </Button>
+            <Button
+              variant="outline"
+              className="gap-2 text-xs"
+              onClick={() => setKaggleImportOpen(true)}
+            >
+              <CloudDownload className="h-4 w-4" />
+              Import from Kaggle
+            </Button>
           </div>
           <div className="flex flex-wrap gap-1.5 justify-center max-w-sm">
-            {supportedFormatLabels.map((t) => (
+            {supportedFormatLabels.slice(0, 4).map((t) => (
               <Badge key={t} variant="outline" className="text-[10px] h-5">
                 {t}
               </Badge>
             ))}
+            {supportedFormatLabels.length > 4 && (
+              <button onClick={() => setFormatMatrixOpen(true)}>
+                <Badge variant="outline" className="text-[10px] h-5 text-muted-foreground hover:text-foreground cursor-pointer">
+                  +{supportedFormatLabels.length - 4} more
+                </Badge>
+              </button>
+            )}
           </div>
           <div className="flex items-center gap-4">
             <button
@@ -3209,6 +3278,13 @@ export const DataHubView = memo(function DataHubView({
               className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
             >
               <Link2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              onClick={() => setKaggleImportOpen(true)}
+              title="Import from Kaggle"
+              className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
+            >
+              <CloudDownload className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
@@ -3310,6 +3386,23 @@ export const DataHubView = memo(function DataHubView({
             )}
           </div>
           <div className="flex items-center gap-3 shrink-0">
+            {edaMode !== "off" && headers.length > 0 && (
+              <div className="flex items-center rounded-md border border-studio-border p-0.5 text-xs">
+                {(["overview", "table"] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    onClick={() => setPreviewTab(tab)}
+                    className={`px-2.5 py-1 rounded capitalize transition-colors ${
+                      previewTab === tab
+                        ? "bg-primary/10 text-primary font-medium"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {tab}
+                  </button>
+                ))}
+              </div>
+            )}
             <Button variant="ghost" size="sm" className="h-7 text-xs gap-1.5">
               <Filter className="h-3 w-3" /> Filter
             </Button>
@@ -3318,12 +3411,16 @@ export const DataHubView = memo(function DataHubView({
 
         {selectedFile ? (
           <ScrollArea className="flex-1">
-            <PreviewRouter
-              file={selectedFile}
-              headers={headers}
-              rows={rows}
-              formatBytes={formatBytes}
-            />
+            {previewTab === "overview" && edaMode !== "off" && headers.length > 0 ? (
+              <EDAPanel headers={headers} rows={rows} mode={edaMode} />
+            ) : (
+              <PreviewRouter
+                file={selectedFile}
+                headers={headers}
+                rows={rows}
+                formatBytes={formatBytes}
+              />
+            )}
           </ScrollArea>
         ) : (
           <div className="flex-1 flex items-center justify-center text-xs text-muted-foreground">

@@ -753,7 +753,7 @@ function CanvasInner({ onGenerateCode, sharedDataset }: BuilderCanvasProps) {
     }
 
     if (errors.length === 0 && warnings.length === 0) {
-      toast.success("✓ Model is valid! All nodes are connected.");
+      toast.success("Model is valid. All nodes are connected.");
     } else if (errors.length > 0) {
       toast.error(
         `Found ${errors.length} issue(s): ${errors.slice(0, 3).join("; ")}${errors.length > 3 ? "..." : ""}`,

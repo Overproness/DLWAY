@@ -1,13 +1,16 @@
 "use client";
 
+import { useState } from "react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
 import { motion } from "framer-motion";
-import { Check, X, ArrowRight, Sparkles, Zap, Crown } from "lucide-react";
+import { Check, X, ArrowRight, Sparkles, Zap, Crown, Loader2, BellRing } from "lucide-react";
 import { PLANS, type PlanType } from "@/lib/plans";
 import { useAccountStore } from "@/lib/account-store";
+import { toast } from "sonner";
 
 /* ─── Plan definitions for the pricing page ──────────────────────────────── */
 
@@ -85,27 +88,29 @@ const pricingPlans: PricingPlan[] = [
 export default function PricingPage() {
   const user = useAccountStore((s) => s.user);
   const currentPlan = (useAccountStore((s) => s.profile?.plan) ?? "free") as PlanType;
+  const [waitlistEmail, setWaitlistEmail] = useState(user?.email ?? "");
+  const [joiningPlan, setJoiningPlan] = useState<PlanType | null>(null);
+  const [joinedPlans, setJoinedPlans] = useState<PlanType[]>([]);
 
-  const handleUpgrade = async (planType: PlanType) => {
-    if (planType === "free") return;
+  const handleJoinWaitlist = async (planType: PlanType) => {
+    if (!waitlistEmail) {
+      toast.error("Enter your email to get notified.");
+      return;
+    }
+    setJoiningPlan(planType);
     try {
-      const token = await useAccountStore.getState().getValidToken();
-      if (!token) {
-        // Not signed in — redirect to login
-        window.location.href = `/login?redirect=${encodeURIComponent("/pricing")}`;
-        return;
-      }
-      const res = await fetch("/api/stripe/checkout", {
+      const res = await fetch("/api/waitlist", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ planType }),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: waitlistEmail, plan: planType }),
       });
-      const data = await res.json();
-      if (data.url) {
-        window.location.href = data.url;
-      }
-    } catch (err) {
-      console.error("Checkout failed", err);
+      if (!res.ok) throw new Error("Failed to join waitlist.");
+      setJoinedPlans((prev) => [...prev, planType]);
+      toast.success(`You're on the ${planType === "pro" ? "Pro" : "Max"} waitlist, we'll email you at launch.`);
+    } catch {
+      toast.error("Something went wrong. Please try again.");
+    } finally {
+      setJoiningPlan(null);
     }
   };
 
@@ -200,42 +205,43 @@ export default function PricingPage() {
                     ))}
                   </ul>
 
-                  {/* CTA Button */}
+                  {/* CTA */}
                   {isCurrentPlan ? (
-                    <Button
-                      variant="outline"
-                      className="w-full"
-                      disabled
-                    >
+                    <Button variant="outline" className="w-full" disabled>
                       <Check className="h-4 w-4 mr-1.5" /> Current Plan
                     </Button>
                   ) : plan.type === "free" ? (
                     <a href="/studio" className="w-full">
-                      <Button
-                        variant={plan.highlighted ? "default" : "outline"}
-                        className="w-full gap-1.5"
-                      >
+                      <Button variant={plan.highlighted ? "default" : "outline"} className="w-full gap-1.5">
                         Get Started <ArrowRight className="h-4 w-4" />
                       </Button>
                     </a>
+                  ) : joinedPlans.includes(plan.type) ? (
+                    <Button variant="outline" className="w-full gap-1.5" disabled>
+                      <BellRing className="h-4 w-4" /> You&apos;re on the list
+                    </Button>
                   ) : (
-                    /* ─── COMMENTED: Pricing not yet live (free launch) ─── */
-                    <Button
-                      variant={plan.highlighted ? "default" : "outline"}
-                      className="w-full gap-1.5 opacity-50 cursor-not-allowed"
-                      disabled
-                    >
-                      Coming Soon
-                    </Button>
-                    /* ─── UNCOMMENT WHEN PRICING IS LIVE:
-                    <Button
-                      variant={plan.highlighted ? "default" : "outline"}
-                      className="w-full gap-1.5"
-                      onClick={() => handleUpgrade(plan.type)}
-                    >
-                      Upgrade to {plan.name} <ArrowRight className="h-4 w-4" />
-                    </Button>
-                    ─── */
+                    <div className="space-y-2">
+                      <Input
+                        type="email"
+                        placeholder="you@example.com"
+                        value={waitlistEmail}
+                        onChange={(e) => setWaitlistEmail(e.target.value)}
+                        className="h-9 text-sm"
+                      />
+                      <Button
+                        variant={plan.highlighted ? "default" : "outline"}
+                        className="w-full gap-1.5"
+                        disabled={joiningPlan === plan.type}
+                        onClick={() => handleJoinWaitlist(plan.type)}
+                      >
+                        {joiningPlan === plan.type ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <>Notify me at launch <BellRing className="h-3.5 w-3.5" /></>
+                        )}
+                      </Button>
+                    </div>
                   )}
                 </motion.div>
               );
@@ -267,18 +273,26 @@ export default function PricingPage() {
                   { label: "API calls / month", free: "1,000", pro: "10,000", max: "100,000" },
                   { label: "Storage", free: "1 GB", pro: "10 GB", max: "100 GB" },
                   { label: "Model deployments", free: "3", pro: "50", max: "500" },
-                  { label: "Unlimited model training", free: "Yes", pro: "Yes", max: "Yes" },
-                  { label: "GPU training", free: "—", pro: "T4", max: "A100" },
+                  { label: "Unlimited model training", free: true, pro: true, max: true },
+                  { label: "GPU training", free: false, pro: "T4", max: "A100" },
                   { label: "Support", free: "Community", pro: "Priority email", max: "Dedicated engineer" },
-                  { label: "Custom domains", free: "—", pro: "Yes", max: "Yes" },
-                  { label: "Team collaboration", free: "—", pro: "—", max: "Yes" },
-                  { label: "SLA", free: "—", pro: "—", max: "99.9%" },
+                  { label: "Custom domains", free: false, pro: true, max: true },
+                  { label: "Team collaboration", free: false, pro: false, max: true },
+                  { label: "SLA", free: false, pro: false, max: "99.9%" },
                 ].map((row, i) => (
                   <tr key={i} className="border-b border-border/50 hover:bg-muted/50 transition-colors">
                     <td className="py-3 px-4 font-medium">{row.label}</td>
-                    <td className="py-3 px-4 text-center text-muted-foreground">{row.free}</td>
-                    <td className="py-3 px-4 text-center">{row.pro}</td>
-                    <td className="py-3 px-4 text-center">{row.max}</td>
+                    {[row.free, row.pro, row.max].map((cell, j) => (
+                      <td key={j} className={`py-3 px-4 text-center ${j === 0 ? "text-muted-foreground" : ""}`}>
+                        {cell === false ? (
+                          <X className="h-4 w-4 text-muted-foreground/40 mx-auto" />
+                        ) : cell === true ? (
+                          <Check className="h-4 w-4 text-green-500 mx-auto" />
+                        ) : (
+                          cell
+                        )}
+                      </td>
+                    ))}
                   </tr>
                 ))}
               </tbody>

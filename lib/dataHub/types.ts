@@ -115,7 +115,14 @@ interface BaseDataSourceFields {
   addedAt: number;
   inferredSchema?: DatasetSchema;
   /** Absent/undefined means "data_hub" (back-compat: sources created before this field existed). */
-  origin?: "data_hub" | "preprocessing_output";
+  origin?: "data_hub" | "preprocessing_output" | "kaggle_import";
+  /** Set when `origin` is "kaggle_import" — provenance for a UI badge / potential re-sync, not used for behavior (a Kaggle import is a one-shot static download, handled identically to an uploaded file everywhere else). */
+  kaggleRef?: {
+    ownerSlug: string;
+    datasetSlug: string;
+    fileName?: string;
+    importedAt: number;
+  };
   /**
    * Set when the dataset was also mirrored to the project's real disk folder (in addition to
    * OPFS, which remains the authoritative store reads go through) — see

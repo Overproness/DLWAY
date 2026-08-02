@@ -86,6 +86,7 @@ import {
   getMonacoInstance,
   publishSavedModels,
   publishModelArtifact,
+  publishDiskHandles,
 } from "@/lib/workspace-store";
 import { listSavedModels, readModelArtifact } from "@/lib/ml/modelRegistry";
 import {
@@ -1991,6 +1992,12 @@ export function CodeEditorView({
         : null;
       publishModelArtifact(path, file);
     };
+    // Fine-Tune runs training in its own TF.js worker instance (independent
+    // onMetrics/chart), but still needs the real models/checkpoints dir
+    // handles from here to persist a result the same way any other run does.
+    const onRequestDiskHandles = async () => {
+      publishDiskHandles(await getOrCreateModelDirs());
+    };
     // Project assets are serializable; mirror the browser manifest to the
     // project folder without giving other modules access to the directory handle.
     const onWriteProjectManifest = async (e: Event) => {
@@ -2161,6 +2168,7 @@ export function CodeEditorView({
       "studio:requestModelArtifact",
       onRequestModelArtifact,
     );
+    window.addEventListener("studio:requestDiskHandles", onRequestDiskHandles);
     window.addEventListener(
       "studio:writeProjectManifest",
       onWriteProjectManifest,
@@ -2189,6 +2197,7 @@ export function CodeEditorView({
         "studio:requestModelArtifact",
         onRequestModelArtifact,
       );
+      window.removeEventListener("studio:requestDiskHandles", onRequestDiskHandles);
       window.removeEventListener(
         "studio:writeProjectManifest",
         onWriteProjectManifest,
@@ -2957,7 +2966,7 @@ export function CodeEditorView({
             () => {
               setTerminalLines((prev) => {
                 const filtered = prev.filter((l) => l !== "$ _");
-                return [...filtered, `  ✚ ${pkg}@latest`];
+                return [...filtered, `  + ${pkg}@latest`];
               });
               setInstalledNpmPackages((prev) => {
                 const exists = prev.find((p) => p.name === pkg);
@@ -4497,7 +4506,7 @@ except SyntaxError:
     if (line.includes("[info]")) return "text-blue-400";
     if (line.includes("Epoch ") && line.includes("loss:"))
       return "text-primary";
-    if (line.startsWith("  ✚ ")) return "text-green-400";
+    if (line.startsWith("  + ")) return "text-green-400";
     if (line.startsWith("added ") || line.includes("packages in"))
       return "text-muted-foreground";
     if (line.startsWith("TensorFlow.js") || line.includes("Backend:"))

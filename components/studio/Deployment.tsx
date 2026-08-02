@@ -54,6 +54,7 @@ import {
   type HFPipeline,
   type HFProgressInfo,
 } from "@/lib/ml/huggingFacePipeline";
+import { HFModelBrowser } from "@/components/studio/deployment/HFModelBrowser";
 import {
   runInference,
   type DeployedModelKind,
@@ -710,6 +711,15 @@ export const DeploymentView = memo(function DeploymentView() {
             {/* ── Pretrained Hugging Face path ───────────────────────────── */}
             <TabsContent value="huggingface" className="mt-4 space-y-4">
               <Card className="p-5 space-y-3">
+                <div>
+                  <label className="text-xs text-muted-foreground mb-1.5 block">Browse Hugging Face Hub</label>
+                  <HFModelBrowser
+                    onSelect={(selection) => {
+                      setHfModelId(selection.modelId);
+                      setHfTask(selection.task);
+                    }}
+                  />
+                </div>
                 <div>
                   <label className="text-xs text-muted-foreground mb-1.5 block">Hugging Face model ID</label>
                   <Input

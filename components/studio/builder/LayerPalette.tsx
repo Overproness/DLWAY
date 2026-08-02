@@ -6,6 +6,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
 import { ChevronDown, ChevronRight, Search, Sparkles } from "lucide-react";
 import { getLayersByCategory, CATEGORIES, type LayerDef } from "./layerRegistry";
+import { getLayerIcon } from "./layerIcons";
 
 interface LayerPaletteProps {
   onAddNode: (type: string) => void;
@@ -104,20 +105,23 @@ export const LayerPalette = memo(function LayerPalette({ onAddNode, templates, o
                   </button>
                   {isOpen && (
                     <div className="px-2 pb-1 space-y-0.5">
-                      {layers.map(layer => (
-                        <button
-                          key={layer.type}
-                          draggable
-                          onDragStart={(e) => handleDragStart(e, layer.type)}
-                          onDoubleClick={() => onAddNode(layer.type)}
-                          className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md border text-[11px] font-medium 
-                            transition-all hover:opacity-90 cursor-grab active:cursor-grabbing ${layer.color}`}
-                          title={layer.description}
-                        >
-                          <span className="text-xs shrink-0 w-4 text-center">{layer.icon}</span>
-                          <span className="truncate">{layer.label}</span>
-                        </button>
-                      ))}
+                      {layers.map(layer => {
+                        const Icon = getLayerIcon(layer.type);
+                        return (
+                          <button
+                            key={layer.type}
+                            draggable
+                            onDragStart={(e) => handleDragStart(e, layer.type)}
+                            onDoubleClick={() => onAddNode(layer.type)}
+                            className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md border text-[11px] font-medium
+                              transition-all hover:opacity-90 cursor-grab active:cursor-grabbing ${layer.color}`}
+                            title={layer.description}
+                          >
+                            <Icon className="h-3.5 w-3.5 shrink-0" />
+                            <span className="truncate">{layer.label}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
