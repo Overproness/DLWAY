@@ -888,7 +888,7 @@ export function generateTFJSCode(
     }
     lines.push("");
     lines.push(`await dlway.saveModel(model, ${modelNameLiteral}, ${modalityLiteral});`);
-    lines.push(`console.log('✓ Training complete — model "' + ${modelNameLiteral} + '" saved.');`);
+    lines.push(`console.log('Training complete: model "' + ${modelNameLiteral} + '" saved.');`);
   } else {
     lines.push("// ─── Quick training demo (synthetic data) ────────────────────────────────────");
     if (inputShape.length > 0) {
@@ -916,7 +916,7 @@ export function generateTFJSCode(
       lines.push("});");
       lines.push("");
       lines.push(`await dlway.saveModel(model, ${modelNameLiteral}, ${modalityLiteral});`);
-      lines.push(`console.log('✓ Training complete — model "' + ${modelNameLiteral} + '" saved.');`);
+      lines.push(`console.log('Training complete: model "' + ${modelNameLiteral} + '" saved.');`);
     }
   }
 

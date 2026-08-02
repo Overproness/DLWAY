@@ -1,91 +1,73 @@
 "use client"
 
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
+import { TechLogo, type TechSlug } from "@/components/marketing/TechLogo";
+import { NetworkIllustration } from "@/components/marketing/NetworkIllustration";
 import { motion } from "framer-motion";
+
+// Three.js is a large module only this hero graphic needs — code-split it so
+// the rest of the landing page's JS doesn't wait on it. The flat SVG diagram
+// is a legitimate (not just leftover) instant-paint placeholder while the
+// heavier interactive scene loads in.
+const NeuralNetworkScene = dynamic(
+  () => import("@/components/marketing/NeuralNetworkScene").then((m) => m.NeuralNetworkScene),
+  { ssr: false, loading: () => <NetworkIllustration className="absolute inset-0 h-full w-full" /> },
+);
 import {
-  Cpu, Zap, ArrowRight, Terminal, Sparkles, ShieldCheck, Workflow,
-  Database, LineChart, Rocket, Code2, Boxes, Play
+  Sparkles, ArrowRight, Terminal, Play, Rocket,
+  Code2, Zap, LineChart, ShieldCheck, Database, Boxes,
 } from "lucide-react";
 
-const codePreview = `import torch
-import torch.nn as nn
-from torch.utils.data import DataLoader
-
-class NeuralNetwork(nn.Module):
-    def __init__(self):
-        super().__init__()
-        self.layers = nn.Sequential(
-            nn.Linear(784, 512),
-            nn.ReLU(),
-            nn.Dropout(0.2),
-            nn.Linear(512, 256),
-            nn.ReLU(),
-            nn.Linear(256, 10)
-        )
-
-    def forward(self, x):
-        return self.layers(x)
-
-model = NeuralNetwork()
-optimizer = torch.optim.Adam(model.parameters())
-criterion = nn.CrossEntropyLoss()`;
+const techLogos: { slug: TechSlug; label: string }[] = [
+  { slug: "pytorch", label: "PyTorch" },
+  { slug: "tensorflow", label: "TensorFlow" },
+  { slug: "python", label: "Python" },
+  { slug: "webgpu", label: "WebGPU" },
+  { slug: "webassembly", label: "WebAssembly" },
+  { slug: "typescript", label: "TypeScript" },
+];
 
 const features = [
-  {
-    icon: Code2,
-    title: "A real IDE, zero installs",
-    desc: "Monaco-powered editor with multi-file workspaces, split view, an integrated terminal, and a command palette — running the moment the tab opens.",
-  },
   {
     icon: Boxes,
     title: "Visual Model Builder",
     desc: "Drag layers onto a canvas, wire them together, and export clean TensorFlow.js, Keras, or PyTorch code with live parameter and memory estimates.",
   },
   {
+    icon: Code2,
+    title: "A real IDE, zero installs",
+    desc: "Monaco editor, multi-file workspaces, split view, and an integrated terminal.",
+  },
+  {
     icon: Zap,
     title: "GPU-accelerated training",
-    desc: "TensorFlow.js taps WebGL and WebGPU for near-native training speed, with live loss and accuracy charts streamed from a dedicated worker.",
+    desc: "WebGL and WebGPU for near-native speed, with live loss and accuracy charts.",
   },
   {
     icon: Database,
     title: "Data Hub",
-    desc: "Ingest CSV, JSON, or entire folders. Preview, sort, and filter datasets in a responsive grid — parsing runs off the main thread.",
+    desc: "Ingest CSV, Parquet, images, or whole folders. Preview and filter in a responsive grid, with parsing that runs off the main thread.",
   },
   {
     icon: LineChart,
     title: "Analytics dashboards",
-    desc: "Tableau-style shelves for building charts from your data, plus a real-time resource monitor for CPU, memory, and GPU context.",
+    desc: "Tableau-style shelves for building charts, plus a live resource monitor.",
   },
   {
     icon: ShieldCheck,
     title: "Private by design",
-    desc: "Python runs via Pyodide and models train client-side. Your code and data never leave your machine unless you choose to share them.",
+    desc: "Python runs via Pyodide and models train client-side. Nothing leaves your machine unless you choose to share it.",
   },
 ];
 
 const workflow = [
-  {
-    step: "01",
-    icon: Terminal,
-    title: "Write or design",
-    desc: "Code in Python or JavaScript, or sketch your architecture visually and let DLWΛY generate the code.",
-  },
-  {
-    step: "02",
-    icon: Play,
-    title: "Train & inspect",
-    desc: "Run training on your GPU through the browser and watch metrics, resources, and estimates update live.",
-  },
-  {
-    step: "03",
-    icon: Rocket,
-    title: "Ship it",
-    desc: "Export quantized artifacts, browser bundles, or server wrappers — straight from the Deployment panel.",
-  },
+  { icon: Terminal, title: "Write or design", desc: "Code in Python or JavaScript, or sketch an architecture visually and let DLWΛY generate it." },
+  { icon: Play, title: "Train & inspect", desc: "Run training on your GPU through the browser and watch metrics update live." },
+  { icon: Rocket, title: "Ship it", desc: "Export quantized artifacts, browser bundles, or server wrappers from the Deployment panel." },
 ];
 
 const stats = [
@@ -95,144 +77,92 @@ const stats = [
   { value: "<1s", label: "From tab to workspace" },
 ];
 
-const techLogos = ["PyTorch", "TensorFlow", "Pyodide", "WebGPU", "Monaco", "WebAssembly"];
-
 export default function Home() {
   return (
     <div className="min-h-screen bg-background">
       <Navbar />
 
       {/* Hero */}
-      <section className="relative pt-36 pb-24 px-6 overflow-hidden">
-        <div className="absolute inset-0 bg-grid bg-grid-fade pointer-events-none" aria-hidden="true" />
+      <section className="relative pt-32 pb-20 px-6 overflow-hidden">
         <div className="container mx-auto relative">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6 }}
-            className="max-w-3xl mx-auto text-center"
-          >
-            <div className="flex items-center justify-center gap-3 mb-8">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-primary/10 text-primary border border-primary/20">
+          <div className="grid lg:grid-cols-2 gap-12 items-center">
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.6 }}
+            >
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-primary/10 text-primary border border-primary/20 mb-6">
                 <Sparkles className="h-3 w-3" /> Introducing DLWΛY
               </span>
-              <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-muted text-muted-foreground border border-border">
-                <Cpu className="h-3 w-3" /> WebGPU ready
-              </span>
-            </div>
 
-            <h1 className="font-display text-5xl md:text-6xl lg:text-7xl font-bold tracking-tight mb-6 leading-[1.05]">
-              Deep learning,{" "}
-              <span className="gradient-text">your way.</span>
-            </h1>
+              <h1 className="font-display text-4xl md:text-5xl lg:text-6xl font-bold tracking-tight mb-5 leading-[1.08]">
+                Deep learning,{" "}
+                <span className="gradient-text">your way.</span>
+              </h1>
 
-            <p className="text-lg md:text-xl text-muted-foreground mb-10 max-w-2xl mx-auto leading-relaxed">
-              DLWΛY is a professional-grade ML workspace that lives in your browser.
-              Write code, design architectures, train on GPU, and ship models — with zero setup.
-            </p>
+              <p className="text-lg text-muted-foreground mb-8 leading-relaxed max-w-lg">
+                A professional-grade ML workspace that lives in your browser: write code,
+                design architectures, train on GPU, ship models.
+              </p>
 
-            <div className="flex flex-wrap items-center justify-center gap-4 mb-8">
-              <Link href="/studio">
-                <Button size="lg" className="gap-2 h-12 px-7 text-base glow-primary">
-                  Open the Studio <ArrowRight className="h-4 w-4" />
-                </Button>
-              </Link>
-              <Link href="/docs">
-                <Button size="lg" variant="outline" className="gap-2 h-12 px-7 text-base">
-                  Read the docs
-                </Button>
-              </Link>
-            </div>
+              <div className="flex flex-wrap items-center gap-4">
+                <Link href="/studio">
+                  <Button size="lg" className="gap-2 h-12 px-7 text-base">
+                    Open Studio <ArrowRight className="h-4 w-4" />
+                  </Button>
+                </Link>
+                <Link href="/docs">
+                  <Button size="lg" variant="outline" className="gap-2 h-12 px-7 text-base">
+                    Read the docs
+                  </Button>
+                </Link>
+              </div>
+            </motion.div>
 
-            <p className="text-sm text-muted-foreground">
-              Free for trial · No account required · Your code never leaves your machine
-            </p>
-          </motion.div>
-
-          {/* IDE preview */}
-          <motion.div
-            initial={{ opacity: 0, y: 32 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.7, delay: 0.2 }}
-            className="relative max-w-4xl mx-auto mt-16 cursor-pointer select-none"
-          >
-            <div
-              className="absolute -inset-x-8 -top-8 h-40 bg-gradient-to-r from-primary/20 via-accent/20 to-primary/20 blur-3xl pointer-events-none"
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.8, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
+              className="relative aspect-[640/440] w-full"
               aria-hidden="true"
-            />
-            <div className="relative rounded-xl border border-border bg-card overflow-hidden shadow-2xl">
-              <div className="flex items-center gap-2 px-4 py-3 border-b border-border bg-muted/50">
-                <div className="flex gap-1.5" aria-hidden="true">
-                  <div className="h-3 w-3 rounded-full bg-destructive/50" />
-                  <div className="h-3 w-3 rounded-full bg-yellow-500/50" />
-                  <div className="h-3 w-3 rounded-full bg-success/50" />
-                </div>
-                <span className="text-xs text-muted-foreground font-mono ml-2">train_model.py — DLWΛY Studio</span>
-              </div>
-              <div className="p-5 font-mono text-sm leading-relaxed overflow-hidden max-h-[420px] text-left">
-                {codePreview.split("\n").map((line, i) => (
-                  <div key={i} className="flex">
-                    <span className="text-muted-foreground/50 w-8 text-right mr-4 select-none text-xs leading-relaxed">
-                      {i + 1}
-                    </span>
-                    <span className={
-                      line.includes("import") || line.includes("from")
-                        ? "text-accent"
-                        : line.includes("class") || line.includes("def")
-                        ? "text-primary"
-                        : line.includes("nn.") || line.includes("torch.")
-                        ? "text-accent"
-                        : line.includes("#")
-                        ? "text-muted-foreground"
-                        : "text-foreground"
-                    }>
-                      {line || " "}
-                    </span>
-                  </div>
-                ))}
-                <div className="flex items-center mt-1">
-                  <span className="text-muted-foreground/50 w-8 text-right mr-4 select-none text-xs">
-                    {codePreview.split("\n").length + 1}
-                  </span>
-                  <span className="w-2 h-5 bg-primary animate-blink" />
-                </div>
-              </div>
-            </div>
-          </motion.div>
+            >
+              <NeuralNetworkScene className="absolute inset-0 h-full w-full" />
+            </motion.div>
+          </div>
         </div>
       </section>
 
-      {/* Tech row */}
+      {/* Trust strip — real tech logos, directly under the hero */}
       <section className="py-10 border-y border-border bg-muted/30">
         <div className="container mx-auto px-6">
           <p className="text-center text-xs font-medium uppercase tracking-widest text-muted-foreground/70 mb-6">
             Built on the technologies you already trust
           </p>
-          <div className="flex flex-wrap items-center justify-center gap-8 md:gap-14">
-            {techLogos.map((name) => (
-              <span key={name} className="font-display text-sm font-medium text-muted-foreground/70 tracking-wide">
-                {name}
-              </span>
+          <div className="flex flex-wrap items-center justify-center gap-x-12 gap-y-6">
+            {techLogos.map((t) => (
+              <div key={t.slug} className="flex items-center gap-2 text-muted-foreground/70" title={t.label}>
+                <TechLogo slug={t.slug} className="h-5 w-5" />
+                <span className="text-sm font-medium">{t.label}</span>
+              </div>
             ))}
           </div>
         </div>
       </section>
 
-      {/* Features */}
-      <section id="features" className="py-28 px-6">
+      {/* Features — bento grid, not a repeated card row */}
+      <section id="features" className="py-24 px-6">
         <div className="container mx-auto">
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true }}
-            className="max-w-2xl mb-16"
+            className="max-w-2xl mb-12"
           >
             <h2 className="font-display text-3xl md:text-4xl font-bold tracking-tight mb-4">
               The whole ML workflow, one tab
             </h2>
             <p className="text-lg text-muted-foreground leading-relaxed">
-              From raw data to a deployed model — DLWΛY replaces the notebook, the IDE,
-              the dashboard, and the deploy script.
+              DLWΛY replaces the notebook, the IDE, the dashboard, and the deploy script.
             </p>
           </motion.div>
 
@@ -243,22 +173,21 @@ export default function Home() {
                 initial={{ opacity: 0, y: 20 }}
                 whileInView={{ opacity: 1, y: 0 }}
                 viewport={{ once: true }}
-                transition={{ delay: i * 0.07 }}
+                transition={{ delay: i * 0.06 }}
+                className="rounded-xl border border-border/80 bg-card p-6 hover:border-primary/40 transition-colors"
               >
-                <Card className="p-6 h-full border-border/80 hover:border-primary/40 transition-colors group">
-                  <div className="h-11 w-11 rounded-lg bg-primary/10 flex items-center justify-center mb-5 group-hover:bg-primary/15 transition-colors">
-                    <f.icon className="h-5 w-5 text-primary" />
-                  </div>
-                  <h3 className="text-base font-semibold mb-2">{f.title}</h3>
-                  <p className="text-sm text-muted-foreground leading-relaxed">{f.desc}</p>
-                </Card>
+                <div className="h-11 w-11 rounded-lg bg-primary/10 flex items-center justify-center mb-5">
+                  <f.icon className="h-5 w-5 text-primary" />
+                </div>
+                <h3 className="text-base font-semibold mb-2">{f.title}</h3>
+                <p className="text-sm text-muted-foreground leading-relaxed">{f.desc}</p>
               </motion.div>
             ))}
           </div>
         </div>
       </section>
 
-      {/* Workflow */}
+      {/* Workflow — connected steps, not another card row */}
       <section className="py-24 px-6 bg-muted/30 border-y border-border">
         <div className="container mx-auto">
           <div className="max-w-2xl mb-16">
@@ -270,23 +199,24 @@ export default function Home() {
             </p>
           </div>
 
-          <div className="grid md:grid-cols-3 gap-6">
+          <div className="relative grid md:grid-cols-3 gap-10 md:gap-6">
+            <div
+              className="hidden md:block absolute top-7 left-[16.5%] right-[16.5%] h-px bg-border"
+              aria-hidden="true"
+            />
             {workflow.map((w, i) => (
               <motion.div
-                key={w.step}
+                key={w.title}
                 initial={{ opacity: 0, y: 20 }}
                 whileInView={{ opacity: 1, y: 0 }}
                 viewport={{ once: true }}
                 transition={{ delay: i * 0.1 }}
-                className="relative rounded-xl border border-border bg-card p-6"
+                className="relative text-center md:text-left"
               >
-                <span className="font-mono text-xs text-primary font-semibold">{w.step}</span>
-                <div className="flex items-center gap-3 mt-4 mb-3">
-                  <div className="h-9 w-9 rounded-lg bg-primary/10 flex items-center justify-center">
-                    <w.icon className="h-4 w-4 text-primary" />
-                  </div>
-                  <h3 className="font-semibold">{w.title}</h3>
+                <div className="relative z-10 h-14 w-14 mx-auto md:mx-0 rounded-full bg-background border border-border flex items-center justify-center mb-4">
+                  <w.icon className="h-5 w-5 text-primary" />
                 </div>
+                <h3 className="font-semibold mb-2">{w.title}</h3>
                 <p className="text-sm text-muted-foreground leading-relaxed">{w.desc}</p>
               </motion.div>
             ))}
@@ -312,20 +242,18 @@ export default function Home() {
       <section className="pb-28 px-6">
         <div className="container mx-auto">
           <div className="relative rounded-2xl border border-border overflow-hidden">
-            <div className="absolute inset-0 gradient-brand opacity-[0.07]" aria-hidden="true" />
-            <div className="absolute inset-0 bg-grid bg-grid-fade pointer-events-none" aria-hidden="true" />
+            <div className="absolute inset-0 gradient-brand opacity-[0.06]" aria-hidden="true" />
             <div className="relative px-8 py-20 text-center">
-              <Workflow className="h-8 w-8 text-primary mx-auto mb-6" aria-hidden="true" />
               <h2 className="font-display text-3xl md:text-4xl font-bold tracking-tight mb-4">
                 Find your way in.
               </h2>
               <p className="text-muted-foreground mb-10 max-w-md mx-auto text-lg">
-                The Studio is one click away — no signup, no download, no GPU queue.
+                Start free. The Studio is one click away.
               </p>
               <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
                 <Link href="/studio">
-                  <Button size="lg" className="h-12 px-8 text-base gap-2 glow-primary">
-                    Launch DLWΛY Studio <ArrowRight className="h-4 w-4" />
+                  <Button size="lg" className="h-12 px-8 text-base gap-2">
+                    Open Studio <ArrowRight className="h-4 w-4" />
                   </Button>
                 </Link>
                 <Link href="/tutorials">
@@ -342,4 +270,4 @@ export default function Home() {
       <Footer />
     </div>
   );
-};
+}

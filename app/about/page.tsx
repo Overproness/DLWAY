@@ -7,8 +7,7 @@ import { Button } from "@/components/ui/button";
 import { motion } from "framer-motion";
 import Link from "next/link";
 import {
-  Users, Target, Lightbulb, Globe, ArrowRight, Sparkles,
-  Cpu, Zap, Code, BarChart3, Boxes, Rocket
+  Target, Lightbulb, Users, Globe, ArrowRight, Sparkles,
 } from "lucide-react";
 
 const team = [
@@ -27,19 +26,10 @@ const team = [
 ];
 
 const values = [
-  { icon: Target, title: "Mission-Driven", desc: "We're on a mission to democratize AI development by removing infrastructure barriers that hold back innovation." },
-  { icon: Lightbulb, title: "Innovation First", desc: "Pushing browser-based ML capabilities to their absolute limits — from WebGPU training to in-browser model deployment." },
-  { icon: Users, title: "Community-Centric", desc: "Built with and for the open-source ML community. Every feature is shaped by real developer feedback." },
-  { icon: Globe, title: "Accessible Globally", desc: "Train, fine-tune, and deploy models from any device, anywhere in the world." },
-];
-
-const capabilities = [
-  { icon: Code, title: "Browser IDE", desc: "Full-featured code editor with Python & JS runtimes" },
-  { icon: Boxes, title: "Visual Model Builder", desc: "Drag-and-drop neural network architecture design" },
-  { icon: BarChart3, title: "Data Visualization", desc: "Tableau-style dashboards with interactive charts" },
-  { icon: Cpu, title: "GPU Acceleration", desc: "WebGPU-powered training at near-native speeds" },
-  { icon: Zap, title: "Instant Deployment", desc: "Export and deploy models as static web apps" },
-  { icon: Rocket, title: "Live Inference", desc: "Run Transformers.js models directly in the browser" },
+  { icon: Target, label: "Mission-driven" },
+  { icon: Lightbulb, label: "Innovation first" },
+  { icon: Users, label: "Community-centric" },
+  { icon: Globe, label: "Accessible globally" },
 ];
 
 const milestones = [
@@ -52,7 +42,7 @@ const About = () => (
     <Navbar />
 
     {/* Hero */}
-    <section className="pt-32 pb-20 px-6">
+    <section className="pt-32 pb-16 px-6">
       <div className="container mx-auto max-w-5xl">
         <motion.div
           initial={{ opacity: 0, y: 20 }}
@@ -68,22 +58,33 @@ const About = () => (
             Building the future of{" "}
             <span className="gradient-text">AI development.</span>
           </h1>
-          <p className="text-lg md:text-xl text-muted-foreground leading-relaxed max-w-3xl mb-8">
-            We believe experimenting with AI shouldn't require complex setup, expensive infrastructure,
-            or hours spent configuring tools. DLWΛY makes machine learning workflows accessible directly
-            from the browser while leveraging modern computing resources behind the scenes.
+          <p className="text-lg md:text-xl text-muted-foreground leading-relaxed max-w-3xl mb-10">
+            We believe experimenting with AI shouldn&apos;t require complex setup, expensive
+            infrastructure, or hours spent configuring tools. DLWΛY makes machine learning
+            workflows accessible directly from the browser while leveraging modern computing
+            resources behind the scenes.
           </p>
+
+          <div className="flex flex-wrap items-center gap-x-10 gap-y-4 mb-10 pb-10 border-b border-border">
+            {values.map((v) => (
+              <div key={v.label} className="flex items-center gap-2.5 text-sm text-muted-foreground">
+                <v.icon className="h-4 w-4 text-primary" />
+                {v.label}
+              </div>
+            ))}
+          </div>
+
           <Link href="/studio">
-            <Button size="lg" className="bg-primary text-primary-foreground hover:bg-primary/90 gap-2 h-12 px-6">
-              Try DLWΛY Free <ArrowRight className="h-4 w-4" />
+            <Button size="lg" className="gap-2 h-12 px-6">
+              Open Studio <ArrowRight className="h-4 w-4" />
             </Button>
           </Link>
         </motion.div>
       </div>
     </section>
 
-    {/* Values */}
-    <section className="py-24 px-6 bg-muted/30 border-y border-border">
+    {/* Team — surfaced early, real founders */}
+    <section className="py-20 px-6 bg-muted/30 border-y border-border">
       <div className="container mx-auto max-w-5xl">
         <motion.div
           initial={{ opacity: 0, y: 20 }}
@@ -91,66 +92,31 @@ const About = () => (
           viewport={{ once: true }}
           className="mb-12"
         >
-          <h2 className="text-3xl md:text-4xl font-bold mb-4">Our Values</h2>
+          <h2 className="text-3xl md:text-4xl font-bold mb-4">The Team</h2>
           <p className="text-muted-foreground max-w-2xl">
-            The principles that drive everything we build.
+            Two students passionate about AI and software development, building the tools we wish we had.
           </p>
         </motion.div>
         <div className="grid md:grid-cols-2 gap-6">
-          {values.map((v, i) => (
+          {team.map((t, i) => (
             <motion.div
-              key={v.title}
+              key={t.name}
               initial={{ opacity: 0, y: 20 }}
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true }}
               transition={{ delay: i * 0.1 }}
             >
-              <Card className="p-6 h-full hover:border-primary/30 transition-colors group">
-                <div className="flex gap-4">
-                  <div className="h-12 w-12 rounded-lg bg-primary/10 flex items-center justify-center shrink-0 group-hover:bg-primary/20 transition-colors">
-                    <v.icon className="h-6 w-6 text-primary" />
+              <Card className="p-7 hover:border-primary/30 transition-colors">
+                <div className="flex items-start gap-4">
+                  <div className="h-16 w-16 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
+                    <span className="text-primary font-bold text-xl">{t.initials}</span>
                   </div>
                   <div>
-                    <h3 className="text-lg font-semibold mb-2">{v.title}</h3>
-                    <p className="text-sm text-muted-foreground leading-relaxed">{v.desc}</p>
+                    <h3 className="text-lg font-semibold">{t.name}</h3>
+                    <p className="text-sm text-primary font-medium mb-2">{t.role}</p>
+                    <p className="text-sm text-muted-foreground leading-relaxed">{t.bg}</p>
                   </div>
                 </div>
-              </Card>
-            </motion.div>
-          ))}
-        </div>
-      </div>
-    </section>
-
-    {/* Capabilities */}
-    <section className="py-24 px-6">
-      <div className="container mx-auto max-w-5xl">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          className="mb-12"
-        >
-          <h2 className="text-3xl md:text-4xl font-bold mb-4">What we've built</h2>
-          <p className="text-muted-foreground max-w-2xl">
-            A complete AI/ML development environment — no downloads, no configuration, no cost.
-          </p>
-        </motion.div>
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
-          {capabilities.map((c, i) => (
-            <motion.div
-              key={c.title}
-              initial={{ opacity: 0, y: 20 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true }}
-              transition={{ delay: i * 0.08 }}
-            >
-              <Card className="p-5 hover:border-primary/30 transition-colors group">
-                <div className="h-10 w-10 rounded-lg bg-primary/10 flex items-center justify-center mb-3 group-hover:bg-primary/20 transition-colors">
-                  <c.icon className="h-5 w-5 text-primary" />
-                </div>
-                <h3 className="font-semibold mb-1">{c.title}</h3>
-                <p className="text-sm text-muted-foreground">{c.desc}</p>
               </Card>
             </motion.div>
           ))}
@@ -159,7 +125,7 @@ const About = () => (
     </section>
 
     {/* Timeline */}
-    <section className="py-24 px-6 bg-muted/30 border-y border-border">
+    <section className="py-24 px-6">
       <div className="container mx-auto max-w-3xl">
         <motion.div
           initial={{ opacity: 0, y: 20 }}
@@ -194,47 +160,6 @@ const About = () => (
       </div>
     </section>
 
-    {/* Team */}
-    <section className="py-24 px-6">
-      <div className="container mx-auto max-w-5xl">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          className="mb-12"
-        >
-          <h2 className="text-3xl md:text-4xl font-bold mb-4">The Team</h2>
-          <p className="text-muted-foreground max-w-2xl">
-            Two students passionate about AI and software development, building the tools we wish we had.
-          </p>
-        </motion.div>
-        <div className="grid md:grid-cols-2 gap-6">
-          {team.map((t, i) => (
-            <motion.div
-              key={t.name}
-              initial={{ opacity: 0, y: 20 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true }}
-              transition={{ delay: i * 0.1 }}
-            >
-              <Card className="p-6 hover:border-primary/30 transition-colors">
-                <div className="flex items-start gap-4">
-                  <div className="h-14 w-14 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
-                    <span className="text-primary font-bold text-lg">{t.initials}</span>
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-semibold">{t.name}</h3>
-                    <p className="text-sm text-primary font-medium mb-2">{t.role}</p>
-                    <p className="text-sm text-muted-foreground leading-relaxed">{t.bg}</p>
-                  </div>
-                </div>
-              </Card>
-            </motion.div>
-          ))}
-        </div>
-      </div>
-    </section>
-
     {/* CTA */}
     <section className="py-24 px-6 bg-muted/30 border-t border-border">
       <div className="container mx-auto text-center max-w-2xl">
@@ -242,12 +167,12 @@ const About = () => (
           Ready to build with us?
         </h2>
         <p className="text-muted-foreground mb-8">
-          Try DLWΛY for free. Start building your next model in seconds.
+          Start building your next model in seconds, free.
         </p>
         <div className="flex flex-wrap items-center justify-center gap-4">
           <Link href="/studio">
-            <Button size="lg" className="bg-primary text-primary-foreground hover:bg-primary/90 gap-2 h-12 px-6">
-              Open DLWΛY <ArrowRight className="h-4 w-4" />
+            <Button size="lg" className="gap-2 h-12 px-6">
+              Open Studio <ArrowRight className="h-4 w-4" />
             </Button>
           </Link>
           <Link href="/docs">

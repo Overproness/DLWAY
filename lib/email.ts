@@ -75,6 +75,38 @@ export async function sendPasswordResetEmail(
   );
 }
 
+export async function sendContactMessage(fields: {
+  name: string;
+  email: string;
+  subject: string;
+  message: string;
+}): Promise<void> {
+  const to = process.env.CONTACT_INBOX || transport?.from || "hello@dlway.dev";
+  await send(
+    to,
+    `[Contact] ${fields.subject} — ${fields.name}`,
+    `<div style="font-family:Inter,system-ui,sans-serif;max-width:560px;margin:0 auto">
+      <h1 style="font-size:20px;font-weight:700;color:#6c5ce7">New contact message</h1>
+      <p style="font-size:14px;color:#333"><strong>From:</strong> ${fields.name} (${fields.email})</p>
+      <p style="font-size:14px;color:#333"><strong>Subject:</strong> ${fields.subject}</p>
+      <p style="font-size:14px;color:#333;white-space:pre-wrap;border-top:1px solid #eee;padding-top:12px;margin-top:12px">${fields.message}</p>
+    </div>`,
+  );
+}
+
+export async function sendWaitlistNotification(email: string, plan: string): Promise<void> {
+  const to = process.env.CONTACT_INBOX || transport?.from || "hello@dlway.dev";
+  await send(
+    to,
+    `[Waitlist] ${plan} plan — ${email}`,
+    `<div style="font-family:Inter,system-ui,sans-serif;max-width:480px;margin:0 auto">
+      <h1 style="font-size:20px;font-weight:700;color:#6c5ce7">New waitlist signup</h1>
+      <p style="font-size:14px;color:#333"><strong>Email:</strong> ${email}</p>
+      <p style="font-size:14px;color:#333"><strong>Plan:</strong> ${plan}</p>
+    </div>`,
+  );
+}
+
 export async function sendTwoFactorCode(
   email: string,
   code: string,

@@ -6,10 +6,7 @@ import version from "@/public/version.json";
 
 const footerLinks = {
   Product: [
-    { label: "Code Editor", href: "/studio" },
-    { label: "Model Builder", href: "/studio" },
-    { label: "Data Hub", href: "/studio" },
-    { label: "Deployment", href: "/studio" },
+    { label: "Studio", href: "/studio" },
   ],
   Resources: [
     { label: "Documentation", href: "/docs" },

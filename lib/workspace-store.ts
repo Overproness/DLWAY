@@ -149,3 +149,35 @@ export function subscribeModelArtifact(
 export function requestModelArtifact(path: string) {
   window.dispatchEvent(new CustomEvent("studio:requestModelArtifact", { detail: { path } }));
 }
+
+// ── Disk handles for a second, independent TF.js run (Fine-Tune view) ──────
+// Fine-Tune owns its own useTFJS() worker instance (so it can wire its own
+// onMetrics callback into a live chart independent of whichever tab is
+// active) but — like every other module — has no access to the real
+// FileSystemDirectoryHandle, which only CodeEditor holds. Request/response
+// via a same-realm CustomEvent works here (unlike a cross-worker postMessage,
+// a CustomEvent's `detail` is just a plain object reference, so the real
+// handle object passes through untouched) and mirrors requestModelArtifact's
+// shape above.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export interface WorkspaceDiskHandles { modelsDirHandle: any; checkpointsDirHandle: any }
+
+let diskHandlesSnapshot: WorkspaceDiskHandles | null = null;
+const diskHandlesListeners = new Set<(handles: WorkspaceDiskHandles | null) => void>();
+
+export function publishDiskHandles(handles: WorkspaceDiskHandles | null) {
+  diskHandlesSnapshot = handles;
+  diskHandlesListeners.forEach((l) => l(diskHandlesSnapshot));
+}
+
+export function subscribeDiskHandles(
+  fn: (handles: WorkspaceDiskHandles | null) => void,
+): () => void {
+  diskHandlesListeners.add(fn);
+  return () => diskHandlesListeners.delete(fn);
+}
+
+/** Ask the editor (sole disk-access owner) for the project's models/checkpoints directory handles. */
+export function requestDiskHandles() {
+  window.dispatchEvent(new CustomEvent("studio:requestDiskHandles"));
+}

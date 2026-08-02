@@ -52,7 +52,8 @@ export type ProjectAssetModule =
   | "modelBuilder"
   | "code"
   | "deployment"
-  | "git";
+  | "git"
+  | "fineTune";
 
 export type ProjectAssetStatus =
   | "draft"

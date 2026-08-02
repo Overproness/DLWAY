@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { Badge } from "@/components/ui/badge";
-import { Clock, ChevronRight, BookOpen, Search } from "lucide-react";
+import { Clock, ChevronRight, ArrowLeft, BookOpen, Search } from "lucide-react";
 
 interface Tutorial {
   id: string;
@@ -80,7 +80,7 @@ for epoch in range(10):
 \`\`\`
 
 ### Step 4: Evaluate
-Run the model on the test set and see your accuracy — typically 98%+ after 10 epochs.
+Run the model on the test set and see your accuracy, typically 98%+ after 10 epochs.
 
 ### Next Steps
 - Try changing the hidden layer sizes
@@ -96,7 +96,7 @@ Run the model on the test set and see your accuracy — typically 98%+ after 10 
     description: "Get familiar with the PyTorch API within the browser-based DLWΛY environment powered by Pyodide.",
     content: `## Intro to PyTorch in DLWΛY
 
-DLWΛY runs PyTorch via Pyodide — a full Python runtime in the browser. This tutorial walks you through the basics.
+DLWΛY runs PyTorch via Pyodide, a full Python runtime in the browser. This tutorial walks you through the basics.
 
 ### Tensors
 
@@ -369,7 +369,7 @@ export default function Tutorials() {
                 onClick={() => setSelectedTutorial(null)}
                 className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground mb-6 transition-colors"
               >
-                ← Back to tutorials
+                <ArrowLeft className="h-3.5 w-3.5" /> Back to tutorials
               </button>
               <div className="flex items-center gap-3 mb-2">
                 <span className="text-xs text-muted-foreground">{selectedTutorial.category}</span>

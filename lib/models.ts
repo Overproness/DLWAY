@@ -177,6 +177,57 @@ export const DatabaseConnection =
     DatabaseConnectionSchema,
   );
 
+// Single-doc-per-user credential for optional third-party integrations
+// (Kaggle dataset import, Hugging Face gated-model access) — a materially
+// simpler shape than IDatabaseConnection (many-per-user, named, engine-typed
+// connections), so one model with a `service` discriminator covers both
+// instead of two near-duplicate collections.
+export type ExternalCredentialServiceType = "kaggle" | "huggingface";
+
+export interface IExternalServiceCredential extends Document {
+  userId: string;
+  service: ExternalCredentialServiceType;
+  encryptedSecret: {
+    alg: string;
+    keyVersion: number;
+    iv: string;
+    tag: string;
+    ciphertext: string;
+  };
+  lastTestedAt?: Date | null;
+  lastTestStatus?: "ok" | "failed" | null;
+  lastTestMessage?: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const ExternalServiceCredentialSchema = new Schema<IExternalServiceCredential>(
+  {
+    userId: { type: String, required: true },
+    service: { type: String, required: true, enum: ["kaggle", "huggingface"] },
+    encryptedSecret: {
+      alg: { type: String, required: true },
+      keyVersion: { type: Number, required: true },
+      iv: { type: String, required: true },
+      tag: { type: String, required: true },
+      ciphertext: { type: String, required: true },
+    },
+    lastTestedAt: { type: Date, default: null },
+    lastTestStatus: { type: String, enum: ["ok", "failed", null], default: null },
+    lastTestMessage: { type: String, default: null },
+  },
+  { timestamps: true },
+);
+
+ExternalServiceCredentialSchema.index({ userId: 1, service: 1 }, { unique: true });
+
+export const ExternalServiceCredential =
+  mongoose.models.ExternalServiceCredential ??
+  mongoose.model<IExternalServiceCredential>(
+    "ExternalServiceCredential",
+    ExternalServiceCredentialSchema,
+  );
+
 // Records Stripe webhook event IDs we've already applied, so a retried
 // delivery (Stripe retries on anything but a 2xx, and the same event can
 // legitimately be delivered more than once) doesn't double-apply a plan

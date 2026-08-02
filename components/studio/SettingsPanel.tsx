@@ -23,6 +23,7 @@ import { streamRequest, NOOP_LOOP_CALLBACKS } from "@/lib/copilot/agent-loop";
 import { getWorkspace } from "@/lib/workspace-store";
 import { applyWorkspaceChangesAsync } from "@/lib/copilot/workspace-bridge";
 import { EditorSettingsCard } from "./settings/EditorSettingsCard";
+import { DataAnalysisCard } from "./settings/DataAnalysisCard";
 import { ThemeCard } from "./settings/ThemeCard";
 import { AIAssistantQuickSettingsCard } from "./settings/AIAssistantQuickSettingsCard";
 import { SourceControlSettingsCard } from "./settings/SourceControlSettingsCard";
@@ -237,6 +238,7 @@ export function SettingsPanel({
       <ScrollArea className="flex-1 bg-studio-bg">
         <div className="max-w-2xl mx-auto p-8 space-y-6">
           <EditorSettingsCard settings={settings} onSet={set} />
+          <DataAnalysisCard settings={settings} onSet={set} />
           <ThemeCard theme={theme} onSetTheme={setTheme} />
           <AIAssistantQuickSettingsCard settings={settings} onSet={set} />
           <SourceControlSettingsCard

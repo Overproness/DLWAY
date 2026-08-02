@@ -23,6 +23,7 @@ import {
   Rocket,
   Search,
   Settings,
+  SlidersHorizontal,
   // Puzzle, // Extensions module disabled — see ExtensionsView import below
   Sparkles,
   Sun,
@@ -31,6 +32,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
+import { motion } from "framer-motion";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 // Extensions module temporarily disabled — import { ExtensionsView } from "@/components/studio/Extensions";
 import { CommandPalette } from "@/components/studio/editor/CommandPalette";
@@ -112,6 +114,10 @@ const DeploymentView = memo(dynamic(
   () => import("@/components/studio/Deployment").then((m) => m.DeploymentView),
   { ssr: false, loading: ViewLoadingFallback },
 ));
+const FineTuneView = memo(dynamic(
+  () => import("@/components/studio/FineTune").then((m) => m.FineTuneView),
+  { ssr: false, loading: ViewLoadingFallback },
+));
 const AccountPanel = memo(dynamic(
   () => import("@/components/studio/AccountPanel").then((m) => m.AccountPanel),
   { ssr: false, loading: ViewLoadingFallback },
@@ -164,6 +170,7 @@ type StudioView =
   | "prepflow"
   | "dashboard"
   | "deploy"
+  | "finetune"
   | "user"
   | "settings"
   | "git"
@@ -183,6 +190,8 @@ export interface EditorSettings {
   renderLineHighlight: "none" | "gutter" | "line" | "all";
   formatOnPaste: boolean;
   formatOnSave: boolean;
+  /** Data Hub: how much automatic exploratory analysis to show when a dataset loads. */
+  edaMode: "off" | "quick" | "complete";
 }
 
 export interface EditorShortcut {
@@ -207,6 +216,7 @@ const DEFAULT_SETTINGS: EditorSettings = {
   renderLineHighlight: "line",
   formatOnPaste: true,
   formatOnSave: false,
+  edaMode: "quick",
 };
 
 const DEFAULT_SHORTCUTS: EditorShortcut[] = [
@@ -378,6 +388,7 @@ const sidebarIcons: { id: StudioView; icon: typeof Code; label: string }[] = [
   { id: "prepflow", icon: Workflow, label: "PrepFlow (Preprocessing)" },
   { id: "dashboard", icon: BarChart3, label: "Dashboard" },
   { id: "deploy", icon: Rocket, label: "Deployment" },
+  { id: "finetune", icon: SlidersHorizontal, label: "Fine-Tune" },
 ];
 
 // Every view is project-scoped except these three — Projects (how you open/create one),
@@ -1198,15 +1209,22 @@ const Studio = () => {
                         }}
                         disabled={disabled}
                         aria-label={disabledReason ?? item.label}
-                        className={`h-12 w-12 flex items-center justify-center rounded-lg transition-colors relative ${
+                        className={`h-12 w-12 flex items-center justify-center rounded-lg transition-colors relative active:scale-95 ${
                           activeView === item.id
-                            ? "text-studio-icon-active bg-primary/10 border-l-2 border-primary"
+                            ? "text-studio-icon-active"
                             : disabled
                               ? "text-studio-icon/40 cursor-not-allowed"
                               : "text-studio-icon hover:text-foreground hover:bg-muted"
                         }`}
                       >
-                        <item.icon className="h-6 w-6" />
+                        {activeView === item.id && (
+                          <motion.div
+                            layoutId="studio-sidebar-active"
+                            className="absolute inset-0 rounded-lg bg-primary/10 border-l-2 border-primary"
+                            transition={{ type: "spring", bounce: 0.15, duration: 0.4 }}
+                          />
+                        )}
+                        <item.icon className="h-6 w-6 relative z-10" />
                       </button>
                     );
                   })()}
@@ -1236,15 +1254,22 @@ const Studio = () => {
                       }}
                       disabled={projectGated}
                       aria-label={projectGated ? "Open a project first" : item.label}
-                      className={`h-12 w-12 flex items-center justify-center rounded-lg transition-colors ${
+                      className={`h-12 w-12 flex items-center justify-center rounded-lg transition-colors relative active:scale-95 ${
                         activeView === item.id
-                          ? "text-studio-icon-active bg-primary/10"
+                          ? "text-studio-icon-active"
                           : projectGated
                             ? "text-studio-icon/40 cursor-not-allowed"
                             : "text-studio-icon hover:text-foreground hover:bg-muted"
                       }`}
                     >
-                      <item.icon className="h-6 w-6" />
+                      {activeView === item.id && (
+                        <motion.div
+                          layoutId="studio-sidebar-active"
+                          className="absolute inset-0 rounded-lg bg-primary/10 border-l-2 border-primary"
+                          transition={{ type: "spring", bounce: 0.15, duration: 0.4 }}
+                        />
+                      )}
+                      <item.icon className="h-6 w-6 relative z-10" />
                     </button>
                   </TooltipTrigger>
                   <TooltipContent side="right" className="text-xs">
@@ -1316,6 +1341,7 @@ const Studio = () => {
               <DataHubView
                 dataRegistry={dataRegistry}
                 onDataRegistryChange={setDataRegistry}
+                edaMode={editorSettings.edaMode}
               />
             )}
           </div>
@@ -1344,6 +1370,12 @@ const Studio = () => {
             className="flex-1 flex-col overflow-hidden h-full"
           >
             {visitedViews.has("deploy") && <DeploymentView />}
+          </div>
+          <div
+            style={{ display: activeView === "finetune" ? "flex" : "none" }}
+            className="flex-1 flex-col overflow-hidden h-full"
+          >
+            {visitedViews.has("finetune") && <FineTuneView dataRegistry={dataRegistry} />}
           </div>
           <div
             style={{ display: activeView === "user" ? "flex" : "none" }}

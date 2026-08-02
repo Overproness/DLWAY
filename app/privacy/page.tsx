@@ -50,7 +50,7 @@ const sections = [
 
 **Protection of Rights:** We may disclose information where we believe it's necessary to investigate, prevent, or take action regarding illegal activities, fraud, or threats to the safety of any person.
 
-**Aggregated Data:** We may share aggregated, non-personally identifiable information publicly and with our partners — for example, we may share information publicly to show trends about the general use of DLWΛY.`,
+**Aggregated Data:** We may share aggregated, non-personally identifiable information publicly and with our partners. For example, we may share information publicly to show trends about the general use of DLWΛY.`,
   },
   {
     id: "security",
@@ -76,7 +76,7 @@ Despite our safeguards, no method of transmission over the Internet or electroni
 
 **Analytics Cookies:** We use analytics cookies to understand how visitors interact with DLWΛY. The information collected is aggregated and anonymous.
 
-**Preference Cookies:** These cookies allow DLWΛY to remember choices you make (such as your preferred theme — light or dark mode) and provide enhanced, personalized features.
+**Preference Cookies:** These cookies allow DLWΛY to remember choices you make (such as your preferred theme, light or dark mode) and provide enhanced, personalized features.
 
 **How to Control Cookies:** Most web browsers allow some control of most cookies through the browser settings. To find out more about cookies and how to manage them, visit www.aboutcookies.org.`,
   },

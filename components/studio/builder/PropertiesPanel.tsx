@@ -2,6 +2,7 @@
 
 import { memo } from "react";
 import { getLayerDef, type FieldDef } from "./layerRegistry";
+import { getLayerIcon } from "./layerIcons";
 import type { BuilderNodeData, SharedDataset } from "./BuilderCanvas";
 import type { LayerEstimate } from "./resourceEstimator";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -70,6 +71,7 @@ export const PropertiesPanel = memo(function PropertiesPanel({
 }: PropertiesPanelProps) {
   const def = getLayerDef(node.type);
   if (!def) return null;
+  const LayerIcon = getLayerIcon(def.type);
 
   const clamp = (field: FieldDef, val: number): number => {
     if (field.min !== undefined && val < field.min) return field.min;
@@ -102,8 +104,8 @@ export const PropertiesPanel = memo(function PropertiesPanel({
           {/* Layer info */}
           <div>
             <div className="flex items-center gap-2 mb-1">
-              <Badge className={`text-xs ${def.color}`}>
-                <span className="mr-1">{def.icon}</span> {def.label}
+              <Badge className={`text-xs gap-1 ${def.color}`}>
+                <LayerIcon className="h-3 w-3" /> {def.label}
               </Badge>
             </div>
             <div className="flex items-start gap-1 mt-1.5">

@@ -4,7 +4,7 @@ import type { ResourceStats } from "@/hooks/use-tfjs";
 import type { TFJSStatus } from "@/hooks/use-tfjs";
 import type { ModelEstimate } from "@/components/studio/builder/resourceEstimator";
 import { useGPUAdapter } from "@/hooks/use-gpu-adapter";
-import { Cpu, HardDrive, Activity, Layers, MemoryStick, MonitorSpeaker, Gauge } from "lucide-react";
+import { Cpu, HardDrive, Activity, Layers, MemoryStick, MonitorSpeaker, Gauge, AlertTriangle } from "lucide-react";
 import { LineChart, Line, ResponsiveContainer, YAxis } from "recharts";
 import { toast } from "sonner";
 
@@ -392,8 +392,9 @@ export function ResourceMonitor({
               <span className="font-mono text-foreground text-[10px]">{gpuAdapterInfo.description}</span>
             </div>
             {gpuWarning && (
-              <div className="pl-5">
-                <p className="text-[10px] text-warning leading-relaxed">⚠ {gpuWarning}</p>
+              <div className="pl-5 flex items-start gap-1.5">
+                <AlertTriangle className="h-3 w-3 text-warning shrink-0 mt-0.5" />
+                <p className="text-[10px] text-warning leading-relaxed">{gpuWarning}</p>
               </div>
             )}
           </>

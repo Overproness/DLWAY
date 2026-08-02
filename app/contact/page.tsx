@@ -19,10 +19,23 @@ export default function Contact() {
       return;
     }
     setSending(true);
-    await new Promise(r => setTimeout(r, 1200));
-    setSending(false);
-    toast.success("Message sent! We'll get back to you within 24 hours.");
-    setForm({ name: "", email: "", subject: "General", message: "" });
+    try {
+      const res = await fetch("/api/contact", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(form),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || "Failed to send message.");
+      }
+      toast.success("Message sent! We'll get back to you within 24 hours.");
+      setForm({ name: "", email: "", subject: "General", message: "" });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to send message.");
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
@@ -32,7 +45,7 @@ export default function Contact() {
         <div className="max-w-5xl mx-auto px-6">
           <div className="mb-12 text-center">
             <h1 className="font-display text-4xl font-bold tracking-tight mb-3">Get in Touch</h1>
-            <p className="text-muted-foreground">Have a question, idea, or partnership in mind? We'd love to hear from you.</p>
+            <p className="text-muted-foreground">Have a question, idea, or partnership in mind? We&apos;d love to hear from you.</p>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-5 gap-8">
