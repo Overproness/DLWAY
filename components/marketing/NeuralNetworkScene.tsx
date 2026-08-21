@@ -10,18 +10,26 @@ interface NeuralNetworkSceneProps {
   className?: string;
 }
 
-// Feed-forward layer sizes, left (input) to right (output) — same reading
-// order as the original flat SVG diagram, just laid out with real depth now.
+// Feed-forward layer sizes, left (input) to right (output).
 const LAYER_SIZES = [4, 6, 6, 6, 3];
-const SPREAD_X = 3.2;
-const SPREAD_Y = 1.25;
-const DEPTH_JITTER = 0.9;
-const PULSE_COUNT = 9;
-// Full bipartite connectivity between adjacent layers (28 nodes -> 114 edges)
-// read as a tangled hairball once tilted in 3D. Connecting each node to only
-// its nearest neighbors by y-position keeps the "layers of a network" shape
-// legible instead.
-const NEAREST_K = 2;
+const X_SPAN = 5.6;
+const LAYER_Y_SPAN = 2.7;
+const NODE_Y_JITTER = 0.18;
+// Real depth per layer (not just a hairline z-jitter) — this is what makes
+// each layer read as a volume of nodes rather than a flat vertical line, so
+// rotation actually reveals nodes passing in front of / behind one another.
+const LAYER_Z_JITTER = 1.2;
+const NODE_RADIUS = 0.17;
+const CAMERA_Z = 8.8;
+const CAMERA_FOV = 44;
+// A fixed three-quarter starting angle so the very first frame already shows
+// depth (near layer larger, far layer smaller) instead of a flat head-on
+// view — the old scene only revealed its 3D-ness after idle rotation had
+// drifted for a while.
+const BASE_ROTATION = { x: -0.16, y: -0.42 };
+const IDLE_SPIN_SPEED = 0.05; // rad/s — one slow revolution roughly every two minutes
+const PULSE_COUNT = 8;
+const SEED = 20260818;
 
 interface NetNode {
   x: number;
@@ -35,6 +43,14 @@ interface NetEdge {
   b: NetNode;
 }
 
+interface PulseState {
+  path: NetNode[];
+  segment: number;
+  t: number;
+  speed: number;
+  pause: number;
+}
+
 /** Deterministic PRNG (Park-Miller) so the layout is stable across remounts/StrictMode's double-invoke. */
 function makeRng(seed: number) {
   let s = seed % 2147483647;
@@ -45,51 +61,44 @@ function makeRng(seed: number) {
   };
 }
 
-function buildNetwork(): { nodes: NetNode[]; edges: NetEdge[] } {
-  const rng = makeRng(20260802);
-  const nodes: NetNode[] = [];
-  const layers: NetNode[][] = [];
-
-  LAYER_SIZES.forEach((count, li) => {
-    const x = -SPREAD_X + (li * (SPREAD_X * 2)) / (LAYER_SIZES.length - 1);
-    const gap = (SPREAD_Y * 2) / (count + 1);
-    const layerNodes: NetNode[] = [];
-    for (let i = 0; i < count; i++) {
-      const y = -SPREAD_Y + gap * (i + 1);
-      const z = (rng() - 0.5) * DEPTH_JITTER;
-      const node: NetNode = { x, y, z, layer: li };
-      nodes.push(node);
-      layerNodes.push(node);
-    }
-    layers.push(layerNodes);
+function buildNetwork() {
+  const rng = makeRng(SEED);
+  const layers: NetNode[][] = LAYER_SIZES.map((count, li) => {
+    const x = -X_SPAN / 2 + (li * X_SPAN) / (LAYER_SIZES.length - 1);
+    const gap = LAYER_Y_SPAN / (count + 1);
+    return Array.from({ length: count }, (_, i) => ({
+      x,
+      y: -LAYER_Y_SPAN / 2 + gap * (i + 1) + (rng() - 0.5) * NODE_Y_JITTER,
+      z: (rng() - 0.5) * LAYER_Z_JITTER,
+      layer: li,
+    }));
   });
+  const nodes = layers.flat();
 
+  // Full bipartite connectivity between adjacent layers — a dense, all-to-all
+  // mesh is what reads as "a neural network" at a glance. Sparser wiring
+  // (e.g. nearest-neighbor only) looks like an arbitrary scatter of lines.
   const edges: NetEdge[] = [];
   for (let li = 0; li < layers.length - 1; li++) {
-    const from = layers[li];
-    const to = layers[li + 1];
-    for (const a of from) {
-      const nearest = [...to]
-        .sort((n1, n2) => Math.abs(n1.y - a.y) - Math.abs(n2.y - a.y))
-        .slice(0, Math.min(NEAREST_K, to.length));
-      for (const b of nearest) edges.push({ a, b });
+    for (const a of layers[li]) {
+      for (const b of layers[li + 1]) edges.push({ a, b });
     }
   }
-  return { nodes, edges };
+  return { nodes, edges, layers };
 }
 
-function parseHslVar(raw: string): THREE.Color {
-  const parts = raw.trim().split(/\s+/).map((v) => parseFloat(v));
-  const [h, s, l] = [parts[0] || 0, parts[1] || 0, parts[2] || 0];
-  return new THREE.Color().setHSL(h / 360, s / 100, l / 100);
-}
-
-function readThemeColors() {
-  const styles = getComputedStyle(document.documentElement);
-  const primary = parseHslVar(styles.getPropertyValue("--primary"));
-  const accent = parseHslVar(styles.getPropertyValue("--accent"));
-  const background = parseHslVar(styles.getPropertyValue("--background"));
-  return { primary, accent, background };
+/**
+ * Reads a `H S% L%` CSS custom property and returns it as a THREE.Color.
+ * Explicitly tags the input as sRGB: three.js's Color.setStyle() otherwise
+ * resolves it against ColorManagement.workingColorSpace, which silently
+ * shifts CSS-authored HSL triples (this is what made the previous version's
+ * "match the page background" clear color render as a mismatched gray box
+ * instead of true black).
+ */
+function readCssColor(name: string): THREE.Color {
+  const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const [h, s, l] = raw.split(/\s+/);
+  return new THREE.Color().setStyle(`hsl(${h}, ${s}, ${l})`, THREE.SRGBColorSpace);
 }
 
 let cachedGlowTexture: THREE.Texture | null = null;
@@ -112,18 +121,13 @@ function getGlowTexture(): THREE.Texture {
   return cachedGlowTexture;
 }
 
-interface PulseState {
-  edgeIndex: number;
-  t: number;
-  speed: number;
-  delay: number;
-}
-
 /**
- * Interactive 3D feed-forward network — replaces the old flat SVG diagram.
- * Pointer parallax tilts the network, data pulses travel along its edges
- * continuously, and depth fog sells real 3D rather than a flat illustration.
- * Falls back to the original static SVG when WebGL is unavailable, and
+ * Interactive 3D feed-forward network. Instanced, lit icosahedron nodes give
+ * real shading/occlusion as the network slowly rotates, a full bipartite
+ * edge mesh reads unambiguously as "a neural network", and pulses travel one
+ * complete input -> output path (hopping layer to layer) rather than
+ * teleporting along a single edge, so the motion reads as a forward pass.
+ * Falls back to the static SVG diagram when WebGL is unavailable, and
  * renders one still frame (no rAF loop, no pointer tracking) under
  * prefers-reduced-motion.
  */
@@ -131,54 +135,86 @@ export function NeuralNetworkScene({ className }: NeuralNetworkSceneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const reduceMotion = useReducedMotion();
   const { resolvedTheme } = useTheme();
-  const [unsupported, setUnsupported] = useState(false);
+  // Lazy-probed once at mount, synchronously, rather than discovered inside
+  // the setup effect — setting state from inside an effect body (vs. an
+  // event/subscription callback) triggers an extra cascading render.
+  const [unsupported] = useState(() => {
+    if (typeof document === "undefined") return false;
+    const probe = document.createElement("canvas");
+    return !(probe.getContext("webgl2") || probe.getContext("webgl"));
+  });
 
   useEffect(() => {
+    if (unsupported) return;
     const container = containerRef.current;
     if (!container) return;
     // Re-bound as a fresh const so TS keeps it narrowed to non-null inside the
     // nested resize/pointermove closures below (unlike containerRef.current).
     const el: HTMLDivElement = container;
 
-    let renderer: THREE.WebGLRenderer;
-    try {
-      // alpha:true + additive blending is a known combination for producing
-      // dark compositing artifacts where the browser blends the transparent
-      // WebGL canvas over the page (premultiplied-alpha mismatch). Instead,
-      // clear to the page's own --background color (opaque) — pixel-identical
-      // to true transparency here since the hero section has no other
-      // background layered under it, without that whole bug class.
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "low-power" });
-    } catch {
-      setUnsupported(true);
-      return;
-    }
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "low-power" });
 
-    const { nodes, edges } = buildNetwork();
-    const { primary, accent, background } = readThemeColors();
+    const isDark = resolvedTheme === "dark";
+    const { nodes, edges, layers } = buildNetwork();
+    const primary = readCssColor("--primary");
+    const accent = readCssColor("--accent");
+    const background = readCssColor("--background");
+    const foreground = readCssColor("--foreground");
+    const white = new THREE.Color(1, 1, 1);
     const glowTexture = getGlowTexture();
 
-    const scene = new THREE.Scene();
-    scene.background = background;
-    scene.fog = new THREE.Fog(background.getHex(), 4.2, 9.5);
+    const layerColor = (layer: number) => primary.clone().lerp(accent, layer / (LAYER_SIZES.length - 1));
 
-    const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 20);
-    camera.position.set(0, 0, 6.4);
+    const scene = new THREE.Scene();
+    // An opaque canvas cleared to the page's own --background, rather than a
+    // transparent one: with dozens of overlapping translucent edges/glow
+    // sprites (full bipartite connectivity), a transparent canvas blends
+    // each layer against transparent black *inside* the canvas first and
+    // only composites over the true page color as one final step — so dense
+    // overlaps darken toward black instead of the real backdrop, visible as
+    // muddy smudges on a light page. Compositing against the true
+    // background from the start (via setStyle(..., SRGBColorSpace), not
+    // setHSL, which reads the CSS custom property correctly) avoids that
+    // whole bug class in both themes.
+    scene.background = background;
+    scene.fog = new THREE.Fog(background, 6, 13);
+
+    const camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, 0.1, 30);
+    camera.position.set(0, 0, CAMERA_Z);
 
     const group = new THREE.Group();
+    group.rotation.x = BASE_ROTATION.x;
+    group.rotation.y = BASE_ROTATION.y;
     scene.add(group);
 
-    const layerColor = (layer: number) =>
-      primary.clone().lerp(accent, layer / (LAYER_SIZES.length - 1));
+    // ── Lights — key + fill so the lit node spheres show a real shaded
+    // highlight that sweeps across them as the group rotates. That shading
+    // change (plus real occlusion between edges and nodes) is what reads as
+    // "3D" rather than flat, camera-facing glow dots. ──
+    const hemi = new THREE.HemisphereLight(0xffffff, isDark ? 0x0a0a12 : 0xd7d7e4, isDark ? 0.7 : 1.0);
+    const key = new THREE.DirectionalLight(0xffffff, isDark ? 1.4 : 1.15);
+    key.position.set(3.5, 4.5, 5);
+    const fill = new THREE.DirectionalLight(0xffffff, isDark ? 0.55 : 0.4);
+    fill.color.copy(accent);
+    fill.position.set(-4, -2.5, -3);
+    scene.add(hemi, key, fill);
 
     // ── Edges (one LineSegments draw call, vertex-colored per endpoint's layer) ──
+    // Full bipartite connectivity means dozens of lines overlap at each
+    // fan's crossing point. Under additive blending (dark theme) that
+    // overlap reads as sparkle — under normal blending (light theme)
+    // stacking saturated color instead muddies into dark smudges, so light
+    // mode leans the line color toward neutral --foreground (same fix the
+    // static SVG fallback already uses for its edges).
+    const edgeColorFor = (layer: number) =>
+      isDark ? layerColor(layer) : layerColor(layer).clone().lerp(foreground, 0.65);
     const edgePositions = new Float32Array(edges.length * 6);
     const edgeColors = new Float32Array(edges.length * 6);
     edges.forEach((edge, i) => {
       const o = i * 6;
       edgePositions.set([edge.a.x, edge.a.y, edge.a.z, edge.b.x, edge.b.y, edge.b.z], o);
-      const ca = layerColor(edge.a.layer);
-      const cb = layerColor(edge.b.layer);
+      const ca = edgeColorFor(edge.a.layer);
+      const cb = edgeColorFor(edge.b.layer);
       edgeColors.set([ca.r, ca.g, ca.b, cb.r, cb.g, cb.b], o);
     });
     const edgeGeometry = new THREE.BufferGeometry();
@@ -187,67 +223,88 @@ export function NeuralNetworkScene({ className }: NeuralNetworkSceneProps) {
     const edgeMaterial = new THREE.LineBasicMaterial({
       vertexColors: true,
       transparent: true,
-      opacity: 0.45,
+      opacity: isDark ? 0.32 : 0.14,
+      blending: isDark ? THREE.AdditiveBlending : THREE.NormalBlending,
       depthWrite: false,
-      depthTest: false,
-      fog: true,
     });
     const edgeLines = new THREE.LineSegments(edgeGeometry, edgeMaterial);
     group.add(edgeLines);
 
-    // ── Nodes (one Points draw call, soft glow sprite, size-attenuated) ──
-    const nodePositions = new Float32Array(nodes.length * 3);
-    const nodeColors = new Float32Array(nodes.length * 3);
-    nodes.forEach((n, i) => {
-      nodePositions.set([n.x, n.y, n.z], i * 3);
-      const c = layerColor(n.layer);
-      nodeColors.set([c.r, c.g, c.b], i * 3);
+    // ── Nodes: instanced lit spheres, one draw call regardless of count, so
+    // rotation shows real per-instance shading instead of repositioned sprites. ──
+    const nodeGeometry = new THREE.IcosahedronGeometry(NODE_RADIUS, 1);
+    const nodeMaterial = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.45,
+      metalness: 0.12,
+      emissiveIntensity: isDark ? 0.6 : 0.25,
     });
-    const nodeGeometry = new THREE.BufferGeometry();
-    nodeGeometry.setAttribute("position", new THREE.BufferAttribute(nodePositions, 3));
-    nodeGeometry.setAttribute("color", new THREE.BufferAttribute(nodeColors, 3));
-    const nodeMaterial = new THREE.PointsMaterial({
-      size: 0.3,
+    nodeMaterial.emissive.copy(primary).lerp(accent, 0.5);
+    const nodeMesh = new THREE.InstancedMesh(nodeGeometry, nodeMaterial, nodes.length);
+    const dummy = new THREE.Object3D();
+    nodes.forEach((n, i) => {
+      dummy.position.set(n.x, n.y, n.z);
+      dummy.updateMatrix();
+      nodeMesh.setMatrixAt(i, dummy.matrix);
+      nodeMesh.setColorAt(i, layerColor(n.layer));
+    });
+    if (nodeMesh.instanceColor) nodeMesh.instanceColor.needsUpdate = true;
+    group.add(nodeMesh);
+
+    // ── Soft halo behind each node — a cheap stand-in for bloom post-processing. ──
+    const haloPositions = new Float32Array(nodes.length * 3);
+    const haloColors = new Float32Array(nodes.length * 3);
+    nodes.forEach((n, i) => {
+      haloPositions.set([n.x, n.y, n.z], i * 3);
+      const c = layerColor(n.layer);
+      haloColors.set([c.r, c.g, c.b], i * 3);
+    });
+    const haloGeometry = new THREE.BufferGeometry();
+    haloGeometry.setAttribute("position", new THREE.BufferAttribute(haloPositions, 3));
+    haloGeometry.setAttribute("color", new THREE.BufferAttribute(haloColors, 3));
+    const haloMaterial = new THREE.PointsMaterial({
+      size: NODE_RADIUS * 5.5,
       map: glowTexture,
       vertexColors: true,
       transparent: true,
-      opacity: 0.95,
+      opacity: isDark ? 0.5 : 0.3,
+      blending: isDark ? THREE.AdditiveBlending : THREE.NormalBlending,
       depthWrite: false,
-      depthTest: false,
       sizeAttenuation: true,
-      fog: true,
     });
-    const nodePoints = new THREE.Points(nodeGeometry, nodeMaterial);
-    group.add(nodePoints);
+    const halo = new THREE.Points(haloGeometry, haloMaterial);
+    group.add(halo);
 
-    // ── Data pulses traveling along random edges, continuously ──
+    // ── Data pulses: each travels one full input -> output path (hopping
+    // layer to layer every ~second) instead of teleporting along a single
+    // random edge, so the motion reads as an actual forward pass. ──
+    const pulseRng = makeRng(SEED + 1);
+    const randomPath = () => layers.map((layer) => layer[Math.floor(pulseRng() * layer.length)]);
+    const pulses: PulseState[] = Array.from({ length: PULSE_COUNT }, (_, i) => ({
+      path: randomPath(),
+      segment: 0,
+      t: 0,
+      speed: 0.5 + (i % 3) * 0.14,
+      pause: pulseRng() * 2.5,
+    }));
     const pulsePositions = new Float32Array(PULSE_COUNT * 3);
     const pulseColors = new Float32Array(PULSE_COUNT * 3);
     const pulseGeometry = new THREE.BufferGeometry();
     pulseGeometry.setAttribute("position", new THREE.BufferAttribute(pulsePositions, 3));
     pulseGeometry.setAttribute("color", new THREE.BufferAttribute(pulseColors, 3));
     const pulseMaterial = new THREE.PointsMaterial({
-      size: 0.46,
+      size: NODE_RADIUS * 6.5,
       map: glowTexture,
       vertexColors: true,
       transparent: true,
       opacity: 1,
+      blending: isDark ? THREE.AdditiveBlending : THREE.NormalBlending,
       depthWrite: false,
-      depthTest: false,
       sizeAttenuation: true,
-      fog: true,
     });
     const pulsePoints = new THREE.Points(pulseGeometry, pulseMaterial);
-    const pulseColor = accent.clone().lerp(new THREE.Color(1, 1, 1), 0.3);
-
-    const pulses: PulseState[] = Array.from({ length: PULSE_COUNT }, (_, i) => ({
-      edgeIndex: Math.floor((i / PULSE_COUNT) * edges.length),
-      t: 0,
-      speed: 0.35 + (i % 3) * 0.12,
-      delay: (i / PULSE_COUNT) * 2.2,
-    }));
-
     if (!reduceMotion) group.add(pulsePoints);
+    const scratchColor = new THREE.Color();
 
     // ── Sizing ──
     function resize() {
@@ -271,8 +328,6 @@ export function NeuralNetworkScene({ className }: NeuralNetworkSceneProps) {
 
     // ── Pointer parallax ──
     const pointer = { x: 0, y: 0 };
-    const rotation = { x: 0.04, y: 0.18 };
-    let idleAngle = 0.14;
 
     function handlePointerMove(e: PointerEvent) {
       const rect = el.getBoundingClientRect();
@@ -291,56 +346,51 @@ export function NeuralNetworkScene({ className }: NeuralNetworkSceneProps) {
 
     let rafId = 0;
     let lastTime = performance.now();
+    let spin = 0;
 
     function renderFrame(time: number) {
       const dt = Math.min(0.05, (time - lastTime) / 1000);
       lastTime = time;
 
-      if (!reduceMotion) {
-        idleAngle += dt * 0.045;
-        const targetY = idleAngle + pointer.x * 0.32;
-        const targetX = pointer.y * -0.18;
-        rotation.y += (targetY - rotation.y) * 0.045;
-        rotation.x += (targetX - rotation.x) * 0.045;
+      spin += dt * IDLE_SPIN_SPEED;
+      group.rotation.y = BASE_ROTATION.y + spin + pointer.x * 0.3;
+      group.rotation.x = BASE_ROTATION.x + pointer.y * -0.16;
 
-        pulses.forEach((pulse, i) => {
-          if (pulse.delay > 0) {
-            pulse.delay -= dt;
-          } else {
-            pulse.t += dt * pulse.speed;
-            if (pulse.t >= 1) {
-              pulse.t = 0;
-              pulse.edgeIndex = Math.floor(Math.random() * edges.length);
-              pulse.delay = 0.4 + Math.random() * 1.8;
+      pulses.forEach((pulse, i) => {
+        if (pulse.pause > 0) {
+          pulse.pause -= dt;
+        } else {
+          pulse.t += dt * pulse.speed;
+          if (pulse.t >= 1) {
+            pulse.t = 0;
+            pulse.segment += 1;
+            if (pulse.segment >= pulse.path.length - 1) {
+              pulse.segment = 0;
+              pulse.path = randomPath();
+              pulse.pause = 0.3 + pulseRng() * 1.4;
             }
           }
-          const edge = edges[pulse.edgeIndex];
-          const fade = pulse.delay > 0 ? 0 : Math.sin(Math.min(1, pulse.t) * Math.PI);
-          const o = i * 3;
-          pulsePositions[o] = edge.a.x + (edge.b.x - edge.a.x) * pulse.t;
-          pulsePositions[o + 1] = edge.a.y + (edge.b.y - edge.a.y) * pulse.t;
-          pulsePositions[o + 2] = edge.a.z + (edge.b.z - edge.a.z) * pulse.t;
-          // Fade toward the (opaque) background color, not black — under normal
-          // alpha blending, scaling color toward black at fixed opacity would
-          // render as a solid dark dot instead of fading out of view.
-          pulseColors[o] = background.r + (pulseColor.r - background.r) * fade;
-          pulseColors[o + 1] = background.g + (pulseColor.g - background.g) * fade;
-          pulseColors[o + 2] = background.b + (pulseColor.b - background.b) * fade;
-        });
-        pulseGeometry.attributes.position.needsUpdate = true;
-        pulseGeometry.attributes.color.needsUpdate = true;
-      }
-
-      group.rotation.y = rotation.y;
-      group.rotation.x = rotation.x;
+        }
+        const a = pulse.path[pulse.segment];
+        const b = pulse.path[pulse.segment + 1];
+        const o = i * 3;
+        pulsePositions[o] = a.x + (b.x - a.x) * pulse.t;
+        pulsePositions[o + 1] = a.y + (b.y - a.y) * pulse.t;
+        pulsePositions[o + 2] = a.z + (b.z - a.z) * pulse.t;
+        const progress = (pulse.segment + pulse.t) / (pulse.path.length - 1);
+        scratchColor.copy(primary).lerp(accent, progress).lerp(white, 0.35);
+        pulseColors[o] = scratchColor.r;
+        pulseColors[o + 1] = scratchColor.g;
+        pulseColors[o + 2] = scratchColor.b;
+      });
+      pulseGeometry.attributes.position.needsUpdate = true;
+      pulseGeometry.attributes.color.needsUpdate = true;
 
       renderer.render(scene, camera);
-      if (!reduceMotion) rafId = requestAnimationFrame(renderFrame);
+      rafId = requestAnimationFrame(renderFrame);
     }
 
     if (reduceMotion) {
-      group.rotation.y = rotation.y;
-      group.rotation.x = rotation.x;
       renderer.render(scene, camera);
     } else {
       rafId = requestAnimationFrame(renderFrame);
@@ -355,12 +405,14 @@ export function NeuralNetworkScene({ className }: NeuralNetworkSceneProps) {
       edgeMaterial.dispose();
       nodeGeometry.dispose();
       nodeMaterial.dispose();
+      haloGeometry.dispose();
+      haloMaterial.dispose();
       pulseGeometry.dispose();
       pulseMaterial.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) container.removeChild(renderer.domElement);
     };
-  }, [reduceMotion, resolvedTheme]);
+  }, [reduceMotion, resolvedTheme, unsupported]);
 
   if (unsupported) {
     return <NetworkIllustration className={className} />;
