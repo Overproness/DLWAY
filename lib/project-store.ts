@@ -7,6 +7,19 @@
 
 import type { FileItem } from "@/components/studio/CodeEditor";
 import { deleteBlob, listBlobs } from "@/lib/dataHub/storage";
+import {
+  canUseIndexedDb,
+  put as idbPut,
+  bulkPut as idbBulkPut,
+  del as idbDel,
+  bulkDelete as idbBulkDelete,
+  getAll as idbGetAll,
+  getAllByIndex as idbGetAllByIndex,
+} from "@/lib/idb/db";
+import { openStudioDb } from "@/lib/idb/schema";
+import { migrateProjectsFromLocalStorage } from "@/lib/idb/migrateProjectsFromLocalStorage";
+import { acquireProjectLock, type ProjectLockHandle, type ProjectLockState } from "@/lib/tabLock";
+import { deleteDiskHandle } from "@/lib/idb/diskHandles";
 
 export interface SavedSession {
   id?: string;
@@ -42,7 +55,15 @@ export type ProjectAssetType =
   | "modelArtifact"
   | "evaluationRun"
   | "predictionDataset"
-  | "deploymentConfig";
+  | "deploymentConfig"
+  // Dataset -> DatasetVersion -> DatasetAsset model (lib/dataHub/model/types.ts). A `Dataset`
+  // wrapper itself keeps using the existing "dataSource" type tag (its metadata is a pointer —
+  // {storeVersion: 2, currentVersionId, ...} — distinguishing it from the pre-migration
+  // {dataset: {...full legacy DataSource...}} shape some "dataSource"-typed assets still carry
+  // for one release; see migrate.ts). Every immutable DatasetVersion gets its own asset of type
+  // "datasetVersion" so lineage can point at a specific version, not just a mutable dataset id.
+  | "datasetVersion"
+  | "transformRecipe";
 
 export type ProjectAssetModule =
   | "explorer"
@@ -128,13 +149,10 @@ const PROJECTS_KEY = "studio:projects";
 const ACTIVE_PROJECT_KEY = "studio:activeProjectId";
 const RECENTS_KEY = "studio:recentProjects";
 const SESSION_KEY = "studio:lastSession";
-const MANIFEST_KEY_PREFIX = "studio:projectManifest:";
 const SCHEMA_VERSION = 1;
-const MAX_MANIFEST_BYTES = 4.5 * 1024 * 1024;
 const MAX_ACTIVITY = 100;
 
 const canUseStorage = () => typeof window !== "undefined";
-const manifestKey = (projectId: string) => `${MANIFEST_KEY_PREFIX}${projectId}`;
 
 // ─── In-memory read cache for the saved-projects list ──────────────────────
 // Every debounced autosave (CodeEditor's persistSession -> upsertProject)
@@ -171,6 +189,56 @@ function notifyProjectChanged(project: StudioProject) {
     );
   }
   notifyProjectsChanged();
+}
+
+// ─── Single-tab lock ─────────────────────────────────────────────────────────
+// Guards the in-memory projectCache above from the data-loss race where two tabs
+// each hold a stale snapshot of the same project and the second tab's write
+// clobbers the first tab's edits. See lib/tabLock.ts for the acquisition mechanics
+// (Web Locks API + BroadcastChannel voluntary release). Scoped to "whichever
+// project is currently active" — switchProjectLock is the only call site and runs
+// inside setActiveProjectId, so opening a different project releases the old lock
+// and acquires a new one for the new project; closing (id === null) just releases.
+let currentLock: ProjectLockHandle | null = null;
+let currentLockProjectId: string | null = null;
+const lockStateListeners = new Set<(state: ProjectLockState) => void>();
+
+function notifyLockStateChanged() {
+  const state = getProjectLockState();
+  lockStateListeners.forEach((listener) => listener(state));
+  if (canUseStorage()) {
+    window.dispatchEvent(new CustomEvent("studio:projectLockChanged", { detail: { state } }));
+  }
+}
+
+function switchProjectLock(id: string | null) {
+  if (id === currentLockProjectId) return;
+  currentLock?.release();
+  currentLock = null;
+  currentLockProjectId = id;
+  if (id && canUseStorage()) {
+    const lock = acquireProjectLock(id);
+    currentLock = lock;
+    lock.subscribe(() => notifyLockStateChanged());
+  }
+  notifyLockStateChanged();
+}
+
+/** "leader" when no project is active (nothing to contend for) or the lock API isn't
+ *  available — matches the previously-unguarded behavior rather than blocking by default. */
+export function getProjectLockState(): ProjectLockState {
+  return currentLock?.getState() ?? "leader";
+}
+
+export function subscribeProjectLock(listener: (state: ProjectLockState) => void): () => void {
+  lockStateListeners.add(listener);
+  return () => lockStateListeners.delete(listener);
+}
+
+/** Asks whichever tab currently holds the active project's lock to release it, then
+ *  claims it for this tab. No-op if this tab is already the leader or no project is active. */
+export function requestProjectLockTakeover(): void {
+  currentLock?.requestTakeover();
 }
 
 function unique(ids: string[]) {
@@ -255,16 +323,126 @@ function normalizeProject(
   };
 }
 
-function readManifest(projectId: string): StudioProject | null {
-  if (!canUseStorage() || !projectId) return null;
-  try {
-    const raw = localStorage.getItem(manifestKey(projectId));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<StudioProject>;
-    return normalizeProject(parsed, projectId, parsed.name || "Untitled project");
-  } catch {
-    return null;
+// ─── Synchronous in-memory cache over async IndexedDB ───────────────────────
+// Every exported function in this module used to be synchronous (reading and
+// writing localStorage directly). ~60 call sites across the app depend on
+// that — converting them all to async for IndexedDB's sake would be a
+// multi-week refactor with no user-visible payoff. Instead the manifest lives
+// in this in-memory Map, mutated and read synchronously exactly as before;
+// IndexedDB is a debounced, best-effort persistence layer underneath it that
+// the synchronous API never waits on. initProjectStore() hydrates the cache
+// once at boot; callers before that resolves see an empty cache (the same
+// "nothing yet" behavior SSR/no-storage callers already got).
+const projectCache = new Map<string, StudioProject>();
+let storeReady = false;
+let initPromise: Promise<void> | null = null;
+
+const WRITE_DEBOUNCE_MS = 250;
+let pendingWrites = new Map<string, StudioProject>();
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+// Every IDB write (including deletes) is chained through this promise so
+// writes for the same project can never land out of order, and a delete
+// issued right after a debounced write is still guaranteed to run after it.
+let writeChain: Promise<void> = Promise.resolve();
+
+async function flushProjectWrites(batch: Map<string, StudioProject>): Promise<void> {
+  if (!canUseIndexedDb() || batch.size === 0) return;
+  const db = await openStudioDb();
+  for (const project of batch.values()) {
+    await idbPut(db, "projects", project);
+    // Reconcile the `assets` mirror against ground truth (the project's own
+    // .assets map) rather than tracking per-write deltas — correct regardless
+    // of how many writes for this project got coalesced into one flush.
+    const existingRows = await idbGetAllByIndex<{ id: string }>(db, "assets", "by_project", project.id);
+    const nextIds = new Set(Object.keys(project.assets));
+    const staleIds = existingRows.map((r) => r.id).filter((id) => !nextIds.has(id));
+    if (staleIds.length) await idbBulkDelete(db, "assets", staleIds);
+    const assetRows = Object.values(project.assets).map((asset) => ({ ...asset, projectId: project.id }));
+    if (assetRows.length) await idbBulkPut(db, "assets", assetRows);
   }
+}
+
+function triggerFlush() {
+  flushTimer = null;
+  const batch = pendingWrites;
+  pendingWrites = new Map();
+  writeChain = writeChain
+    .then(() => flushProjectWrites(batch))
+    .catch((err) => console.warn("IndexedDB project write failed:", err));
+}
+
+function scheduleIdbWrite(project: StudioProject) {
+  if (!canUseIndexedDb()) return;
+  pendingWrites.set(project.id, project);
+  if (flushTimer != null) return;
+  flushTimer = setTimeout(triggerFlush, WRITE_DEBOUNCE_MS);
+}
+
+/**
+ * Forces any pending debounced IndexedDB write to run immediately instead of waiting out the
+ * remaining debounce delay, and resolves once it has landed. Useful on `beforeunload` (so the
+ * last ~250ms of edits aren't lost to a tab close) and in tests that want a deterministic point
+ * to assert against IndexedDB without a real sleep.
+ */
+export async function flushPendingProjectWrites(): Promise<void> {
+  if (flushTimer != null) {
+    clearTimeout(flushTimer);
+    triggerFlush();
+  }
+  await writeChain;
+}
+
+async function deleteProjectFromIdb(id: string): Promise<void> {
+  if (!canUseIndexedDb()) return;
+  const db = await openStudioDb();
+  const assetRows = await idbGetAllByIndex<{ id: string }>(db, "assets", "by_project", id);
+  if (assetRows.length) await idbBulkDelete(db, "assets", assetRows.map((r) => r.id));
+  await idbDel(db, "projects", id);
+}
+
+/**
+ * Hydrates the in-memory project cache from IndexedDB (migrating from the old
+ * localStorage manifest scheme on first run). Idempotent — safe to call more
+ * than once; every call after the first returns the same in-flight/resolved
+ * promise. `app/studio/page.tsx` calls this once at boot and folds readiness
+ * into its existing `mounted` state. Any consumer that read the cache before
+ * this resolves gets a follow-up `studio:projectsChanged` notification once
+ * hydration completes, so an early empty read self-corrects the same way a
+ * cross-tab `storage` event already does.
+ */
+export function initProjectStore(): Promise<void> {
+  if (initPromise) return initPromise;
+  initPromise = (async () => {
+    if (!canUseStorage() || !canUseIndexedDb()) {
+      storeReady = true;
+      return;
+    }
+    try {
+      await migrateProjectsFromLocalStorage();
+      const db = await openStudioDb();
+      const rows = await idbGetAll<Partial<StudioProject>>(db, "projects");
+      for (const raw of rows) {
+        if (!raw.id) continue;
+        const normalized = normalizeProject(raw, raw.id, raw.name || "Untitled project");
+        projectCache.set(normalized.id, normalized);
+      }
+    } catch (err) {
+      console.warn("Failed to hydrate project store from IndexedDB:", err);
+    } finally {
+      storeReady = true;
+      notifyProjectsChanged();
+    }
+  })();
+  return initPromise;
+}
+
+export function isProjectStoreReady(): boolean {
+  return storeReady;
+}
+
+function readManifest(projectId: string): StudioProject | null {
+  if (!projectId) return null;
+  return projectCache.get(projectId) ?? null;
 }
 
 function writeManifest(project: StudioProject, notify = true): StudioProject {
@@ -273,37 +451,8 @@ function writeManifest(project: StudioProject, notify = true): StudioProject {
     project.id,
     project.name,
   );
-  if (canUseStorage()) {
-    try {
-      const serialized = JSON.stringify(next);
-      // Fast approximate byte-size check instead of constructing a real
-      // Blob just to measure one — JS strings are UTF-16 internally, so
-      // `.length * 2` is a cheap (no encoding pass) upper bound that's
-      // exact for ASCII content (the overwhelming majority of a project
-      // manifest: ids, names, timestamps) and still safely conservative
-      // for the rest. This is a soft pre-check, not the sole guard — the
-      // try/catch around setItem below still catches an actual quota error.
-      if (serialized.length * 2 <= MAX_MANIFEST_BYTES) {
-        localStorage.setItem(manifestKey(next.id), serialized);
-      } else {
-        console.warn(
-          `Project manifest for ${next.id} is too large to store in localStorage.`,
-        );
-        window.dispatchEvent(
-          new CustomEvent("studio:manifestWriteFailed", {
-            detail: { projectId: next.id },
-          }),
-        );
-      }
-    } catch (err) {
-      console.warn(`Project manifest write failed for ${next.id}:`, err);
-      window.dispatchEvent(
-        new CustomEvent("studio:manifestWriteFailed", {
-          detail: { projectId: next.id },
-        }),
-      );
-    }
-  }
+  projectCache.set(next.id, next);
+  scheduleIdbWrite(next);
   if (notify) notifyProjectChanged(next);
   return next;
 }
@@ -392,6 +541,7 @@ export function setActiveProjectId(id: string | null) {
   } catch {
     /* ignore */
   }
+  switchProjectLock(id);
   notifyProjectsChanged();
 }
 
@@ -729,10 +879,16 @@ export async function deleteProject(id: string) {
   if (project) {
     await Promise.allSettled([...collectBlobKeys(project)].map((key) => deleteBlob(key)));
   }
+  await deleteDiskHandle(id).catch(() => {});
   saveProjectList(loadSavedProjects().filter((p) => p.id !== id));
+  projectCache.delete(id);
+  pendingWrites.delete(id);
+  writeChain = writeChain
+    .then(() => deleteProjectFromIdb(id))
+    .catch((err) => console.warn(`IndexedDB delete failed for project ${id}:`, err));
+  await writeChain;
   if (canUseStorage()) {
     try {
-      localStorage.removeItem(manifestKey(id));
       const recents: RecentProject[] = JSON.parse(
         localStorage.getItem(RECENTS_KEY) || "[]",
       );
@@ -775,25 +931,29 @@ export interface OrphanedBlobsResult {
  *  cleaned up correctly at delete time already (DataHub.tsx's removeFile) and aren't the leak class
  *  this exists for. */
 export async function sweepOrphanedBlobs(): Promise<OrphanedBlobsResult> {
+  // Ensures projectCache is fully hydrated before scanning it below — calling this before
+  // initProjectStore() has resolved could otherwise see a partial (empty) cache and
+  // misidentify a legitimately-referenced blob as orphaned. Idempotent/cheap after the first
+  // real call, since initProjectStore() caches and returns its own in-flight/resolved promise.
+  await initProjectStore();
+
   const [blobs, referenced] = await Promise.all([
     listBlobs(),
     (async () => {
       const keys = new Set<string>();
-      // Scans manifest keys directly rather than loadSavedProjects()'s PROJECTS_KEY index — a
-      // project only ever gets a PROJECTS_KEY entry via upsertProject() (CodeEditor's session
-      // save), but setActiveProjectId()/ensureProject() alone (e.g. CodeEditor's openFolder for
-      // a disk-backed folder) creates a real manifest without ever touching PROJECTS_KEY. Trusting
-      // that index here would have made this "safe" cleanup delete blobs a currently-open,
-      // legitimately-referenced project was still using — caught by a test that opens a project
-      // exactly that way and asserts its blob survives the sweep.
-      if (canUseStorage()) {
-        for (let i = 0; i < localStorage.length; i++) {
-          const storageKey = localStorage.key(i);
-          if (!storageKey || !storageKey.startsWith(MANIFEST_KEY_PREFIX)) continue;
-          const project = readManifest(storageKey.slice(MANIFEST_KEY_PREFIX.length));
-          if (!project) continue;
-          for (const key of collectBlobKeys(project)) keys.add(key);
-        }
+      // Iterates the hydrated in-memory cache directly rather than loadSavedProjects()'s
+      // PROJECTS_KEY index — a project only ever gets a PROJECTS_KEY entry via upsertProject()
+      // (CodeEditor's session save), but setActiveProjectId()/ensureProject() alone (e.g.
+      // CodeEditor's openFolder for a disk-backed folder) creates a real manifest without ever
+      // touching PROJECTS_KEY. Trusting that index here would have made this "safe" cleanup
+      // delete blobs a currently-open, legitimately-referenced project was still using — caught
+      // by a test that opens a project exactly that way and asserts its blob survives the sweep.
+      // projectCache holds every project that's ever had writeManifest() called on it (the same
+      // universal-write guarantee the old direct localStorage scan relied on), across ALL
+      // projects, not just the active one — OPFS is one shared "dlway-datasets" namespace, not
+      // scoped per project.
+      for (const project of projectCache.values()) {
+        for (const key of collectBlobKeys(project)) keys.add(key);
       }
       return keys;
     })(),

@@ -10,6 +10,7 @@ import { dataFrameToSchema } from "../../../../lib/ml/preprocessing/graph/schema
 import type { DataFrame, PipelineStep, Transform } from "../../../../lib/ml/preprocessing/types";
 import type { NodeResult } from "../../../../lib/ml/preprocessing/graph/types";
 import { ParamsForm } from "../ParamsForm";
+import { PrepFlowSchemaBridge } from "../PrepFlowSchemaBridge";
 import { MiniGridPreview } from "./MiniGridPreview";
 import { JoinNodeForm } from "./nodeForms/JoinNodeForm";
 import { UnionNodeForm } from "./nodeForms/UnionNodeForm";
@@ -195,15 +196,17 @@ export const NodeConfigPanel = memo(function NodeConfigPanel({ nodeId, onClose }
         )}
 
         <div className="min-h-0 flex-1 space-y-3 overflow-auto pr-1">
-          {BespokeForm ? (
-            <BespokeForm draftParams={draftParams} onChange={setDraftParams} inputDfs={inputDfs} previewDf={previewDf} />
-          ) : (
-            <ParamsForm
-              step={shimStep}
-              transform={transform}
-              onParamsChange={setDraftParams}
-            />
-          )}
+          <PrepFlowSchemaBridge>
+            {BespokeForm ? (
+              <BespokeForm draftParams={draftParams} onChange={setDraftParams} inputDfs={inputDfs} previewDf={previewDf} />
+            ) : (
+              <ParamsForm
+                step={shimStep}
+                transform={transform}
+                onParamsChange={setDraftParams}
+              />
+            )}
+          </PrepFlowSchemaBridge>
 
           {error && <p className="rounded border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-xs text-destructive">{error}</p>}
 

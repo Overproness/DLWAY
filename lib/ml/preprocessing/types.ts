@@ -104,6 +104,14 @@ export interface ParamsSchema {
   required?: string[];
 }
 
+// ── Transform surfaces ────────────────────────────────────────────────────────
+// Which palette(s) a transform appears in. Absent = ["prepflow"] (back-compat: every
+// existing transform object keeps compiling unchanged and stays PrepFlow-only by
+// default). The DataHub Transform window's actual allowlist lives in surfaces.ts
+// rather than being set per-transform-file — see DATA_HUB_TRANSFORMS there.
+
+export type TransformSurface = "prepflow" | "dataHub";
+
 // ── Transform interface ───────────────────────────────────────────────────────
 // P = user-configured params (JSON-serializable)
 // S = fitted state (computed statistics; JSON-serializable)
@@ -142,6 +150,12 @@ export interface Transform<
    * main thread instead of dispatching to usePreprocessingWorker when any step sets this.
    */
   readonly mainThreadOnly?: boolean;
+  /**
+   * Palettes this transform appears in. Absent = ["prepflow"]. Escape hatch for
+   * transforms authored after surfaces.ts's DATA_HUB_TRANSFORMS allowlist was
+   * written — registry.ts's getTransformsForSurface() takes the union of both.
+   */
+  readonly surfaces?: readonly TransformSurface[];
 
   /**
    * Computes statistics from training data.

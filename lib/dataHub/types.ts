@@ -142,14 +142,10 @@ interface BaseDataSourceFields {
   };
 }
 
-/**
- * Full row index stored alongside cursor datasets.
- * For extremely large files, only every Nth row may be indexed (`sampledEvery`).
- */
+/** Full row index stored alongside cursor datasets — one byte offset per row. */
 export interface RowIndex {
   offsets: number[];
   totalRows: number;   // excluding header
-  sampledEvery?: number;
 }
 
 export const INLINE_THRESHOLD_BYTES = 2 * 1024 * 1024; // 2 MB

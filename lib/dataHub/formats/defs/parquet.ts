@@ -1,3 +1,4 @@
+import { quoteLiteral } from "../../engine/sql";
 import { registerFormat } from "../registry";
 import type { FormatDescriptor } from "../types";
 
@@ -13,6 +14,7 @@ export const parquetFormat: FormatDescriptor = {
   parserLocation: "worker",
   workerCategory: "tabular",
   capabilities: { preview: true, fullParse: true, streaming: false },
+  duckdbReader: (name) => `read_parquet(${quoteLiteral(name)})`,
 };
 
 registerFormat(parquetFormat);
