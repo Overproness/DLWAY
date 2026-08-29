@@ -3,7 +3,7 @@ import { Input } from "../../ui/input";
 import { Switch } from "../../ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../ui/select";
 import { Label } from "../../ui/label";
-import { usePrepFlowStore } from "../../../lib/ml/preprocessing/prepFlowStore";
+import { useSchemaContext, useConfirmExpensive } from "../schema/SchemaContext";
 import type { Transform, PipelineStep, ParamsFieldSchema } from "../../../lib/ml/preprocessing/types";
 import { ColumnTypeIcon } from "./ColumnTypeIcon";
 import { KeyPairsField } from "./fields/KeyPairsField";
@@ -31,16 +31,17 @@ interface ParamsFormProps {
 const FUZZY_PARAM_KEYS = new Set(["fuzzy", "fuzzyMatch"]);
 
 export function ParamsForm({ step, transform, onParamsChange }: ParamsFormProps) {
-  const inputSchema = usePrepFlowStore(s => s.inputSchema);
+  const { inputSchema } = useSchemaContext();
+  const confirmExpensive = useConfirmExpensive();
   const availableColumns = inputSchema?.columns ?? [];
 
-  const setParam = (key: string, value: unknown) => {
+  const setParam = async (key: string, value: unknown) => {
     if (
       FUZZY_PARAM_KEYS.has(key) &&
       value === true &&
       (inputSchema?.rowCount ?? 0) > LARGE_DATASET_THRESHOLD
     ) {
-      const proceed = window.confirm(
+      const proceed = await confirmExpensive(
         `Fuzzy matching is slow on large datasets (this one has ${inputSchema!.rowCount.toLocaleString()} rows, ` +
         `above the ${LARGE_DATASET_THRESHOLD.toLocaleString()}-row guardrail). Enable anyway?`,
       );

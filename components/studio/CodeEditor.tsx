@@ -104,6 +104,7 @@ import {
   importProjectManifest,
   saveProject,
 } from "@/lib/project-store";
+import { putDiskHandle, getDiskHandle, type PermissionedDirectoryHandle } from "@/lib/idb/diskHandles";
 import { logActivity, bumpCounter } from "@/lib/account-store";
 import {
   getActiveEditorTheme,
@@ -1831,6 +1832,80 @@ export function CodeEditorView({
     setOriginalContents(s.fileContents);
   }, []);
 
+  // ── Reconnect to a previously-picked disk folder ───────────────────────────
+  // A directory handle persisted by openFolder()/loadTemplate() (lib/idb/diskHandles.ts) can
+  // outlive a reload, but the File System Access API generally still requires a user gesture
+  // to re-grant permission — queryPermission() alone never prompts. If it's still granted (the
+  // common case within one browser session/profile), reconnect silently; otherwise show a
+  // one-click "Reconnect" toast whose action handler is a real click, so requestPermission()
+  // there is allowed to prompt. Deliberately does NOT re-scan the folder and replace
+  // fileTree/fileContents in either case — the session-restore effect above already has
+  // *some* copy of the content in memory (possibly with unsaved edits made since reload), and
+  // overwriting it here risks silently discarding that work. Reconnecting only re-attaches the
+  // handle so the existing save/autosave path (writeFileToDisk) starts writing to disk again;
+  // it does not pull disk state back into memory.
+  useEffect(() => {
+    if (!currentProjectId) return;
+    if (rootDirHandleRef.current) return; // already connected this session (e.g. openFolder())
+    if (typeof window === "undefined" || !("showDirectoryPicker" in window)) return;
+
+    let cancelled = false;
+
+    const attach = (handle: FileSystemDirectoryHandle) => {
+      if (cancelled) return;
+      rootDirHandleRef.current = handle;
+      setHasDiskAccess(true);
+      diskAccessLostWarnedRef.current = false;
+      toast.success(`Reconnected to "${handle.name}" — changes will save to disk again.`);
+    };
+
+    void (async () => {
+      const handle = await getDiskHandle(currentProjectId).catch(() => null);
+      if (cancelled || !handle) return;
+
+      try {
+        const permission = await (handle as PermissionedDirectoryHandle).queryPermission?.({ mode: "readwrite" });
+        if (permission === "granted") {
+          attach(handle);
+          return;
+        }
+      } catch {
+        // A stale/unresolvable handle can throw here — fall through to the manual prompt
+        // rather than silently giving up on reconnecting at all.
+      }
+      if (cancelled) return;
+
+      toast(`Reconnect to "${handle.name}"?`, {
+        description:
+          "This project was opened from a folder on your computer. Reconnect to resume saving changes there.",
+        duration: Infinity,
+        action: {
+          label: "Reconnect",
+          onClick: () => {
+            void (async () => {
+              try {
+                const granted = await (handle as PermissionedDirectoryHandle).requestPermission?.({ mode: "readwrite" });
+                if (granted === "granted") {
+                  attach(handle);
+                } else {
+                  toast.info("Permission not granted — this project will stay browser-only for now.");
+                }
+              } catch (e) {
+                toast.error("Couldn't reconnect to this project's folder", {
+                  description: e instanceof Error ? e.message : String(e),
+                });
+              }
+            })();
+          },
+        },
+      });
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentProjectId]);
+
   // ── Generated code from Model Builder ────────────────────────────────────
   useEffect(() => {
     if (generatedCode) {
@@ -2548,6 +2623,10 @@ export function CodeEditorView({
         diskAccessLostWarnedRef.current = false;
         setCurrentProjectId(projectId);
         setActiveProjectId(projectId);
+        // Best-effort — lets a later session silently reconnect (if permission is still
+        // granted) or offer a one-click "Reconnect" prompt instead of forcing a re-pick.
+        // See the reconnect effect below and lib/idb/diskHandles.ts.
+        void putDiskHandle(projectId, dir).catch(() => {});
         saveProject(ensureProject(projectId, dir.name));
         if (Object.keys(contents).length > 0) {
           setFileTree(tree);
@@ -2781,6 +2860,7 @@ export function CodeEditorView({
         rootDirHandleRef.current = projectDir;
         setHasDiskAccess(true);
         diskAccessLostWarnedRef.current = false;
+        void putDiskHandle(projectId, projectDir).catch(() => {});
       } catch (e: any) {
         if (e.name !== "AbortError") {
           toast.error(

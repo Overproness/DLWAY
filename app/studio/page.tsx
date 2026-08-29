@@ -36,8 +36,10 @@ import { motion } from "framer-motion";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 // Extensions module temporarily disabled — import { ExtensionsView } from "@/components/studio/Extensions";
 import { CommandPalette } from "@/components/studio/editor/CommandPalette";
+import { ProjectLockOverlay } from "@/components/studio/ProjectLockOverlay";
 import { useAccountStore } from "@/lib/account-store";
-import { getBlob, storeBlob } from "@/lib/dataHub/storage";
+import { storeBlob } from "@/lib/dataHub/storage";
+import { legacyDataRegistryFromProject } from "@/lib/dataHub/model/legacyDataRegistry";
 import {
   getGitState,
   subscribeGitState,
@@ -47,13 +49,12 @@ import type {
   DataRegistry,
   DataSource,
   ParsedDataset,
-  RowIndex,
 } from "@/lib/dataHub/types";
 import {
   getActiveProject,
   subscribeProject,
   upsertAsset,
-  type ProjectAsset,
+  initProjectStore,
   type StudioProject,
 } from "@/lib/project-store";
 import {
@@ -149,16 +150,6 @@ function buildRecordsFromRows(
     });
     return record;
   });
-}
-
-async function readJsonBlob<T>(blobKey: string): Promise<T | null> {
-  const blob = await getBlob(blobKey);
-  if (!blob) return null;
-  try {
-    return JSON.parse(await blob.text()) as T;
-  } catch {
-    return null;
-  }
 }
 
 type StudioView =
@@ -403,179 +394,11 @@ const bottomIcons: { id: StudioView; icon: typeof User; label: string }[] = [
   { id: "settings", icon: Settings, label: `Settings (${cmdKey},)` },
 ];
 
-async function dataSourceFromAsset(
-  asset: ProjectAsset,
-): Promise<DataSource | null> {
-  if (
-    asset.type !== "dataSource" &&
-    asset.type !== "dataset" &&
-    asset.type !== "predictionDataset"
-  ) {
-    return null;
-  }
-  const legacyDataset = asset.metadata.dataset as
-    | Partial<DataSource>
-    | undefined;
-  if (legacyDataset) {
-    if (
-      legacyDataset.access === "cursor" ||
-      !Array.isArray(legacyDataset.headers) ||
-      !Array.isArray((legacyDataset as { rows?: unknown }).rows) ||
-      !Array.isArray((legacyDataset as { records?: unknown }).records)
-    ) {
-      if (legacyDataset?.access === "cursor") {
-        return legacyDataset as DataSource;
-      }
-      return null;
-    }
-    return {
-      access: "inline",
-      id: asset.id,
-      name: asset.name,
-      folderPath: legacyDataset.folderPath,
-      format: legacyDataset.format,
-      size: legacyDataset.size,
-      headers: legacyDataset.headers as string[],
-      rows: (legacyDataset as { rows: (string | number)[][] }).rows,
-      records: (legacyDataset as { records: Record<string, string | number>[] })
-        .records,
-      sourceKind: legacyDataset.sourceKind,
-      connectionId: legacyDataset.connectionId,
-      serverDatasetId: legacyDataset.serverDatasetId,
-      tableRef: legacyDataset.tableRef,
-      queryBacked: legacyDataset.queryBacked,
-      rowCountEstimate: legacyDataset.rowCountEstimate,
-      databaseToken: legacyDataset.databaseToken,
-      parsed: (legacyDataset as { parsed?: ParsedDataset }).parsed,
-      inferredSchema: legacyDataset.inferredSchema,
-      addedAt: legacyDataset.addedAt || asset.createdAt,
-      // blobKey/rowIndexKey/inlineSpillKey were being dropped here — DataHub.tsx's removeFile
-      // cleanup reads them off the reconstructed DataSource to know which OPFS blobs to delete,
-      // so a dataset reconstructed through this legacy branch (every normal DataHub-ingested
-      // file — see the nested `dataset` field addFile writes into asset.metadata) could never
-      // have its blobs cleaned up once dataRegistry.sources was rebuilt from the project
-      // manifest (which happens moments after ingest, via the studio:projectChanged listener
-      // below, not just after a reload) — the underlying OPFS blob leaked forever on delete.
-      blobKey: legacyDataset.blobKey,
-      rowIndexKey: legacyDataset.rowIndexKey,
-      inlineSpillKey: (legacyDataset as { inlineSpillKey?: string }).inlineSpillKey,
-      modelMeta: legacyDataset.modelMeta,
-    };
-  }
-
-  const metadata = asset.metadata as Record<string, unknown>;
-  const blobKey =
-    typeof metadata.blobKey === "string" ? metadata.blobKey : null;
-  if (!blobKey) return null;
-
-  const format =
-    typeof metadata.format === "string" ? metadata.format : undefined;
-  const folderPath =
-    typeof metadata.folderPath === "string" ? metadata.folderPath : undefined;
-  const size = typeof metadata.size === "number" ? metadata.size : undefined;
-  const rowCountEstimate =
-    typeof metadata.rowCount === "number" ? metadata.rowCount : undefined;
-  const schema = metadata.schema as { headers?: unknown } | undefined;
-  const headers = Array.isArray(schema?.headers)
-    ? schema.headers.filter(
-        (header): header is string => typeof header === "string",
-      )
-    : [];
-  const rowIndexKey =
-    typeof metadata.rowIndexKey === "string" ? metadata.rowIndexKey : null;
-  const inlineSpillKey =
-    typeof metadata.inlineSpillKey === "string" ? metadata.inlineSpillKey : undefined;
-  // Target column(s) + image shape threaded through from PrepFlow's materialize step (see
-  // lib/dataHub/materialize.ts) — reconstructed here the same way blobKey/inlineSpillKey are, so
-  // Model Builder still sees them after a page reload / project re-open.
-  const modelMeta = metadata.modelMeta as DataSource["modelMeta"] | undefined;
-
-  if (rowIndexKey) {
-    const rowIndex = await readJsonBlob<RowIndex>(rowIndexKey);
-    if (!rowIndex || !Array.isArray(rowIndex.offsets) || !headers.length) {
-      return null;
-    }
-    return {
-      access: "cursor",
-      id: asset.id,
-      name: asset.name,
-      folderPath,
-      format,
-      size,
-      headers,
-      blobKey,
-      rowIndexKey,
-      rowIndex,
-      totalRows:
-        typeof rowCountEstimate === "number"
-          ? rowCountEstimate
-          : rowIndex.totalRows,
-      addedAt: asset.createdAt,
-      modelMeta,
-    };
-  }
-
-  const payload = await readJsonBlob<{ headers?: unknown; rows?: unknown }>(
-    blobKey,
-  );
-  if (!payload) return null;
-  const restoredHeaders = Array.isArray(payload.headers)
-    ? payload.headers.filter(
-        (header): header is string => typeof header === "string",
-      )
-    : headers;
-  const rows = Array.isArray(payload.rows)
-    ? (payload.rows as (string | number)[][])
-    : [];
-  if (!restoredHeaders.length) return null;
-
-  const records: Record<string, string | number>[] = restoredHeaders.length
-    ? rows.map((row) => {
-        const record: Record<string, string | number> = {};
-        restoredHeaders.forEach((header, index) => {
-          record[header] = row[index];
-        });
-        return record;
-      })
-    : [];
-
-  return {
-    access: "inline",
-    id: asset.id,
-    name: asset.name,
-    folderPath,
-    format,
-    size,
-    headers: restoredHeaders,
-    rows,
-    records,
-    rowCountEstimate,
-    blobKey,
-    inlineSpillKey,
-    addedAt: asset.createdAt,
-    modelMeta,
-  };
-}
-
-async function dataRegistryFromProject(
-  project: StudioProject | null,
-): Promise<DataRegistry> {
-  if (!project) return { sources: [], activeId: null };
-  const sources = (
-    await Promise.all(Object.values(project.assets).map(dataSourceFromAsset))
-  )
-    .filter((source): source is DataSource => source !== null)
-    .filter((source) => project.assets[source.id].status !== "archived")
-    .sort((a, b) => b.addedAt - a.addedAt);
-  const requested = project.active.datasetId;
-  return {
-    sources,
-    activeId:
-      requested && sources.some((source) => source.id === requested)
-        ? requested
-        : (sources[0]?.id ?? null),
-  };
-}
+// dataSourceFromAsset/dataRegistryFromProject used to live here — replaced by
+// lib/dataHub/model/legacyDataRegistry.ts's legacyDataRegistryFromProject, which reads the
+// versioned Dataset/DatasetVersion/DatasetAsset model (lib/dataHub/model/) instead of
+// hand-reconstructing DataSource fields from ProjectAsset.metadata. See that file's header
+// comment for why this is a "minimal, behavior-preserving swap" rather than a bigger rewrite.
 
 const SETTINGS_KEY = "studio:editorSettings";
 const SHORTCUTS_KEY = "studio:shortcuts";
@@ -610,7 +433,18 @@ const Studio = () => {
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
-    setMounted(true);
+    // Gates `mounted` (and therefore project-gating below) on the IndexedDB-backed
+    // project store finishing hydration, not just on the client mounting — reading
+    // getActiveProject()/readManifest before this resolves would otherwise see a
+    // still-empty cache. initProjectStore() is idempotent and safe even if it's ever
+    // called more than once (e.g. React StrictMode's double-invoke in dev).
+    let cancelled = false;
+    void initProjectStore().finally(() => {
+      if (!cancelled) setMounted(true);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const [activeView, setActiveView] = useState<StudioView>("code");
@@ -644,18 +478,27 @@ const Studio = () => {
     activeId: null,
   });
   useEffect(() => {
+    // `cancelled` used to be declared but never reassigned — the cleanup function returned
+    // subscribeProject()'s unsubscribe directly, so the "don't setState after unmount" guard
+    // below was dead code. Now the cleanup also flips it, so an in-flight
+    // legacyDataRegistryFromProject() call from just before unmount can't call setDataRegistry
+    // on a gone component.
     let cancelled = false;
     const syncProjectData = async (project: StudioProject | null) => {
       setProjectOpen(!!project);
-      const nextRegistry = await dataRegistryFromProject(project);
+      const nextRegistry = await legacyDataRegistryFromProject(project);
       if (!cancelled) {
         setDataRegistry(nextRegistry);
       }
     };
     void syncProjectData(getActiveProject());
-    return subscribeProject((project) => {
+    const unsubscribe = subscribeProject((project) => {
       void syncProjectData(project);
     });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
   }, []);
   const activeDataset = useMemo<DataSource | null>(
     () =>
@@ -1092,6 +935,9 @@ const Studio = () => {
         editorRef={editorRef}
         onAction={handlePaletteAction}
       />
+
+      {/* Blocks all gated views when the active project is already open (leader) in another tab */}
+      <ProjectLockOverlay />
 
       {/* Top Bar */}
       <header className="h-16 bg-studio-panel border-b border-studio-border flex items-center justify-between px-4 shrink-0">

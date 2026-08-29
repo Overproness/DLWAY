@@ -1722,7 +1722,12 @@ export const DataHubView = memo(function DataHubView({
           }
         }
 
-        const id = genId();
+        // Reuses loaded.id (set above) instead of generating a second, different id here —
+        // emitToRegistry below uses this same `id` for the resulting DataSource/ProjectAsset,
+        // so LoadedFile.id and its registry entry's id must match, not just happen to both
+        // exist. A prior mismatched-id bug here is why DataHub.tsx used to match
+        // dataRegistry.sources by (name, folderPath) instead of id.
+        const id = loaded.id;
         setInternalFiles((prev) => {
           const idx = prev.findIndex(
             (f) => f.name === file.name && f.folder === folder,
@@ -2059,7 +2064,9 @@ export const DataHubView = memo(function DataHubView({
         onDataRegistryChange((prev) => ({ ...prev, activeId: existing.id }));
         return;
       }
-      const id = genId();
+      // Reuse f.id (not a fresh genId()) for the same reason as addFile's inline path above —
+      // keeps this LoadedFile's id and its newly-created registry entry's id in sync.
+      const id = f.id;
       emitToRegistry(f, id);
       setActiveAsset("datasetId", id);
     } else {
@@ -2174,12 +2181,18 @@ export const DataHubView = memo(function DataHubView({
     ? headers
     : (selectedFile?.parsed?.headers ?? []);
   const activeRows = rows.length ? rows : (selectedFile?.parsed?.rows ?? []);
+  // Matches by id first (correct now that addFile/selectFile above keep LoadedFile.id and its
+  // registry entry's id consistent) — the (name, folderPath) match remains only as a fallback
+  // for any ingestion path that doesn't reuse the id this way (e.g. cursor-backed/media flows
+  // not audited here), so a real mismatch degrades to the old best-effort behavior instead of
+  // silently showing no source at all.
   const selectedSource = selectedFile
-    ? dataRegistry.sources.find(
+    ? (dataRegistry.sources.find((source) => source.id === selectedFile.id) ??
+      dataRegistry.sources.find(
         (source) =>
           source.name === selectedFile.name &&
           source.folderPath === selectedFile.folder,
-      )
+      ))
     : null;
   const linkedPipelines = selectedSource
     ? projectAssets.filter((asset) => {
@@ -3410,18 +3423,23 @@ export const DataHubView = memo(function DataHubView({
         </div>
 
         {selectedFile ? (
-          <ScrollArea className="flex-1">
-            {previewTab === "overview" && edaMode !== "off" && headers.length > 0 ? (
+          previewTab === "overview" && edaMode !== "off" && headers.length > 0 ? (
+            <ScrollArea className="flex-1">
               <EDAPanel headers={headers} rows={rows} mode={edaMode} />
-            ) : (
+            </ScrollArea>
+          ) : (
+            // DataGrid owns its own virtualized scroll container — nesting it inside Radix's
+            // ScrollArea (which sizes its viewport to content, not the other way around) would
+            // leave the grid's body unbounded and defeat virtualization entirely.
+            <div className="flex-1 min-h-0">
               <PreviewRouter
                 file={selectedFile}
                 headers={headers}
                 rows={rows}
                 formatBytes={formatBytes}
               />
-            )}
-          </ScrollArea>
+            </div>
+          )
         ) : (
           <div className="flex-1 flex items-center justify-center text-xs text-muted-foreground">
             Select a file from the sidebar to preview it

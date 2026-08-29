@@ -1,19 +1,20 @@
-#!/usr/bin/env node
 // Guards the DataHub bundle-size discipline: every heavy parser library must
-// only ever be reached through a dynamic import() inside lib/dataHub/parse/
-// or lib/dataHub/workers/ (which are themselves lazily loaded per-format),
-// never statically imported from a component or any other eagerly-bundled
-// module. Run via `npm run check:bundle-discipline`.
+// only ever be reached through a dynamic import() inside lib/dataHub/parse/,
+// lib/dataHub/workers/, or lib/dataHub/engine/ (which are themselves lazily
+// loaded per-format), never statically imported from a component or any
+// other eagerly-bundled module. Run via `npm run check:bundle-discipline`.
 
-import { readdirSync, readFileSync, statSync } from "fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "fs";
 import { join, relative } from "path";
+import { fileURLToPath } from "url";
 
 const ROOT = process.cwd();
 
 // Packages that are large, format-specific, and dynamic-imported inside the
-// DataHub parser/worker modules — see lib/dataHub/parse/*.ts for the actual
-// dynamic import() call sites.
-const HEAVY_PACKAGES = [
+// DataHub parser/worker/engine modules — see lib/dataHub/parse/*.ts and
+// lib/dataHub/engine/*.ts for the actual dynamic import() call sites.
+export const HEAVY_PACKAGES = [
+  "@duckdb/duckdb-wasm",
   "@mozilla/readability",
   "@tmcw/togeojson",
   "apache-arrow",
@@ -38,21 +39,28 @@ const HEAVY_PACKAGES = [
 
 // Directories where a *static* top-level import of a heavy package is fine:
 // either the module is only ever reached via dynamic import() (DataHub's own
-// parse/worker modules), or it never ships to the browser at all (Next.js
-// API routes run server-side only, so they have no client bundle to bloat).
-const ALLOWED_DIRS = ["lib/dataHub/parse", "lib/dataHub/workers", "app/api"];
+// parse/worker/engine modules), or it never ships to the browser at all
+// (Next.js API routes run server-side only, so they have no client bundle to
+// bloat).
+export const ALLOWED_DIRS = ["lib/dataHub/parse", "lib/dataHub/workers", "lib/dataHub/engine", "app/api"];
 
 const SCAN_EXTENSIONS = new Set([".ts", ".tsx"]);
 const SKIP_DIRS = new Set(["node_modules", ".next", ".git", "dist", "build"]);
 
-const staticImportRe = /^\s*import\s+(?:type\s+)?[^;]*?\sfrom\s+["']([^"']+)["']/gm;
+// Three alternatives, combined so a single matchAll pass catches all forms:
+//   1. `import ... from "pkg"` / `export ... from "pkg"` (the named/default form)
+//   2. `import "pkg"` (bare side-effect import, no `from`)
+//   3. `require("pkg")` (CommonJS)
+const staticImportRe =
+  /^\s*(?:import|export)\s+(?:type\s+)?[^;]*?\sfrom\s+["']([^"']+)["']|^\s*import\s+["']([^"']+)["']|\brequire\(\s*["']([^"']+)["']\s*\)/gm;
 
-function isAllowed(relPath) {
+export function isAllowed(relPath, allowedDirs = ALLOWED_DIRS) {
   const normalized = relPath.replace(/\\/g, "/");
-  return ALLOWED_DIRS.some((dir) => normalized === dir || normalized.startsWith(`${dir}/`));
+  return allowedDirs.some((dir) => normalized === dir || normalized.startsWith(`${dir}/`));
 }
 
 function walk(dir, files = []) {
+  if (!existsSync(dir)) return files;
   for (const entry of readdirSync(dir)) {
     if (SKIP_DIRS.has(entry)) continue;
     const full = join(dir, entry);
@@ -63,20 +71,28 @@ function walk(dir, files = []) {
   return files;
 }
 
-function main() {
-  const files = walk(join(ROOT, "components")).concat(
-    walk(join(ROOT, "lib")),
-    walk(join(ROOT, "hooks")),
-    walk(join(ROOT, "app")),
+function collectFiles(root = ROOT) {
+  return walk(join(root, "components")).concat(
+    walk(join(root, "lib")),
+    walk(join(root, "hooks")),
+    walk(join(root, "app")),
   );
+}
 
+/**
+ * Scans the repo (or a given root, for tests) and returns a list of
+ * human-readable violation strings. Empty array = clean.
+ */
+export function findViolations(root = ROOT) {
+  const files = collectFiles(root);
   const violations = [];
+
   for (const file of files) {
-    const relPath = relative(ROOT, file);
+    const relPath = relative(root, file);
     if (isAllowed(relPath)) continue;
     const text = readFileSync(file, "utf-8");
     for (const match of text.matchAll(staticImportRe)) {
-      const specifier = match[1];
+      const specifier = match[1] ?? match[2] ?? match[3];
       const pkg = HEAVY_PACKAGES.find(
         (name) => specifier === name || specifier.startsWith(`${name}/`),
       );
@@ -87,18 +103,32 @@ function main() {
     }
   }
 
+  return violations;
+}
+
+function main() {
+  const violations = findViolations();
+
   if (violations.length > 0) {
     console.error("Bundle discipline check failed — heavy parser libraries must only be dynamic-imported");
-    console.error("inside lib/dataHub/parse/ or lib/dataHub/workers/, never statically imported elsewhere:\n");
+    console.error(
+      "inside lib/dataHub/parse/, lib/dataHub/workers/, or lib/dataHub/engine/, never statically imported elsewhere:\n",
+    );
     console.error(violations.join("\n"));
     console.error(
-      `\nFix: move the import into a lib/dataHub/parse/<format>.ts module and reach it via ` +
+      `\nFix: move the import into a lib/dataHub/parse/<format>.ts (or engine/<name>.ts) module and reach it via ` +
         `\`await import("../parse/<format>")\` from a dispatch module.`,
     );
     process.exit(1);
   }
 
-  console.log(`Bundle discipline check passed (${files.length} files scanned, ${HEAVY_PACKAGES.length} guarded packages).`);
+  console.log(
+    `Bundle discipline check passed (${collectFiles().length} files scanned, ${HEAVY_PACKAGES.length} guarded packages).`,
+  );
 }
 
-main();
+// Only run the CLI when this file is executed directly (not when imported by a test).
+const isMain = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+if (isMain) {
+  main();
+}

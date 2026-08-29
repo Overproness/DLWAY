@@ -1,3 +1,4 @@
+import { quoteLiteral } from "../../engine/sql";
 import { registerFormat } from "../registry";
 import type { FormatDescriptor } from "../types";
 
@@ -12,6 +13,7 @@ export const jsonFormat: FormatDescriptor = {
   parserLocation: "worker",
   workerCategory: "tabular",
   capabilities: { preview: true, fullParse: true, streaming: false },
+  duckdbReader: (name) => `read_json_auto(${quoteLiteral(name)})`,
 };
 
 registerFormat(jsonFormat);

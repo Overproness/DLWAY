@@ -60,4 +60,9 @@ export interface FormatDescriptor {
     | "chunking"
     | null;
   securityNotes?: string;
+  /** SQL-native formats only: given a name already registered against the DuckDB engine (see
+   * lib/dataHub/engine), returns a table-producing SQL expression for it (e.g.
+   * `read_csv_auto('name')`). Absent for formats DuckDB can't read directly — those still ingest
+   * via the worker parser -> Arrow IPC -> registerFileBuffer path instead. */
+  duckdbReader?: (registeredFileName: string) => string;
 }
