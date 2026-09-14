@@ -37,7 +37,12 @@ export function ModelBuilderView({
   const activeSource =
     dataRegistry.sources.find((s) => s.id === dataRegistry.activeId) ?? null;
 
-  // BuilderCanvas expects inline dataset shape (with rows/records)
+  // BuilderCanvas expects inline dataset shape (with rows/records). This allowlist previously
+  // dropped modelMeta/mlSchema entirely — meaning BuilderCanvas's own "PrepFlow marked a target
+  // column" hint banner (and, before this fix, the equivalent Schema Editor suggestion) could
+  // never fire for a dataset picked via this view's own Select, since canvasDataset (not the
+  // fuller sharedDataset prop) is what gets passed down whenever an inline source is active — a
+  // real, pre-existing gap, not something this pass introduced.
   const canvasDataset =
     activeSource?.access === "inline"
       ? {
@@ -48,6 +53,8 @@ export function ModelBuilderView({
           queryBacked: activeSource.queryBacked,
           databaseToken: activeSource.databaseToken,
           serverDatasetId: activeSource.serverDatasetId,
+          modelMeta: activeSource.modelMeta,
+          mlSchema: activeSource.mlSchema,
         }
       : null;
 
@@ -161,6 +168,17 @@ export function ModelBuilderView({
           </div>
         )}
       </div>
+
+      {/* tfCodeGenerator.ts/classicalCodeGenerator.ts both already honor a real "split" column
+          (train/val/test — the same values a Structure Manager manifest export or a PrepFlow
+          Dataset Split step produces) when generating code, silently, with no UI ever saying so —
+          real work with no discoverability. This makes it visible at the exact point a user picks
+          the dataset it applies to. */}
+      {canvasDataset?.headers.includes("split") && (
+        <div className="flex-shrink-0 border-b border-studio-border bg-success/5 px-3 py-1.5 text-[11px] text-success">
+          This dataset has a &quot;split&quot; column (from the Structure Manager&apos;s Splits tab, or a PrepFlow Dataset Split step) — a generated neural-net model trains on &quot;train&quot; rows, validates on &quot;val&quot; rows during training, and evaluates once on held-out &quot;test&quot; rows afterward; a classical model (regression/tree/etc.) trains on &quot;train&quot; rows and evaluates on everything else.
+        </div>
+      )}
 
       {/* Pass only inline-resolved dataset */}
       <BuilderCanvas

@@ -688,6 +688,20 @@
   var TRAIN_INDEX = chapters.indexOf(document.getElementById("ch-train"));
   var layout = [];
 
+  /* Each chapter owns exactly one unit of stage, split into two spans that
+     mirror what `position: sticky` is physically doing to its block:
+
+       [i, i+HOLD]    the block is pinned and readable; the camera drifts
+       [i+HOLD, i+1]  the block hands off to the next one; the camera flies
+
+     HOLD is the pinned share of the unit; DRIFT is the share of the leg the
+     camera covers during it. Keeping the two spans on one continuous ramp is
+     the whole point — mapping only the sticky travel (as this used to) leaves
+     a flat plateau one viewport long between chapters, where the camera is
+     parked and neither headline is on screen. */
+  var HOLD = 0.55;
+  var DRIFT = 0.14;
+
   function measure() {
     var y = window.scrollY;
     layout = chapters.map(function (el) {
@@ -700,12 +714,23 @@
   function stageFromScroll() {
     var y = window.scrollY;
     var vh = window.innerHeight;
-    for (var i = 0; i < layout.length; i++) {
-      var travel = Math.max(1, layout[i].height - vh);
-      if (y < layout[i].top) return i;
-      if (y <= layout[i].top + travel) return i + (y - layout[i].top) / travel;
+    var n = layout.length;
+    if (!n) return 0;
+    if (y <= layout[0].top) return 0;
+
+    for (var i = 0; i < n; i++) {
+      var h = Math.max(1, layout[i].height);
+      var local = y - layout[i].top;
+      if (local >= h) continue;
+      // `pin` is how long sticky actually holds the block; the remainder is
+      // the hand-off. Clamped so a chapter shorter than the viewport still
+      // spans a full unit instead of jumping at the boundary.
+      var pin = Math.max(1, Math.min(h - 1, h - vh));
+      return local <= pin
+        ? i + (local / pin) * HOLD
+        : i + HOLD + ((local - pin) / (h - pin)) * (1 - HOLD);
     }
-    return layout.length;
+    return n;
   }
 
   var targetStage = 0;
@@ -713,13 +738,14 @@
   var pointer = { x: 0, y: 0, tx: 0, ty: 0 };
 
   function updateOverlays(stage) {
-    // Text: fade in fast at the top of a chapter, hold while the camera
-    // drifts, then release before the fly-through to the next station.
+    // Text: fade in fast at the top of a chapter, hold for the whole pinned
+    // span, then release into the hand-off so the block is gone before sticky
+    // drags it off the top of the screen.
     for (var i = 0; i < chapters.length; i++) {
       var t = clamp(stage - i, 0, 1);
       var visible = stage > i - 0.02 && stage < i + 1;
-      var fin = i === 0 ? 1 : smoothstep(t / 0.1);
-      var fout = 1 - smoothstep((t - 0.62) / 0.16);
+      var fin = i === 0 ? 1 : smoothstep(t / 0.12);
+      var fout = 1 - smoothstep((t - HOLD) / 0.2);
       var o = visible ? fin * fout : 0;
       var block = blocks[i];
       if (!block) continue;
@@ -729,15 +755,17 @@
     }
 
     // Live training readout, driven by the train chapter's own progress.
+    // Reaches 40/40 exactly as the card starts to leave.
     if (TRAIN_INDEX >= 0) {
-      var tp = clamp((stage - TRAIN_INDEX) / 0.72, 0, 1);
+      var tp = clamp((stage - TRAIN_INDEX) / HOLD, 0, 1);
       if (mEpoch) mEpoch.textContent = String(Math.round(tp * 40)).padStart(2, "0") + " / 40";
       if (mLoss) mLoss.textContent = (0.148 + 2.253 * Math.exp(-3.3 * tp)).toFixed(3);
       if (mAcc) mAcc.textContent = (94.1 * Math.pow(tp, 0.55)).toFixed(1) + "%";
       if (sparkLine) sparkLine.style.strokeDashoffset = String(320 - tp * 320);
     }
 
-    var active = clamp(Math.floor(stage), 0, railButtons.length - 1);
+    // Flip mid-hand-off, when the outgoing headline has finished fading.
+    var active = clamp(Math.floor(stage + (1 - HOLD) * 0.55), 0, railButtons.length - 1);
     for (var b = 0; b < railButtons.length; b++) {
       railButtons[b].classList.toggle("is-active", b === active);
     }
@@ -752,9 +780,11 @@
   function placeCamera(stage) {
     var i = clamp(Math.floor(stage), 0, STATION_Z.length - 2);
     var t = clamp(stage - i, 0, 1);
-    // Slow at both ends, quick through the middle: you linger at a station
-    // while reading, then accelerate into the transition and settle.
-    var e = Math.pow(smoothstep(t), 2);
+    // A slow drift across DRIFT of the leg while the chapter is pinned and
+    // being read, then the real flight during the hand-off — so arriving at
+    // the next station and the next headline appearing are the same moment.
+    var e = DRIFT * smoothstep(t / HOLD) +
+            (1 - DRIFT) * smoothstep((t - HOLD) / (1 - HOLD));
 
     camera.position.set(
       lerp(STATION_X[i], STATION_X[i + 1], e) + pointer.x * 0.9,
@@ -796,7 +826,9 @@
     pointer.y += (pointer.ty - pointer.y) * (1 - Math.exp(-dt * 3.5));
 
     placeCamera(smoothStage);
-    updateOverlays(targetStage);
+    // Same value the camera is using, so a headline never lands before the
+    // camera has finished arriving at the station it belongs to.
+    updateOverlays(smoothStage);
 
     for (var r = 0; r < coreRings.length; r++) {
       coreRings[r].rotation.z += dt * coreRings[r].userData.spin;
@@ -842,6 +874,10 @@
   window.addEventListener("resize", resize);
   window.addEventListener("orientationchange", resize);
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(measure);
+
+  // Any late layout shift silently invalidates `layout`, and a stale map is
+  // exactly what produces stalls and jumps in the flight.
+  if (window.ResizeObserver) new ResizeObserver(measure).observe(document.body);
 
   if (!reduceMotion) {
     window.addEventListener("pointermove", function (e) {

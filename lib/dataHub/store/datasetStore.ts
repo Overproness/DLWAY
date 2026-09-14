@@ -13,10 +13,12 @@
 import { create } from "zustand";
 import { openStudioDb } from "@/lib/idb/schema";
 import { get as idbGet, getAll as idbGetAll, getAllByIndex, put as idbPut, bulkPut as idbBulkPut, del as idbDel, bulkDelete as idbBulkDelete } from "@/lib/idb/db";
-import { getProjectAssets, upsertAsset, recordLineage, removeAsset as removeProjectAsset } from "@/lib/project-store";
+import { getProjectAssets, upsertAsset, recordLineage, removeAsset as removeProjectAsset, archiveAsset, getAsset as getProjectAsset } from "@/lib/project-store";
 import { migrateLegacyAsset } from "../model/migrate";
 import { computeTreeId } from "../model/types";
-import type { Dataset, DatasetVersion, DatasetAsset, DatasetVersionStats } from "../model/types";
+import type { Dataset, DatasetVersion, DatasetAsset, DatasetVersionStats, StructureMapping } from "../model/types";
+import type { DatasetMLSchema } from "../schema/mlSchema";
+import type { DatasetConstraints } from "../schema/constraints";
 import type { DatasetKind } from "../types";
 import type { DatasetSchema } from "@/lib/ml/preprocessing/columnSchema";
 
@@ -33,12 +35,26 @@ function allForId(id: string): IDBKeyRange {
   return IDBKeyRange.bound([id, 0], [id, Number.MAX_SAFE_INTEGER]);
 }
 
+/** The same "one row per file" stats convention ingestFolderAsDataset's own initial version
+ *  already uses (fileCount/rowCount both count real files, directories don't count as a "row") —
+ *  reused here so addDirectory/moveAsset's own new versions stay consistent with it rather than
+ *  drifting to a second, slightly different computation. */
+function manifestStats(assets: DatasetAsset[]): DatasetVersionStats {
+  const fileAssets = assets.filter((a) => a.kind === "file");
+  const totalBytes = fileAssets.reduce((sum, a) => sum + (a.blob?.size ?? 0), 0);
+  return { fileCount: fileAssets.length, totalBytes, rowCount: fileAssets.length, columnCount: null };
+}
+
 export interface NewDatasetInput {
   name: string;
   kind: DatasetKind;
   origin: Dataset["origin"];
   folderPath?: string;
   tags?: string[];
+  /** Overrides the generated id — for a caller (DataHub.tsx's ingest path) that already
+   *  generated an id for the LoadedFile/DataSource this Dataset must line up with 1:1, the same
+   *  reason session.ts's addStep takes an options.stepId override. Defaults to a fresh id. */
+  id?: string;
 }
 
 export interface NewVersionInput {
@@ -72,11 +88,57 @@ interface DatasetStoreState {
   addDataset(input: NewDatasetInput): Promise<Dataset>;
   addVersion(datasetId: string, input: NewVersionInput): Promise<DatasetVersion>;
   renameDataset(id: string, name: string): Promise<void>;
+  /** Post-hoc provenance patch for DataHub.tsx's Kaggle import flow, which only learns a file
+   *  came from Kaggle *after* addFile/emitToRegistry already created the dataset — sets
+   *  Dataset.origin and attaches kaggleRef to the current version. Narrow and Kaggle-specific
+   *  rather than a generic "set origin" API, since nothing else needs one today. */
+  setDatasetKaggleOrigin(id: string, kaggleRef: NonNullable<DatasetVersion["kaggleRef"]>): Promise<void>;
+  /** Soft delete — sets deletedAt, touches nothing else. Reversible via restoreDataset(). */
+  trashDataset(id: string): Promise<void>;
+  restoreDataset(id: string): Promise<void>;
+  /** Adds `collection` to each dataset's Dataset.tags if not already present — a no-op per
+   *  dataset that already carries it. Flat, manually-assigned membership only; there's no nesting
+   *  and no rule-based ("smart") collections here, both real, disclosed cuts from artboard 16a. */
+  addDatasetsToCollection(ids: string[], collection: string): Promise<void>;
+  removeDatasetFromCollection(id: string, collection: string): Promise<void>;
+  /** Saves the Structure Manager's Roles-tab mapping (template + rules) for a dataset — see
+   *  Dataset.structureMapping's own doc comment on why this lives on Dataset, not DatasetVersion. */
+  setStructureMapping(id: string, mapping: StructureMapping): Promise<void>;
+  setMLSchema(id: string, schema: DatasetMLSchema): Promise<void>;
+  setConstraints(id: string, constraints: DatasetConstraints): Promise<void>;
+  /** Adds a real, empty "dir"-kind placeholder row — the one thing a flat file-list ingest
+   *  (ingestFolderAsDataset) can never produce on its own, and the prerequisite drag-to-reorganize
+   *  needs for "move a file into a brand-new, not-yet-existing folder." A new DatasetVersion,
+   *  the same as every other structural tree edit (addVersion recomputes treeId from the full
+   *  asset list) — this is a real content change, not a side-channel mutation of an otherwise-
+   *  immutable existing version's tree. Throws if `parentPath/name` already exists. */
+  addDirectory(datasetId: string, parentPath: string, name: string): Promise<void>;
+  /** Moves one file (not a directory — see the implementation's own note) to a new parent path,
+   *  creating a new DatasetVersion with that one asset's path/parentPath rewritten. Throws if the
+   *  source path doesn't exist, isn't a file, or the destination path is already taken. */
+  moveAsset(datasetId: string, fromPath: string, toParentPath: string): Promise<void>;
+  /** "Promote"/"Rollback" (design artboard 12b) — both the SAME real mutation: point
+   *  Dataset.currentVersionId at an already-existing version, with no new version created and no
+   *  treeId recomputed (unlike every other mutator here, which all create a new version). The
+   *  version being promoted to must already be known locally (e.g. from loadVersionHistory) —
+   *  passed in directly rather than re-fetched, since a caller showing a version list already has
+   *  it in hand. Throws if `version.datasetId` doesn't match `datasetId`, a real guard against a
+   *  caller accidentally promoting a version from the wrong dataset. */
+  promoteVersion(datasetId: string, version: DatasetVersion): Promise<void>;
+  /** "📌 Pin for training" (design artboard 12b) — a real, stored, displayed fact (Dataset.
+   *  pinnedVersionId), but see that field's own doc comment for the real, disclosed limit: nothing
+   *  downstream consumes it yet. `versionId: null` clears an existing pin. */
+  setPinnedVersion(datasetId: string, versionId: string | null): Promise<void>;
+  /** Permanent, irreversible delete — versions, tree rows, and the ProjectAsset DAG entries are
+   *  all removed. Blob bytes aren't touched here (sweepOrphanedBlobs/gcProject reconcile those
+   *  independently) — see the method's own body comment. */
   removeDataset(id: string): Promise<void>;
   setActive(datasetId: string | null): void;
   setActiveVersion(datasetId: string, versionId: string): void;
   loadVersionHistory(datasetId: string): Promise<DatasetVersion[]>;
   listChildren(treeId: string, parentPath: string): Promise<DatasetAsset[]>;
+  /** Every asset row for one tree at once — see the implementation's own doc comment. */
+  listAllAssets(treeId: string): Promise<DatasetAsset[]>;
   /** Fetches one specific asset by its exact path — the [treeId, path] primary key. */
   getAsset(treeId: string, path: string): Promise<DatasetAsset | null>;
 }
@@ -218,7 +280,7 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
     if (!projectId) throw new Error("datasetStore.addDataset: no project loaded — call load() first");
     const db = await openStudioDb();
 
-    const datasetId = newId("dataset");
+    const datasetId = input.id ?? newId("dataset");
     const versionId = newId("dsv");
     const now = Date.now();
 
@@ -330,7 +392,14 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
       status: "ready",
       metadata: { datasetId, versionNumber },
     });
-    if (versionAsset) recordLineage([parentVersionId], versionAsset.id);
+    if (versionAsset) {
+      // The plan's lineage table has a transform-created version depend on both its parent
+      // version and the recipe that produced it — only ever adds a second input when a caller
+      // (currently only applyRecipe) actually supplied one; every other creation path (import,
+      // prepflow, sync, manual) is unaffected.
+      const lineageInputs = input.recipeRef ? [parentVersionId, input.recipeRef.assetId] : [parentVersionId];
+      recordLineage(lineageInputs, versionAsset.id);
+    }
 
     set((state) => ({
       datasets: { ...state.datasets, [datasetId]: updatedDataset },
@@ -356,6 +425,196 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
     // this only updates the top-level ProjectAsset.name, which dataSourceFromAsset's legacy
     // reconstruction also reads directly, so a rename here is visible on the old read path too.
     upsertAsset({ id, type: "dataSource", name, module: "dataHub", status: "ready", metadata: {} });
+    set((state) => ({ datasets: { ...state.datasets, [id]: updated } }));
+  },
+
+  async setDatasetKaggleOrigin(id: string, kaggleRef: NonNullable<DatasetVersion["kaggleRef"]>) {
+    const { datasets, versions } = get();
+    const existing = datasets[id];
+    if (!existing) return;
+    const version = versions[existing.currentVersionId];
+    const db = await openStudioDb();
+
+    const updatedDataset: Dataset = { ...existing, origin: "kaggle_import", updatedAt: Date.now() };
+    await idbPut(db, "datasets", updatedDataset);
+
+    let updatedVersion: DatasetVersion | undefined;
+    if (version) {
+      updatedVersion = { ...version, kaggleRef };
+      await idbPut(db, "versions", updatedVersion);
+    }
+
+    set((state) => ({
+      datasets: { ...state.datasets, [id]: updatedDataset },
+      versions: updatedVersion ? { ...state.versions, [updatedVersion!.id]: updatedVersion! } : state.versions,
+    }));
+  },
+
+  async addDatasetsToCollection(ids: string[], collection: string) {
+    const name = collection.trim();
+    if (!name) return;
+    const db = await openStudioDb();
+    const updates: Record<string, Dataset> = {};
+    for (const id of ids) {
+      const existing = get().datasets[id];
+      if (!existing || existing.tags?.includes(name)) continue;
+      const updated: Dataset = { ...existing, tags: [...(existing.tags ?? []), name], updatedAt: Date.now() };
+      await idbPut(db, "datasets", updated);
+      updates[id] = updated;
+    }
+    if (Object.keys(updates).length === 0) return;
+    set((state) => ({ datasets: { ...state.datasets, ...updates } }));
+  },
+
+  async removeDatasetFromCollection(id: string, collection: string) {
+    const existing = get().datasets[id];
+    if (!existing?.tags?.includes(collection)) return;
+    const db = await openStudioDb();
+    const updated: Dataset = { ...existing, tags: existing.tags.filter((t) => t !== collection), updatedAt: Date.now() };
+    await idbPut(db, "datasets", updated);
+    set((state) => ({ datasets: { ...state.datasets, [id]: updated } }));
+  },
+
+  async setStructureMapping(id: string, mapping: StructureMapping) {
+    const existing = get().datasets[id];
+    if (!existing) return;
+    const db = await openStudioDb();
+    const updated: Dataset = { ...existing, structureMapping: mapping, updatedAt: Date.now() };
+    await idbPut(db, "datasets", updated);
+    set((state) => ({ datasets: { ...state.datasets, [id]: updated } }));
+  },
+
+  async setMLSchema(id: string, schema: DatasetMLSchema) {
+    const existing = get().datasets[id];
+    if (!existing) return;
+    const db = await openStudioDb();
+    const updated: Dataset = { ...existing, mlSchema: schema, updatedAt: Date.now() };
+    await idbPut(db, "datasets", updated);
+    set((state) => ({ datasets: { ...state.datasets, [id]: updated } }));
+  },
+
+  async setConstraints(id: string, constraints: DatasetConstraints) {
+    const existing = get().datasets[id];
+    if (!existing) return;
+    const db = await openStudioDb();
+    const updated: Dataset = { ...existing, constraints, updatedAt: Date.now() };
+    await idbPut(db, "datasets", updated);
+    set((state) => ({ datasets: { ...state.datasets, [id]: updated } }));
+  },
+
+  async promoteVersion(datasetId: string, version: DatasetVersion) {
+    if (version.datasetId !== datasetId) {
+      throw new Error(`datasetStore.promoteVersion: version "${version.id}" belongs to a different dataset.`);
+    }
+    const { datasets } = get();
+    const dataset = datasets[datasetId];
+    if (!dataset) throw new Error(`datasetStore.promoteVersion: unknown dataset "${datasetId}"`);
+    if (dataset.currentVersionId === version.id) return; // already current — a real no-op, not an error
+
+    const db = await openStudioDb();
+    const updated: Dataset = { ...dataset, currentVersionId: version.id, updatedAt: Date.now() };
+    await idbPut(db, "datasets", updated);
+    set((state) => ({
+      datasets: { ...state.datasets, [datasetId]: updated },
+      versions: { ...state.versions, [version.id]: version },
+    }));
+  },
+
+  async setPinnedVersion(datasetId: string, versionId: string | null) {
+    const { datasets } = get();
+    const dataset = datasets[datasetId];
+    if (!dataset) return;
+    const db = await openStudioDb();
+    const updated: Dataset = { ...dataset, pinnedVersionId: versionId, updatedAt: Date.now() };
+    await idbPut(db, "datasets", updated);
+    set((state) => ({ datasets: { ...state.datasets, [datasetId]: updated } }));
+  },
+
+  async addDirectory(datasetId: string, parentPath: string, name: string) {
+    const { datasets, versions } = get();
+    const dataset = datasets[datasetId];
+    if (!dataset) throw new Error(`datasetStore.addDirectory: unknown dataset "${datasetId}"`);
+    const version = versions[dataset.currentVersionId];
+    if (!version) throw new Error(`datasetStore.addDirectory: no current version for "${datasetId}"`);
+    const existing = await get().listAllAssets(version.treeId);
+    const path = parentPath ? `${parentPath}/${name}` : name;
+    if (existing.some((a) => a.path === path)) {
+      throw new Error(`"${path}" already exists.`);
+    }
+    const dirAsset: DatasetAsset = {
+      treeId: "", // addVersion recomputes this from the full asset list, once
+      path,
+      parentPath,
+      name,
+      nameLower: name.toLowerCase(),
+      kind: "dir",
+      role: "primary",
+      formatId: "",
+      blob: null,
+      addedAt: Date.now(),
+    };
+    const nextAssets = [...existing, dirAsset];
+    await get().addVersion(datasetId, {
+      createdBy: "manual",
+      assets: nextAssets,
+      primaryAssetPath: version.primaryAssetPath,
+      stats: manifestStats(nextAssets),
+    });
+  },
+
+  async moveAsset(datasetId: string, fromPath: string, toParentPath: string) {
+    const { datasets, versions } = get();
+    const dataset = datasets[datasetId];
+    if (!dataset) throw new Error(`datasetStore.moveAsset: unknown dataset "${datasetId}"`);
+    const version = versions[dataset.currentVersionId];
+    if (!version) throw new Error(`datasetStore.moveAsset: no current version for "${datasetId}"`);
+    const existing = await get().listAllAssets(version.treeId);
+    const asset = existing.find((a) => a.path === fromPath);
+    if (!asset) throw new Error(`datasetStore.moveAsset: "${fromPath}" not found.`);
+    // Scoped to moving a single file per drop — moving a whole directory would need rewriting
+    // every one of its descendants' paths too, a real, larger extension left for later (drag-to-
+    // reorganize's own disclosed scope cut, matching this arc's usual "smallest coherent slice"
+    // pattern rather than attempting the harder recursive case speculatively).
+    if (asset.kind !== "file") throw new Error("Only files can be moved, not directories, in this pass.");
+    const toPath = toParentPath ? `${toParentPath}/${asset.name}` : asset.name;
+    if (toPath === fromPath) return;
+    if (existing.some((a) => a.path === toPath)) {
+      throw new Error(`"${toPath}" already exists.`);
+    }
+    const nextAssets = existing.map((a) => (a.path === fromPath ? { ...a, path: toPath, parentPath: toParentPath } : a));
+    await get().addVersion(datasetId, {
+      createdBy: "manual",
+      assets: nextAssets,
+      primaryAssetPath: version.primaryAssetPath === fromPath ? toPath : version.primaryAssetPath,
+      stats: manifestStats(nextAssets),
+    });
+  },
+
+  async trashDataset(id: string) {
+    const { datasets, projectId } = get();
+    const existing = datasets[id];
+    if (!existing || existing.deletedAt) return;
+    const db = await openStudioDb();
+    const updated: Dataset = { ...existing, deletedAt: Date.now() };
+    await idbPut(db, "datasets", updated);
+    // Also archives the underlying ProjectAsset — the *same*, already-established mechanism
+    // legacyDataRegistryFromProject already filters out (`status !== "archived"`), so trashing
+    // a dataset here also hides it from DataHub.tsx's main file list for free, with no changes
+    // needed on that read path. archiveAsset was already defined but had zero callers anywhere
+    // before this.
+    archiveAsset(id, projectId ?? undefined);
+    set((state) => ({ datasets: { ...state.datasets, [id]: updated } }));
+  },
+
+  async restoreDataset(id: string) {
+    const { datasets, projectId } = get();
+    const existing = datasets[id];
+    if (!existing || !existing.deletedAt) return;
+    const db = await openStudioDb();
+    const updated: Dataset = { ...existing, deletedAt: undefined };
+    await idbPut(db, "datasets", updated);
+    const asset = getProjectAsset(id, projectId ?? undefined);
+    if (asset) upsertAsset({ ...asset, status: "ready" }, projectId ?? undefined);
     set((state) => ({ datasets: { ...state.datasets, [id]: updated } }));
   },
 
@@ -439,6 +698,19 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
   async listChildren(treeId: string, parentPath: string) {
     const db = await openStudioDb();
     return getAllByIndex<DatasetAsset>(db, "trees", "by_parent", [treeId, parentPath]);
+  },
+
+  /** Every asset row for one tree, regardless of depth — one primary-key range query (same
+   *  technique removeDataset already uses to sweep a tree's rows), not a per-directory walk.
+   *  Exists for the Structure Manager's rules engine, which genuinely needs every path at once to
+   *  compute match counts — a different, legitimate access pattern from listChildren's "one
+   *  directory at a time" (which stays the right choice for rendering a huge tree's UI lazily;
+   *  this method is for a flat summary, not a render). Disclosed cost: for a very large tree
+   *  (tens of thousands of files+), this loads everything into memory at once — acceptable for a
+   *  first pass, revisit if it's ever actually slow in practice. */
+  async listAllAssets(treeId: string) {
+    const db = await openStudioDb();
+    return idbGetAll<DatasetAsset>(db, "trees", IDBKeyRange.bound([treeId, ""], [treeId, "￿"]));
   },
 
   async getAsset(treeId: string, path: string) {

@@ -1,10 +1,12 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { BarChart, Bar, ResponsiveContainer, XAxis, YAxis, Tooltip, Cell } from "recharts";
-import { Hash, Type, ToggleLeft, CircleSlash } from "lucide-react";
+import { Hash, Type, ToggleLeft, CircleSlash, Loader2 } from "lucide-react";
 import { profileTable, type ColumnProfile } from "@/lib/dataHub/eda";
+import { profileDataset, type DuckDbProfileSource } from "@/lib/dataHub/profile";
+import type { DataHubCell } from "@/lib/dataHub/types";
 
 const KIND_META: Record<ColumnProfile["kind"], { label: string; icon: typeof Hash; color: string }> = {
   numeric: { label: "Numeric", icon: Hash, color: "hsl(var(--primary))" },
@@ -106,12 +108,39 @@ export function EDAPanel({
   headers,
   rows,
   mode,
+  duckdbSource,
 }: {
   headers: string[];
-  rows: (string | number)[][];
+  rows: DataHubCell[][];
   mode: "quick" | "complete";
+  /** A live DuckDB-backed source for the *full* dataset (see useDuckDbProfileSource) — when
+   *  present, profiling upgrades from the passed-in preview sample to the whole dataset. Optional
+   *  and purely additive: omitting it (or while it's still resolving) keeps today's exact
+   *  preview-sample behavior, which stays the permanent fallback for the ~50 formats DuckDB can't
+   *  read directly (images, PDFs, archives, ...). */
+  duckdbSource?: DuckDbProfileSource | null;
 }) {
-  const profiles = useMemo(() => profileTable(headers, rows), [headers, rows]);
+  const sampleProfiles = useMemo(() => profileTable(headers, rows), [headers, rows]);
+  const [fullProfiles, setFullProfiles] = useState<{ source: DuckDbProfileSource; profiles: ColumnProfile[] } | null>(null);
+
+  useEffect(() => {
+    if (!duckdbSource) return;
+    let cancelled = false;
+    profileDataset(duckdbSource)
+      .then((profiles) => {
+        if (!cancelled) setFullProfiles({ source: duckdbSource, profiles });
+      })
+      .catch(() => {
+        // Leave fullProfiles alone — the sample-based profiles below remain the fallback.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [duckdbSource]);
+
+  const usingFullProfile = duckdbSource && fullProfiles?.source === duckdbSource;
+  const profiles = usingFullProfile ? fullProfiles.profiles : sampleProfiles;
+  const isUpgrading = !!duckdbSource && !usingFullProfile;
   const compact = mode === "quick";
   const visibleProfiles = compact ? profiles.slice(0, 12) : profiles;
 
@@ -126,8 +155,11 @@ export function EDAPanel({
   return (
     <div className="p-4">
       <div className="flex items-center justify-between mb-3">
-        <p className="text-xs text-muted-foreground">
-          {rows.length.toLocaleString()} rows sampled across {headers.length} columns
+        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          {usingFullProfile
+            ? `Full dataset profiled across ${headers.length} columns`
+            : `${rows.length.toLocaleString()} rows sampled across ${headers.length} columns`}
+          {isUpgrading && <Loader2 className="h-3 w-3 animate-spin text-muted-foreground/60" aria-label="Profiling full dataset" />}
         </p>
         {compact && profiles.length > 12 && (
           <p className="text-[10px] text-muted-foreground/70">Showing first 12 of {profiles.length} columns</p>

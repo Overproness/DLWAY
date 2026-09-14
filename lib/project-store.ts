@@ -152,7 +152,15 @@ const SESSION_KEY = "studio:lastSession";
 const SCHEMA_VERSION = 1;
 const MAX_ACTIVITY = 100;
 
-const canUseStorage = () => typeof window !== "undefined";
+// Deliberately not `typeof window !== "undefined"`: this module is reachable from the
+// preprocessing Web Worker's bundle too (imaging transforms -> mediaStore.ts -> getActiveProject
+// here), and Next.js/Turbopack's dev-mode dead-code elimination for "[app-client]"-target modules
+// statically folds that exact idiom to a hardcoded `true` (it assumes every app-client module
+// always runs on the main thread) — so the guard below it would silently always pass and run
+// `window.addEventListener` unconditionally, crashing the worker with a real ReferenceError before
+// it ever posts "ready". `"window" in globalThis` isn't the pattern that optimization recognizes,
+// so it's evaluated for real at runtime — true on the main thread, false inside a Worker.
+const canUseStorage = () => typeof globalThis !== "undefined" && "window" in globalThis;
 
 // ─── In-memory read cache for the saved-projects list ──────────────────────
 // Every debounced autosave (CodeEditor's persistSession -> upsertProject)

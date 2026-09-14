@@ -20,6 +20,7 @@ import {
   Loader2,
   Monitor,
   Moon,
+  Plug,
   Rocket,
   Search,
   Settings,
@@ -40,12 +41,18 @@ import { ProjectLockOverlay } from "@/components/studio/ProjectLockOverlay";
 import { useAccountStore } from "@/lib/account-store";
 import { storeBlob } from "@/lib/dataHub/storage";
 import { legacyDataRegistryFromProject } from "@/lib/dataHub/model/legacyDataRegistry";
+import { mergeDataRegistry } from "@/lib/dataHub/model/mergeDataRegistry";
+import { JobToasts } from "@/components/studio/jobs/JobToasts";
+import { registerGcJobHandler } from "@/lib/jobs/handlers/gc";
+import { registerProfileJobHandler } from "@/lib/jobs/handlers/profile";
+import { startScheduler } from "@/lib/jobs/runner";
 import {
   getGitState,
   subscribeGitState,
   ensureGitStoreStarted,
 } from "@/lib/git-store";
 import type {
+  DataHubCell,
   DataRegistry,
   DataSource,
   ParsedDataset,
@@ -158,6 +165,7 @@ type StudioView =
   | "search"
   | "model"
   | "data"
+  | "connections"
   | "prepflow"
   | "dashboard"
   | "deploy"
@@ -376,6 +384,7 @@ const sidebarIcons: { id: StudioView; icon: typeof Code; label: string }[] = [
   // { id: "extensions", icon: Puzzle, label: `Extensions (${cmdKey}⇧X)` }, // Extensions module disabled
   { id: "model", icon: Boxes, label: "Model Builder" },
   { id: "data", icon: Database, label: "Data Hub" },
+  { id: "connections", icon: Plug, label: "Connections" },
   { id: "prepflow", icon: Workflow, label: "PrepFlow (Preprocessing)" },
   { id: "dashboard", icon: BarChart3, label: "Dashboard" },
   { id: "deploy", icon: Rocket, label: "Deployment" },
@@ -447,6 +456,16 @@ const Studio = () => {
     };
   }, []);
 
+  // One-time job-system bootstrap: register the handlers that exist ("gc" — StorageManager.tsx;
+  // "profile" — DatasetLibrary.tsx's per-row "Profile" action) and start the scheduler so
+  // enqueued jobs actually run. Both register functions are themselves idempotent, so this being
+  // safe under React StrictMode's dev double-invoke doesn't depend on the empty deps array alone.
+  useEffect(() => {
+    registerGcJobHandler();
+    registerProfileJobHandler();
+    return startScheduler();
+  }, []);
+
   const [activeView, setActiveView] = useState<StudioView>("code");
   // Starts false to match SSR (no localStorage there); the subscribeProject effect below
   // corrects it immediately post-mount from the real, persisted active-project id. Every tab but
@@ -477,6 +496,11 @@ const Studio = () => {
     sources: [],
     activeId: null,
   });
+  // Reactive mirror of getActiveProject()?.id — JobToasts needs an actual prop (it's a generic
+  // component, not one that reads project-store directly), and unlike DataHub.tsx's occasional
+  // point-of-use getActiveProject() calls, this one has to stay correct for as long as it's
+  // mounted while the user switches projects.
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   useEffect(() => {
     // `cancelled` used to be declared but never reassigned — the cleanup function returned
     // subscribeProject()'s unsubscribe directly, so the "don't setState after unmount" guard
@@ -486,9 +510,12 @@ const Studio = () => {
     let cancelled = false;
     const syncProjectData = async (project: StudioProject | null) => {
       setProjectOpen(!!project);
+      setActiveProjectId(project?.id ?? null);
       const nextRegistry = await legacyDataRegistryFromProject(project);
       if (!cancelled) {
-        setDataRegistry(nextRegistry);
+        // Merge, not replace: a live query-backed source (a DB table import's ephemeral token)
+        // must survive this model-catch-up, which can only reconstruct it as a preview.
+        setDataRegistry((prev) => mergeDataRegistry(prev, nextRegistry));
       }
     };
     void syncProjectData(getActiveProject());
@@ -509,7 +536,7 @@ const Studio = () => {
   const handlePrepFlowSampleLoaded = useCallback(
     (datasetId: string, parsed: ParsedDataset) => {
       const records = parsed.rows.map((row) => {
-        const record: Record<string, string | number> = {};
+        const record: Record<string, DataHubCell> = {};
         parsed.headers.forEach((header, index) => {
           record[header] = row[index];
         });
@@ -591,6 +618,11 @@ const Studio = () => {
   });
   const [generatedCode, setGeneratedCode] = useState<string | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  // Data Hub's own ⌘K palette (dataset search + quick actions) — a separate component from the
+  // editor CommandPalette above, but sharing the same single "palette.open" shortcut handler
+  // below rather than a second independent keydown listener, so the two never both try to open
+  // on the same keypress.
+  const [dataHubCommandPaletteOpen, setDataHubCommandPaletteOpen] = useState(false);
   const [editorSettings, setEditorSettings] = useState(DEFAULT_SETTINGS);
   useEffect(() => {
     setEditorSettings(loadPersisted(SETTINGS_KEY, DEFAULT_SETTINGS));
@@ -864,7 +896,13 @@ const Studio = () => {
 
           switch (sc.id) {
             case "palette.open":
-              setCommandPaletteOpen(true);
+              // One shortcut, two palettes — branch on the active view rather than a second
+              // independent keydown listener (which would double-open on the same keypress).
+              if (activeView === "data") {
+                setDataHubCommandPaletteOpen(true);
+              } else {
+                setCommandPaletteOpen(true);
+              }
               break;
             case "view.search":
               setActiveView("search");
@@ -915,7 +953,7 @@ const Studio = () => {
 
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [shortcuts, matchShortcut]);
+  }, [shortcuts, matchShortcut, activeView]);
 
   // "git" (Source Control) is rendered inside CodeEditorView's own sidebar
   // slot — same mechanism as "search" — rather than as its own full-width
@@ -1180,14 +1218,19 @@ const Studio = () => {
             )}
           </div>
           <div
-            style={{ display: activeView === "data" ? "flex" : "none" }}
+            style={{ display: activeView === "data" || activeView === "connections" ? "flex" : "none" }}
             className="flex-1 flex-col overflow-hidden h-full"
           >
-            {visitedViews.has("data") && (
+            {(visitedViews.has("data") || visitedViews.has("connections")) && (
               <DataHubView
                 dataRegistry={dataRegistry}
                 onDataRegistryChange={setDataRegistry}
                 edaMode={editorSettings.edaMode}
+                commandPaletteOpen={dataHubCommandPaletteOpen}
+                onCommandPaletteOpenChange={setDataHubCommandPaletteOpen}
+                connectionsView={activeView === "connections"}
+                onExitConnections={() => setActiveView("data")}
+                onNavigateToView={setActiveView}
               />
             )}
           </div>
@@ -1251,6 +1294,7 @@ const Studio = () => {
               <ExtensionsView />
             </div>
             */}
+          {activeProjectId && <JobToasts projectId={activeProjectId} />}
         </div>
       </div>
 

@@ -61,6 +61,11 @@
   --success-foreground: 152 70% 14%;
   --warning: 38 92% 50%;
   --warning-foreground: 38 92% 16%;
+
+  /* DataHub status tones — taken from design/DataHub Design.dc.html's light artboards (2a, 4e–4h). */
+  --hub-success: oklch(0.62 0.15 165);
+  --hub-warn: oklch(0.66 0.15 70);
+  --hub-danger: oklch(0.55 0.2 25);
 }
 
 .dark {
@@ -117,6 +122,11 @@
   --success-foreground: 152 65% 82%;
   --warning: 38 95% 58%;
   --warning-foreground: 38 90% 85%;
+
+  /* DataHub status tones — the design's dark artboards. */
+  --hub-success: oklch(0.78 0.14 165);
+  --hub-warn: oklch(0.8 0.14 80);
+  --hub-danger: oklch(0.72 0.19 25);
 }
 
 /* ------------------------------------------------------------------
@@ -186,6 +196,10 @@
   --color-warning: hsl(var(--warning));
   --color-warning-foreground: hsl(var(--warning-foreground));
 
+  --color-hub-success: var(--hub-success);
+  --color-hub-warn: var(--hub-warn);
+  --color-hub-danger: var(--hub-danger);
+
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-space-grotesk), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
@@ -246,6 +260,62 @@
   .bg-grid-fade {
     -webkit-mask-image: radial-gradient(ellipse 80% 60% at 50% 0%, black 30%, transparent 75%);
     mask-image: radial-gradient(ellipse 80% 60% at 50% 0%, black 30%, transparent 75%);
+  }
+
+  /* DataHub screens (design/DataHub Design.dc.html) */
+  .hub-gradient {
+    background-image: linear-gradient(120deg, hsl(var(--primary)), hsl(var(--accent)));
+  }
+
+  .hub-surface {
+    background: linear-gradient(180deg, hsl(255 60% 99%), hsl(0 0% 100%) 38%);
+  }
+
+  .dark .hub-surface {
+    background: linear-gradient(180deg, hsl(240 12% 6%), hsl(240 10% 4%) 40%);
+  }
+
+  /* Full-screen takeovers (add-data wizard, connections) glow from the top edge. */
+  .hub-glow {
+    background:
+      radial-gradient(900px 420px at 50% -160px, hsl(252 92% 62% / 0.12), transparent 65%),
+      linear-gradient(180deg, hsl(255 60% 99%), hsl(0 0% 100%) 55%);
+  }
+
+  .dark .hub-glow {
+    background:
+      radial-gradient(900px 420px at 50% -160px, hsl(252 60% 22% / 0.55), transparent 65%),
+      linear-gradient(180deg, hsl(240 12% 6%), hsl(240 10% 4%) 55%);
+  }
+
+  /* First-run empty state glows from the middle. */
+  .hub-spotlight {
+    background:
+      radial-gradient(760px 400px at 50% 32%, hsl(252 92% 62% / 0.1), transparent 68%),
+      linear-gradient(180deg, hsl(255 60% 99%), hsl(0 0% 100%) 55%);
+  }
+
+  .dark .hub-spotlight {
+    background:
+      radial-gradient(760px 400px at 50% 32%, hsl(252 60% 22% / 0.5), transparent 68%),
+      linear-gradient(180deg, hsl(240 12% 6%), hsl(240 10% 4%) 55%);
+  }
+
+  /* Dotted canvas behind the ERD and lineage graphs. */
+  .hub-dots {
+    background-image: radial-gradient(hsl(var(--foreground) / 0.07) 1px, transparent 1px);
+    background-size: 20px 20px;
+    background-position: 10px 10px;
+  }
+}
+
+/* DataHub indeterminate progress (add-data wizard uploads) */
+@keyframes hub-indeterminate {
+  0% {
+    left: -35%;
+  }
+  100% {
+    left: 100%;
   }
 }
 

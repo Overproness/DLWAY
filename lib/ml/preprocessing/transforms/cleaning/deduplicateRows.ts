@@ -59,12 +59,21 @@ const deduplicateRows: Transform<Params, State> = {
     const canonicalMap = params.fuzzy ? buildCanonicalKeyMap(exactKeys, params.fuzzyThreshold ?? 2) : null;
     const skippedFuzzy = params.fuzzy && new Set(exactKeys).size > MAX_FUZZY_KEYS;
 
-    const seen = new Set<string>();
-    const mask: boolean[] = [];
-    for (let i = 0; i < df.rowCount; i++) {
-      const key = canonicalMap ? canonicalMap.get(exactKeys[i])! : exactKeys[i];
-      if (seen.has(key)) { mask.push(false); }
-      else { seen.add(key); mask.push(true); }
+    const keyOf = (i: number) => (canonicalMap ? canonicalMap.get(exactKeys[i])! : exactKeys[i]);
+    const mask: boolean[] = new Array(df.rowCount).fill(false);
+    if (params.keepFirst) {
+      const seen = new Set<string>();
+      for (let i = 0; i < df.rowCount; i++) {
+        const key = keyOf(i);
+        if (!seen.has(key)) { seen.add(key); mask[i] = true; }
+      }
+    } else {
+      // Keep the LAST occurrence of each key: a forward pass overwriting lastIndex per key finds
+      // it, then only that index is marked kept — earlier occurrences are dropped, and the survivor
+      // stays at its own original position (matching keepFirst's own preserve-original-order style).
+      const lastIndex = new Map<string, number>();
+      for (let i = 0; i < df.rowCount; i++) lastIndex.set(keyOf(i), i);
+      for (const i of lastIndex.values()) mask[i] = true;
     }
     const kept = mask.filter(Boolean).length;
     const columns = df.columns.map(c => ({ ...c, values: c.values.filter((_, i) => mask[i]) }));

@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { HardDrive, Trash2, X, AlertTriangle, RefreshCw, Sparkles } from "lucide-react";
+import { HardDrive, Trash2, X, AlertTriangle, RefreshCw, Sparkles, Recycle, ListChecks } from "lucide-react";
 import { listBlobs, deleteBlob, type BlobEntry } from "@/lib/dataHub/storage";
 import { getStorageEstimate, isNearQuota, type StorageEstimate } from "@/lib/dataHub/quota";
-import { sweepOrphanedBlobs } from "@/lib/project-store";
+import { sweepOrphanedBlobs, getActiveProject } from "@/lib/project-store";
+import { useJobStore } from "@/lib/jobs/jobStore";
 import { useToast } from "@/hooks/use-toast";
 import {
   AlertDialog,
@@ -30,7 +31,16 @@ function formatBytes(bytes: number): string {
   return `${value.toFixed(1)} ${units[unitIndex]}`;
 }
 
-export function StorageManager({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function StorageManager({
+  open,
+  onClose,
+  onOpenJobs,
+}: {
+  open: boolean;
+  onClose: () => void;
+  /** Opens DataHub's Jobs screen (artboard 14b) — where a gc job started from here reports progress. */
+  onOpenJobs?: () => void;
+}) {
   // null = not loaded yet (distinct from "loaded, zero blobs") so the loading
   // state can be derived instead of tracked separately.
   const [blobs, setBlobs] = useState<BlobEntry[] | null>(null);
@@ -41,6 +51,7 @@ export function StorageManager({ open, onClose }: { open: boolean; onClose: () =
   const [sweeping, setSweeping] = useState(false);
   const [sweepConfirmOpen, setSweepConfirmOpen] = useState(false);
   const { toast } = useToast();
+  const enqueueJob = useJobStore((s) => s.enqueue);
 
   const refresh = useCallback(async () => {
     setLoadError(null);
@@ -107,6 +118,21 @@ export function StorageManager({ open, onClose }: { open: boolean; onClose: () =
     }
   }, [toast, refresh]);
 
+  // Distinct from handleSweep above: sweepOrphanedBlobs targets the old flat, un-namespaced OPFS
+  // key space; this targets chunk 3's newer per-project content-addressed blobs/ directory (the
+  // one applyRecipe's stored transform outputs actually live in). Runs as a real background job
+  // (lib/jobs/handlers/gc.ts) rather than an inline await, so it doesn't block this dialog.
+  // Points at "View job history", not JobToasts: JobToasts deliberately only surfaces
+  // import/extract/convert jobs as toasts ("a completed/failed gc or sync job popping a toast
+  // would be noise, not useful feedback" — its own comment) — a gc job intentionally never shows
+  // there, caught live when the first version of this button's copy claimed otherwise.
+  const handleRunGc = useCallback(() => {
+    const projectId = getActiveProject()?.id;
+    if (!projectId) return;
+    enqueueJob({ projectId, kind: "gc", title: "Clean up transform storage", input: {} });
+    toast({ title: "Garbage collection started", description: "Check its progress under “View job history”." });
+  }, [enqueueJob, toast]);
+
   if (!open) return null;
 
   const loading = blobs === null && !loadError;
@@ -123,6 +149,24 @@ export function StorageManager({ open, onClose }: { open: boolean; onClose: () =
             <span className="text-sm font-semibold">Local Storage</span>
           </div>
           <div className="flex items-center gap-1">
+            <button
+              onClick={handleRunGc}
+              title="Reconcile the newer per-project transform storage in the background"
+              className="flex items-center gap-1.5 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+            >
+              <Recycle className="h-3.5 w-3.5" />
+              Clean up transform storage
+            </button>
+            {onOpenJobs && (
+              <button
+                onClick={onOpenJobs}
+                title="View background job history"
+                className="flex items-center gap-1.5 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <ListChecks className="h-3.5 w-3.5" />
+                View job history
+              </button>
+            )}
             <button
               onClick={() => setSweepConfirmOpen(true)}
               disabled={sweeping || loading}

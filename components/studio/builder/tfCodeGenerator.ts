@@ -3,6 +3,8 @@
 import type { BuilderNodeData, Connection } from "./BuilderCanvas";
 import { inferModality } from "@/lib/ml/modalityHeuristics";
 import { isClassicalGraph, generateClassicalCode } from "./classicalCodeGenerator";
+import type { DatasetMLSchema } from "@/lib/dataHub/schema/mlSchema";
+import { nonFeatureColumnNames } from "@/lib/dataHub/schema/mlSchema";
 
 export interface GenerateTFJSCodeOptions {
   modelName?: string;
@@ -36,6 +38,9 @@ export interface BoundDataset {
     targetColumns?: string[];
     imageShape?: [number, number, number];
   };
+  /** The Schema Editor's saved ML column roles — see DataSource.mlSchema's own doc comment.
+   *  Excludes id/timestamp/group/ignore/unresolved columns from featureHeaders below. */
+  mlSchema?: DatasetMLSchema;
 }
 
 // One entry per "output" node with a real target column configured (PropertiesPanel.tsx renders
@@ -442,12 +447,15 @@ export function generateTFJSCode(
 
   // Feature columns exclude every configured target column. Falls back to the historical "last
   // column is the target" convention when no Output node has been configured yet, so existing
-  // graphs/templates keep generating identical code.
+  // graphs/templates keep generating identical code. Also excludes any column the Schema Editor's
+  // saved ML roles marked as not a real feature (id/timestamp/group/ignore/unresolved) — a no-op
+  // when the dataset was never run through that editor.
   const targetColumnNames = outputHeads.map((h) => h.targetColumn);
+  const nonFeatureNames = nonFeatureColumnNames(dataset?.mlSchema);
   const featureHeaders = dataset
     ? outputHeads.length > 0
-      ? dataset.headers.filter((h) => !targetColumnNames.includes(h) && h !== "split")
-      : dataset.headers.slice(0, -1).filter((h) => h !== "split")
+      ? dataset.headers.filter((h) => !targetColumnNames.includes(h) && h !== "split" && !nonFeatureNames.includes(h))
+      : dataset.headers.slice(0, -1).filter((h) => h !== "split" && !nonFeatureNames.includes(h))
     : [];
 
   // Determine input shape from dataset or input node config. The "input" layer's only declared
@@ -772,12 +780,16 @@ export function generateTFJSCode(
       lines.push(`const TOTAL_EPOCHS = ${epochs};`);
       lines.push(`const featureHeaders = ${JSON.stringify(featureHeaders)};`);
       lines.push("");
-      lines.push("// Honors a PrepFlow \"split\" column (Dataset Split step) when present — trains on");
-      lines.push("// the \"train\" rows only and validates on \"val\" rows; otherwise falls back to a");
-      lines.push("// plain validationSplit fraction so training never silently uses 100% of the data.");
+      lines.push("// Honors a \"split\" column (from PrepFlow's Dataset Split step, or a Structure Manager");
+      lines.push("// manifest export's own split assignment — both use the same \"train\"/\"val\"/\"test\"");
+      lines.push("// string values) when present: trains on \"train\" rows, validates on \"val\" rows during");
+      lines.push("// fit(), and holds \"test\" rows out entirely for the one-time evaluate() call below —");
+      lines.push("// otherwise falls back to a plain validationSplit fraction so training never silently");
+      lines.push("// uses 100% of the data with nothing held out for a final check.");
       lines.push('const __hasSplit = dataHeaders.includes("split");');
       lines.push('const trainRows = __hasSplit ? hubData.filter((r) => String(r.split) === "train") : hubData;');
       lines.push('const valRows = __hasSplit ? hubData.filter((r) => String(r.split) === "val") : [];');
+      lines.push('const testRows = __hasSplit ? hubData.filter((r) => String(r.split) === "test") : [];');
       lines.push("");
       lines.push("const xs = tf.tensor2d(trainRows.map((r) => featureHeaders.map((h) => Number(r[h]) || 0)));");
 
@@ -885,6 +897,33 @@ export function generateTFJSCode(
         lines.push("}");
         lines.push("xs.dispose(); ys.dispose();");
       }
+      // A held-out "test" split is evaluated exactly once, after training finishes — never seen
+      // during fit() (unlike "val" rows, which the model's own early-stopping/checkpointing can
+      // indirectly react to across epochs), so this is the honest, final "how does this model
+      // actually do" number the split was for. Silently skipped when the dataset has no
+      // "test"-labeled rows, since there's nothing to hold out in that case.
+      lines.push("if (testRows.length) {");
+      lines.push("  const testXs = tf.tensor2d(testRows.map((r) => featureHeaders.map((h) => Number(r[h]) || 0)));");
+      if (multiOutput) {
+        outputHeads.forEach((head) => {
+          lines.push(`  const testYs_${head.name} = ${ysExpr(head, "testRows", `labelValues_${head.name}`)};`);
+        });
+        lines.push(`  const __testResult = await model.evaluate(testXs, { ${outputHeads.map((h) => `${h.name}: testYs_${h.name}`).join(", ")} });`);
+        lines.push(`  ${outputHeads.map((h) => `testYs_${h.name}.dispose();`).join(" ")}`);
+      } else {
+        const evalHead = singleHead ?? { name: "output", targetColumn: labelHeader!, taskType: "classification" as const, lossFn: "categorical_crossentropy", lossWeight: 1 };
+        lines.push(`  const testYs = ${ysExpr(evalHead, "testRows", "labelValues")};`);
+        lines.push("  const __testResult = await model.evaluate(testXs, testYs);");
+        lines.push("  testYs.dispose();");
+      }
+      // A single output.evaluate() call returns one Tensor (loss); a multi-output model returns
+      // an array, one per metric — normalizing to an array here lets one generic log line + one
+      // generic dispose loop cover both shapes instead of duplicating this again per branch.
+      lines.push("  const __testMetrics = Array.isArray(__testResult) ? __testResult : [__testResult];");
+      lines.push("  console.log(`Test evaluation (${testRows.length} held-out rows): ${__testMetrics.map((t) => t.dataSync()[0].toFixed(4)).join(', ')}`);");
+      lines.push("  __testMetrics.forEach((t) => t.dispose());");
+      lines.push("  testXs.dispose();");
+      lines.push("}");
     }
     lines.push("");
     lines.push(`await dlway.saveModel(model, ${modelNameLiteral}, ${modalityLiteral});`);

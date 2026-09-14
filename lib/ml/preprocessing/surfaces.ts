@@ -37,6 +37,7 @@ export const DATA_HUB_TRANSFORMS: readonly DataHubSurfaceEntry[] = [
   { transformId: "normalize-case", group: "column", order: 8 },
   { transformId: "sanitize-column-names", group: "column", order: 9 },
   { transformId: "derive-column", group: "column", order: 10 },
+  { transformId: "hash-column", group: "column", order: 11 },
 
   // row
   { transformId: "filter-rows", group: "row", order: 0 },

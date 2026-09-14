@@ -1,10 +1,11 @@
 import type { DatabaseDatasetBinding, TableRef } from "@/lib/database/types";
 import type { DatasetSchema } from "@/lib/ml/preprocessing/columnSchema";
+import type { DatasetMLSchema } from "./schema/mlSchema";
 
 /** What a preview/downstream consumer should render for this dataset. Defaults to "tabular" for back-compat. */
 export type DatasetKind = "tabular" | "document" | "manifest" | "tensor" | "geo";
 
-export type DataHubCell = string | number;
+export type DataHubCell = string | number | boolean | null;
 
 export interface ParsedDataset {
   headers: string[];
@@ -116,12 +117,16 @@ interface BaseDataSourceFields {
   inferredSchema?: DatasetSchema;
   /** Absent/undefined means "data_hub" (back-compat: sources created before this field existed). */
   origin?: "data_hub" | "preprocessing_output" | "kaggle_import";
-  /** Set when `origin` is "kaggle_import" — provenance for a UI badge / potential re-sync, not used for behavior (a Kaggle import is a one-shot static download, handled identically to an uploaded file everywhere else). */
+  /** Set when `origin` is "kaggle_import" — provenance for a UI badge and the "check for updates"
+   *  comparison (lib/dataHub/kaggleSync.ts); not used for behavior (a Kaggle import is a one-shot
+   *  static download, handled identically to an uploaded file everywhere else). */
   kaggleRef?: {
     ownerSlug: string;
     datasetSlug: string;
     fileName?: string;
     importedAt: number;
+    versionNumber?: number | null;
+    upstreamLastUpdated?: string | null;
   };
   /**
    * Set when the dataset was also mirrored to the project's real disk folder (in addition to
@@ -140,6 +145,12 @@ interface BaseDataSourceFields {
     targetColumns?: string[];
     imageShape?: [number, number, number];
   };
+  /** The Schema Editor's saved ML column roles (lib/dataHub/schema/mlSchema.ts), carried through
+   *  from Dataset.mlSchema — see that field's own doc comment. Model Builder reads this to filter
+   *  which columns are real training features (excluding id/timestamp/group/ignore/unresolved)
+   *  and to suggest a default target column ahead of the historical "last column" convention.
+   *  Absent for a dataset whose Schema Editor was never opened/saved. */
+  mlSchema?: DatasetMLSchema;
 }
 
 /** Full row index stored alongside cursor datasets — one byte offset per row. */

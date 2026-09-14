@@ -30,19 +30,19 @@ import { generateHFFineTuneScript, generateHFRequirementsTxt } from "@/component
 import { InBrowserTrainDashboard, type FineTuneMetricPoint } from "@/components/studio/finetune/InBrowserTrainDashboard";
 import { ScriptGenPanel } from "@/components/studio/finetune/ScriptGenPanel";
 import { useTFJS } from "@/hooks/use-tfjs";
-import type { DataRegistry, DataSource } from "@/lib/dataHub/types";
+import type { DataHubCell, DataRegistry, DataSource } from "@/lib/dataHub/types";
 import { getActiveProject, upsertAsset, createAssetId } from "@/lib/project-store";
 
 interface FineTuneViewProps {
   dataRegistry: DataRegistry;
 }
 
-function csvEscape(value: string | number): string {
+function csvEscape(value: DataHubCell): string {
   const s = String(value ?? "");
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-function toCsv(headers: string[], rows: (string | number)[][]): string {
+function toCsv(headers: string[], rows: DataHubCell[][]): string {
   const lines = [headers.map(csvEscape).join(",")];
   for (const row of rows) lines.push(row.map(csvEscape).join(","));
   return lines.join("\n");

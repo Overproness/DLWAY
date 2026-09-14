@@ -1,4 +1,12 @@
-import * as pdfjsLib from "pdfjs-dist";
+// The `legacy` build, not the default one. pdfjs-dist >= 6.2.108 — the first release
+// fixing the "arbitrary JavaScript execution upon opening a malicious PDF" advisory,
+// so we can't stay below it — calls `Promise.try`, `Promise.withResolvers`,
+// `Uint8Array.prototype.toHex` and the `Iterator` global unguarded in its default
+// build. Those land in Chrome 134-140 / Safari 18.2-18.4 / Node 24, which would make
+// PDF import fail on otherwise-supported browsers and in the Node test environment.
+// The legacy build ships those polyfills itself; it costs ~59 KB minified and is what
+// upstream recommends for any non-bleeding-edge target. Fully typed via pdf.d.mts.
+import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
 import { buildDocumentTable, type ParsedTable } from "./documentRows";
 
 // No workerSrc configured: pdf.js falls back to "fake worker" (same-thread) mode,

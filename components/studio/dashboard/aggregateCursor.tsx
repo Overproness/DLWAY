@@ -1,5 +1,5 @@
 // dashboard/aggregateCursor.ts
-import type { CursorDataSource } from "@/lib/dataHub/types";
+import type { CursorDataSource, DataHubCell } from "@/lib/dataHub/types";
 import { openCursorForSource } from "@/lib/dataHub/cursor";
 
 const CHUNK_SIZE = 5000;
@@ -28,7 +28,7 @@ export async function aggregateCursorDataset(
     const rows = await cursor.getRows(start, end); // seeks via RowIndex, doesn't load whole file
 
     for (const row of rows) {
-      const rec: Record<string, string | number> = {};
+      const rec: Record<string, DataHubCell> = {};
       cursor.headers.forEach((h, i) => { rec[h] = row[i]; });
 
       const key = String(rec[groupByField] ?? "");

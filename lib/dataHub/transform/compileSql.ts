@@ -8,7 +8,7 @@
 // passes in-app-generated params.
 
 import { quoteIdent, quoteLiteral } from "../engine/sql";
-import type { FilterCondition, PipelineStep, SortKey } from "../../ml/preprocessing/types";
+import type { Aggregation, FilterCondition, PipelineStep, SortKey, ValueMapping } from "../../ml/preprocessing/types";
 
 export interface FoldResult {
   sql: string;
@@ -152,9 +152,155 @@ function foldNormalizeCase(fromSql: string, step: PipelineStep): FoldResult | nu
   const params = step.params as { columns?: string[]; to?: "lowercase" | "uppercase" | "titlecase" };
   const columns = params.columns;
   if (!columns || columns.length === 0) return null;
-  if (params.to !== "lowercase" && params.to !== "uppercase") return null; // titlecase: not folded, see module comment
+  // titlecase: not folded. normalizeCase.ts's exact regex (capitalize the first character after
+  // start-of-string, whitespace, or a hyphen) has no clean SQL equivalent — checked live: this
+  // DuckDB build doesn't even have initcap() at all ("Catalog Error: Scalar Function with name
+  // initcap does not exist"), and building the equivalent from regexp_replace would need a
+  // per-match uppercase callback SQL's regexp_replace doesn't support. Confirmed absent rather
+  // than assumed.
+  if (params.to !== "lowercase" && params.to !== "uppercase") return null;
   const fn = params.to === "lowercase" ? "LOWER" : "UPPER";
   const exprs = columns.map((c) => `${fn}(${quoteIdent(c)}) AS ${quoteIdent(c)}`);
+  return { sql: `SELECT * REPLACE (${exprs.join(", ")}) FROM (${fromSql})` };
+}
+
+// Scoped to onFailure:"null" and target types {float64,int64,string,boolean} — matches
+// castType.ts's own transform() logic exactly for those. Not folded, disclosed rather than
+// risked: "keep_original" (per-value fallback between the cast result and the original — SQL's
+// CASE branches need one common type, and this needs two different ones depending on the row),
+// "error" (a side-channel assertionPassed flag with no SQL equivalent), and "datetime" (JS
+// produces `new Date(v).toISOString()` exactly — replicating that precise format in SQL wasn't
+// verified and getting it subtly wrong would be worse than not folding).
+function foldCastType(fromSql: string, step: PipelineStep): FoldResult | null {
+  const params = step.params as { columns?: Record<string, { targetType?: string; onFailure?: string }> };
+  const specs = Object.entries(params.columns ?? {});
+  if (specs.length === 0) return null;
+  if (specs.some(([, spec]) => spec.onFailure !== "null")) return null;
+
+  const exprs: string[] = [];
+  for (const [colName, spec] of specs) {
+    const ident = quoteIdent(colName);
+    const asText = `CAST(${ident} AS VARCHAR)`;
+    switch (spec.targetType) {
+      case "float64":
+        // castType.ts strips thousands-separator commas before parsing.
+        exprs.push(`TRY_CAST(REPLACE(${asText}, ',', '') AS DOUBLE) AS ${ident}`);
+        break;
+      case "int64":
+        // Math.trunc, not round — TRUNC matches truncation-toward-zero semantics.
+        exprs.push(`CAST(TRUNC(TRY_CAST(REPLACE(${asText}, ',', '') AS DOUBLE)) AS BIGINT) AS ${ident}`);
+        break;
+      case "boolean":
+        // castType.ts: v === "true" || v === "1" || v === 1 || v === true — casting either a
+        // string or numeric source to VARCHAR first makes both cases collapse into one check.
+        exprs.push(`(${asText} IN ('true', '1')) AS ${ident}`);
+        break;
+      case "string":
+        exprs.push(`${asText} AS ${ident}`);
+        break;
+      default:
+        return null; // datetime, or an unrecognized target — don't fold this step
+    }
+  }
+  return { sql: `SELECT * REPLACE (${exprs.join(", ")}) FROM (${fromSql})` };
+}
+
+// Exact-match only — fuzzy (Levenshtein) matching has no SQL equivalent. Partitions by the
+// dedup-key columns and keeps one row per group via QUALIFY + ROW_NUMBER, ordered by a synthetic
+// row-ordinal so "keep first" / "keep last" map onto ASC / DESC exactly as deduplicateRows.ts's
+// own `indices` array order (source row order) would.
+function foldDeduplicateRows(fromSql: string, step: PipelineStep): FoldResult | null {
+  const params = step.params as { columns?: string[]; keepFirst?: boolean; fuzzy?: boolean };
+  if (params.fuzzy) return null;
+  const columns = params.columns;
+  // Empty columns means "all columns" in deduplicateRows.ts, which needs the live schema this
+  // string-only folder doesn't have (PARTITION BY doesn't accept a bare `*`) — refuse rather than
+  // guess.
+  if (!columns || columns.length === 0) return null;
+  const partitionList = columns.map(quoteIdent).join(", ");
+  const dir = params.keepFirst === false ? "DESC" : "ASC";
+  return {
+    sql:
+      `WITH _numbered AS (SELECT *, row_number() OVER () AS _rn FROM (${fromSql})) ` +
+      `SELECT * EXCLUDE (_rn) FROM _numbered ` +
+      `QUALIFY row_number() OVER (PARTITION BY ${partitionList} ORDER BY _rn ${dir}) = 1`,
+  };
+}
+
+const AGG_FUNCTIONS: Record<string, (colSql: string) => string> = {
+  count: (c) => `count(${c})`,
+  count_distinct: (c) => `count(DISTINCT ${c})`,
+  sum: (c) => `sum(${c})`,
+  avg: (c) => `avg(${c})`,
+  min: (c) => `min(${c})`,
+  max: (c) => `max(${c})`,
+  median: (c) => `median(${c})`,
+  // aggregateGroupBy.ts's std_dev divides by (n-1) — sample, not population — matching
+  // stddev_samp, not stddev_pop (the opposite convention from chunk 6's ColumnProfile.numeric.std
+  // — different transform, different JS implementation, deliberately not assumed to match).
+  // aggregateGroupBy.ts also returns 0 (not null) for fewer than 2 values; stddev_samp returns
+  // NULL for that case, hence the COALESCE.
+  std_dev: (c) => `COALESCE(stddev_samp(${c}), 0)`,
+  first: (c) => `first(${c}) FILTER (WHERE ${c} IS NOT NULL)`,
+  last: (c) => `last(${c}) FILTER (WHERE ${c} IS NOT NULL)`,
+};
+
+function foldAggregateGroupBy(fromSql: string, step: PipelineStep): FoldResult | null {
+  const params = step.params as { groupByColumns?: string[]; aggregations?: Aggregation[] };
+  const groupBy = params.groupByColumns ?? [];
+  const aggregations = params.aggregations ?? [];
+  if (groupBy.length === 0 || aggregations.length === 0) return null;
+  if (aggregations.some((a) => !(a.function in AGG_FUNCTIONS) || !a.column || !a.outputName)) return null;
+
+  const groupList = groupBy.map(quoteIdent).join(", ");
+  const aggExprs = aggregations.map((a) => `${AGG_FUNCTIONS[a.function](quoteIdent(a.column))} AS ${quoteIdent(a.outputName)}`);
+  return {
+    sql: `SELECT ${groupList}, ${aggExprs.join(", ")} FROM (${fromSql}) GROUP BY ${groupList}`,
+  };
+}
+
+// orderedColumns first (in the given order), then every other column in its original order —
+// DuckDB's `* EXCLUDE (...)` preserves source column order for "everything else", so this needs
+// no knowledge of the full column list at all, unlike column-select/trim-whitespace's "empty
+// means all columns" cases.
+function foldReorderColumns(fromSql: string, step: PipelineStep): FoldResult | null {
+  const params = step.params as { orderedColumns?: string[] };
+  const order = params.orderedColumns ?? [];
+  if (order.length === 0) return null;
+  const list = order.map(quoteIdent).join(", ");
+  return { sql: `SELECT ${list}, * EXCLUDE (${list}) FROM (${fromSql})` };
+}
+
+// A dictionary lookup with an unmapped fallback — CASE's simple form (CASE <expr> WHEN ...) is
+// exactly a dictionary switch, and SQL's NULL-never-matches-WHEN semantics naturally reproduce
+// standardizeValues.ts's own "null values are never remapped" rule without a special-cased arm:
+// CAST(NULL AS VARCHAR) as the switch subject falls through to ELSE either way, and ELSE is
+// either the original (still-NULL) column or a NULL literal — both correctly stay NULL.
+function foldStandardizeValues(fromSql: string, step: PipelineStep): FoldResult | null {
+  const params = step.params as { column?: string; mappings?: ValueMapping[]; unmappedBehavior?: string };
+  const column = params.column;
+  const mappings = params.mappings ?? [];
+  if (!column || mappings.length === 0) return null;
+  const ident = quoteIdent(column);
+  const whens = mappings.flatMap((m) => m.fromValues.map((from) => `WHEN ${quoteLiteral(from)} THEN ${quoteLiteral(m.toValue)}`));
+  const elseExpr = params.unmappedBehavior === "set_null" ? "NULL" : `CAST(${ident} AS VARCHAR)`;
+  return {
+    sql: `SELECT * REPLACE ((CASE CAST(${ident} AS VARCHAR) ${whens.join(" ")} ELSE ${elseExpr} END) AS ${ident}) FROM (${fromSql})`,
+  };
+}
+
+// DuckDB's own sha256() scalar (confirmed live: sha256('hello') matches the standard test
+// vector), matching exactly what hashColumn.ts's fitAsync/transformAsync compute via
+// crypto.subtle.digest — same algorithm, same hex encoding. NULL is defensively guarded rather
+// than trusted to propagate on its own, matching the real transform's own "nulls stay null" rule.
+function foldHashColumn(fromSql: string, step: PipelineStep): FoldResult | null {
+  const params = step.params as { columns?: string[] };
+  const columns = params.columns ?? [];
+  if (columns.length === 0) return null;
+  const exprs = columns.map((col) => {
+    const ident = quoteIdent(col);
+    return `(CASE WHEN ${ident} IS NULL THEN NULL ELSE sha256(CAST(${ident} AS VARCHAR)) END) AS ${ident}`;
+  });
   return { sql: `SELECT * REPLACE (${exprs.join(", ")}) FROM (${fromSql})` };
 }
 
@@ -166,10 +312,26 @@ const FOLDERS: Record<string, StepFolder> = {
   "drop-missing-rows": foldDropMissingRows,
   "trim-whitespace": foldTrimWhitespace,
   "normalize-case": foldNormalizeCase,
+  "cast-type": foldCastType,
+  "deduplicate-rows": foldDeduplicateRows,
+  "aggregate-group-by": foldAggregateGroupBy,
+  "reorder-columns": foldReorderColumns,
+  "standardize-values": foldStandardizeValues,
+  "hash-column": foldHashColumn,
 };
 
 export function isTransformFoldable(transformId: string): boolean {
   return transformId in FOLDERS;
+}
+
+/** Folds one single-input step against an already-built `fromSql`, or null if it can't be folded
+ *  (unregistered transformId, or params outside what's folded). Exported so compileMultiInputSql's
+ *  engine-aware compileStepsWithMultiInput can reuse every single-input folder above without
+ *  duplicating this dispatch — join/union themselves are never in FOLDERS (they need a live engine
+ *  to resolve a second input, which this file deliberately has no access to). */
+export function foldStep(fromSql: string, step: PipelineStep): FoldResult | null {
+  const folder = FOLDERS[step.transformId];
+  return folder ? folder(fromSql, step) : null;
 }
 
 export interface CompileStepsResult {
@@ -197,12 +359,7 @@ export function compileSteps(steps: PipelineStep[], baseTableSql: string): Compi
 
   for (const step of steps) {
     if (!step.enabled) continue;
-    const folder = FOLDERS[step.transformId];
-    if (!folder) {
-      blockedAtStepId = step.id;
-      break;
-    }
-    const result = folder(sql, step);
+    const result = foldStep(sql, step);
     if (!result) {
       blockedAtStepId = step.id;
       break;

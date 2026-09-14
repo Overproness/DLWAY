@@ -1,14 +1,42 @@
 import { DropZone } from "@/components/studio/datahub/DropZone";
 import { FormatBadge } from "@/components/studio/datahub/FormatBadge";
 import { FormatMatrix } from "@/components/studio/datahub/FormatMatrix";
-import { ImportFromUrl } from "@/components/studio/datahub/ImportFromUrl";
-import { KaggleImportPanel } from "@/components/studio/datahub/KaggleImportPanel";
-import {
-  ImportQueue,
-  type ImportQueueItem,
-} from "@/components/studio/datahub/ImportQueue";
 import { PreviewRouter } from "@/components/studio/datahub/PreviewRouter";
 import { EDAPanel } from "@/components/studio/datahub/EDAPanel";
+import { useDuckDbProfileSource } from "@/components/studio/datahub/useDuckDbProfileSource";
+import { TransformWindow } from "@/components/studio/datahub/transform/TransformWindow";
+import { DataHubHome } from "@/components/studio/datahub/home/DataHubHome";
+import { JobCentre } from "@/components/studio/jobs/JobCentre";
+import { HubTopBar, Spacer } from "@/components/studio/datahub/ui/hub";
+import { isProfileable, isStructureManaged } from "@/components/studio/datahub/ui/datasetMeta";
+import { buildCocoShapesSample, buildRetailSample, fetchPublicSampleCsv, type SampleId } from "@/lib/dataHub/samples";
+import { StructureManager } from "@/components/studio/datahub/structure/StructureManager";
+import { SchemaEditor } from "@/components/studio/datahub/SchemaEditor";
+import { ERDCanvas } from "@/components/studio/datahub/erd/ERDCanvas";
+import { ProfileView, type ProfileTab } from "@/components/studio/datahub/ProfileView";
+import { AddDataWizard, type AddDataSource } from "@/components/studio/datahub/AddDataWizard";
+import { DataHubCommandPalette } from "@/components/studio/datahub/DataHubCommandPalette";
+import { ConnectionsScreen } from "@/components/studio/datahub/database/ConnectionsScreen";
+import {
+  DATABASE_ENGINE_LABEL,
+  initialDatabaseForm,
+  tableDisplayName,
+  type DatabaseFormState,
+} from "@/components/studio/datahub/database/connectionForm";
+import { resolveImportMode, type DatabaseImportMode } from "@/lib/database/snapshotMode";
+import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
+import { engineResultToDataFrame, loadDatasetSource } from "@/lib/dataHub/transform/loadDatasetSource";
+import type { StepSpec } from "@/lib/dataHub/transform/session";
+import { createEngine } from "@/lib/dataHub/engine";
+import type { DataFrame } from "@/lib/ml/preprocessing/types";
+import type { EngineHandle } from "@/lib/dataHub/engine/types";
+import type { DatasetVersion, DatasetAsset } from "@/lib/dataHub/model/types";
+import { putBlob, releaseBlob } from "@/lib/dataHub/storage/opfs";
+import { ingestFolderAsDataset, type FolderIngestFile } from "@/lib/dataHub/ingestFolderDataset";
+import { useJobStore } from "@/lib/jobs/jobStore";
+import { registerJobHandler, cancelJob } from "@/lib/jobs/runner";
+import { downloadKaggleDataset } from "@/lib/kaggle/downloadDataset";
+import type { JobContext } from "@/lib/jobs/types";
 import { StorageManager } from "@/components/studio/datahub/StorageManager";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -25,7 +53,6 @@ import { bumpCounter, logActivity, useAccountStore } from "@/lib/account-store";
 import type {
   DatabaseConnectionPublic,
   DatabaseDatasetBinding,
-  DatabaseEngine,
   DatabaseRowsResult,
   SchemaSnapshot,
   TableMeta,
@@ -43,7 +70,6 @@ import { detectFileFormat } from "@/lib/dataHub/formats/detectFile";
 import {
   acceptInputAttribute,
   acceptPickerTypes,
-  allFormats,
   getFormat,
 } from "@/lib/dataHub/formats/registry";
 import {
@@ -59,6 +85,7 @@ import {
 import { parseDatasetViaPyodide } from "@/lib/dataHub/pyodideBridge";
 import { deleteBlob, getBlob, storeBlob } from "@/lib/dataHub/storage";
 import type { DataRegistry, DataSource, LoadedFile } from "@/lib/dataHub/types";
+import type { ParseTextOptions } from "@/lib/dataHub/workers/protocol";
 import {
   CursorDataSource,
   INLINE_THRESHOLD_BYTES,
@@ -76,7 +103,6 @@ import {
   type ProjectAsset,
 } from "@/lib/project-store";
 import {
-  CheckCircle,
   CloudDownload,
   Database,
   FileText,
@@ -85,18 +111,18 @@ import {
   FolderOpen,
   HardDrive,
   Link2,
-  Loader2,
-  PlugZap,
-  RefreshCw,
   Rows3,
-  Save,
+  Search,
   Server,
-  ShieldCheck,
   Table,
-  Trash2,
   Upload,
+  Wand2,
   Workflow,
   X,
+  LayoutGrid,
+  FolderPlus,
+  Sparkles,
+  Network,
 } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -132,9 +158,18 @@ function parseJSONTable(text: string): {
   return { headers, rows };
 }
 
-function detectDtype(col: (string | number)[]): string {
-  const nums = col.filter((v) => typeof v === "number" || !isNaN(Number(v)));
-  if (nums.length === col.length) return "float64";
+function detectDtype(col: DataHubCell[]): string {
+  // null is "missing," not a value with its own type — excluded from the tally entirely rather
+  // than counted toward either bucket, matching how profiling elsewhere (eda.ts/engine/profile.ts)
+  // tracks missing separately from a column's type. Booleans get their own bucket: Number(true)
+  // is 1 and Number(false) is 0, so without excluding them explicitly here first, a genuinely
+  // boolean column would have silently misclassified as "float64".
+  const nonNull = col.filter((v) => v !== null);
+  if (nonNull.length === 0) return "object";
+  const hasBoolean = nonNull.some((v) => typeof v === "boolean");
+  const nums = nonNull.filter((v) => typeof v === "number" || (typeof v !== "boolean" && !isNaN(Number(v))));
+  if (hasBoolean && nums.length === 0) return "bool";
+  if (nums.length === nonNull.length && !hasBoolean) return "float64";
   if (nums.length === 0) return "object";
   return "mixed";
 }
@@ -148,123 +183,24 @@ function formatBytes(bytes: number): string {
 const MAX_READ_BYTES = 50 * 1024 * 1024; // 50 MB guard to avoid reading huge files into memory.
 const MAX_ARCHIVE_DEPTH = 3; // caps zip-in-zip-in-zip recursion
 
-const supportedFormatLabels = Array.from(
-  new Set([
-    ...allFormats()
-      .filter((f) => f.capabilities.fullParse)
-      .map((f) => f.label),
-    "Database",
-  ]),
-);
-
-const databaseEngines: { value: DatabaseEngine; label: string }[] = [
-  { value: "postgres", label: "PostgreSQL" },
-  { value: "mysql", label: "MySQL" },
-  { value: "mongodb", label: "MongoDB" },
-  { value: "redshift", label: "Redshift" },
-  { value: "snowflake", label: "Snowflake" },
-  { value: "bigquery", label: "BigQuery" },
-  { value: "mssql", label: "SQL Server" },
-  { value: "http", label: "REST API" },
-  { value: "vector", label: "Vector DB" },
-];
-
-type HttpAuthMode = "none" | "bearer" | "header" | "basic";
-type VectorProvider = "qdrant" | "chroma" | "pinecone";
-
-interface DatabaseFormState {
-  name: string;
-  engine: DatabaseEngine;
-  host: string;
-  port: string;
-  database: string;
-  schema: string;
-  username: string;
-  password: string;
-  connectionString: string;
-  ssl: boolean;
-  adminMode: boolean;
-  account: string;
-  warehouse: string;
-  role: string;
-  projectId: string;
-  dataset: string;
-  location: string;
-  serviceAccountJson: string;
-  privateKey: string;
-  // REST API ("http") connector
-  baseUrl: string;
-  recordsPath: string;
-  paginationStrategy: "none" | "offset" | "page";
-  pageParam: string;
-  limitParam: string;
-  authMode: HttpAuthMode;
-  headerName: string;
-  token: string;
-  // Vector DB connector
-  vectorProvider: VectorProvider;
-  collection: string;
-  namespace: string;
-}
-
-function defaultPort(engine: DatabaseEngine): string {
-  if (engine === "postgres" || engine === "redshift") return "5432";
-  if (engine === "mysql") return "3306";
-  if (engine === "mongodb") return "27017";
-  if (engine === "mssql") return "1433";
-  return "";
-}
-
-function initialDatabaseForm(
-  engine: DatabaseEngine = "postgres",
-): DatabaseFormState {
-  return {
-    name: "",
-    engine,
-    host: "",
-    port: defaultPort(engine),
-    database: "",
-    schema: engine === "postgres" ? "public" : "",
-    username: "",
-    password: "",
-    connectionString: "",
-    ssl:
-      engine === "redshift" || engine === "snowflake" || engine === "bigquery",
-    adminMode: false,
-    account: "",
-    warehouse: "",
-    role: "",
-    projectId: "",
-    dataset: "",
-    location: "",
-    serviceAccountJson: "",
-    privateKey: "",
-    baseUrl: "",
-    recordsPath: "",
-    paginationStrategy: "none",
-    pageParam: "",
-    limitParam: "",
-    authMode: "none",
-    headerName: "",
-    token: "",
-    vectorProvider: "qdrant",
-    collection: "",
-    namespace: "",
-  };
-}
-
-function tableDisplayName(ref: TableRef): string {
-  return (
-    ref.displayName ||
-    [ref.database, ref.schema, ref.name].filter(Boolean).join(".")
-  );
-}
-
 interface DataHubViewProps {
   dataRegistry: DataRegistry;
   onDataRegistryChange: React.Dispatch<React.SetStateAction<DataRegistry>>;
   /** From Settings > Data Analysis. "off" disables the Overview tab entirely. */
   edaMode?: "off" | "quick" | "complete";
+  /** Owned by app/studio/page.tsx, not local state — the global ⌘K shortcut has exactly one
+   *  handler that branches on the active view, so this and the editor's own CommandPalette never
+   *  both try to open on the same keypress. See that file's "palette.open" case. */
+  commandPaletteOpen: boolean;
+  onCommandPaletteOpenChange: (open: boolean) => void;
+  /** True when app/studio/page.tsx's "Connections" sidebar view is active — the Database panel
+   *  renders as the whole view (15b), and its close button navigates back via onExitConnections. */
+  connectionsView?: boolean;
+  onExitConnections?: () => void;
+  /** Switches app/studio/page.tsx's own top-level view — used by the Add Data wizard's Confirm
+   *  step to answer "where do I use this dataset now" with real, working links instead of leaving
+   *  a newly-added dataset with no signposted next step. */
+  onNavigateToView?: (view: "dashboard" | "prepflow" | "model") => void;
 }
 
 interface PickedFileHandle {
@@ -302,17 +238,22 @@ export const DataHubView = memo(function DataHubView({
   dataRegistry,
   onDataRegistryChange,
   edaMode = "quick",
+  commandPaletteOpen,
+  onCommandPaletteOpenChange,
+  connectionsView = false,
+  onExitConnections,
+  onNavigateToView,
 }: DataHubViewProps) {
   // Internal file list keeps full LoadedFile shape (with file/text/parsed)
   const [internalFiles, setInternalFiles] = useState<LoadedFile[]>([]);
   const [selectedInternalFile, setSelectedInternalFile] =
     useState<LoadedFile | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
+  const [, setIsLoading] = useState(false);
   const [selectedOps, setSelectedOps] = useState<string[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [appliedOps, setAppliedOps] = useState<string[]>([]);
   const [headers, setHeaders] = useState<string[]>([]);
-  const [rows, setRows] = useState<(string | number)[][]>([]);
+  const [rows, setRows] = useState<DataHubCell[][]>([]);
   const [previewTab, setPreviewTab] = useState<"table" | "overview">(
     edaMode === "off" ? "table" : "overview",
   );
@@ -325,36 +266,27 @@ export const DataHubView = memo(function DataHubView({
     indexFile,
     extractArchive,
   } = useFormatParser();
-  const [importQueue, setImportQueue] = useState<ImportQueueItem[]>([]);
   const hydratedSpillKeysRef = useRef<Set<string>>(new Set());
-
-  const pushQueueItem = useCallback((item: ImportQueueItem) => {
-    setImportQueue((prev) => [...prev, item]);
-  }, []);
-  const updateQueueItem = useCallback(
-    (id: string, patch: Partial<ImportQueueItem>) => {
-      setImportQueue((prev) =>
-        prev.map((it) => (it.id === id ? { ...it, ...patch } : it)),
-      );
-    },
-    [],
-  );
-  const dismissQueueItem = useCallback((id: string) => {
-    setImportQueue((prev) => prev.filter((it) => it.id !== id));
-  }, []);
-  const finishQueueItem = useCallback(
-    (id: string, patch: Partial<ImportQueueItem>) => {
-      updateQueueItem(id, patch);
-      setTimeout(() => dismissQueueItem(id), 4000);
-    },
-    [updateQueueItem, dismissQueueItem],
-  );
   const getValidToken = useAccountStore((state) => state.getValidToken);
   const [databasePanelOpen, setDatabasePanelOpen] = useState(false);
+  /** The "New connection" form — a toggleable sheet (15b) rather than always cluttering the list. */
+  const [newConnectionOpen, setNewConnectionOpen] = useState(false);
+  /** live = stream the full table via the token; snapshot = copy up to SNAPSHOT_MAX_ROWS, static (15b). */
+  const [databaseImportMode, setDatabaseImportMode] = useState<DatabaseImportMode>("live");
+  const [transformWindowOpen, setTransformWindowOpen] = useState(false);
+  const [jobsOpen, setJobsOpen] = useState(false);
+  /** The legacy file preview workspace — only reached for datasets no dedicated screen can open. */
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const [structureManagerDatasetId, setStructureManagerDatasetId] = useState<string | null>(null);
+  const [schemaEditorDatasetId, setSchemaEditorDatasetId] = useState<string | null>(null);
+  const [erdCanvasOpen, setErdCanvasOpen] = useState(false);
+  const [profileViewDatasetId, setProfileViewDatasetId] = useState<string | null>(null);
+  const [profileViewTab, setProfileViewTab] = useState<ProfileTab>("columns");
+  const [addDataWizardOpen, setAddDataWizardOpen] = useState(false);
+  /** Which source the Add-data wizard opens on — set by the library's Kaggle / From URL entry points. */
+  const [addDataSource, setAddDataSource] = useState<AddDataSource | null>(null);
   const [storageManagerOpen, setStorageManagerOpen] = useState(false);
   const [formatMatrixOpen, setFormatMatrixOpen] = useState(false);
-  const [importFromUrlOpen, setImportFromUrlOpen] = useState(false);
-  const [kaggleImportOpen, setKaggleImportOpen] = useState(false);
   const [databaseConnections, setDatabaseConnections] = useState<
     DatabaseConnectionPublic[]
   >([]);
@@ -422,6 +354,8 @@ export const DataHubView = memo(function DataHubView({
         connections: DatabaseConnectionPublic[];
       }>("/api/studio/database/connections");
       setDatabaseConnections(data.connections);
+      // Nothing saved yet → open straight to the "New connection" sheet (15b).
+      if (data.connections.length === 0) setNewConnectionOpen(true);
       const nextId =
         selectedConnectionId &&
         data.connections.some((c) => c.id === selectedConnectionId)
@@ -444,6 +378,16 @@ export const DataHubView = memo(function DataHubView({
     setDatabasePanelOpen(true);
     void loadDatabaseConnections();
   }, [loadDatabaseConnections]);
+
+  // The "Connections" top-level view (page.tsx) renders the panel via the connectionsView prop
+  // rather than openDatabasePanel(), so load the connection list on entry here. Deferred out of
+  // the effect body (setTimeout) so loadDatabaseConnections's synchronous setDatabaseBusy(true)
+  // isn't a setState-in-effect — the same pattern the Transform Window preview loop uses.
+  useEffect(() => {
+    if (!connectionsView) return;
+    const id = setTimeout(() => void loadDatabaseConnections(), 0);
+    return () => clearTimeout(id);
+  }, [connectionsView, loadDatabaseConnections]);
 
   const saveDatabaseConnection = useCallback(async () => {
     setDatabaseBusy(true);
@@ -490,7 +434,7 @@ export const DataHubView = memo(function DataHubView({
       };
       const name =
         databaseForm.name.trim() ||
-        `${databaseEngines.find((e) => e.value === databaseForm.engine)?.label || databaseForm.engine} connection`;
+        `${DATABASE_ENGINE_LABEL[databaseForm.engine] ?? databaseForm.engine} connection`;
       const data = await databaseApi<{ connection: DatabaseConnectionPublic }>(
         "/api/studio/database/connections",
         {
@@ -510,15 +454,18 @@ export const DataHubView = memo(function DataHubView({
       ]);
       setSelectedConnectionId(data.connection.id);
       setDatabaseForm(initialDatabaseForm(databaseForm.engine));
+      setNewConnectionOpen(false);
       setDatabaseStatus("Connection saved.");
       toast({
         title: "Database connection saved",
         description: `${data.connection.name} is ready for schema discovery.`,
       });
+      return data.connection;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setDatabaseStatus(message);
       toast({ title: "Could not save connection", description: message });
+      return null;
     } finally {
       setDatabaseBusy(false);
     }
@@ -616,7 +563,8 @@ export const DataHubView = memo(function DataHubView({
 
   // ─── New generalized import function ──────────────────────────────────────
   const importDatabaseTable = useCallback(
-    async (connectionId: string, table: TableMeta) => {
+    async (connectionId: string, table: TableMeta, mode: DatabaseImportMode = "live") => {
+      const { previewLimit, queryBacked } = resolveImportMode(mode);
       const key = tableKey(connectionId, table.ref);
       if (importedTableKeys.has(key)) {
         toast({
@@ -636,7 +584,7 @@ export const DataHubView = memo(function DataHubView({
             method: "POST",
             body: JSON.stringify({
               tableRef: table.ref,
-              limit: 200,
+              limit: previewLimit,
               format: "json",
             }),
           },
@@ -675,7 +623,7 @@ export const DataHubView = memo(function DataHubView({
           connectionId,
           serverDatasetId: id,
           tableRef: table.ref,
-          queryBacked: true,
+          queryBacked,
           rowCountEstimate:
             preview.rowCountEstimate ?? table.rowCountEstimate ?? null,
           databaseToken: tokenResult.token,
@@ -694,6 +642,11 @@ export const DataHubView = memo(function DataHubView({
             columnCount: source.headers.length,
             blobKey,
             schema: { headers: source.headers },
+            // Provenance for the library — read by migrate.ts into DatasetVersion.databaseRef.
+            // Not consumed for behavior (the live query-backed path uses `source` above directly).
+            connectionId,
+            dbEngine: table.ref.engine,
+            dbTable: tableDisplayName(table.ref),
           },
         });
         const assetId = asset?.id || id;
@@ -729,10 +682,13 @@ export const DataHubView = memo(function DataHubView({
         setImportedTableKeys((prev) => new Set(prev).add(key));
 
         bumpCounter("datasetsLoaded");
-        logActivity(`Imported database table ${name}`);
+        logActivity(`Imported database table ${name} (${mode})`);
         toast({
-          title: "Table imported",
-          description: `${name} added to your files.`,
+          title: mode === "snapshot" ? "Table snapshotted" : "Table imported (live)",
+          description:
+            mode === "snapshot"
+              ? `${name} — copied ${preview.rows.length.toLocaleString()} rows${preview.rows.length >= previewLimit ? " (truncated)" : ""}.`
+              : `${name} added to your files — streams live from the source.`,
         });
         return assetId;
       } catch (err) {
@@ -971,6 +927,81 @@ export const DataHubView = memo(function DataHubView({
   const loadedFiles = internalFiles;
   const selectedFile = selectedInternalFile;
 
+  // Live-wires chunk 5's DuckDB engine into the EDA overview: LoadedFile always retains the
+  // original File object, so this registers it directly with the engine (no OPFS/ingest changes
+  // needed) and upgrades EDAPanel from the loaded preview sample to a real full-dataset profile
+  // for the ~7 formats DuckDB can read (csv/tsv/psv/json/jsonl/parquet/arrow). Null for every
+  // other format — EDAPanel's existing preview-sample profiling stays the permanent fallback.
+  const duckdbProfileSource = useDuckDbProfileSource(selectedFile?.file ?? null, selectedFile?.formatId ?? selectedFile?.type);
+
+  // Real "Open Transform Window" entry point — the whole feature (folding, session, dual-path
+  // execution, join/union) existed but had no way for a user to actually reach it; nothing
+  // mounted TransformWindow anywhere. Reuses duckdbProfileSource's own already-registered engine
+  // + tableSql (no second file registration) rather than loading the primary dataset through
+  // loadDatasetSource.ts a second time — that helper is used for the *secondary* (join/union)
+  // side instead, where no such live registration already exists.
+  const [transformWindowSource, setTransformWindowSource] = useState<{
+    datasetId: string;
+    baseSampleDf: DataFrame;
+    baseTableSql: string;
+    baseVersionId: string;
+    engine: EngineHandle;
+    /** Set only when opened from ProfileView's "Fix in Transform" — pre-seeds the fixing step. */
+    initialSteps?: StepSpec[];
+  } | null>(null);
+
+  const handleOpenTransformWindow = useCallback(async () => {
+    if (!selectedFile || !duckdbProfileSource) return;
+    const dataset = useDatasetStore.getState().datasets[selectedFile.id];
+    if (!dataset) {
+      toast({ title: "Dataset isn't ready yet", description: "Give it a moment and try again." });
+      return;
+    }
+    const sampleResult = await duckdbProfileSource.engine.query(`SELECT * FROM ${duckdbProfileSource.tableSql} LIMIT 10000`);
+    setTransformWindowSource({
+      datasetId: selectedFile.id,
+      baseSampleDf: engineResultToDataFrame(sampleResult),
+      baseTableSql: duckdbProfileSource.tableSql,
+      baseVersionId: dataset.currentVersionId,
+      engine: duckdbProfileSource.engine,
+    });
+    setTransformWindowOpen(true);
+  }, [selectedFile, duckdbProfileSource, toast]);
+
+  // A second, dataset-id-keyed way to open the same TransformWindow — for a caller (ProfileView)
+  // that already has a real Dataset id and no LoadedFile at all (e.g. a dataset from a prior
+  // session that was never loaded into this browser tab's legacy file list). Resolves its own
+  // fresh engine/source via loadDatasetSource.ts rather than depending on
+  // duckdbProfileSource/selectedFile — the exact resolution TransformWindow itself already needs,
+  // and the same one join/union's secondary-dataset picker already uses.
+  const handleOpenTransformForDataset = useCallback(
+    async (datasetId: string, seedSteps?: StepSpec[]) => {
+      const projectId = getActiveProject()?.id;
+      const dataset = useDatasetStore.getState().datasets[datasetId];
+      if (!projectId || !dataset) {
+        toast({ title: "Dataset isn't ready yet", description: "Give it a moment and try again." });
+        return;
+      }
+      const engine = await createEngine();
+      const resolved = await loadDatasetSource(projectId, datasetId, engine, 10000);
+      if (!resolved) {
+        engine.close().catch(() => {});
+        toast({ title: "Can't open in Transform", description: "This file's format isn't one DuckDB can read directly." });
+        return;
+      }
+      setTransformWindowSource({
+        datasetId,
+        baseSampleDf: resolved.sampleDf,
+        baseTableSql: resolved.tableSql,
+        baseVersionId: dataset.currentVersionId,
+        engine,
+        initialSteps: seedSteps && seedSteps.length > 0 ? seedSteps : undefined,
+      });
+      setTransformWindowOpen(true);
+    },
+    [toast],
+  );
+
   // Helper to generate short IDs
   const genId = () =>
     Date.now().toString(36) + Math.random().toString(36).slice(2);
@@ -978,7 +1009,7 @@ export const DataHubView = memo(function DataHubView({
   async function persistDatasetBlob(
     blobKey: string,
     headers: string[],
-    rows: (string | number)[][],
+    rows: DataHubCell[][],
   ) {
     await storeBlob(
       blobKey,
@@ -998,16 +1029,73 @@ export const DataHubView = memo(function DataHubView({
   }
 
   // ─── Emit a LoadedFile (if it has parsed data) to the registry ───────────
+  //
+  // Storage/model write path — chunk 3/5 wiring (2026-09-08). Prefers a real, per-project
+  // content-addressed blob (putBlob) and a native datasetStore.addDataset/addVersion write over
+  // the old flat storeBlob + ProjectAsset.metadata.dataset legacy shape. Falls back to that
+  // legacy path unchanged whenever there's no active project yet or the new path throws for any
+  // reason — ingest must never hard-fail because of this, the same best-effort discipline
+  // recipe/profile persistence already established elsewhere this session. addDataset's `id`
+  // override keeps LoadedFile.id/DataSource.id/ProjectAsset.id/Dataset.id identical, preserving
+  // the "one file, one id, everywhere" invariant chunk 2's own fix already established.
   const emitToRegistry = useCallback(
     async (f: LoadedFile, id: string) => {
       if (!f.parsed) return;
+
+      let nativeDatasetId: string | null = null;
+      if (!f.blobKey) {
+        const nativeProjectId = getActiveProject()?.id;
+        if (nativeProjectId) {
+          try {
+            const stored = await putBlob(nativeProjectId, f.file);
+            const primaryAsset: DatasetAsset = {
+              treeId: "",
+              path: f.name,
+              parentPath: "",
+              name: f.name,
+              nameLower: f.name.toLowerCase(),
+              kind: "file",
+              role: "primary",
+              formatId: f.formatId ?? f.type,
+              blob: { hash: stored.hash, size: stored.size, contentType: f.file.type || undefined },
+              headers: f.parsed.headers,
+              rowCount: f.parsed.rows.length,
+              addedAt: Date.now(),
+            };
+            const dataset = await useDatasetStore.getState().addDataset({
+              id,
+              name: f.name,
+              kind: "tabular",
+              origin: "data_hub",
+              folderPath: f.folder,
+            });
+            await useDatasetStore.getState().addVersion(dataset.id, {
+              createdBy: "import",
+              assets: [primaryAsset],
+              primaryAssetPath: f.name,
+              stats: {
+                fileCount: 1,
+                totalBytes: stored.size,
+                rowCount: f.parsed.rows.length,
+                columnCount: f.parsed.headers.length,
+              },
+            });
+            f.blobKey = stored.hash;
+            nativeDatasetId = dataset.id;
+          } catch {
+            // Falls through to the legacy path below — f.blobKey is still unset, so the next
+            // block runs exactly as it did before this native path existed.
+          }
+        }
+      }
+
       const blobKey = f.blobKey || `dataset-${id}`;
       if (!f.blobKey) {
         await persistDatasetBlob(blobKey, f.parsed.headers, f.parsed.rows);
         f.blobKey = blobKey;
       }
       const records = f.parsed.rows.map((row) => {
-        const rec: Record<string, string | number> = {};
+        const rec: Record<string, DataHubCell> = {};
         f.parsed!.headers.forEach((h, i) => {
           rec[h] = row[i];
         });
@@ -1039,6 +1127,17 @@ export const DataHubView = memo(function DataHubView({
             : [...prev.sources, source];
         return { sources, activeId: id };
       });
+
+      if (nativeDatasetId) {
+        // datasetStore.addDataset/addVersion above already created and populated the
+        // ProjectAsset, with the new pointer-only metadata shape chunk 2 introduced specifically
+        // to not need the spill-to-OPFS cap below (that cap exists only to keep the *legacy*
+        // localStorage-backed metadata.dataset small) — writing the legacy upsertAsset on top of
+        // it here would silently overwrite that correct shape back into the old nested one.
+        setActiveAsset("datasetId", nativeDatasetId);
+        onDataRegistryChange((prev) => ({ ...prev, activeId: nativeDatasetId! }));
+        return;
+      }
 
       const shouldSpill = shouldSpillInline(source.headers, source.rows);
       const inlineSpillKey = shouldSpill ? `inline-spill-${id}` : undefined;
@@ -1114,21 +1213,44 @@ export const DataHubView = memo(function DataHubView({
       file: File,
       folder: string | undefined,
       formatId: string,
-      // Reuse the caller's queue item (addFile already pushed one for this
-      // file) instead of creating a second, never-finished entry. Batch
-      // callers (handleOpenFolder/handleDroppedFiles) omit this, so each
-      // file in a folder import still gets its own progress entry.
-      existingQueueId?: string,
+      // The caller's own job context — importFileJob's single-media-file branch passes its own
+      // ctx directly (this file already IS the job); the folder/drop batch callers each wrap a
+      // call in their own "import" job (see runMediaImportJob) since they need a per-file
+      // progress entry without addFile's own registration side effect (they merge many files into
+      // ONE manifest dataset afterward instead of registering each one individually).
+      ctx: JobContext,
     ): Promise<MediaBatchItem | null> => {
-      const queueId = existingQueueId ?? genId();
-      if (!existingQueueId) {
-        pushQueueItem({ id: queueId, name: file.name, status: "reading" });
-      }
       const id = genId();
-      const mediaKey = `media-${id}`;
+      let mediaKey = `media-${id}`;
+      const nativeProjectId = getActiveProject()?.id;
+      let usedNativeStorage = false;
       try {
-        await storeBlob(mediaKey, file);
-        updateQueueItem(queueId, { status: "parsing" });
+        // Stage 4 of the ingest rewire (chunk 3/5, 2026-09-09): prefer putBlob's real
+        // per-project content hash for each media file, falling back to the exact original flat
+        // storeBlob path on any failure or missing project — same discipline as Stages 1-3. This
+        // manifest row's own dataset (the table itself, registered by emitToRegistry via
+        // registerMediaResult below) already went through this wiring in Stage 1; only the
+        // per-row media blob was still on the old flat path until now. mediaStore.ts's
+        // resolveMediaRef and public/tfjs-worker.js's dlwayResolveMediaBlob both know how to
+        // read either shape — see their own comments for why the worker needed a separate,
+        // deliberately minimal vanilla-JS port of the same resolution logic (it can't import
+        // this app's TS modules).
+        if (nativeProjectId) {
+          try {
+            const stored = await putBlob(nativeProjectId, file, { signal: ctx.signal });
+            mediaKey = stored.hash;
+            usedNativeStorage = true;
+          } catch (err) {
+            // Same reasoning as the other ingest stages: a real cancellation must propagate, not
+            // silently retry via the legacy (unabortable) storeBlob path.
+            if (ctx.signal.aborted) throw err;
+            // Any other failure falls through to the legacy path below.
+          }
+        }
+        if (!usedNativeStorage) {
+          await storeBlob(mediaKey, file);
+        }
+        ctx.report({ stage: "Parsing…" });
         const meta = await workerParseMediaMeta(file, formatId).catch(
           () => ({}) as MediaMeta,
         );
@@ -1204,17 +1326,55 @@ export const DataHubView = memo(function DataHubView({
           type: formatId as LoadedFile["type"],
           parsed: { headers, rows },
         };
-        finishQueueItem(queueId, { status: "done" });
         return { row: manifestRow, extraHeaders, loaded };
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        updateQueueItem(queueId, { status: "error", error: message });
-        toast({ title: "Failed to load media file", description: message });
+        if (!ctx.signal.aborted) {
+          const message = err instanceof Error ? err.message : String(err);
+          toast({ title: "Failed to load media file", description: message });
+        }
+        // deleteBlob is a harmless no-op for a real hash (it only ever matches the old flat
+        // namespace) — releaseBlob is the real cleanup for the native path, dropping the
+        // refCount putBlob just set so gcProject's zero-ref sweep reclaims it instead of leaking
+        // a tracked-but-orphaned blob forever.
         deleteBlob(mediaKey).catch(() => {});
+        if (usedNativeStorage && nativeProjectId) {
+          releaseBlob(nativeProjectId, mediaKey).catch(() => {});
+        }
         return null;
       }
     },
-    [pushQueueItem, updateQueueItem, finishQueueItem, workerParseMediaMeta, toast],
+    [workerParseMediaMeta, toast],
+  );
+
+  // Wraps a single media file (encountered while walking a folder/drop batch, so it must NOT go
+  // through addFile's own registration) in its own real "import" job, mirroring addFile's
+  // enqueue-and-await pattern exactly — see importFileJob's `mediaOnly` input branch below.
+  const runMediaImportJob = useCallback(
+    (file: File, folder: string | undefined, formatId: string): Promise<MediaBatchItem | null> => {
+      const jobId = genId();
+      const projectId = getActiveProject()?.id ?? "";
+      return new Promise((resolve) => {
+        const unsubscribe = useJobStore.subscribe((state) => {
+          const job = state.jobs[jobId];
+          if (!job) return;
+          if (job.state === "done") {
+            unsubscribe();
+            resolve((job.resultRefs as { item: MediaBatchItem } | undefined)?.item ?? null);
+          } else if (job.state === "failed" || job.state === "cancelled") {
+            unsubscribe();
+            resolve(null);
+          }
+        });
+        useJobStore.getState().enqueue({
+          id: jobId,
+          projectId,
+          kind: "import",
+          title: file.name,
+          input: { mediaOnly: true, file, folder, formatId },
+        });
+      });
+    },
+    [],
   );
 
   // Registers a (possibly merged) media manifest LoadedFile into the file
@@ -1279,25 +1439,177 @@ export const DataHubView = memo(function DataHubView({
   }
 
   // ─── Load file content ────────────────────────────────────────────────────
-  // addFileRef lets the archive branch recurse (unzip -> addFile each entry)
-  // without addFile referencing its own useCallback binding directly.
-  const addFileRef = useRef<
+  // addFile enqueues a real job (kind "import") and resolves once it reaches a terminal state —
+  // its external contract (a directly-awaited Promise<{loaded, id}>) is unchanged from before the
+  // job-system swap, since every one of its ~6 callers below needs the result synchronously in an
+  // await chain (setting selection state, patching Kaggle provenance) — turning them into
+  // fire-and-subscribe callers would only add code for no behavioral gain. The actual import work
+  // now runs inside importFileJob, a real scheduler-driven JobHandler registered further down, so
+  // JobToasts/JobCentre show live progress instead of the old locally-managed ImportQueue state,
+  // and DataHub.tsx no longer bypasses the job runner the way that queue did. Has no reactive
+  // dependencies (only module-level getActiveProject/useJobStore), so it's a stable identity
+  // across renders — unlike the old addFile, whose huge dependency array cascaded fresh identities
+  // into handleImportFromUrl/handleImportFromKaggle's own `[addFile]` deps on every change.
+  // `signal`, when given, cascades a PARENT operation's own cancellation into this freshly-enqueued
+  // CHILD job — needed for real archive-extraction cancellation: an archive's own entries loop
+  // awaits addFile() per entry, and without this, a cancel arriving while the last entry's addFile
+  // call is already in flight would leave the outer job correctly reporting "cancelled" while that
+  // one entry's own job (and the dataset it creates) runs to completion anyway, unaffected — a
+  // real, found-by-live-verification gap, not a hypothetical one. Handles both a still-queued
+  // child (no AbortController exists for it yet in runner.ts's own controllers Map — cancelJob()
+  // would silently no-op — so this flips it straight to "cancelled" via updateJob, the same direct
+  // pattern retryJob() itself already uses) and an already-running one (a real controller exists;
+  // cancelJob() aborts it for real, letting importFileJob's own signal-checking do the rest).
+  const addFile = useCallback(
     (
       file: File,
       folder?: string,
-      archiveDepth?: number,
-    ) => Promise<{ loaded: LoadedFile; id: string }>
-  >(null!);
-
-  const addFile = useCallback(
-    async (
-      file: File,
-      folder?: string,
       archiveDepth = 0,
+      signal?: AbortSignal,
+      // Real overrides for a csv/tsv/psv file, threaded from the Add Data wizard's own
+      // parse-options step (design artboard 6a) all the way into the actual ingest parse —
+      // previously preview-only (see previewDelimited.ts's own now-stale disclosure comment).
+      // Ignored entirely for any other format, and for the recursive archive-entries path (which
+      // never passes this) — the wizard's panel only ever shows for a single, non-archive file.
+      parseOverrides?: ParseTextOptions,
     ): Promise<{ loaded: LoadedFile; id: string }> => {
-      const queueId = genId();
-      pushQueueItem({ id: queueId, name: file.name, status: "reading" });
+      const jobId = genId();
+      const projectId = getActiveProject()?.id ?? "";
+      return new Promise((resolve) => {
+        if (signal?.aborted) {
+          resolve({ loaded: null as unknown as LoadedFile, id: "" });
+          return;
+        }
+        const onAbort = () => {
+          const current = useJobStore.getState().jobs[jobId];
+          if (!current) return;
+          if (current.state === "queued") {
+            useJobStore.getState().updateJob(jobId, { state: "cancelled" });
+          } else if (current.state === "running") {
+            cancelJob(jobId);
+          }
+        };
+        const unsubscribe = useJobStore.subscribe((state) => {
+          const job = state.jobs[jobId];
+          if (!job) return;
+          if (job.state === "done") {
+            unsubscribe();
+            signal?.removeEventListener("abort", onAbort);
+            resolve(
+              (job.resultRefs as { loaded: LoadedFile; id: string } | undefined) ??
+                { loaded: null as unknown as LoadedFile, id: "" },
+            );
+          } else if (job.state === "failed" || job.state === "cancelled") {
+            unsubscribe();
+            signal?.removeEventListener("abort", onAbort);
+            resolve({ loaded: null as unknown as LoadedFile, id: "" });
+          }
+        });
+        signal?.addEventListener("abort", onAbort);
+        useJobStore.getState().enqueue({
+          id: jobId,
+          projectId,
+          kind: "import",
+          title: file.name,
+          input: { file, folder, archiveDepth, parseOverrides },
+        });
+      });
+    },
+    [],
+  );
 
+  // AddDataWizard's own addFile prop is deliberately narrower (file, folder?, parseOverrides?) —
+  // it never needs archiveDepth (a recursive-extraction-only concept) or signal (the wizard has
+  // no cancel affordance of its own yet) — this just re-orders onto the real function's own
+  // positional params.
+  const addFileFromWizard = useCallback(
+    (file: File, folder?: string, parseOverrides?: ParseTextOptions) => addFile(file, folder, 0, undefined, parseOverrides),
+    [addFile],
+  );
+
+  const importFileJob = useCallback(
+    async (ctx: JobContext): Promise<Record<string, unknown> | void> => {
+      const rawInput = ctx.job.input as
+        | { file: File; folder?: string; archiveDepth: number; parseOverrides?: ParseTextOptions }
+        | { mediaOnly: true; file: File; folder?: string; formatId: string }
+        | { folderDataset: true; datasetName: string; files: FolderIngestFile[] }
+        | { kaggleImport: true; ownerSlug: string; datasetSlug: string };
+      if ("kaggleImport" in rawInput) {
+        // The whole Kaggle flow — download (previously a blocking fetch inside
+        // KaggleImportPanel's own modal, closing only once fully done) — now runs as one real
+        // background job from the moment "Import" is clicked, so the modal can close immediately
+        // and the user can keep working while a large dataset downloads. Nests a real child
+        // "import" job via addFile() for the actual parse/store step, the same recursive-job
+        // pattern archive extraction already uses for its own entries.
+        ctx.report({ stage: "Downloading from Kaggle…" });
+        const { file, versionNumber, upstreamLastUpdated } = await downloadKaggleDataset(
+          rawInput.ownerSlug,
+          rawInput.datasetSlug,
+          () => useAccountStore.getState().getValidToken(),
+          ctx.signal,
+        );
+
+        ctx.report({ stage: "Importing…" });
+        const { loaded, id } = await addFile(file, undefined, 0, ctx.signal);
+        if (loaded && id) {
+          const kaggleRef = { ownerSlug: rawInput.ownerSlug, datasetSlug: rawInput.datasetSlug, versionNumber, upstreamLastUpdated, fileName: file.name, importedAt: Date.now() };
+          // emitToRegistry has no extra-metadata hook, so the Kaggle provenance tag is applied as
+          // a follow-up patch to the just-created source/asset rather than threaded through the
+          // whole ingestion path.
+          onDataRegistryChange((prev) => ({
+            ...prev,
+            sources: prev.sources.map((s) =>
+              s.id === id ? { ...s, origin: "kaggle_import" as const, kaggleRef } : s,
+            ),
+          }));
+          if (useDatasetStore.getState().datasets[id]) {
+            // emitToRegistry's native path (chunk 3/5) created this one — it has no nested
+            // metadata.dataset to patch, so the provenance patch goes through datasetStore
+            // directly instead.
+            await useDatasetStore.getState().setDatasetKaggleOrigin(id, kaggleRef);
+          } else {
+            const existingAsset = getActiveProject()?.assets[id];
+            if (existingAsset?.metadata?.dataset) {
+              upsertAsset({
+                id,
+                type: "dataSource",
+                name: existingAsset.name,
+                status: existingAsset.status,
+                module: "dataHub",
+                metadata: {
+                  dataset: { ...(existingAsset.metadata.dataset as object), origin: "kaggle_import", kaggleRef },
+                },
+              });
+            }
+          }
+        }
+        return { loaded, id };
+      }
+      if ("mediaOnly" in rawInput) {
+        // A folder/drop-batch media file (see runMediaImportJob) — just the raw manifest-row
+        // build, no format re-detection and no registerMediaResult: the batch caller collects
+        // these across many files and merges them into ONE manifest dataset itself.
+        const mediaInput = rawInput;
+        const item = await buildMediaManifestRow(mediaInput.file, mediaInput.folder, mediaInput.formatId, ctx);
+        if (!item) throw new Error("Failed to load media file");
+        return { item };
+      }
+      if ("folderDataset" in rawInput) {
+        // "This whole folder is one structured ML dataset" (see addFolderDataset below) — a
+        // different shape entirely from the single-file addFile path above: every file becomes
+        // one row of a real multi-asset tree under ONE Dataset, not N separate Datasets.
+        const projectId = getActiveProject()?.id;
+        if (!projectId) throw new Error("No active project — open a project before adding a dataset folder.");
+        const result = await ingestFolderAsDataset(
+          projectId,
+          rawInput.datasetName,
+          rawInput.files,
+          (p) => ctx.report({ stage: `Uploading ${p.currentPath}…`, unit: "files", done: p.done, total: p.total }),
+          ctx.signal,
+        );
+        return { folderResult: result };
+      }
+      const { file, folder, archiveDepth, parseOverrides } = rawInput;
       const detection = await detectFileFormat(file);
       if (detection.mismatchWarning) {
         toast({
@@ -1374,42 +1686,39 @@ export const DataHubView = memo(function DataHubView({
 
       if (isArchive) {
         if (archiveDepth >= MAX_ARCHIVE_DEPTH) {
-          const message = `Archive nesting too deep (max ${MAX_ARCHIVE_DEPTH} levels).`;
-          updateQueueItem(queueId, { status: "error", error: message });
-          return { loaded: null as unknown as LoadedFile, id: "" };
+          throw new Error(`Archive nesting too deep (max ${MAX_ARCHIVE_DEPTH} levels).`);
         }
         try {
-          updateQueueItem(queueId, { status: "extracting" });
-          const entries = await extractArchive(file, formatId);
-          updateQueueItem(queueId, { status: "parsing" });
+          ctx.report({ stage: "Extracting…" });
+          const entries = await extractArchive(file, formatId, undefined, ctx.signal);
+          ctx.report({ stage: "Parsing…" });
           const baseName = archiveBaseName(file.name);
           let firstLoaded: LoadedFile | null = null;
           let firstId = "";
           for (const entry of entries) {
+            // Checked once per entry, the same granularity ingestFolderAsDataset's own per-file
+            // signal check already uses — a cancel arriving between entries stops the remaining
+            // recursive addFile calls immediately rather than working through every entry first.
+            ctx.signal.throwIfAborted();
             const { dir, base } = splitEntryPath(entry.path);
             if (!base) continue;
             const entryFolder = joinFolderPath(folder, baseName, dir);
             const entryFile = new File([entry.data as BlobPart], base);
-            const result = await addFileRef.current(
-              entryFile,
-              entryFolder,
-              archiveDepth + 1,
-            );
+            const result = await addFile(entryFile, entryFolder, archiveDepth + 1, ctx.signal);
             if (result.loaded && !firstLoaded) {
               firstLoaded = result.loaded;
               firstId = result.id;
             }
           }
-          finishQueueItem(queueId, { status: "done" });
           return {
             loaded: firstLoaded ?? (null as unknown as LoadedFile),
             id: firstId,
           };
         } catch (err) {
+          if (ctx.signal.aborted) throw err; // expected — no "failed" toast for a deliberate cancel
           const message = err instanceof Error ? err.message : String(err);
-          updateQueueItem(queueId, { status: "error", error: message });
           toast({ title: "Failed to extract archive", description: message });
-          return { loaded: null as unknown as LoadedFile, id: "" };
+          throw err;
         }
       }
 
@@ -1424,14 +1733,67 @@ export const DataHubView = memo(function DataHubView({
         !isVolume
       ) {
         const id = genId();
-        const blobKey = `dataset-${id}`;
+        let blobKey = `dataset-${id}`;
         try {
-          await storeBlob(blobKey, file);
+          // Stage 3 of the ingest rewire (chunk 3/5, 2026-09-09): prefer putBlob's real
+          // per-project content hash and a native datasetStore entry, falling back to the exact
+          // original flat storeBlob path on any failure or missing project — same best-effort
+          // discipline as Stages 1/2 (the inline and cursor-mode paths). Unlike those, there's no
+          // existing *alternate* registration to skip here: today this branch never creates a
+          // DataSource/ProjectAsset at all (nothing can preview or analyze an opaque binary), so
+          // the native write is purely additive — a real Dataset entry (visible in
+          // DatasetLibrary, trashable, content-deduped) that simply didn't exist before in any
+          // form, not a replacement for one.
+          const nativeProjectId = getActiveProject()?.id;
+          let nativeDatasetId: string | null = null;
+          if (nativeProjectId) {
+            try {
+              const stored = await putBlob(nativeProjectId, file, { signal: ctx.signal });
+              const primaryAsset: DatasetAsset = {
+                treeId: "",
+                path: file.name,
+                parentPath: "",
+                name: file.name,
+                nameLower: file.name.toLowerCase(),
+                kind: "file",
+                role: "primary",
+                formatId,
+                blob: { hash: stored.hash, size: stored.size, contentType: file.type || undefined },
+                addedAt: Date.now(),
+              };
+              const dataset = await useDatasetStore.getState().addDataset({
+                id,
+                name: file.name,
+                kind: "tabular",
+                origin: "data_hub",
+                folderPath: folder,
+              });
+              await useDatasetStore.getState().addVersion(dataset.id, {
+                createdBy: "import",
+                assets: [primaryAsset],
+                primaryAssetPath: file.name,
+                stats: { fileCount: 1, totalBytes: stored.size, rowCount: null, columnCount: null },
+              });
+              blobKey = stored.hash;
+              nativeDatasetId = dataset.id;
+            } catch (err) {
+              // A real cancellation must propagate, not silently retry via the legacy path below
+              // (which has no signal support at all — falling through would make "cancel" a no-op
+              // that just switches storage backends underneath the user instead of stopping).
+              if (ctx.signal.aborted) throw err;
+              // Any other failure falls through to the legacy path below.
+            }
+          }
+          if (nativeDatasetId) {
+            setActiveAsset("datasetId", nativeDatasetId);
+          } else {
+            await storeBlob(blobKey, file);
+          }
         } catch (err) {
+          if (ctx.signal.aborted) throw err; // expected — no "failed" toast for a deliberate cancel
           const message = err instanceof Error ? err.message : String(err);
-          updateQueueItem(queueId, { status: "error", error: message });
           toast({ title: "Failed to store large file", description: message });
-          return { loaded: null as unknown as LoadedFile, id: "" };
+          throw err;
         }
         const loaded: LoadedFile = {
           id,
@@ -1454,7 +1816,6 @@ export const DataHubView = memo(function DataHubView({
           }
           return [...prev, loaded];
         });
-        finishQueueItem(queueId, { status: "done" });
         toast({
           title: "Large file stored without preview",
           description: `${file.name} is ${formatBytes(file.size)}, above the ${formatBytes(MAX_READ_BYTES)} preview limit for this format.`,
@@ -1467,27 +1828,28 @@ export const DataHubView = memo(function DataHubView({
 
       if (useCursor) {
         const id = genId();
-        const blobKey = `dataset-${id}`;
+        let blobKey = `dataset-${id}`;
+        let rowIndexKey = `${blobKey}.rowIndex`;
         try {
-          // 1. Store file in OPFS
-          await storeBlob(blobKey, file);
-
-          // 2. Build row index via worker
-          updateQueueItem(queueId, { status: "indexing", progressRows: 0 });
+          // 1. Build row index via worker
+          ctx.report({ stage: "Indexing…", unit: "rows", done: 0 });
           const index = await indexFile(file, (doneRows) =>
-            updateQueueItem(queueId, { progressRows: doneRows }),
+            ctx.report({ unit: "rows", done: doneRows }),
           );
-          // const index = await indexFile(file);
 
-          const rowIndexKey = `${blobKey}.rowIndex`;
-          await persistRowIndexBlob(rowIndexKey, index);
-
-          // 3. Extract first 200 rows for preview
-          updateQueueItem(queueId, { status: "parsing" });
+          // 2. Extract first 200 rows for preview
+          ctx.report({ stage: "Parsing…" });
           const byteEnd = index.offsets[200] ?? file.size;
           const slice = file.slice(0, byteEnd);
           const previewText = await slice.text();
-          const cursorDelimiter = delimiterForFormat(formatId);
+          // Only the delimiter override applies to cursor mode — hasHeaderRow/inferTypes would
+          // also need threading into indexFile's own row-indexing and cursor.ts's per-row reads
+          // (which always treat every indexed row as headerless data, a structurally different
+          // assumption from the inline path's own single parseDelimited call), a real, separately-
+          // scoped extension not attempted this pass. Disclosed narrower than the inline path,
+          // not silently dropped — cursor mode only ever applies to files above
+          // INLINE_THRESHOLD_BYTES anyway, a smaller slice of the wizard's own real usage.
+          const cursorDelimiter = parseOverrides?.delimiter ?? delimiterForFormat(formatId);
           const cursorParseOptions = cursorDelimiter
             ? { delimiter: cursorDelimiter }
             : undefined;
@@ -1498,6 +1860,71 @@ export const DataHubView = memo(function DataHubView({
           ).catch(() =>
             dispatchTabularParse(formatId, previewText, cursorParseOptions),
           );
+
+          // 3. Store the file + row index — chunk 3/5 wiring (Stage 2, 2026-09-08): prefer real,
+          // per-project content hashes via putBlob for both blobs and a native
+          // datasetStore.addDataset/addVersion write (DatasetAsset.rowIndex carries the second
+          // hash), falling back to the exact original flat storeBlob path on any failure or when
+          // there's no active project — same best-effort discipline as Stage 1 (the inline path).
+          // cursor.ts's openCursor() already tries a per-project hash lookup before falling back
+          // to the old flat one, so blobKey/rowIndexKey work either way from here on.
+          let nativeDatasetId: string | null = null;
+          const nativeProjectId = getActiveProject()?.id;
+          if (nativeProjectId) {
+            try {
+              const storedFile = await putBlob(nativeProjectId, file, { signal: ctx.signal });
+              const storedIndex = await putBlob(
+                nativeProjectId,
+                new Blob([JSON.stringify(index)], { type: "application/json" }),
+                { signal: ctx.signal },
+              );
+              const primaryAsset: DatasetAsset = {
+                treeId: "",
+                path: file.name,
+                parentPath: "",
+                name: file.name,
+                nameLower: file.name.toLowerCase(),
+                kind: "file",
+                role: "primary",
+                formatId,
+                blob: { hash: storedFile.hash, size: storedFile.size, contentType: file.type || undefined },
+                rowIndex: { hash: storedIndex.hash, size: storedIndex.size },
+                headers: previewData.headers,
+                rowCount: index.totalRows,
+                addedAt: Date.now(),
+              };
+              const dataset = await useDatasetStore.getState().addDataset({
+                id,
+                name: file.name,
+                kind: "tabular",
+                origin: "data_hub",
+                folderPath: folder,
+              });
+              await useDatasetStore.getState().addVersion(dataset.id, {
+                createdBy: "import",
+                assets: [primaryAsset],
+                primaryAssetPath: file.name,
+                stats: {
+                  fileCount: 1,
+                  totalBytes: storedFile.size,
+                  rowCount: index.totalRows,
+                  columnCount: previewData.headers.length,
+                },
+              });
+              blobKey = storedFile.hash;
+              rowIndexKey = storedIndex.hash;
+              nativeDatasetId = dataset.id;
+            } catch (err) {
+              // Same reasoning as the binary-passthrough branch above: a real cancellation must
+              // propagate, not silently retry via the legacy (unabortable) storeBlob path.
+              if (ctx.signal.aborted) throw err;
+              // Any other failure falls through to the legacy path below.
+            }
+          }
+          if (!nativeDatasetId) {
+            await storeBlob(blobKey, file);
+            await persistRowIndexBlob(rowIndexKey, index);
+          }
 
           // 4. Create CursorDataSource and emit to registry
           const source: CursorDataSource = {
@@ -1522,24 +1949,32 @@ export const DataHubView = memo(function DataHubView({
             };
             return newState;
           });
-          const asset = upsertAsset({
-            id,
-            type: "dataSource",
-            name: source.name,
-            status: "ready",
-            module: "dataHub",
-            metadata: {
-              format: source.format,
-              folderPath: folder,
-              size: file.size,
-              rowCount: source.totalRows,
-              columnCount: source.headers.length,
-              blobKey,
-              rowIndexKey,
-              schema: { headers: source.headers },
-            },
-          });
-          setActiveAsset("datasetId", asset?.id || id);
+          if (nativeDatasetId) {
+            // datasetStore.addDataset/addVersion above already created and populated the
+            // ProjectAsset — writing the legacy flat-metadata upsertAsset below on top of it
+            // would silently overwrite that shape, the same reasoning as emitToRegistry's own
+            // native-path skip (Stage 1) just above it in this file.
+            setActiveAsset("datasetId", nativeDatasetId);
+          } else {
+            const asset = upsertAsset({
+              id,
+              type: "dataSource",
+              name: source.name,
+              status: "ready",
+              module: "dataHub",
+              metadata: {
+                format: source.format,
+                folderPath: folder,
+                size: file.size,
+                rowCount: source.totalRows,
+                columnCount: source.headers.length,
+                blobKey,
+                rowIndexKey,
+                schema: { headers: source.headers },
+              },
+            });
+            setActiveAsset("datasetId", asset?.id || id);
+          }
 
           // 5. Create LoadedFile for UI (preview only)
           const loaded: LoadedFile = {
@@ -1572,18 +2007,19 @@ export const DataHubView = memo(function DataHubView({
           setRows(previewData.rows); // preview rows for table
           bumpCounter("datasetsLoaded");
           logActivity(`Loaded dataset ${file.name} (cursor mode)`);
-          finishQueueItem(queueId, { status: "done" });
           return { loaded, id };
         } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          updateQueueItem(queueId, { status: "error", error: message });
-          toast({
-            title: "Failed to load file in cursor mode",
-            description: message,
-          });
-          // Cleanup OPFS if failed
+          if (!ctx.signal.aborted) {
+            const message = err instanceof Error ? err.message : String(err);
+            toast({
+              title: "Failed to load file in cursor mode",
+              description: message,
+            });
+          }
+          // Cleanup OPFS if failed (or cancelled) — a harmless no-op if blobKey never advanced
+          // past its placeholder value (putBlob's own catch already removes its own partial file).
           deleteBlob(blobKey).catch(() => {});
-          return { loaded: null as unknown as LoadedFile, id: "" };
+          throw err;
         }
       }
 
@@ -1593,7 +2029,7 @@ export const DataHubView = memo(function DataHubView({
       // handleDroppedFiles) call buildMediaManifestRow directly instead, so they
       // can merge many files into one dataset — see registerMediaResult. ----------
       if (isImage || isAudioVideo || isVolume) {
-        const result = await buildMediaManifestRow(file, folder, formatId, queueId);
+        const result = await buildMediaManifestRow(file, folder, formatId, ctx);
         if (!result) {
           return { loaded: null as unknown as LoadedFile, id: "" };
         }
@@ -1632,12 +2068,25 @@ export const DataHubView = memo(function DataHubView({
         };
 
         if (isTabularText || isTxt) {
-          updateQueueItem(queueId, { status: "parsing" });
-          const text = await file.text();
+          ctx.report({ stage: "Parsing…" });
+          // A real encoding override reads the raw bytes and decodes them itself instead of
+          // File.text()'s always-UTF-8 default — TextDecoder("utf-8") for an unset override is the
+          // exact same decoding File.text() does internally, so this is a behavior-preserving
+          // replacement, not just an additive one, for every file parseOverrides.encoding is unset
+          // for (every file this wizard's panel never reviewed, i.e. almost all of them).
+          const text = parseOverrides?.encoding
+            ? new TextDecoder(parseOverrides.encoding).decode(await file.arrayBuffer())
+            : await file.text();
           loaded.text = text;
           if (isTabularText) {
-            const delimiter = delimiterForFormat(formatId);
-            const parseOptions = { delimiter, fileName: file.name };
+            const delimiter = parseOverrides?.delimiter ?? delimiterForFormat(formatId);
+            const parseOptions = {
+              delimiter,
+              fileName: file.name,
+              hasHeaderRow: parseOverrides?.hasHeaderRow,
+              inferTypes: parseOverrides?.inferTypes,
+              quoteChar: parseOverrides?.quoteChar,
+            };
             try {
               loaded.parsed = await workerParseText(
                 text,
@@ -1665,14 +2114,14 @@ export const DataHubView = memo(function DataHubView({
         }
 
         if (isBinaryTabular) {
-          updateQueueItem(queueId, { status: "parsing" });
+          ctx.report({ stage: "Parsing…" });
           try {
             const result = await workerParseBinary(
               file,
               formatId,
               { fileName: file.name },
               (doneRows) =>
-                updateQueueItem(queueId, { progressRows: doneRows }),
+                ctx.report({ unit: "rows", done: doneRows }),
             );
             loaded.parsed = { headers: result.headers, rows: result.rows };
             if (result.truncated) {
@@ -1690,7 +2139,7 @@ export const DataHubView = memo(function DataHubView({
         }
 
         if (isMainThreadDoc) {
-          updateQueueItem(queueId, { status: "parsing" });
+          ctx.report({ stage: "Parsing…" });
           try {
             const { dispatchMainThreadParse } =
               await import("@/lib/dataHub/parse/mainThreadDispatch");
@@ -1705,7 +2154,7 @@ export const DataHubView = memo(function DataHubView({
         }
 
         if (isPyodideBridge) {
-          updateQueueItem(queueId, { status: "parsing" });
+          ctx.report({ stage: "Parsing…" });
           try {
             const buffer = await file.arrayBuffer();
             const result = await parseDatasetViaPyodide(
@@ -1747,16 +2196,15 @@ export const DataHubView = memo(function DataHubView({
           bumpCounter("datasetsLoaded");
           logActivity(`Loaded dataset ${file.name}`);
         }
-        finishQueueItem(queueId, { status: "done" });
         return { loaded, id };
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        updateQueueItem(queueId, { status: "error", error: message });
         toast({ title: "Failed to load file", description: message });
-        return { loaded: null as unknown as LoadedFile, id: "" };
+        throw err;
       }
     },
     [
+      addFile,
       emitToRegistry,
       toast,
       workerParseText,
@@ -1764,16 +2212,69 @@ export const DataHubView = memo(function DataHubView({
       indexFile,
       extractArchive,
       onDataRegistryChange,
-      pushQueueItem,
-      updateQueueItem,
-      finishQueueItem,
       buildMediaManifestRow,
       registerMediaResult,
     ],
   );
+
   useEffect(() => {
-    addFileRef.current = addFile;
-  }, [addFile]);
+    registerJobHandler("import", importFileJob);
+  }, [importFileJob]);
+
+  // Enqueues a real "import" job for a whole folder (see ingestFolderDataset.ts's own header on
+  // why this is a new, separate entry point rather than a change to addFile/handleOpenFolder
+  // above) and resolves once it reaches a terminal state — the same enqueue-and-await shape as
+  // addFile itself, kept as its own function since the job's input/result shape is unrelated.
+  const addFolderDataset = useCallback(
+    (datasetName: string, files: FolderIngestFile[]): Promise<{ datasetId: string } | null> => {
+      const jobId = genId();
+      const projectId = getActiveProject()?.id ?? "";
+      return new Promise((resolve) => {
+        const unsubscribe = useJobStore.subscribe((state) => {
+          const job = state.jobs[jobId];
+          if (!job) return;
+          if (job.state === "done") {
+            unsubscribe();
+            const folderResult = (job.resultRefs as { folderResult?: { datasetId: string } } | undefined)?.folderResult;
+            resolve(folderResult ? { datasetId: folderResult.datasetId } : null);
+          } else if (job.state === "failed" || job.state === "cancelled") {
+            unsubscribe();
+            resolve(null);
+          }
+        });
+        useJobStore.getState().enqueue({
+          id: jobId,
+          projectId,
+          kind: "import",
+          title: datasetName,
+          input: { folderDataset: true, datasetName, files },
+        });
+      });
+    },
+    [],
+  );
+
+  // ─── Add a whole folder as one structured dataset (Structure Manager prerequisite) ─────────
+  const folderDatasetInputRef = useRef<HTMLInputElement>(null);
+  const handleAddDatasetFolderFiles = useCallback(
+    async (fileList: FileList) => {
+      const rawFiles = Array.from(fileList);
+      if (rawFiles.length === 0) return;
+      const files: FolderIngestFile[] = rawFiles.map((file) => ({
+        file,
+        relativePath: (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name,
+      }));
+      const root = files[0].relativePath.split("/")[0];
+      const datasetName = root && files.every((f) => f.relativePath.startsWith(`${root}/`)) ? root : "Untitled dataset";
+      const result = await addFolderDataset(datasetName, files);
+      if (!result) {
+        toast({ title: "Failed to add dataset folder", description: "See the job history for details." });
+        return;
+      }
+      toast({ title: "Dataset folder added", description: `${datasetName} — ${files.length} files, browsable in the dataset library.` });
+    },
+    [addFolderDataset, toast],
+  );
 
   // ─── Open files picker ────────────────────────────────────────────────────
   const handleOpenFiles = async () => {
@@ -1852,7 +2353,7 @@ export const DataHubView = memo(function DataHubView({
                 fid === "nifti" ||
                 fid === "dicom";
               if (isMediaFile) {
-                const result = await buildMediaManifestRow(file, folderPath, fid);
+                const result = await runMediaImportJob(file, folderPath, fid);
                 if (result) mediaBatch.push(result);
               } else {
                 const { loaded } = await addFile(file, folderPath);
@@ -1935,59 +2436,32 @@ export const DataHubView = memo(function DataHubView({
 
   // ─── Import from URL — fetches client-side, then reuses addFile's normal
   // format-detection/ingest pipeline (same code path as a manual upload).
-  const handleImportFromUrl = useCallback(
-    async (file: File) => {
-      setIsLoading(true);
-      const { loaded } = await addFile(file);
-      if (loaded) {
-        setSelectedInternalFile(loaded);
-        if (loaded.parsed) {
-          setHeaders(loaded.parsed.headers);
-          setRows(loaded.parsed.rows);
+  // First-run samples (artboard 16b) — each lands on the screen that shows off its feature.
+  const handleLoadSample = useCallback(
+    async (sampleId: SampleId) => {
+      try {
+        if (sampleId === "iris" || sampleId === "titanic") {
+          const { id } = await addFile(await fetchPublicSampleCsv(sampleId));
+          if (!id) throw new Error("The import failed — see Jobs for details.");
+          setProfileViewTab("columns");
+          setProfileViewDatasetId(id);
+        } else if (sampleId === "retail") {
+          for (const file of buildRetailSample()) {
+            const { id } = await addFile(file);
+            if (!id) throw new Error(`Importing ${file.name} failed — see Jobs for details.`);
+          }
+          setErdCanvasOpen(true);
+        } else {
+          const { datasetName, files } = await buildCocoShapesSample();
+          const result = await addFolderDataset(datasetName, files);
+          if (!result) throw new Error("The import failed — see Jobs for details.");
+          setStructureManagerDatasetId(result.datasetId);
         }
+      } catch (err) {
+        toast({ title: "Couldn't load the sample", description: err instanceof Error ? err.message : String(err) });
       }
-      setIsLoading(false);
     },
-    [addFile],
-  );
-
-  const handleImportFromKaggle = useCallback(
-    async (file: File, ref: { ownerSlug: string; datasetSlug: string }) => {
-      setIsLoading(true);
-      const { loaded, id } = await addFile(file);
-      if (loaded && id) {
-        setSelectedInternalFile(loaded);
-        if (loaded.parsed) {
-          setHeaders(loaded.parsed.headers);
-          setRows(loaded.parsed.rows);
-        }
-        // addFile/emitToRegistry has no extra-metadata hook, so the Kaggle
-        // provenance tag is applied as a follow-up patch to the just-created
-        // source/asset rather than threaded through the whole ingestion path.
-        const kaggleRef = { ...ref, fileName: file.name, importedAt: Date.now() };
-        onDataRegistryChange((prev) => ({
-          ...prev,
-          sources: prev.sources.map((s) =>
-            s.id === id ? { ...s, origin: "kaggle_import" as const, kaggleRef } : s,
-          ),
-        }));
-        const existingAsset = getActiveProject()?.assets[id];
-        if (existingAsset?.metadata?.dataset) {
-          upsertAsset({
-            id,
-            type: "dataSource",
-            name: existingAsset.name,
-            status: existingAsset.status,
-            module: "dataHub",
-            metadata: {
-              dataset: { ...(existingAsset.metadata.dataset as object), origin: "kaggle_import", kaggleRef },
-            },
-          });
-        }
-      }
-      setIsLoading(false);
-    },
-    [addFile, onDataRegistryChange],
+    [addFile, addFolderDataset, toast],
   );
 
   const handleDroppedFiles = useCallback(
@@ -2005,7 +2479,7 @@ export const DataHubView = memo(function DataHubView({
           fid === "audio" ||
           fid === "video";
         if (isMediaFile) {
-          const result = await buildMediaManifestRow(file, folderPath, fid);
+          const result = await runMediaImportJob(file, folderPath, fid);
           if (result) mediaBatch.push(result);
         } else {
           const { loaded } = await addFile(file, folderPath);
@@ -2036,7 +2510,7 @@ export const DataHubView = memo(function DataHubView({
       }
       setIsLoading(false);
     },
-    [addFile, buildMediaManifestRow, registerMediaResult, buildMergedMediaLoaded],
+    [addFile, runMediaImportJob, registerMediaResult, buildMergedMediaLoaded],
   );
 
   const selectFile = (f: LoadedFile) => {
@@ -2071,6 +2545,35 @@ export const DataHubView = memo(function DataHubView({
       setActiveAsset("datasetId", id);
     } else {
       onDataRegistryChange((prev) => ({ ...prev, activeId: null }));
+    }
+  };
+
+  // Shared by the library, command palette, wizard and job centre "open dataset" actions. Routes to
+  // the screen that understands the dataset: a multi-file tree → Structure, a single tabular file →
+  // Profile, anything else (an image, PDF, media file) → the legacy file workspace, which can only
+  // show files loaded in this browser session — otherwise an honest toast.
+  const handleOpenDatasetById = (datasetId: string) => {
+    const { datasets, versions } = useDatasetStore.getState();
+    const dataset = datasets[datasetId];
+    const version = dataset ? versions[dataset.currentVersionId] : undefined;
+    if (dataset && isStructureManaged(version)) {
+      setStructureManagerDatasetId(datasetId);
+      return;
+    }
+    if (dataset && isProfileable(dataset, version)) {
+      setProfileViewTab("columns");
+      setProfileViewDatasetId(datasetId);
+      return;
+    }
+    const file = loadedFiles.find((f) => f.id === datasetId);
+    if (file) {
+      selectFile(file);
+      setWorkspaceOpen(true);
+    } else {
+      toast({
+        title: "Not loaded in this session yet",
+        description: "Re-add the file to preview it — this format has no profile or structure view.",
+      });
     }
   };
 
@@ -2164,6 +2667,12 @@ export const DataHubView = memo(function DataHubView({
         })
         .forEach((pipeline) => removeAsset(pipeline.id));
       removeAsset(asset.id);
+      // Cleans up the Dataset/DatasetVersion/tree rows datasetStore.load()'s migration bridge
+      // (or emitToRegistry's native path above) creates — removeAsset() only ever touched the
+      // ProjectAsset itself, never these. A safe no-op via removeDataset's own `if
+      // (!datasets[id]) return` guard when this id was never tracked there at all (e.g. a
+      // cursor/media asset this pass didn't migrate to the native path).
+      void useDatasetStore.getState().removeDataset(asset.id);
     }
     onDataRegistryChange((prev) => {
       const sources = prev.sources.filter(
@@ -2264,999 +2773,67 @@ export const DataHubView = memo(function DataHubView({
     [activeHeaders, activeRows],
   );
 
-  const selectedDatabaseConnection =
-    databaseConnections.find(
-      (connection) => connection.id === selectedConnectionId,
-    ) ?? null;
-  const databaseTables =
-    databaseSchema?.schemas.flatMap((schema) => schema.tables) ?? [];
-  const dbInputClass =
-    "h-8 w-full rounded border border-studio-border bg-studio-bg px-2 text-xs text-foreground outline-none focus:border-primary";
-
+  // Connections (design artboard 15b) — both DataHub's own entry point and app/studio/page.tsx's
+  // top-level "Connections" view render this screen; the state and handlers above stay here.
   const renderDatabasePanel = () => {
-    if (!databasePanelOpen) return null;
+    if (!databasePanelOpen && !connectionsView) return null;
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-5">
-        <div className="flex h-[86vh] w-full max-w-6xl flex-col overflow-hidden rounded-lg border border-studio-border bg-studio-panel shadow-2xl">
-          <div className="flex h-12 items-center justify-between border-b border-studio-border px-4">
-            <div className="flex items-center gap-2">
-              <Server className="h-4 w-4 text-primary" />
-              <span className="text-sm font-semibold">
-                Database Connections
-              </span>
-              {selectedDatabaseConnection && (
-                <Badge variant="outline" className="h-5 text-[10px]">
-                  {selectedDatabaseConnection.engine}
-                </Badge>
-              )}
-            </div>
-            <button
-              onClick={() => setDatabasePanelOpen(false)}
-              className="flex h-7 w-7 items-center justify-center rounded hover:bg-muted"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-
-          <div className="grid min-h-0 flex-1 grid-cols-[300px_320px_1fr] overflow-hidden">
-            <aside className="flex min-h-0 flex-col border-r border-studio-border">
-              <div className="border-b border-studio-border p-3">
-                <div className="mb-2 flex items-center justify-between">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    Saved
-                  </span>
-                  <button
-                    onClick={() => void loadDatabaseConnections()}
-                    className="flex h-6 w-6 items-center justify-center rounded hover:bg-muted"
-                    title="Refresh connections"
-                  >
-                    <RefreshCw
-                      className={`h-3.5 w-3.5 ${databaseBusy ? "animate-spin" : ""}`}
-                    />
-                  </button>
-                </div>
-                <div className="space-y-1">
-                  {databaseConnections.length === 0 ? (
-                    <div className="rounded border border-dashed border-studio-border p-3 text-[11px] text-muted-foreground">
-                      No saved database connections.
-                    </div>
-                  ) : (
-                    databaseConnections.map((connection) => (
-                      <div
-                        key={connection.id}
-                        className="flex items-center gap-1"
-                      >
-                        <button
-                          onClick={() => {
-                            setSelectedConnectionId(connection.id);
-                            setDatabaseSchema(connection.schemaCache ?? null);
-                            setSelectedTable(null);
-                            setDatabasePreview(null);
-                          }}
-                          className={`flex-1 rounded border px-2 py-2 text-left text-xs transition-colors ${
-                            selectedConnectionId === connection.id
-                              ? "border-primary/50 bg-primary/10"
-                              : "border-studio-border hover:bg-muted/40"
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="truncate font-medium">
-                              {connection.name}
-                            </span>
-                            {connection.adminMode && (
-                              <ShieldCheck className="h-3.5 w-3.5 text-warning" />
-                            )}
-                          </div>
-                          <div className="mt-1 flex items-center gap-2 text-[10px] text-muted-foreground">
-                            <span>{connection.engine}</span>
-                            <span>
-                              {connection.lastTestStatus || "untested"}
-                            </span>
-                          </div>
-                        </button>
-                        <button
-                          onClick={() => deleteConnection(connection.id)}
-                          className="h-6 w-6 flex items-center justify-center rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive"
-                          title="Delete connection"
-                          disabled={databaseBusy}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    ))
-                  )}
-                </div>
-                {selectedConnectionId && (
-                  <div className="mt-3 grid grid-cols-2 gap-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-7 text-xs gap-1"
-                      disabled={databaseBusy}
-                      onClick={() =>
-                        void testDatabaseConnection(selectedConnectionId)
-                      }
-                    >
-                      <PlugZap className="h-3 w-3" /> Test
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-7 text-xs gap-1"
-                      disabled={databaseBusy}
-                      onClick={() =>
-                        void loadDatabaseSchema(selectedConnectionId, true)
-                      }
-                    >
-                      <RefreshCw className="h-3 w-3" /> Schema
-                    </Button>
-                  </div>
-                )}
-              </div>
-
-              <ScrollArea className="flex-1 p-3">
-                <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  New Connection
-                </div>
-                <div className="space-y-2">
-                  <input
-                    className={dbInputClass}
-                    placeholder="Connection name"
-                    value={databaseForm.name}
-                    onChange={(e) =>
-                      setDatabaseForm((prev) => ({
-                        ...prev,
-                        name: e.target.value,
-                      }))
-                    }
-                  />
-                  <select
-                    className={dbInputClass}
-                    value={databaseForm.engine}
-                    onChange={(e) => {
-                      const engine = e.target.value as DatabaseEngine;
-                      setDatabaseForm((prev) => ({
-                        ...initialDatabaseForm(engine),
-                        name: prev.name,
-                      }));
-                    }}
-                  >
-                    {databaseEngines.map((engine) => (
-                      <option key={engine.value} value={engine.value}>
-                        {engine.label}
-                      </option>
-                    ))}
-                  </select>
-
-                  {databaseForm.engine !== "snowflake" &&
-                    databaseForm.engine !== "bigquery" &&
-                    databaseForm.engine !== "http" &&
-                    databaseForm.engine !== "vector" && (
-                      <div className="grid grid-cols-[1fr_72px] gap-2">
-                        <input
-                          className={dbInputClass}
-                          placeholder="Host"
-                          value={databaseForm.host}
-                          onChange={(e) =>
-                            setDatabaseForm((prev) => ({
-                              ...prev,
-                              host: e.target.value,
-                            }))
-                          }
-                        />
-                        <input
-                          className={dbInputClass}
-                          placeholder="Port"
-                          value={databaseForm.port}
-                          onChange={(e) =>
-                            setDatabaseForm((prev) => ({
-                              ...prev,
-                              port: e.target.value,
-                            }))
-                          }
-                        />
-                      </div>
-                    )}
-
-                  {databaseForm.engine === "snowflake" && (
-                    <>
-                      <input
-                        className={dbInputClass}
-                        placeholder="Account"
-                        value={databaseForm.account}
-                        onChange={(e) =>
-                          setDatabaseForm((prev) => ({
-                            ...prev,
-                            account: e.target.value,
-                          }))
-                        }
-                      />
-                      <input
-                        className={dbInputClass}
-                        placeholder="Warehouse"
-                        value={databaseForm.warehouse}
-                        onChange={(e) =>
-                          setDatabaseForm((prev) => ({
-                            ...prev,
-                            warehouse: e.target.value,
-                          }))
-                        }
-                      />
-                      <input
-                        className={dbInputClass}
-                        placeholder="Role"
-                        value={databaseForm.role}
-                        onChange={(e) =>
-                          setDatabaseForm((prev) => ({
-                            ...prev,
-                            role: e.target.value,
-                          }))
-                        }
-                      />
-                    </>
-                  )}
-
-                  {databaseForm.engine !== "http" &&
-                    databaseForm.engine !== "vector" &&
-                    (databaseForm.engine === "bigquery" ? (
-                      <>
-                        <input
-                          className={dbInputClass}
-                          placeholder="Project ID"
-                          value={databaseForm.projectId}
-                          onChange={(e) =>
-                            setDatabaseForm((prev) => ({
-                              ...prev,
-                              projectId: e.target.value,
-                            }))
-                          }
-                        />
-                        <input
-                          className={dbInputClass}
-                          placeholder="Default dataset"
-                          value={databaseForm.dataset}
-                          onChange={(e) =>
-                            setDatabaseForm((prev) => ({
-                              ...prev,
-                              dataset: e.target.value,
-                            }))
-                          }
-                        />
-                        <input
-                          className={dbInputClass}
-                          placeholder="Location"
-                          value={databaseForm.location}
-                          onChange={(e) =>
-                            setDatabaseForm((prev) => ({
-                              ...prev,
-                              location: e.target.value,
-                            }))
-                          }
-                        />
-                        <textarea
-                          className={`${dbInputClass} h-24 resize-none py-2`}
-                          placeholder="Service account JSON"
-                          value={databaseForm.serviceAccountJson}
-                          onChange={(e) =>
-                            setDatabaseForm((prev) => ({
-                              ...prev,
-                              serviceAccountJson: e.target.value,
-                            }))
-                          }
-                        />
-                      </>
-                    ) : (
-                      <>
-                        <input
-                          className={dbInputClass}
-                          placeholder="Database"
-                          value={databaseForm.database}
-                          onChange={(e) =>
-                            setDatabaseForm((prev) => ({
-                              ...prev,
-                              database: e.target.value,
-                            }))
-                          }
-                        />
-                        <input
-                          className={dbInputClass}
-                          placeholder="Schema"
-                          value={databaseForm.schema}
-                          onChange={(e) =>
-                            setDatabaseForm((prev) => ({
-                              ...prev,
-                              schema: e.target.value,
-                            }))
-                          }
-                        />
-                        <input
-                          className={dbInputClass}
-                          placeholder="Username"
-                          value={databaseForm.username}
-                          onChange={(e) =>
-                            setDatabaseForm((prev) => ({
-                              ...prev,
-                              username: e.target.value,
-                            }))
-                          }
-                        />
-                        <input
-                          className={dbInputClass}
-                          placeholder="Password"
-                          type="password"
-                          value={databaseForm.password}
-                          onChange={(e) =>
-                            setDatabaseForm((prev) => ({
-                              ...prev,
-                              password: e.target.value,
-                            }))
-                          }
-                        />
-                        <textarea
-                          className={`${dbInputClass} h-16 resize-none py-2`}
-                          placeholder="Connection string"
-                          value={databaseForm.connectionString}
-                          onChange={(e) =>
-                            setDatabaseForm((prev) => ({
-                              ...prev,
-                              connectionString: e.target.value,
-                            }))
-                          }
-                        />
-                        {databaseForm.engine === "snowflake" && (
-                          <textarea
-                            className={`${dbInputClass} h-16 resize-none py-2`}
-                            placeholder="Private key"
-                            value={databaseForm.privateKey}
-                            onChange={(e) =>
-                              setDatabaseForm((prev) => ({
-                                ...prev,
-                                privateKey: e.target.value,
-                              }))
-                            }
-                          />
-                        )}
-                      </>
-                    ))}
-
-                  {databaseForm.engine === "http" && (
-                    <>
-                      <input
-                        className={dbInputClass}
-                        placeholder="Base URL (e.g. https://api.example.com/items)"
-                        value={databaseForm.baseUrl}
-                        onChange={(e) =>
-                          setDatabaseForm((prev) => ({
-                            ...prev,
-                            baseUrl: e.target.value,
-                          }))
-                        }
-                      />
-                      <input
-                        className={dbInputClass}
-                        placeholder="Records path (optional, e.g. data.items)"
-                        value={databaseForm.recordsPath}
-                        onChange={(e) =>
-                          setDatabaseForm((prev) => ({
-                            ...prev,
-                            recordsPath: e.target.value,
-                          }))
-                        }
-                      />
-                      <select
-                        className={dbInputClass}
-                        value={databaseForm.paginationStrategy}
-                        onChange={(e) =>
-                          setDatabaseForm((prev) => ({
-                            ...prev,
-                            paginationStrategy: e.target
-                              .value as DatabaseFormState["paginationStrategy"],
-                          }))
-                        }
-                      >
-                        <option value="none">No pagination</option>
-                        <option value="offset">
-                          Offset-based (?offset=&limit=)
-                        </option>
-                        <option value="page">Page-based (?page=&limit=)</option>
-                      </select>
-                      {databaseForm.paginationStrategy !== "none" && (
-                        <div className="grid grid-cols-2 gap-2">
-                          <input
-                            className={dbInputClass}
-                            placeholder={
-                              databaseForm.paginationStrategy === "page"
-                                ? "Page param (page)"
-                                : "Offset param (offset)"
-                            }
-                            value={databaseForm.pageParam}
-                            onChange={(e) =>
-                              setDatabaseForm((prev) => ({
-                                ...prev,
-                                pageParam: e.target.value,
-                              }))
-                            }
-                          />
-                          <input
-                            className={dbInputClass}
-                            placeholder="Limit param (limit)"
-                            value={databaseForm.limitParam}
-                            onChange={(e) =>
-                              setDatabaseForm((prev) => ({
-                                ...prev,
-                                limitParam: e.target.value,
-                              }))
-                            }
-                          />
-                        </div>
-                      )}
-                      <select
-                        className={dbInputClass}
-                        value={databaseForm.authMode}
-                        onChange={(e) =>
-                          setDatabaseForm((prev) => ({
-                            ...prev,
-                            authMode: e.target.value as HttpAuthMode,
-                          }))
-                        }
-                      >
-                        <option value="none">No auth</option>
-                        <option value="bearer">Bearer token</option>
-                        <option value="header">Custom header</option>
-                        <option value="basic">Basic auth</option>
-                      </select>
-                      {databaseForm.authMode === "header" && (
-                        <input
-                          className={dbInputClass}
-                          placeholder="Header name (e.g. X-API-Key)"
-                          value={databaseForm.headerName}
-                          onChange={(e) =>
-                            setDatabaseForm((prev) => ({
-                              ...prev,
-                              headerName: e.target.value,
-                            }))
-                          }
-                        />
-                      )}
-                      {databaseForm.authMode === "basic" ? (
-                        <>
-                          <input
-                            className={dbInputClass}
-                            placeholder="Username"
-                            value={databaseForm.username}
-                            onChange={(e) =>
-                              setDatabaseForm((prev) => ({
-                                ...prev,
-                                username: e.target.value,
-                              }))
-                            }
-                          />
-                          <input
-                            className={dbInputClass}
-                            placeholder="Password"
-                            type="password"
-                            value={databaseForm.password}
-                            onChange={(e) =>
-                              setDatabaseForm((prev) => ({
-                                ...prev,
-                                password: e.target.value,
-                              }))
-                            }
-                          />
-                        </>
-                      ) : (
-                        (databaseForm.authMode === "bearer" ||
-                          databaseForm.authMode === "header") && (
-                          <input
-                            className={dbInputClass}
-                            placeholder="Token / API key"
-                            type="password"
-                            value={databaseForm.token}
-                            onChange={(e) =>
-                              setDatabaseForm((prev) => ({
-                                ...prev,
-                                token: e.target.value,
-                              }))
-                            }
-                          />
-                        )
-                      )}
-                    </>
-                  )}
-
-                  {databaseForm.engine === "vector" && (
-                    <>
-                      <select
-                        className={dbInputClass}
-                        value={databaseForm.vectorProvider}
-                        onChange={(e) =>
-                          setDatabaseForm((prev) => ({
-                            ...prev,
-                            vectorProvider: e.target.value as VectorProvider,
-                          }))
-                        }
-                      >
-                        <option value="qdrant">Qdrant</option>
-                        <option value="chroma">Chroma</option>
-                        <option value="pinecone">Pinecone</option>
-                      </select>
-                      <input
-                        className={dbInputClass}
-                        placeholder={
-                          databaseForm.vectorProvider === "pinecone"
-                            ? "Index host URL (https://your-index-xxxx.svc...pinecone.io)"
-                            : "Base URL (e.g. http://localhost:6333)"
-                        }
-                        value={databaseForm.baseUrl}
-                        onChange={(e) =>
-                          setDatabaseForm((prev) => ({
-                            ...prev,
-                            baseUrl: e.target.value,
-                          }))
-                        }
-                      />
-                      {databaseForm.vectorProvider === "pinecone" ? (
-                        <input
-                          className={dbInputClass}
-                          placeholder="Namespace (optional)"
-                          value={databaseForm.namespace}
-                          onChange={(e) =>
-                            setDatabaseForm((prev) => ({
-                              ...prev,
-                              namespace: e.target.value,
-                            }))
-                          }
-                        />
-                      ) : (
-                        <input
-                          className={dbInputClass}
-                          placeholder="Collection name (optional — leave blank to list all)"
-                          value={databaseForm.collection}
-                          onChange={(e) =>
-                            setDatabaseForm((prev) => ({
-                              ...prev,
-                              collection: e.target.value,
-                            }))
-                          }
-                        />
-                      )}
-                      <input
-                        className={dbInputClass}
-                        placeholder="API key"
-                        type="password"
-                        value={databaseForm.token}
-                        onChange={(e) =>
-                          setDatabaseForm((prev) => ({
-                            ...prev,
-                            token: e.target.value,
-                          }))
-                        }
-                      />
-                    </>
-                  )}
-
-                  {databaseForm.engine !== "http" &&
-                    databaseForm.engine !== "vector" && (
-                      <label className="flex items-center justify-between rounded border border-studio-border px-2 py-1.5 text-xs">
-                        <span className="text-muted-foreground">SSL</span>
-                        <input
-                          type="checkbox"
-                          checked={databaseForm.ssl}
-                          onChange={(e) =>
-                            setDatabaseForm((prev) => ({
-                              ...prev,
-                              ssl: e.target.checked,
-                            }))
-                          }
-                        />
-                      </label>
-                    )}
-                  <label className="flex items-center justify-between rounded border border-studio-border px-2 py-1.5 text-xs">
-                    <span className="text-muted-foreground">Admin mode</span>
-                    <input
-                      type="checkbox"
-                      checked={databaseForm.adminMode}
-                      onChange={(e) =>
-                        setDatabaseForm((prev) => ({
-                          ...prev,
-                          adminMode: e.target.checked,
-                        }))
-                      }
-                    />
-                  </label>
-                  <Button
-                    size="sm"
-                    className="h-8 w-full text-xs gap-1"
-                    disabled={databaseBusy}
-                    onClick={() => void saveDatabaseConnection()}
-                  >
-                    {databaseBusy ? (
-                      <Loader2 className="h-3 w-3 animate-spin" />
-                    ) : (
-                      <Save className="h-3 w-3" />
-                    )}
-                    Save Connection
-                  </Button>
-                </div>
-              </ScrollArea>
-            </aside>
-
-            <aside className="flex min-h-0 flex-col border-r border-studio-border">
-              <div className="flex h-10 items-center justify-between border-b border-studio-border px-3">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Schema Browser
-                </span>
-                {databaseSchema && (
-                  <Badge variant="outline" className="h-5 text-[10px]">
-                    {databaseTables.length} objects
-                  </Badge>
-                )}
-              </div>
-              <ScrollArea className="flex-1 p-2">
-                {!databaseSchema ? (
-                  <div className="p-3 text-xs text-muted-foreground">
-                    Select a connection and load its schema.
-                  </div>
-                ) : (
-                  databaseSchema.schemas.map((schema) => (
-                    <div
-                      key={`${schema.database || ""}:${schema.name}`}
-                      className="mb-3"
-                    >
-                      <div className="mb-1 px-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                        {schema.database ? `${schema.database}.` : ""}
-                        {schema.name}
-                      </div>
-                      <div className="space-y-1">
-                        {schema.tables.map((table) => {
-                          const key = tableKey(
-                            selectedConnectionId!,
-                            table.ref,
-                          );
-                          const imported = importedTableKeys.has(key);
-                          return (
-                            <div
-                              key={tableDisplayName(table.ref)}
-                              className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-xs hover:bg-muted/40 ${
-                                selectedTable &&
-                                tableDisplayName(selectedTable.ref) ===
-                                  tableDisplayName(table.ref)
-                                  ? "bg-primary/10 text-primary"
-                                  : "text-muted-foreground"
-                              }`}
-                            >
-                              <button
-                                onClick={() =>
-                                  selectedConnectionId &&
-                                  void previewDatabaseTable(
-                                    selectedConnectionId,
-                                    table,
-                                  )
-                                }
-                                className="flex-1 text-left truncate"
-                              >
-                                {table.ref.name}
-                                <span className="ml-1 text-[10px] uppercase opacity-60">
-                                  {table.ref.kind}
-                                </span>
-                              </button>
-                              <button
-                                disabled={imported || databaseBusy}
-                                onClick={() =>
-                                  selectedConnectionId &&
-                                  void importDatabaseTable(
-                                    selectedConnectionId,
-                                    table,
-                                  )
-                                }
-                                className={`h-5 w-5 flex items-center justify-center rounded ${
-                                  imported
-                                    ? "text-emerald-400"
-                                    : "hover:bg-primary/20 text-primary"
-                                }`}
-                                title={
-                                  imported
-                                    ? "Already imported"
-                                    : "Import into Files"
-                                }
-                              >
-                                {imported ? (
-                                  <CheckCircle className="h-3.5 w-3.5" />
-                                ) : (
-                                  <Upload className="h-3.5 w-3.5" />
-                                )}
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))
-                )}
-              </ScrollArea>
-            </aside>
-
-            <section className="flex min-w-0 flex-col overflow-hidden">
-              <div className="flex h-10 items-center justify-between border-b border-studio-border px-3">
-                <div className="flex min-w-0 items-center gap-2">
-                  <Table className="h-4 w-4 text-muted-foreground" />
-                  <span className="truncate text-xs font-medium">
-                    {selectedTable
-                      ? tableDisplayName(selectedTable.ref)
-                      : "No table selected"}
-                  </span>
-                </div>
-                <Button
-                  size="sm"
-                  className="h-7 text-xs gap-1"
-                  disabled={
-                    !selectedTable || !selectedConnectionId || databaseBusy
-                  }
-                  onClick={() => {
-                    if (selectedConnectionId && selectedTable) {
-                      void importDatabaseTable(
-                        selectedConnectionId,
-                        selectedTable,
-                      );
-                    }
-                  }}
-                >
-                  <Database className="h-3 w-3" /> Import Table
-                </Button>
-              </div>
-
-              <div className="grid min-h-0 flex-1 grid-rows-[150px_1fr]">
-                <div className="min-h-0 border-b border-studio-border p-3">
-                  <div className="mb-2 flex items-center justify-between">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                      Raw Schema
-                    </span>
-                    {databaseBusy && (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
-                    )}
-                  </div>
-                  <pre className="h-[104px] overflow-auto rounded border border-studio-border bg-studio-bg p-2 text-[10px] text-muted-foreground">
-                    {selectedTable
-                      ? JSON.stringify(selectedTable, null, 2)
-                      : databaseSchema
-                        ? JSON.stringify(
-                            {
-                              schemas: databaseSchema.schemas.length,
-                              refreshedAt: databaseSchema.refreshedAt,
-                            },
-                            null,
-                            2,
-                          )
-                        : "{}"}
-                  </pre>
-                </div>
-
-                <div className="min-h-0 overflow-hidden">
-                  {databasePreview ? (
-                    <ScrollArea className="h-full">
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-xs font-mono">
-                          <thead>
-                            <tr className="border-b border-studio-border bg-muted/30">
-                              <th className="w-10 px-3 py-2 text-left text-muted-foreground">
-                                #
-                              </th>
-                              {databasePreview.headers.map((header) => (
-                                <th
-                                  key={header}
-                                  className="min-w-[90px] px-3 py-2 text-left text-muted-foreground"
-                                >
-                                  {header}
-                                </th>
-                              ))}
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {databasePreview.rows.map((row, rowIndex) => (
-                              <tr
-                                key={rowIndex}
-                                className="border-b border-studio-border hover:bg-muted/30"
-                              >
-                                <td className="px-3 py-2 text-muted-foreground/50">
-                                  {rowIndex}
-                                </td>
-                                {row.map((cell, cellIndex) => (
-                                  <td key={cellIndex} className="px-3 py-2">
-                                    {String(cell)}
-                                  </td>
-                                ))}
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </ScrollArea>
-                  ) : (
-                    <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-                      Select a table or collection to preview rows.
-                    </div>
-                  )}
-                </div>
-              </div>
-            </section>
-          </div>
-
-          <div className="flex h-9 items-center justify-between border-t border-studio-border px-4 text-[11px] text-muted-foreground">
-            <span>{databaseStatus || "Ready"}</span>
-            <span>
-              {databasePreview
-                ? `${databasePreview.rows.length} sampled rows`
-                : "No preview"}
-            </span>
-          </div>
-        </div>
-      </div>
+      <ConnectionsScreen
+        connections={databaseConnections}
+        busy={databaseBusy}
+        status={databaseStatus}
+        form={databaseForm}
+        setForm={setDatabaseForm}
+        newConnectionOpen={newConnectionOpen}
+        setNewConnectionOpen={setNewConnectionOpen}
+        importMode={databaseImportMode}
+        setImportMode={setDatabaseImportMode}
+        selectedConnectionId={selectedConnectionId}
+        schema={databaseSchema}
+        selectedTable={selectedTable}
+        preview={databasePreview}
+        isImported={(connectionId, table) => importedTableKeys.has(tableKey(connectionId, table.ref))}
+        importedCount={(connectionId) => [...importedTableKeys].filter((key) => key.startsWith(`${connectionId}::`)).length}
+        onClose={() => (connectionsView ? onExitConnections?.() : setDatabasePanelOpen(false))}
+        onRefresh={() => void loadDatabaseConnections()}
+        onSave={saveDatabaseConnection}
+        onTest={testDatabaseConnection}
+        onDelete={(connectionId) => void deleteConnection(connectionId)}
+        onSelectConnection={(connection) => {
+          setSelectedConnectionId(connection.id);
+          setDatabaseSchema(connection.schemaCache ?? null);
+          setSelectedTable(null);
+          setDatabasePreview(null);
+          if (!connection.schemaCache) void loadDatabaseSchema(connection.id);
+        }}
+        onRefreshSchema={(connectionId) => void loadDatabaseSchema(connectionId, true)}
+        onPreviewTable={(connectionId, table) => void previewDatabaseTable(connectionId, table)}
+        onImportTable={importDatabaseTable}
+        onOpenDataset={(datasetId) => {
+          if (connectionsView) onExitConnections?.();
+          else setDatabasePanelOpen(false);
+          handleOpenDatasetById(datasetId);
+        }}
+      />
     );
   };
-  // ─── Empty state ──────────────────────────────────────────────────────────
-  if (loadedFiles.length === 0) {
-    return (
-      <DropZone
-        onFiles={handleDroppedFiles}
-        className="flex-1 flex flex-col overflow-hidden"
+  // ─── Legacy file workspace ────────────────────────────────────────────────
+  // The raw preview + EDA for a file loaded in this browser session. DataHub opens on the dataset
+  // library; this workspace is only reached for datasets no dedicated screen can open (a single
+  // image, PDF or media file), via the library row itself.
+  const renderWorkspace = () => (
+    <div className="hub-surface absolute inset-0 z-20 flex flex-col text-foreground">
+      <HubTopBar
+        crumbs={[
+          { label: "DataHub", onClick: () => setWorkspaceOpen(false) },
+          { label: selectedFile?.name ?? "File", strong: true },
+          { label: "Preview" },
+        ]}
+        onClose={() => setWorkspaceOpen(false)}
       >
-        {renderDatabasePanel()}
-        <StorageManager
-          open={storageManagerOpen}
-          onClose={() => setStorageManagerOpen(false)}
-        />
-        <FormatMatrix
-          open={formatMatrixOpen}
-          onClose={() => setFormatMatrixOpen(false)}
-        />
-        <ImportFromUrl
-          open={importFromUrlOpen}
-          onClose={() => setImportFromUrlOpen(false)}
-          onImport={handleImportFromUrl}
-        />
-        <KaggleImportPanel
-          open={kaggleImportOpen}
-          onClose={() => setKaggleImportOpen(false)}
-          onImport={handleImportFromKaggle}
-        />
-        <ImportQueue items={importQueue} onDismiss={dismissQueueItem} />
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          className="hidden"
-          accept={acceptInputAttribute()}
-          onChange={handleInputChange}
-        />
-        <div className="h-10 border-b border-studio-border bg-studio-panel flex items-center px-4">
-          <span className="text-xs font-semibold">Data Hub</span>
-        </div>
-        <div className="flex-1 flex flex-col items-center justify-center gap-6 p-8">
-          <div className="flex flex-col items-center gap-3">
-            <div className="h-16 w-16 rounded-2xl bg-primary/10 flex items-center justify-center">
-              <Database className="h-8 w-8 text-primary" />
-            </div>
-            <h2 className="text-base font-semibold">Connect Your Data</h2>
-            <p className="text-xs text-muted-foreground text-center max-w-xs">
-              Open local files, folders, or database tables as shared datasets
-              for dashboards and model code.
-            </p>
-          </div>
-          <div className="flex flex-wrap justify-center gap-3">
-            <Button
-              variant="outline"
-              className="gap-2 text-xs"
-              onClick={handleOpenFiles}
-              disabled={isLoading}
-            >
-              {isLoading ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <FileUp className="h-4 w-4" />
-              )}
-              Open Files…
-            </Button>
-            <Button
-              variant="outline"
-              className="gap-2 text-xs"
-              onClick={handleOpenFolder}
-              disabled={isLoading}
-            >
-              {isLoading ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <FolderOpen className="h-4 w-4" />
-              )}
-              Open Folder…
-            </Button>
-            <Button
-              variant="outline"
-              className="gap-2 text-xs"
-              onClick={openDatabasePanel}
-            >
-              <Server className="h-4 w-4" />
-              Connect Database
-            </Button>
-            <Button
-              variant="outline"
-              className="gap-2 text-xs"
-              onClick={() => setImportFromUrlOpen(true)}
-            >
-              <Link2 className="h-4 w-4" />
-              Import from URL
-            </Button>
-            <Button
-              variant="outline"
-              className="gap-2 text-xs"
-              onClick={() => setKaggleImportOpen(true)}
-            >
-              <CloudDownload className="h-4 w-4" />
-              Import from Kaggle
-            </Button>
-          </div>
-          <div className="flex flex-wrap gap-1.5 justify-center max-w-sm">
-            {supportedFormatLabels.slice(0, 4).map((t) => (
-              <Badge key={t} variant="outline" className="text-[10px] h-5">
-                {t}
-              </Badge>
-            ))}
-            {supportedFormatLabels.length > 4 && (
-              <button onClick={() => setFormatMatrixOpen(true)}>
-                <Badge variant="outline" className="text-[10px] h-5 text-muted-foreground hover:text-foreground cursor-pointer">
-                  +{supportedFormatLabels.length - 4} more
-                </Badge>
-              </button>
-            )}
-          </div>
-          <div className="flex items-center gap-4">
-            <button
-              onClick={() => setStorageManagerOpen(true)}
-              className="flex items-center gap-1.5 text-[11px] text-muted-foreground/60 hover:text-muted-foreground"
-            >
-              <HardDrive className="h-3 w-3" /> Manage local storage…
-            </button>
-            <button
-              onClick={() => setFormatMatrixOpen(true)}
-              className="flex items-center gap-1.5 text-[11px] text-muted-foreground/60 hover:text-muted-foreground"
-            >
-              <Table className="h-3 w-3" /> Supported formats…
-            </button>
-          </div>
-        </div>
-      </DropZone>
-    );
-  }
-
-  // ─── Loaded state ─────────────────────────────────────────────────────────
-  return (
-    <DropZone
-      onFiles={handleDroppedFiles}
-      className="flex-1 overflow-hidden"
-    >
-      {renderDatabasePanel()}
-      <StorageManager
-        open={storageManagerOpen}
-        onClose={() => setStorageManagerOpen(false)}
-      />
-      <FormatMatrix
-        open={formatMatrixOpen}
-        onClose={() => setFormatMatrixOpen(false)}
-      />
-      <ImportFromUrl
-        open={importFromUrlOpen}
-        onClose={() => setImportFromUrlOpen(false)}
-        onImport={handleImportFromUrl}
-      />
-      <ImportQueue items={importQueue} onDismiss={dismissQueueItem} />
-      <input
-        ref={fileInputRef}
-        type="file"
-        multiple
-        className="hidden"
-        accept={acceptInputAttribute()}
-        onChange={handleInputChange}
-      />
-
+        <Spacer />
+      </HubTopBar>
+      <div className="min-h-0 flex-1">
       <ResizablePanelGroup direction="horizontal" className="h-full">
       {/* File list sidebar */}
       <ResizablePanel id="datahub-files" order={1} defaultSize={18} minSize={12} maxSize={30}>
@@ -3264,6 +2841,27 @@ export const DataHubView = memo(function DataHubView({
         <div className="px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground tracking-wider border-b border-studio-border flex items-center justify-between">
           Files
           <div className="flex gap-1">
+            <button
+              onClick={() => onCommandPaletteOpenChange(true)}
+              title="Search datasets (⌘K)"
+              className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
+            >
+              <Search className="h-3.5 w-3.5" />
+            </button>
+            <button
+              onClick={() => setAddDataWizardOpen(true)}
+              title="Add data…"
+              className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+            </button>
+            <button
+              onClick={() => setWorkspaceOpen(false)}
+              title="Back to the dataset library"
+              className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+            </button>
             <button
               onClick={handleOpenFiles}
               title="Add files"
@@ -3286,14 +2884,21 @@ export const DataHubView = memo(function DataHubView({
               <Server className="h-3.5 w-3.5" />
             </button>
             <button
-              onClick={() => setImportFromUrlOpen(true)}
+              onClick={() => setErdCanvasOpen(true)}
+              title="Model relationships across your datasets"
+              className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
+            >
+              <Network className="h-3.5 w-3.5" />
+            </button>
+            <button
+              onClick={() => openAddData("url")}
               title="Import from URL"
               className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
             >
               <Link2 className="h-3.5 w-3.5" />
             </button>
             <button
-              onClick={() => setKaggleImportOpen(true)}
+              onClick={() => openAddData("kaggle")}
               title="Import from Kaggle"
               className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
             >
@@ -3358,10 +2963,24 @@ export const DataHubView = memo(function DataHubView({
             <Upload className="h-3 w-3" /> Add more files…
           </button>
           <button
+            onClick={() => folderDatasetInputRef.current?.click()}
+            className="flex items-center gap-1.5 w-full text-left py-2 px-2 text-xs text-muted-foreground/50 hover:text-muted-foreground hover:bg-muted/30 rounded-sm mt-1 border border-dashed border-muted"
+            title="Upload a whole folder (COCO/YOLO/ImageFolder, etc.) as one structured dataset"
+          >
+            <FolderPlus className="h-3 w-3" /> Add dataset folder…
+          </button>
+          <button
             onClick={openDatabasePanel}
             className="flex items-center gap-1.5 w-full text-left py-2 px-2 text-xs text-muted-foreground/50 hover:text-muted-foreground hover:bg-muted/30 rounded-sm mt-1 border border-dashed border-muted"
           >
             <Server className="h-3 w-3" /> Connect database…
+          </button>
+          <button
+            onClick={() => setErdCanvasOpen(true)}
+            className="flex items-center gap-1.5 w-full text-left py-2 px-2 text-xs text-muted-foreground/50 hover:text-muted-foreground hover:bg-muted/30 rounded-sm mt-1 border border-dashed border-muted"
+            title="Model relationships across your datasets"
+          >
+            <Network className="h-3 w-3" /> Data model…
           </button>
           <button
             onClick={() => setStorageManagerOpen(true)}
@@ -3419,13 +3038,23 @@ export const DataHubView = memo(function DataHubView({
             <Button variant="ghost" size="sm" className="h-7 text-xs gap-1.5">
               <Filter className="h-3 w-3" /> Filter
             </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 text-xs gap-1.5"
+              disabled={!duckdbProfileSource}
+              title={duckdbProfileSource ? "Open the Transform Window" : "Not available for this format yet"}
+              onClick={() => void handleOpenTransformWindow()}
+            >
+              <Wand2 className="h-3 w-3" /> Transform
+            </Button>
           </div>
         </div>
 
         {selectedFile ? (
           previewTab === "overview" && edaMode !== "off" && headers.length > 0 ? (
             <ScrollArea className="flex-1">
-              <EDAPanel headers={headers} rows={rows} mode={edaMode} />
+              <EDAPanel headers={headers} rows={rows} mode={edaMode} duckdbSource={duckdbProfileSource} />
             </ScrollArea>
           ) : (
             // DataGrid owns its own virtualized scroll container — nesting it inside Radix's
@@ -3552,6 +3181,188 @@ export const DataHubView = memo(function DataHubView({
       </aside>
       </ResizablePanel>
       </ResizablePanelGroup>
-    </DropZone>
+      </div>
+    </div>
+  );
+
+  // ─── Screens ──────────────────────────────────────────────────────────────
+  // DataHub opens on the dataset library (design artboards 1a/2a, 16a, 16b). Every other screen —
+  // profile, schema, structure, ERD, transform, connections, jobs — is a full-bleed layer over it,
+  // stacked in the order rendered below, so e.g. "Fix in Transform" from a profile lands back on
+  // that profile when the Transform window closes.
+  const openProfile = (datasetId: string, tab: ProfileTab = "columns") => {
+    setProfileViewTab(tab);
+    setProfileViewDatasetId(datasetId);
+  };
+  const closeAllScreens = () => {
+    setProfileViewDatasetId(null);
+    setSchemaEditorDatasetId(null);
+    setStructureManagerDatasetId(null);
+    setErdCanvasOpen(false);
+    setTransformWindowOpen(false);
+    setJobsOpen(false);
+    setWorkspaceOpen(false);
+    setDatabasePanelOpen(false);
+    if (connectionsView) onExitConnections?.();
+  };
+  const activeScreenDatasetId =
+    profileViewDatasetId ??
+    schemaEditorDatasetId ??
+    structureManagerDatasetId ??
+    (transformWindowOpen ? (transformWindowSource?.datasetId ?? null) : null);
+  const activeProjectId = getActiveProject()?.id ?? null;
+  const openAddData = (source?: AddDataSource) => {
+    setAddDataSource(source ?? null);
+    setAddDataWizardOpen(true);
+  };
+
+  return (
+    <>
+      {/* Kept as the fragment's first child so React preserves the wizard's in-progress state
+          (current step, per-row upload status) when its own first import populates the library. */}
+      {addDataWizardOpen && (
+        <AddDataWizard
+          initialSource={addDataSource ?? undefined}
+          onClose={() => setAddDataWizardOpen(false)}
+          addFile={addFileFromWizard}
+          addFolderDataset={addFolderDataset}
+          onOpenDatabasePanel={openDatabasePanel}
+          onOpenStructureManager={setStructureManagerDatasetId}
+          onOpenDataset={(datasetId) => {
+            setAddDataWizardOpen(false);
+            handleOpenDatasetById(datasetId);
+          }}
+          onNavigateToView={onNavigateToView}
+        />
+      )}
+      <DropZone onFiles={handleDroppedFiles} className="relative flex flex-1 flex-col overflow-hidden">
+        {workspaceOpen && selectedFile ? (
+          renderWorkspace()
+        ) : (
+          <DataHubHome
+            onAddData={() => openAddData()}
+            onUploadFiles={() => void handleOpenFiles()}
+            onImportKaggle={() => openAddData("kaggle")}
+            onImportUrl={() => openAddData("url")}
+            onOpenConnections={openDatabasePanel}
+            onOpenJobs={() => setJobsOpen(true)}
+            onOpenModel={() => setErdCanvasOpen(true)}
+            onOpenStorage={() => setStorageManagerOpen(true)}
+            onOpenCommandPalette={() => onCommandPaletteOpenChange(true)}
+            onOpenDataset={handleOpenDatasetById}
+            onOpenProfile={openProfile}
+            onOpenStructure={setStructureManagerDatasetId}
+            onOpenSchema={setSchemaEditorDatasetId}
+            onOpenTransform={(datasetId) => void handleOpenTransformForDataset(datasetId)}
+            onReimportKaggle={() => openAddData("kaggle")}
+            onLoadSample={handleLoadSample}
+            connectionCount={databaseConnections.length > 0 ? databaseConnections.length : null}
+          />
+        )}
+        {profileViewDatasetId && (
+          <ProfileView
+            key={profileViewDatasetId}
+            datasetId={profileViewDatasetId}
+            initialTab={profileViewTab}
+            onClose={() => setProfileViewDatasetId(null)}
+            onOpenTransform={(datasetId, seedSteps) => void handleOpenTransformForDataset(datasetId, seedSteps)}
+            onOpenSchema={setSchemaEditorDatasetId}
+            onOpenStructure={setStructureManagerDatasetId}
+          />
+        )}
+        {schemaEditorDatasetId && (
+          <SchemaEditor
+            datasetId={schemaEditorDatasetId}
+            onClose={() => setSchemaEditorDatasetId(null)}
+            onOpenTransform={(datasetId, seedSteps) => void handleOpenTransformForDataset(datasetId, seedSteps)}
+          />
+        )}
+        {structureManagerDatasetId && (
+          <StructureManager datasetId={structureManagerDatasetId} onClose={() => setStructureManagerDatasetId(null)} />
+        )}
+        {erdCanvasOpen && <ERDCanvas onClose={() => setErdCanvasOpen(false)} />}
+        {transformWindowOpen && transformWindowSource && (
+          <TransformWindow
+            recipeId={`recipe-${transformWindowSource.datasetId}-${transformWindowSource.baseVersionId}`}
+            projectId={activeProjectId ?? ""}
+            datasetId={transformWindowSource.datasetId}
+            baseVersionId={transformWindowSource.baseVersionId}
+            baseSampleDf={transformWindowSource.baseSampleDf}
+            baseTableSql={transformWindowSource.baseTableSql}
+            engine={transformWindowSource.engine}
+            initialSteps={transformWindowSource.initialSteps}
+            loadFullDataFrame={async () => {
+              const full = await transformWindowSource.engine.query(`SELECT * FROM ${transformWindowSource.baseTableSql}`);
+              return engineResultToDataFrame(full);
+            }}
+            onClose={() => setTransformWindowOpen(false)}
+            onApplied={(version: DatasetVersion) => {
+              setTransformWindowOpen(false);
+              toast({ title: "Transform applied", description: `Saved as version ${version.versionNumber}.` });
+            }}
+          />
+        )}
+        {renderDatabasePanel()}
+        {jobsOpen && activeProjectId && (
+          <JobCentre
+            projectId={activeProjectId}
+            onClose={() => setJobsOpen(false)}
+            onOpenDataset={(datasetId) => {
+              setJobsOpen(false);
+              handleOpenDatasetById(datasetId);
+            }}
+            onOpenAddData={() => {
+              setJobsOpen(false);
+              setAddDataWizardOpen(true);
+            }}
+          />
+        )}
+        <DataHubCommandPalette
+          open={commandPaletteOpen}
+          onOpenChange={onCommandPaletteOpenChange}
+          currentDatasetId={activeScreenDatasetId}
+          transformOpen={transformWindowOpen}
+          onGoHome={closeAllScreens}
+          onOpenDataset={handleOpenDatasetById}
+          onOpenProfile={openProfile}
+          onOpenSchema={setSchemaEditorDatasetId}
+          onOpenStructure={setStructureManagerDatasetId}
+          onOpenTransform={(datasetId) => void handleOpenTransformForDataset(datasetId)}
+          onAddData={() => openAddData()}
+          onAddFiles={() => void handleOpenFiles()}
+          onAddFolder={() => folderDatasetInputRef.current?.click()}
+          onImportFromUrl={() => openAddData("url")}
+          onImportFromKaggle={() => openAddData("kaggle")}
+          onOpenConnections={openDatabasePanel}
+          onOpenJobs={() => setJobsOpen(true)}
+          onOpenModel={() => setErdCanvasOpen(true)}
+          onManageStorage={() => setStorageManagerOpen(true)}
+        />
+        <StorageManager
+          open={storageManagerOpen}
+          onClose={() => setStorageManagerOpen(false)}
+          onOpenJobs={() => {
+            setStorageManagerOpen(false);
+            setJobsOpen(true);
+          }}
+        />
+        <FormatMatrix open={formatMatrixOpen} onClose={() => setFormatMatrixOpen(false)} />
+        <input ref={fileInputRef} type="file" multiple className="hidden" accept={acceptInputAttribute()} onChange={handleInputChange} />
+        <input
+          ref={folderDatasetInputRef}
+          type="file"
+          multiple
+          // webkitdirectory isn't in React's JSX typings but is a real, widely-supported attribute
+          // that turns this into a folder picker, populating each File's webkitRelativePath.
+          {...({ webkitdirectory: "" } as Record<string, string>)}
+          className="hidden"
+          onChange={(e) => {
+            const { files } = e.target;
+            if (files) void handleAddDatasetFolderFiles(files);
+            e.target.value = "";
+          }}
+        />
+      </DropZone>
+    </>
   );
 });

@@ -47,9 +47,20 @@ function instantiateDb(): Promise<duckdb.AsyncDuckDB> {
 // arrow.Table rows come back as bigint for integer columns (DuckDB's BIGINT) and can't be
 // structurally cloned/JSON-serialized as-is; downgrade to number where it's lossless, else a
 // string so at least nothing throws.
+//
+// DuckDB HUGEINT / DECIMAL (e.g. the result of sum() on a BIGINT column) come back from
+// duckdb-wasm's bundled Arrow as a `DecimalBigNum` object — array-indexed 128-bit storage whose
+// own toJSON() returns a *pre-quoted* string (`'"300"'`), so JSON.stringify / structuredClone
+// mangle it. Its String()/Number()/valueOf() are all clean, so it's downgraded the same way as a
+// bigint: an exact number when it round-trips losslessly, otherwise the decimal string.
 export function coerceCell(value: unknown): unknown {
   if (typeof value === "bigint") {
     return Number.isSafeInteger(Number(value)) ? Number(value) : value.toString();
+  }
+  if (value !== null && typeof value === "object" && (value as { constructor?: { name?: string } }).constructor?.name === "DecimalBigNum") {
+    const s = String(value);
+    const n = Number(s);
+    return Number.isFinite(n) && String(n) === s ? n : s;
   }
   return value;
 }

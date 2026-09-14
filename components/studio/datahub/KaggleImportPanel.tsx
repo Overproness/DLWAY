@@ -4,14 +4,26 @@ import { useCallback, useEffect, useState } from "react";
 import { Database, Download, Loader2, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAccountStore } from "@/lib/account-store";
+import { downloadKaggleDataset } from "@/lib/kaggle/downloadDataset";
 
 interface KaggleImportPanelProps {
   open: boolean;
   onClose: () => void;
-  onImport: (
+  /** Downloads inline (showing a real per-row spinner) and hands back the actual File — for a
+   *  caller that drives its own status/duplicate-detection flow around the raw file, the same way
+   *  it already treats a picked or dropped file (AddDataWizard's own use). This panel stays open,
+   *  showing the download's own progress, until the caller's own promise resolves. Exactly one of
+   *  `onImportFile` / `onImportBackground` should be supplied. */
+  onImportFile?: (
     file: File,
-    ref: { ownerSlug: string; datasetSlug: string },
+    ref: { ownerSlug: string; datasetSlug: string; versionNumber?: number | null; upstreamLastUpdated?: string | null },
   ) => Promise<void> | void;
+  /** Enqueues the whole download+import as one real background job and returns immediately — this
+   *  panel closes right after calling it rather than waiting for a (potentially large) download to
+   *  finish, so the rest of the app stays usable (DataHub.tsx's own standalone "Import from
+   *  Kaggle" button). Progress/failure shows up via the same JobToasts/JobCentre every other
+   *  import already uses. */
+  onImportBackground?: (ref: { ownerSlug: string; datasetSlug: string }) => void;
 }
 
 interface KaggleCredentialPublic {
@@ -42,7 +54,7 @@ function formatBytes(bytes: number): string {
   return `${value.toFixed(1)} ${units[unit]}`;
 }
 
-export function KaggleImportPanel({ open, onClose, onImport }: KaggleImportPanelProps) {
+export function KaggleImportPanel({ open, onClose, onImportFile, onImportBackground }: KaggleImportPanelProps) {
   const getValidToken = useAccountStore((state) => state.getValidToken);
 
   const [credential, setCredential] = useState<KaggleCredentialPublic | null>(null);
@@ -57,7 +69,8 @@ export function KaggleImportPanel({ open, onClose, onImport }: KaggleImportPanel
   const [results, setResults] = useState<KaggleDatasetSummary[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
-
+  /** Only ever set in `onImportFile` (inline) mode — `onImportBackground` mode never touches it,
+   *  since that mode's whole point is not blocking this panel on the download at all. */
   const [importingRef, setImportingRef] = useState<string | null>(null);
 
   const api = useCallback(
@@ -144,24 +157,27 @@ export function KaggleImportPanel({ open, onClose, onImport }: KaggleImportPanel
   };
 
   const handleImport = async (dataset: KaggleDatasetSummary) => {
+    if (onImportBackground) {
+      // The actual download+import runs as a real background job (DataHub.tsx's importFileJob
+      // "kaggleImport" branch) — just name the dataset and close immediately, so a large
+      // download never blocks this modal or the rest of the app. Progress/failure shows up via
+      // the same JobToasts/JobCentre every other import already uses.
+      onImportBackground({ ownerSlug: dataset.ownerSlug, datasetSlug: dataset.datasetSlug });
+      onClose();
+      return;
+    }
+    // Inline mode: the caller (AddDataWizard) wants the real File to drive its own per-file
+    // status/duplicate-detection UI, so this panel stays open showing real download progress
+    // until that's done.
     setImportingRef(dataset.ref);
     setSearchError(null);
     try {
-      const token = await getValidToken();
-      if (!token) throw new Error("Sign in is required to import from Kaggle.");
-      const res = await fetch("/api/studio/kaggle/datasets/download", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ ownerSlug: dataset.ownerSlug, datasetSlug: dataset.datasetSlug }),
-      });
-      if (!res.ok) {
-        const contentType = res.headers.get("content-type") || "";
-        const body = contentType.includes("application/json") ? await res.json() : null;
-        throw new Error(body?.error || `Download failed with ${res.status}`);
-      }
-      const blob = await res.blob();
-      const file = new File([blob], `${dataset.datasetSlug}.zip`, { type: "application/zip" });
-      await onImport(file, { ownerSlug: dataset.ownerSlug, datasetSlug: dataset.datasetSlug });
+      const { file, versionNumber, upstreamLastUpdated } = await downloadKaggleDataset(
+        dataset.ownerSlug,
+        dataset.datasetSlug,
+        getValidToken,
+      );
+      await onImportFile?.(file, { ownerSlug: dataset.ownerSlug, datasetSlug: dataset.datasetSlug, versionNumber, upstreamLastUpdated });
       onClose();
     } catch (err) {
       setSearchError(err instanceof Error ? err.message : String(err));
@@ -270,7 +286,7 @@ export function KaggleImportPanel({ open, onClose, onImport }: KaggleImportPanel
                       size="sm"
                       variant="outline"
                       className="shrink-0 gap-1.5 text-xs"
-                      onClick={() => handleImport(dataset)}
+                      onClick={() => void handleImport(dataset)}
                       disabled={importingRef !== null}
                     >
                       {importingRef === dataset.ref ? (

@@ -42,7 +42,15 @@ const MIGRATABLE_TYPES = new Set<ProjectAsset["type"]>(["dataSource", "dataset",
 function legacyOriginToDatasetOrigin(
   origin: DataSource["origin"] | undefined,
   assetType: ProjectAsset["type"],
+  format: string | undefined,
 ): Dataset["origin"] {
+  // A database-imported table's asset has flat `metadata.format: "database"` (and no nested
+  // `metadata.dataset`, so `origin` is always undefined) — importDatabaseTable in DataHub.tsx
+  // builds it that way. `DataSource.origin` itself has no "database" member (the live-query
+  // shape is carried by sourceKind/queryBacked instead), so this signal is the only reliable
+  // one. Nothing consumes Dataset.origin for behavior — it's a library badge / filter /
+  // smart-collection dimension — so this is a pure labeling correction.
+  if (format === "database") return "database";
   if (origin === "kaggle_import") return "kaggle_import";
   if (origin === "preprocessing_output") return "transform";
   if (assetType === "predictionDataset") return "transform";
@@ -92,6 +100,14 @@ export function migrateLegacyAsset(projectId: string, asset: ProjectAsset): Migr
       : legacy?.headers?.length;
   const modelMeta = legacy?.modelMeta ?? (flatMeta.modelMeta as DataSource["modelMeta"] | undefined);
   const kaggleRef = legacy?.kaggleRef ?? (flatMeta.kaggleRef as DataSource["kaggleRef"] | undefined);
+  const databaseRef =
+    format === "database" && typeof flatMeta.connectionId === "string"
+      ? {
+          connectionId: flatMeta.connectionId,
+          engine: typeof flatMeta.dbEngine === "string" ? flatMeta.dbEngine : "database",
+          table: typeof flatMeta.dbTable === "string" ? flatMeta.dbTable : asset.name,
+        }
+      : undefined;
   const diskPath = legacy?.diskPath ?? (typeof flatMeta.diskPath === "string" ? flatMeta.diskPath : undefined);
   const flatSchemaHeaders = (flatMeta.schema as { headers?: unknown } | undefined)?.headers;
   const headers =
@@ -147,6 +163,7 @@ export function migrateLegacyAsset(projectId: string, asset: ProjectAsset): Migr
     schema: inferredSchema,
     modelMeta,
     kaggleRef,
+    databaseRef,
     diskPath,
     status: "ready",
   };
@@ -161,7 +178,7 @@ export function migrateLegacyAsset(projectId: string, asset: ProjectAsset): Migr
     currentVersionId: version.id,
     versionCount: 1,
     folderPath,
-    origin: legacyOriginToDatasetOrigin(legacy?.origin, asset.type),
+    origin: legacyOriginToDatasetOrigin(legacy?.origin, asset.type, format),
     sourceAssetVersion: asset.version,
   };
 

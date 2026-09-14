@@ -1,12 +1,25 @@
 import type { Edge } from "@xyflow/react";
 import type { DataFrame } from "../types";
+import { deserializeDataFrame } from "../types";
 import { requireTransform } from "../registry";
 import { topologicalSort, inputNodeIdsInOrder } from "./graphUtils";
 import type { PrepFlowNode, NodeResult, PrepFlowNodeStatus } from "./types";
+import type { TransformStepResultData } from "../workerProtocol";
 
 export interface GraphRunCallbacks {
   onNodeResult: (nodeId: string, result: NodeResult) => void;
   onNodeStatus: (nodeId: string, status: PrepFlowNodeStatus, errorMessage?: string) => void;
+}
+
+/** The one worker function this runner actually needs — deliberately the narrowest possible
+ *  shape (not the full usePreprocessingWorker() return value), so a caller can pass the hook's
+ *  own runTransformStep straight through without runGraph depending on React or the hook's other
+ *  concerns (schema inference, cancellation, …). `ready` gates whether the worker has finished
+ *  booting; omitting this parameter entirely (the pre-existing call shape) keeps every
+ *  workerRequired transform on the main thread exactly as before — this is purely additive. */
+export interface GraphWorkerDispatch {
+  ready: boolean;
+  runTransformStep: (transformId: string, df: DataFrame, params: Record<string, unknown>) => Promise<TransformStepResultData>;
 }
 
 function okResult(result: NodeResult): result is Extract<NodeResult, { status: "ok" }> {
@@ -24,16 +37,26 @@ function okResult(result: NodeResult): result is Extract<NodeResult, { status: "
  * caching) — mirrors the old linear PipelineRunner's "Run re-executes everything" behavior,
  * trading a bit of redundant work for never showing a stale result.
  *
- * Runs every transform on the main thread, unlike the old linear PipelineRunner (which
- * preprocessing-worker.ts/worker-entry.ts can run off-thread). The graph model's arbitrary DAG
- * shape (multiple source nodes, multiInput join/union) doesn't map onto that worker's
- * single-pipeline/single-DataFrame protocol without a real protocol extension, and getting a
- * DataFrame (de)serialization boundary wrong would risk silently corrupting the user's data —
- * worse than a slow Run. Until that's built and verified end-to-end, this at least keeps the tab
- * responsive on a large dataset by yielding to the browser between each node instead of blocking
- * for the whole Run in one synchronous stretch: `onNodeStatus`/`onNodeResult` already fire
- * per-node, so the UI now actually gets to paint that incremental progress rather than only
- * updating once everything is done.
+ * Runs every ordinary transform on the main thread — the graph model's arbitrary DAG shape
+ * (multiple source nodes, multiInput join/union) doesn't map onto a whole-pipeline worker
+ * protocol without real per-node dispatch, and getting a DataFrame (de)serialization boundary
+ * wrong would risk silently corrupting the user's data, worse than a slow Run. This at least
+ * keeps the tab responsive on a large dataset by yielding to the browser between each node
+ * instead of blocking for the whole Run in one synchronous stretch: `onNodeStatus`/`onNodeResult`
+ * already fire per-node, so the UI now actually gets to paint that incremental progress rather
+ * than only updating once everything is done.
+ *
+ * `workerDispatch` (optional, additive) closes the one real, narrow gap in that story: a node
+ * whose transform declares `workerRequired: true` — genuinely heavy, synchronous, main-thread-
+ * blocking compute (SMOTE, sentence embeddings, TF-IDF, fuzzy clustering, …) — is dispatched to a
+ * real Web Worker via `workerDispatch.runTransformStep`, one transform at a time, when a worker is
+ * supplied and ready. This is deliberately NOT the general "run the whole DAG off-thread"
+ * problem named above: a single-input transform's own fitTransform/fitAsync call is exactly as
+ * self-contained off-thread as it already is on it (same params, same one input DataFrame, same
+ * output shape) — there's no cross-node serialization boundary to get wrong, since every other
+ * node in the graph is completely unaffected and keeps running exactly as before. multiInput
+ * transforms (join/union) are never dispatched this way — none of the workerRequired transforms
+ * are multiInput today, and this function doesn't attempt to support that combination.
  */
 export async function runGraph(
   nodes: PrepFlowNode[],
@@ -41,6 +64,7 @@ export async function runGraph(
   nodeResults: Record<string, NodeResult>,
   callbacks: GraphRunCallbacks,
   targetColumns?: string[],
+  workerDispatch?: GraphWorkerDispatch,
 ): Promise<void> {
   const results: Record<string, NodeResult> = { ...nodeResults };
   const order = topologicalSort(nodes, edges);
@@ -80,6 +104,11 @@ export async function runGraph(
         const result = transform.transformMulti!(inputs, params as never, state);
         if (result.assertionPassed === false) throw new Error(result.diagnostics.join("; ") || "Assertion failed");
         df = result.df; log = result.diagnostics;
+      } else if (transform.workerRequired && workerDispatch?.ready) {
+        const [input] = inputs;
+        const stepResult = await workerDispatch.runTransformStep(node.data.transformId, input, params);
+        if (stepResult.assertionPassed === false) throw new Error(stepResult.diagnostics.join("; ") || "Assertion failed");
+        df = deserializeDataFrame(stepResult.dataFrame); log = stepResult.diagnostics;
       } else {
         const [input] = inputs;
         const { result } = transform.fitAsync

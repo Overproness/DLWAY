@@ -43,6 +43,8 @@ import {
   type ModelEstimate,
 } from "./resourceEstimator";
 import { TEMPLATES, instantiateTemplate } from "./templates";
+import type { DatasetMLSchema } from "@/lib/dataHub/schema/mlSchema";
+import { nonFeatureColumnNames } from "@/lib/dataHub/schema/mlSchema";
 import {
   ResizablePanelGroup,
   ResizablePanel,
@@ -165,6 +167,12 @@ export interface SharedDataset {
     targetColumns?: string[];
     imageShape?: [number, number, number];
   };
+  /** The Schema Editor's saved ML column roles (lib/dataHub/schema/mlSchema.ts) — see
+   *  DataSource.mlSchema's own doc comment. Used to suggest a default target column (the
+   *  target-hint banner below) when PrepFlow's modelMeta hasn't already set one, and by
+   *  tfCodeGenerator.ts/classicalCodeGenerator.ts to exclude id/timestamp/group/ignore/unresolved
+   *  columns from the auto-computed feature set. */
+  mlSchema?: DatasetMLSchema;
 }
 
 interface PersistedModelGraph {
@@ -1298,12 +1306,23 @@ function CanvasInner({ onGenerateCode, sharedDataset }: BuilderCanvasProps) {
                   sharedDataset.headers.includes("media_ref") &&
                   sharedDataset.headers.includes("sample_id");
                 const firstRow = sharedDataset.records?.[0];
-                const targetCount = sharedDataset.modelMeta?.targetColumns?.length ?? 0;
+                // Excludes both PrepFlow's explicit target column(s) and, once a Schema Editor
+                // ML schema exists, every column its saved roles marked as not a real feature
+                // (id/timestamp/group/ignore/unresolved, in addition to target) — the same set
+                // tfCodeGenerator.ts's own featureHeaders computation excludes. Without this, a
+                // dataset with an mlSchema would suggest an Input shape larger than the real
+                // feature count once training code excludes those columns, producing an actual
+                // shape-mismatch error the moment the user trains — not just a cosmetic miss.
+                const mlSchemaExcluded = new Set(nonFeatureColumnNames(sharedDataset.mlSchema));
+                const prepFlowTargets = new Set(sharedDataset.modelMeta?.targetColumns ?? []);
+                const excludedCount = sharedDataset.headers.filter(
+                  (h) => mlSchemaExcluded.has(h) || prepFlowTargets.has(h),
+                ).length;
                 // Prefer the deterministic shape from a PrepFlow Image Resize step over guessing
                 // from a row's raw (pre-resize) width/height.
                 const suggestedShape = isImageManifest
                   ? sharedDataset.modelMeta?.imageShape ?? [Number(firstRow?.height) || 224, Number(firstRow?.width) || 224, 3]
-                  : [Math.max(0, sharedDataset.headers.length - targetCount)];
+                  : [Math.max(0, sharedDataset.headers.length - excludedCount)];
                 const shapeStr = suggestedShape.join(", ");
                 return (
                   <div className="shrink-0 flex items-center gap-3 px-4 py-2 border-b border-studio-border bg-primary/5 text-[11px]">
@@ -1315,7 +1334,7 @@ function CanvasInner({ onGenerateCode, sharedDataset }: BuilderCanvasProps) {
                           <>is an image dataset ({sharedDataset.records?.length ?? "?"} images)</>
                         ) : (
                           <>
-                            has <strong>{sharedDataset.headers.length} features</strong>
+                            has <strong>{Math.max(0, sharedDataset.headers.length - excludedCount)} features</strong>
                           </>
                         )}
                         . Try adding an <strong>Input</strong> layer with shape{" "}
@@ -1346,22 +1365,30 @@ function CanvasInner({ onGenerateCode, sharedDataset }: BuilderCanvasProps) {
                 );
               })()}
 
-            {/* Target-column hint banner — offers to create one Output "head" per target column
-               PrepFlow's toolbar marked (see lib/dataHub/materialize.ts's modelMeta threading).
+            {/* Target-column hint banner — offers to create one Output "head" per target column.
+               Prefers PrepFlow's own explicit marking (lib/dataHub/materialize.ts's modelMeta
+               threading) when present; otherwise falls back to whatever the Schema Editor's saved
+               ML roles marked "target" (lib/dataHub/schema/mlSchema.ts) — a real, disclosed
+               follow-on to that editor's own "nothing downstream resolves against this yet" note.
                Two or more heads switch tfCodeGenerator.ts to a multi-output functional-API model
                (see that file's module doc comment). */}
             {sharedDataset &&
-              (sharedDataset.modelMeta?.targetColumns?.length ?? 0) > 0 &&
               !nodes.some((n) => n.type === "output") &&
               !outputHintDismissed &&
               (() => {
-                const targets = sharedDataset.modelMeta!.targetColumns!;
+                const prepFlowTargets = sharedDataset.modelMeta?.targetColumns ?? [];
+                const schemaEditorTargets = (sharedDataset.mlSchema?.roles ?? [])
+                  .filter((r) => r.role === "target")
+                  .map((r) => r.name);
+                const targets = prepFlowTargets.length > 0 ? prepFlowTargets : schemaEditorTargets;
+                if (targets.length === 0) return null;
+                const source = prepFlowTargets.length > 0 ? "PrepFlow" : "The Schema Editor";
                 return (
                   <div className="shrink-0 flex items-center gap-3 px-4 py-2 border-b border-studio-border bg-primary/5 text-[11px]">
                     <div className="flex items-center gap-2 flex-1">
                       <Database className="h-3.5 w-3.5 text-primary shrink-0" />
                       <span className="text-foreground">
-                        PrepFlow marked{" "}
+                        {source} marked{" "}
                         <strong>
                           {targets.length === 1 ? "a target column" : `${targets.length} target columns`}
                         </strong>
