@@ -1,0 +1,478 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useRef, type ReactNode } from "react";
+import { useReducedMotion } from "framer-motion";
+import { ArrowRight } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { SnapScroller } from "./snapScroll";
+import type { ForwardPassScene } from "./forwardPassScene";
+import { Chips, EndpointCard, MetricsCard, PipelineCard, SpecCard, trainingReadout } from "./LandingCards";
+
+/* ------------------------------------------------------------------
+   The landing page (design/3d-scroll-prototype): six chapters over a
+   fixed WebGL corridor, one snapped section per scroll gesture.
+
+   Each chapter is a one-viewport scroll slot whose copy is pinned to the
+   viewport and cross-faded by scroll progress, so real document scroll
+   still drives everything (see snapScroll.ts). Under reduced motion the
+   same markup collapses into a plain stacked page over a still frame.
+   ------------------------------------------------------------------ */
+
+/** How far (in sections) a chapter's copy stays visible either side of its stop. */
+const FADE_SPAN = 0.42;
+const TRAIN_INDEX = 4;
+const TRAINING_MS = 4200;
+
+const smoothstep = (t: number) => {
+  const x = Math.min(1, Math.max(0, t));
+  return x * x * (3 - 2 * x);
+};
+
+const H2 = "mb-5 font-display text-[length:clamp(34px,min(4.6vw,7.2vh),58px)] font-bold leading-[1.04] tracking-[-0.022em]";
+const EYEBROW = "mb-3.5 font-display text-[12.5px] font-semibold uppercase tracking-[0.15em] text-accent";
+const COPY = "mb-[26px] max-w-[27rem] text-[16.5px] leading-[1.6] text-muted-foreground";
+const LEDE = "mb-8 max-w-[30rem] text-[length:clamp(16px,1.5vw,18.5px)] leading-[1.58] text-muted-foreground";
+const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
+const BTN_PRIMARY = cn(
+  "landing-brand group inline-flex items-center gap-2 rounded-[11px] px-[22px] py-[13px] text-[15px] font-semibold text-primary-foreground",
+  "shadow-[0_8px_26px_hsl(var(--primary)/0.32)] transition-[transform,box-shadow] duration-200 hover:-translate-y-px hover:shadow-[0_14px_34px_hsl(var(--primary)/0.42)]",
+  FOCUS,
+);
+const BTN_GHOST = cn(
+  "inline-flex items-center gap-2 rounded-[11px] border border-border bg-foreground/[0.04] px-[22px] py-[13px] text-[15px] font-semibold text-foreground backdrop-blur-[8px] transition-colors hover:bg-foreground/[0.08]",
+  FOCUS,
+);
+const BTN_LG = "rounded-[13px] px-7 py-4 text-base";
+
+function Arrow() {
+  return <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-[3px]" aria-hidden="true" />;
+}
+
+interface Chapter {
+  id: string;
+  label: string;
+  side: "left" | "right";
+  content: ReactNode;
+}
+
+const CHAPTERS: Chapter[] = [
+  {
+    id: "start",
+    label: "Start",
+    side: "left",
+    content: (
+      <>
+        <p className="mb-6 inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/10 px-3.5 py-1.5 text-[13px] font-medium text-primary">
+          <span className="landing-brand h-1.5 w-1.5 rounded-full" /> Introducing DLWΛY
+        </p>
+        <h1 className="mb-[22px] font-display text-[length:clamp(42px,min(6.2vw,9vh),78px)] font-bold leading-[1.04] tracking-[-0.022em]">
+          Deep learning,
+          <br />
+          <em className="landing-brand-text not-italic">your way.</em>
+        </h1>
+        <p className={LEDE}>
+          A professional-grade ML workspace that lives in your browser. Write code, design architectures, train on GPU,
+          ship models &mdash; without ever touching infrastructure.
+        </p>
+        <div className="flex flex-wrap gap-3">
+          <Link href="/studio" className={BTN_PRIMARY}>
+            Open Studio <Arrow />
+          </Link>
+          <Link href="/docs" className={BTN_GHOST}>
+            Read the docs
+          </Link>
+        </div>
+      </>
+    ),
+  },
+  {
+    // Matches the navbar's "/#features" link.
+    id: "features",
+    label: "Ingest",
+    side: "left",
+    content: (
+      <>
+        <p className={EYEBROW}>01 &mdash; Ingest</p>
+        <h2 className={H2}>
+          Everything
+          <br />
+          starts as noise.
+        </h2>
+        <p className={COPY}>
+          Pull a dataset from anywhere and it lands in the same workspace &mdash; typed, profiled, and ready to inspect.
+          No loaders to write, no schemas to hand-roll.
+        </p>
+        <Chips items={["CSV", "Parquet", "JSONL", "Kaggle", "Hugging Face"]} />
+      </>
+    ),
+  },
+  {
+    id: "prepare",
+    label: "Prepare",
+    side: "right",
+    content: (
+      <>
+        <p className={EYEBROW}>02 &mdash; Prepare</p>
+        <h2 className={H2}>
+          Then you
+          <br />
+          give it order.
+        </h2>
+        <p className={COPY}>
+          Seventy-plus canonical transforms, composed into a pipeline you can read top to bottom. Every step is
+          versioned, reversible, and reproducible.
+        </p>
+        <PipelineCard />
+      </>
+    ),
+  },
+  {
+    id: "architect",
+    label: "Architect",
+    side: "left",
+    content: (
+      <>
+        <p className={EYEBROW}>03 &mdash; Architect</p>
+        <h2 className={H2}>
+          Build the
+          <br />
+          network, layer
+          <br />
+          by layer.
+        </h2>
+        <p className={COPY}>
+          Drag, drop, connect. Shapes are inferred live as you go, so a mismatch is caught on the canvas instead of forty
+          minutes into a training run.
+        </p>
+        <SpecCard />
+      </>
+    ),
+  },
+  {
+    id: "train",
+    label: "Train",
+    side: "right",
+    content: (
+      <>
+        <p className={EYEBROW}>04 &mdash; Train</p>
+        <h2 className={H2}>
+          Watch it
+          <br />
+          learn, live.
+        </h2>
+        <p className={COPY}>
+          Launch onto a real GPU in one click. Loss, accuracy and gradients stream back in real time, next to the
+          architecture that is producing them.
+        </p>
+        <MetricsCard />
+      </>
+    ),
+  },
+  {
+    id: "deploy",
+    label: "Deploy",
+    side: "left",
+    content: (
+      <>
+        <p className={EYEBROW}>05 &mdash; Deploy</p>
+        <h2 className={H2}>
+          Then send it
+          <br />
+          into the world.
+        </h2>
+        <p className={COPY}>
+          One trained model, many destinations. Publish a versioned endpoint, export to the edge, or run it as a batch
+          job &mdash; from the same artifact.
+        </p>
+        <EndpointCard />
+        <Chips items={["REST endpoint", "ONNX", "TensorFlow.js", "Batch job"]} />
+      </>
+    ),
+  },
+];
+
+export function ForwardPassLanding() {
+  const reduceMotion = useReducedMotion();
+  const sceneHostRef = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  const outroRef = useRef<HTMLElement>(null);
+  const railRef = useRef<HTMLElement>(null);
+  const progressRef = useRef<HTMLSpanElement>(null);
+  const scrollerRef = useRef<SnapScroller | null>(null);
+
+  useEffect(() => {
+    const host = sceneHostRef.current;
+    const main = mainRef.current;
+    const outro = outroRef.current;
+    const rail = railRef.current;
+    const progressBar = progressRef.current;
+    if (!host || !main || !outro || !rail || !progressBar) return;
+
+    const reduce = reduceMotion === true;
+    const sections = Array.from(main.querySelectorAll<HTMLElement>("[data-chapter]"));
+    const blocks = sections.map((s) => s.querySelector<HTMLElement>("[data-block]")!);
+    const cue = main.querySelector<HTMLElement>("[data-cue]");
+    const railButtons = Array.from(rail.querySelectorAll<HTMLElement>("[data-rail]"));
+    const metric = (key: string) => main.querySelector<HTMLElement>(`[data-metric="${key}"]`);
+    const readout = { epoch: metric("epoch"), loss: metric("loss"), acc: metric("acc"), spark: metric("spark") };
+
+    const writeReadout = (progress: number) => {
+      const r = trainingReadout(progress);
+      if (readout.epoch) readout.epoch.textContent = r.epoch;
+      if (readout.loss) readout.loss.textContent = r.loss;
+      if (readout.acc) readout.acc.textContent = r.acc;
+      readout.spark?.setAttribute("stroke-dashoffset", r.dashOffset);
+    };
+
+    const scroller = reduce
+      ? null
+      : new SnapScroller({ measure: () => [...sections, outro].map((el) => el.getBoundingClientRect().top + window.scrollY) });
+    scroller?.attach();
+    scrollerRef.current = scroller;
+
+    /* ---------------- scene ---------------- */
+
+    const isDark = () => document.documentElement.classList.contains("dark");
+    const still = { x: 0, y: 0 };
+    let scene: ForwardPassScene | null = null;
+    let disposed = false;
+    // Reduced motion never flies: one composed frame, redrawn only when something invalidates it.
+    const drawStill = () => {
+      if (reduce) scene?.frame(0, 0, still, false);
+    };
+
+    import("./forwardPassScene").then(({ createForwardPassScene }) => {
+      if (disposed) return;
+      scene = createForwardPassScene(host, isDark());
+      scene?.resize(host.clientWidth, host.clientHeight);
+      drawStill();
+    });
+
+    // The theme lives on <html>'s class (a system-theme change flips it without a React render).
+    const themeObserver = new MutationObserver(() => {
+      scene?.setTheme(isDark());
+      drawStill();
+    });
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+
+    const resizeObserver = new ResizeObserver(() => {
+      scene?.resize(host.clientWidth, host.clientHeight);
+      drawStill();
+    });
+    resizeObserver.observe(host);
+
+    const pointer = { x: 0, y: 0, tx: 0, ty: 0 };
+    const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse") return;
+      pointer.tx = (e.clientX / window.innerWidth) * 2 - 1;
+      pointer.ty = -((e.clientY / window.innerHeight) * 2 - 1);
+    };
+
+    /* ---------------- per-frame overlays ---------------- */
+
+    const written = blocks.map(() => ({ opacity: -1, shift: NaN }));
+    let lastActive = -1;
+    let lastRailVisible: boolean | null = null;
+    let lastProgress = "";
+    let trainingStart = -1;
+    let lastTraining = -1;
+
+    function updateOverlays(stage: number, now: number, pageProgress: string) {
+      blocks.forEach((block, i) => {
+        const d = stage - i;
+        // Outgoing copy lifts away, incoming copy rises into place; both are gone mid-flight.
+        const opacity = Math.round((1 - smoothstep(Math.abs(d) / FADE_SPAN)) * 1000) / 1000;
+        const shift = Math.round((d > 0 ? -26 : 30) * smoothstep(Math.abs(d) / FADE_SPAN) * 10) / 10;
+        const prev = written[i];
+        if (prev.opacity === opacity && prev.shift === shift) return;
+        prev.opacity = opacity;
+        prev.shift = shift;
+        block.style.opacity = String(opacity);
+        block.style.transform = `translate3d(0,${shift}px,0)`;
+        block.style.visibility = opacity < 0.01 ? "hidden" : "visible";
+        if (i === 0 && cue) cue.style.opacity = String(opacity);
+      });
+
+      // "Watch it learn, live": the run starts as the chapter arrives and replays on every visit.
+      const fromTrain = Math.abs(stage - TRAIN_INDEX);
+      if (fromTrain < 0.5 && trainingStart < 0) trainingStart = now;
+      else if (fromTrain > 0.75) trainingStart = -1;
+      const training = trainingStart < 0 ? 0 : Math.min(1, (now - trainingStart) / TRAINING_MS);
+      if (training !== lastTraining) {
+        lastTraining = training;
+        writeReadout(training);
+      }
+
+      const active = Math.min(blocks.length - 1, Math.max(0, Math.round(stage)));
+      if (active !== lastActive) {
+        lastActive = active;
+        railButtons.forEach((b, i) => (b.dataset.active = String(i === active)));
+      }
+      const railVisible = stage > 0.4 && stage < blocks.length - 0.5;
+      if (railVisible !== lastRailVisible) {
+        lastRailVisible = railVisible;
+        rail!.dataset.visible = String(railVisible);
+      }
+      if (pageProgress !== lastProgress) {
+        lastProgress = pageProgress;
+        progressBar!.style.width = pageProgress;
+      }
+    }
+
+    let raf = 0;
+    if (reduce) {
+      // Nothing will ever advance the readout, so show a finished run rather than one that never started.
+      writeReadout(1);
+    } else {
+      let smoothStage = scroller!.progress();
+      let last = performance.now();
+      const frame = (now: number) => {
+        const dt = Math.min(0.05, (now - last) / 1000);
+        last = now;
+
+        // Read layout before writing any style this frame.
+        const scrollable = document.documentElement.scrollHeight - window.innerHeight;
+        const pageProgress = `${(scrollable > 0 ? (window.scrollY / scrollable) * 100 : 0).toFixed(2)}%`;
+        const target = scroller!.progress();
+
+        // A light follow on top of the eased section animation: it absorbs raw jumps
+        // (anchors, scrollbar drags) without making snapped flights feel laggy.
+        smoothStage += (target - smoothStage) * (1 - Math.exp(-dt * 9));
+        if (Math.abs(target - smoothStage) < 1e-4) smoothStage = target;
+        pointer.x += (pointer.tx - pointer.x) * (1 - Math.exp(-dt * 3.5));
+        pointer.y += (pointer.ty - pointer.y) * (1 - Math.exp(-dt * 3.5));
+
+        updateOverlays(smoothStage, now, pageProgress);
+        scene?.frame(smoothStage, dt, pointer, true);
+        raf = requestAnimationFrame(frame);
+      };
+      window.addEventListener("pointermove", onPointerMove, { passive: true });
+      raf = requestAnimationFrame(frame);
+    }
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(raf);
+      scroller?.detach();
+      scrollerRef.current = null;
+      themeObserver.disconnect();
+      resizeObserver.disconnect();
+      window.removeEventListener("pointermove", onPointerMove);
+      scene?.dispose();
+      // Hand styling back to CSS, which matters if the motion preference flips while the page is open.
+      for (const block of blocks) {
+        block.style.removeProperty("opacity");
+        block.style.removeProperty("transform");
+        block.style.removeProperty("visibility");
+      }
+      cue?.style.removeProperty("opacity");
+    };
+  }, [reduceMotion]);
+
+  return (
+    <div className="relative">
+      <div className="landing-backdrop fixed inset-0" aria-hidden="true" />
+      <div ref={sceneHostRef} className="fixed inset-0" aria-hidden="true" />
+      <div className="landing-atmosphere pointer-events-none fixed inset-0 z-[1]" aria-hidden="true" />
+
+      <div className="fixed inset-x-0 top-0 z-[60] h-0.5 bg-foreground/[0.07]" aria-hidden="true">
+        <span ref={progressRef} className="landing-brand block h-full w-0" />
+      </div>
+
+      {/* Pointer shortcut only; keyboard users step through with the arrow and page keys. */}
+      <nav
+        ref={railRef}
+        aria-hidden="true"
+        data-visible="false"
+        className="group/rail fixed right-[26px] top-1/2 z-[45] hidden -translate-y-1/2 flex-col gap-1 opacity-0 transition-opacity duration-400 data-[visible=true]:opacity-100 data-[visible=false]:pointer-events-none min-[1080px]:flex motion-reduce:!hidden"
+      >
+        {CHAPTERS.map((chapter, i) => (
+          <button
+            key={chapter.id}
+            type="button"
+            tabIndex={-1}
+            data-rail
+            data-active={i === 0}
+            onClick={() => scrollerRef.current?.goTo(i)}
+            className="group/item flex items-center justify-end gap-2.5 py-[5px] text-[11.5px] uppercase tracking-[0.09em] text-muted-foreground data-[active=true]:text-foreground"
+          >
+            <span className="translate-x-1.5 opacity-0 transition-[opacity,transform] duration-250 group-hover/rail:translate-x-0 group-hover/rail:opacity-100 group-data-[active=true]/item:translate-x-0 group-data-[active=true]/item:opacity-100">
+              {chapter.label}
+            </span>
+            <i className="h-0.5 w-[22px] rounded-sm bg-foreground/[0.22] transition-[width,background-color] duration-250 group-data-[active=true]/item:w-[34px] group-data-[active=true]/item:bg-[linear-gradient(120deg,hsl(var(--primary)),hsl(var(--accent)))]" />
+          </button>
+        ))}
+      </nav>
+
+      <main ref={mainRef} className="relative z-[2]">
+        {CHAPTERS.map((chapter, i) => (
+          <section
+            key={chapter.id}
+            id={chapter.id}
+            data-chapter
+            aria-label={chapter.label}
+            className="relative h-svh motion-reduce:h-auto motion-reduce:py-[12vh]"
+          >
+            <div className="pointer-events-none fixed inset-0 pt-16 motion-reduce:static motion-reduce:pt-0">
+              <div
+                className={cn(
+                  "container relative mx-auto flex h-full px-6 motion-reduce:h-auto motion-reduce:items-start motion-reduce:pb-0",
+                  i === 0 ? "items-center" : "items-end pb-[12vh] md:items-center md:pb-0",
+                  chapter.side === "right" && "md:justify-end motion-reduce:justify-start",
+                )}
+              >
+                <div
+                  data-block
+                  className={cn(
+                    "pointer-events-auto max-w-[33rem] will-change-[opacity,transform] motion-reduce:!visible motion-reduce:!transform-none motion-reduce:!opacity-100",
+                    // Hidden until the scroll driver takes over, so nothing flashes on first paint.
+                    i > 0 && "invisible opacity-0",
+                  )}
+                >
+                  {chapter.content}
+                </div>
+                {i === 0 && (
+                  <div
+                    data-cue
+                    aria-hidden="true"
+                    className="absolute bottom-[6vh] left-6 flex items-center gap-3 text-[11.5px] uppercase tracking-[0.14em] text-muted-foreground motion-reduce:hidden"
+                  >
+                    <span>Scroll to enter</span>
+                    <i className="block h-px w-11 bg-[linear-gradient(90deg,hsl(var(--muted-foreground)),transparent)] animate-[landing-cue_2s_ease-in-out_infinite]" />
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+        ))}
+      </main>
+
+      <section
+        ref={outroRef}
+        id="get-started"
+        aria-label="Get started"
+        className="relative z-[2] grid min-h-[92vh] place-items-center px-6 text-center"
+      >
+        <div className="max-w-[40rem]">
+          <h2 className={H2}>
+            Start building,
+            <br />
+            <em className="landing-brand-text not-italic">your way.</em>
+          </h2>
+          <p className={cn(LEDE, "mx-auto mb-[34px]")}>
+            Free to start. No credit card, nothing to install, no infrastructure to babysit.
+          </p>
+          <div className="flex flex-wrap justify-center gap-3">
+            <Link href="/studio" className={cn(BTN_PRIMARY, BTN_LG)}>
+              Open Studio <Arrow />
+            </Link>
+            <Link href="/contact" className={cn(BTN_GHOST, BTN_LG)}>
+              Talk to us
+            </Link>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}

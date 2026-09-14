@@ -1,0 +1,715 @@
+/* ------------------------------------------------------------------
+   "The Forward Pass" — the landing page's WebGL corridor
+   (ported from design/3d-scroll-prototype/script.js).
+
+   One fixed world the camera flies through: a portal, a cloud of raw
+   data, a structured lattice, the layers of a network, the training
+   core, and deployment endpoints. The camera's position is a pure
+   function of `stage` (0 = hero station … 6 = exit), so whatever drives
+   the page — snapped scrolling, a scrollbar drag, an anchor jump — the
+   flight follows.
+
+   Loaded through a dynamic import so three.js stays out of the page's
+   initial bundle.
+   ------------------------------------------------------------------ */
+
+import * as THREE from "three";
+
+type OpacityKey = "dust" | "edge" | "frame" | "halo" | "pulse" | "ring" | "orbit";
+
+interface Palette {
+  /** Fallbacks for the --primary / --accent / --background tokens. */
+  primary: string;
+  accent: string;
+  background: string;
+  dim: string;
+  /** Additive blending is dark-only: on a white page it blows every glow out to pure white. */
+  additive: boolean;
+  fogNear: number;
+  fogFar: number;
+  opacity: Record<OpacityKey, number>;
+  emissive: number;
+  hemiSky: number;
+  hemiGround: number;
+  hemi: number;
+  key: number;
+  fill: number;
+}
+
+const PALETTES: Record<"dark" | "light", Palette> = {
+  dark: {
+    primary: "hsl(252, 92%, 70%)",
+    accent: "hsl(292, 84%, 70%)",
+    background: "hsl(240, 10%, 4%)",
+    dim: "hsl(240, 8%, 34%)",
+    additive: true,
+    fogNear: 14,
+    fogFar: 84,
+    opacity: { dust: 0.5, edge: 0.3, frame: 0.28, halo: 0.5, pulse: 0.95, ring: 0.55, orbit: 0.6 },
+    emissive: 0.75,
+    hemiSky: 0xffffff,
+    hemiGround: 0x0a0a12,
+    hemi: 0.6,
+    key: 1.25,
+    fill: 0.5,
+  },
+  light: {
+    primary: "hsl(252, 78%, 56%)",
+    accent: "hsl(292, 70%, 52%)",
+    background: "hsl(0, 0%, 100%)",
+    dim: "hsl(240, 8%, 72%)",
+    additive: false,
+    fogNear: 16,
+    fogFar: 92,
+    opacity: { dust: 0.34, edge: 0.22, frame: 0.2, halo: 0.22, pulse: 0.85, ring: 0.4, orbit: 0.45 },
+    emissive: 0.16,
+    hemiSky: 0xffffff,
+    hemiGround: 0xc9c9d6,
+    hemi: 1.15,
+    key: 1.0,
+    fill: 0.3,
+  },
+};
+
+// The prototype was tuned on three r128's legacy lighting, which scaled
+// punctual/hemisphere light by PI internally. r155+ lights are physically
+// based, so the same intensities need that factor applied by hand.
+const LIGHT_SCALE = Math.PI;
+
+/* One station per chapter plus the exit station. The camera rests at
+   station i while chapter i is on screen. */
+const STATION_Z = [14, -18, -62, -96, -172, -206, -246];
+const STATION_X = [-1.6, -1.8, 2.0, -2.0, 2.2, -1.6, 0];
+const STATION_Y = [0.3, -0.5, 0.6, -0.6, 0.5, -0.3, 0];
+export const EXIT_STAGE = STATION_Z.length - 1;
+
+const LAYER_Z = [-100, -113, -126, -139, -150, -160];
+const LAYER_GRID: [number, number][] = [[7, 5], [8, 6], [8, 6], [7, 5], [5, 4], [3, 3]];
+const LAYER_HW = [5.5, 5.5, 5.2, 4.6, 3.6, 2.4];
+const LAYER_HH = [3.6, 3.6, 3.4, 3.0, 2.4, 1.6];
+
+const CORE_Z = -186;
+const HUB_Z = -212;
+const ENDPOINT_Z = -226;
+const SEED = 20260819;
+
+interface Tint {
+  /** Position along the primary → accent ramp. */
+  t: number;
+  /** How far the color is pulled toward the neutral dim tone. */
+  mix?: number;
+}
+interface PointItem extends Tint {
+  p: THREE.Vector3;
+}
+interface NodeItem extends PointItem {
+  s?: number;
+}
+interface Segment {
+  a: THREE.Vector3;
+  b: THREE.Vector3;
+  ta: number;
+  tb: number;
+  mix?: number;
+}
+
+export interface ForwardPassScene {
+  setTheme(dark: boolean): void;
+  resize(width: number, height: number): void;
+  /** Draws one frame. `animate: false` holds every idle animation still (reduced motion). */
+  frame(stage: number, dt: number, pointer: { x: number; y: number }, animate: boolean): void;
+  dispose(): void;
+}
+
+const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const smoothstep = (t: number) => {
+  const x = clamp(t, 0, 1);
+  return x * x * (3 - 2 * x);
+};
+
+/** Park–Miller PRNG so every layout is identical across reloads. */
+function makeRng(seed: number) {
+  let s = seed % 2147483647;
+  if (s <= 0) s += 2147483646;
+  return () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+}
+
+/** Uniform Catmull-Rom through the stations: exact at every station, no kink when flying past one. */
+function stationCurve(values: number[], i: number, t: number) {
+  const n = values.length;
+  const at = (k: number) => (k < 0 ? 2 * values[0] - values[1] : k >= n ? 2 * values[n - 1] - values[n - 2] : values[k]);
+  const p0 = at(i - 1);
+  const p1 = at(i);
+  const p2 = at(i + 1);
+  const p3 = at(i + 2);
+  const t2 = t * t;
+  return 0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (3 * p1 - p0 - 3 * p2 + p3) * t2 * t);
+}
+
+/** Reads an `H S% L%` token; three's CSS parser only understands the comma form. */
+function readToken(name: string, fallback: string) {
+  const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const parts = raw.split(/\s+/);
+  return parts.length === 3 ? `hsl(${parts[0]}, ${parts[1]}, ${parts[2]})` : fallback;
+}
+
+function makeGlowTexture() {
+  const size = 128;
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  const ctx = c.getContext("2d")!;
+  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  g.addColorStop(0, "rgba(255,255,255,1)");
+  g.addColorStop(0.18, "rgba(255,255,255,0.82)");
+  g.addColorStop(0.45, "rgba(255,255,255,0.2)");
+  g.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Mounts the scene's canvas into `container`; returns null when WebGL is unavailable. */
+export function createForwardPassScene(container: HTMLElement, dark: boolean): ForwardPassScene | null {
+  let renderer: THREE.WebGLRenderer;
+  try {
+    renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+      // Straight alpha so translucent glow composites over the real page background in both themes.
+      premultipliedAlpha: false,
+      powerPreference: "low-power",
+    });
+  } catch {
+    return null;
+  }
+  renderer.setClearColor(0x000000, 0);
+  const canvas = renderer.domElement;
+  canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block";
+  container.appendChild(canvas);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(46, 1, 0.1, 260);
+  scene.fog = new THREE.Fog(0x000000, 14, 84);
+  const fog = scene.fog as THREE.Fog;
+
+  const PRIMARY = new THREE.Color();
+  const ACCENT = new THREE.Color();
+  const DIM = new THREE.Color();
+  const WHITE = new THREE.Color(1, 1, 1);
+  const scratch = new THREE.Color();
+
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x0a0a12, 0.6 * LIGHT_SCALE);
+  const keyLight = new THREE.DirectionalLight(0xffffff, 1.25 * LIGHT_SCALE);
+  keyLight.position.set(4, 5, 6);
+  const fillLight = new THREE.DirectionalLight(0xffffff, 0.5 * LIGHT_SCALE);
+  fillLight.position.set(-5, -3, -4);
+  scene.add(hemi, keyLight, fillLight);
+
+  /* Materials register the opacity key they read and geometry registers a
+     repaint closure, so a theme flip recolors the world without rebuilding it. */
+  const themedMats: { mat: THREE.Material; key: OpacityKey; additive: boolean }[] = [];
+  const repaints: (() => void)[] = [];
+  const nodeMaterials: THREE.MeshStandardMaterial[] = [];
+  const disposables: { dispose(): void }[] = [];
+
+  function track<T extends { dispose(): void }>(resource: T): T {
+    disposables.push(resource);
+    return resource;
+  }
+
+  function themeMat<T extends THREE.Material>(mat: T, key: OpacityKey, additive = true): T {
+    themedMats.push({ mat, key, additive });
+    return track(mat);
+  }
+
+  function rampColor(t: number, mix: number, out = scratch) {
+    out.copy(PRIMARY).lerp(ACCENT, clamp(t, 0, 1));
+    if (mix > 0) out.lerp(DIM, mix);
+    return out;
+  }
+
+  const GLOW = track(makeGlowTexture());
+
+  /* ---------------- generic builders ---------------- */
+
+  function buildPoints(items: PointItem[], size: number, key: OpacityKey, parent: THREE.Object3D = scene) {
+    const n = items.length;
+    const pos = new Float32Array(n * 3);
+    const col = new Float32Array(n * 3);
+    items.forEach((item, i) => pos.set([item.p.x, item.p.y, item.p.z], i * 3));
+    const geo = track(new THREE.BufferGeometry());
+    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    const colAttr = new THREE.BufferAttribute(col, 3);
+    geo.setAttribute("color", colAttr);
+
+    const mat = themeMat(
+      new THREE.PointsMaterial({ size, map: GLOW, vertexColors: true, transparent: true, depthWrite: false, sizeAttenuation: true }),
+      key,
+    );
+    repaints.push(() => {
+      items.forEach((item, i) => {
+        const c = rampColor(item.t, item.mix ?? 0);
+        col.set([c.r, c.g, c.b], i * 3);
+      });
+      colAttr.needsUpdate = true;
+    });
+
+    const obj = new THREE.Points(geo, mat);
+    parent.add(obj);
+    return obj;
+  }
+
+  function buildLines(segments: Segment[], key: OpacityKey) {
+    const n = segments.length;
+    const pos = new Float32Array(n * 6);
+    const col = new Float32Array(n * 6);
+    segments.forEach((s, i) => pos.set([s.a.x, s.a.y, s.a.z, s.b.x, s.b.y, s.b.z], i * 6));
+    const geo = track(new THREE.BufferGeometry());
+    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    const colAttr = new THREE.BufferAttribute(col, 3);
+    geo.setAttribute("color", colAttr);
+
+    const mat = themeMat(new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }), key);
+    repaints.push(() => {
+      segments.forEach((s, i) => {
+        const ca = rampColor(s.ta, s.mix ?? 0);
+        col.set([ca.r, ca.g, ca.b], i * 6);
+        const cb = rampColor(s.tb, s.mix ?? 0);
+        col.set([cb.r, cb.g, cb.b], i * 6 + 3);
+      });
+      colAttr.needsUpdate = true;
+    });
+
+    scene.add(new THREE.LineSegments(geo, mat));
+  }
+
+  /** Lit instanced spheres — real shading and occlusion as the camera passes. */
+  function buildNodes(items: NodeItem[], radius: number) {
+    const geo = track(new THREE.IcosahedronGeometry(radius, 1));
+    const mat = track(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42, metalness: 0.1 }));
+    nodeMaterials.push(mat);
+
+    const mesh = track(new THREE.InstancedMesh(geo, mat, items.length));
+    const dummy = new THREE.Object3D();
+    items.forEach((item, i) => {
+      dummy.position.copy(item.p);
+      const s = item.s ?? 1;
+      dummy.scale.set(s, s, s);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    });
+    repaints.push(() => {
+      items.forEach((item, i) => mesh.setColorAt(i, rampColor(item.t, item.mix ?? 0)));
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    });
+
+    scene.add(mesh);
+  }
+
+  function roundedRect(hw: number, hh: number, r: number, z: number, t: number, seg: number): Segment[] {
+    const pts: THREE.Vector3[] = [];
+    const corners: [number, number, number][] = [
+      [hw - r, hh - r, 0],
+      [-hw + r, hh - r, Math.PI / 2],
+      [-hw + r, -hh + r, Math.PI],
+      [hw - r, -hh + r, Math.PI * 1.5],
+    ];
+    for (const [cx, cy, a0] of corners) {
+      for (let i = 0; i <= seg; i++) {
+        const a = a0 + (i / seg) * (Math.PI / 2);
+        pts.push(new THREE.Vector3(cx + Math.cos(a) * r, cy + Math.sin(a) * r, z));
+      }
+    }
+    return pts.map((a, j) => ({ a, b: pts[(j + 1) % pts.length], ta: t, tb: t, mix: 0.35 }));
+  }
+
+  /* ==================================================================
+     WORLD
+     ================================================================== */
+
+  const rng = makeRng(SEED);
+  const pulseSegments: Segment[] = [];
+
+  // Ambient dust: the thing that actually sells forward motion.
+  {
+    const items: PointItem[] = [];
+    for (let i = 0; i < 1700; i++) {
+      const a = rng() * Math.PI * 2;
+      const r = 3 + rng() * 20;
+      items.push({ p: new THREE.Vector3(Math.cos(a) * r, Math.sin(a) * r * 0.62, 24 - rng() * 296), t: rng(), mix: 0.45 + rng() * 0.4 });
+    }
+    buildPoints(items, 0.13, "dust");
+  }
+
+  // 00 portal: a helical tunnel of nodes you are about to enter.
+  {
+    const rings = 10;
+    const per = 18;
+    const radius = 3.7;
+    const grid: NodeItem[][] = [];
+    for (let i = 0; i < rings; i++) {
+      const z = 2 - i * 2.8;
+      const twist = i * 0.16;
+      const row: NodeItem[] = [];
+      for (let j = 0; j < per; j++) {
+        const a = twist + (j / per) * Math.PI * 2;
+        row.push({ p: new THREE.Vector3(Math.cos(a) * radius, Math.sin(a) * radius, z), t: i / (rings - 1), mix: 0, s: 0.85 + rng() * 0.5 });
+      }
+      grid.push(row);
+    }
+    const flat: NodeItem[] = [];
+    const segments: Segment[] = [];
+    for (let ri = 0; ri < rings; ri++) {
+      for (let ci = 0; ci < per; ci++) {
+        const node = grid[ri][ci];
+        flat.push(node);
+        segments.push({ a: node.p, b: grid[ri][(ci + 1) % per].p, ta: node.t, tb: node.t, mix: 0.15 });
+        if (ri < rings - 1) segments.push({ a: node.p, b: grid[ri + 1][ci].p, ta: node.t, tb: grid[ri + 1][ci].t, mix: 0.15 });
+      }
+    }
+    buildLines(segments, "edge");
+    buildNodes(flat, 0.1);
+    buildPoints(flat, 0.62, "halo");
+  }
+
+  // 01 raw data: unstructured, unlabeled, scattered.
+  {
+    const big: PointItem[] = [];
+    const small: PointItem[] = [];
+    for (let i = 0; i < 1250; i++) {
+      const a = rng() * Math.PI * 2;
+      const r = 14 * Math.pow(rng(), 0.65);
+      const item: PointItem = {
+        p: new THREE.Vector3(Math.cos(a) * r, Math.sin(a) * r * 0.72, -16 - rng() * 36),
+        t: rng(),
+        // Most points read as "unlabeled" grey; a minority carry brand color.
+        mix: rng() < 0.42 ? 0 : 0.55 + rng() * 0.35,
+      };
+      (i % 7 === 0 ? big : small).push(item);
+    }
+    buildPoints(small, 0.2, "dust");
+    buildPoints(big, 0.5, "halo");
+  }
+
+  // 02 lattice: the same volume, now on a grid.
+  {
+    const cols = 6;
+    const rows = 4;
+    const slices = 8;
+    const hw = 9;
+    const hh = 5;
+    const nodes: NodeItem[] = [];
+    const grid: NodeItem[][][] = [];
+    for (let s = 0; s < slices; s++) {
+      const z = lerp(-56, -84, s / (slices - 1));
+      const plane: NodeItem[][] = [];
+      for (let y = 0; y < rows; y++) {
+        const line: NodeItem[] = [];
+        for (let x = 0; x < cols; x++) {
+          const lit = rng() < 0.18;
+          const item: NodeItem = {
+            p: new THREE.Vector3(lerp(-hw, hw, x / (cols - 1)), lerp(-hh, hh, y / (rows - 1)), z),
+            t: s / (slices - 1),
+            mix: lit ? 0 : 0.72,
+            s: lit ? 1.5 : 0.9,
+          };
+          line.push(item);
+          nodes.push(item);
+        }
+        plane.push(line);
+      }
+      grid.push(plane);
+    }
+    const link = (a: NodeItem, b: NodeItem): Segment => ({ a: a.p, b: b.p, ta: a.t, tb: b.t, mix: 0.6 });
+    const segments: Segment[] = [];
+    for (let si = 0; si < slices; si++) {
+      for (let yi = 0; yi < rows; yi++) {
+        for (let xi = 0; xi < cols; xi++) {
+          if (xi < cols - 1) segments.push(link(grid[si][yi][xi], grid[si][yi][xi + 1]));
+          if (yi < rows - 1) segments.push(link(grid[si][yi][xi], grid[si][yi + 1][xi]));
+        }
+      }
+    }
+    buildLines(segments, "edge");
+    buildNodes(nodes, 0.09);
+  }
+
+  // 03 the network: six layers you physically fly through.
+  {
+    const layers: NodeItem[][] = [];
+    const allNodes: NodeItem[] = [];
+    LAYER_Z.forEach((layerZ, li) => {
+      const [cols, rows] = LAYER_GRID[li];
+      const t = li / (LAYER_Z.length - 1);
+      const layer: NodeItem[] = [];
+      for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < cols; x++) {
+          const item: NodeItem = {
+            p: new THREE.Vector3(
+              lerp(-LAYER_HW[li], LAYER_HW[li], x / (cols - 1)),
+              lerp(-LAYER_HH[li], LAYER_HH[li], y / (rows - 1)),
+              layerZ + (rng() - 0.5) * 0.5,
+            ),
+            t,
+            mix: 0,
+            s: 0.9 + rng() * 0.45,
+          };
+          layer.push(item);
+          allNodes.push(item);
+        }
+      }
+      layers.push(layer);
+    });
+
+    const segments: Segment[] = [];
+    for (let i = 0; i < layers.length - 1; i++) {
+      const next = layers[i + 1];
+      for (const node of layers[i]) {
+        for (let k = 0; k < 3; k++) {
+          const target = next[Math.floor(rng() * next.length)];
+          const seg: Segment = { a: node.p, b: target.p, ta: node.t, tb: target.t, mix: 0.1 };
+          segments.push(seg);
+          if (rng() < 0.05) pulseSegments.push(seg);
+        }
+      }
+    }
+    buildLines(segments, "edge");
+
+    const frames = LAYER_Z.flatMap((z, f) =>
+      roundedRect(LAYER_HW[f] + 0.85, LAYER_HH[f] + 0.85, 0.6, z, f / (LAYER_Z.length - 1), 5),
+    );
+    buildLines(frames, "frame");
+    buildNodes(allNodes, 0.13);
+    buildPoints(allNodes, 0.7, "halo");
+  }
+
+  // 04 the training core.
+  const coreGroup = new THREE.Group();
+  const coreRings: { mesh: THREE.Mesh; spin: number }[] = [];
+  coreGroup.position.set(0, 0, CORE_Z);
+  scene.add(coreGroup);
+
+  const coreMat = track(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, metalness: 0.2, transparent: true, opacity: 0.9 }));
+  nodeMaterials.push(coreMat);
+  const coreMesh = new THREE.Mesh(track(new THREE.IcosahedronGeometry(1.7, 1)), coreMat);
+  coreGroup.add(coreMesh);
+
+  const wireMat = themeMat(new THREE.LineBasicMaterial({ transparent: true, depthWrite: false }), "ring");
+  const wireSource = new THREE.IcosahedronGeometry(2.05, 1);
+  const coreWire = new THREE.LineSegments(track(new THREE.EdgesGeometry(wireSource)), wireMat);
+  wireSource.dispose();
+  coreGroup.add(coreWire);
+  repaints.push(() => {
+    wireMat.color.copy(rampColor(0.35, 0));
+  });
+
+  const ringAxes: [number, number, number][] = [[0, 0, 0], [Math.PI / 2.2, 0.4, 0], [0.5, Math.PI / 2.4, 0.9]];
+  ringAxes.forEach((axis, i) => {
+    const ringMat = themeMat(new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }), "ring");
+    const tone = 0.4 + i * 0.28;
+    repaints.push(() => {
+      ringMat.color.copy(rampColor(tone, 0));
+    });
+    const ring = new THREE.Mesh(track(new THREE.TorusGeometry(3.0 + i * 1.25, 0.035, 6, 120)), ringMat);
+    ring.rotation.set(...axis);
+    coreRings.push({ mesh: ring, spin: 0.18 - i * 0.055 });
+    coreGroup.add(ring);
+  });
+
+  const orbitItems: PointItem[] = [];
+  for (let o = 0; o < 90; o++) {
+    const a = rng() * Math.PI * 2;
+    const b = Math.acos(2 * rng() - 1);
+    const rr = 2.4 + rng() * 3.8;
+    orbitItems.push({
+      p: new THREE.Vector3(rr * Math.sin(b) * Math.cos(a), rr * Math.sin(b) * Math.sin(a), rr * Math.cos(b) * 0.5),
+      t: 0.45 + rng() * 0.55,
+      mix: 0,
+    });
+  }
+  const orbit = buildPoints(orbitItems, 0.42, "orbit", coreGroup);
+
+  const haloMat = themeMat(new THREE.PointsMaterial({ size: 6, map: GLOW, transparent: true, depthWrite: false, sizeAttenuation: true }), "halo");
+  repaints.push(() => {
+    haloMat.color.copy(rampColor(0.5, 0));
+  });
+  const haloGeo = track(new THREE.BufferGeometry());
+  haloGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array([0, 0, 0]), 3));
+  coreGroup.add(new THREE.Points(haloGeo, haloMat));
+
+  // 05 deployment: one model fanning out to many destinations.
+  {
+    const hub: NodeItem = { p: new THREE.Vector3(0, 0, HUB_Z), t: 0.55, mix: 0, s: 2.4 };
+    const nodes: NodeItem[] = [hub];
+    const segments: Segment[] = [];
+    const count = 9;
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + 0.2;
+      const r = 8.5;
+      const end: NodeItem = {
+        p: new THREE.Vector3(Math.cos(a) * r, Math.sin(a) * r * 0.7, ENDPOINT_Z + (rng() - 0.5) * 6),
+        t: 0.75 + rng() * 0.25,
+        mix: 0,
+        s: 1.7,
+      };
+      nodes.push(end);
+      const seg: Segment = { a: hub.p, b: end.p, ta: hub.t, tb: end.t, mix: 0.12 };
+      segments.push(seg);
+      pulseSegments.push(seg);
+
+      for (let s = 0; s < 3; s++) {
+        const sat: NodeItem = {
+          p: new THREE.Vector3(end.p.x + (rng() - 0.5) * 5, end.p.y + (rng() - 0.5) * 4, end.p.z - 6 - rng() * 8),
+          t: 0.85 + rng() * 0.15,
+          mix: 0.25,
+          s: 0.85,
+        };
+        nodes.push(sat);
+        segments.push({ a: end.p, b: sat.p, ta: end.t, tb: sat.t, mix: 0.4 });
+      }
+    }
+    buildLines(segments, "edge");
+    buildNodes(nodes, 0.16);
+    buildPoints(nodes, 0.95, "halo");
+  }
+
+  // Data pulses riding the edges.
+  const PULSE_COUNT = Math.min(30, pulseSegments.length);
+  const pulsePos = new Float32Array(PULSE_COUNT * 3);
+  const pulseCol = new Float32Array(PULSE_COUNT * 3);
+  const pulseGeo = track(new THREE.BufferGeometry());
+  pulseGeo.setAttribute("position", new THREE.BufferAttribute(pulsePos, 3));
+  pulseGeo.setAttribute("color", new THREE.BufferAttribute(pulseCol, 3));
+  const pulseMat = track(
+    new THREE.PointsMaterial({ size: 0.6, map: GLOW, vertexColors: true, transparent: true, opacity: 0, depthWrite: false, sizeAttenuation: true }),
+  );
+  scene.add(new THREE.Points(pulseGeo, pulseMat));
+  const pulses = Array.from({ length: PULSE_COUNT }, () => ({
+    seg: pulseSegments[Math.floor(rng() * pulseSegments.length)],
+    t: rng(),
+    speed: 0.35 + rng() * 0.5,
+  }));
+
+  /* ==================================================================
+     THEME
+     ================================================================== */
+
+  let palette = PALETTES.dark;
+
+  function setTheme(dark: boolean) {
+    palette = dark ? PALETTES.dark : PALETTES.light;
+    // The tokens flip with the root `.dark` class, so read them after it changes.
+    PRIMARY.setStyle(readToken("--primary", palette.primary));
+    ACCENT.setStyle(readToken("--accent", palette.accent));
+    DIM.setStyle(palette.dim);
+
+    fog.color.setStyle(readToken("--background", palette.background));
+    fog.near = palette.fogNear;
+    fog.far = palette.fogFar;
+
+    const blending = palette.additive ? THREE.AdditiveBlending : THREE.NormalBlending;
+    for (const entry of themedMats) {
+      entry.mat.opacity = palette.opacity[entry.key];
+      if (entry.additive) entry.mat.blending = blending;
+      entry.mat.needsUpdate = true;
+    }
+    pulseMat.blending = blending;
+    pulseMat.needsUpdate = true;
+
+    for (const mat of nodeMaterials) {
+      mat.emissive.copy(PRIMARY).lerp(ACCENT, 0.5);
+      mat.emissiveIntensity = palette.emissive;
+    }
+
+    hemi.color.setHex(palette.hemiSky);
+    hemi.groundColor.setHex(palette.hemiGround);
+    hemi.intensity = palette.hemi * LIGHT_SCALE;
+    keyLight.intensity = palette.key * LIGHT_SCALE;
+    fillLight.color.copy(ACCENT);
+    fillLight.intensity = palette.fill * LIGHT_SCALE;
+
+    for (const repaint of repaints) repaint();
+  }
+
+  /* ==================================================================
+     FRAME
+     ================================================================== */
+
+  let clock = 0;
+
+  function placeCamera(stage: number, pointer: { x: number; y: number }, animate: boolean) {
+    const s = clamp(stage, 0, EXIT_STAGE);
+    const i = Math.min(Math.floor(s), EXIT_STAGE - 1);
+    const t = s - i;
+    // A slow sway keeps a parked camera from reading as a frozen frame.
+    const swayX = animate ? Math.sin(clock * 0.21) * 0.18 : 0;
+    const swayY = animate ? Math.sin(clock * 0.27 + 1.3) * 0.1 : 0;
+    camera.position.set(
+      stationCurve(STATION_X, i, t) + swayX + pointer.x * 0.9,
+      stationCurve(STATION_Y, i, t) + swayY + pointer.y * 0.6,
+      stationCurve(STATION_Z, i, t),
+    );
+    camera.lookAt(camera.position.x * 0.3, camera.position.y * 0.3, camera.position.z - 26);
+    camera.rotation.z += pointer.x * 0.025;
+  }
+
+  function frame(stage: number, dt: number, pointer: { x: number; y: number }, animate: boolean) {
+    if (animate) {
+      clock += dt;
+      for (const ring of coreRings) {
+        ring.mesh.rotation.z += dt * ring.spin;
+        ring.mesh.rotation.x += dt * ring.spin * 0.4;
+      }
+      orbit.rotation.y += dt * 0.12;
+      const breathe = 1 + Math.sin(clock * 1.1) * 0.035;
+      coreMesh.scale.set(breathe, breathe, breathe);
+      coreWire.rotation.y -= dt * 0.09;
+    }
+
+    // Pulses only exist once you are inside the network.
+    const energy = smoothstep((stage - 2.5) / 0.9);
+    pulseMat.opacity = palette.opacity.pulse * energy;
+    if (animate && energy > 0.01) {
+      pulses.forEach((pulse, p) => {
+        pulse.t += dt * pulse.speed;
+        if (pulse.t > 1) {
+          pulse.t = 0;
+          pulse.seg = pulseSegments[Math.floor(rng() * pulseSegments.length)];
+        }
+        const o = p * 3;
+        pulsePos[o] = lerp(pulse.seg.a.x, pulse.seg.b.x, pulse.t);
+        pulsePos[o + 1] = lerp(pulse.seg.a.y, pulse.seg.b.y, pulse.t);
+        pulsePos[o + 2] = lerp(pulse.seg.a.z, pulse.seg.b.z, pulse.t);
+        const c = rampColor(pulse.seg.tb, 0).lerp(WHITE, palette.additive ? 0.35 : 0.05);
+        pulseCol.set([c.r, c.g, c.b], o);
+      });
+      pulseGeo.attributes.position.needsUpdate = true;
+      pulseGeo.attributes.color.needsUpdate = true;
+    }
+
+    placeCamera(stage, pointer, animate);
+    renderer.render(scene, camera);
+  }
+
+  function resize(width: number, height: number) {
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(Math.max(1, width), Math.max(1, height), false);
+    camera.aspect = Math.max(1, width) / Math.max(1, height);
+    camera.updateProjectionMatrix();
+  }
+
+  function dispose() {
+    for (const resource of disposables) resource.dispose();
+    renderer.dispose();
+    canvas.remove();
+  }
+
+  setTheme(dark);
+  return { setTheme, resize, frame, dispose };
+}
