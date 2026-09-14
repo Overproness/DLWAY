@@ -1,4 +1,5 @@
 import { useRef, useState, useCallback, useEffect } from "react";
+import type { DataHubCell } from "@/lib/dataHub/types";
 
 export type JSSandboxStatus = "loading" | "ready" | "running" | "error";
 
@@ -63,7 +64,7 @@ export function useJSSandbox() {
       options: RunOptions,
       fileContents?: Record<string, string>,
       filename?: string,
-      hubData?: Record<string, string | number>[],
+      hubData?: Record<string, DataHubCell>[],
       dataHeaders?: string[],
       dataName?: string
     ): string => {

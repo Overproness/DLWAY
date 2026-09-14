@@ -1,6 +1,6 @@
 "use client";
 
-import type { LoadedFile } from "@/lib/dataHub/types";
+import type { DataHubCell, LoadedFile } from "@/lib/dataHub/types";
 import { TablePreview } from "./TablePreview";
 import { RawTextPreview } from "./RawTextPreview";
 import { BinaryFilePreview } from "./BinaryFilePreview";
@@ -8,7 +8,7 @@ import { BinaryFilePreview } from "./BinaryFilePreview";
 interface PreviewRouterProps {
   file: LoadedFile;
   headers: string[];
-  rows: (string | number)[][];
+  rows: DataHubCell[][];
   formatBytes: (bytes: number) => string;
 }
 

@@ -1,11 +1,19 @@
 import { getBlob } from "./storage";
+import { getBlobByHash } from "./storage/opfs";
+import { getActiveProject } from "@/lib/project-store";
 
 /**
- * Single entry point for resolving a `media_ref` manifest cell back into bytes.
- * Currently every media blob is stored directly in OPFS under its own key; this
- * indirection exists so PrepFlow's imaging/audio transforms and future archive-backed
- * refs (`archive://{blobKey}#{innerPath}`) can share one resolution path.
+ * Single entry point for resolving a `media_ref` manifest cell back into bytes. `ref` can be a
+ * real, chunk-3 per-project content hash (DataHub.tsx's Stage 4 ingest wiring, 2026-09-09), a
+ * "legacy-<opfsKey>" placeholder, or — for anything ingested before that wiring — a raw flat
+ * OPFS key with neither shape; the per-project resolver handles the first two transparently and
+ * resolves to nothing for the third, falling through to the direct legacy lookup exactly as
+ * before. getActiveProject() is a plain, non-hook accessor, the same pattern cursor.ts's
+ * openCursor() already uses for this. See public/tfjs-worker.js's dlwayResolveMediaBlob for the
+ * equivalent (necessarily separate, hand-ported) resolution used by model training, which can't
+ * import this module.
  */
 export async function resolveMediaRef(ref: string): Promise<Blob | null> {
-  return getBlob(ref);
+  const projectId = getActiveProject()?.id;
+  return (projectId ? await getBlobByHash(projectId, ref) : null) ?? (await getBlob(ref));
 }

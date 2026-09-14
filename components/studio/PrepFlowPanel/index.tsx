@@ -22,6 +22,7 @@ import { Database, Loader2, Save, HardDriveDownload, Undo2, Redo2, Terminal, Wor
 import type { DataSource, ParsedDataset } from "../../../lib/dataHub/types";
 import { usePrepFlowStore } from "../../../lib/ml/preprocessing/prepFlowStore";
 import { useAttachedDatasetsBridge } from "../../../hooks/use-attached-datasets-bridge";
+import { usePreprocessingWorker } from "../../../hooks/use-preprocessing-worker";
 import { runGraph } from "../../../lib/ml/preprocessing/graph/graphRunner";
 import { resolveDisplayNodeId } from "../../../lib/ml/preprocessing/graph/graphUtils";
 import { dataFrameToSchema } from "../../../lib/ml/preprocessing/graph/schemaAtNode";
@@ -70,6 +71,12 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
   const [showLog, setShowLog] = useState(false);
   const [centerView, setCenterView] = useState<"canvas" | "grid">("canvas");
   const [materializing, setMaterializing] = useState(false);
+  // Off-thread execution for workerRequired:true nodes only (SMOTE, sentence embeddings, TF-IDF,
+  // fuzzy clustering, …) — see graphRunner.ts's own header for exactly what this does and doesn't
+  // cover. Booting the worker here (once, alongside the rest of this panel's own setup) rather
+  // than lazily inside handleMaterialize means it's usually already `ready` by the time a user's
+  // first Materialize click needs it, instead of eating that boot latency on the critical path.
+  const { ready: workerReady, runTransformStep } = usePreprocessingWorker();
 
   useAttachedDatasetsBridge();
 
@@ -169,7 +176,7 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
       await runGraph(graph.nodes, graph.edges, nodeResults, {
         onNodeResult: setNodeResult,
         onNodeStatus: (nodeId, status, errorMessage) => updateNodeData(nodeId, { status, errorMessage }),
-      }, graph.targetColumns);
+      }, graph.targetColumns, { ready: workerReady, runTransformStep });
       appendLog("Graph run complete.");
       setRunStatus("done");
     } catch (e) {

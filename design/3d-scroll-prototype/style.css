@@ -291,7 +291,10 @@ main { position: relative; z-index: 2; }
 
 .chapter { position: relative; }
 
-.chapter--hero          { min-height: 150vh; }
+/* Each chapter's pinned span is `min-height - 100vh`; the last 100vh is the
+   hand-off to the next one. The hero was 150vh, giving it only half a screen
+   of reading before the headline began to leave. */
+.chapter--hero          { min-height: 200vh; }
 .chapter--data          { min-height: 220vh; }
 .chapter--structure     { min-height: 230vh; }
 .chapter--architecture  { min-height: 320vh; }

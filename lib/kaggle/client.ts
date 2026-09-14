@@ -35,6 +35,10 @@ export interface KaggleDatasetFile {
 export interface KaggleDatasetDetail extends KaggleDatasetSummary {
   files: KaggleDatasetFile[];
   description: string | null;
+  /** Kaggle's own monotonically-increasing version number for the dataset. `/datasets/view`
+   *  returns this; `/datasets/list` (search) does not. Used to detect "a newer version exists
+   *  upstream" for an already-imported dataset. `null` if Kaggle's response omitted it. */
+  currentVersionNumber: number | null;
 }
 
 function authHeader(cred: KaggleCredentialInput): string {
@@ -138,6 +142,7 @@ export async function getKaggleDatasetDetail(
     ...toSummary({ ...raw, ref: `${ownerSlug}/${datasetSlug}` }),
     files,
     description: (raw.description as string | null) ?? null,
+    currentVersionNumber: raw.currentVersionNumber != null ? Number(raw.currentVersionNumber) : null,
   };
 }
 

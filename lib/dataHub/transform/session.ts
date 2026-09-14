@@ -20,13 +20,24 @@ export interface TransformSession {
   dirtyFromStep: number;
 }
 
+/** The minimal spec for a step to be created — shared by addSteps/replaceSteps (the code
+ *  drawer's SQL→steps) and by a pre-seeded initial pipeline (ProfileView's "Fix in Transform"). */
+export interface StepSpec {
+  transformId: string;
+  params: Record<string, unknown>;
+  label?: string;
+}
+
 const DEFAULT_SAMPLE_ROWS = 10_000;
 
 function now(): number {
   return Date.now();
 }
 
-function genStepId(): string {
+/** Exported so a caller that needs to know a new step's id *before* the state update actually
+ *  lands (see useTransformSession.ts's addStep) can generate it up front and pass it through
+ *  options.stepId, rather than reading it back out of addStep()'s return value. */
+export function genStepId(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
   return `step-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
@@ -59,6 +70,27 @@ export function createSession(input: {
   };
 }
 
+/** Builds a fresh PreprocessingPipeline from step specs — for a caller that wants to open a
+ *  session pre-populated (ProfileView's "Fix in Transform"). Every step enabled; ids generated. */
+export function pipelineFromSpecs(specs: StepSpec[]): PreprocessingPipeline {
+  const ts = now();
+  return {
+    id: genStepId(),
+    name: "Untitled recipe",
+    steps: specs.map((s) => ({
+      id: genStepId(),
+      transformId: s.transformId,
+      params: s.params,
+      enabled: true,
+      ...(s.label ? { label: s.label } : {}),
+    })),
+    fittedStates: {},
+    version: 1,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+}
+
 function lastEnabledIndex(steps: PipelineStep[]): number {
   for (let i = steps.length - 1; i >= 0; i--) {
     if (steps[i].enabled) return i;
@@ -84,10 +116,10 @@ export function addStep(
   session: TransformSession,
   transformId: string,
   params: Record<string, unknown>,
-  options?: { label?: string; atIndex?: number },
+  options?: { label?: string; atIndex?: number; stepId?: string },
 ): { session: TransformSession; stepId: string } {
   const step: PipelineStep = {
-    id: genStepId(),
+    id: options?.stepId ?? genStepId(),
     transformId,
     params,
     enabled: true,
@@ -97,6 +129,47 @@ export function addStep(
   const insertAt = options?.atIndex ?? steps.length;
   steps.splice(insertAt, 0, step);
   return { session: withPipeline(session, steps, insertAt), stepId: step.id };
+}
+
+/** Appends several steps in one shot (each in order), used by the code drawer's "convert SQL to
+ *  steps". Returns the ids in the same order. */
+export function addSteps(
+  session: TransformSession,
+  specs: StepSpec[],
+): { session: TransformSession; stepIds: string[] } {
+  let next = session;
+  const stepIds: string[] = [];
+  for (const spec of specs) {
+    const res = addStep(next, spec.transformId, spec.params, { label: spec.label });
+    next = res.session;
+    stepIds.push(res.stepId);
+  }
+  return { session: next, stepIds };
+}
+
+/** Swaps the whole step list for a fresh set — the code drawer's "replace pipeline from edited
+ *  SQL". Every fitted state is dropped (none of the old steps survive) and previewAtStep resets
+ *  to null (last enabled). Dirty from 0 — the entire pipeline is new. */
+export function replaceSteps(
+  session: TransformSession,
+  specs: StepSpec[],
+): { session: TransformSession; stepIds: string[] } {
+  const steps: PipelineStep[] = specs.map((spec) => ({
+    id: genStepId(),
+    transformId: spec.transformId,
+    params: spec.params,
+    enabled: true,
+    ...(spec.label ? { label: spec.label } : {}),
+  }));
+  return {
+    session: {
+      ...session,
+      pipeline: { ...session.pipeline, steps, fittedStates: {}, version: session.pipeline.version + 1, updatedAt: now() },
+      previewAtStep: null,
+      dirtyFromStep: 0,
+    },
+    stepIds: steps.map((s) => s.id),
+  };
 }
 
 export function removeStep(session: TransformSession, stepId: string): TransformSession {

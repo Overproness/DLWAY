@@ -3,6 +3,8 @@
 import { parseDelimitedRows } from "./parse/csv";
 import { parseJSONLRows } from "./parse/jsonl";
 import { getBlob } from "./storage";
+import { getBlobByHash } from "./storage/opfs";
+import { getActiveProject } from "@/lib/project-store";
 import type { CursorDataSource, DataHubCell, RowIndex } from "./types";
 
 export interface DatasetCursor {
@@ -20,7 +22,16 @@ export async function openCursor(
   index: RowIndex,
   parseRows: (text: string) => DataHubCell[][],
 ): Promise<DatasetCursor> {
-  const file = await getBlob(blobKey);
+  // blobKey holds either a real, chunk-3 per-project content hash (or a "legacy-<opfsKey>"
+  // placeholder) for a dataset ingested since the cursor-mode wiring below, or — for anything
+  // ingested before it — a literal flat OPFS key from the old, un-namespaced storage. Try the
+  // per-project resolver first (it transparently handles both a real hash and a legacy-prefixed
+  // one); a raw flat key doesn't match either shape there and resolves to null, so this falls
+  // through to the old direct lookup with zero behavior change for any dataset created before
+  // this. No new parameter needed — getActiveProject() is a plain, non-hook accessor already
+  // used this way from other non-component lib files (toLegacyDataSource.ts, migrate.ts).
+  const projectId = getActiveProject()?.id;
+  const file = (projectId ? await getBlobByHash(projectId, blobKey) : null) ?? (await getBlob(blobKey));
 
   if (!file) throw new Error(`Dataset blob missing: ${blobKey}`);
 

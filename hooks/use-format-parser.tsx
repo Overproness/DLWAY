@@ -8,7 +8,7 @@ import type {
   ParseTextOptions,
   ParseBinaryOptions,
 } from "@/lib/dataHub/workers/protocol";
-import type { RowIndex } from "@/lib/dataHub/types";
+import type { DataHubCell, RowIndex } from "@/lib/dataHub/types";
 
 interface PendingTask {
   resolve: (data: ParsedResult) => void;
@@ -18,7 +18,7 @@ interface PendingTask {
 
 export interface ParsedTable {
   headers: string[];
-  rows: (string | number)[][];
+  rows: DataHubCell[][];
 }
 
 export interface ParsedBinaryTable extends ParsedTable {
@@ -120,6 +120,27 @@ export function useFormatParser() {
   }, [spawnWorker]);
 
   const nextId = () => String(++idCounter.current);
+
+  // Checks the general worker's pending map first, then the archive worker's — an id only ever
+  // lives in one of the two, so this is a real, not approximate, "cancel whichever operation this
+  // id belongs to." Declared early so extractArchive (below) can close over it for real
+  // signal-driven cancellation, not just a dead export nothing calls (see this function's own
+  // pre-2026-09-09 history: nothing in the app could reach it at all, since none of parseBinary/
+  // indexFile/extractArchive exposed their internal id to a caller).
+  const cancel = useCallback((id: string) => {
+    const req: ParseRequest = { type: "cancel", id };
+    if (pendingRef.current.has(id)) {
+      workerRef.current?.postMessage(req);
+      pendingRef.current.get(id)?.reject(new Error("Cancelled"));
+      pendingRef.current.delete(id);
+      return;
+    }
+    if (archivePendingRef.current.has(id)) {
+      archiveWorkerRef.current?.postMessage(req);
+      archivePendingRef.current.get(id)?.reject(new Error("Cancelled"));
+      archivePendingRef.current.delete(id);
+    }
+  }, []);
 
   const parseText = useCallback(
     (text: string, formatId: string, options?: ParseTextOptions): Promise<ParsedTable> => {
@@ -282,38 +303,42 @@ export function useFormatParser() {
       file: File,
       formatId: string,
       onProgress?: (done: number, total?: number) => void,
+      signal?: AbortSignal,
     ): Promise<ArchiveEntry[]> => {
       return new Promise((resolve, reject) => {
+        if (signal?.aborted) {
+          reject(new Error("Cancelled"));
+          return;
+        }
         if (!archiveWorkerRef.current) {
           const worker = new Worker(new URL("../lib/dataHub/workers/archive.worker", import.meta.url));
           wireWorker(worker, archivePendingRef, () => {});
           archiveWorkerRef.current = worker;
         }
         const id = String(++archiveIdCounter.current);
+        const onAbort = () => cancel(id);
+        signal?.addEventListener("abort", onAbort);
         archivePendingRef.current.set(id, {
           resolve: (data) => {
+            signal?.removeEventListener("abort", onAbort);
             if (data.kind !== "archive") {
               reject(new Error(`Unexpected result kind "${data.kind}" for extract-archive`));
               return;
             }
             resolve(data.entries);
           },
-          reject,
+          reject: (err) => {
+            signal?.removeEventListener("abort", onAbort);
+            reject(err);
+          },
           onProgress,
         });
         const req: ParseRequest = { type: "extract-archive", id, file, formatId };
         archiveWorkerRef.current.postMessage(req);
       });
     },
-    [],
+    [cancel],
   );
-
-  const cancel = useCallback((id: string) => {
-    const req: ParseRequest = { type: "cancel", id };
-    workerRef.current?.postMessage(req);
-    pendingRef.current.get(id)?.reject(new Error("Cancelled"));
-    pendingRef.current.delete(id);
-  }, []);
 
   return { ready, parseText, parseBinary, parseMediaMeta, indexFile, extractArchive, cancel };
 }

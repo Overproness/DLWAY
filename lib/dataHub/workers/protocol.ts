@@ -1,3 +1,5 @@
+import type { DataHubCell } from "@/lib/dataHub/types";
+
 export type ParseStage = "reading" | "indexing" | "parsing" | "extracting";
 export type ProgressUnit = "bytes" | "rows" | "entries";
 
@@ -5,6 +7,18 @@ export interface ParseTextOptions {
   delimiter?: string;
   recordPath?: string;
   fileName?: string; // used by document-row formats (rtf/srt/vtt/markdown) for doc_id/source_file
+  /** Real overrides for csv/tsv/psv, threaded all the way from the Add Data wizard's own
+   *  parse-options step into the actual ingest parse — see lib/dataHub/parse/csv.ts's
+   *  DelimitedParseOptions, which these mirror exactly. Both undefined preserves every existing
+   *  caller's original behavior (a header row, always coerce numeric-looking cells). */
+  hasHeaderRow?: boolean;
+  inferTypes?: boolean;
+  /** `null` disables quote-handling entirely — see csv.ts's tokenizeDelimited. */
+  quoteChar?: string | null;
+  /** A `TextDecoder`-compatible label (e.g. "utf-8", "windows-1252", "utf-16le") — applied at the
+   *  file-reading step, before any of these other options ever see the text. Undefined preserves
+   *  today's original always-UTF-8-via-File.text() behavior. */
+  encoding?: string;
 }
 
 export interface ParseBinaryOptions {
@@ -26,7 +40,7 @@ export type ParseRequest =
 export interface ParsedTableResult {
   kind: "tabular";
   headers: string[];
-  rows: (string | number)[][];
+  rows: DataHubCell[][];
   sheetNames?: string[]; // xlsx
   tableNames?: string[]; // sqlite
   truncated?: boolean; // set when a row cap was hit (parquet/arrow/avro)

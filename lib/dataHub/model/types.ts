@@ -8,6 +8,11 @@
 
 import type { DatasetSchema } from "@/lib/ml/preprocessing/columnSchema";
 import type { DatasetKind } from "@/lib/dataHub/types";
+import type { StructureRule } from "@/lib/dataHub/structure/rules";
+import type { SplitConfig } from "@/lib/dataHub/structure/splits";
+import type { ExtractedColumn } from "@/lib/dataHub/structure/manifest";
+import type { DatasetMLSchema } from "@/lib/dataHub/schema/mlSchema";
+import type { DatasetConstraints } from "@/lib/dataHub/schema/constraints";
 
 /** "sha256-<64 hex>" for small blobs (single-shot digest), "mrkl-<64 hex>" for large blobs
  *  (chunk-merkle-hashed while streaming — see lib/dataHub/storage/hash.ts, chunk 3). */
@@ -88,8 +93,26 @@ export interface DatasetVersion {
    *  node(s) and infer input shape instead of guessing from raw row data. Per-version (not
    *  per-dataset) since it describes how *this* version was produced. */
   modelMeta?: { targetColumns?: string[]; imageShape?: [number, number, number] };
-  /** Provenance for a UI badge — not used for behavior. */
-  kaggleRef?: { ownerSlug: string; datasetSlug: string; fileName?: string; importedAt: number };
+  /** Provenance for a UI badge, plus the two upstream markers a later "check for updates"
+   *  compares against (lib/dataHub/kaggleSync.ts). `versionNumber`/`upstreamLastUpdated` are
+   *  absent for datasets imported before those were captured — checkKaggleUpdate reports
+   *  "unknown" rather than guessing in that case. Not used for behavior. */
+  kaggleRef?: {
+    ownerSlug: string;
+    datasetSlug: string;
+    fileName?: string;
+    importedAt: number;
+    /** Kaggle's own version number of the dataset at import time. */
+    versionNumber?: number | null;
+    /** Kaggle's `lastUpdated` string at import time — a fallback comparison when neither side
+     *  has a version number. */
+    upstreamLastUpdated?: string | null;
+  };
+  /** Provenance for a database-imported table (origin === "database") — which connection and
+   *  table it came from, for a library badge. Not used for behavior: the live query-backed
+   *  DataSource (its ephemeral 15-min token, sourceKind/queryBacked fields) is owned entirely by
+   *  DataHub.tsx's own in-memory registry push, not reconstructed from this. */
+  databaseRef?: { connectionId: string; engine: string; table: string };
   /** Relative-to-project-root path this version was also mirrored to on real disk, if any
    *  (see DATASET_DISK_PERSIST_THRESHOLD_BYTES in lib/dataHub/materialize.ts). */
   diskPath?: string;
@@ -112,6 +135,11 @@ export interface Dataset {
   folderPath?: string;
   origin: "data_hub" | "preprocessing_output" | "kaggle_import" | "transform" | "database";
   tags?: string[];
+  /** Soft-delete timestamp — set by datasetStore.trashDataset(), cleared by restoreDataset().
+   *  Absent (the default) means active/not trashed. Nothing else in the dataset (versions,
+   *  blobs, tree, ProjectAsset) is touched by trashing — only removeDataset() actually deletes
+   *  data, and only when called on an already-trashed dataset (see DatasetLibrary.tsx). */
+  deletedAt?: number;
   /**
    * Set only on datasets migrated from a legacy ProjectAsset (lib/dataHub/model/migrate.ts) —
    * records that source asset's ProjectAsset.version (a monotonic change counter) at the point
@@ -121,6 +149,47 @@ export interface Dataset {
    * row" as "nothing to do." Absent on natively-created (non-migrated) datasets.
    */
   sourceAssetVersion?: number;
+  /** The Structure Manager's Roles-tab mapping (design artboard 4a) — which layout template (if
+   *  any) was applied, and the current glob-pattern -> role rule list. Per-dataset, not
+   *  per-version: rules describe how to interpret *paths*, which are stable across a dataset's
+   *  versions even as file content changes (the same reasoning Dataset.tags/deletedAt already
+   *  live on Dataset rather than DatasetVersion). Absent means "never opened the Structure
+   *  Manager for this dataset" — not the same as an empty rules array (opened it, saved zero
+   *  rules deliberately). */
+  structureMapping?: StructureMapping;
+  /** "Training runs and dashboards pin a version — never silently affected by new ones" (design
+   *  artboard 12b). A real, stored, displayed fact — but a deliberately disclosed, narrower slice
+   *  than the mockup's own framing implies: nothing downstream (Dashboard/ModelBuilder/FineTune,
+   *  all still reading through legacyDataRegistryFromProject's own currentVersionId-only bridge)
+   *  actually resolves against this yet. Absent/null means "no pin," the default. */
+  pinnedVersionId?: string | null;
+  /** The schema editor's per-column ML roles (design artboard 9a, M4 slice 1 —
+   *  lib/dataHub/schema/mlSchema.ts). Per-dataset, not per-version: a role describes intent,
+   *  stable as content changes. Absent means "never opened the schema editor" — not the same as
+   *  every column being "feature". Types and semantic types are NOT stored here; they come from
+   *  inferSchema live. Like pinnedVersionId, this is stored/displayed but nothing downstream
+   *  (ModelBuilder's own per-graph targetColumn config) resolves against it yet — that wiring is
+   *  a disclosed follow-on. */
+  mlSchema?: DatasetMLSchema;
+  /** The schema editor's constraints (design artboard 9a, M4 schema editor slice 2 —
+   *  lib/dataHub/schema/constraints.ts). Per-dataset, same reasoning as mlSchema: a constraint is
+   *  an expectation about the data worth re-checking on every new version, not a one-time fact
+   *  about a specific version. Absent means "none added" — distinct from an empty list only in
+   *  intent, not behavior. */
+  constraints?: DatasetConstraints;
+}
+
+/** See Dataset.structureMapping's own doc comment. */
+export interface StructureMapping {
+  templateId: string | null;
+  rules: StructureRule[];
+  updatedAt: number;
+  /** The Splits tab's own config (lib/dataHub/structure/splits.ts) — absent means "never opened
+   *  the Splits tab for this dataset," same absent-vs-empty convention as the field above. */
+  splitConfig?: SplitConfig;
+  /** The Manifest tab's regex-extracted path columns (lib/dataHub/structure/manifest.ts) — same
+   *  absent-vs-empty convention as the other two fields. */
+  extractedColumns?: ExtractedColumn[];
 }
 
 /** Every "row" persisted into IDB's `assets` store for a DatasetAsset — projectId is stored

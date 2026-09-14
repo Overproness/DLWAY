@@ -16,6 +16,7 @@ export * from "./structural/promoteHeader";
 export * from "./structural/renameColumn";
 export * from "./structural/reorderColumns";
 export * from "./structural/columnSelect";
+export * from "./structural/hashColumn";
 export * from "./structural/splitColumn";
 export * from "./structural/explodeToRows";
 export * from "./structural/mergeColumns";

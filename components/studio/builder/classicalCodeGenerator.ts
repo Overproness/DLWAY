@@ -9,6 +9,8 @@
 // PCA PrepFlow transform's own comment on why it uses hand-rolled power iteration instead) — so
 // every algorithm here is implemented the same "trust plain JS, not a partial linalg API" way.
 import type { BuilderNodeData } from "./BuilderCanvas";
+import type { DatasetMLSchema } from "@/lib/dataHub/schema/mlSchema";
+import { nonFeatureColumnNames } from "@/lib/dataHub/schema/mlSchema";
 
 export const CLASSICAL_ALGORITHM_TYPES = new Set([
   "linear_regression",
@@ -33,11 +35,53 @@ interface DatasetLike {
   rows: (string | number)[][];
   records: Record<string, string | number>[];
   queryBacked?: boolean;
-  /** Set by generateClassicalCode() from an "output" node's configured target column (see
-   *  PropertiesPanel.tsx's dataset-aware dropdown). Undefined falls back to the historical "last
-   *  column is the target" convention, so existing graphs/templates keep generating identical
-   *  code. */
+  /** Set by generateClassicalCode() from an "output" node's configured target column, or (when
+   *  no Output node is configured) from the Schema Editor's saved "target" role if one exists.
+   *  Undefined falls back to the historical "last column is the target" convention, so existing
+   *  graphs/templates keep generating identical code. */
   targetColumn?: string;
+  /** How targetColumn above was actually resolved — purely for honest comment text in the
+   *  generated code (see datasetPrelude/mixedFeaturePrelude below); doesn't affect which column
+   *  is used. Absent when targetColumn itself is absent (the "last column" convention). */
+  targetColumnSource?: "output-node" | "mlSchema";
+  /** The Schema Editor's saved ML column roles — see DataSource.mlSchema's own doc comment.
+   *  Baked into the generated code's featureHeaders filter (see datasetPrelude/mixedFeaturePrelude
+   *  below) since mlSchema itself isn't available inside the tfjs-worker at runtime, only
+   *  dataHeaders/hubData are. */
+  mlSchema?: DatasetMLSchema;
+}
+
+// The comment explaining how the target column was resolved — three honest states (an explicit
+// Output-node config, the Schema Editor's saved "target" role, or the historical "last column"
+// convention), shared by both preludes below so they can't drift on the wording.
+function targetColumnCommentLines(dataset: DatasetLike, resolvedTarget: string): string[] {
+  if (dataset.targetColumn) {
+    const sourceText =
+      dataset.targetColumnSource === "mlSchema" ? "the Schema Editor's saved target role" : "Model Builder's Output node";
+    return [`// Target column: "${resolvedTarget}" (selected via ${sourceText});`, "// every other column is a feature."];
+  }
+  return [
+    `// Convention: the last column ("${resolvedTarget}") is the`,
+    "// target; every other column is a feature. Add an Output node and pick a target",
+    "// column in Model Builder to select a different one.",
+  ];
+}
+
+// The generated featureHeaders line(s) — plain when no mlSchema exclusions apply (byte-identical
+// to the original single line, so a dataset that never went through the Schema Editor generates
+// unchanged code), or with an extra baked-in exclusion array otherwise. Shared by both preludes
+// below so they can't drift out of sync on how this filter is expressed.
+function featureHeadersLines(dataset: DatasetLike): string[] {
+  const excluded = nonFeatureColumnNames(dataset.mlSchema);
+  if (excluded.length === 0) {
+    return ["const featureHeaders = dataHeaders.filter((h) => h !== targetHeader && h !== \"split\");"];
+  }
+  return [
+    `// The Schema Editor marked ${excluded.length} column(s) as not real training features`,
+    "// (id/timestamp/group/ignore/unresolved) — excluded from featureHeaders below.",
+    `const __mlSchemaExcluded = ${JSON.stringify(excluded)};`,
+    "const featureHeaders = dataHeaders.filter((h) => h !== targetHeader && h !== \"split\" && !__mlSchemaExcluded.includes(h));",
+  ];
 }
 
 // Shared prelude: reads hubData/dataHeaders, splits into feature columns + the last-column
@@ -49,16 +93,9 @@ function datasetPrelude(dataset: DatasetLike, targetIsNumeric: boolean): string[
   const hasSplitColumn = dataset.headers.includes("split");
   const resolvedTarget = dataset.targetColumn ?? dataset.headers[dataset.headers.length - 1];
   const lines: string[] = [];
-  if (dataset.targetColumn) {
-    lines.push(`// Target column: "${resolvedTarget}" (selected via Model Builder's Output node);`);
-    lines.push("// every other column is a feature.");
-  } else {
-    lines.push(`// Convention: the last column ("${resolvedTarget}") is the`);
-    lines.push("// target; every other column is a feature. Add an Output node and pick a target");
-    lines.push("// column in Model Builder to select a different one.");
-  }
+  lines.push(...targetColumnCommentLines(dataset, resolvedTarget));
   lines.push(`const targetHeader = ${JSON.stringify(resolvedTarget)};`);
-  lines.push("const featureHeaders = dataHeaders.filter((h) => h !== targetHeader && h !== \"split\");");
+  lines.push(...featureHeadersLines(dataset));
   lines.push("const X_all = hubData.map((r) => featureHeaders.map((h) => Number(r[h]) || 0));");
   lines.push(
     targetIsNumeric
@@ -103,16 +140,9 @@ function mixedFeaturePrelude(dataset: DatasetLike, targetIsNumeric: boolean = fa
   const hasSplitColumn = dataset.headers.includes("split");
   const resolvedTarget = dataset.targetColumn ?? dataset.headers[dataset.headers.length - 1];
   const lines: string[] = [];
-  if (dataset.targetColumn) {
-    lines.push(`// Target column: "${resolvedTarget}" (selected via Model Builder's Output node);`);
-    lines.push("// every other column is a feature.");
-  } else {
-    lines.push(`// Convention: the last column ("${resolvedTarget}") is the`);
-    lines.push("// target; every other column is a feature. Add an Output node and pick a target");
-    lines.push("// column in Model Builder to select a different one.");
-  }
+  lines.push(...targetColumnCommentLines(dataset, resolvedTarget));
   lines.push(`const targetHeader = ${JSON.stringify(resolvedTarget)};`);
-  lines.push("const featureHeaders = dataHeaders.filter((h) => h !== targetHeader && h !== \"split\");");
+  lines.push(...featureHeadersLines(dataset));
   lines.push("const __isBlank = (v) => v === null || v === undefined || String(v).trim() === '';");
   lines.push("const __rawX = hubData.map((r) => featureHeaders.map((h) => (__isBlank(r[h]) ? null : r[h])));");
   lines.push(
@@ -160,7 +190,11 @@ function mixedFeaturePrelude(dataset: DatasetLike, targetIsNumeric: boolean = fa
 // common in benchmark datasets like Iris, but not required), it's excluded from the feature set
 // and kept aside purely for an optional post-hoc cluster-purity report — it is never used to
 // influence the clustering itself, since that would defeat the point of being unsupervised.
-function unsupervisedPrelude(): string[] {
+// Also excludes any column the Schema Editor's saved ML roles marked as not a real feature — an
+// id/timestamp/group column silently corrupting a distance-based clustering result is exactly the
+// kind of bug this exclusion is for, not just a cosmetic training-code nicety.
+function unsupervisedPrelude(dataset: DatasetLike): string[] {
+  const nonFeature = nonFeatureColumnNames(dataset.mlSchema);
   const lines: string[] = [];
   lines.push("const allHeaders = dataHeaders;");
   lines.push("const __isBlank = (v) => v === null || v === undefined || String(v).trim() === '';");
@@ -170,9 +204,18 @@ function unsupervisedPrelude(): string[] {
   );
   lines.push("const labelIdx = allHeaders.length - 1;");
   lines.push("const hasLabelColumn = allHeaders.length > 1 && !columnIsNumeric[labelIdx];");
-  lines.push(
-    "const featureIdxs = allHeaders.map((_, j) => j).filter((j) => columnIsNumeric[j] && !(hasLabelColumn && j === labelIdx));",
-  );
+  if (nonFeature.length > 0) {
+    lines.push(`// The Schema Editor marked ${nonFeature.length} column(s) as not real training features`);
+    lines.push("// (id/timestamp/group/ignore/unresolved) — excluded from clustering below.");
+    lines.push(`const __mlSchemaExcluded = ${JSON.stringify(nonFeature)};`);
+    lines.push(
+      "const featureIdxs = allHeaders.map((_, j) => j).filter((j) => columnIsNumeric[j] && !(hasLabelColumn && j === labelIdx) && !__mlSchemaExcluded.includes(allHeaders[j]));",
+    );
+  } else {
+    lines.push(
+      "const featureIdxs = allHeaders.map((_, j) => j).filter((j) => columnIsNumeric[j] && !(hasLabelColumn && j === labelIdx));",
+    );
+  }
   lines.push("const featureHeaders = featureIdxs.map((j) => allHeaders[j]);");
   lines.push("const trueLabels = hasLabelColumn ? hubData.map((r) => String(r[allHeaders[labelIdx]])) : null;");
   lines.push(
@@ -1714,7 +1757,7 @@ function buildKMeansCode(node: BuilderNodeData, dataset: DatasetLike): string {
   lines.push(`// Dataset: ${dataset.name}`);
   lines.push("// Unsupervised — no target column. Clusters on every auto-detected numeric column.");
   lines.push("");
-  lines.push(...unsupervisedPrelude());
+  lines.push(...unsupervisedPrelude(dataset));
   lines.push(KMEANS_HELPERS);
   lines.push("");
   lines.push(`const K = ${k};`);
@@ -2105,7 +2148,7 @@ function buildDensityEstimationCode(node: BuilderNodeData, dataset: DatasetLike)
   lines.push("// Unsupervised — fits a density model over ALL rows (anomalies are assumed rare, per the");
   lines.push("// standard anomaly-detection convention), then flags the lowest-density tail as anomalies.");
   lines.push("");
-  lines.push(...unsupervisedPrelude());
+  lines.push(...unsupervisedPrelude(dataset));
   lines.push(DENSITY_HELPERS);
   lines.push("");
   lines.push(`const METHOD = ${JSON.stringify(method)};`);
@@ -2210,8 +2253,17 @@ export function generateClassicalCode(
   }
 
   const configuredTargets = collectConfiguredTargets(nodes);
-  const effectiveDataset: DatasetLike =
-    configuredTargets.length > 0 ? { ...dataset, targetColumn: configuredTargets[0] } : dataset;
+  // No Output node needed for classical ML (unlike the NN path) — so when none is configured,
+  // prefer the Schema Editor's saved "target" role over blindly falling back to "last column."
+  // A real value-add, not cosmetic: without this, a dataset whose mlSchema clearly marks a target
+  // still trained against whatever column happens to be last, silently ignoring the saved intent.
+  const mlSchemaTarget = dataset.mlSchema?.roles.find((r) => r.role === "target")?.name;
+  const resolvedTargetColumn = configuredTargets.length > 0 ? configuredTargets[0] : mlSchemaTarget;
+  const targetColumnSource: DatasetLike["targetColumnSource"] | undefined =
+    configuredTargets.length > 0 ? "output-node" : mlSchemaTarget ? "mlSchema" : undefined;
+  const effectiveDataset: DatasetLike = resolvedTargetColumn
+    ? { ...dataset, targetColumn: resolvedTargetColumn, targetColumnSource }
+    : dataset;
   const multiTargetWarning =
     configuredTargets.length > 1
       ? [

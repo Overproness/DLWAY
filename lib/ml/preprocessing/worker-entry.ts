@@ -9,6 +9,7 @@ import { PipelineRunner } from "./pipeline";
 import { deserializeDataFrame, serializeDataFrame, getTransferables } from "./types";
 import { bridgeToDataFrame } from "./dataframeBridge";
 import { inferSchema } from "./schemaInference";
+import { requireTransform } from "./registry";
 import type { WorkerRequest, WorkerResponse } from "./workerProtocol";
 
 function postWorkerMessage(message: WorkerResponse, transfer?: Transferable[]): void {
@@ -22,10 +23,20 @@ tf.setBackend("cpu").catch(() => {});
 // Expose tf on globalThis so workerRequired transforms can access it
 (globalThis as Record<string, unknown>)["tf"] = tf;
 
-// Also expose @huggingface/transformers if available
-import("@huggingface/transformers")
-  .then(hf => { (globalThis as Record<string, unknown>)["HF"] = hf; })
-  .catch(() => {});
+// NOTE: this file deliberately does NOT eagerly import("@huggingface/transformers") at module
+// top level. An earlier version did (to pre-warm globalThis.HF as a cache) — live-verification
+// of the worker-dispatch feature below found that this eager top-level dynamic import crashes
+// the ENTIRE worker before "ready" is ever posted: onnxruntime-web (a transitive dependency of
+// @huggingface/transformers, used for its own environment/threading detection) references a bare
+// `window` at module-evaluation time with no `typeof` guard, and in this Turbopack dev build a
+// top-level dynamic import's chunk graph is evaluated eagerly as part of the worker's own boot
+// sequence — not deferred the way a runtime-triggered dynamic import is — so the resulting
+// ReferenceError happens synchronously during that eager evaluation, before this file's own
+// `.catch()` (attached to the returned promise) ever gets a chance to run. The pre-warm was pure
+// optimization, not a correctness requirement: sentence-embed.ts (the only real consumer) already
+// does its own lazy `await import("@huggingface/transformers").catch(() => null)` the first time
+// it actually runs, checking `globalThis.HF` first only as an opportunistic cache. Removing the
+// eager import here trades that one-time cache for a worker that actually boots.
 
 postWorkerMessage({ type: "ready" });
 
@@ -61,6 +72,24 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       const fittedState = fitted.fittedStates[msg.step.id];
       const response: WorkerResponse = { type: "fitted-step", id, fittedState };
       postWorkerMessage(response);
+    } else if (msg.type === "run-transform-step") {
+      // Calls the transform's OWN fitTransform/fitAsync directly — the same call graphRunner.ts's
+      // own main-thread branch makes — not PipelineRunner, whose pipeline-level fitTransform
+      // treats an assertion failure as a logged warning rather than something the caller can act
+      // on. Off the main thread, this is exactly what makes a workerRequired transform's
+      // `workerRequired: true` claim genuinely true rather than a dead flag.
+      const df = deserializeDataFrame(msg.dataFrame);
+      const transform = requireTransform(msg.transformId);
+      const { result } = transform.fitAsync
+        ? await transform.fitAsync(df, msg.params as never)
+        : transform.fitTransform(df, msg.params as never);
+      const outSdf = serializeDataFrame(result.df);
+      const response: WorkerResponse = {
+        type: "transform-step-result",
+        id,
+        data: { dataFrame: outSdf, diagnostics: result.diagnostics, assertionPassed: result.assertionPassed },
+      };
+      postWorkerMessage(response, getTransferables(outSdf));
     } else if (msg.type === "infer-schema") {
       const schema = inferSchema(
         msg.datasetId,

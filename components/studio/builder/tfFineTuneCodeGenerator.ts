@@ -15,6 +15,7 @@
 // worker to know how to look up an arbitrary saved model by name.
 
 import type { ModelArtifactFile } from "@/lib/ml/modelArtifact";
+import type { DataHubCell } from "@/lib/dataHub/types";
 
 export interface TFFineTuneOptions {
   /** Input columns, in order — must all be present in the target dataset. Defaults to the base model's own featureNames. */
@@ -34,12 +35,12 @@ export interface TFFineTuneOptions {
 
 export interface TabularDatasetInput {
   headers: string[];
-  rows: (string | number)[][];
+  rows: DataHubCell[][];
 }
 
-function toRecords(dataset: TabularDatasetInput): Record<string, string | number>[] {
+function toRecords(dataset: TabularDatasetInput): Record<string, DataHubCell>[] {
   return dataset.rows.map((row) => {
-    const rec: Record<string, string | number> = {};
+    const rec: Record<string, DataHubCell> = {};
     dataset.headers.forEach((h, i) => {
       rec[h] = row[i];
     });
@@ -49,11 +50,11 @@ function toRecords(dataset: TabularDatasetInput): Record<string, string | number
 
 /** Slims the embedded dataset literal down to just the columns the generated code actually reads. */
 function projectColumns(
-  records: Record<string, string | number>[],
+  records: Record<string, DataHubCell>[],
   columns: string[],
-): Record<string, string | number>[] {
+): Record<string, DataHubCell>[] {
   return records.map((rec) => {
-    const out: Record<string, string | number> = {};
+    const out: Record<string, DataHubCell> = {};
     columns.forEach((c) => {
       out[c] = rec[c] ?? "";
     });

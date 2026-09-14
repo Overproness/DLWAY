@@ -1,6 +1,8 @@
+import type { DataHubCell } from "@/lib/dataHub/types";
+
 export interface ParsedTable {
   headers: string[];
-  rows: (string | number)[][];
+  rows: DataHubCell[][];
 }
 
 /**

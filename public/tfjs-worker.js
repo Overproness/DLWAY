@@ -321,11 +321,85 @@ async function dlwayLoadMediaBlob(key) {
   return handle.getFile();
 }
 
+// ── Per-project content-hash resolution (ingest Stage 4, 2026-09-09) ───────────────────────
+// DataHub.tsx's ingest now stores media blobs via chunk 3's putBlob (lib/dataHub/storage/opfs.ts)
+// — a real, per-project content hash under dlway/projects/<projectId>/blobs/<uuid>, tracked in
+// the shared "dlway-studio" IndexedDB database's `blobs` store (keyPath [projectId, hash]) —
+// instead of the flat dlway-datasets/<key> layout above. This worker can't import that TS
+// module (classic Workers can't import app source), so this is a deliberate, minimal, read-only
+// hand-port of opfs.ts's own resolveRow/getBlobByHash: same two lookups (a tracked per-project
+// row, or a "legacy-<opfsKey>" placeholder), same fall-through-to-flat-key behavior for anything
+// that matches neither shape (media_ref values written before this wiring existed). Keep this in
+// sync with opfs.ts's resolveRow if that logic ever changes; it deliberately never creates the
+// database or its stores (onupgradeneeded is a no-op) — the main thread owns that schema.
+const DLWAY_STUDIO_DB_NAME = "dlway-studio";
+const DLWAY_LEGACY_BLOB_HASH_PREFIX = "legacy-";
+
+function dlwayOpenStudioDbReadOnly() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DLWAY_STUDIO_DB_NAME);
+    req.onupgradeneeded = () => {
+      // Reaching here means the real database (owned by the main thread's lib/idb/schema.ts)
+      // doesn't exist yet — nothing to resolve, and this worker must never define its own
+      // stores. Left empty; the lookup below fails closed to the legacy flat-key path instead.
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function dlwayGetBlobRow(projectId, hash) {
+  const db = await dlwayOpenStudioDbReadOnly();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction("blobs", "readonly");
+      const req = tx.objectStore("blobs").get([projectId, hash]);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+/** Resolves a media_ref that may be a real per-project content hash, a "legacy-<opfsKey>"
+ *  placeholder, or (for anything ingested before this wiring) a raw flat OPFS key matching
+ *  neither shape — mirroring cursor.ts's own "try the per-project resolver, fall back to the
+ *  flat one" pattern for the identical reason: every shape stays readable, nothing needs
+ *  migrating. self.__dlwayProjectId is set by CodeEditor.tsx's runTFJSCode preamble, the same
+ *  mechanism __dlwayDataSourceToken already uses to reach this worker. */
+async function dlwayResolveMediaBlob(ref) {
+  const projectId = self.__dlwayProjectId;
+  if (projectId) {
+    try {
+      const row = await dlwayGetBlobRow(projectId, ref);
+      if (row) {
+        if (row.legacy) {
+          return dlwayLoadMediaBlob(row.opfsKey);
+        }
+        const opfsRoot = await navigator.storage.getDirectory();
+        const dlwayDir = await opfsRoot.getDirectoryHandle("dlway");
+        const projectsDir = await dlwayDir.getDirectoryHandle("projects");
+        const projectDir = await projectsDir.getDirectoryHandle(projectId);
+        const blobsDir = await projectDir.getDirectoryHandle("blobs");
+        const handle = await blobsDir.getFileHandle(row.opfsKey);
+        return await handle.getFile();
+      }
+    } catch {
+      // Falls through to the legacy flat lookup below.
+    }
+  }
+  const legacyKey = ref.startsWith(DLWAY_LEGACY_BLOB_HASH_PREFIX)
+    ? ref.slice(DLWAY_LEGACY_BLOB_HASH_PREFIX.length)
+    : ref;
+  return dlwayLoadMediaBlob(legacyKey);
+}
+
 /** Decodes a manifest row's media_ref into a [height, width, channels] float32 tensor in [0,1],
  *  ready to tf.stack() into a training batch. createImageBitmap/OffscreenCanvas are available in
  *  this classic Worker the same as on the main thread — no DOM/document access needed. */
 async function dlwayLoadImageTensor(mediaKey, height, width, channels) {
-  const file = await dlwayLoadMediaBlob(mediaKey);
+  const file = await dlwayResolveMediaBlob(mediaKey);
   const bitmap = await createImageBitmap(file);
   const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
   const ctx = canvas.getContext("2d");

@@ -77,6 +77,7 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { toast } from "sonner";
+import { useJobStore } from "@/lib/jobs/jobStore";
 import { useTheme } from "@/hooks/use-theme";
 import { LogoMark } from "@/components/brand/Logo";
 import { CopilotPanel } from "@/components/studio/CopilotPanel";
@@ -1534,6 +1535,7 @@ export function CodeEditorView({
   const [projectOpened, setProjectOpened] = useState(false);
   const [projectName, setProjectName] = useState("my-project");
   const [currentProjectId, setCurrentProjectId] = useState<string | null>(null);
+  const enqueueGcJob = useJobStore((s) => s.enqueue);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // Real directory handle from the File System Access API (null = in-memory project)
@@ -1986,6 +1988,13 @@ export function CodeEditorView({
       activeFile,
       expandedFolders,
     });
+    // Reconciles chunk 3's per-project blobs/ directory (the one applyRecipe's transform outputs
+    // and any other putBlob-backed writes land in) in the background — closing isn't deleting, so
+    // this only removes blobs that already lost every reference, never anything still in use.
+    // Best-effort and silent: closeProject shouldn't surface storage-cleanup errors to the user.
+    if (currentProjectId) {
+      enqueueGcJob({ projectId: currentProjectId, kind: "gc", title: "Reconcile transform storage on close", input: {} });
+    }
     // Reset all project state
     setProjectOpened(false);
     setCurrentProjectId(null);
@@ -2003,6 +2012,7 @@ export function CodeEditorView({
   }, [
     activeFile,
     currentProjectId,
+    enqueueGcJob,
     expandedFolders,
     fileTree,
     openTabs,
@@ -3328,6 +3338,11 @@ export function CodeEditorView({
       // rides along with this in-memory run request; generated files never store it.
       const dataSourceToken = activeSource?.databaseToken || "";
 
+      // globalThis.__dlwayProjectId rides along the same way __dlwayDataSourceToken already
+      // does — tfjs-worker.js's dlwayResolveMediaBlob (Stage 4 of the ingest rewire) needs the
+      // active project id to resolve a real per-project content hash, and the worker has no
+      // other way to learn it (it can't import project-store.ts).
+      const activeProjectId = getActiveProjectId() ?? "";
       const preamble = sharedDataset
         ? [
             `// === hubData preamble — Data Hub: ${sharedDataset.name} ===`,
@@ -3338,9 +3353,10 @@ export function CodeEditorView({
             `const dataSourceToken = ${JSON.stringify(dataSourceToken)};`,
             `const dataServerDatasetId = ${JSON.stringify(activeSource?.serverDatasetId || "")};`,
             `globalThis.__dlwayDataSourceToken = dataSourceToken;`,
+            `globalThis.__dlwayProjectId = ${JSON.stringify(activeProjectId)};`,
             "",
           ].join("\n")
-        : `const hubData = [];\nconst dataHeaders = [];\nconst dataName = "";\nconst dataQueryBacked = false;\nconst dataSourceToken = "";\nconst dataServerDatasetId = "";\nglobalThis.__dlwayDataSourceToken = "";\n\n`;
+        : `const hubData = [];\nconst dataHeaders = [];\nconst dataName = "";\nconst dataQueryBacked = false;\nconst dataSourceToken = "";\nconst dataServerDatasetId = "";\nglobalThis.__dlwayDataSourceToken = "";\nglobalThis.__dlwayProjectId = ${JSON.stringify(activeProjectId)};\n\n`;
       const fullCode = preamble + bundledCode;
 
       if (sharedDataset) {

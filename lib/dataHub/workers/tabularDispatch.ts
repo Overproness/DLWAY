@@ -1,4 +1,4 @@
-import { parseCSV, parseTSV, parseDelimited } from "../parse/csv";
+import { parseDelimited } from "../parse/csv";
 import { parseJSONTable } from "../parse/json";
 import { parseJSONL } from "../parse/jsonl";
 import { parseXMLTable } from "../parse/xml";
@@ -10,16 +10,23 @@ import { parseGeoJSON } from "../parse/geojson";
 import { parseTopoJSON } from "../parse/topojson";
 import type { ParsedTableResult } from "./protocol";
 
-/** Pure dispatch table — the worker entry is just a thin postMessage wrapper around this. */
+/** Pure dispatch table — the worker entry is just a thin postMessage wrapper around this.
+ *  `hasHeaderRow`/`inferTypes`/`quoteChar` apply to csv/tsv/psv only (the three delimited
+ *  formats) — every other formatId ignores them, matching how `delimiter` itself was already
+ *  psv-only before this. `encoding` isn't accepted here at all — it's a file-READING concept
+ *  (which byte-decoding to use before any text ever reaches a parser), applied by the caller
+ *  before this function is ever called, not something a parser dispatching on already-decoded
+ *  text has any use for. */
 export function dispatchTabularParse(
   formatId: string,
   text: string,
-  options?: { delimiter?: string; recordPath?: string; fileName?: string },
+  options?: { delimiter?: string; recordPath?: string; fileName?: string; hasHeaderRow?: boolean; inferTypes?: boolean; quoteChar?: string | null },
 ): ParsedTableResult {
   const fileName = options?.fileName ?? formatId;
-  if (formatId === "csv") return { kind: "tabular", ...parseCSV(text) };
-  if (formatId === "tsv") return { kind: "tabular", ...parseTSV(text) };
-  if (formatId === "psv") return { kind: "tabular", ...parseDelimited(text, options?.delimiter ?? "|") };
+  const delimitedOptions = { hasHeaderRow: options?.hasHeaderRow, inferTypes: options?.inferTypes, quoteChar: options?.quoteChar };
+  if (formatId === "csv") return { kind: "tabular", ...parseDelimited(text, options?.delimiter ?? ",", delimitedOptions) };
+  if (formatId === "tsv") return { kind: "tabular", ...parseDelimited(text, options?.delimiter ?? "\t", delimitedOptions) };
+  if (formatId === "psv") return { kind: "tabular", ...parseDelimited(text, options?.delimiter ?? "|", delimitedOptions) };
   if (formatId === "json") return { kind: "tabular", ...parseJSONTable(text) };
   if (formatId === "jsonl") return { kind: "tabular", ...parseJSONL(text) };
   if (formatId === "xml") return { kind: "tabular", ...parseXMLTable(text, options?.recordPath) };

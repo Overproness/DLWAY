@@ -11,7 +11,7 @@ function coerceCell(raw: string): string | number {
 
 /**
  * Quote-aware tokenizer: splits delimited text into rows of raw string cells.
- * Handles `""` escapes and quoted fields containing the delimiter or embedded newlines.
+ * Handles doubled-quote escapes and quoted fields containing the delimiter or embedded newlines.
  *
  * Same state machine as a naive char-by-char scanner (identical branches, in
  * the same order, on the same conditions) — the difference is purely in how
@@ -21,8 +21,13 @@ function coerceCell(raw: string): string | number {
  * characters) and only materializes a substring via `slice` at each
  * boundary (delimiter/quote-toggle/CR/LF), so a run of N plain characters
  * costs one slice instead of N concatenations.
+ *
+ * `quoteChar` defaults to `"` (the original, only-ever behavior) — pass a different single
+ * character (e.g. `'`) for a real quote-character override, or `null` to disable quote-handling
+ * entirely (every character, `"` included, is treated as plain content — for a source that never
+ * quotes fields and happens to use `"` literally inside a value).
  */
-export function tokenizeDelimited(text: string, delimiter: string): string[][] {
+export function tokenizeDelimited(text: string, delimiter: string, quoteChar: string | null = '"'): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";
@@ -48,10 +53,10 @@ export function tokenizeDelimited(text: string, delimiter: string): string[][] {
   while (i < n) {
     const ch = text[i];
     if (inQuotes) {
-      if (ch === '"') {
+      if (ch === quoteChar) {
         flushSeg();
-        if (text[i + 1] === '"') {
-          field += '"';
+        if (text[i + 1] === quoteChar) {
+          field += quoteChar;
           i += 2;
           segStart = i;
           continue;
@@ -70,7 +75,7 @@ export function tokenizeDelimited(text: string, delimiter: string): string[][] {
     // — field === "" alone isn't enough to prove that (there can be an
     // unflushed run already sitting in [segStart, i) with field still "");
     // i === segStart confirms nothing has been scanned into this field yet.
-    if (ch === '"' && field === "" && i === segStart) {
+    if (quoteChar !== null && ch === quoteChar && field === "" && i === segStart) {
       inQuotes = true;
       i++;
       segStart = i;
@@ -112,16 +117,34 @@ export function tokenizeDelimited(text: string, delimiter: string): string[][] {
   return rows;
 }
 
-export function parseDelimited(text: string, delimiter: string = ","): ParsedTable {
-  const rows = tokenizeDelimited(text, delimiter);
+/** Real overrides for the Add Data wizard's own parse-options step (design artboard 6a) — see
+ *  previewDelimited.ts's DelimitedPreviewOptions, which this mirrors exactly. All default to
+ *  today's original, always-on behavior (a header row, always coerce numeric-looking cells, a `"`
+ *  quote character), so every existing caller (cursor.ts, the worker dispatch's own default path)
+ *  is byte-for-byte unaffected unless it explicitly opts into an override. */
+export interface DelimitedParseOptions {
+  hasHeaderRow?: boolean;
+  inferTypes?: boolean;
+  /** `null` disables quote-handling entirely — see tokenizeDelimited's own doc comment. */
+  quoteChar?: string | null;
+}
+
+export function parseDelimited(text: string, delimiter: string = ",", options?: DelimitedParseOptions): ParsedTable {
+  const rows = tokenizeDelimited(text, delimiter, options?.quoteChar === undefined ? '"' : options.quoteChar);
   if (!rows.length) return { headers: [], rows: [] };
-  const headers = rows[0].map((h) => h.trim());
-  // Indexed loop instead of rows.slice(1).map(...) — skips allocating a
+  const hasHeaderRow = options?.hasHeaderRow ?? true;
+  const inferTypes = options?.inferTypes ?? true;
+  const headers = hasHeaderRow ? rows[0].map((h) => h.trim()) : rows[0].map((_, i) => `column_${i + 1}`);
+  const dataRowsSource = hasHeaderRow ? rows.slice(1) : rows;
+  // Indexed loop instead of dataRowsSource.map(...) — skips allocating a
   // throwaway copy of the (potentially large) row-reference array before
   // mapping it.
-  const dataRows: (string | number)[][] = new Array(rows.length - 1);
-  for (let i = 1; i < rows.length; i++) {
-    dataRows[i - 1] = rows[i].map((cell) => coerceCell(cell.trim()));
+  const dataRows: (string | number)[][] = new Array(dataRowsSource.length);
+  for (let i = 0; i < dataRowsSource.length; i++) {
+    dataRows[i] = dataRowsSource[i].map((cell) => {
+      const trimmed = cell.trim();
+      return inferTypes ? coerceCell(trimmed) : trimmed;
+    });
   }
   return { headers, rows: dataRows };
 }
@@ -131,10 +154,10 @@ export function parseDelimitedRows(text: string, delimiter: string = ","): (stri
   return tokenizeDelimited(text, delimiter).map((r) => r.map((cell) => coerceCell(cell.trim())));
 }
 
-export function parseCSV(text: string): ParsedTable {
-  return parseDelimited(text, ",");
+export function parseCSV(text: string, options?: DelimitedParseOptions): ParsedTable {
+  return parseDelimited(text, ",", options);
 }
 
-export function parseTSV(text: string): ParsedTable {
-  return parseDelimited(text, "\t");
+export function parseTSV(text: string, options?: DelimitedParseOptions): ParsedTable {
+  return parseDelimited(text, "\t", options);
 }

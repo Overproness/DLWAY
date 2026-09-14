@@ -2,6 +2,8 @@
 // table preview. Runs on the same in-memory sample already loaded for the
 // table preview — no re-parsing, no worker round-trip.
 
+import type { DataHubCell } from "./types";
+
 export type ColumnKind = "numeric" | "categorical" | "boolean" | "empty";
 
 export interface NumericSummary {
@@ -30,14 +32,20 @@ export interface ColumnProfile {
 
 const MISSING_VALUES = new Set(["", "null", "nan", "n/a", "na", "undefined", "-"]);
 
-function isMissing(v: string | number): boolean {
+function isMissing(v: DataHubCell): boolean {
   if (v === null || v === undefined) return true;
   if (typeof v === "number") return Number.isNaN(v);
+  // A real boolean is a present value, not missing — falls through to MISSING_VALUES (a plain
+  // string lookup) otherwise, which would throw calling .trim() on a non-string.
+  if (typeof v === "boolean") return false;
   return MISSING_VALUES.has(v.trim().toLowerCase());
 }
 
-function toNumber(v: string | number): number | null {
+function toNumber(v: DataHubCell): number | null {
   if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  // A real boolean isn't a number to average/histogram — same treatment as the "true"/"false"
+  // *string* case already got below (falls through to the categorical/boolean-kind branch).
+  if (v === null || typeof v === "boolean") return null;
   const trimmed = v.trim();
   if (trimmed === "") return null;
   const n = Number(trimmed);
@@ -81,7 +89,7 @@ function formatNum(n: number): string {
 /** Profiles a single column. Samples at most `sampleSize` rows for speed on large previews. */
 export function profileColumn(
   header: string,
-  values: (string | number)[],
+  values: DataHubCell[],
   sampleSize = 2000,
 ): ColumnProfile {
   const sample = values.length > sampleSize ? values.slice(0, sampleSize) : values;
@@ -140,9 +148,12 @@ export function profileColumn(
   };
 }
 
-export function profileTable(headers: string[], rows: (string | number)[][], sampleSize = 2000): ColumnProfile[] {
+export function profileTable(headers: string[], rows: DataHubCell[][], sampleSize = 2000): ColumnProfile[] {
   return headers.map((header, colIdx) => {
-    const values = rows.map((row) => row[colIdx] ?? "");
+    // A ragged row (shorter than headers) yields undefined here — normalized to an explicit null
+    // so isMissing/toNumber (which both understand null directly now) see a real missing value
+    // instead of relying on the string "" coincidentally already being in MISSING_VALUES.
+    const values = rows.map((row) => row[colIdx] ?? null);
     return profileColumn(header, values, sampleSize);
   });
 }

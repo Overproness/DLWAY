@@ -3,11 +3,11 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import type { PreprocessingPipeline, DataFrame, PipelineStep } from "../lib/ml/preprocessing/types";
 import { serializeDataFrame, deserializeDataFrame, getTransferables } from "../lib/ml/preprocessing/types";
 import type { DatasetSchema } from "../lib/ml/preprocessing/columnSchema";
-import type { WorkerRequest, WorkerResponse, WorkerResultData } from "../lib/ml/preprocessing/workerProtocol";
+import type { WorkerRequest, WorkerResponse, WorkerResultData, TransformStepResultData } from "../lib/ml/preprocessing/workerProtocol";
 import { usePrepFlowStore } from "../lib/ml/preprocessing/prepFlowStore";
 
 type SchemaInferenceResult = { schema: DatasetSchema; frame: DataFrame };
-type PendingResult = WorkerResultData | SchemaInferenceResult;
+type PendingResult = WorkerResultData | SchemaInferenceResult | TransformStepResultData;
 type PendingEntry = { resolve: (d: PendingResult) => void; reject: (e: Error) => void };
 
 export function usePreprocessingWorker() {
@@ -41,6 +41,9 @@ export function usePreprocessingWorker() {
           entry.resolve({ schema: msg.schema, frame: deserializeDataFrame(msg.frame) });
           pendingRef.current.delete(msg.id);
         }
+      } else if (msg.type === "transform-step-result") {
+        pendingRef.current.get(msg.id)?.resolve(msg.data);
+        pendingRef.current.delete(msg.id);
       } else if (msg.type === "error") {
         pendingRef.current.get(msg.id)?.reject(new Error(msg.text));
         pendingRef.current.delete(msg.id);
@@ -95,6 +98,17 @@ export function usePreprocessingWorker() {
     }, [send],
   );
 
+  // Runs ONE transform (not a whole pipeline) off the main thread — the piece that makes a
+  // workerRequired:true transform's own claim genuinely true. See workerProtocol.ts's own
+  // "run-transform-step" comment for why this calls the transform directly rather than routing
+  // through fitTransform/fitStep's PipelineRunner-based paths.
+  const runTransformStep = useCallback(
+    (transformId: string, df: DataFrame, params: Record<string, unknown>): Promise<TransformStepResultData> => {
+      const sdf = serializeDataFrame(df);
+      return send({ type: "run-transform-step", transformId, params, dataFrame: sdf }, getTransferables(sdf) as Transferable[]) as Promise<TransformStepResultData>;
+    }, [send],
+  );
+
   const inferDatasetSchema = useCallback(
     (
       datasetId: string,
@@ -121,5 +135,5 @@ export function usePreprocessingWorker() {
     pendingRef.current.delete(id);
   }, []);
 
-  return { ready, fitTransform, transformOnly, fitStep, inferSchema: inferDatasetSchema, cancel };
+  return { ready, fitTransform, transformOnly, fitStep, runTransformStep, inferSchema: inferDatasetSchema, cancel };
 }
