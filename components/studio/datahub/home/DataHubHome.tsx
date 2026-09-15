@@ -8,8 +8,8 @@
 // reversible soft delete, with "Delete forever" only reachable from inside it. Quality is the
 // cached profile's non-missing share; Re-profile enqueues real profile jobs.
 //
-// Two bulk actions from 16a have no backend in this app and are shown disabled with a reason:
-// Share (datasets are private to this browser profile) and Archive (Delete already moves to Trash).
+// 16a's Share is "Export bundle" here: datasets live in this browser, so sharing means a portable
+// .dlway file (lib/dataHub/bundle) that any DLWAY project can import.
 
 import { useCallback, useEffect, useMemo, useState, type DragEvent, type ReactNode } from "react";
 import { Check, ChevronDown, LayoutGrid, List, Loader2, MoreHorizontal, Search, X } from "lucide-react";
@@ -21,6 +21,9 @@ import { getStorageEstimate, type StorageEstimate } from "@/lib/dataHub/quota";
 import { checkKaggleUpdate, type KaggleUpdateStatus } from "@/lib/dataHub/kaggleSync";
 import { useAccountStore } from "@/lib/account-store";
 import type { Dataset, DatasetVersion } from "@/lib/dataHub/model/types";
+import { ExportBundleDialog } from "../bundle/ExportBundleDialog";
+import { CHROMIUM_NOTICE, canUseFolderAccess, findFile, getProjectFolder } from "@/lib/dataHub/bundle/projectFolder";
+import { enqueueArchiveJob } from "@/lib/jobs/handlers/archive";
 import {
   listSmartCollections,
   saveSmartCollection,
@@ -50,7 +53,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
-import { Dot, HubButton, Kbd, Pill, Tag, TypeBadge, hubSelectClass } from "../ui/hub";
+import { Callout, Dot, HubButton, Kbd, Pill, Tag, TypeBadge, hubSelectClass } from "../ui/hub";
 import { formatBytes, formatRelativeTime } from "../ui/format";
 import {
   MODALITY_BADGE,
@@ -71,6 +74,7 @@ type LibraryView =
   | { kind: "origin"; origin: Dataset["origin"] }
   | { kind: "tag"; name: string }
   | { kind: "smart"; id: string }
+  | { kind: "archived" }
   | { kind: "trash" };
 
 type SortKey = "recent" | "name" | "size" | "quality";
@@ -140,6 +144,7 @@ export function DataHubHome(props: DataHubHomeProps) {
   const [smartCollections, setSmartCollections] = useState<SmartCollectionDef[]>([]);
   const [kaggleUpdate, setKaggleUpdate] = useState<Record<string, KaggleUpdateStatus | "checking">>({});
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [exportIds, setExportIds] = useState<string[] | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [draggedIds, setDraggedIds] = useState<string[] | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
@@ -201,7 +206,8 @@ export function DataHubHome(props: DataHubHomeProps) {
     };
   }, [datasetOrder, datasets, versions, finishedProfileJobs]);
 
-  const activeIds = useMemo(() => datasetOrder.filter((id) => datasets[id] && !datasets[id].deletedAt), [datasetOrder, datasets]);
+  const activeIds = useMemo(() => datasetOrder.filter((id) => datasets[id] && !datasets[id].deletedAt && !datasets[id].archivedAt), [datasetOrder, datasets]);
+  const archivedIds = useMemo(() => datasetOrder.filter((id) => datasets[id] && !datasets[id].deletedAt && datasets[id].archivedAt), [datasetOrder, datasets]);
   const trashedIds = useMemo(() => datasetOrder.filter((id) => datasets[id]?.deletedAt), [datasetOrder, datasets]);
 
   const tagNames = useMemo(() => {
@@ -239,7 +245,7 @@ export function DataHubHome(props: DataHubHomeProps) {
   const originCount = useCallback((origin: Dataset["origin"]) => activeIds.filter((id) => datasets[id].origin === origin).length, [activeIds, datasets]);
 
   const rows = useMemo(() => {
-    let ids = view.kind === "trash" ? trashedIds : activeIds;
+    let ids = view.kind === "trash" ? trashedIds : view.kind === "archived" ? archivedIds : activeIds;
     if (view.kind === "origin") ids = ids.filter((id) => datasets[id].origin === view.origin);
     if (view.kind === "tag") ids = ids.filter((id) => datasets[id].tags?.includes(view.name));
     if (view.kind === "smart") {
@@ -268,16 +274,16 @@ export function DataHubHome(props: DataHubHomeProps) {
     else if (sortKey === "quality") sorted.sort((a, b) => (quality[b.id] ?? -1) - (quality[a.id] ?? -1));
     else sorted.sort((a, b) => b.updatedAt - a.updatedAt);
     return sorted;
-  }, [view, trashedIds, activeIds, datasets, versions, modality, search, sortKey, quality, smartMatches]);
+  }, [view, trashedIds, archivedIds, activeIds, datasets, versions, modality, search, sortKey, quality, smartMatches]);
 
   const modalityCounts = useMemo(() => {
     const counts = new Map<Modality, number>();
-    for (const id of view.kind === "trash" ? trashedIds : activeIds) {
+    for (const id of view.kind === "trash" ? trashedIds : view.kind === "archived" ? archivedIds : activeIds) {
       const m = modalityOf(datasets[id], versions[datasets[id].currentVersionId]);
       counts.set(m, (counts.get(m) ?? 0) + 1);
     }
     return counts;
-  }, [view, trashedIds, activeIds, datasets, versions]);
+  }, [view, trashedIds, archivedIds, activeIds, datasets, versions]);
 
   const totalBytes = useMemo(
     () => activeIds.reduce((sum, id) => sum + (versions[datasets[id].currentVersionId]?.stats.totalBytes ?? 0), 0),
@@ -363,6 +369,75 @@ export function DataHubHome(props: DataHubHomeProps) {
     [trashDataset],
   );
 
+  const [archiveError, setArchiveError] = useState<string | null>(null);
+  const setDatasetArchiveState = useDatasetStore((s) => s.setArchiveState);
+
+  /** Hides datasets from the library — the cheap, all-browsers part of Archive. */
+  const archiveIds = useCallback(
+    async (ids: string[]) => {
+      for (const id of ids) if (datasets[id] && !datasets[id].archivedAt) await setDatasetArchiveState(id, { archivedAt: Date.now() });
+      setSelected((prev) => new Set([...prev].filter((id) => !ids.includes(id))));
+    },
+    [datasets, setDatasetArchiveState],
+  );
+
+  const unarchiveIds = useCallback(
+    async (ids: string[]) => {
+      for (const id of ids) if (datasets[id] && !datasets[id].archive) await setDatasetArchiveState(id, null);
+      setSelected((prev) => new Set([...prev].filter((id) => !ids.includes(id))));
+    },
+    [datasets, setDatasetArchiveState],
+  );
+
+  // Both run inside the click: folder permission and file pickers need the user gesture.
+  const moveFilesToDisk = async (ids: string[]) => {
+    setArchiveError(null);
+    if (!projectId) return;
+    try {
+      const folder = await getProjectFolder(projectId, { prompt: true });
+      if (!folder) return setArchiveError("DLWAY needs access to the project folder to move files there.");
+      for (const id of ids) {
+        const d = datasets[id];
+        if (!d || d.archive) continue;
+        if (!d.archivedAt) await setDatasetArchiveState(id, { archivedAt: Date.now() });
+        enqueueArchiveJob(projectId, { action: "offload", datasetId: id, datasetName: d.name }, folder);
+      }
+      setSelected(new Set());
+      onOpenJobs();
+    } catch (err) {
+      setArchiveError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const restoreFiles = async (ids: string[]) => {
+    setArchiveError(null);
+    if (!projectId) return;
+    try {
+      const folder = await getProjectFolder(projectId, { prompt: true });
+      if (!folder) return setArchiveError("DLWAY needs access to the project folder to restore archived files.");
+      for (const id of ids) {
+        const d = datasets[id];
+        if (!d?.archive) continue;
+        let file: File | undefined;
+        if (!(await findFile(folder, d.archive.bundlePath))) {
+          const picker = (window as Window & { showOpenFilePicker?: (o: object) => Promise<FileSystemFileHandle[]> }).showOpenFilePicker;
+          if (!picker) return setArchiveError(`${d.name}'s archive isn't at ${d.archive.bundlePath}.`);
+          try {
+            const [handle] = await picker({ types: [{ description: `Archive of ${d.name}`, accept: { "application/zip": [".dlway"] } }] });
+            file = await handle.getFile();
+          } catch {
+            return setArchiveError(`${d.name}'s archive isn't at ${d.archive.bundlePath}. Pick the .dlway file to restore it.`);
+          }
+        }
+        enqueueArchiveJob(projectId, { action: "restore", datasetId: id, datasetName: d.name }, folder, file);
+      }
+      setSelected(new Set());
+      onOpenJobs();
+    } catch (err) {
+      setArchiveError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const restoreIds = useCallback(
     async (ids: string[]) => {
       for (const id of ids) await restoreDataset(id);
@@ -421,7 +496,7 @@ export function DataHubHome(props: DataHubHomeProps) {
     );
   }
 
-  if (activeIds.length === 0 && view.kind !== "trash") {
+  if (activeIds.length === 0 && archivedIds.length === 0 && view.kind !== "trash") {
     return <FirstRun {...props} trashedCount={trashedIds.length} onViewTrash={() => switchView({ kind: "trash" })} loadingSample={loadingSample} onSample={handleSample} />;
   }
 
@@ -432,12 +507,19 @@ export function DataHubHome(props: DataHubHomeProps) {
         ? view.name
         : view.kind === "smart"
           ? (smartCollections.find((s) => s.id === view.id)?.name ?? "Smart collection")
-          : view.kind === "origin"
+          : view.kind === "archived"
+            ? "Archived"
+            : view.kind === "origin"
             ? view.origin === "kaggle_import"
               ? "Kaggle"
-              : "Uploads"
+              : view.origin === "huggingface"
+                ? "Hugging Face"
+                : "Uploads"
             : "DataHub";
   const inTrash = view.kind === "trash";
+  const inArchived = view.kind === "archived";
+  const folderAccess = canUseFolderAccess();
+  const offloadedBytes = archivedIds.reduce((sum, id) => sum + (datasets[id].archive?.bytes ?? 0), 0);
   const selectedIds = [...selected];
 
   return (
@@ -456,6 +538,30 @@ export function DataHubHome(props: DataHubHomeProps) {
                 Delete forever
               </HubButton>
             </>
+          ) : inArchived ? (
+            <>
+              <HubButton variant="outline" size="sm" disabled={!selectedIds.some((id) => datasets[id] && !datasets[id].archive)} title="Show in the library again" onClick={() => void unarchiveIds(selectedIds)}>
+                Unarchive
+              </HubButton>
+              <HubButton
+                variant="outline"
+                size="sm"
+                disabled={!folderAccess || !selectedIds.some((id) => datasets[id] && !datasets[id].archive)}
+                title={folderAccess ? "Move their files from browser storage into the project folder" : CHROMIUM_NOTICE}
+                onClick={() => void moveFilesToDisk(selectedIds)}
+              >
+                Move files to disk
+              </HubButton>
+              <HubButton
+                variant="outline"
+                size="sm"
+                disabled={!folderAccess || !selectedIds.some((id) => datasets[id]?.archive)}
+                title={folderAccess ? "Bring their files back into browser storage" : CHROMIUM_NOTICE}
+                onClick={() => void restoreFiles(selectedIds)}
+              >
+                Restore files
+              </HubButton>
+            </>
           ) : (
             <>
               <CollectionMenu label="Tag" collections={tagNames} onPick={(name) => void addToCollection(selectedIds, name)} />
@@ -464,8 +570,8 @@ export function DataHubHome(props: DataHubHomeProps) {
                 collections={tagNames}
                 onPick={(name) => void addToCollection(selectedIds, name, view.kind === "tag" ? view.name : undefined)}
               />
-              <HubButton variant="outline" size="sm" disabled title="Sharing isn't available — datasets are private to this browser profile.">
-                Share
+              <HubButton variant="outline" size="sm" title="Save the selected datasets as a .dlway file anyone can import" onClick={() => setExportIds(selectedIds)}>
+                Export bundle
               </HubButton>
               <HubButton
                 variant="outline"
@@ -476,7 +582,7 @@ export function DataHubHome(props: DataHubHomeProps) {
               >
                 Re-profile
               </HubButton>
-              <HubButton variant="outline" size="sm" disabled title="Archiving isn't available — Delete moves datasets to Trash, where they can be restored.">
+              <HubButton variant="outline" size="sm" title="Keep these, but out of the library. Their files can then move to disk." onClick={() => void archiveIds(selectedIds)}>
                 Archive
               </HubButton>
               <HubButton variant="danger" size="sm" onClick={() => void trashIds(selectedIds)}>
@@ -508,6 +614,15 @@ export function DataHubHome(props: DataHubHomeProps) {
           >
             Kaggle
           </NavItem>
+          {originCount("huggingface") > 0 && (
+            <NavItem
+              active={view.kind === "origin" && view.origin === "huggingface"}
+              count={originCount("huggingface")}
+              onClick={() => switchView({ kind: "origin", origin: "huggingface" })}
+            >
+              Hugging Face
+            </NavItem>
+          )}
           <NavItem count={connectionCount ?? undefined} onClick={onOpenConnections}>
             Connections
           </NavItem>
@@ -598,6 +713,17 @@ export function DataHubHome(props: DataHubHomeProps) {
           />
 
           <div className="flex-1" />
+          {archivedIds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => switchView({ kind: "archived" })}
+              className={cn("mt-3 flex items-center gap-2 border-t border-border/60 px-2.5 pb-1 pt-2.5 text-[12.5px]", inArchived ? "font-semibold text-primary" : "text-muted-foreground hover:text-foreground")}
+            >
+              ⌂ Archived
+              <span className="flex-1" />
+              <span className="font-mono text-[10px] text-muted-foreground">{archivedIds.length}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => switchView({ kind: "trash" })}
@@ -628,6 +754,8 @@ export function DataHubHome(props: DataHubHomeProps) {
             <span className="text-xs text-muted-foreground">
               {inTrash
                 ? `${trashedIds.length} dataset${trashedIds.length === 1 ? "" : "s"} · restore or delete forever`
+                : inArchived
+                  ? `${archivedIds.length} dataset${archivedIds.length === 1 ? "" : "s"}${offloadedBytes > 0 ? ` · ${formatBytes(offloadedBytes)} on disk` : ""}`
                 : `${rows.length === activeIds.length ? activeIds.length : `${rows.length} of ${activeIds.length}`} dataset${activeIds.length === 1 ? "" : "s"} · ${formatBytes(totalBytes)}`}
             </span>
             <div className="flex-1" />
@@ -665,7 +793,7 @@ export function DataHubHome(props: DataHubHomeProps) {
                 {m.label}
               </Pill>
             ))}
-            {view.kind !== "all" && !inTrash && (
+            {view.kind !== "all" && !inTrash && !inArchived && (
               <Pill active onClick={() => switchView({ kind: "all" })} title="Clear this filter">
                 {view.kind === "tag" ? `collection: ${view.name}` : view.kind === "smart" ? `smart: ${viewTitle}` : `source: ${viewTitle.toLowerCase()}`} ✕
               </Pill>
@@ -691,9 +819,22 @@ export function DataHubHome(props: DataHubHomeProps) {
             )}
           </div>
 
+          {inArchived && !folderAccess && <Callout tone="warn">{CHROMIUM_NOTICE} To use every DataHub feature, open DLWAY in a Chromium-based browser.</Callout>}
+          {archiveError && (
+            <Callout
+              tone="danger"
+              actions={
+                <HubButton variant="text" size="xs" className="text-muted-foreground" onClick={() => setArchiveError(null)}>
+                  dismiss
+                </HubButton>
+              }
+            >
+              {archiveError}
+            </Callout>
+          )}
           {rows.length === 0 ? (
             <div className="flex flex-1 items-center justify-center rounded-[11px] border border-dashed border-border text-xs text-muted-foreground">
-              {inTrash ? (trashedIds.length === 0 ? "Trash is empty." : "No trashed datasets match.") : "No datasets match these filters."}
+              {inTrash ? (trashedIds.length === 0 ? "Trash is empty." : "No trashed datasets match.") : inArchived ? "No archived datasets match." : "No datasets match these filters."}
             </div>
           ) : layout === "grid" ? (
             <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-[repeat(auto-fill,minmax(236px,1fr))] gap-3 overflow-y-auto pb-2">
@@ -736,7 +877,7 @@ export function DataHubHome(props: DataHubHomeProps) {
                     draggable={!inTrash}
                     onDragStart={startRowDrag(d.id)}
                     onDragEnd={() => setDraggedIds(null)}
-                    onClick={() => !inTrash && onOpenDataset(d.id)}
+                    onClick={() => (d.archive ? toggleSelected(d.id) : !inTrash && onOpenDataset(d.id))}
                     className={cn(
                       "grid items-center gap-2.5 border-b border-border/55 px-3 py-1.5 text-[12.5px] last:border-b-0",
                       TABLE_COLUMNS,
@@ -788,6 +929,12 @@ export function DataHubHome(props: DataHubHomeProps) {
                     <span className="flex min-w-0 items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                       {inTrash ? (
                         <span className="text-[11.5px] text-muted-foreground">trashed {formatRelativeTime(d.deletedAt)}</span>
+                      ) : d.archive ? (
+                        <span className="truncate text-[11.5px] text-muted-foreground" title={`${d.archive.bundlePath} · freed ${formatBytes(d.archive.freedBytes)} of browser storage`}>
+                          on disk · {formatBytes(d.archive.bytes)}
+                        </span>
+                      ) : d.archivedAt ? (
+                        <span className="text-[11.5px] text-muted-foreground">archived {formatRelativeTime(d.archivedAt)}</span>
                       ) : (
                         <DatasetStatus version={version} profiling={profilingIds.has(d.id)} onRetry={onOpenJobs} />
                       )}
@@ -826,11 +973,14 @@ export function DataHubHome(props: DataHubHomeProps) {
             <span className="text-primary">◈</span>
             {inTrash
               ? "Trashed datasets keep every version until deleted forever."
+              : inArchived
+                ? "Archived datasets stay listed and searchable. Moving their files to disk frees browser storage; restoring brings them back."
               : "Search matches dataset names, tags, file names and column names. Drag rows onto a collection to file them."}
           </span>
         </main>
       </div>
 
+      {projectId && exportIds && <ExportBundleDialog projectId={projectId} datasetIds={exportIds} open onClose={() => setExportIds(null)} onStarted={onOpenJobs} />}
       <AlertDialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>

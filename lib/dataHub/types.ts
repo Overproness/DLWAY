@@ -127,6 +127,7 @@ interface BaseDataSourceFields {
     importedAt: number;
     versionNumber?: number | null;
     upstreamLastUpdated?: string | null;
+    licenseName?: string | null;
   };
   /**
    * Set when the dataset was also mirrored to the project's real disk folder (in addition to

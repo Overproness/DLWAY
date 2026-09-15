@@ -39,6 +39,7 @@ export function publicConnection(
     lastTestedAt: doc.lastTestedAt?.toISOString() ?? null,
     lastTestStatus: doc.lastTestStatus ?? null,
     lastTestMessage: doc.lastTestMessage ?? null,
+    lastTestLatencyMs: doc.lastTestLatencyMs ?? null,
     createdAt: doc.createdAt.toISOString(),
     updatedAt: doc.updatedAt.toISOString(),
   };
@@ -155,6 +156,7 @@ export async function saveConnectionTestResult(
   connectionId: string,
   status: "ok" | "failed",
   message: string,
+  latencyMs: number | null = null,
 ) {
   await connectDB();
   await DatabaseConnection.updateOne(
@@ -164,6 +166,7 @@ export async function saveConnectionTestResult(
         lastTestedAt: new Date(),
         lastTestStatus: status,
         lastTestMessage: message.slice(0, 500),
+        lastTestLatencyMs: status === "ok" && latencyMs !== null ? Math.round(latencyMs) : null,
       },
     },
   );

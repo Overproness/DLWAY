@@ -28,6 +28,9 @@ export interface FolderIngestProgress {
   done: number;
   total: number;
   currentPath: string;
+  /** Cumulative bytes stored across every file so far, including the one in flight. */
+  bytesDone: number;
+  bytesTotal: number;
 }
 
 export interface FolderIngestResult {
@@ -63,6 +66,8 @@ export async function ingestFolderAsDataset(
   const assets: DatasetAsset[] = [];
   let totalBytes = 0;
   const now = Date.now();
+  const bytesTotal = files.reduce((sum, f) => sum + f.file.size, 0);
+  let lastByteEmit = 0;
 
   for (let i = 0; i < files.length; i++) {
     // Checked once per file (in addition to putBlob's own mid-file abort below) — the natural
@@ -74,7 +79,18 @@ export async function ingestFolderAsDataset(
     // special cancellation cleanup needed here.
     signal?.throwIfAborted();
     const { file, relativePath } = files[i];
-    const stored = await putBlob(projectId, file, { signal });
+    // Mid-file byte updates only once a file has been writing for a moment — small files just
+    // report on completion, so a tree of thumbnails doesn't flood the job store.
+    lastByteEmit = Date.now();
+    const stored = await putBlob(projectId, file, {
+      signal,
+      onProgress: (bytes) => {
+        const t = Date.now();
+        if (t - lastByteEmit < 250) return;
+        lastByteEmit = t;
+        onProgress?.({ done: i, total: files.length, currentPath: relativePath, bytesDone: totalBytes + bytes, bytesTotal });
+      },
+    });
     const detection = await detectFileFormat(file);
     const { parentPath, name } = splitParent(relativePath);
     assets.push({
@@ -90,7 +106,7 @@ export async function ingestFolderAsDataset(
       addedAt: now,
     });
     totalBytes += stored.size;
-    onProgress?.({ done: i + 1, total: files.length, currentPath: relativePath });
+    onProgress?.({ done: i + 1, total: files.length, currentPath: relativePath, bytesDone: totalBytes, bytesTotal });
   }
 
   const dataset = await useDatasetStore.getState().addDataset({

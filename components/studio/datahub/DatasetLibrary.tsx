@@ -100,6 +100,7 @@ const KIND_ICON: Record<Dataset["kind"], string> = {
 const ORIGIN_LABEL: Record<Dataset["origin"], string> = {
   data_hub: "upload",
   kaggle_import: "kaggle",
+  huggingface: "hugging face",
   database: "database",
   transform: "transform",
   preprocessing_output: "prepflow",

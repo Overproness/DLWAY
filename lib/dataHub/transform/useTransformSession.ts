@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PipelineRunner } from "../../ml/preprocessing/pipeline";
 import { getTransform } from "../../ml/preprocessing/registry";
-import type { DataFrame, PipelineStep, PreprocessingPipeline } from "../../ml/preprocessing/types";
+import type { DataFrame, PipelineStep, PreprocessingPipeline, RecipeParameter } from "../../ml/preprocessing/types";
+import { resolvePipeline, type ParameterIssue, type ParameterValues } from "./parameters";
 import * as Session from "./session";
 import type { TransformSession } from "./session";
 import { compileSteps, type CompileStepsResult } from "./compileSql";
@@ -65,6 +66,14 @@ export interface UseTransformSessionResult {
   /** compilePandasSteps() over that same prefix — the Code Drawer's Python tab. Display-only:
    *  unlike folding.sql, this is never executed by executeRecipe. */
   pandas: CompilePandasResult;
+  /** session.pipeline with every {{parameter}} substituted — what preview, folding and Apply run. */
+  resolvedPipeline: PreprocessingPipeline;
+  /** Current value of every declared parameter after defaults and coercion. */
+  parameterValues: ParameterValues;
+  parameterIssues: ParameterIssue[];
+  setParameters(parameters: RecipeParameter[], renames?: Record<string, string>): void;
+  setParameterValue(name: string, value: unknown): void;
+  loadTemplate(template: PreprocessingPipeline): void;
   addStep(transformId: string, params: Record<string, unknown>, options?: { label?: string; atIndex?: number }): string;
   /** Appends several steps at once — the code drawer's "convert SQL to steps". */
   addSteps(specs: { transformId: string; params: Record<string, unknown>; label?: string }[]): void;
@@ -128,14 +137,22 @@ export function useTransformSession(
   // it can't run synchronously in the render body) and only trusted when its `version` matches the
   // session's *current* pipeline version — a stale result from a since-superseded edit is ignored
   // in favor of falling back to the always-fresh sync value instead of showing something stale.
-  const syncFolding = compileSteps(Session.pipelineUpToPreview(session), baseTableSql);
+  // Resolved once per pipeline/value change. resolvePipeline returns the very same pipeline object
+  // when nothing references a parameter, so recipes without parameters behave exactly as before.
+  const resolved = useMemo(() => resolvePipeline(session.pipeline, session.parameterValues), [session.pipeline, session.parameterValues]);
+  const resolvedSession = useMemo<TransformSession>(
+    () => (resolved.pipeline === session.pipeline ? session : { ...session, pipeline: resolved.pipeline }),
+    [session, resolved.pipeline],
+  );
+
+  const syncFolding = compileSteps(Session.pipelineUpToPreview(resolvedSession), baseTableSql);
   const [multiInputFolding, setMultiInputFolding] = useState<{ version: number; result: CompileStepsResult } | null>(null);
   const folding = multiInputFolding?.version === session.pipeline.version ? multiInputFolding.result : syncFolding;
-  const pandas = compilePandasSteps(Session.pipelineUpToPreview(session));
+  const pandas = compilePandasSteps(Session.pipelineUpToPreview(resolvedSession));
 
   useEffect(() => {
-    const versionAtStart = session.pipeline.version;
-    const prefix = Session.pipelineUpToPreview(session);
+    const versionAtStart = resolvedSession.pipeline.version;
+    const prefix = Session.pipelineUpToPreview(resolvedSession);
 
     const timer = setTimeout(() => {
       // compileStepsWithMultiInput resolves on the same tick (no real engine I/O) for a pipeline
@@ -153,8 +170,8 @@ export function useTransformSession(
       // deferred into the timer callback, not called synchronously here at the top of the effect
       // body, which react-hooks/set-state-in-effect flags as risking cascading renders.
       setIsPreviewLoading(true);
-      const prefixPipeline: PreprocessingPipeline = { ...session.pipeline, steps: prefix };
-      resolveSecondaryInputs(prefix, projectId, engine, session.sampleRows)
+      const prefixPipeline: PreprocessingPipeline = { ...resolvedSession.pipeline, steps: prefix };
+      resolveSecondaryInputs(prefix, projectId, engine, resolvedSession.sampleRows)
         .then((secondaryInputs) => {
           if (sessionRef.current.pipeline.version !== versionAtStart) return undefined; // superseded while loading
           return PipelineRunner.fitTransform(prefixPipeline, baseSampleDf, { strict: true, secondaryInputs });
@@ -178,7 +195,7 @@ export function useTransformSession(
     }, DEBOUNCE_MS);
 
     return () => clearTimeout(timer);
-  }, [session, baseSampleDf, baseTableSql, projectId, engine]);
+  }, [resolvedSession, baseSampleDf, baseTableSql, projectId, engine]);
 
   const addStep = useCallback<UseTransformSessionResult["addStep"]>((transformId, params, options) => {
     // The id is generated *before* setSession, not read back out of its updater afterward: in
@@ -231,6 +248,18 @@ export function useTransformSession(
     setSession((current) => Session.setPreviewMode(current, mode));
   }, []);
 
+  const setParameters = useCallback((parameters: RecipeParameter[], renames?: Record<string, string>) => {
+    setSession((current) => Session.setParameters(current, parameters, renames));
+  }, []);
+
+  const setParameterValue = useCallback((name: string, value: unknown) => {
+    setSession((current) => Session.setParameterValue(current, name, value));
+  }, []);
+
+  const loadTemplate = useCallback((template: PreprocessingPipeline) => {
+    setSession((current) => Session.loadTemplate(current, template));
+  }, []);
+
   return {
     session,
     previewDf,
@@ -241,6 +270,12 @@ export function useTransformSession(
     previewFailedError,
     folding,
     pandas,
+    resolvedPipeline: resolved.pipeline,
+    parameterValues: resolved.values,
+    parameterIssues: resolved.issues,
+    setParameters,
+    setParameterValue,
+    loadTemplate,
     addStep,
     addSteps,
     replaceSteps,

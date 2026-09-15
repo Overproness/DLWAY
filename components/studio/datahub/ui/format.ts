@@ -66,6 +66,11 @@ export function formatVersionDate(ts: number): string {
 }
 
 /** "1 m 12 s", "6 m 40 s", "3 h 05 m". */
+/** "12.4 MB/s" — a transfer rate for a job moving bytes. */
+export function formatRate(bytesPerSec: number): string {
+  return `${formatBytes(Math.round(bytesPerSec))}/s`;
+}
+
 export function formatDuration(ms: number): string {
   const totalSeconds = Math.max(0, Math.round(ms / 1000));
   if (totalSeconds < 60) return `${totalSeconds} s`;

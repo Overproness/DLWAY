@@ -13,9 +13,12 @@
 //  - Suggest cleanup profiles the source and proposes qualityIssues.ts's fixes (quickFix.ts steps).
 //  - Quality assertions are the dataset's saved schema-editor constraints, checked live against the
 //    transformed preview.
-//  - Save as template stores the recipe as a transformRecipe asset; Copy exports its pandas / SQL.
-// Not built (shown disabled or omitted): recipe parameters, scheduling ("on upstream change") and
-// the ML ribbon group with fit-on-train — those live in PrepFlow, not DataHub.
+//  - Parameters: named values step settings bind to as {{name}}; resolved before preview, SQL
+//    folding and Apply. Defaults travel with the template, this run's values land on the version.
+//  - Save as template stores the recipe as a transformRecipe asset; "Start from template" loads one
+//    back with its parameters. Copy exports the resolved pandas / SQL.
+// Not built (omitted): scheduling ("on upstream change") and the ML ribbon group with fit-on-train
+// — those live in PrepFlow, not DataHub.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { PipelineRunner } from "@/lib/ml/preprocessing/pipeline";
@@ -28,7 +31,8 @@ import { useTransformSession, getSecondaryDatasetId } from "@/lib/dataHub/transf
 import { pipelineFromSpecs, type StepSpec } from "@/lib/dataHub/transform/session";
 import { applyRecipe } from "@/lib/dataHub/transform/apply";
 import { loadDatasetSource } from "@/lib/dataHub/transform/loadDatasetSource";
-import { saveTransformRecipe } from "@/lib/dataHub/transform/recipeStore";
+import { listRecipesForProject, saveTransformRecipe, type TransformRecipeRecord } from "@/lib/dataHub/transform/recipeStore";
+import { extractReferences } from "@/lib/dataHub/transform/parameters";
 import { profileDataset } from "@/lib/dataHub/profile";
 import { detectQualityIssues, type QualityIssue } from "@/lib/dataHub/profile/qualityIssues";
 import { seedStepsForIssue } from "@/lib/dataHub/profile/quickFix";
@@ -45,6 +49,7 @@ import { TransformRibbon } from "./TransformRibbon";
 import { AppliedStepsList } from "./AppliedStepsList";
 import { StepInspector } from "./StepInspector";
 import { CodeDrawer } from "./CodeDrawer";
+import { ParametersPanel } from "./ParametersPanel";
 
 const FULL_PREVIEW_MAX_ROWS = 200_000;
 
@@ -124,6 +129,12 @@ export function TransformWindow({
     previewFailedError,
     folding,
     pandas,
+    resolvedPipeline,
+    parameterValues,
+    parameterIssues,
+    setParameters,
+    setParameterValue,
+    loadTemplate,
     addStep,
     addSteps,
     replaceSteps,
@@ -138,6 +149,8 @@ export function TransformWindow({
   const [selectedStepId, setSelectedStepId] = useState<string | null>(null);
   const [applyState, setApplyState] = useState<ApplyState>({ status: "idle" });
   const [templateState, setTemplateState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [templateName, setTemplateName] = useState("");
+  const [templates, setTemplates] = useState<TransformRecipeRecord[] | null>(null);
   const [copied, setCopied] = useState<"py" | "sql" | null>(null);
   const [suggestions, setSuggestions] = useState<Suggestion[] | null>(null);
   const [suggesting, setSuggesting] = useState(false);
@@ -187,6 +200,10 @@ export function TransformWindow({
   };
 
   const handleApply = async () => {
+    if (parameterIssues.length > 0) {
+      setApplyState({ status: "error", message: `${parameterIssues[0].message} Set it in Parameters on the left, then apply again.` });
+      return;
+    }
     if (!fullyFoldsToSql && !loadFullDataFrame) {
       setApplyState({
         status: "error",
@@ -214,6 +231,7 @@ export function TransformWindow({
         projectId,
         datasetId,
         pipeline: session.pipeline,
+        parameterValues: session.parameterValues,
         engine,
         baseTableSql,
         loadBaseDataFrame: loadFullDataFrame ?? (async () => baseSampleDf),
@@ -263,11 +281,23 @@ export function TransformWindow({
   const saveTemplate = async () => {
     setTemplateState("saving");
     try {
-      await saveTransformRecipe({ projectId, datasetId, baseVersionId, pipeline: session.pipeline });
+      const name = templateName.trim() || (session.pipeline.name !== "Untitled recipe" ? session.pipeline.name : `${datasetName} cleanup`);
+      await saveTransformRecipe({ projectId, datasetId, baseVersionId, pipeline: { ...session.pipeline, name, fittedStates: {} } });
       setTemplateState("saved");
+      setTemplates(null);
     } catch {
       setTemplateState("error");
     }
+  };
+
+  const openTemplates = async () => {
+    const all = await listRecipesForProject(projectId).catch(() => [] as TransformRecipeRecord[]);
+    // The same template applied many times is stored once per version; list each distinct one once.
+    const seen = new Set<string>();
+    const distinct = all
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .filter((r) => r.pipeline.steps.length > 0 && !seen.has(r.hash) && seen.add(r.hash));
+    setTemplates(distinct);
   };
 
   const copyCode = (kind: "py" | "sql") => {
@@ -285,14 +315,14 @@ export function TransformWindow({
   useEffect(() => {
     if (selectedStepIndex <= 0) return;
     let cancelled = false;
-    const prefixPipeline: PreprocessingPipeline = { ...session.pipeline, steps: session.pipeline.steps.slice(0, selectedStepIndex) };
+    const prefixPipeline: PreprocessingPipeline = { ...resolvedPipeline, steps: resolvedPipeline.steps.slice(0, selectedStepIndex) };
     PipelineRunner.fitTransform(prefixPipeline, previewBaseDf)
       .then((result) => !cancelled && setAsyncStepInputDf(result.df))
       .catch(() => !cancelled && setAsyncStepInputDf(null));
     return () => {
       cancelled = true;
     };
-  }, [selectedStepIndex, session.pipeline, previewBaseDf]);
+  }, [selectedStepIndex, resolvedPipeline, previewBaseDf]);
   const stepInputDf = selectedStepIndex > 0 ? (asyncStepInputDf ?? previewBaseDf) : previewBaseDf;
 
   // A fresh source id per distinct preview DataFrame — dataFrameSource caches by id.
@@ -317,6 +347,11 @@ export function TransformWindow({
   const nextVersionNumber = (dataset?.versionCount ?? baseVersion?.versionNumber ?? 0) + 1;
   const datasetName = dataset?.name ?? datasetId;
   const rowsShown = activeDf.rowCount;
+  const parameterUsage = useMemo(() => {
+    const byStepId = new Map(session.pipeline.steps.map((s, i) => [s.id, s.label ?? `step ${i + 1} (${s.transformId})`]));
+    return Object.fromEntries(Object.entries(extractReferences(session.pipeline)).map(([name, ids]) => [name, ids.map((id) => byStepId.get(id) ?? id)]));
+  }, [session.pipeline]);
+  const selectedStepIssues = selectedStep ? parameterIssues.filter((i) => i.stepId === selectedStep.id).map((i) => i.message) : [];
 
   return (
     <HubScreen>
@@ -433,11 +468,18 @@ export function TransformWindow({
             ))}
           </div>
 
-          <SectionLabel className="mt-1.5">Parameters</SectionLabel>
-          <span className="text-[11px] text-muted-foreground">None — recipe parameters aren&apos;t supported yet.</span>
-          <HubButton variant="outline" size="xs" className="self-start" disabled title="Recipe parameters aren't supported yet">
-            ＋ Parameter
-          </HubButton>
+          <SectionLabel className="mt-1.5" right={parameterIssues.length > 0 ? <span className="text-hub-danger">{parameterIssues.length} to fix</span> : undefined}>
+            Parameters
+          </SectionLabel>
+          <ParametersPanel
+            parameters={session.pipeline.parameters ?? []}
+            values={parameterValues}
+            sessionValues={session.parameterValues}
+            usage={parameterUsage}
+            columns={baseSampleDf.columns.map((c) => c.name)}
+            onChange={setParameters}
+            onValueChange={setParameterValue}
+          />
 
           <SectionLabel className="mt-1.5" right={constraints.length > 0 ? "on preview" : undefined}>
             Quality assertions
@@ -461,9 +503,53 @@ export function TransformWindow({
 
           <Panel className="mt-auto flex flex-col gap-[5px] bg-foreground/[0.03] px-[11px] py-2.5">
             <FieldLabel>reuse</FieldLabel>
+            <input
+              id="transform-template-name"
+              aria-label="Template name"
+              className="w-full min-w-0 rounded-md border border-border bg-background px-1.5 py-[3px] text-[11.5px] outline-none placeholder:text-muted-foreground/60 focus:border-primary/60"
+              placeholder={session.pipeline.name !== "Untitled recipe" ? session.pipeline.name : `${datasetName} cleanup`}
+              value={templateName}
+              onChange={(e) => {
+                setTemplateName(e.target.value);
+                if (templateState !== "saving") setTemplateState("idle");
+              }}
+            />
             <button type="button" disabled={templateState === "saving" || session.pipeline.steps.length === 0} onClick={() => void saveTemplate()} className="text-left text-[11.5px] text-primary hover:underline disabled:opacity-50">
               {templateState === "saved" ? "Saved as template ✓" : templateState === "saving" ? "Saving…" : templateState === "error" ? "Save failed — retry" : "Save as template"}
             </button>
+            <Popover onOpenChange={(open) => open && void openTemplates()}>
+              <PopoverTrigger asChild>
+                <button type="button" className="text-left text-[11.5px] text-primary hover:underline">
+                  Start from template…
+                </button>
+              </PopoverTrigger>
+              <PopoverContent align="start" side="right" className="flex w-72 flex-col gap-1 p-2">
+                <span className="px-1.5 pb-1 font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Templates in this project</span>
+                {templates === null && <span className="px-1.5 py-2 text-xs text-muted-foreground">Loading…</span>}
+                {templates?.length === 0 && <span className="px-1.5 py-2 text-xs text-muted-foreground">No templates yet. Build a recipe and choose Save as template.</span>}
+                {templates && templates.length > 0 && session.pipeline.steps.length > 0 && (
+                  <span className="px-1.5 pb-1 text-[11px] text-hub-warn">Picking one replaces the {session.pipeline.steps.length} current step{session.pipeline.steps.length === 1 ? "" : "s"}.</span>
+                )}
+                {templates?.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      loadTemplate(t.pipeline);
+                      setSelectedStepId(null);
+                      setTemplateName(t.pipeline.name);
+                    }}
+                    className="flex flex-col rounded-md px-2 py-1.5 text-left hover:bg-primary/10"
+                  >
+                    <span className="truncate text-xs font-semibold">{t.pipeline.name}</span>
+                    <span className="truncate font-mono text-[10.5px] text-muted-foreground">
+                      {t.pipeline.steps.length} step{t.pipeline.steps.length === 1 ? "" : "s"}
+                      {t.pipeline.parameters?.length ? ` · ${t.pipeline.parameters.map((p) => p.name).join(", ")}` : ""} · from {useDatasetStore.getState().datasets[t.datasetId]?.name ?? "a deleted dataset"}
+                    </span>
+                  </button>
+                ))}
+              </PopoverContent>
+            </Popover>
             <span className="text-[11.5px] text-muted-foreground">
               Copy:{" "}
               <button type="button" disabled={!pandas.code} onClick={() => copyCode("py")} className="text-foreground/85 hover:text-primary disabled:opacity-40">
@@ -499,6 +585,9 @@ export function TransformWindow({
               engine={engine}
               excludeDatasetId={datasetId}
               sampleRows={session.sampleRows}
+              parameters={session.pipeline.parameters ?? []}
+              parameterValues={parameterValues}
+              parameterIssues={selectedStepIssues}
             />
           </div>
           <CodeDrawer

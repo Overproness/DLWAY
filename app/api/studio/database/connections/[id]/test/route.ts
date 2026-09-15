@@ -23,9 +23,12 @@ export async function POST(
     if (!connection) return notFound();
     const adapter = getDatabaseAdapter(connection.engine);
     try {
+      // Times only the adapter round trip — secret decryption and the Mongo load above are excluded.
+      const startedAt = performance.now();
       const result = await adapter.test({ connection });
-      await saveConnectionTestResult(auth.user.id, id, "ok", result.message);
-      return NextResponse.json({ ok: true, message: result.message });
+      const latencyMs = Math.round(performance.now() - startedAt);
+      await saveConnectionTestResult(auth.user.id, id, "ok", result.message, latencyMs);
+      return NextResponse.json({ ok: true, message: result.message, latencyMs });
     } catch (err) {
       const message = redactErrorMessage(err);
       await saveConnectionTestResult(auth.user.id, id, "failed", message);

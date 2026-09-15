@@ -45,7 +45,10 @@ import { mergeDataRegistry } from "@/lib/dataHub/model/mergeDataRegistry";
 import { JobToasts } from "@/components/studio/jobs/JobToasts";
 import { registerGcJobHandler } from "@/lib/jobs/handlers/gc";
 import { registerProfileJobHandler } from "@/lib/jobs/handlers/profile";
+import { registerBundleExportJobHandler } from "@/lib/jobs/handlers/bundleExport";
+import { registerArchiveJobHandler } from "@/lib/jobs/handlers/archive";
 import { startScheduler } from "@/lib/jobs/runner";
+import { OPEN_JOBS_EVENT, startJobNotifier } from "@/lib/jobs/notify";
 import {
   getGitState,
   subscribeGitState,
@@ -463,10 +466,22 @@ const Studio = () => {
   useEffect(() => {
     registerGcJobHandler();
     registerProfileJobHandler();
+    registerBundleExportJobHandler();
+    registerArchiveJobHandler();
     return startScheduler();
   }, []);
 
+  // Desktop alerts / webhook when jobs finish (lib/jobs/notify.ts). Also starts once for the app.
+  useEffect(() => startJobNotifier(), []);
+
   const [activeView, setActiveView] = useState<StudioView>("code");
+
+  // A clicked job alert asks for the job centre, which lives in the Data Hub view.
+  useEffect(() => {
+    const onOpenJobs = () => setActiveView("data");
+    window.addEventListener(OPEN_JOBS_EVENT, onOpenJobs);
+    return () => window.removeEventListener(OPEN_JOBS_EVENT, onOpenJobs);
+  }, []);
   // Starts false to match SSR (no localStorage there); the subscribeProject effect below
   // corrects it immediately post-mount from the real, persisted active-project id. Every tab but
   // Projects/Account/Settings is gated behind this — see GATED_VIEWS and the sidebar render below.

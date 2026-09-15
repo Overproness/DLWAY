@@ -1,12 +1,14 @@
 "use client";
 
 import { useJobStore } from "./jobStore";
+import { advanceThroughput, throughputFields, type ThroughputState } from "./throughput";
 import type { Job, JobHandler, JobKind } from "./types";
 
 // AbortControllers live here, not in the Zustand store — they aren't JSON-serializable and have
 // no business surviving a hydrate() from IDB.
 const handlers = new Map<JobKind, JobHandler>();
 const controllers = new Map<string, AbortController>();
+const throughput = new Map<string, ThroughputState>();
 let runningCount = 0;
 let maxConcurrent = 3;
 let paused = false;
@@ -95,7 +97,14 @@ async function runJob(job: Job): Promise<void> {
       report: (progress) => {
         const current = useJobStore.getState().jobs[job.id];
         if (!current) return;
-        useJobStore.getState().updateJob(job.id, { progress: { ...current.progress, ...progress } });
+        const next = { ...current.progress, ...progress };
+        if (progress.bytesDone !== undefined) {
+          const now = Date.now();
+          const state = advanceThroughput(throughput.get(job.id), progress.bytesDone, now);
+          throughput.set(job.id, state);
+          Object.assign(next, throughputFields(state, next.bytesTotal, now));
+        }
+        useJobStore.getState().updateJob(job.id, { progress: next });
       },
       log: (level, message) => useJobStore.getState().appendLog(job.id, level, message),
     });
@@ -115,6 +124,12 @@ async function runJob(job: Job): Promise<void> {
     }
   } finally {
     controllers.delete(job.id);
+    throughput.delete(job.id);
+    const settled = useJobStore.getState().jobs[job.id];
+    // A finished job has no rate; keep the byte totals so history can show what was moved.
+    if (settled?.progress.bytesPerSec !== undefined) {
+      useJobStore.getState().updateJob(job.id, { progress: { ...settled.progress, bytesPerSec: undefined, etaSec: undefined } });
+    }
     runningCount--;
     tick();
   }
@@ -137,6 +152,7 @@ export function resetJobRunnerForTests(): void {
   handlers.clear();
   for (const c of controllers.values()) c.abort();
   controllers.clear();
+  throughput.clear();
   runningCount = 0;
   maxConcurrent = 3;
   paused = false;

@@ -128,9 +128,13 @@ async function resolveRow(projectId: string, hash: ContentHash): Promise<BlobRow
   return row;
 }
 
+/** Anything that can hand over its bytes as a stream — a File/Blob, or a fetch Response body
+ *  wrapped as `{ stream: () => res.body }`, which lands in OPFS without ever being buffered. */
+export type BlobSource = File | Blob | { stream(): ReadableStream<Uint8Array> };
+
 export async function putBlob(
   projectId: string,
-  source: File | Blob,
+  source: BlobSource,
   opts?: { onProgress?: (bytes: number) => void; signal?: AbortSignal },
 ): Promise<StoredBlob> {
   const opfsKey = newOpfsKey();
@@ -212,6 +216,15 @@ export async function retainBlob(projectId: string, hash: ContentHash): Promise<
  * still in use elsewhere loses a count, not data; it's only removed once the sweep confirms
  * nothing references it.
  */
+/** Drops every reference to a blob so the next gcProject deletes it — for archive-to-disk, which
+ *  has already established (from the trees) that no other dataset uses it. */
+export async function clearBlobReferences(projectId: string, hash: ContentHash): Promise<void> {
+  const row = await resolveRow(projectId, hash);
+  if (!row) return;
+  const db = await openStudioDb();
+  await idbPut(db, "blobs", { ...row, refCount: 0 });
+}
+
 export async function releaseBlob(projectId: string, hash: ContentHash): Promise<void> {
   const row = await resolveRow(projectId, hash);
   if (!row) return;

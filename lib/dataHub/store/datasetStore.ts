@@ -93,6 +93,15 @@ interface DatasetStoreState {
    *  Dataset.origin and attaches kaggleRef to the current version. Narrow and Kaggle-specific
    *  rather than a generic "set origin" API, since nothing else needs one today. */
   setDatasetKaggleOrigin(id: string, kaggleRef: NonNullable<DatasetVersion["kaggleRef"]>): Promise<void>;
+  /** The Hugging Face counterpart of setDatasetKaggleOrigin. */
+  setDatasetHuggingFaceOrigin(id: string, hfRef: NonNullable<DatasetVersion["hfRef"]>): Promise<void>;
+  /** Writes a complete dataset (all its versions and trees) read from a .dlway bundle, creating
+   *  its project assets and lineage. Overwrites records with the same ids (an archive restore). */
+  importDatasetRecords(entry: { dataset: Dataset; versions: DatasetVersion[]; assets: DatasetAsset[] }): Promise<void>;
+  /** Archive flags (lib/dataHub/bundle/archive.ts owns the byte moves). `patch` null clears. */
+  setArchiveState(id: string, patch: Pick<Dataset, "archivedAt" | "archive"> | null): Promise<void>;
+  /** Replaces a dataset row as-is (versions untouched) — restoring an archive's current metadata. */
+  putDatasetRecord(dataset: Dataset): Promise<void>;
   /** Soft delete — sets deletedAt, touches nothing else. Reversible via restoreDataset(). */
   trashDataset(id: string): Promise<void>;
   restoreDataset(id: string): Promise<void>;
@@ -354,7 +363,9 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
     const now = Date.now();
     const versionNumber = existing.versionCount + 1;
     const parentVersionId = input.parentVersionId ?? existing.currentVersionId;
-    const treeId = computeTreeId(input.assets.map((a) => ({ path: a.path, blobHash: a.blob?.hash ?? null })));
+    // A remote (query-in-place) asset has no blob; its remote key stands in so two different
+    // remote datasets with the same file name never share a tree.
+    const treeId = computeTreeId(input.assets.map((a) => ({ path: a.path, blobHash: a.blob?.hash ?? a.remote?.key ?? null })));
     const assetsWithTree = input.assets.map((a) => ({ ...a, treeId }));
 
     const version: DatasetVersion = {
@@ -448,6 +459,84 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
       datasets: { ...state.datasets, [id]: updatedDataset },
       versions: updatedVersion ? { ...state.versions, [updatedVersion!.id]: updatedVersion! } : state.versions,
     }));
+  },
+
+  async setDatasetHuggingFaceOrigin(id: string, hfRef: NonNullable<DatasetVersion["hfRef"]>) {
+    const { datasets, versions } = get();
+    const existing = datasets[id];
+    if (!existing) return;
+    const version = versions[existing.currentVersionId];
+    const db = await openStudioDb();
+
+    const updatedDataset: Dataset = { ...existing, origin: "huggingface", updatedAt: Date.now() };
+    await idbPut(db, "datasets", updatedDataset);
+
+    let updatedVersion: DatasetVersion | undefined;
+    if (version) {
+      updatedVersion = { ...version, hfRef };
+      await idbPut(db, "versions", updatedVersion);
+    }
+
+    set((state) => ({
+      datasets: { ...state.datasets, [id]: updatedDataset },
+      versions: updatedVersion ? { ...state.versions, [updatedVersion!.id]: updatedVersion! } : state.versions,
+    }));
+  },
+
+  async importDatasetRecords(entry) {
+    const { projectId } = get();
+    if (!projectId) throw new Error("datasetStore.importDatasetRecords: no project loaded — call load() first");
+    const db = await openStudioDb();
+    const { dataset } = entry;
+    const versions = [...entry.versions].sort((a, b) => a.versionNumber - b.versionNumber);
+
+    await idbBulkPut(db, "trees", entry.assets);
+    await idbBulkPut(db, "versions", versions);
+    await idbPut(db, "datasets", dataset);
+
+    upsertAsset({
+      id: dataset.id,
+      type: "dataSource",
+      name: dataset.name,
+      module: "dataHub",
+      status: "ready",
+      metadata: { storeVersion: 2, currentVersionId: dataset.currentVersionId, versionCount: dataset.versionCount, kind: dataset.kind },
+    });
+    for (const v of versions) {
+      const versionAsset = upsertAsset({
+        id: v.id,
+        type: "datasetVersion",
+        name: `${dataset.name} — v${v.versionNumber}`,
+        module: "dataHub",
+        status: "ready",
+        metadata: { datasetId: dataset.id, versionNumber: v.versionNumber },
+      });
+      if (!versionAsset) continue;
+      const inputs = [v.parentVersionId ?? dataset.id, ...(v.recipeRef ? [v.recipeRef.assetId] : [])];
+      recordLineage(inputs, versionAsset.id);
+    }
+
+    set((state) => ({
+      datasets: { ...state.datasets, [dataset.id]: dataset },
+      datasetOrder: [dataset.id, ...state.datasetOrder.filter((id) => id !== dataset.id)],
+      versions: { ...state.versions, ...Object.fromEntries(versions.map((v) => [v.id, v])) },
+      versionIdsByDataset: { ...state.versionIdsByDataset, [dataset.id]: [...versions].reverse().map((v) => v.id) },
+    }));
+  },
+
+  async putDatasetRecord(dataset) {
+    const db = await openStudioDb();
+    await idbPut(db, "datasets", dataset);
+    set((state) => ({ datasets: { ...state.datasets, [dataset.id]: dataset } }));
+  },
+
+  async setArchiveState(id, patch) {
+    const existing = get().datasets[id];
+    if (!existing) return;
+    const updated: Dataset = { ...existing, archivedAt: patch?.archivedAt, archive: patch?.archive };
+    const db = await openStudioDb();
+    await idbPut(db, "datasets", updated);
+    set((state) => ({ datasets: { ...state.datasets, [id]: updated } }));
   },
 
   async addDatasetsToCollection(ids: string[], collection: string) {

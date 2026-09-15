@@ -33,8 +33,11 @@ import type { EngineHandle } from "@/lib/dataHub/engine/types";
 import type { DatasetVersion, DatasetAsset } from "@/lib/dataHub/model/types";
 import { putBlob, releaseBlob } from "@/lib/dataHub/storage/opfs";
 import { ingestFolderAsDataset, type FolderIngestFile } from "@/lib/dataHub/ingestFolderDataset";
+import type { HfImportJobInput } from "@/lib/huggingface/importJob";
 import { useJobStore } from "@/lib/jobs/jobStore";
 import { registerJobHandler, cancelJob } from "@/lib/jobs/runner";
+import { createByteReporter } from "@/lib/jobs/throughput";
+import { OPEN_JOBS_EVENT, consumeOpenJobsRequest } from "@/lib/jobs/notify";
 import { downloadKaggleDataset } from "@/lib/kaggle/downloadDataset";
 import type { JobContext } from "@/lib/jobs/types";
 import { StorageManager } from "@/components/studio/datahub/StorageManager";
@@ -274,7 +277,16 @@ export const DataHubView = memo(function DataHubView({
   /** live = stream the full table via the token; snapshot = copy up to SNAPSHOT_MAX_ROWS, static (15b). */
   const [databaseImportMode, setDatabaseImportMode] = useState<DatabaseImportMode>("live");
   const [transformWindowOpen, setTransformWindowOpen] = useState(false);
-  const [jobsOpen, setJobsOpen] = useState(false);
+  // Opens straight to the job centre when a clicked desktop alert switched to this view.
+  const [jobsOpen, setJobsOpen] = useState(() => typeof window !== "undefined" && consumeOpenJobsRequest());
+  useEffect(() => {
+    const onOpenJobs = () => {
+      consumeOpenJobsRequest();
+      setJobsOpen(true);
+    };
+    window.addEventListener(OPEN_JOBS_EVENT, onOpenJobs);
+    return () => window.removeEventListener(OPEN_JOBS_EVENT, onOpenJobs);
+  }, []);
   /** The legacy file preview workspace — only reached for datasets no dedicated screen can open. */
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [structureManagerDatasetId, setStructureManagerDatasetId] = useState<string | null>(null);
@@ -1237,7 +1249,10 @@ export const DataHubView = memo(function DataHubView({
         // this app's TS modules).
         if (nativeProjectId) {
           try {
-            const stored = await putBlob(nativeProjectId, file, { signal: ctx.signal });
+            const stored = await putBlob(nativeProjectId, file, {
+              signal: ctx.signal,
+              onProgress: createByteReporter(ctx.report, { total: file.size, stage: "Storing…" }),
+            });
             mediaKey = stored.hash;
             usedNativeStorage = true;
           } catch (err) {
@@ -1533,7 +1548,36 @@ export const DataHubView = memo(function DataHubView({
         | { file: File; folder?: string; archiveDepth: number; parseOverrides?: ParseTextOptions }
         | { mediaOnly: true; file: File; folder?: string; formatId: string }
         | { folderDataset: true; datasetName: string; files: FolderIngestFile[] }
-        | { kaggleImport: true; ownerSlug: string; datasetSlug: string };
+        | { kaggleImport: true; ownerSlug: string; datasetSlug: string }
+        | HfImportJobInput
+        | { bundleImport: true; file: File };
+      if ("bundleImport" in rawInput) {
+        const projectId = getActiveProject()?.id;
+        if (!projectId) throw new Error("No active project — open a project before importing a bundle.");
+        const { importBundle } = await import("@/lib/dataHub/bundle/importBundle");
+        let report: ((bytes: number) => void) | null = null;
+        const result = await importBundle(projectId, rawInput.file, {
+          mode: "copy",
+          signal: ctx.signal,
+          onProgress: (done, total) => {
+            report ??= createByteReporter(ctx.report, { total, stage: "Importing bundle…" });
+            report(done);
+          },
+        });
+        ctx.log("info", `Imported ${result.names.join(", ")}.`);
+        return { bundleResult: result, folderResult: { datasetId: result.datasetIds[0] } };
+      }
+      if ("hfImport" in rawInput) {
+        const projectId = getActiveProject()?.id;
+        if (!projectId) throw new Error("No active project — open a project before importing from Hugging Face.");
+        const { runHuggingFaceImport } = await import("@/lib/huggingface/importJob");
+        const result = await runHuggingFaceImport(ctx, rawInput, {
+          projectId,
+          addFile: async (file, signal) => ({ id: (await addFile(file, undefined, 0, signal)).id || null }),
+          ingestFolder: ingestFolderAsDataset,
+        });
+        return { folderResult: { datasetId: result.datasetId } };
+      }
       if ("kaggleImport" in rawInput) {
         // The whole Kaggle flow — download (previously a blocking fetch inside
         // KaggleImportPanel's own modal, closing only once fully done) — now runs as one real
@@ -1542,17 +1586,23 @@ export const DataHubView = memo(function DataHubView({
         // "import" job via addFile() for the actual parse/store step, the same recursive-job
         // pattern archive extraction already uses for its own entries.
         ctx.report({ stage: "Downloading from Kaggle…" });
-        const { file, versionNumber, upstreamLastUpdated } = await downloadKaggleDataset(
+        // Created on the first chunk, once Content-Length (when the server sends one) is known.
+        let reportDownload: ((bytes: number) => void) | null = null;
+        const { file, versionNumber, upstreamLastUpdated, licenseName } = await downloadKaggleDataset(
           rawInput.ownerSlug,
           rawInput.datasetSlug,
           () => useAccountStore.getState().getValidToken(),
           ctx.signal,
+          (bytes, total) => {
+            reportDownload ??= createByteReporter(ctx.report, { total, stage: "Downloading from Kaggle…" });
+            reportDownload(bytes);
+          },
         );
 
         ctx.report({ stage: "Importing…" });
         const { loaded, id } = await addFile(file, undefined, 0, ctx.signal);
         if (loaded && id) {
-          const kaggleRef = { ownerSlug: rawInput.ownerSlug, datasetSlug: rawInput.datasetSlug, versionNumber, upstreamLastUpdated, fileName: file.name, importedAt: Date.now() };
+          const kaggleRef = { ownerSlug: rawInput.ownerSlug, datasetSlug: rawInput.datasetSlug, versionNumber, upstreamLastUpdated, licenseName, fileName: file.name, importedAt: Date.now() };
           // emitToRegistry has no extra-metadata hook, so the Kaggle provenance tag is applied as
           // a follow-up patch to the just-created source/asset rather than threaded through the
           // whole ingestion path.
@@ -1604,7 +1654,16 @@ export const DataHubView = memo(function DataHubView({
           projectId,
           rawInput.datasetName,
           rawInput.files,
-          (p) => ctx.report({ stage: `Uploading ${p.currentPath}…`, unit: "files", done: p.done, total: p.total }),
+          (p) =>
+            ctx.report({
+              stage: `Uploading ${p.currentPath}…`,
+              unit: "files",
+              done: p.done,
+              total: p.total,
+              bytesDone: p.bytesDone,
+              bytesTotal: p.bytesTotal,
+              pct: p.bytesTotal > 0 ? Math.min(100, (p.bytesDone / p.bytesTotal) * 100) : undefined,
+            }),
           ctx.signal,
         );
         return { folderResult: result };
@@ -1748,7 +1807,10 @@ export const DataHubView = memo(function DataHubView({
           let nativeDatasetId: string | null = null;
           if (nativeProjectId) {
             try {
-              const stored = await putBlob(nativeProjectId, file, { signal: ctx.signal });
+              const stored = await putBlob(nativeProjectId, file, {
+              signal: ctx.signal,
+              onProgress: createByteReporter(ctx.report, { total: file.size, stage: "Storing…" }),
+            });
               const primaryAsset: DatasetAsset = {
                 treeId: "",
                 path: file.name,
@@ -1872,7 +1934,10 @@ export const DataHubView = memo(function DataHubView({
           const nativeProjectId = getActiveProject()?.id;
           if (nativeProjectId) {
             try {
-              const storedFile = await putBlob(nativeProjectId, file, { signal: ctx.signal });
+              const storedFile = await putBlob(nativeProjectId, file, {
+                signal: ctx.signal,
+                onProgress: createByteReporter(ctx.report, { total: file.size, stage: "Storing…" }),
+              });
               const storedIndex = await putBlob(
                 nativeProjectId,
                 new Blob([JSON.stringify(index)], { type: "application/json" }),
@@ -2225,6 +2290,55 @@ export const DataHubView = memo(function DataHubView({
   // why this is a new, separate entry point rather than a change to addFile/handleOpenFolder
   // above) and resolves once it reaches a terminal state — the same enqueue-and-await shape as
   // addFile itself, kept as its own function since the job's input/result shape is unrelated.
+  /** Imports a .dlway bundle as a background job; resolves with what it added (null on failure). */
+  const importBundleFile = useCallback((file: File): Promise<{ datasetIds: string[]; names: string[] } | null> => {
+    const jobId = genId();
+    const projectId = getActiveProject()?.id ?? "";
+    return new Promise((resolve) => {
+      const unsubscribe = useJobStore.subscribe((state) => {
+        const job = state.jobs[jobId];
+        if (!job) return;
+        if (job.state === "done") {
+          unsubscribe();
+          const bundleResult = (job.resultRefs as { bundleResult?: { datasetIds: string[]; names: string[] } } | undefined)?.bundleResult;
+          resolve(bundleResult ?? null);
+        } else if (job.state === "failed" || job.state === "cancelled") {
+          unsubscribe();
+          if (job.state === "failed") toast({ title: "Bundle import failed", description: job.error?.message ?? "The Jobs screen has the details." });
+          resolve(null);
+        }
+      });
+      useJobStore.getState().enqueue({ id: jobId, projectId, kind: "import", title: file.name, input: { bundleImport: true, file } });
+    });
+  }, [toast]);
+
+  /** Enqueues an "hfImport" job and resolves with the dataset it created (null on failure). */
+  const addHuggingFaceDataset = useCallback((input: HfImportJobInput): Promise<{ datasetId: string } | null> => {
+    const jobId = genId();
+    const projectId = getActiveProject()?.id ?? "";
+    return new Promise((resolve) => {
+      const unsubscribe = useJobStore.subscribe((state) => {
+        const job = state.jobs[jobId];
+        if (!job) return;
+        if (job.state === "done") {
+          unsubscribe();
+          const folderResult = (job.resultRefs as { folderResult?: { datasetId: string } } | undefined)?.folderResult;
+          resolve(folderResult ? { datasetId: folderResult.datasetId } : null);
+        } else if (job.state === "failed" || job.state === "cancelled") {
+          unsubscribe();
+          resolve(null);
+        }
+      });
+      useJobStore.getState().enqueue({
+        id: jobId,
+        projectId,
+        kind: "import",
+        title: `${input.repo}${input.config !== "default" ? ` · ${input.config}` : ""}`,
+        input,
+      });
+    });
+  }, []);
+
   const addFolderDataset = useCallback(
     (datasetName: string, files: FolderIngestFile[]): Promise<{ datasetId: string } | null> => {
       const jobId = genId();
@@ -2470,6 +2584,11 @@ export const DataHubView = memo(function DataHubView({
       const loadedResults: LoadedFile[] = [];
       const mediaBatch: MediaBatchItem[] = [];
       for (const { file, folderPath } of dropped) {
+        if (file.name.toLowerCase().endsWith(".dlway")) {
+          const imported = await importBundleFile(file);
+          if (imported) toast({ title: `Imported ${imported.names.length === 1 ? imported.names[0] : `${imported.names.length} datasets`}`, description: "From the .dlway bundle, with all its versions." });
+          continue;
+        }
         const detection = await detectFileFormat(file);
         const fid = detection.formatId;
         const isMediaFile =
@@ -2510,7 +2629,7 @@ export const DataHubView = memo(function DataHubView({
       }
       setIsLoading(false);
     },
-    [addFile, runMediaImportJob, registerMediaResult, buildMergedMediaLoaded],
+    [addFile, importBundleFile, toast, runMediaImportJob, registerMediaResult, buildMergedMediaLoaded],
   );
 
   const selectFile = (f: LoadedFile) => {
@@ -2555,6 +2674,10 @@ export const DataHubView = memo(function DataHubView({
   const handleOpenDatasetById = (datasetId: string) => {
     const { datasets, versions } = useDatasetStore.getState();
     const dataset = datasets[datasetId];
+    if (dataset?.archive) {
+      toast({ title: `${dataset.name} is archived to disk`, description: "Restore its files from Archived in the library to open it." });
+      return;
+    }
     const version = dataset ? versions[dataset.currentVersionId] : undefined;
     if (dataset && isStructureManaged(version)) {
       setStructureManagerDatasetId(datasetId);
@@ -3226,6 +3349,8 @@ export const DataHubView = memo(function DataHubView({
           onClose={() => setAddDataWizardOpen(false)}
           addFile={addFileFromWizard}
           addFolderDataset={addFolderDataset}
+          addHuggingFaceDataset={addHuggingFaceDataset}
+          importBundleFile={importBundleFile}
           onOpenDatabasePanel={openDatabasePanel}
           onOpenStructureManager={setStructureManagerDatasetId}
           onOpenDataset={(datasetId) => {

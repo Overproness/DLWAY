@@ -24,6 +24,18 @@ export interface BlobRef {
   contentType?: string;
 }
 
+/** Parquet read over HTTP instead of from OPFS — a Hugging Face dataset queried in place. The
+ *  URLs are the Hub's stable resolve/parquet URLs, never short-lived signed links: those are
+ *  re-derived each session (lib/huggingface/remoteSource.ts). */
+export interface RemoteParquetRef {
+  provider: "huggingface";
+  /** Stable identity for tree hashing, e.g. "hf:stanfordnlp/imdb@<sha>/plain_text/train". */
+  key: string;
+  files: { url: string; size: number; split: string }[];
+  /** Private or gated: each session needs a token to resolve the URLs. */
+  requiresToken: boolean;
+}
+
 export type AssetRole =
   | "primary"   // the tabular asset the grid/profile default to
   | "sidecar"   // annotations, labels, schema files
@@ -50,6 +62,8 @@ export interface DatasetAsset {
   /** lib/dataHub/formats/registry.ts format id. Empty string for directories. */
   formatId: string;
   blob: BlobRef | null;
+  /** Set instead of `blob` for an asset read over HTTP (query-in-place). */
+  remote?: RemoteParquetRef;
   /** Set once the asset has been converted to Parquet (chunk 5). Reads prefer this. */
   parquet?: BlobRef;
   /** Only for line-cursor assets that were NOT Parquet-converted. */
@@ -107,17 +121,40 @@ export interface DatasetVersion {
     /** Kaggle's `lastUpdated` string at import time — a fallback comparison when neither side
      *  has a version number. */
     upstreamLastUpdated?: string | null;
+    /** Kaggle's licence name at import time; null when Kaggle listed none. */
+    licenseName?: string | null;
   };
   /** Provenance for a database-imported table (origin === "database") — which connection and
    *  table it came from, for a library badge. Not used for behavior: the live query-backed
    *  DataSource (its ephemeral 15-min token, sourceKind/queryBacked fields) is owned entirely by
    *  DataHub.tsx's own in-memory registry push, not reconstructed from this. */
   databaseRef?: { connectionId: string; engine: string; table: string };
+  /** Provenance for a Hugging Face dataset (origin === "huggingface"). `revision` is the repo
+   *  commit at import time; "Check for updates" compares the Hub's current sha against it. */
+  hfRef?: {
+    repo: string;
+    revision: string;
+    config: string;
+    splits: string[];
+    /** "import" copied the Parquet files into this browser; "live" reads them over HTTP. */
+    mode: "import" | "live";
+    files: { path: string; split: string; size: number; hash?: ContentHash }[];
+    licenseName?: string | null;
+    gated?: boolean;
+    private?: boolean;
+    importedAt: number;
+  };
   /** Relative-to-project-root path this version was also mirrored to on real disk, if any
    *  (see DATASET_DISK_PERSIST_THRESHOLD_BYTES in lib/dataHub/materialize.ts). */
   diskPath?: string;
   /** Set when this version was produced by a Transform-window recipe (chunk 9). */
-  recipeRef?: { assetId: string; recipeHash: ContentHash };
+  recipeRef?: {
+    assetId: string;
+    recipeHash: ContentHash;
+    /** Values the recipe's parameters had for this run (after defaults and type coercion). The
+     *  stored recipe keeps its {{name}} references, so replaying needs these. */
+    parameterValues?: Record<string, unknown>;
+  };
   status: "building" | "ready" | "failed";
   error?: string;
 }
@@ -133,13 +170,28 @@ export interface Dataset {
   versionCount: number;
   /** Dataset-browser folder label (today's flat DataSource.folderPath). NOT the file tree. */
   folderPath?: string;
-  origin: "data_hub" | "preprocessing_output" | "kaggle_import" | "transform" | "database";
+  origin: "data_hub" | "preprocessing_output" | "kaggle_import" | "transform" | "database" | "huggingface";
   tags?: string[];
   /** Soft-delete timestamp — set by datasetStore.trashDataset(), cleared by restoreDataset().
    *  Absent (the default) means active/not trashed. Nothing else in the dataset (versions,
    *  blobs, tree, ProjectAsset) is touched by trashing — only removeDataset() actually deletes
    *  data, and only when called on an already-trashed dataset (see DatasetLibrary.tsx). */
   deletedAt?: number;
+  /** Archived: kept, but out of the library's main views. Unlike Trash, never purged. */
+  archivedAt?: number;
+  /** Set when an archived dataset's bytes were moved out of browser storage into a bundle in the
+   *  project folder (lib/dataHub/bundle/archive.ts). Metadata stays in IndexedDB so the dataset is
+   *  still listed and searchable; opening it offers Restore. */
+  archive?: {
+    location: "disk";
+    /** Path inside the project folder, e.g. ".dlway/archive/<datasetId>.dlway". */
+    bundlePath: string;
+    /** Size of the bundle written. */
+    bytes: number;
+    /** Browser storage freed — excludes blobs other datasets still use. */
+    freedBytes: number;
+    verifiedAt: number;
+  };
   /**
    * Set only on datasets migrated from a legacy ProjectAsset (lib/dataHub/model/migrate.ts) —
    * records that source asset's ProjectAsset.version (a monotonic change counter) at the point

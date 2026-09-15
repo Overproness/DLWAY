@@ -5,6 +5,7 @@ import { Loader2, CheckCircle2, XCircle, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { useJobStore, selectJobsForProject } from "@/lib/jobs/jobStore";
 import type { Job, JobState } from "@/lib/jobs/types";
+import { formatDuration, formatRate } from "@/components/studio/datahub/ui/format";
 
 // Visually and behaviorally matches the ImportQueue.tsx it replaces — same corner, same card
 // shape, same icon-per-state, same "done/failed/cancelled only" dismiss button. The difference is
@@ -22,7 +23,12 @@ function describeProgress(job: Job): string {
   if (job.state === "failed") return job.error?.message ?? "Job failed";
   if (job.progress.stage) {
     const suffix = job.progress.done > 0 ? ` ${job.progress.done.toLocaleString()}${job.progress.unit === "rows" ? " rows" : ""}` : "";
-    return `${job.progress.stage}${suffix}`;
+    const { bytesPerSec, etaSec } = job.progress;
+    const rate =
+      job.state === "running" && bytesPerSec
+        ? ` · ${formatRate(bytesPerSec)}${etaSec !== undefined ? ` · about ${formatDuration(etaSec * 1000)} left` : ""}`
+        : "";
+    return `${job.progress.stage}${suffix}${rate}`;
   }
   return STAGE_FALLBACK[job.state];
 }

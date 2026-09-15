@@ -12,6 +12,7 @@ import { getBlobByHash } from "../storage/opfs";
 import { getFormat } from "../formats/registry";
 import type { EngineColumn, EngineHandle, EngineQueryResult } from "../engine/types";
 import type { DataFrame, ColumnType } from "@/lib/ml/preprocessing/types";
+import type { DatasetAsset } from "../model/types";
 
 // Mirrors engine/profile.ts's own NUMERIC_TYPE_PREFIXES convention (Arrow.js class names, e.g.
 // "Int64"/"Float64"/"Utf8"/"Bool" — not DuckDB SQL type names) for the numeric/boolean/datetime
@@ -63,6 +64,31 @@ export async function loadDatasetSource(
   const asset = await store.getAsset(version.treeId, version.primaryAssetPath);
   if (!asset) return null;
 
+  const name = `dh-src-${datasetId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  let tableSql: string;
+  if (asset.remote) {
+    // A Hugging Face dataset queried in place. Unlike the blob path, a failure here is worth
+    // surfacing (expired token, unaccepted terms), so it throws instead of returning null.
+    const [{ registerRemoteParquet }, { getHfToken }] = await Promise.all([import("@/lib/huggingface/remoteSource"), import("@/lib/huggingface/token")]);
+    tableSql = await registerRemoteParquet(engine, asset.remote, name, { token: await getHfToken() });
+  } else {
+    const resolved = await registerBlobAsset(projectId, asset, engine, name);
+    if (!resolved) return null;
+    tableSql = resolved;
+  }
+
+  const sampleResult = await engine.query(`SELECT * FROM ${tableSql} LIMIT ${sampleRows}`);
+  const sampleDf = engineResultToDataFrame(sampleResult);
+
+  const loadFull = async (): Promise<DataFrame> => {
+    const fullResult = await engine.query(`SELECT * FROM ${tableSql}`);
+    return engineResultToDataFrame(fullResult);
+  };
+
+  return { sampleDf, tableSql, loadFull, columns: sampleResult.columns };
+}
+
+async function registerBlobAsset(projectId: string, asset: DatasetAsset, engine: EngineHandle, name: string): Promise<string | null> {
   // The parquet sidecar reads faster and is always DuckDB-native when present ("reads prefer
   // this" — DatasetAsset's own doc comment); fall back to the raw original blob otherwise.
   const blobRef = asset.parquet ?? asset.blob;
@@ -74,17 +100,6 @@ export async function loadDatasetSource(
   const duckdbReader = getFormat(formatId)?.duckdbReader;
   if (!duckdbReader) return null;
 
-  const name = `dh-src-${datasetId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   await engine.registerFile(name, file);
-  const tableSql = duckdbReader(name);
-
-  const sampleResult = await engine.query(`SELECT * FROM ${tableSql} LIMIT ${sampleRows}`);
-  const sampleDf = engineResultToDataFrame(sampleResult);
-
-  const loadFull = async (): Promise<DataFrame> => {
-    const fullResult = await engine.query(`SELECT * FROM ${tableSql}`);
-    return engineResultToDataFrame(fullResult);
-  };
-
-  return { sampleDf, tableSql, loadFull, columns: sampleResult.columns };
+  return duckdbReader(name);
 }

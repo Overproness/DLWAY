@@ -57,6 +57,7 @@ import {
 } from "./ui/hub";
 import { formatBytes, formatCompact, formatNumber, formatPercent, formatRelativeTime, formatShortDate } from "./ui/format";
 import { MODALITY_BADGE, ORIGIN_LABEL, modalityOf, qualityFromProfiles } from "./ui/datasetMeta";
+import { HuggingFaceProvenance } from "./HuggingFaceProvenance";
 
 export type ProfileTab = "preview" | "columns" | "files" | "versions" | "lineage";
 
@@ -177,6 +178,7 @@ export function ProfileView({
   const [search, setSearch] = useState("");
   const [sortKey, setSortKey] = useState<"missing" | "name" | "issues">("missing");
   const [selectedColumn, setSelectedColumn] = useState<string | null>(null);
+  const [lineageColumn, setLineageColumn] = useState<string | null>(null);
   const [rowsView, setRowsView] = useState<{ title: string; sql: string } | null>(null);
   const [rowsResult, setRowsResult] = useState<{ sql: string; df?: DataFrame; error?: string } | null>(null);
 
@@ -392,6 +394,12 @@ export function ProfileView({
             {ORIGIN_LABEL[dataset.origin]} · v{version.versionNumber}
           </Tag>
         )}
+        {!tabCrumb && version.hfRef && <HuggingFaceProvenance hfRef={version.hfRef} />}
+        {!tabCrumb && version.kaggleRef && (
+          <span className="ml-1.5" title={`Kaggle licence for ${version.kaggleRef.ownerSlug}/${version.kaggleRef.datasetSlug} at import time`}>
+            <Tag className="px-2 text-foreground/65">{version.kaggleRef.licenseName ?? "Licence not listed"}</Tag>
+          </span>
+        )}
         <div ref={setLeftSlot} className="ml-3 flex items-center gap-2 empty:hidden" />
         <Spacer />
         <div ref={setRightSlot} className="flex items-center gap-2 empty:hidden" />
@@ -492,7 +500,7 @@ export function ProfileView({
       {activeTab === "versions" ? (
         <VersionsPanel datasetId={datasetId} actionsSlot={rightSlot} onOpenColumns={() => setActiveTab("columns")} />
       ) : activeTab === "lineage" ? (
-        <LineageGraph datasetId={datasetId} controlsSlot={leftSlot} />
+        <LineageGraph key={lineageColumn ?? ""} datasetId={datasetId} currentVersionId={version.id} initialColumn={lineageColumn} controlsSlot={leftSlot} />
       ) : activeTab === "files" ? (
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-[18px] py-4">
           <div className="flex items-center gap-2">
@@ -630,6 +638,17 @@ export function ProfileView({
                     <span className="truncate font-mono text-base font-semibold">{selectedProfile.header}</span>
                     <Tag tone="accent">{selectedProfile.kind}</Tag>
                     <Spacer />
+                    <HubButton
+                      variant="ghost"
+                      size="sm"
+                      title="Where this column came from and what was built from it"
+                      onClick={() => {
+                        setLineageColumn(selectedProfile.header);
+                        setActiveTab("lineage");
+                      }}
+                    >
+                      trace lineage
+                    </HubButton>
                     <HubButton variant="outline" size="sm" onClick={() => onOpenSchema(dataset.id)} title="Preview and apply a type conversion in the schema editor">
                       change type ▾
                     </HubButton>

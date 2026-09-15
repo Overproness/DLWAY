@@ -2,12 +2,14 @@
 
 // Add-data wizard — design artboards 5b ("full-screen takeover, vertical stepper · step ② files &
 // parse"), 6a ("parse options · detection you can override · live error-highlighting preview") and
-// 7a (the Kaggle source step, wizard/KaggleSource.tsx). 5a is superseded.
+// 7a (the Kaggle source step, wizard/KaggleSource.tsx; Hugging Face mirrors it in
+// wizard/HuggingFaceSource.tsx). 5a is superseded.
 //
 // What's real:
 //  - Sources: My computer (files or a folder), From URL (a browser fetch — CORS-friendly hosts
-//    only), Kaggle, Paste table, and Database (hands off to Connections). Hugging Face and cloud
-//    buckets have no connector in this app and are shown disabled.
+//    only), Kaggle, Hugging Face (browser-direct: download Parquet or query it in place), Paste
+//    table, and Database (hands off to Connections). Cloud buckets aren't offered in a
+//    local-first app and are shown disabled.
 //  - Duplicate detection: each file is content-hashed before upload and checked against this
 //    project's blob index — "Link it" creates a dataset over the existing blob (no bytes copied),
 //    "Keep copy" imports normally.
@@ -35,10 +37,12 @@ import type { LoadedFile } from "@/lib/dataHub/types";
 import { cn } from "@/lib/utils";
 import { DropZone } from "./DropZone";
 import { KaggleSource, type KaggleAttachResult } from "./wizard/KaggleSource";
+import { HuggingFaceSource } from "./wizard/HuggingFaceSource";
+import type { HfImportJobInput } from "@/lib/huggingface/importJob";
 import { Callout, FieldLabel, HubButton, HubScreen, HubTopBar, Panel, Pill, SectionLabel, Spacer, Toggle, TypeBadge, hubInputClass, hubSelectClass } from "./ui/hub";
 import { formatBytes } from "./ui/format";
 
-export type AddDataSource = "computer" | "url" | "kaggle" | "paste";
+export type AddDataSource = "computer" | "url" | "kaggle" | "huggingface" | "paste";
 type WizardStep = 1 | 2 | 3 | 4;
 type UploadRowStatus = "checking" | "duplicate" | "pending-options" | "uploading" | "done" | "linked" | "error";
 
@@ -102,16 +106,16 @@ const DELIMITERS: { value: string; label: string }[] = [
 ];
 
 const SOURCES: { id: AddDataSource | "database" | "huggingface" | "cloud"; label: string; glyph: string; description: string; disabled?: string }[] = [
-  { id: "computer", label: "My computer", glyph: "⌁", description: "files or whole folders — zip / tar auto-extracted" },
+  { id: "computer", label: "My computer", glyph: "⌁", description: "files or whole folders — zip / tar auto-extracted, .dlway bundles imported whole" },
   { id: "url", label: "From URL", glyph: "⌗", description: "a direct link to a file on a CORS-friendly host" },
   { id: "kaggle", label: "Kaggle", glyph: "K", description: "search or paste a dataset — pulled through the Kaggle API" },
-  { id: "huggingface", label: "Hugging Face", glyph: "HF", description: "Hub datasets", disabled: "Hugging Face import isn't available yet" },
+  { id: "huggingface", label: "Hugging Face", glyph: "HF", description: "Hub datasets — download Parquet or query it in place" },
   { id: "cloud", label: "S3 / GCS / Azure", glyph: "☁", description: "object storage buckets", disabled: "Cloud bucket import isn't available yet" },
   { id: "database", label: "Database", glyph: "⛁", description: "Postgres, Snowflake, BigQuery… tables become datasets" },
   { id: "paste", label: "Paste table", glyph: "⎘", description: "CSV or TSV text copied from anywhere" },
 ];
 
-const SOURCE_LABEL: Record<AddDataSource, string> = { computer: "My computer", url: "From URL", kaggle: "Kaggle", paste: "Paste table" };
+const SOURCE_LABEL: Record<AddDataSource, string> = { computer: "My computer", url: "From URL", kaggle: "Kaggle", huggingface: "Hugging Face", paste: "Paste table" };
 
 function isDelimitedExt(name: string): boolean {
   const ext = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
@@ -178,6 +182,10 @@ export interface AddDataWizardProps {
   onClose: () => void;
   addFile: (file: File, folder?: string, parseOverrides?: ParseOverrides) => Promise<{ loaded: LoadedFile | null; id: string }>;
   addFolderDataset: (datasetName: string, files: FolderIngestFile[]) => Promise<{ datasetId: string } | null>;
+  /** Runs a Hugging Face download/link as a background job; resolves with the dataset. */
+  addHuggingFaceDataset: (input: HfImportJobInput) => Promise<{ datasetId: string } | null>;
+  /** Imports a .dlway bundle (every dataset and version inside it). */
+  importBundleFile: (file: File) => Promise<{ datasetIds: string[]; names: string[] } | null>;
   onOpenDatabasePanel: () => void;
   onOpenStructureManager: (datasetId: string) => void;
   onOpenDataset: (datasetId: string) => void;
@@ -186,7 +194,7 @@ export interface AddDataWizardProps {
   initialSource?: AddDataSource;
 }
 
-export function AddDataWizard({ onClose, addFile, addFolderDataset, onOpenDatabasePanel, onOpenStructureManager, onOpenDataset, onNavigateToView, initialSource }: AddDataWizardProps) {
+export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFaceDataset, importBundleFile, onOpenDatabasePanel, onOpenStructureManager, onOpenDataset, onNavigateToView, initialSource }: AddDataWizardProps) {
   const [step, setStep] = useState<WizardStep>(initialSource ? 2 : 1);
   const [source, setSource] = useState<AddDataSource | null>(initialSource ?? null);
   const [uploadRows, setUploadRows] = useState<UploadRow[]>([]);
@@ -195,6 +203,8 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, onOpenDataba
   const [folderIngestPaths, setFolderIngestPaths] = useState<string[] | null>(null);
   const [kaggleUser, setKaggleUser] = useState<string | null>(null);
   const [kagglePanelOpen, setKagglePanelOpen] = useState(true);
+  const [hfUser, setHfUser] = useState<string | null>(null);
+  const [hfPanelOpen, setHfPanelOpen] = useState(true);
 
   const [parseDelimiter, setParseDelimiter] = useState(() => loadParsePrefs()?.delimiter ?? ",");
   const [parseHasHeaderRow, setParseHasHeaderRow] = useState(() => loadParsePrefs()?.hasHeaderRow ?? true);
@@ -259,6 +269,17 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, onOpenDataba
   const handleAddSingleFile = useCallback(
     async (file: File, folderPath?: string, awaitOptions = false, kaggleRef?: KaggleRef) => {
       const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      if (file.name.toLowerCase().endsWith(".dlway")) {
+        setUploadRows((prev) => [...prev, { key, file, name: file.name, size: file.size, kind: "file", status: "uploading" }]);
+        const imported = await importBundleFile(file);
+        if (imported && imported.datasetIds.length > 0) {
+          updateRow(key, { status: "done", datasetId: imported.datasetIds[0] });
+          setCreatedDatasets((prev) => [...prev, ...imported.datasetIds.map((id, i) => ({ id, name: imported.names[i] }))]);
+        } else {
+          updateRow(key, { status: "error", errorMessage: "The bundle couldn't be imported — the Jobs screen has the details." });
+        }
+        return;
+      }
       setUploadRows((prev) => [...prev, { key, file, name: file.name, size: file.size, kind: "file", folderPath, status: "checking", kaggleRef }]);
       const projectId = getActiveProject()?.id;
       if (!projectId) {
@@ -280,7 +301,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, onOpenDataba
       }
       await uploadFresh(key, file, folderPath, undefined, kaggleRef);
     },
-    [uploadFresh],
+    [uploadFresh, importBundleFile],
   );
 
   const handleFolderDrop = useCallback(
@@ -430,9 +451,10 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, onOpenDataba
       onOpenDatabasePanel();
       return;
     }
-    if (id === "huggingface" || id === "cloud") return;
+    if (id === "cloud") return;
     setSource(id);
     if (id === "kaggle") setKagglePanelOpen(true);
+    if (id === "huggingface") setHfPanelOpen(true);
     setStep(2);
   };
 
@@ -530,7 +552,12 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, onOpenDataba
 
       <HubTopBar size="xl" crumbs={[{ label: "DataHub", onClick: onClose }, { label: "Add data", strong: true }]} onClose={onClose} closeTitle="Close — imports already started keep running">
         <Spacer />
-        {source === "kaggle" && kaggleUser ? (
+        {source === "huggingface" && hfUser ? (
+          <span className="flex items-center gap-[7px] rounded-full border border-border px-3 py-1 text-[11.5px] text-muted-foreground">
+            <span className="h-1.5 w-1.5 rounded-full bg-hub-success" />
+            Hugging Face · token for <span className="font-semibold text-foreground/90">@{hfUser}</span>
+          </span>
+        ) : source === "kaggle" && kaggleUser ? (
           <span className="flex items-center gap-[7px] rounded-full border border-border px-3 py-1 text-[11.5px] text-muted-foreground">
             <span className="h-1.5 w-1.5 rounded-full bg-hub-success" />
             Kaggle · connected as <span className="font-semibold text-foreground/90">@{kaggleUser}</span>
@@ -587,7 +614,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, onOpenDataba
 
         {/* ── Step content ── */}
         <div className="flex min-w-0 flex-1 justify-center overflow-y-auto">
-          <div className={cn("flex w-full flex-col gap-[18px] px-5 pb-8 pt-[34px]", source === "kaggle" && step === 2 && kagglePanelOpen ? "max-w-[1000px]" : "max-w-[780px]")}>
+          <div className={cn("flex w-full flex-col gap-[18px] px-5 pb-8 pt-[34px]", step === 2 && ((source === "kaggle" && kagglePanelOpen) || (source === "huggingface" && hfPanelOpen)) ? "max-w-[1000px]" : "max-w-[780px]")}>
             {step === 1 && (
               <>
                 <div className="flex flex-col gap-2">
@@ -617,14 +644,38 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, onOpenDataba
 
             {step === 2 && (
               <>
-                {!(source === "kaggle" && kagglePanelOpen) && (
+                {!(source === "kaggle" && kagglePanelOpen) && !(source === "huggingface" && hfPanelOpen) && (
                   <div className="flex flex-col gap-2">
                     <h2 className="font-display text-[26px] font-semibold tracking-[-0.01em]">{pendingRow ? "Parse options" : "Files & parse"}</h2>
                     <SourcePills source={source} onChoose={chooseSource} />
                   </div>
                 )}
 
-                {source === "kaggle" && kagglePanelOpen ? (
+                {source === "huggingface" && hfPanelOpen ? (
+                  <>
+                    <SourcePills source={source} onChoose={chooseSource} />
+                    <HuggingFaceSource
+                      onUserChange={setHfUser}
+                      onImport={async (input) => {
+                        const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+                        const size = input.files.reduce((s, f) => s + f.size, 0);
+                        setHfPanelOpen(false);
+                        setUploadRows((prev) => [...prev, { key, name: input.datasetName, size, kind: input.files.length > 1 && input.mode === "import" ? "folder" : "file", status: "uploading" }]);
+                        const result = await addHuggingFaceDataset(input);
+                        if (result) {
+                          updateRow(key, { status: "done", datasetId: result.datasetId });
+                          setCreatedDatasets((prev) => [...prev, { id: result.datasetId, name: input.datasetName }]);
+                        } else {
+                          updateRow(key, { status: "error", errorMessage: "The Hugging Face import failed — the Jobs screen has the details." });
+                        }
+                      }}
+                    />
+                  </>
+                ) : source === "huggingface" ? (
+                  <HubButton variant="outline" className="self-start" onClick={() => setHfPanelOpen(true)}>
+                    ＋ Add another Hugging Face dataset
+                  </HubButton>
+                ) : source === "kaggle" && kagglePanelOpen ? (
                   <>
                     <SourcePills source={source} onChoose={chooseSource} />
                     <KaggleSource

@@ -29,6 +29,7 @@ import { saveTransformRecipe } from "./recipeStore";
 import { profileTableSql } from "../engine/profile";
 import { putCachedProfile } from "../profile/profileStore";
 import { getFormat } from "../formats/registry";
+import { resolvePipeline, type ParameterValues } from "./parameters";
 import type { DatasetAsset, DatasetVersion } from "../model/types";
 
 /** Above this row count, the JS fallback refuses rather than risk exhausting memory or hanging
@@ -56,6 +57,8 @@ export interface ExecuteRecipeInput {
    *  exactly one secondary DataFrame per step, matching the same scope cut useTransformSession.ts's
    *  preview loading already makes. */
   loadSecondaryDataFrames?: Record<string, () => Promise<DataFrame>>;
+  /** Values for the pipeline's parameters; unset ones use their defaults. */
+  parameterValues?: ParameterValues;
 }
 
 export interface FoldingSummary {
@@ -69,7 +72,13 @@ export type ExecuteRecipeResult =
   | { ok: true; format: "csv"; bytes: Uint8Array; rowCount: number; columns: string[]; folding: FoldingSummary; log: string[] }
   | { ok: false; reason: "too-many-rows-for-js-fallback"; rowCount: number; maxRows: number; folding: FoldingSummary };
 
-export async function executeRecipe(input: ExecuteRecipeInput): Promise<ExecuteRecipeResult> {
+export async function executeRecipe(rawInput: ExecuteRecipeInput): Promise<ExecuteRecipeResult> {
+  // Callers may pass a template with {{parameter}} references; run it with its defaults, or with
+  // the values applyRecipe already resolved. An unresolvable reference refuses to run rather than
+  // folding a literal "{{min_age}}" into SQL.
+  const resolved = resolvePipeline(rawInput.pipeline, rawInput.parameterValues);
+  if (resolved.issues.length > 0) throw new Error(resolved.issues[0].message);
+  const input = { ...rawInput, pipeline: resolved.pipeline };
   // compileStepsWithMultiInput is a strict superset of compileSteps (every single-input step folds
   // identically; a join/union step now folds too when possible) — only fall back to the plain sync
   // compiler when there's no projectId to resolve a secondary dataset with, which also means any
@@ -159,15 +168,21 @@ export interface ApplyRecipeInput {
   /** The version this recipe was built against. Defaults to the dataset's current version at call
    *  time — the same version addVersion() would otherwise implicitly use as parentVersionId. */
   baseVersionId?: string;
+  /** Values for the pipeline's parameters; stored on the new version's recipeRef. */
+  parameterValues?: ParameterValues;
 }
 
 export type ApplyRecipeResult =
   | { ok: true; version: DatasetVersion }
   | { ok: false; reason: "too-many-rows-for-js-fallback"; rowCount: number; maxRows: number; folding: FoldingSummary }
-  | { ok: false; reason: "storage-error"; message: string };
+  | { ok: false; reason: "storage-error"; message: string }
+  | { ok: false; reason: "parameter-error"; message: string };
 
 export async function applyRecipe(input: ApplyRecipeInput): Promise<ApplyRecipeResult> {
+  const { values: parameterValues, issues } = resolvePipeline(input.pipeline, input.parameterValues);
+  if (issues.length > 0) return { ok: false, reason: "parameter-error", message: issues[0].message };
   const executed = await executeRecipe({
+    parameterValues,
     pipeline: input.pipeline,
     engine: input.engine,
     baseTableSql: input.baseTableSql,
@@ -217,6 +232,7 @@ export async function applyRecipe(input: ApplyRecipeInput): Promise<ApplyRecipeR
         baseVersionId,
         pipeline: input.pipeline,
       });
+      if (input.pipeline.parameters?.length) recipeRef = { ...recipeRef, parameterValues };
     } catch {
       recipeRef = undefined;
     }

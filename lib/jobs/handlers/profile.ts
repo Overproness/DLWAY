@@ -42,7 +42,7 @@ export function registerProfileJobHandler(): void {
     ctx.report({ unit: "steps", done: 0, total: 2, stage: "Resolving dataset…" });
 
     const asset = await useDatasetStore.getState().getAsset(input.treeId, input.assetPath);
-    if (!asset || !asset.blob) {
+    if (!asset || (!asset.blob && !asset.remote)) {
       throw new Error("Dataset asset not found — it may have been deleted or replaced by a newer version.");
     }
 
@@ -51,17 +51,23 @@ export function registerProfileJobHandler(): void {
       throw new Error(`"${asset.formatId}" isn't a format this can profile yet.`);
     }
 
-    const file = await getBlobByHash(ctx.job.projectId, asset.blob.hash);
-    if (!file) {
+    const file = asset.blob ? await getBlobByHash(ctx.job.projectId, asset.blob.hash) : null;
+    if (asset.blob && !file) {
       throw new Error("Dataset blob could not be resolved.");
     }
 
-    ctx.report({ unit: "steps", done: 1, total: 2, stage: "Profiling…" });
+    ctx.report({ unit: "steps", done: 1, total: 2, stage: asset.remote ? "Profiling over HTTP…" : "Profiling…" });
     const engine = await createEngine();
     const registeredName = `profile-job-${ctx.job.id}`;
     try {
-      await engine.registerFile(registeredName, file);
-      const tableSql = duckdbReader(registeredName);
+      let tableSql: string;
+      if (asset.remote) {
+        const [{ registerRemoteParquet }, { getHfToken }] = await Promise.all([import("@/lib/huggingface/remoteSource"), import("@/lib/huggingface/token")]);
+        tableSql = await registerRemoteParquet(engine, asset.remote, registeredName, { token: await getHfToken(), signal: ctx.signal });
+      } else {
+        await engine.registerFile(registeredName, file!);
+        tableSql = duckdbReader(registeredName);
+      }
       const probe = await engine.query(`SELECT * FROM ${tableSql} LIMIT 0`);
       const profiles = await profileTableSql(engine, tableSql, probe.columns);
       await putCachedProfile(input.versionId, input.assetPath, profiles);
