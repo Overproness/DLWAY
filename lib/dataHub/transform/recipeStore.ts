@@ -33,6 +33,24 @@ export async function listRecipesForProject(projectId: string): Promise<Transfor
   return getAllByIndex<TransformRecipeRecord>(db, "recipes", "by_project", projectId);
 }
 
+/** Writes a recipe read from a .dlway bundle under its (already remapped) id. Lineage to its base
+ *  version is recorded separately, once that version exists. */
+export async function putImportedRecipe(record: TransformRecipeRecord): Promise<void> {
+  upsertAsset(
+    {
+      id: record.id,
+      type: "transformRecipe",
+      name: `${record.pipeline.name || "Recipe"} — recipe`,
+      module: "dataHub",
+      status: "ready",
+      metadata: { datasetId: record.datasetId, baseVersionId: record.baseVersionId, stepCount: record.pipeline.steps.length },
+    },
+    record.projectId,
+  );
+  const db = await openStudioDb();
+  await idbPut(db, "recipes", record);
+}
+
 export interface SaveTransformRecipeInput {
   projectId: string;
   datasetId: string;

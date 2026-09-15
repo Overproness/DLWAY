@@ -116,6 +116,9 @@ export async function createEngine(): Promise<EngineHandle> {
     async registerFile(name: string, file: File | Blob): Promise<void> {
       await db.registerFileHandle(name, file, duckdb.DuckDBDataProtocol.BROWSER_FILEREADER, true);
     },
+    async registerFileURL(name: string, url: string): Promise<void> {
+      await db.registerFileURL(name, url, duckdb.DuckDBDataProtocol.HTTP, false);
+    },
     async readFile(name: string): Promise<Uint8Array> {
       return db.copyFileToBuffer(name);
     },

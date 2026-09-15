@@ -2,8 +2,8 @@
 
 // Kaggle source step of the Add-data wizard — design artboard 7a ("paste a URL or search · license
 // + files before committing"). Built on the app's real Kaggle routes: credential check/save,
-// dataset search, per-dataset detail (files, description, version) and the download. Kaggle's API
-// returns no license field or sample images, so the detail card shows what it does return:
+// dataset search, per-dataset detail (files, description, version, licence) and the download.
+// Kaggle's API returns no sample images, so the detail card shows what it does return: licence,
 // usability, last update, downloads, votes, description and the real file list.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -31,6 +31,7 @@ interface KaggleSummary {
   voteCount?: number;
   usabilityRating?: number | null;
   lastUpdated?: string | null;
+  licenseName?: string | null;
 }
 
 interface KaggleDetail extends KaggleSummary {
@@ -41,7 +42,7 @@ interface KaggleDetail extends KaggleSummary {
 
 export interface KaggleAttachResult {
   file: File;
-  ref: { ownerSlug: string; datasetSlug: string; versionNumber?: number | null; upstreamLastUpdated?: string | null };
+  ref: { ownerSlug: string; datasetSlug: string; versionNumber?: number | null; upstreamLastUpdated?: string | null; licenseName?: string | null };
 }
 
 /** "https://www.kaggle.com/datasets/owner/slug/data", "kaggle.com/datasets/owner/slug", "owner/slug". */
@@ -185,8 +186,17 @@ export function KaggleSource({
     setAttaching(true);
     setAttachError(null);
     try {
-      const { file, versionNumber, upstreamLastUpdated } = await downloadKaggleDataset(data.ownerSlug, data.datasetSlug, getValidToken);
-      await onAttach({ file, ref: { ownerSlug: data.ownerSlug, datasetSlug: data.datasetSlug, versionNumber: versionNumber ?? data.currentVersionNumber, upstreamLastUpdated } });
+      const { file, versionNumber, upstreamLastUpdated, licenseName } = await downloadKaggleDataset(data.ownerSlug, data.datasetSlug, getValidToken);
+      await onAttach({
+        file,
+        ref: {
+          ownerSlug: data.ownerSlug,
+          datasetSlug: data.datasetSlug,
+          versionNumber: versionNumber ?? data.currentVersionNumber,
+          upstreamLastUpdated,
+          licenseName: licenseName ?? data.licenseName ?? null,
+        },
+      });
     } catch (err) {
       setAttachError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -326,6 +336,9 @@ export function KaggleSource({
             <>
               <span className="font-display text-base font-semibold">{data.title}</span>
               <div className="flex flex-wrap items-center gap-1.5">
+                <span title={data.licenseName ? "Licence as listed on Kaggle" : "Kaggle lists no licence for this dataset. Check its page before reusing it."}>
+                  <Tag tone={data.licenseName ? "accent" : "neutral"}>{data.licenseName ?? "Licence not listed"}</Tag>
+                </span>
                 {data.usabilityRating != null && <Tag tone={data.usabilityRating >= 0.8 ? "success" : "neutral"}>usability {(data.usabilityRating * 10).toFixed(1)}</Tag>}
                 {formatUpdated(data.lastUpdated) && <Tag>updated {formatUpdated(data.lastUpdated)}</Tag>}
                 <Tag>⬇ {formatCompact(data.downloadCount)}</Tag>

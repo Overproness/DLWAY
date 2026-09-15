@@ -7,7 +7,7 @@
 //
 // Card figures are all real: health and last-check time come from the server's last test, "tables
 // found" from the cached schema snapshot, "imported" counts tables imported in this browser session.
-// The mockup's latency figure isn't reported by the test endpoint, so it isn't shown. Auth options
+// Latency is the server-to-database round trip timed around the last successful test, labelled as such. Auth options
 // the connectors don't support (IAM, SSH tunnel) are shown disabled; "Request a connector" is text.
 
 import { useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
@@ -18,6 +18,8 @@ import { cn } from "@/lib/utils";
 import { Callout, CenterMessage, Dot, FieldLabel, HubButton, HubScreen, HubTopBar, IconButton, LoadingMessage, Pill, SectionLabel, Spacer, Toggle, TypeBadge, hubInputClass } from "../ui/hub";
 import { formatCompact, formatRelativeTime } from "../ui/format";
 import { ENGINE_ORDER, engineMeta } from "./engineMeta";
+
+const LATENCY_HINT = "Round trip from the DLWAY server to your database during the last test, not from this browser.";
 import { connectionSummary, connectionTableCount, initialDatabaseForm, tableDisplayName, type DatabaseFormState, type HttpAuthMode, type VectorProvider } from "./connectionForm";
 
 const SQL_ENGINES = new Set<DatabaseEngine>(["postgres", "mysql", "mssql", "redshift", "snowflake", "mongodb"]);
@@ -159,10 +161,15 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
                         {health === "ok" ? "healthy" : health === "failed" ? "failing" : "untested"}
                       </span>
                     </div>
-                    <div className="grid grid-cols-3 border-t border-border/80">
+                    <div className="grid grid-cols-2 border-t border-border/80 sm:grid-cols-4">
                       <CardStat value={tables === null ? "—" : tables.toLocaleString()} label="tables found" />
                       <CardStat value={props.importedCount(c.id).toLocaleString()} label="imported here" accent={props.importedCount(c.id) > 0} />
                       <CardStat value={c.lastTestedAt ? formatRelativeTime(c.lastTestedAt) : "never"} label="last checked" />
+                      <CardStat
+                        value={health === "ok" && c.lastTestLatencyMs != null ? `${c.lastTestLatencyMs.toLocaleString()} ms` : "—"}
+                        label="latency"
+                        title={LATENCY_HINT}
+                      />
                     </div>
                     {health === "failed" && c.lastTestMessage && <div className="border-t border-hub-danger/30 bg-hub-danger/[0.06] px-[17px] py-1.5 font-mono text-[10.5px] text-hub-danger">{c.lastTestMessage}</div>}
                     <div className="flex items-center gap-3.5 border-t border-border/80 px-[17px] py-[11px]">
@@ -459,7 +466,8 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
             {browsing.lastTestStatus && (
               <div className="border-b border-border px-5 py-2">
                 {browsing.lastTestStatus === "ok" ? (
-                  <Callout tone="success">Connection OK{browsing.lastTestedAt ? ` · checked ${formatRelativeTime(browsing.lastTestedAt)}` : ""}</Callout>
+                  <Callout tone="success">Connection OK{browsing.lastTestedAt ? ` · checked ${formatRelativeTime(browsing.lastTestedAt)}` : ""}
+                    {browsing.lastTestLatencyMs != null ? ` · ${browsing.lastTestLatencyMs.toLocaleString()} ms from the DLWAY server` : ""}</Callout>
                 ) : (
                   <Callout tone="danger">{browsing.lastTestMessage ?? "The last connection test failed."}</Callout>
                 )}
@@ -593,9 +601,9 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
   );
 }
 
-function CardStat({ value, label, accent }: { value: string; label: string; accent?: boolean }) {
+function CardStat({ value, label, accent, title }: { value: string; label: string; accent?: boolean; title?: string }) {
   return (
-    <span className="flex min-w-0 flex-col gap-px border-l border-border/80 px-[17px] py-[11px] first:border-l-0">
+    <span title={title} className="flex min-w-0 flex-col gap-px border-l border-border/80 px-[17px] py-[11px] first:border-l-0">
       <span className={cn("truncate font-mono text-sm", accent ? "text-primary" : "text-foreground/90")}>{value}</span>
       <span className="truncate font-mono text-[9.5px] uppercase tracking-[0.1em] text-muted-foreground/80">{label}</span>
     </span>

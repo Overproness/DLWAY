@@ -68,6 +68,9 @@ export interface DatabaseConnectionPublic {
   lastTestedAt?: string | null;
   lastTestStatus?: "ok" | "failed" | null;
   lastTestMessage?: string | null;
+  /** Round trip from the DLWAY server to the database during the last successful test — not
+   *  from the user's browser. Null when the last test failed or predates this field. */
+  lastTestLatencyMs?: number | null;
   createdAt: string;
   updatedAt: string;
 }

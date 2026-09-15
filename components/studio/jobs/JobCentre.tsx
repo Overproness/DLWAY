@@ -7,13 +7,16 @@ import { cancelJob, retryJob, pauseQueue, resumeQueue, getRunnerStats } from "@/
 import type { Job, JobState } from "@/lib/jobs/types";
 import { cn } from "@/lib/utils";
 import { Dot, FieldLabel, HubButton, HubScreen, HubTopBar, Pill, ProgressBar, Spacer } from "@/components/studio/datahub/ui/hub";
-import { formatBytes, formatDuration, formatRelativeTime } from "@/components/studio/datahub/ui/format";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useNotificationPrefs } from "@/lib/jobs/notifyPrefs";
+import { NotificationSettings } from "./NotificationSettings";
+import { formatBytes, formatDuration, formatRate, formatRelativeTime } from "@/components/studio/datahub/ui/format";
 
 // Job centre — design/DataHub Design.dc.html artboard 14b ("summary rail + queue as a ledger, no
 // card stacking"; 14a is superseded). The rail's counts, worker usage and processed bytes are all
-// read from the real job store / runner. Two rail elements have no backing system and are shown
-// honestly: notification channels other than in-app (only in-app job toasts exist), and the
-// inbound throughput figure, which isn't measured anywhere, is omitted.
+// read from the real job store / runner. Inbound throughput sums the byte rate of running jobs
+// (lib/jobs/throughput.ts). Notify channels are in-app toasts, desktop alerts and a webhook
+// (lib/jobs/notify.ts); email and Slack don't exist in a local-first app and aren't offered.
 
 const LEDGER_COLUMNS = "grid-cols-[26px_minmax(0,1.35fr)_minmax(0,1fr)_210px_120px_150px]";
 const RECENT_FINISHED_LIMIT = 5;
@@ -37,8 +40,21 @@ function datasetIdOf(job: Job): string | null {
   return typeof input?.datasetId === "string" ? input.datasetId : null;
 }
 
+/** Bytes a job moved, whether it counts bytes as its unit or reports them alongside files/rows. */
+function bytesOf(job: Job): number {
+  const { unit, done, total, bytesDone, bytesTotal } = job.progress;
+  if (bytesTotal !== undefined || bytesDone !== undefined) return bytesTotal ?? bytesDone ?? 0;
+  return unit === "bytes" ? (total ?? done) : 0;
+}
+
 function subtitleOf(job: Job): string {
-  const { unit, done, total } = job.progress;
+  const { unit, done, total, bytesDone, bytesTotal } = job.progress;
+  if (bytesTotal) {
+    const count = total && unit !== "bytes" ? ` · ${total.toLocaleString()} ${unit}` : "";
+    return job.state === "running" && bytesDone !== undefined
+      ? `${job.kind} · ${formatBytes(bytesDone)} of ${formatBytes(bytesTotal)}${count}`
+      : `${job.kind} · ${formatBytes(bytesTotal)}${count}`;
+  }
   if (unit === "bytes" && (total ?? done) > 0) return `${job.kind} · ${formatBytes(total ?? done)}`;
   if (total && total > 0) return `${job.kind} · ${total.toLocaleString()} ${unit}`;
   return job.kind;
@@ -74,8 +90,10 @@ export function JobCentre({
   const queued = jobs.filter((j) => j.state === "queued").sort((a, b) => b.priority - a.priority || a.createdAt - b.createdAt);
   const failed = jobs.filter((j) => j.state === "failed");
   const doneToday = jobs.filter((j) => j.state === "done" && isToday(j.updatedAt));
-  const doneTodayBytes = doneToday.reduce((sum, j) => sum + (j.progress.unit === "bytes" ? (j.progress.total ?? j.progress.done) : 0), 0);
+  const doneTodayBytes = doneToday.reduce((sum, j) => sum + bytesOf(j), 0);
   const stats = getRunnerStats();
+  const inboundRate = running.reduce((sum, j) => sum + (j.progress.bytesPerSec ?? 0), 0);
+  const notifyPrefs = useNotificationPrefs((s) => s.prefs);
   const maxQueuedPriority = Math.max(0, ...queued.map((j) => j.priority));
 
   const active = sorted.filter((j) => !isFinished(j));
@@ -152,6 +170,12 @@ export function JobCentre({
             </span>
             <br />
             queue <span className="text-foreground/90">{paused ? "paused" : "accepting work"}</span>
+            {inboundRate > 0 && (
+              <>
+                <br />
+                inbound <span className="text-foreground/90">{formatRate(inboundRate)}</span>
+              </>
+            )}
           </div>
           <div className="mt-auto flex flex-col gap-[9px] pt-8">
             <FieldLabel>notify on finish / fail</FieldLabel>
@@ -159,12 +183,23 @@ export function JobCentre({
               <Pill size="sm" active title="Import jobs raise in-app toasts while you work elsewhere">
                 in-app
               </Pill>
-              {["email", "slack", "webhook"].map((channel) => (
-                <Pill key={channel} size="sm" disabled title={`${channel} notifications aren't available yet`}>
-                  {channel}
-                </Pill>
-              ))}
+              <Pill size="sm" active={notifyPrefs.desktop} title={notifyPrefs.desktop ? "Desktop alerts are on" : "Desktop alerts are off"}>
+                desktop
+              </Pill>
+              <Pill size="sm" active={notifyPrefs.webhook.enabled && !!notifyPrefs.webhook.url} title={notifyPrefs.webhook.enabled ? notifyPrefs.webhook.url || "No URL set" : "Webhook is off"}>
+                webhook
+              </Pill>
             </div>
+            <Popover>
+              <PopoverTrigger asChild>
+                <button type="button" className="self-start text-[11.5px] font-semibold text-primary hover:underline">
+                  Notification settings…
+                </button>
+              </PopoverTrigger>
+              <PopoverContent align="start" side="right" className="w-[340px] p-4">
+                <NotificationSettings idPrefix="jobs-notify" compact />
+              </PopoverContent>
+            </Popover>
             <span className="text-[11px] leading-[1.55] text-muted-foreground">
               Jobs keep running while you navigate — this queue also lives behind the jobs chip on the DataHub home.
             </span>
@@ -190,6 +225,7 @@ export function JobCentre({
               const elapsed = job.updatedAt - job.createdAt;
               const pct = job.progress.pct;
               const logsOpen = expandedLogs.has(job.id) || (job.state === "failed" && !expandedLogs.has(`${job.id}:closed`) && job.id === failed[0]?.id);
+              const rate = job.state === "running" ? job.progress.bytesPerSec : undefined;
               const detail =
                 job.state === "failed"
                   ? `failed · ${job.attempts} attempt${job.attempts === 1 ? "" : "s"}`
@@ -198,13 +234,17 @@ export function JobCentre({
                       ? `queued behind ${queuePosition + running.length} job${queuePosition + running.length === 1 ? "" : "s"}`
                       : "starting next"
                     : job.state === "running"
-                      ? (job.progress.stage ?? (job.progress.total ? `${job.progress.done.toLocaleString()} / ${job.progress.total.toLocaleString()} ${job.progress.unit}` : "working…"))
+                      ? [job.progress.stage ?? (job.progress.total ? `${job.progress.done.toLocaleString()} / ${job.progress.total.toLocaleString()} ${job.progress.unit}` : "working…"), rate ? formatRate(rate) : null]
+                          .filter(Boolean)
+                          .join(" · ")
                       : job.state === "cancelled"
                         ? `cancelled · ${formatRelativeTime(job.updatedAt)}`
                         : `done · ${formatRelativeTime(job.updatedAt)}`;
               const eta =
                 job.state === "running"
-                  ? pct && pct > 0 && pct < 100
+                  ? job.progress.etaSec !== undefined
+                    ? `~${formatDuration(job.progress.etaSec * 1000)} left`
+                    : pct && pct > 0 && pct < 100
                     ? `~${formatDuration((elapsed * (100 - pct)) / pct)} left`
                     : formatDuration(elapsed)
                   : job.state === "queued"

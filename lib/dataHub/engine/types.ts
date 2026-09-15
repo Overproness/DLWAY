@@ -43,6 +43,9 @@ export interface EngineHandle {
   /** Registers an in-browser File/Blob under `name` so SQL can reference it via read_csv_auto,
    *  read_parquet, etc. Uses BROWSER_FILEREADER — ranged reads, no full materialization. */
   registerFile(name: string, file: File | Blob): Promise<void>;
+  /** Registers a file DuckDB reads over HTTP with range requests (e.g. a Parquet file on the
+   *  Hugging Face Hub). The host must allow cross-origin range reads. */
+  registerFileURL(name: string, url: string): Promise<void>;
   /** Reads back a file DuckDB itself wrote into its virtual FS (e.g. via `COPY ... TO`) —
    *  materializes the whole thing, so only meaningful for output files known to be reasonably
    *  small (see PARQUET_CONVERT_MAX_SOURCE_BYTES in convert.ts). */

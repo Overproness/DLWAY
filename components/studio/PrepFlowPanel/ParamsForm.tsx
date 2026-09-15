@@ -4,7 +4,8 @@ import { Switch } from "../../ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../ui/select";
 import { Label } from "../../ui/label";
 import { useSchemaContext, useConfirmExpensive } from "../schema/SchemaContext";
-import type { Transform, PipelineStep, ParamsFieldSchema } from "../../../lib/ml/preprocessing/types";
+import type { Transform, PipelineStep, ParamsFieldSchema, RecipeParameter, RecipeParameterType } from "../../../lib/ml/preprocessing/types";
+import { referenceFor, wholeReferenceName } from "../../../lib/dataHub/transform/parameters";
 import { ColumnTypeIcon } from "./ColumnTypeIcon";
 import { KeyPairsField } from "./fields/KeyPairsField";
 import { SortKeysField } from "./fields/SortKeysField";
@@ -22,7 +23,30 @@ interface ParamsFormProps {
   /** Called with the next full params object on every field edit — NodeConfigPanel owns the
    *  local draft state and only commits it to the node on Apply. */
   onParamsChange: (params: Record<string, unknown>) => void;
+  /** The recipe's parameters. When given (DataHub's Transform window), simple fields get a { }
+   *  toggle that binds them to a parameter instead of a typed value. PrepFlow omits it. */
+  parameters?: RecipeParameter[];
+  /** Current resolved value per parameter, shown beside a bound field. */
+  parameterValues?: Record<string, unknown>;
 }
+
+/** Which parameter types can stand in for each simple field type. */
+const BINDABLE_PARAM_TYPES: Partial<Record<ParamsFieldSchema["type"], RecipeParameterType[]>> = {
+  number: ["number"],
+  boolean: ["boolean"],
+  string: ["string", "column", "enum"],
+  formula: ["string"],
+  columns: ["column", "string"],
+  select: ["enum", "string"],
+};
+
+const PARAM_TYPE_LABEL: Record<RecipeParameterType, string> = {
+  number: "number",
+  boolean: "true/false",
+  string: "text",
+  column: "column",
+  enum: "choice",
+};
 
 // Fuzzy matching (join's fuzzyMatch, deduplicate-rows' fuzzy) is O(n·m) — warn before enabling
 // it against a large dataset rather than letting the user discover the slowdown at Run time.
@@ -30,7 +54,7 @@ interface ParamsFormProps {
 // here in the UI layer, at the point the param is actually toggled on.
 const FUZZY_PARAM_KEYS = new Set(["fuzzy", "fuzzyMatch"]);
 
-export function ParamsForm({ step, transform, onParamsChange }: ParamsFormProps) {
+export function ParamsForm({ step, transform, onParamsChange, parameters, parameterValues }: ParamsFormProps) {
   const { inputSchema } = useSchemaContext();
   const confirmExpensive = useConfirmExpensive();
   const availableColumns = inputSchema?.columns ?? [];
@@ -62,14 +86,65 @@ export function ParamsForm({ step, transform, onParamsChange }: ParamsFormProps)
         const value = step.params[key] ?? schema.default;
         const labelText = schema.label ?? key;
         const isRequired = transform.paramsSchema.required?.includes(key);
+        const bindableTypes = parameters ? BINDABLE_PARAM_TYPES[schema.type] : undefined;
+        const boundName = bindableTypes ? wholeReferenceName(step.params[key]) : null;
+        const compatibleParams = bindableTypes ? (parameters ?? []).filter((p) => bindableTypes.includes(p.type)) : [];
 
         return (
           <div key={key} className="flex flex-col gap-1">
-            <Label className="text-xs font-medium">
-              {labelText}
-              {isRequired && <span className="text-red-500 ml-0.5">*</span>}
-            </Label>
-            {schema.type === "boolean" ? (
+            <div className="flex items-center justify-between gap-2">
+              <Label className="text-xs font-medium">
+                {labelText}
+                {isRequired && <span className="text-red-500 ml-0.5">*</span>}
+              </Label>
+              {bindableTypes && (
+                <button
+                  type="button"
+                  aria-pressed={boundName !== null}
+                  disabled={boundName === null && compatibleParams.length === 0}
+                  onClick={() =>
+                    onParamsChange({
+                      ...step.params,
+                      [key]: boundName !== null ? schema.default : referenceFor(compatibleParams[0].name),
+                    })
+                  }
+                  title={
+                    boundName !== null
+                      ? "Use a typed value instead of a parameter"
+                      : compatibleParams.length > 0
+                        ? "Use a recipe parameter for this setting"
+                        : `Add a ${bindableTypes.map((t) => PARAM_TYPE_LABEL[t]).join(" or ")} parameter to use one here`
+                  }
+                  className={`rounded px-1.5 font-mono text-[10.5px] leading-[18px] disabled:opacity-35 ${boundName !== null ? "bg-primary/15 text-primary" : "text-muted-foreground hover:text-foreground"}`}
+                >
+                  {"{ }"}
+                </button>
+              )}
+            </div>
+            {boundName !== null ? (
+              <div className="flex items-center gap-2">
+                <Select value={boundName} onValueChange={(name) => setParam(key, referenceFor(name))}>
+                  <SelectTrigger className="h-8 flex-1 font-mono text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {!compatibleParams.some((p) => p.name === boundName) && (
+                      <SelectItem value={boundName} className="font-mono text-xs text-destructive">
+                        {boundName} (missing)
+                      </SelectItem>
+                    )}
+                    {compatibleParams.map((p) => (
+                      <SelectItem key={p.name} value={p.name} className="font-mono text-xs">
+                        {p.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <span className="max-w-[45%] truncate font-mono text-[11px] text-muted-foreground" title="Value used for this run">
+                  = {parameterValues && parameterValues[boundName] !== undefined ? String(parameterValues[boundName]) : "no value"}
+                </span>
+              </div>
+            ) : schema.type === "boolean" ? (
               <Switch
                 checked={Boolean(value)}
                 onCheckedChange={(v) => setParam(key, v)}

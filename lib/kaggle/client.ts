@@ -24,6 +24,8 @@ export interface KaggleDatasetSummary {
   voteCount: number;
   usabilityRating: number | null;
   lastUpdated: string | null;
+  /** e.g. "CC0: Public Domain". Null when Kaggle's response names no licence — never guessed. */
+  licenseName: string | null;
 }
 
 export interface KaggleDatasetFile {
@@ -68,6 +70,24 @@ async function kaggleFetch(
   }
 }
 
+/** Kaggle's dataset list/view responses carry `licenseName`; its dataset-metadata shape uses
+ *  `licenses: [{ name }]`. Accept either, and treat blanks and "unknown" as absent. */
+export function parseKaggleLicenseName(raw: Record<string, unknown>): string | null {
+  const direct = typeof raw.licenseName === "string" ? raw.licenseName.trim() : "";
+  let fromList = "";
+  if (Array.isArray(raw.licenses)) {
+    for (const entry of raw.licenses as unknown[]) {
+      const name = entry && typeof entry === "object" ? (entry as { name?: unknown }).name : undefined;
+      if (typeof name === "string" && name.trim()) {
+        fromList = name.trim();
+        break;
+      }
+    }
+  }
+  const name = direct || fromList;
+  return name && name.toLowerCase() !== "unknown" ? name : null;
+}
+
 function toSummary(raw: Record<string, unknown>): KaggleDatasetSummary {
   const ref = String(raw.ref ?? "");
   const [ownerSlug, datasetSlug] = ref.split("/");
@@ -82,6 +102,7 @@ function toSummary(raw: Record<string, unknown>): KaggleDatasetSummary {
     voteCount: Number(raw.voteCount ?? 0),
     usabilityRating: raw.usabilityRating != null ? Number(raw.usabilityRating) : null,
     lastUpdated: (raw.lastUpdated as string | null) ?? null,
+    licenseName: parseKaggleLicenseName(raw),
   };
 }
 

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { getTransform } from "@/lib/ml/preprocessing/registry";
 import { inferSchema } from "@/lib/ml/preprocessing/schemaInference";
-import type { DataFrame, PipelineStep } from "@/lib/ml/preprocessing/types";
+import type { DataFrame, PipelineStep, RecipeParameter } from "@/lib/ml/preprocessing/types";
 import { SchemaProvider, type SchemaContextValue } from "@/components/studio/schema/SchemaContext";
 import { ParamsForm } from "@/components/studio/PrepFlowPanel/ParamsForm";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
@@ -31,8 +31,15 @@ export function StepInspector({
   engine,
   excludeDatasetId,
   sampleRows,
+  parameters,
+  parameterValues,
+  parameterIssues,
 }: {
   step: PipelineStep | null;
+  parameters?: RecipeParameter[];
+  parameterValues?: Record<string, unknown>;
+  /** Parameter problems for this step (unknown name, missing value). */
+  parameterIssues?: string[];
   previewDf: DataFrame | null;
   onParamsChange: (stepId: string, params: Record<string, unknown>) => void;
   /** Only needed for multiInput steps (join/union), to load the secondary dataset's schema. */
@@ -99,8 +106,21 @@ export function StepInspector({
           </select>
         </label>
       )}
+      {parameterIssues && parameterIssues.length > 0 && (
+        <div className="flex flex-col gap-0.5 text-[11.5px] text-hub-danger">
+          {parameterIssues.map((message) => (
+            <span key={message}>{message}</span>
+          ))}
+        </div>
+      )}
       <SchemaProvider value={value}>
-        <ParamsForm step={step} transform={transform} onParamsChange={(params) => onParamsChange(step.id, params)} />
+        <ParamsForm
+          step={step}
+          transform={transform}
+          onParamsChange={(params) => onParamsChange(step.id, params)}
+          parameters={parameters ?? []}
+          parameterValues={parameterValues}
+        />
       </SchemaProvider>
     </Panel>
   );

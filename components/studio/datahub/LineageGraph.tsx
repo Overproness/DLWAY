@@ -6,8 +6,8 @@
 // record no lineage today). A read-only React Flow diagram laid out by hop distance; clicking a
 // node focuses its subgraph, "View affected" focuses everything downstream.
 //
-// Column-level lineage stays disabled: nothing in this app tracks which step read or wrote which
-// column. Upstream "notify me / auto-rerun" from the mockup isn't offered — there is no scheduler;
+// "Column level" traces columns through this dataset's recipe versions (lineage/ColumnLineageView).
+// Upstream "notify me / auto-rerun" from the mockup isn't offered — there is no scheduler;
 // what is real, and shown instead, is ProjectAsset.status === "stale" on dependents built from an
 // older version.
 
@@ -29,6 +29,7 @@ import { buildLineageGraph, labelForAssetType, type LineageNode } from "@/lib/da
 import { cn } from "@/lib/utils";
 import { Hint, HubButton, Panel, SectionLabel, Segmented } from "./ui/hub";
 import { ZoomPill } from "./ui/ZoomPill";
+import { ColumnLineageView } from "./lineage/ColumnLineageView";
 
 const COLUMN_WIDTH = 360;
 const ROW_HEIGHT = 140;
@@ -271,30 +272,45 @@ function LineageCanvas({ datasetId }: { datasetId: string }) {
           </>
         )}
 
-        <Hint className="mt-auto">Column-level lineage isn&apos;t tracked yet — every edge here is dataset-to-asset.</Hint>
+        <Hint className="mt-auto">Edges here are dataset-to-asset. Switch to Column level to trace individual columns through recipes.</Hint>
       </aside>
     </div>
   );
 }
 
-export function LineageGraph({ datasetId, controlsSlot }: { datasetId: string; controlsSlot?: HTMLElement | null }) {
-  const [level, setLevel] = useState<"dataset" | "column">("dataset");
+export function LineageGraph({
+  datasetId,
+  currentVersionId,
+  initialColumn,
+  controlsSlot,
+}: {
+  datasetId: string;
+  currentVersionId: string;
+  /** Opens straight on Column level, tracing this column of the current version. */
+  initialColumn?: string | null;
+  controlsSlot?: HTMLElement | null;
+}) {
+  const [level, setLevel] = useState<"dataset" | "column">(initialColumn ? "column" : "dataset");
   const control = (
     <Segmented
       value={level}
       onChange={setLevel}
       options={[
         { value: "dataset", label: "Dataset level" },
-        { value: "column", label: "Column level", disabled: true, title: "Column-level lineage isn't tracked in this app yet" },
+        { value: "column", label: "Column level", title: "Trace columns through this dataset's recipes" },
       ]}
     />
   );
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {controlsSlot ? createPortal(control, controlsSlot) : <div className="flex items-center border-b border-border/70 px-4 py-2">{control}</div>}
-      <ReactFlowProvider>
-        <LineageCanvas datasetId={datasetId} />
-      </ReactFlowProvider>
+      {level === "column" ? (
+        <ColumnLineageView key={initialColumn ?? ""} datasetId={datasetId} currentVersionId={currentVersionId} initialColumn={initialColumn} />
+      ) : (
+        <ReactFlowProvider>
+          <LineageCanvas datasetId={datasetId} />
+        </ReactFlowProvider>
+      )}
     </div>
   );
 }

@@ -265,6 +265,24 @@ export interface PreprocessingPipeline {
    *  first entry — see graphRunner.ts's `_targetColumn` injection. */
   targetColumns?: string[];
   inputDatasetId?: string;
+  /** Named values step params can reference as `{{name}}` — see lib/dataHub/transform/parameters.ts.
+   *  Absent on every pipeline created before parameters existed. */
+  parameters?: RecipeParameter[];
+}
+
+export type RecipeParameterType = "number" | "string" | "boolean" | "column" | "enum";
+
+export interface RecipeParameter {
+  /** Lower-case identifier, /^[a-z_][a-z0-9_]*$/. */
+  name: string;
+  type: RecipeParameterType;
+  default?: unknown;
+  label?: string;
+  description?: string;
+  /** Allowed values for an enum parameter. */
+  options?: string[];
+  min?: number;
+  max?: number;
 }
 
 // ── Worker transfer format ────────────────────────────────────────────────────

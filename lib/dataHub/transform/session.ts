@@ -2,7 +2,8 @@
 // a TransformSession and returns a new one; nothing here mutates its input. UI/store wiring
 // (chunk 9's remaining work) is a thin layer on top of this, not intertwined with it.
 
-import type { PipelineStep, PreprocessingPipeline } from "../../ml/preprocessing/types";
+import type { PipelineStep, PreprocessingPipeline, RecipeParameter } from "../../ml/preprocessing/types";
+import { renameParameterReferences, type ParameterValues } from "./parameters";
 
 export interface TransformSession {
   recipeId: string;
@@ -18,6 +19,9 @@ export interface TransformSession {
   /** Earliest step index whose fitted output is stale and needs re-running. steps.length means
    *  "nothing dirty" (there is no step at that index). */
   dirtyFromStep: number;
+  /** Values for the pipeline's parameters in this session. A parameter missing here uses its
+   *  default. Kept off the pipeline so saving a template never bakes one run's values in. */
+  parameterValues: ParameterValues;
 }
 
 /** The minimal spec for a step to be created — shared by addSteps/replaceSteps (the code
@@ -48,6 +52,7 @@ export function createSession(input: {
   baseVersionId: string;
   pipeline?: PreprocessingPipeline;
   sampleRows?: number;
+  parameterValues?: ParameterValues;
 }): TransformSession {
   const pipeline: PreprocessingPipeline = input.pipeline ?? {
     id: input.recipeId,
@@ -67,6 +72,7 @@ export function createSession(input: {
     previewMode: "sample",
     sampleRows: input.sampleRows ?? DEFAULT_SAMPLE_ROWS,
     dirtyFromStep: pipeline.steps.length,
+    parameterValues: input.parameterValues ?? {},
   };
 }
 
@@ -255,6 +261,72 @@ export function pipelineUpToPreview(session: TransformSession): PipelineStep[] {
  *  caller already has for free and this function doesn't. */
 export function markClean(session: TransformSession, fittedThroughStepCount: number): TransformSession {
   return { ...session, dirtyFromStep: fittedThroughStepCount };
+}
+
+/** Replaces the parameter list. `renames` (old → new) rewrites every {{old}} reference in the
+ *  steps and carries the session value across. Everything re-fits: any step may use a parameter. */
+export function setParameters(
+  session: TransformSession,
+  parameters: RecipeParameter[],
+  renames: Record<string, string> = {},
+): TransformSession {
+  let steps = session.pipeline.steps;
+  const parameterValues = { ...session.parameterValues };
+  for (const [from, to] of Object.entries(renames)) {
+    if (from === to) continue;
+    steps = renameParameterReferences(steps, from, to);
+    if (from in parameterValues) {
+      parameterValues[to] = parameterValues[from];
+      delete parameterValues[from];
+    }
+  }
+  const kept = new Set(parameters.map((p) => p.name));
+  for (const name of Object.keys(parameterValues)) if (!kept.has(name)) delete parameterValues[name];
+  return {
+    ...session,
+    pipeline: { ...session.pipeline, steps, parameters, version: session.pipeline.version + 1, updatedAt: now() },
+    parameterValues,
+    dirtyFromStep: 0,
+  };
+}
+
+export function setParameterValue(session: TransformSession, name: string, value: unknown): TransformSession {
+  const parameterValues = { ...session.parameterValues };
+  if (value === undefined) delete parameterValues[name];
+  else parameterValues[name] = value;
+  return {
+    ...session,
+    parameterValues,
+    // A value change alters what the steps compute, so it bumps the version like a params edit.
+    pipeline: { ...session.pipeline, version: session.pipeline.version + 1, updatedAt: now() },
+    dirtyFromStep: 0,
+  };
+}
+
+/** Starts from a saved template: its steps (fresh ids) and parameters; values reset to defaults. */
+export function loadTemplate(session: TransformSession, template: PreprocessingPipeline): TransformSession {
+  const idMap = new Map<string, string>();
+  const steps = template.steps.map((s) => {
+    const id = genStepId();
+    idMap.set(s.id, id);
+    return { ...s, id, validationErrors: undefined };
+  });
+  return {
+    ...session,
+    pipeline: {
+      ...session.pipeline,
+      name: template.name,
+      steps,
+      parameters: template.parameters ? template.parameters.map((p) => ({ ...p })) : undefined,
+      targetColumns: template.targetColumns,
+      fittedStates: {},
+      version: session.pipeline.version + 1,
+      updatedAt: now(),
+    },
+    parameterValues: {},
+    previewAtStep: null,
+    dirtyFromStep: 0,
+  };
 }
 
 export function isDirty(session: TransformSession): boolean {

@@ -24,6 +24,7 @@ import { getWorkspace } from "@/lib/workspace-store";
 import { applyWorkspaceChangesAsync } from "@/lib/copilot/workspace-bridge";
 import { EditorSettingsCard } from "./settings/EditorSettingsCard";
 import { DataAnalysisCard } from "./settings/DataAnalysisCard";
+import { NotificationsCard } from "./settings/NotificationsCard";
 import { ThemeCard } from "./settings/ThemeCard";
 import { AIAssistantQuickSettingsCard } from "./settings/AIAssistantQuickSettingsCard";
 import { SourceControlSettingsCard } from "./settings/SourceControlSettingsCard";
@@ -239,6 +240,7 @@ export function SettingsPanel({
         <div className="max-w-2xl mx-auto p-8 space-y-6">
           <EditorSettingsCard settings={settings} onSet={set} />
           <DataAnalysisCard settings={settings} onSet={set} />
+          <NotificationsCard />
           <ThemeCard theme={theme} onSetTheme={setTheme} />
           <AIAssistantQuickSettingsCard settings={settings} onSet={set} />
           <SourceControlSettingsCard

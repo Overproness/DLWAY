@@ -62,6 +62,8 @@ export interface IDatabaseConnection extends Document {
   lastTestedAt?: Date | null;
   lastTestStatus?: "ok" | "failed" | null;
   lastTestMessage?: string | null;
+  /** Server-to-database round trip of the last successful test; null when it failed. */
+  lastTestLatencyMs?: number | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -164,6 +166,7 @@ const DatabaseConnectionSchema = new Schema<IDatabaseConnection>(
     lastTestedAt: { type: Date, default: null },
     lastTestStatus: { type: String, enum: ["ok", "failed", null], default: null },
     lastTestMessage: { type: String, default: null },
+    lastTestLatencyMs: { type: Number, default: null },
   },
   { timestamps: true },
 );

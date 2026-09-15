@@ -6,7 +6,8 @@ export type JobKind =
   | "transform"
   | "export"
   | "sync"
-  | "gc";
+  | "gc"
+  | "archive";
 
 export type JobState = "queued" | "running" | "done" | "failed" | "cancelled";
 
@@ -20,6 +21,12 @@ export interface JobProgress {
   total?: number;
   /** Short human label for the current phase, e.g. "Indexing…" — ImportQueueStatus's old role. */
   stage?: string;
+  /** Bytes moved so far, independent of `unit` — a file-count job can still report bytes. */
+  bytesDone?: number;
+  bytesTotal?: number;
+  /** Filled by the runner from successive bytesDone samples; absent while warming up. */
+  bytesPerSec?: number;
+  etaSec?: number;
 }
 
 export interface JobErrorInfo {
