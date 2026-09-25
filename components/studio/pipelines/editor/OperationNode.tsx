@@ -1,0 +1,111 @@
+"use client";
+import { memo } from "react";
+import { Handle, Position, useNodeConnections, type NodeProps } from "@xyflow/react";
+import { Settings2, SlidersHorizontal, Timer } from "lucide-react";
+import { getOperationAdapter } from "@/lib/pipelines/adapters/registry";
+import type { OperationNodeData } from "./graphMapping";
+import { operationLabel, PORT_LABELS } from "@/lib/pipelines/operations/operationInfo";
+import { summarizeNode } from "./nodeSummary";
+
+function formatLimit(ms: number): string {
+  if (ms < 60_000) return `${Math.max(1, Math.round(ms / 1000))} s`;
+  const minutes = ms / 60_000;
+  return minutes >= 120 ? `${+(minutes / 60).toFixed(1)} h` : `${+minutes.toFixed(1)} min`;
+}
+
+interface OperationNodeProps extends NodeProps {
+  data: OperationNodeData;
+}
+
+/** One generic node component for every operation kind. Handles are rendered from the adapter's
+ *  own registered inputPorts/outputPorts (looked up by operationId), so a node with zero input
+ *  ports (dataHub.readDataset) simply has no target handle at all; a node with several labels them,
+ *  so two edges into the same node can't be mixed up. */
+export const OperationNode = memo(function OperationNode({ data, selected }: OperationNodeProps) {
+  const adapter = getOperationAdapter(data.operationId);
+  const label = operationLabel(data.operationId);
+  const unknown = !adapter;
+  const connectedPorts = useNodeConnections({ handleType: "target" }).map((c) => c.targetHandle ?? "primary");
+  const summaryLines = summarizeNode(data, connectedPorts);
+  const inputPorts = adapter?.inputPorts ?? [];
+  const labelPorts = inputPorts.length > 1;
+  const outputPorts = adapter?.outputPorts ?? [];
+  const labelOutputs = outputPorts.length > 1;
+  const boundCount = Object.keys(data.parameterBindings ?? {}).length;
+
+  return (
+    <div className={`w-[200px] rounded-lg border-2 bg-studio-panel shadow-sm ${selected ? "border-primary" : "border-studio-border"}`}>
+      {inputPorts.map((port, i, all) => (
+        <Handle
+          key={port.name}
+          type="target"
+          position={Position.Left}
+          id={port.name}
+          style={{ top: `${((i + 1) / (all.length + 1)) * 100}%`, width: 12, height: 12, borderWidth: 2 }}
+          className="!border-slate-400 !bg-slate-200 dark:!bg-slate-600"
+        />
+      ))}
+      {labelPorts &&
+        inputPorts.map((port, i, all) => (
+          <span
+            key={port.name}
+            className="pointer-events-none absolute left-3 -translate-y-1/2 text-[9px] text-muted-foreground"
+            style={{ top: `${((i + 1) / (all.length + 1)) * 100}%` }}
+          >
+            {PORT_LABELS[port.name] ?? port.name}
+          </span>
+        ))}
+
+      <div className="flex items-center gap-1.5 border-b border-studio-border px-2 py-1.5">
+        <span
+          className={`h-2 w-2 flex-shrink-0 rounded-full ${unknown ? "bg-destructive" : "bg-success"}`}
+          title={unknown ? `Unknown operation "${data.operationId}"` : label}
+        />
+        <span className="min-w-0 flex-1 truncate text-xs font-semibold" title={label}>
+          {label}
+        </span>
+      </div>
+      <div className={`space-y-0.5 px-2 py-1.5 ${labelPorts ? "pl-9" : ""} ${labelOutputs ? "pr-10" : ""}`}>
+        {summaryLines.map((line, i) => (
+          <p key={i} className={i === 0 ? "truncate text-[11px] font-medium" : "truncate text-[10px] text-muted-foreground"} title={line}>
+            {line}
+          </p>
+        ))}
+        <span className="flex items-center gap-0.5 text-[9px] text-muted-foreground">
+          <Settings2 className="h-2.5 w-2.5" /> double-click to configure
+        </span>
+        {data.timeoutMs !== undefined && (
+          <span className="flex items-center gap-0.5 text-[9px] text-muted-foreground" title="The step is stopped, and the run fails, if it runs longer than this">
+            <Timer className="h-2.5 w-2.5" /> limit {formatLimit(data.timeoutMs)}
+          </span>
+        )}
+        {boundCount > 0 && (
+          <span className="flex items-center gap-0.5 text-[9px] text-primary" title="Some settings of this step come from the pipeline's parameters">
+            <SlidersHorizontal className="h-2.5 w-2.5" /> {boundCount} from parameter{boundCount === 1 ? "" : "s"}
+          </span>
+        )}
+      </div>
+
+      {labelOutputs &&
+        outputPorts.map((port, i, all) => (
+          <span
+            key={port.name}
+            className="pointer-events-none absolute right-3 -translate-y-1/2 text-[9px] text-muted-foreground"
+            style={{ top: `${((i + 1) / (all.length + 1)) * 100}%` }}
+          >
+            {PORT_LABELS[port.name] ?? port.name}
+          </span>
+        ))}
+      {outputPorts.map((port, i, all) => (
+        <Handle
+          key={port.name}
+          type="source"
+          position={Position.Right}
+          id={port.name}
+          style={{ top: `${((i + 1) / (all.length + 1)) * 100}%`, width: 12, height: 12, borderWidth: 2 }}
+          className="!border-slate-400 !bg-slate-500"
+        />
+      ))}
+    </div>
+  );
+});

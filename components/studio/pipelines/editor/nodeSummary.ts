@@ -1,0 +1,183 @@
+// What a node points at, in words — derived from its config at render time (rather than stored on
+// the node) so it survives reopening a saved definition, which only persists ids.
+
+import { getAsset } from "@/lib/project-store";
+import type { DatasetVersionPolicy } from "@/lib/pipelines/assets/resolveDatasetVersion";
+import type { DatasetOutputPolicy } from "@/lib/pipelines/types";
+import { metricOptionFor, type GateCondition } from "@/lib/ml/qualityGate";
+import type { OperationNodeData } from "./graphMapping";
+import { operationLabel } from "@/lib/pipelines/operations/operationInfo";
+
+interface SummarizableConfig {
+  projectId?: string;
+  datasetId?: string;
+  recipeAssetId?: string;
+  prepFlowAssetId?: string;
+  /** dataHub.readDataset names its version policy "policy"; dataHub.applyRecipe names it "primary". */
+  policy?: DatasetVersionPolicy;
+  primary?: DatasetVersionPolicy;
+  sources?: Record<string, { datasetId: string; policy: DatasetVersionPolicy }>;
+  output?: DatasetOutputPolicy;
+  // ml.readModel
+  modelAssetId?: string;
+  // ml.readFitted
+  fittedAssetId?: string;
+  // ml.splitDataset
+  trainFraction?: number;
+  valFraction?: number;
+  splitMode?: string;
+  randomSeed?: number;
+  stratifyColumn?: string;
+  // ml.trainModelGraph
+  modelGraphAssetId?: string;
+  modelName?: string;
+  // ml.evaluateModel
+  partition?: string;
+  // ml.batchPredict
+  batchSize?: number;
+  onBadRows?: string;
+  // ml.qualityGate
+  conditions?: GateCondition[];
+  // ml.fineTuneModel
+  epochs?: number;
+  learningRate?: number;
+  trainableLayers?: number;
+  // data.validateDataset
+  useDatasetConstraints?: boolean;
+  requiredColumns?: string[];
+  minRows?: number;
+  extraConstraints?: unknown[];
+  onViolation?: string;
+  // code.runScript
+  runtime?: string;
+  code?: string;
+  source?: { origin?: string; path?: string };
+  params?: Record<string, unknown>;
+  trust?: unknown;
+  // ml.exportFineTuneScript
+  hfModelId?: string;
+  task?: string;
+  textColumn?: string;
+  // deploy.buildPackage
+  targets?: string[];
+  packageName?: string;
+  smokeCheck?: boolean;
+}
+
+/** One to three short lines: what the node targets, which dataset version it reads, where it writes. */
+export function summarizeNode(data: OperationNodeData, connectedPorts: string[] = []): string[] {
+  const config = (data.config ?? {}) as SummarizableConfig;
+  const { projectId } = config;
+  const nameOf = (assetId: string | undefined): string | undefined => (assetId && projectId ? (getAsset(assetId, projectId)?.name ?? undefined) : undefined);
+
+  const versionOf = (policy: DatasetVersionPolicy | undefined): string => {
+    if (policy?.policy !== "pinned") return "latest version";
+    const versionNumber = projectId ? getAsset(policy.versionId, projectId)?.metadata?.versionNumber : undefined;
+    return typeof versionNumber === "number" ? `pinned to v${versionNumber}` : "pinned version";
+  };
+  const outputLine = (): string => {
+    if (config.output?.mode === "existing") return `→ adds to ${nameOf(config.output.datasetId) ?? "an existing dataset"}`;
+    return config.output?.mode === "dedicated" && config.output.name ? `→ dataset "${config.output.name}"` : "→ its own dataset";
+  };
+
+  switch (data.operationId) {
+    case "dataHub.readDataset":
+      return [nameOf(config.datasetId) ?? "unknown dataset", versionOf(config.policy)];
+    case "dataHub.applyRecipe": {
+      const input = connectedPorts.includes("primary") ? "the connected input" : `${nameOf(config.datasetId) ?? "unknown dataset"} · ${versionOf(config.primary)}`;
+      return [nameOf(config.recipeAssetId) ?? "unknown recipe", `on ${input}`, outputLine()];
+    }
+    case "prepFlow.runGraph": {
+      const sources = Object.values(config.sources ?? {});
+      const input =
+        sources.length === 1
+          ? `on ${nameOf(sources[0].datasetId) ?? "unknown dataset"} · ${versionOf(sources[0].policy)}`
+          : `${sources.length} sources: ${sources.map((s) => nameOf(s.datasetId) ?? "?").join(", ")}`;
+      return [nameOf(config.prepFlowAssetId) ?? "unknown workflow", input, outputLine()];
+    }
+    case "ml.readModel": {
+      const target = projectId && config.modelAssetId ? getAsset(config.modelAssetId, projectId)?.metadata?.targetColumn : undefined;
+      return [nameOf(config.modelAssetId) ?? "unknown model", typeof target === "string" ? `predicts ${target}` : "trained model"];
+    }
+    case "ml.fitPreprocessing": {
+      const workflow = nameOf(config.prepFlowAssetId);
+      return [workflow ?? "pick a PrepFlow workflow", "fit on the train rows only", outputLine()];
+    }
+    case "ml.applyPreprocessing":
+      return ["Apply fitted preprocessing", "never re-fits", outputLine()];
+    case "ml.readFitted":
+      return [nameOf(config.fittedAssetId) ?? "unknown fitted preprocessing", "fitted on a train partition"];
+    case "ml.splitDataset": {
+      const train = Math.round((config.trainFraction ?? 0) * 100);
+      const val = Math.round((config.valFraction ?? 0) * 100);
+      const how = config.splitMode === "stratified" ? `stratified on ${config.stratifyColumn || "?"}` : (config.splitMode ?? "random");
+      return [`Split ${train}/${val}/${100 - train - val}`, `${how} · seed ${config.randomSeed ?? 42}`, outputLine()];
+    }
+    case "ml.trainModelGraph":
+      return [config.modelName || nameOf(config.modelGraphAssetId) || "unknown model graph", "trains on the train partition"];
+    case "ml.evaluateModel":
+      return [`Score on ${config.partition === "val" ? "validation" : "test"} rows`, "accuracy · F1 · confusion matrix, or MAE · RMSE · R²"];
+    case "ml.batchPredict":
+      return ["Predict every row", `${(config.batchSize ?? 2000).toLocaleString()}-row batches · ${config.onBadRows === "fail" ? "fail on bad rows" : "mark bad rows"}`, outputLine()];
+    case "ml.fineTuneModel": {
+      const layers = (config.trainableLayers ?? 0) === 0 ? "all layers train" : `last ${config.trainableLayers} layer${config.trainableLayers === 1 ? "" : "s"} train`;
+      const recipe = nameOf(config.recipeAssetId);
+      return [config.modelName || "Fine-tune the connected model", `${config.epochs ?? "?"} epochs · lr ${config.learningRate ?? "?"} · ${layers}`, recipe ? `recipe: ${recipe}` : "on the train rows"];
+    }
+    case "data.validateDataset": {
+      const parts: string[] = [];
+      if (config.useDatasetConstraints) parts.push("saved constraints");
+      if (config.requiredColumns?.length) parts.push(`${config.requiredColumns.length} required column${config.requiredColumns.length === 1 ? "" : "s"}`);
+      if (config.minRows) parts.push(`≥ ${config.minRows.toLocaleString()} rows`);
+      if (config.extraConstraints?.length) parts.push(`${config.extraConstraints.length} extra rule${config.extraConstraints.length === 1 ? "" : "s"}`);
+      return [parts.join(" · ") || "no rules yet", config.onViolation === "warn" ? "warns and continues" : "stops the pipeline if broken"];
+    }
+    case "report.refreshDashboard":
+      return [nameOf(config.datasetId) ?? "pick the dashboard's dataset", "checks every field, then refreshes", "the dashboard reads the new version"];
+    case "code.runScript": {
+      const language = config.runtime === "python" ? "Python" : "JavaScript";
+      const origin = config.source?.origin === "project-file" ? `from ${config.source.path}` : "written here";
+      return [`${language} · ${origin}`, config.trust ? "trusted" : "not trusted yet — set it in the settings", outputLine()];
+    }
+    case "ml.exportFineTuneScript":
+      return [config.hfModelId || "pick a model", `${config.task ?? "?"} · text in ${config.textColumn || "?"}`, "export — not run by DLWAY"];
+    case "deploy.buildPackage": {
+      const names: Record<string, string> = { browserDemo: "browser demo", modelFile: "model file" };
+      return [config.packageName || "Package the model", (config.targets ?? []).map((t) => names[t] ?? t).join(" + ") || "nothing selected", config.smokeCheck === false ? "no smoke check" : "smoke-checked first"];
+    }
+    case "ml.qualityGate": {
+      const conditions = config.conditions ?? [];
+      const describe = (c: GateCondition) => {
+        const label = metricOptionFor(c.metric)?.label ?? c.metric;
+        const value = metricOptionFor(c.metric)?.fraction && c.against === "threshold" ? `${+(c.value * 100).toFixed(2)}%` : String(c.value);
+        return c.against === "baseline" ? `${label} vs baseline ${c.op} ${value}` : `${label} ${c.op} ${value}`;
+      };
+      if (conditions.length === 0) return ["No conditions yet", "double-click to add one"];
+      return [describe(conditions[0]), conditions.length > 1 ? `+ ${conditions.length - 1} more condition${conditions.length === 2 ? "" : "s"}` : "approve or reject"];
+    }
+    default:
+      return [];
+  }
+}
+
+/** A readable name for each node — "Split Dataset · Split 70/15/15" — for messages that would
+ *  otherwise quote a node's random id. Two nodes that would read the same get a short id suffix. */
+export function nodeDisplayNames(nodes: { id: string; data: OperationNodeData }[]): Map<string, string> {
+  const names = new Map<string, string>();
+  const counts = new Map<string, number>();
+  const base = nodes.map((n) => {
+    const summary = summarizeNode(n.data)[0];
+    const name = summary ? `${operationLabel(n.data.operationId)} · ${summary}` : operationLabel(n.data.operationId);
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+    return { id: n.id, name };
+  });
+  for (const { id, name } of base) names.set(id, (counts.get(name) ?? 0) > 1 ? `${name} (${id.slice(-4)})` : name);
+  return names;
+}
+
+/** Replaces each quoted node id in `message` with that node's display name. */
+export function humanizeNodeIds(message: string, names: Map<string, string>): string {
+  let result = message;
+  for (const [id, name] of names) result = result.split(`"${id}"`).join(`"${name}"`);
+  return result;
+}

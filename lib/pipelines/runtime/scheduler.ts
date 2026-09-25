@@ -1,0 +1,187 @@
+// Automatic runs, honestly scoped (plan §11): a pipeline can run on an interval, daily at a time, or when
+// a dataset gets a new version, but ONLY while its project is open in this browser tab — nothing runs while the
+// browser is closed. What was due while the tab was away runs once when the project is open again
+// (no backfill of every missed time). Runs use the PUBLISHED revision; an overlapping trigger is
+// skipped, never queued; and only the tab holding the project lock ever starts one.
+//
+// `schedulerTick` is the decision, written against injected dependencies so it is tested without
+// timers; `startPipelineScheduler` wires the real ones and drives it.
+
+import { getActiveProjectId, getAsset, getProjectLockState, subscribeProject } from "@/lib/project-store";
+import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
+import { listDefinitionsByProject, setTrigger } from "../definitions/revisionStore";
+import { queryRunsByProject } from "../runs/store";
+import { nextDailyOccurrence } from "../triggers";
+import type { PipelineDefinition, PipelineRunStatus, PipelineTriggerConfig } from "../types";
+import { hasActiveRuns, startRun, type StartRunInput, type StartRunResult } from "./coordinator";
+
+export const SCHEDULER_TICK_MS = 30_000;
+
+const ACTIVE: ReadonlySet<PipelineRunStatus> = new Set(["queued", "validating", "running", "cancelling"]);
+
+export interface SchedulerDeps {
+  now(): number;
+  activeProjectId(): string | null;
+  isLeader(): boolean;
+  /** This tab is executing a run of its own. */
+  runInFlightHere(): boolean;
+  listDefinitions(projectId: string): Promise<PipelineDefinition[]>;
+  /** Definition ids with a run in progress (any tab). */
+  activeDefinitionIds(projectId: string): Promise<Set<string>>;
+  startRun(input: StartRunInput): Promise<StartRunResult>;
+  saveTrigger(definitionId: string, trigger: PipelineTriggerConfig): Promise<void>;
+  /** The dataset's newest version, its parent, and whether a pipeline wrote it; null when the dataset is unknown. */
+  newestVersion(projectId: string, datasetId: string): { versionId: string; parentVersionId: string | null; writtenByPipeline: boolean } | null;
+}
+
+export interface TickResult {
+  started: string[];
+  skipped: { definitionId: string; reason: string }[];
+}
+
+/** One pass: starts every automatic run that is due. Returns what it did, for tests and diagnostics. */
+export async function schedulerTick(deps: SchedulerDeps): Promise<TickResult> {
+  const result: TickResult = { started: [], skipped: [] };
+  const projectId = deps.activeProjectId();
+  if (!projectId || !deps.isLeader() || deps.runInFlightHere()) return result;
+
+  const now = deps.now();
+  const definitions = (await deps.listDefinitions(projectId)).filter((d) => !d.archived && d.trigger?.enabled);
+  if (definitions.length === 0) return result;
+  const busy = await deps.activeDefinitionIds(projectId);
+
+  for (const definition of definitions) {
+    const trigger = definition.trigger!;
+    let due = false;
+    let nextTrigger: PipelineTriggerConfig = trigger;
+
+    if (trigger.kind === "interval" || trigger.kind === "daily") {
+      due = now >= (trigger.nextDueAt ?? now);
+    } else {
+      const newest = deps.newestVersion(projectId, trigger.datasetId);
+      if (!newest) {
+        result.skipped.push({ definitionId: definition.id, reason: "The dataset it watches no longer exists." });
+        continue;
+      }
+      if (trigger.lastVersionId === undefined || newest.versionId === trigger.lastVersionId) {
+        if (trigger.lastVersionId === undefined) await deps.saveTrigger(definition.id, { ...trigger, lastVersionId: newest.versionId });
+        continue;
+      }
+      // A new version. One a pipeline itself wrote, directly on top of the last version seen, never
+      // starts a run (a pipeline feeding its own trigger would loop); it is just noted. A pipeline's
+      // version stacked on someone else's upload still counts as new data.
+      nextTrigger = { ...trigger, lastVersionId: newest.versionId };
+      if (newest.writtenByPipeline && newest.parentVersionId === trigger.lastVersionId) {
+        await deps.saveTrigger(definition.id, nextTrigger);
+        continue;
+      }
+      due = true;
+    }
+    if (!due) continue;
+
+    if (!definition.publishedRevisionId) {
+      result.skipped.push({ definitionId: definition.id, reason: "It has not been published yet." });
+      await deps.saveTrigger(definition.id, advance(nextTrigger, now, "Not run — publish the pipeline first."));
+      continue;
+    }
+    if (busy.has(definition.id)) {
+      result.skipped.push({ definitionId: definition.id, reason: "A run is already in progress." });
+      continue; // stays due: it runs at the next tick after the current run ends
+    }
+
+    const started = await deps.startRun({
+      projectId,
+      revisionId: definition.publishedRevisionId,
+      triggerContext: { kind: trigger.kind === "datasetVersion" ? "datasetVersionEvent" : trigger.kind, scheduled: true },
+    });
+    if (started.ok) {
+      result.started.push(definition.id);
+      await deps.saveTrigger(definition.id, advance(nextTrigger, now, "Started."));
+      // One automatic run at a time per tick: the next pipeline waits, so heavy steps never pile up.
+      break;
+    }
+    result.skipped.push({ definitionId: definition.id, reason: started.issues[0]?.message ?? "It could not start." });
+    await deps.saveTrigger(definition.id, advance(nextTrigger, now, `Could not start — ${started.issues[0]?.message ?? "validation failed"}`));
+  }
+  return result;
+}
+
+/** The trigger after an attempt: a schedule moves to its next time, and the outcome is remembered. */
+function advance(trigger: PipelineTriggerConfig, now: number, message: string): PipelineTriggerConfig {
+  if (trigger.kind === "daily") return { ...trigger, lastTriggeredAt: now, nextDueAt: nextDailyOccurrence(trigger.atMinutes, now), lastMessage: message };
+  if (trigger.kind === "interval") return { ...trigger, lastTriggeredAt: now, nextDueAt: now + trigger.everyMinutes * 60_000, lastMessage: message };
+  return { ...trigger, lastTriggeredAt: now, lastMessage: message };
+}
+
+/** Whether two triggers are the same setting (bookkeeping fields aside). */
+function sameTarget(current: PipelineTriggerConfig | undefined, next: PipelineTriggerConfig): boolean {
+  if (!current || !current.enabled || current.kind !== next.kind) return false;
+  if (current.kind === "daily") return current.atMinutes === (next as typeof current).atMinutes;
+  return current.kind === "interval" ? current.everyMinutes === (next as typeof current).everyMinutes : current.datasetId === (next as typeof current).datasetId;
+}
+
+export function realDeps(): SchedulerDeps {
+  return {
+    now: () => Date.now(),
+    activeProjectId: () => getActiveProjectId(),
+    isLeader: () => getProjectLockState() === "leader",
+    runInFlightHere: () => hasActiveRuns(),
+    listDefinitions: (projectId) => listDefinitionsByProject(projectId),
+    activeDefinitionIds: async (projectId) => new Set((await queryRunsByProject(projectId)).filter((r) => ACTIVE.has(r.status)).map((r) => r.definitionId)),
+    startRun,
+    // The scheduler's own bookkeeping never overrides a schedule the user changed or removed while a
+    // run was starting: it only applies to the trigger it was working from.
+    saveTrigger: async (definitionId, trigger) => {
+      await setTrigger(definitionId, trigger, { onlyIf: (current) => sameTarget(current, trigger) });
+    },
+    newestVersion: (projectId, datasetId) => {
+      const dataset = useDatasetStore.getState().datasets[datasetId];
+      if (!dataset || dataset.deletedAt) return null;
+      const versionAsset = getAsset(dataset.currentVersionId, projectId);
+      const version = useDatasetStore.getState().versions[dataset.currentVersionId];
+      return {
+        versionId: dataset.currentVersionId,
+        parentVersionId: version?.parentVersionId ?? null,
+        writtenByPipeline: typeof versionAsset?.metadata?.pipelineRunId === "string",
+      };
+    },
+  };
+}
+
+/** Starts the scheduler: a pass every 30 s, and one shortly after the project changes (so a dataset
+ *  trigger reacts to a new version within seconds). Idempotent; returns the stop function. */
+let stopScheduler: (() => void) | null = null;
+
+export function startPipelineScheduler(): () => void {
+  if (stopScheduler) return stopScheduler;
+  const deps = realDeps();
+  let running = false;
+  let debounce: ReturnType<typeof setTimeout> | null = null;
+  const tick = async () => {
+    if (running) return;
+    running = true;
+    try {
+      await import("../adapters");
+      await schedulerTick(deps);
+    } catch (err) {
+      console.warn("Pipeline scheduler pass failed:", err);
+    } finally {
+      running = false;
+    }
+  };
+  const interval = setInterval(() => void tick(), SCHEDULER_TICK_MS);
+  // The first pass waits a little so the project store and datasets have loaded.
+  const first = setTimeout(() => void tick(), 5_000);
+  const unsubscribe = subscribeProject(() => {
+    if (debounce) clearTimeout(debounce);
+    debounce = setTimeout(() => void tick(), 2_000);
+  });
+  stopScheduler = () => {
+    clearInterval(interval);
+    clearTimeout(first);
+    if (debounce) clearTimeout(debounce);
+    unsubscribe();
+    stopScheduler = null;
+  };
+  return stopScheduler;
+}

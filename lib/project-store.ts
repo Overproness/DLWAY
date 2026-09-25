@@ -63,7 +63,22 @@ export type ProjectAssetType =
   // for one release; see migrate.ts). Every immutable DatasetVersion gets its own asset of type
   // "datasetVersion" so lineage can point at a specific version, not just a mutable dataset id.
   | "datasetVersion"
-  | "transformRecipe";
+  | "transformRecipe"
+  // Preprocessing steps fitted on a training partition (the fitted statistics, kept in browser
+  // storage) — see lib/ml/fittedPreprocessing.ts. Produced by pipelines, reused to score new data.
+  | "fittedPreprocessing"
+  // A quality gate's approve/reject decision over an evaluation, with the per-condition results
+  // (lib/ml/qualityGate.ts). Produced by pipelines; a deployment step reads it before packaging.
+  | "gateDecision"
+  // The reusable settings of a fine-tuning run (epochs, learning rate, trainable layers) — see lib/ml/fineTuneRecipes.ts.
+  | "fineTuneRecipe"
+  // Files a pipeline generated for use outside DLWAY (a fine-tuning script and its dataset) — see lib/ml/exportBundles.ts.
+  | "exportBundle"
+  // A dashboard refreshed by a pipeline: which dataset version fed it, which fields were checked, and
+  // the layout it was refreshed under — see lib/pipelines/adapters/refreshDashboardAdapter.ts.
+  | "reportSnapshot"
+  // The outcome of a Validate data step: each rule checked and how many rows broke it — see lib/pipelines/data/validateRules.ts.
+  | "validationReport";
 
 export type ProjectAssetModule =
   | "explorer"
@@ -433,6 +448,9 @@ export function initProjectStore(): Promise<void> {
         if (!raw.id) continue;
         const normalized = normalizeProject(raw, raw.id, raw.name || "Untitled project");
         projectCache.set(normalized.id, normalized);
+        // ensureProject() on a not-yet-hydrated cache (Studio's editor restores its session at
+        // mount) queues a blank manifest for this id; flushing it would overwrite the stored row.
+        pendingWrites.delete(normalized.id);
       }
     } catch (err) {
       console.warn("Failed to hydrate project store from IndexedDB:", err);

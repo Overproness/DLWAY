@@ -417,6 +417,26 @@ export function headUnitsAndActivation(head: OutputHeadConfig, labelValuesVar: s
   return { units: `${labelValuesVar}.length`, activation: "softmax" };
 }
 
+/** The per-epoch structured metrics line emitted inside every fit() onEpochEnd callback (the
+ *  console text above it is for people; this is for callers that chart or record training, e.g. a
+ *  pipeline's training step). `logs.acc` is TF.js's key for the "accuracy" metric. */
+const EPOCH_METRICS_LINE =
+  '        dlway.reportMetrics({ kind: "epoch", epoch: epoch + 1, totalEpochs: TOTAL_EPOCHS, loss: logs.loss, valLoss: logs.val_loss, accuracy: logs.acc ?? logs.accuracy, valAccuracy: logs.val_acc ?? logs.val_accuracy });';
+
+/** The dataset columns fed to the model as features: every column except the configured target
+ *  column(s), a PrepFlow "split" column, and any column the Schema Editor's ML roles mark as not a
+ *  real feature. With no configured Output node, the historical "last column is the target"
+ *  convention applies. Exported so a caller that has to describe or validate the model's inputs
+ *  (feature count, feature names) uses exactly the columns the generated code will. */
+export function resolveFeatureHeaders(dataset: BoundDataset | null | undefined, outputHeads: OutputHeadConfig[]): string[] {
+  if (!dataset) return [];
+  const targetColumnNames = outputHeads.map((h) => h.targetColumn);
+  const nonFeatureNames = nonFeatureColumnNames(dataset.mlSchema);
+  return outputHeads.length > 0
+    ? dataset.headers.filter((h) => !targetColumnNames.includes(h) && h !== "split" && !nonFeatureNames.includes(h))
+    : dataset.headers.slice(0, -1).filter((h) => h !== "split" && !nonFeatureNames.includes(h));
+}
+
 export function generateTFJSCode(
   nodes: BuilderNodeData[],
   connections: Connection[],
@@ -450,13 +470,7 @@ export function generateTFJSCode(
   // graphs/templates keep generating identical code. Also excludes any column the Schema Editor's
   // saved ML roles marked as not a real feature (id/timestamp/group/ignore/unresolved) — a no-op
   // when the dataset was never run through that editor.
-  const targetColumnNames = outputHeads.map((h) => h.targetColumn);
-  const nonFeatureNames = nonFeatureColumnNames(dataset?.mlSchema);
-  const featureHeaders = dataset
-    ? outputHeads.length > 0
-      ? dataset.headers.filter((h) => !targetColumnNames.includes(h) && h !== "split" && !nonFeatureNames.includes(h))
-      : dataset.headers.slice(0, -1).filter((h) => h !== "split" && !nonFeatureNames.includes(h))
-    : [];
+  const featureHeaders = resolveFeatureHeaders(dataset, outputHeads);
 
   // Determine input shape from dataset or input node config. The "input" layer's only declared
   // field is `shape` (a comma-separated dims string — see layerRegistry.ts), not `units`; reading
@@ -825,6 +839,7 @@ export function generateTFJSCode(
         lines.push(callbacksOpen("    "));
         lines.push("      onEpochEnd: async (epoch, logs) => {");
         lines.push("        console.log(`Epoch ${epoch + 1}: loss=${logs.loss.toFixed(4)} val_loss=${logs.val_loss?.toFixed(4)}`);");
+        lines.push(EPOCH_METRICS_LINE);
         if (checkpointFrequency > 0) {
           lines.push(`        if ((epoch + 1) % ${checkpointFrequency} === 0) {`);
           lines.push(`          await dlway.saveCheckpoint(model, ${modelNameLiteral}, epoch + 1, TOTAL_EPOCHS, { loss: logs.loss });`);
@@ -844,6 +859,7 @@ export function generateTFJSCode(
         lines.push(callbacksOpen("    "));
         lines.push("      onEpochEnd: async (epoch, logs) => {");
         lines.push("        console.log(`Epoch ${epoch + 1}: loss=${logs.loss.toFixed(4)} val_loss=${logs.val_loss?.toFixed(4)}`);");
+        lines.push(EPOCH_METRICS_LINE);
         if (checkpointFrequency > 0) {
           lines.push(`        if ((epoch + 1) % ${checkpointFrequency} === 0) {`);
           lines.push(`          await dlway.saveCheckpoint(model, ${modelNameLiteral}, epoch + 1, TOTAL_EPOCHS, { loss: logs.loss });`);
@@ -867,6 +883,7 @@ export function generateTFJSCode(
         lines.push(callbacksOpen("    "));
         lines.push("      onEpochEnd: async (epoch, logs) => {");
         lines.push("        console.log(`Epoch ${epoch + 1}: loss=${logs.loss.toFixed(4)} val_loss=${logs.val_loss?.toFixed(4)}`);");
+        lines.push(EPOCH_METRICS_LINE);
         if (checkpointFrequency > 0) {
           lines.push(`        if ((epoch + 1) % ${checkpointFrequency} === 0) {`);
           lines.push(`          await dlway.saveCheckpoint(model, ${modelNameLiteral}, epoch + 1, TOTAL_EPOCHS, { loss: logs.loss, accuracy: logs.acc });`);
@@ -886,6 +903,7 @@ export function generateTFJSCode(
         lines.push(callbacksOpen("    "));
         lines.push("      onEpochEnd: async (epoch, logs) => {");
         lines.push("        console.log(`Epoch ${epoch + 1}: loss=${logs.loss.toFixed(4)} val_loss=${logs.val_loss?.toFixed(4)}`);");
+        lines.push(EPOCH_METRICS_LINE);
         if (checkpointFrequency > 0) {
           lines.push(`        if ((epoch + 1) % ${checkpointFrequency} === 0) {`);
           lines.push(`          await dlway.saveCheckpoint(model, ${modelNameLiteral}, epoch + 1, TOTAL_EPOCHS, { loss: logs.loss, accuracy: logs.acc });`);
@@ -926,7 +944,15 @@ export function generateTFJSCode(
       lines.push("}");
     }
     lines.push("");
-    lines.push(`await dlway.saveModel(model, ${modelNameLiteral}, ${modalityLiteral});`);
+    // What the saved artifact records about its inputs/outputs, so a consumer (Fine-Tune, a
+    // pipeline's Evaluate step, Deploy) can label features and classes without re-deriving them.
+    // Regression heads and multi-output models declare no `labelValues`, so they never reference it.
+    const saveMeta: string[] = [];
+    if (!isImageManifest) saveMeta.push("featureNames: featureHeaders");
+    const hasSingleClassNames = !multiOutput && (isImageManifest || !singleHead || singleHead.taskType !== "regression");
+    if (hasSingleClassNames) saveMeta.push("classNames: labelValues");
+    const saveMetaArg = saveMeta.length > 0 ? `, { ${saveMeta.join(", ")} }` : "";
+    lines.push(`await dlway.saveModel(model, ${modelNameLiteral}, ${modalityLiteral}${saveMetaArg});`);
     lines.push(`console.log('Training complete: model "' + ${modelNameLiteral} + '" saved.');`);
   } else {
     lines.push("// ─── Quick training demo (synthetic data) ────────────────────────────────────");

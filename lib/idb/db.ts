@@ -36,7 +36,13 @@ export function openDatabase(name: string, version: number, stores: IdbStoreDef[
       }
     };
 
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      // Without this, another open tab holding an older connection would cause a future
+      // upgrade's onblocked to reject rather than proceed — closes gracefully so the new tab's
+      // version bump can complete instead of hanging that tab indefinitely.
+      req.result.onversionchange = () => req.result.close();
+      resolve(req.result);
+    };
     req.onerror = () => reject(req.error ?? new Error(`Failed to open IndexedDB database "${name}"`));
     req.onblocked = () =>
       reject(new Error(`IndexedDB "${name}" open blocked — another tab may be holding an older version open.`));

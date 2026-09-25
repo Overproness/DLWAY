@@ -97,6 +97,9 @@ export interface LoadedFile {
 interface BaseDataSourceFields {
   id: string;
   name: string;
+  /** The Data Hub dataset version this source was built from (set by datasetToDataSource). Lets a
+   *  consumer that caches the loaded rows — the Dashboard — notice that a newer version exists. */
+  versionId?: string;
   folderPath?: string;
   format?: string;
   /** Registry format id (e.g. "csv", "json"); absent on sources created before the format registry. */

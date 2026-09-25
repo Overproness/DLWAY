@@ -1,0 +1,254 @@
+"use client";
+import type { ReactNode } from "react";
+import type { Node } from "@xyflow/react";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
+import { getAsset } from "@/lib/project-store";
+import { listPrepFlowSources } from "@/lib/pipelines/assets/prepFlowSources";
+import type { DatasetVersionPolicy } from "@/lib/pipelines/assets/resolveDatasetVersion";
+import type { DatasetOutputPolicy, PipelineParameter } from "@/lib/pipelines/types";
+import type { EvaluateModelAdapterConfig } from "@/lib/pipelines/adapters/evaluateModelAdapter";
+import type { SplitDatasetAdapterConfig } from "@/lib/pipelines/adapters/splitDatasetAdapter";
+import type { TrainModelGraphAdapterConfig } from "@/lib/pipelines/adapters/trainModelGraphAdapter";
+import { DatasetVersionPicker } from "./config/DatasetVersionPicker";
+import { ApplyPreprocessingForm, BatchPredictForm, BuildPackageForm, EvaluateModelForm, ExportFineTuneScriptForm, FineTuneModelForm, FitPreprocessingForm, QualityGateForm, SplitDatasetForm, TrainModelForm } from "./config/MlForms";
+import type { FineTuneModelAdapterConfig } from "@/lib/pipelines/adapters/fineTuneModelAdapter";
+import type { ExportFineTuneScriptAdapterConfig } from "@/lib/pipelines/adapters/exportFineTuneScriptAdapter";
+import type { RunCodeAdapterConfig } from "@/lib/pipelines/adapters/runCodeAdapter";
+import { CodeStepForm } from "./config/CodeStepForm";
+import { RefreshDashboardForm } from "./config/RefreshDashboardForm";
+import { ValidateDataForm } from "./config/ValidateDataForm";
+import { ParameterBindings } from "./config/ParameterBindings";
+import { TimeLimit } from "./config/TimeLimit";
+import { getOperationAdapter } from "@/lib/pipelines/adapters/registry";
+import type { ValidateDatasetAdapterConfig } from "@/lib/pipelines/adapters/validateDatasetAdapter";
+import type { RefreshDashboardAdapterConfig } from "@/lib/pipelines/adapters/refreshDashboardAdapter";
+import type { BuildPackageAdapterConfig } from "@/lib/pipelines/adapters/buildPackageAdapter";
+import type { QualityGateAdapterConfig } from "@/lib/pipelines/adapters/qualityGateAdapter";
+import type { ApplyPreprocessingAdapterConfig } from "@/lib/pipelines/adapters/applyPreprocessingAdapter";
+import type { FitPreprocessingAdapterConfig } from "@/lib/pipelines/adapters/fitPreprocessingAdapter";
+import type { BatchPredictAdapterConfig } from "@/lib/pipelines/adapters/batchPredictAdapter";
+import { OutputDatasetSection } from "./config/OutputDatasetSection";
+import type { OperationNodeData } from "./graphMapping";
+import { operationLabel } from "@/lib/pipelines/operations/operationInfo";
+
+interface ReadConfig {
+  datasetId?: string;
+  policy?: DatasetVersionPolicy;
+}
+
+interface RecipeConfig {
+  projectId?: string;
+  datasetId?: string;
+  primary?: DatasetVersionPolicy;
+  output?: DatasetOutputPolicy;
+}
+
+interface PrepFlowConfig {
+  projectId?: string;
+  prepFlowAssetId?: string;
+  sources?: Record<string, { datasetId: string; policy: DatasetVersionPolicy }>;
+  output?: DatasetOutputPolicy;
+}
+
+const LATEST: DatasetVersionPolicy = { policy: "latestReady" };
+
+const SHEET_DESCRIPTION: Record<string, string> = {
+  "dataHub.readDataset": "Which version of the dataset this step reads.",
+  "dataHub.applyRecipe": "Which dataset version this step transforms, and where its output goes.",
+  "prepFlow.runGraph": "Which dataset version feeds each source, and where the output goes.",
+  "ml.splitDataset": "How rows are assigned to train, validation and test partitions.",
+  "ml.trainModelGraph": "Trains a Model Builder graph on the train partition.",
+  "ml.evaluateModel": "Scores a trained model on held-out rows.",
+  "ml.batchPredict": "Adds a model's predictions to every row of a dataset.",
+  "ml.qualityGate": "Approves or rejects an evaluation against conditions you set.",
+  "ml.fineTuneModel": "Continues training a trained model on the train rows of a split dataset.",
+  "ml.exportFineTuneScript": "Exports a fine-tuning script and its data to run outside DLWAY.",
+  "code.runScript": "Runs your own script over a dataset and publishes the rows it returns.",
+  "report.refreshDashboard": "Refreshes the project's dashboard from the connected data.",
+  "data.validateDataset": "Checks a dataset against rules and records a report.",
+  "deploy.buildPackage": "Packages a trained model into a browser demo and a model file.",
+  "ml.readModel": "Uses a model already trained in this project.",
+  "ml.fitPreprocessing": "Fits preprocessing on the training rows only.",
+  "ml.applyPreprocessing": "Applies already-fitted preprocessing to a dataset.",
+  "ml.readFitted": "Uses preprocessing fitted earlier in this project.",
+};
+
+interface NodeConfigSheetProps {
+  node: Node<OperationNodeData> | null;
+  /** Names of the node's input ports that have an edge into them. */
+  connectedPorts: string[];
+  /** The dataset feeding the node's input, when the node upstream reads a known one. */
+  upstreamDatasetId?: string;
+  /** The pipeline's parameters, which this step's settings can take their values from. */
+  parameters: PipelineParameter[];
+  onClose: () => void;
+  onChange: (nodeId: string, config: unknown) => void;
+  onBindingsChange: (nodeId: string, bindings: Record<string, string> | undefined) => void;
+  onTimeoutChange: (nodeId: string, timeoutMs: number | undefined) => void;
+}
+
+function NoBinding() {
+  return (
+    <p className="text-xs text-muted-foreground">
+      This node has no bound dataset — recreate it by dragging a dataset, recipe, or PrepFlow workflow from the &ldquo;Existing work&rdquo; panel.
+    </p>
+  );
+}
+
+function ReadDatasetForm({ config, update }: { config: ReadConfig; update: (config: ReadConfig) => void }) {
+  if (!config.datasetId) return <NoBinding />;
+  return <DatasetVersionPicker key={config.datasetId} datasetId={config.datasetId} policy={config.policy ?? LATEST} onChange={(policy) => update({ ...config, policy })} />;
+}
+
+function RecipeForm({ config, primaryConnected, update }: { config: RecipeConfig; primaryConnected: boolean; update: (config: RecipeConfig) => void }) {
+  if (!config.datasetId) return <NoBinding />;
+  return (
+    <>
+      {primaryConnected ? (
+        <p className="text-xs text-muted-foreground">This step transforms the exact dataset version produced by the node connected to its input.</p>
+      ) : (
+        <div className="space-y-1.5">
+          <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Input version</h4>
+          <DatasetVersionPicker key={config.datasetId} datasetId={config.datasetId} policy={config.primary ?? LATEST} onChange={(primary) => update({ ...config, primary })} />
+        </div>
+      )}
+      <OutputDatasetSection
+        value={config.output}
+        onChange={(output) => update({ ...config, output })}
+        excludeDatasetIds={[config.datasetId]}
+        defaultNameHint="<input dataset> (transformed)"
+      />
+    </>
+  );
+}
+
+function PrepFlowForm({ config, update }: { config: PrepFlowConfig; update: (config: PrepFlowConfig) => void }) {
+  const projectId = config.projectId;
+  const asset = projectId && config.prepFlowAssetId ? getAsset(config.prepFlowAssetId, projectId) : undefined;
+  const sourceInfo = listPrepFlowSources(asset?.metadata?.graph) ?? [];
+  const sources = config.sources ?? {};
+  const entries = Object.entries(sources);
+  if (entries.length === 0) return <NoBinding />;
+
+  return (
+    <>
+      {entries.map(([sourceNodeId, binding]) => {
+        const info = sourceInfo.find((s) => s.nodeId === sourceNodeId);
+        return (
+          <div key={sourceNodeId} className="space-y-1.5">
+            <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Source{entries.length > 1 ? `: ${info?.datasetName ?? sourceNodeId}` : ""}
+            </h4>
+            <DatasetVersionPicker
+              key={binding.datasetId}
+              datasetId={binding.datasetId}
+              policy={binding.policy}
+              onChange={(policy) => update({ ...config, sources: { ...sources, [sourceNodeId]: { ...binding, policy } } })}
+            />
+          </div>
+        );
+      })}
+      <OutputDatasetSection
+        value={config.output}
+        onChange={(output) => update({ ...config, output })}
+        excludeDatasetIds={entries.map(([, b]) => b.datasetId)}
+        defaultNameHint={`${asset?.name ?? "PrepFlow"} output`}
+      />
+    </>
+  );
+}
+
+/** Mirrors PrepFlowPanel/canvas/NodeConfigPanel.tsx's Sheet/SheetContent shape. WHICH recipe /
+ *  dataset / workflow a node targets is fixed at the moment it's dragged onto the canvas
+ *  (AssetDragPanel), the same way a PrepFlow Step node's transform identity is fixed at drop time
+ *  and only its params are edited afterward; this sheet edits the orchestration choices around it —
+ *  which dataset versions it reads and where its output goes. */
+export function NodeConfigSheet({ node, connectedPorts, upstreamDatasetId, parameters, onClose, onChange, onBindingsChange, onTimeoutChange }: NodeConfigSheetProps) {
+  if (!node) return null;
+  const update = (config: unknown) => onChange(node.id, config);
+  const config = node.data.config;
+
+  let body: ReactNode;
+  switch (node.data.operationId) {
+    case "dataHub.readDataset":
+      body = <ReadDatasetForm config={(config ?? {}) as ReadConfig} update={update} />;
+      break;
+    case "dataHub.applyRecipe":
+      body = <RecipeForm config={(config ?? {}) as RecipeConfig} primaryConnected={connectedPorts.includes("primary")} update={update} />;
+      break;
+    case "prepFlow.runGraph":
+      body = <PrepFlowForm config={(config ?? {}) as PrepFlowConfig} update={update} />;
+      break;
+    case "ml.splitDataset":
+      body = <SplitDatasetForm config={config as SplitDatasetAdapterConfig} upstreamDatasetId={upstreamDatasetId} update={update} />;
+      break;
+    case "ml.trainModelGraph":
+      body = <TrainModelForm config={config as TrainModelGraphAdapterConfig} update={update} />;
+      break;
+    case "ml.evaluateModel":
+      body = <EvaluateModelForm config={config as EvaluateModelAdapterConfig} update={update} />;
+      break;
+    case "ml.batchPredict":
+      body = <BatchPredictForm config={config as BatchPredictAdapterConfig} upstreamDatasetId={upstreamDatasetId} update={update} />;
+      break;
+    case "ml.fitPreprocessing":
+      body = <FitPreprocessingForm config={config as FitPreprocessingAdapterConfig} upstreamDatasetId={upstreamDatasetId} update={update} />;
+      break;
+    case "ml.applyPreprocessing":
+      body = <ApplyPreprocessingForm config={config as ApplyPreprocessingAdapterConfig} upstreamDatasetId={upstreamDatasetId} update={update} />;
+      break;
+    case "data.validateDataset":
+      body = <ValidateDataForm config={config as ValidateDatasetAdapterConfig} upstreamDatasetId={upstreamDatasetId} update={update} />;
+      break;
+    case "report.refreshDashboard":
+      body = <RefreshDashboardForm config={config as RefreshDashboardAdapterConfig} upstreamDatasetId={upstreamDatasetId} update={update} />;
+      break;
+    case "code.runScript":
+      body = <CodeStepForm config={config as RunCodeAdapterConfig} upstreamDatasetId={upstreamDatasetId} update={update} />;
+      break;
+    case "ml.exportFineTuneScript":
+      body = <ExportFineTuneScriptForm config={config as ExportFineTuneScriptAdapterConfig} upstreamDatasetId={upstreamDatasetId} update={update} />;
+      break;
+    case "ml.fineTuneModel":
+      body = <FineTuneModelForm config={config as FineTuneModelAdapterConfig} update={update} />;
+      break;
+    case "deploy.buildPackage":
+      body = <BuildPackageForm config={config as BuildPackageAdapterConfig} decisionConnected={connectedPorts.includes("decision")} update={update} />;
+      break;
+    case "ml.qualityGate":
+      body = <QualityGateForm config={config as QualityGateAdapterConfig} baselineConnected={connectedPorts.includes("baseline")} update={update} />;
+      break;
+    case "ml.readFitted":
+      body = <p className="text-xs text-muted-foreground">Hands this fitted preprocessing to the steps connected after it. Nothing to configure.</p>;
+      break;
+    case "ml.readModel":
+      body = <p className="text-xs text-muted-foreground">Hands this trained model to the steps connected after it. Nothing to configure — the model is read from browser storage each run.</p>;
+      break;
+    default:
+      body = <p className="text-xs text-muted-foreground">This operation has no settings.</p>;
+  }
+
+  return (
+    <Sheet open onOpenChange={(open) => !open && onClose()}>
+      <SheetContent className="flex w-[420px] flex-col gap-4 overflow-y-auto">
+        <SheetHeader>
+          <SheetTitle>{operationLabel(node.data.operationId)}</SheetTitle>
+          <SheetDescription>{SHEET_DESCRIPTION[node.data.operationId] ?? "Settings for this step."}</SheetDescription>
+        </SheetHeader>
+        {body}
+        {/* Steps that can be interrupted can be given a time limit; code steps have their own in their settings. */}
+        {getOperationAdapter(node.data.operationId)?.capabilities.cancellation && node.data.operationId !== "code.runScript" && (
+          <TimeLimit key={`limit-${node.id}`} timeoutMs={node.data.timeoutMs} onChange={(ms) => onTimeoutChange(node.id, ms)} />
+        )}
+        <ParameterBindings
+          key={node.id}
+          operationId={node.data.operationId}
+          config={node.data.config}
+          bindings={node.data.parameterBindings}
+          parameters={parameters}
+          onChange={(bindings) => onBindingsChange(node.id, bindings)}
+        />
+      </SheetContent>
+    </Sheet>
+  );
+}

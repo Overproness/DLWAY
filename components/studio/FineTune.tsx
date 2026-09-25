@@ -21,7 +21,8 @@ import {
   type WorkspaceDiskHandles,
 } from "@/lib/workspace-store";
 import type { ModelRegistryEntry } from "@/lib/ml/modelRegistry";
-import type { ModelArtifactFile } from "@/lib/ml/modelArtifact";
+import { isValidModelArtifactFile, type ModelArtifactFile } from "@/lib/ml/modelArtifact";
+import { registerBrowserModel } from "@/lib/ml/browserModels";
 import { HF_TASK_OPTIONS, type HFModelSelection } from "@/lib/ml/huggingFacePipeline";
 import { HFModelBrowser } from "@/components/studio/deployment/HFModelBrowser";
 import { resolveFineTunePath, type FineTuneBaseModel } from "@/lib/ml/fineTuneEligibility";
@@ -142,8 +143,10 @@ function FineTuneViewImpl({ dataRegistry }: FineTuneViewProps) {
       toast.error(`Dataset is missing columns this model expects: ${missing.join(", ")}`);
       return;
     }
-    if (!diskHandles) {
-      toast("No project folder open — the fine-tuned model will train live but won't be saved to disk.");
+    // No project folder: the trained model is handed back by the worker and kept in browser storage.
+    const keepInBrowser = !diskHandles;
+    if (keepInBrowser) {
+      toast("No project folder open — the fine-tuned model will be kept in this browser.");
     }
 
     const code = generateTFJSFineTuneCode(
@@ -173,6 +176,42 @@ function FineTuneViewImpl({ dataRegistry }: FineTuneViewProps) {
         onError: (text) => {
           setRunStatus("error");
           setErrorMessage(text);
+        },
+        captureModelArtifacts: keepInBrowser,
+        onModelArtifact: ({ name, artifact }) => {
+          const projectId = getActiveProject()?.id;
+          if (!projectId || !isValidModelArtifactFile(artifact)) {
+            setRunStatus("error");
+            setErrorMessage("The fine-tuned model couldn't be stored in this browser.");
+            return;
+          }
+          const datasetAssetId = getActiveProject()?.assets[selectedDataset.id] ? selectedDataset.id : undefined;
+          const trainingRunId = createAssetId("trainingRun");
+          upsertAsset({
+            id: trainingRunId,
+            type: "trainingRun",
+            name: `Fine-tune: ${name}`,
+            status: "ready",
+            module: "fineTune",
+            inputs: datasetAssetId ? [datasetAssetId] : [],
+            metadata: {
+              engine: "tfjs",
+              baseModel: selectedArtifact.modelName,
+              hyperparams: { epochs, batchSize, learningRate, trainableLayers, validationSplit },
+            },
+          });
+          void registerBrowserModel(projectId, artifact, {
+            module: "fineTune",
+            inputs: [trainingRunId],
+            metadata: {
+              targetColumn,
+              taskType: artifact.modality.output === "regression" ? "regression" : "classification",
+              baseModel: selectedArtifact.modelName,
+            },
+          }).then((registered) => {
+            if (registered) toast.success(`Fine-tuned model "${name}" saved in this browser`);
+            else toast.error("The fine-tuned model couldn't be registered in the project.");
+          });
         },
         onModelSaved: ({ path, name }) => {
           toast.success(`Fine-tuned model "${name}" saved to disk`);

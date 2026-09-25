@@ -31,7 +31,7 @@ export interface HFFineTuneOptions {
 
 const CAUSAL_LM_TASKS = new Set(["text-generation", "summarization", "translation", "fill-mask"]);
 
-function isCausalLM(task: string): boolean {
+export function isCausalLM(task: string): boolean {
   return CAUSAL_LM_TASKS.has(task);
 }
 

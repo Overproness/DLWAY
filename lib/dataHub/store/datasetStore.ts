@@ -12,7 +12,7 @@
 
 import { create } from "zustand";
 import { openStudioDb } from "@/lib/idb/schema";
-import { get as idbGet, getAll as idbGetAll, getAllByIndex, put as idbPut, bulkPut as idbBulkPut, del as idbDel, bulkDelete as idbBulkDelete } from "@/lib/idb/db";
+import { get as idbGet, getAll as idbGetAll, getAllByIndex, put as idbPut, bulkPut as idbBulkPut, del as idbDel, bulkDelete as idbBulkDelete, txDone } from "@/lib/idb/db";
 import { getProjectAssets, upsertAsset, recordLineage, removeAsset as removeProjectAsset, archiveAsset, getAsset as getProjectAsset } from "@/lib/project-store";
 import { migrateLegacyAsset } from "../model/migrate";
 import { computeTreeId } from "../model/types";
@@ -29,6 +29,18 @@ function newId(prefix: string): string {
       : Math.random().toString(36).slice(2, 10);
   return `${prefix}_${rand}`;
 }
+
+// Every project change (each upsertAsset/recordLineage) makes the studio re-run load(), so several
+// loads routinely overlap. Two counters keep the in-memory store from ever being overwritten by a
+// stale snapshot: `loadGeneration` lets only the newest load commit, and `mutationCount` (bumped
+// after each IndexedDB commit by a mutator) makes a load whose reads may predate that commit read
+// again instead of committing them.
+let loadGeneration = 0;
+// The most recent load() call. A superseded load waits for it before resolving, so a caller that awaits
+// load() and then reads the store never sees the empty state a still-running newer load has yet to fill.
+let newestLoad: Promise<void> = Promise.resolve();
+let mutationCount = 0;
+const MAX_LOAD_ATTEMPTS = 3;
 
 /** Bounds a compound-key index/range to every entry for one id, across the second key part. */
 function allForId(id: string): IDBKeyRange {
@@ -55,6 +67,10 @@ export interface NewDatasetInput {
    *  generated an id for the LoadedFile/DataSource this Dataset must line up with 1:1, the same
    *  reason session.ts's addStep takes an options.stepId override. Defaults to a fresh id. */
   id?: string;
+  /** ML column roles to start the dataset with (a derived dataset inheriting its source's). Written
+   *  with the dataset's own row — setMLSchema() can't be used right after creation, since it does
+   *  nothing while the in-memory store is mid-reload. */
+  mlSchema?: DatasetMLSchema;
 }
 
 export interface NewVersionInput {
@@ -152,6 +168,132 @@ interface DatasetStoreState {
   getAsset(treeId: string, path: string): Promise<DatasetAsset | null>;
 }
 
+interface DatasetSnapshot {
+  datasets: Record<string, Dataset>;
+  datasetOrder: string[];
+  versions: Record<string, DatasetVersion>;
+  versionIdsByDataset: Record<string, string[]>;
+}
+
+/** Reads (and, for legacy assets not yet represented here, migrates) one project's datasets
+ *  from IndexedDB. Pure with respect to the store: load() decides whether the result may be committed. */
+async function readSnapshot(projectId: string): Promise<DatasetSnapshot> {
+  const db = await openStudioDb();
+  const existingDatasets = await getAllByIndex<Dataset>(db, "datasets", "by_project", projectId);
+  const existingById = new Map(existingDatasets.map((d) => [d.id, d]));
+
+  const legacyAssets = getProjectAssets(projectId).filter(
+    (a) => a.type === "dataSource" || a.type === "dataset" || a.type === "predictionDataset",
+  );
+
+  const allDatasets: Dataset[] = [];
+  const currentVersions: DatasetVersion[] = [];
+
+  for (const asset of legacyAssets) {
+    const existing = existingById.get(asset.id);
+
+    if (!existing) {
+      // First-time migration.
+      const result = migrateLegacyAsset(projectId, asset);
+      if (!result) continue;
+      await idbPut(db, "datasets", result.dataset);
+      await idbPut(db, "versions", result.version);
+      await idbBulkPut(db, "trees", result.assets);
+      const versionAsset = upsertAsset(
+        {
+          id: result.version.id,
+          type: "datasetVersion",
+          name: `${asset.name} — v${result.version.versionNumber}`,
+          module: "dataHub",
+          status: "ready",
+          metadata: { datasetId: result.dataset.id, versionNumber: result.version.versionNumber },
+        },
+        projectId,
+      );
+      if (versionAsset) recordLineage([asset.id], versionAsset.id, projectId);
+      allDatasets.push(result.dataset);
+      currentVersions.push(result.version);
+      continue;
+    }
+
+    if (existing.sourceAssetVersion === undefined || existing.sourceAssetVersion === asset.version) {
+      // Either a natively-created dataset (addDataset also writes a "dataSource"-typed
+      // ProjectAsset, so it lands in `legacyAssets` too, but was never migrated and has no
+      // sourceAssetVersion to compare) or an already-migrated dataset that's unchanged since
+      // — either way, carry the existing row through as-is.
+      const version = await idbGet<DatasetVersion>(db, "versions", existing.currentVersionId);
+      allDatasets.push(existing);
+      if (version) currentVersions.push(version);
+      continue;
+    }
+
+    // The underlying legacy asset's content changed since it was last migrated (e.g. the
+    // same file re-imported, which keeps the same ProjectAsset.id but a new blob) — detected
+    // via ProjectAsset.version, project-store.ts's own monotonic per-write counter. Re-migrate
+    // as a genuinely new DatasetVersion rather than silently treating "already has a Dataset
+    // row" as "nothing to do," which would otherwise make re-imports invisible to this model.
+    const fresh = migrateLegacyAsset(projectId, asset);
+    if (!fresh) {
+      const version = await idbGet<DatasetVersion>(db, "versions", existing.currentVersionId);
+      allDatasets.push(existing);
+      if (version) currentVersions.push(version);
+      continue;
+    }
+
+    const versionNumber = existing.versionCount + 1;
+    const newVersion: DatasetVersion = {
+      ...fresh.version,
+      id: `dsv_${asset.id}_v${versionNumber}`,
+      versionNumber,
+      parentVersionId: existing.currentVersionId,
+    };
+    const updatedDataset: Dataset = {
+      ...existing,
+      name: asset.name,
+      updatedAt: asset.updatedAt,
+      currentVersionId: newVersion.id,
+      versionCount: versionNumber,
+      sourceAssetVersion: asset.version,
+    };
+
+    await idbPut(db, "versions", newVersion);
+    await idbBulkPut(db, "trees", fresh.assets);
+    await idbPut(db, "datasets", updatedDataset);
+
+    const versionAsset = upsertAsset(
+      {
+        id: newVersion.id,
+        type: "datasetVersion",
+        name: `${asset.name} — v${versionNumber}`,
+        module: "dataHub",
+        status: "ready",
+        metadata: { datasetId: existing.id, versionNumber },
+      },
+      projectId,
+    );
+    if (versionAsset) recordLineage([existing.currentVersionId], versionAsset.id, projectId);
+
+    allDatasets.push(updatedDataset);
+    currentVersions.push(newVersion);
+  }
+
+  const datasets: Record<string, Dataset> = {};
+  const versions: Record<string, DatasetVersion> = {};
+  const versionIdsByDataset: Record<string, string[]> = {};
+  for (const d of allDatasets) {
+    datasets[d.id] = d;
+    versionIdsByDataset[d.id] = [d.currentVersionId];
+  }
+  for (const v of currentVersions) versions[v.id] = v;
+
+  const datasetOrder = allDatasets
+    .slice()
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .map((d) => d.id);
+
+  return { datasets, datasetOrder, versions, versionIdsByDataset };
+}
+
 export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
   ready: false,
   projectId: null,
@@ -163,125 +305,41 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
   activeVersionIdByDataset: {},
 
   async load(projectId: string) {
-    set({
-      ready: false,
-      projectId,
-      datasets: {},
-      datasetOrder: [],
-      versions: {},
-      versionIdsByDataset: {},
-      activeDatasetId: null,
-      activeVersionIdByDataset: {},
-    });
-
-    const db = await openStudioDb();
-    const existingDatasets = await getAllByIndex<Dataset>(db, "datasets", "by_project", projectId);
-    const existingById = new Map(existingDatasets.map((d) => [d.id, d]));
-
-    const legacyAssets = getProjectAssets(projectId).filter(
-      (a) => a.type === "dataSource" || a.type === "dataset" || a.type === "predictionDataset",
-    );
-
-    const allDatasets: Dataset[] = [];
-    const currentVersions: DatasetVersion[] = [];
-
-    for (const asset of legacyAssets) {
-      const existing = existingById.get(asset.id);
-
-      if (!existing) {
-        // First-time migration.
-        const result = migrateLegacyAsset(projectId, asset);
-        if (!result) continue;
-        await idbPut(db, "datasets", result.dataset);
-        await idbPut(db, "versions", result.version);
-        await idbBulkPut(db, "trees", result.assets);
-        const versionAsset = upsertAsset({
-          id: result.version.id,
-          type: "datasetVersion",
-          name: `${asset.name} — v${result.version.versionNumber}`,
-          module: "dataHub",
-          status: "ready",
-          metadata: { datasetId: result.dataset.id, versionNumber: result.version.versionNumber },
-        });
-        if (versionAsset) recordLineage([asset.id], versionAsset.id);
-        allDatasets.push(result.dataset);
-        currentVersions.push(result.version);
-        continue;
-      }
-
-      if (existing.sourceAssetVersion === undefined || existing.sourceAssetVersion === asset.version) {
-        // Either a natively-created dataset (addDataset also writes a "dataSource"-typed
-        // ProjectAsset, so it lands in `legacyAssets` too, but was never migrated and has no
-        // sourceAssetVersion to compare) or an already-migrated dataset that's unchanged since
-        // — either way, carry the existing row through as-is.
-        const version = await idbGet<DatasetVersion>(db, "versions", existing.currentVersionId);
-        allDatasets.push(existing);
-        if (version) currentVersions.push(version);
-        continue;
-      }
-
-      // The underlying legacy asset's content changed since it was last migrated (e.g. the
-      // same file re-imported, which keeps the same ProjectAsset.id but a new blob) — detected
-      // via ProjectAsset.version, project-store.ts's own monotonic per-write counter. Re-migrate
-      // as a genuinely new DatasetVersion rather than silently treating "already has a Dataset
-      // row" as "nothing to do," which would otherwise make re-imports invisible to this model.
-      const fresh = migrateLegacyAsset(projectId, asset);
-      if (!fresh) {
-        const version = await idbGet<DatasetVersion>(db, "versions", existing.currentVersionId);
-        allDatasets.push(existing);
-        if (version) currentVersions.push(version);
-        continue;
-      }
-
-      const versionNumber = existing.versionCount + 1;
-      const newVersion: DatasetVersion = {
-        ...fresh.version,
-        id: `dsv_${asset.id}_v${versionNumber}`,
-        versionNumber,
-        parentVersionId: existing.currentVersionId,
-      };
-      const updatedDataset: Dataset = {
-        ...existing,
-        name: asset.name,
-        updatedAt: asset.updatedAt,
-        currentVersionId: newVersion.id,
-        versionCount: versionNumber,
-        sourceAssetVersion: asset.version,
-      };
-
-      await idbPut(db, "versions", newVersion);
-      await idbBulkPut(db, "trees", fresh.assets);
-      await idbPut(db, "datasets", updatedDataset);
-
-      const versionAsset = upsertAsset({
-        id: newVersion.id,
-        type: "datasetVersion",
-        name: `${asset.name} — v${versionNumber}`,
-        module: "dataHub",
-        status: "ready",
-        metadata: { datasetId: existing.id, versionNumber },
+    const generation = ++loadGeneration;
+    // Same project: keep serving the current data while it reloads. Clearing it here is what left
+    // other code (e.g. addVersion) looking at an empty store on every project change.
+    if (get().projectId === projectId) {
+      set({ ready: false });
+    } else {
+      set({
+        ready: false,
+        projectId,
+        datasets: {},
+        datasetOrder: [],
+        versions: {},
+        versionIdsByDataset: {},
+        activeDatasetId: null,
+        activeVersionIdByDataset: {},
       });
-      if (versionAsset) recordLineage([existing.currentVersionId], versionAsset.id);
-
-      allDatasets.push(updatedDataset);
-      currentVersions.push(newVersion);
     }
 
-    const datasets: Record<string, Dataset> = {};
-    const versions: Record<string, DatasetVersion> = {};
-    const versionIdsByDataset: Record<string, string[]> = {};
-    for (const d of allDatasets) {
-      datasets[d.id] = d;
-      versionIdsByDataset[d.id] = [d.currentVersionId];
-    }
-    for (const v of currentVersions) versions[v.id] = v;
-
-    const datasetOrder = allDatasets
-      .slice()
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-      .map((d) => d.id);
-
-    set({ ready: true, datasets, datasetOrder, versions, versionIdsByDataset });
+    const run = (async () => {
+      for (let attempt = 1; ; attempt++) {
+        const mutationsAtStart = mutationCount;
+        const snapshot = await readSnapshot(projectId);
+        if (generation !== loadGeneration) {
+          // A newer load is in flight and will commit instead — wait for it, so this call resolves
+          // with the store populated rather than in the empty state that load started from.
+          await newestLoad.catch(() => {});
+          return;
+        }
+        if (mutationCount !== mutationsAtStart && attempt < MAX_LOAD_ATTEMPTS) continue; // a write landed mid-read
+        set({ ready: true, ...snapshot });
+        return;
+      }
+    })();
+    newestLoad = run;
+    return run;
   },
 
   async addDataset(input: NewDatasetInput) {
@@ -319,108 +377,154 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
       folderPath: input.folderPath,
       origin: input.origin,
       tags: input.tags,
+      mlSchema: input.mlSchema,
     };
 
+    // IndexedDB first: the asset writes below fire project-change events, and the reloads those
+    // start must find this dataset.
     await idbPut(db, "datasets", dataset);
     await idbPut(db, "versions", version);
+    mutationCount++;
 
-    upsertAsset({
-      id: datasetId,
-      type: "dataSource",
-      name: input.name,
-      module: "dataHub",
-      status: "ready",
-      metadata: { storeVersion: 2, currentVersionId: versionId, versionCount: 1, kind: input.kind },
-    });
-    const versionAsset = upsertAsset({
-      id: versionId,
-      type: "datasetVersion",
-      name: `${input.name} — v1`,
-      module: "dataHub",
-      status: "ready",
-      metadata: { datasetId, versionNumber: 1 },
-    });
-    if (versionAsset) recordLineage([datasetId], versionAsset.id);
+    // The project this dataset was stamped with — never whatever project happens to be active by
+    // the time an await resolves.
+    upsertAsset(
+      {
+        id: datasetId,
+        type: "dataSource",
+        name: input.name,
+        module: "dataHub",
+        status: "ready",
+        metadata: { storeVersion: 2, currentVersionId: versionId, versionCount: 1, kind: input.kind },
+      },
+      projectId,
+    );
+    const versionAsset = upsertAsset(
+      {
+        id: versionId,
+        type: "datasetVersion",
+        name: `${input.name} — v1`,
+        module: "dataHub",
+        status: "ready",
+        metadata: { datasetId, versionNumber: 1 },
+      },
+      projectId,
+    );
+    if (versionAsset) recordLineage([datasetId], versionAsset.id, projectId);
 
-    set((state) => ({
-      datasets: { ...state.datasets, [datasetId]: dataset },
-      datasetOrder: [datasetId, ...state.datasetOrder],
-      versions: { ...state.versions, [versionId]: version },
-      versionIdsByDataset: { ...state.versionIdsByDataset, [datasetId]: [versionId] },
-    }));
+    if (get().projectId === projectId) {
+      set((state) => ({
+        datasets: { ...state.datasets, [datasetId]: dataset },
+        datasetOrder: [datasetId, ...state.datasetOrder.filter((id) => id !== datasetId)],
+        versions: { ...state.versions, [versionId]: version },
+        versionIdsByDataset: { ...state.versionIdsByDataset, [datasetId]: [versionId] },
+      }));
+    }
 
     return dataset;
   },
 
   async addVersion(datasetId: string, input: NewVersionInput) {
-    const { projectId, datasets } = get();
+    const { projectId } = get();
     if (!projectId) throw new Error("datasetStore.addVersion: no project loaded — call load() first");
-    const existing = datasets[datasetId];
-    if (!existing) throw new Error(`datasetStore.addVersion: unknown dataset "${datasetId}"`);
 
     const db = await openStudioDb();
     const versionId = newId("dsv");
     const now = Date.now();
-    const versionNumber = existing.versionCount + 1;
-    const parentVersionId = input.parentVersionId ?? existing.currentVersionId;
     // A remote (query-in-place) asset has no blob; its remote key stands in so two different
     // remote datasets with the same file name never share a tree.
     const treeId = computeTreeId(input.assets.map((a) => ({ path: a.path, blobHash: a.blob?.hash ?? a.remote?.key ?? null })));
     const assetsWithTree = input.assets.map((a) => ({ ...a, treeId }));
 
-    const version: DatasetVersion = {
-      id: versionId,
-      datasetId,
+    // The dataset row is read from IndexedDB inside the same transaction that writes the new
+    // version — not from the in-memory store, which is cleared or replaced by every overlapping
+    // reload and can lag a just-committed write (a stale versionCount would reuse a version
+    // number). The row must belong to the project the store is bound to.
+    const outcome: { created: { version: DatasetVersion; updatedDataset: Dataset } | null; error: Error | null } = {
+      created: null,
+      error: null,
+    };
+    const tx = db.transaction(["datasets", "versions", "trees"], "readwrite");
+    const datasetsStore = tx.objectStore("datasets");
+    const datasetReq = datasetsStore.get(datasetId);
+    datasetReq.onsuccess = () => {
+      const existing = datasetReq.result as Dataset | undefined;
+      if (!existing || existing.projectId !== projectId) {
+        outcome.error = new Error(`datasetStore.addVersion: unknown dataset "${datasetId}"`);
+        tx.abort();
+        return;
+      }
+      const versionNumber = existing.versionCount + 1;
+      const parentVersionId = input.parentVersionId ?? existing.currentVersionId;
+      const version: DatasetVersion = {
+        id: versionId,
+        datasetId,
+        projectId,
+        versionNumber,
+        label: input.label,
+        createdAt: now,
+        createdBy: input.createdBy,
+        parentVersionId,
+        treeId,
+        stats: input.stats,
+        primaryAssetPath: input.primaryAssetPath,
+        schema: input.schema,
+        recipeRef: input.recipeRef,
+        status: "ready",
+      };
+      const updatedDataset: Dataset = {
+        ...existing,
+        updatedAt: now,
+        currentVersionId: versionId,
+        versionCount: versionNumber,
+      };
+      tx.objectStore("versions").put(version);
+      const treesStore = tx.objectStore("trees");
+      for (const asset of assetsWithTree) treesStore.put(asset);
+      datasetsStore.put(updatedDataset);
+      outcome.created = { version, updatedDataset };
+    };
+    try {
+      await txDone(tx);
+    } catch (err) {
+      throw outcome.error ?? err;
+    }
+    if (!outcome.created) throw outcome.error ?? new Error(`datasetStore.addVersion: could not add a version to "${datasetId}"`);
+    const { version, updatedDataset } = outcome.created;
+    const { parentVersionId, versionNumber } = version;
+    mutationCount++;
+
+    const versionAsset = upsertAsset(
+      {
+        id: versionId,
+        type: "datasetVersion",
+        name: `${updatedDataset.name} — v${versionNumber}`,
+        module: "dataHub",
+        status: "ready",
+        metadata: { datasetId, versionNumber },
+      },
       projectId,
-      versionNumber,
-      label: input.label,
-      createdAt: now,
-      createdBy: input.createdBy,
-      parentVersionId,
-      treeId,
-      stats: input.stats,
-      primaryAssetPath: input.primaryAssetPath,
-      schema: input.schema,
-      recipeRef: input.recipeRef,
-      status: "ready",
-    };
-    const updatedDataset: Dataset = {
-      ...existing,
-      updatedAt: now,
-      currentVersionId: versionId,
-      versionCount: versionNumber,
-    };
-
-    await idbPut(db, "versions", version);
-    await idbBulkPut(db, "trees", assetsWithTree);
-    await idbPut(db, "datasets", updatedDataset);
-
-    const versionAsset = upsertAsset({
-      id: versionId,
-      type: "datasetVersion",
-      name: `${existing.name} — v${versionNumber}`,
-      module: "dataHub",
-      status: "ready",
-      metadata: { datasetId, versionNumber },
-    });
+    );
     if (versionAsset) {
       // The plan's lineage table has a transform-created version depend on both its parent
       // version and the recipe that produced it — only ever adds a second input when a caller
       // (currently only applyRecipe) actually supplied one; every other creation path (import,
       // prepflow, sync, manual) is unaffected.
-      const lineageInputs = input.recipeRef ? [parentVersionId, input.recipeRef.assetId] : [parentVersionId];
-      recordLineage(lineageInputs, versionAsset.id);
+      const lineageInputs = input.recipeRef && parentVersionId ? [parentVersionId, input.recipeRef.assetId] : parentVersionId ? [parentVersionId] : [];
+      recordLineage(lineageInputs, versionAsset.id, projectId);
     }
 
-    set((state) => ({
-      datasets: { ...state.datasets, [datasetId]: updatedDataset },
-      datasetOrder: [datasetId, ...state.datasetOrder.filter((id) => id !== datasetId)],
-      versions: { ...state.versions, [versionId]: version },
-      versionIdsByDataset: {
-        ...state.versionIdsByDataset,
-        [datasetId]: [versionId, ...(state.versionIdsByDataset[datasetId] ?? [])],
-      },
-    }));
+    if (get().projectId === projectId) {
+      set((state) => ({
+        datasets: { ...state.datasets, [datasetId]: updatedDataset },
+        datasetOrder: [datasetId, ...state.datasetOrder.filter((id) => id !== datasetId)],
+        versions: { ...state.versions, [versionId]: version },
+        versionIdsByDataset: {
+          ...state.versionIdsByDataset,
+          [datasetId]: [versionId, ...(state.versionIdsByDataset[datasetId] ?? [])],
+        },
+      }));
+    }
 
     return version;
   },
