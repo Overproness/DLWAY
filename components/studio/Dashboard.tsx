@@ -68,6 +68,7 @@ import { FiltersShelf } from "./dashboard/FiltersShelf";
 import { BookmarksPanel } from "./dashboard/BookmarksPanel";
 import { StoryPanel } from "./dashboard/StoryPanel";
 import { loadDashboardDocument, saveDashboardDocument } from "@/lib/dashboard-store";
+import { PipelineRefreshBanner } from "@/components/studio/dashboard/PipelineRefreshBanner";
 
 const NO_DATASET = "__none__";
 
@@ -700,15 +701,41 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   const [loadingIds, setLoadingIds] = useState<Set<string>>(new Set());
   const [errorIds, setErrorIds] = useState<Record<string, string>>({});
 
+  // ── Aggregation cache (cursor + database inline) ──────────────────────────
+  // Declared before the dataset effect below, which clears entries when a dataset gets a new version.
+  const [aggregateCache, setAggregateCache] = useState<
+    Record<string, AggregateResult>
+  >({});
+  const [aggregating, setAggregating] = useState<Set<string>>(new Set());
+
+  // The dataset version each cached dataset was loaded from. A dataset that gets a new version (an
+  // upload, a transform, or a pipeline's dashboard refresh) is dropped from the caches below and
+  // loaded again — otherwise an open dashboard would keep drawing the rows it first read.
+  const loadedVersionRef = useRef<Record<string, string>>({});
+
   // Resolve any dataset needed by any widget (samples for inline/cursor)
   useEffect(() => {
     const neededIds = new Set(
       widgets.map((w) => w.datasetId).filter(Boolean) as string[],
     );
+    const staleIds = [...neededIds].filter((id) => {
+      const loaded = loadedVersionRef.current[id];
+      const current = dataRegistry.sources.find((s) => s.id === id)?.versionId;
+      return !!loaded && !!current && loaded !== current && !loadingIds.has(id);
+    });
+    if (staleIds.length > 0) {
+      for (const id of staleIds) delete loadedVersionRef.current[id];
+      const staleWidgets = new Set(widgets.filter((w) => w.datasetId && staleIds.includes(w.datasetId)).map((w) => w.id));
+      setDatasetCache((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => !staleIds.includes(id))));
+      setErrorIds((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => !staleIds.includes(id))));
+      setAggregateCache((prev) => Object.fromEntries(Object.entries(prev).filter(([key]) => !staleWidgets.has(key.split(":")[0]))));
+      return; // the state changes above re-run this effect, which then loads the new version
+    }
     neededIds.forEach((id) => {
       if (datasetCache[id] || loadingIds.has(id) || errorIds[id]) return;
       const source = dataRegistry.sources.find((s) => s.id === id);
       if (!source) return;
+      if (source.versionId) loadedVersionRef.current[id] = source.versionId;
       setLoadingIds((prev) => new Set(prev).add(id));
       const resolve =
         source.access === "inline"
@@ -731,12 +758,6 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         );
     });
   }, [widgets, dataRegistry.sources, datasetCache, loadingIds, errorIds]);
-
-  // ── Aggregation cache (cursor + database inline) ──────────────────────────
-  const [aggregateCache, setAggregateCache] = useState<
-    Record<string, AggregateResult>
-  >({});
-  const [aggregating, setAggregating] = useState<Set<string>>(new Set());
 
   // Database API wrapper (same as DataHub)
   const getValidToken = useAccountStore((state) => state.getValidToken);
@@ -1567,6 +1588,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
 
       {/* Center: Shelves + Canvas */}
       <div className="flex-1 flex flex-col overflow-hidden min-w-0 h-full">
+        <PipelineRefreshBanner />
         {/* Dataset picker bar — affects the selected widget */}
         <div className="flex-shrink-0 flex items-center gap-2 border-b border-studio-border bg-studio-panel px-3 py-1.5">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">

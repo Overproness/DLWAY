@@ -23,6 +23,7 @@ const KIND_LABEL: Record<JobKind, string> = {
   sync: "Sync",
   gc: "Clean-up",
   archive: "Archive",
+  pipelineStep: "Pipeline step",
 };
 
 /** Jobs that were queued/running in `prev` and are done or failed in `next`. Jobs absent from `prev`

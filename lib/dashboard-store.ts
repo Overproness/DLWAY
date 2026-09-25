@@ -24,7 +24,7 @@ import { getActiveProjectId, getAsset, upsertAsset } from "@/lib/project-store";
 // Dashboard.tsx models a single dashboard (multiple pages within it) per
 // project today, so a fixed asset id keeps every save updating the same
 // asset/file instead of accumulating duplicates.
-const DASHBOARD_ASSET_ID = "visual-report-main";
+export const DASHBOARD_ASSET_ID = "visual-report-main";
 const VISUALIZATION_FILE_NAME = "dashboard.json";
 
 export interface DashboardDocument {

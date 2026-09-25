@@ -90,28 +90,64 @@ export function onMonacoReady(fn: (m: any) => void): () => void {
 // applyFileChanges' request/response shape: a module asks via a window event,
 // CodeEditor answers by listing the disk and publishing the result here.
 import type { ModelRegistryEntry } from "./ml/modelRegistry";
+import { isBrowserModelPath, listBrowserModels, readBrowserModelArtifact } from "./ml/browserModels";
+import { getActiveProjectId, subscribeProject } from "./project-store";
 
+// The registry every model picker (Deployment, Fine-Tune) reads is the models saved on disk (published
+// by the editor) plus the ones kept in browser storage (read from the project's assets, which this
+// module can do itself — no folder handle is needed).
+let diskModelsSnapshot: ModelRegistryEntry[] = [];
+let browserModelsSnapshot: ModelRegistryEntry[] = [];
 let savedModelsSnapshot: ModelRegistryEntry[] = [];
 const savedModelsListeners = new Set<(models: ModelRegistryEntry[]) => void>();
+
+function mergeSavedModels() {
+  const next = [...browserModelsSnapshot, ...diskModelsSnapshot].sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+  // Project events fire on every asset write; only tell listeners when the list actually changed.
+  const key = (models: ModelRegistryEntry[]) => models.map((m) => `${m.path}@${m.savedAt}@${m.sizeBytes}@${m.name}`).join("|");
+  if (key(next) === key(savedModelsSnapshot)) return;
+  savedModelsSnapshot = next;
+  savedModelsListeners.forEach((l) => l(savedModelsSnapshot));
+}
+
+function refreshBrowserModels() {
+  browserModelsSnapshot = listBrowserModels(getActiveProjectId());
+  mergeSavedModels();
+}
 
 export function getSavedModels(): ModelRegistryEntry[] {
   return savedModelsSnapshot;
 }
 
 export function publishSavedModels(models: ModelRegistryEntry[]) {
-  savedModelsSnapshot = models;
-  savedModelsListeners.forEach((l) => l(savedModelsSnapshot));
+  diskModelsSnapshot = models;
+  mergeSavedModels();
 }
+
+let stopWatchingProject: (() => void) | null = null;
 
 export function subscribeSavedModels(
   fn: (models: ModelRegistryEntry[]) => void,
 ): () => void {
   savedModelsListeners.add(fn);
-  return () => savedModelsListeners.delete(fn);
+  if (!stopWatchingProject) {
+    // A model trained by a pipeline (or fine-tuned in the browser) appears in the pickers as soon as
+    // its asset is registered, without the view being reopened.
+    stopWatchingProject = subscribeProject(() => refreshBrowserModels());
+    refreshBrowserModels();
+  }
+  return () => {
+    savedModelsListeners.delete(fn);
+    if (savedModelsListeners.size === 0) {
+      stopWatchingProject?.();
+      stopWatchingProject = null;
+    }
+  };
 }
 
 /** Ask the editor (sole disk-access owner) to rescan the project's models/checkpoints on disk. */
 export function requestSavedModels() {
+  refreshBrowserModels();
   window.dispatchEvent(new CustomEvent("studio:requestSavedModels"));
 }
 
@@ -145,11 +181,17 @@ export function subscribeModelArtifact(
   return () => modelArtifactListeners.delete(fn);
 }
 
-/** Ask the editor to read a specific model artifact (by project-relative path) off disk. */
+/** Ask for a specific model artifact: a project-relative path is read off disk by the editor, a
+ *  `browser:<assetId>` path is loaded from browser storage right here. */
 export function requestModelArtifact(path: string) {
+  if (isBrowserModelPath(path)) {
+    void readBrowserModelArtifact(getActiveProjectId(), path)
+      .catch(() => null)
+      .then((file) => publishModelArtifact(path, file));
+    return;
+  }
   window.dispatchEvent(new CustomEvent("studio:requestModelArtifact", { detail: { path } }));
 }
-
 // ── Disk handles for a second, independent TF.js run (Fine-Tune view) ──────
 // Fine-Tune owns its own useTFJS() worker instance (so it can wire its own
 // onMetrics callback into a live chart independent of whichever tab is

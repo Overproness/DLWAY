@@ -7,7 +7,8 @@
 
 import { get as idbGet, getAllByIndex, put as idbPut } from "@/lib/idb/db";
 import { openStudioDb } from "@/lib/idb/schema";
-import { upsertAsset, recordLineage } from "@/lib/project-store";
+import { upsertAsset, recordLineage, getAsset } from "@/lib/project-store";
+import { stableStringify } from "@/lib/stableStringify";
 import { hashBlob } from "../storage/hash";
 import type { ContentHash } from "../model/types";
 import type { PreprocessingPipeline } from "@/lib/ml/preprocessing/types";
@@ -51,6 +52,15 @@ export async function putImportedRecipe(record: TransformRecipeRecord): Promise<
   await idbPut(db, "recipes", record);
 }
 
+/** What makes two recipes "the same": each step's transform, params and enabled flag (in order),
+ *  plus the parameter declarations — key order inside params doesn't matter. */
+function recipeContentKey(pipeline: PreprocessingPipeline): string {
+  return stableStringify({
+    steps: pipeline.steps.map((s) => ({ transformId: s.transformId, params: s.params, enabled: s.enabled })),
+    parameters: pipeline.parameters ?? [],
+  });
+}
+
 export interface SaveTransformRecipeInput {
   projectId: string;
   datasetId: string;
@@ -67,6 +77,19 @@ export interface SaveTransformRecipeInput {
 export async function saveTransformRecipe(input: SaveTransformRecipeInput): Promise<{ assetId: string; recipeHash: ContentHash }> {
   const json = JSON.stringify(input.pipeline);
   const hash = await hashBlob(new Blob([json], { type: "application/json" }));
+
+  // Applying the same steps to the same dataset again reuses the recipe it already saved, rather
+  // than adding another identical recipe asset on every apply. Only the recipe's content counts:
+  // step ids, the pipeline's name and its timestamps are regenerated per Transform session.
+  const contentKey = recipeContentKey(input.pipeline);
+  const sameRecipe = (await listRecipesForProject(input.projectId)).find(
+    (r) => r.datasetId === input.datasetId && recipeContentKey(r.pipeline) === contentKey && getAsset(r.id, input.projectId) !== null,
+  );
+  if (sameRecipe) {
+    // This apply's base version feeds the shared recipe too (recordLineage never duplicates an edge).
+    recordLineage([input.baseVersionId], sameRecipe.id, input.projectId);
+    return { assetId: sameRecipe.id, recipeHash: sameRecipe.hash };
+  }
 
   const asset = upsertAsset(
     {

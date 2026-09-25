@@ -42,42 +42,42 @@ The checkout is a Next.js application with React, TypeScript, Zustand, React Flo
 
 ### 2.1 Module inventory and reuse opportunities
 
-| Module / foundation | What exists in this checkout | What Pipelines should reuse or add |
-|---|---|---|
-| Studio shell | Lazy-loaded views for Projects, Code, Data Hub, Connections, PrepFlow, Model Builder, Dashboard, Deploy, Fine-Tune, account/settings, Git, and Copilot. No dedicated Pipelines view. | Add a project-scoped view and commands using the existing loading/mounting conventions. |
-| Projects and assets | `StudioProject`, typed assets, active selections, lineage links, change counters, activity, browser persistence, project locking, and manifest mirroring. | Register pipeline definitions and run summaries; extend asset resolution and dependency management. |
-| Data Hub | Local/URL ingestion, format parsing, dataset library, immutable dataset versions and file trees, schema/ML roles, profiling/EDA, lineage, storage/archive, and dataset bundles. | Resolve exact dataset versions; publish outputs through the same dataset infrastructure. |
-| Connections | Server-mediated database/HTTP/vector connection management, schema/preview/batch/aggregate paths, credentials, live access and bounded snapshots. | Persist reusable source specifications, renew runtime credentials, and support reliable refresh operations. |
-| Kaggle / Hugging Face | Search/import and provenance; HF imported and live remote-Parquet datasets; Kaggle update checking; model discovery. | Reuse source identities and immutable upstream revisions; distinguish refresh from reading a saved snapshot. |
-| Data Hub transformations | Saved hashed recipes, parameters, SQL compilation through DuckDB, JS fallback, and application to dataset versions. | Expose recipe execution as a pipeline adapter with explicit input versions and output destinations. |
-| PrepFlow | React Flow graph, multiple sources, joins/unions, transform registry, validation, preview results, materialization, worker dispatch, and legacy linear serialization. | Persist complete reusable graphs and formalize strict execution, fitted state, and named inputs/outputs. |
-| Model Builder | Persisted model graphs and training settings, code generators, schema hints, topology validation, resource estimates. | Train from a graph snapshot and explicit data binding without routing through an active editor tab. |
-| Code and training runtimes | Monaco workspace, Python/Pyodide, JS sandbox worker, TF.js worker, generated code, live training output, model/checkpoint saving. | Extract runtime clients and a structured code-step contract; persist reliable training run records. |
-| Fine-Tune | In-browser fine-tuning for eligible tabular project models and a separate Hugging Face script-generation path. | Save reusable fine-tune configurations; distinguish executed training from generated external scripts. |
-| Deploy / inference | Saved-model loading, TF.js and HF inference, compatibility smoke checks, and export/demo generation paths. | Add durable deployment recipes, batch prediction/evaluation adapters, and package outputs. |
-| Dashboard / BI | Multi-page report, widgets bound to datasets, filters, calculations, parameters, bookmarks/stories, and aggregation. One saved main report per project today. | Bind report inputs to exact run outputs; refresh and retain report snapshots without replacing layout. |
-| Copilot | Chat/agent infrastructure, tools, workspace bridge, permission handling, provider integration. | Add structured pipeline tools and access to graph/run diagnostics. |
-| Git / workspace files | Source-control services and editor-owned workspace/disk operations. | Make definitions and small configuration snapshots readable, diffable project files. |
-| Jobs / notifications / resources | Job queue, progress, cancellation/retry, notifications, profiling/export/archive handlers, hardware estimates. | Reuse presentation and resource accounting; add durable orchestration and completed-run history. |
-| Account / Settings | Authentication, provider/connection credentials, preferences, notifications, and plan handling. | Apply existing access checks and add pipeline defaults without requiring a cloud account for local execution. |
-| Extensions | Extension-related code exists, but the Studio extension view is currently disabled. | Keep a future adapter registration seam; do not make marketplace delivery a dependency. |
+| Module / foundation              | What exists in this checkout                                                                                                                                                         | What Pipelines should reuse or add                                                                            |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| Studio shell                     | Lazy-loaded views for Projects, Code, Data Hub, Connections, PrepFlow, Model Builder, Dashboard, Deploy, Fine-Tune, account/settings, Git, and Copilot. No dedicated Pipelines view. | Add a project-scoped view and commands using the existing loading/mounting conventions.                       |
+| Projects and assets              | `StudioProject`, typed assets, active selections, lineage links, change counters, activity, browser persistence, project locking, and manifest mirroring.                            | Register pipeline definitions and run summaries; extend asset resolution and dependency management.           |
+| Data Hub                         | Local/URL ingestion, format parsing, dataset library, immutable dataset versions and file trees, schema/ML roles, profiling/EDA, lineage, storage/archive, and dataset bundles.      | Resolve exact dataset versions; publish outputs through the same dataset infrastructure.                      |
+| Connections                      | Server-mediated database/HTTP/vector connection management, schema/preview/batch/aggregate paths, credentials, live access and bounded snapshots.                                    | Persist reusable source specifications, renew runtime credentials, and support reliable refresh operations.   |
+| Kaggle / Hugging Face            | Search/import and provenance; HF imported and live remote-Parquet datasets; Kaggle update checking; model discovery.                                                                 | Reuse source identities and immutable upstream revisions; distinguish refresh from reading a saved snapshot.  |
+| Data Hub transformations         | Saved hashed recipes, parameters, SQL compilation through DuckDB, JS fallback, and application to dataset versions.                                                                  | Expose recipe execution as a pipeline adapter with explicit input versions and output destinations.           |
+| PrepFlow                         | React Flow graph, multiple sources, joins/unions, transform registry, validation, preview results, materialization, worker dispatch, and legacy linear serialization.                | Persist complete reusable graphs and formalize strict execution, fitted state, and named inputs/outputs.      |
+| Model Builder                    | Persisted model graphs and training settings, code generators, schema hints, topology validation, resource estimates.                                                                | Train from a graph snapshot and explicit data binding without routing through an active editor tab.           |
+| Code and training runtimes       | Monaco workspace, Python/Pyodide, JS sandbox worker, TF.js worker, generated code, live training output, model/checkpoint saving.                                                    | Extract runtime clients and a structured code-step contract; persist reliable training run records.           |
+| Fine-Tune                        | In-browser fine-tuning for eligible tabular project models and a separate Hugging Face script-generation path.                                                                       | Save reusable fine-tune configurations; distinguish executed training from generated external scripts.        |
+| Deploy / inference               | Saved-model loading, TF.js and HF inference, compatibility smoke checks, and export/demo generation paths.                                                                           | Add durable deployment recipes, batch prediction/evaluation adapters, and package outputs.                    |
+| Dashboard / BI                   | Multi-page report, widgets bound to datasets, filters, calculations, parameters, bookmarks/stories, and aggregation. One saved main report per project today.                        | Bind report inputs to exact run outputs; refresh and retain report snapshots without replacing layout.        |
+| Copilot                          | Chat/agent infrastructure, tools, workspace bridge, permission handling, provider integration.                                                                                       | Add structured pipeline tools and access to graph/run diagnostics.                                            |
+| Git / workspace files            | Source-control services and editor-owned workspace/disk operations.                                                                                                                  | Make definitions and small configuration snapshots readable, diffable project files.                          |
+| Jobs / notifications / resources | Job queue, progress, cancellation/retry, notifications, profiling/export/archive handlers, hardware estimates.                                                                       | Reuse presentation and resource accounting; add durable orchestration and completed-run history.              |
+| Account / Settings               | Authentication, provider/connection credentials, preferences, notifications, and plan handling.                                                                                      | Apply existing access checks and add pipeline defaults without requiring a cloud account for local execution. |
+| Extensions                       | Extension-related code exists, but the Studio extension view is currently disabled.                                                                                                  | Keep a future adapter registration seam; do not make marketplace delivery a dependency.                       |
 
 ### 2.2 Important gaps the implementation must address
 
-| Finding | Why it matters | Required response |
-|---|---|---|
-| `ProjectAsset.version` is a change counter, not a general immutable revision store. | An asset ID plus counter does not guarantee its old content can be retrieved. | Snapshot executable configurations and code dependencies into immutable pipeline revisions/run inputs. |
-| Some consumers resolve `currentVersionId` through the legacy data registry. Dataset pins are not consistently enforced downstream. | “Use version 3” can otherwise execute against version 4. | Introduce one explicit, version-aware resolver and migrate pipeline adapters to it. |
-| PrepFlow's save path flattens a selected chain; `flattenGraphToPipeline` rejects joins/unions and emits empty fitted states. | The full live graph and its fit results are not a reusable saved workflow yet. | Add complete graph persistence and fitted-state capture; keep the legacy serving format compatible. |
-| `runGraph` catches node errors and skips unresolved nodes instead of returning a strict overall execution result. | A wrapper awaiting its promise could incorrectly report success. | Add strict execution results and required-output validation before registering a PrepFlow adapter. |
-| CodeEditor owns runtime hooks and important file/model event handlers. | UI navigation and editor state currently influence execution. | Extract services callable independently of React; UI events remain navigation mechanisms only. |
-| Model persistence in the TF.js editor path depends on project-folder handles; without them save calls can be skipped. | Browser-only pipelines could finish training but have no model for the next step. | Add durable browser artifact storage and explicit save acknowledgements before claiming training success. |
-| Fine-tune settings and several deployment choices are component state rather than complete reusable configuration assets. | Users cannot reliably select and replay this work. | Add named saved recipes and make manual module actions use the same service contracts. |
-| `evaluationRun`, `predictionDataset`, and `deploymentConfig` exist as asset types, but a complete unified pipeline-ready implementation is not established by those declarations. | The desired lifecycle needs new integration work, not only a picker. | Build typed evaluation, prediction, and deployment services with acceptance tests. |
-| Deployment validation is a smoke check using sample input, not held-out model evaluation. | A successful smoke test says little about model quality. | Keep compatibility validation separate from evaluation metrics and promotion gates. |
-| The job scheduler is an in-session concurrency queue, not a clock/event scheduler. Job persistence keeps queued/running/failed jobs, not complete successful history. | Recurrence, recovery, and run comparison need additional state. | Add pipeline run/attempt persistence and a separate trigger service. |
+| Finding                                                                                                                                                                                                                                                   | Why it matters                                                                                  | Required response                                                                                         |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `ProjectAsset.version` is a change counter, not a general immutable revision store.                                                                                                                                                                       | An asset ID plus counter does not guarantee its old content can be retrieved.                   | Snapshot executable configurations and code dependencies into immutable pipeline revisions/run inputs.    |
+| Some consumers resolve `currentVersionId` through the legacy data registry. Dataset pins are not consistently enforced downstream.                                                                                                                        | “Use version 3” can otherwise execute against version 4.                                        | Introduce one explicit, version-aware resolver and migrate pipeline adapters to it.                       |
+| PrepFlow's save path flattens a selected chain; `flattenGraphToPipeline` rejects joins/unions and emits empty fitted states.                                                                                                                              | The full live graph and its fit results are not a reusable saved workflow yet.                  | Add complete graph persistence and fitted-state capture; keep the legacy serving format compatible.       |
+| `runGraph` catches node errors and skips unresolved nodes instead of returning a strict overall execution result.                                                                                                                                         | A wrapper awaiting its promise could incorrectly report success.                                | Add strict execution results and required-output validation before registering a PrepFlow adapter.        |
+| CodeEditor owns runtime hooks and important file/model event handlers.                                                                                                                                                                                    | UI navigation and editor state currently influence execution.                                   | Extract services callable independently of React; UI events remain navigation mechanisms only.            |
+| Model persistence in the TF.js editor path depends on project-folder handles; without them save calls can be skipped.                                                                                                                                     | Browser-only pipelines could finish training but have no model for the next step.               | Add durable browser artifact storage and explicit save acknowledgements before claiming training success. |
+| Fine-tune settings and several deployment choices are component state rather than complete reusable configuration assets.                                                                                                                                 | Users cannot reliably select and replay this work.                                              | Add named saved recipes and make manual module actions use the same service contracts.                    |
+| `evaluationRun`, `predictionDataset`, and `deploymentConfig` exist as asset types, but a complete unified pipeline-ready implementation is not established by those declarations.                                                                         | The desired lifecycle needs new integration work, not only a picker.                            | Build typed evaluation, prediction, and deployment services with acceptance tests.                        |
+| Deployment validation is a smoke check using sample input, not held-out model evaluation.                                                                                                                                                                 | A successful smoke test says little about model quality.                                        | Keep compatibility validation separate from evaluation metrics and promotion gates.                       |
+| The job scheduler is an in-session concurrency queue, not a clock/event scheduler. Job persistence keeps queued/running/failed jobs, not complete successful history.                                                                                     | Recurrence, recovery, and run comparison need additional state.                                 | Add pipeline run/attempt persistence and a separate trigger service.                                      |
 | Current data paths have bounded or materializing behavior: model-builder cursor sampling is capped at 5,000 rows; database snapshot mode at 25,000; JS recipe fallback has a 2,000,000-row guard. Some loaders allocate full data before checking limits. | Reusing previews or assuming unlimited streaming would produce incorrect or unstable pipelines. | Track completeness, estimate memory before loading, and require explicit sampling/full-snapshot policies. |
-| The `.dlway` bundle is currently dataset-oriented. | It is not yet a complete portable pipeline/project package. | Version its format to carry pipeline dependency closure and safe import/remapping. |
+| The `.dlway` bundle is currently dataset-oriented.                                                                                                                                                                                                        | It is not yet a complete portable pipeline/project package.                                     | Version its format to carry pipeline dependency closure and safe import/remapping.                        |
 
 ## 3. Scope and delivery boundaries
 
@@ -192,17 +192,17 @@ flowchart TD
 
 ### 6.1 Separation of responsibilities
 
-| Layer | Responsibility | Must not own |
-|---|---|---|
-| Pipeline UI/store | Editing, selection, layout, validation display, run subscriptions. | Worker lifecycle or execution correctness. |
-| Definition/revision store | Drafts, immutable executable revisions, dependency snapshots, migrations. | Large datasets or live tensors. |
-| Asset resolver | Project-scoped lookup, exact versions, readiness, source/code snapshots, schema and completeness. | Implicit active-dataset selection. |
-| Compiler/validator | Typed edges, DAG order, capability checks, resolved bindings, parameter validation, execution plan. | Performing user code during dry validation. |
-| Run coordinator | Durable state transitions, dependency readiness, attempts, cancellation, leases, commit decisions. | Reimplementing data transforms or ML algorithms. |
-| Operation adapters | Translate explicit inputs/configuration into existing module services and typed outputs. | Navigation events or hidden UI state. |
-| Runtime services | Worker/process dispatch, progress, cleanup, artifact transport, runtime fingerprints. | Choosing a project's currently selected assets. |
-| Trigger service | Manual/event/schedule admission, deduplication, overlap and misfire policies. | A second DAG execution engine. |
-| Artifact/lineage services | Durable bytes, metadata, output publication, reference retention and provenance. | Success claims before outputs are committed. |
+| Layer                     | Responsibility                                                                                      | Must not own                                     |
+| ------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| Pipeline UI/store         | Editing, selection, layout, validation display, run subscriptions.                                  | Worker lifecycle or execution correctness.       |
+| Definition/revision store | Drafts, immutable executable revisions, dependency snapshots, migrations.                           | Large datasets or live tensors.                  |
+| Asset resolver            | Project-scoped lookup, exact versions, readiness, source/code snapshots, schema and completeness.   | Implicit active-dataset selection.               |
+| Compiler/validator        | Typed edges, DAG order, capability checks, resolved bindings, parameter validation, execution plan. | Performing user code during dry validation.      |
+| Run coordinator           | Durable state transitions, dependency readiness, attempts, cancellation, leases, commit decisions.  | Reimplementing data transforms or ML algorithms. |
+| Operation adapters        | Translate explicit inputs/configuration into existing module services and typed outputs.            | Navigation events or hidden UI state.            |
+| Runtime services          | Worker/process dispatch, progress, cleanup, artifact transport, runtime fingerprints.               | Choosing a project's currently selected assets.  |
+| Trigger service           | Manual/event/schedule admission, deduplication, overlap and misfire policies.                       | A second DAG execution engine.                   |
+| Artifact/lineage services | Durable bytes, metadata, output publication, reference retention and provenance.                    | Success claims before outputs are committed.     |
 
 ### 6.2 Shared operation contract
 
@@ -330,21 +330,21 @@ Treat arbitrary code as nondeterministic and noncacheable by default. A worker p
 
 The following are proposed contracts, not claims about types already implemented in the repository.
 
-| Entity | Essential fields and behavior |
-|---|---|
-| `PipelineDefinition` | Globally unique ID, project ID, name/description/tags, document schema version, mutable draft, published revision reference, created/updated times, archived state. |
-| `PipelineRevision` | Immutable revision ID, definition ID, revision number, executable content hash, nodes/edges, parameter schema, dependency snapshots, required capabilities, creation time. Layout can be stored separately. |
-| `PipelineNode` | Stable node ID, operation ID/version, asset binding, validated configuration, named inputs/outputs, parameter bindings, resource/retry/timeout/cache policies. |
-| `PipelineEdge` | Source node/port and target node/port, plus a distinct edge kind for data dependency or control condition. |
-| `AssetBinding` | Project/asset identity, binding policy, expected type, exact dataset version or saved configuration snapshot reference, compatibility constraints. |
-| `AssetSnapshot` | Immutable content hash, original asset identity/change counter, serialized configuration or source dependency manifest, schema/adapter versions. Large bytes remain external references. |
-| `PipelineRun` | Run ID, project/definition/revision IDs, trigger context, resolved input manifest, parameter values, runtime fingerprint, status, timestamps, lease owner/fencing token, output references, failure summary. |
-| `NodeRun` | Run/node IDs, resolved input hashes, status, current attempt, timing, resource estimates/measurements, output commit references. |
-| `NodeAttempt` | Attempt ID/number, runtime/job IDs, start/end, error classification, structured metrics, log references, idempotency key, checkpoint and reconciliation information. |
-| `ArtifactReference` | Project/asset/version/path or content-hash reference, artifact kind, schema, size/row count, completeness, producer run/node, availability and retention state. |
-| `PipelineTrigger` | Definition revision reference, trigger kind/configuration, enabled state, assigned runtime, next due time, overlap/misfire policy, last observation and admission key. |
-| `RunEvent` | Run/node/attempt IDs, monotonic sequence, timestamp, event type, bounded structured payload. Used for diagnostics and reconciliation, with persisted current-state records. |
-| `IncrementalState` | Source/destination identity, committed watermark/tie-breaker or partition manifest, configuration hash, last committed run. Required only for incremental adapters. |
+| Entity               | Essential fields and behavior                                                                                                                                                                                |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `PipelineDefinition` | Globally unique ID, project ID, name/description/tags, document schema version, mutable draft, published revision reference, created/updated times, archived state.                                          |
+| `PipelineRevision`   | Immutable revision ID, definition ID, revision number, executable content hash, nodes/edges, parameter schema, dependency snapshots, required capabilities, creation time. Layout can be stored separately.  |
+| `PipelineNode`       | Stable node ID, operation ID/version, asset binding, validated configuration, named inputs/outputs, parameter bindings, resource/retry/timeout/cache policies.                                               |
+| `PipelineEdge`       | Source node/port and target node/port, plus a distinct edge kind for data dependency or control condition.                                                                                                   |
+| `AssetBinding`       | Project/asset identity, binding policy, expected type, exact dataset version or saved configuration snapshot reference, compatibility constraints.                                                           |
+| `AssetSnapshot`      | Immutable content hash, original asset identity/change counter, serialized configuration or source dependency manifest, schema/adapter versions. Large bytes remain external references.                     |
+| `PipelineRun`        | Run ID, project/definition/revision IDs, trigger context, resolved input manifest, parameter values, runtime fingerprint, status, timestamps, lease owner/fencing token, output references, failure summary. |
+| `NodeRun`            | Run/node IDs, resolved input hashes, status, current attempt, timing, resource estimates/measurements, output commit references.                                                                             |
+| `NodeAttempt`        | Attempt ID/number, runtime/job IDs, start/end, error classification, structured metrics, log references, idempotency key, checkpoint and reconciliation information.                                         |
+| `ArtifactReference`  | Project/asset/version/path or content-hash reference, artifact kind, schema, size/row count, completeness, producer run/node, availability and retention state.                                              |
+| `PipelineTrigger`    | Definition revision reference, trigger kind/configuration, enabled state, assigned runtime, next due time, overlap/misfire policy, last observation and admission key.                                       |
+| `RunEvent`           | Run/node/attempt IDs, monotonic sequence, timestamp, event type, bounded structured payload. Used for diagnostics and reconciliation, with persisted current-state records.                                  |
+| `IncrementalState`   | Source/destination identity, committed watermark/tie-breaker or partition manifest, configuration hash, last committed run. Required only for incremental adapters.                                          |
 
 Separate user display names from machine IDs. All persistent lookups must verify project ownership. Where existing assets use fixed IDs such as the main report, resolve through project identity and snapshot hashing rather than assuming global uniqueness.
 
@@ -377,18 +377,18 @@ Reuse Data Hub parameter resolution where compatible, but do not interpolate arb
 
 ### 8.5 Node catalogue
 
-| Group | Operations | Release boundary |
-|---|---|---|
-| Sources | Read saved dataset/version; load saved model; expose registered file set. | First vertical slice for datasets; model/file sources with their adapters. |
-| Preparation | Apply Data Hub recipe; execute saved PrepFlow; partition data; fit/apply preprocessing. | Complete Web release; partitions and fit/apply before training. |
-| Validation | Schema/constraint checks; data-quality report; assert metric threshold. | Data checks in first slice; metric gates with evaluation. |
-| Code | Run registered Python, JS, or TF.js step. | Complete Web release within supported runtimes. |
-| ML | Train saved graph; eligible fine-tune; evaluate; batch predict. | Complete Web release with explicit task/modality support. |
-| Outputs | Materialize dataset/version; refresh report; save files; build deployment package. | First slice for dataset/report; remaining outputs with corresponding adapters. |
-| Control | Conditional branch; merge compatible selected branches; stop/fail with message. | Complete Web release; no arbitrary loops. |
-| Source automation | Refresh connection/URL/Kaggle/HF recipe; changed-source check. | Follow-on connector coverage, after consistent extraction is verified. |
-| Data engineering | Incremental extract; warehouse append/upsert; refresh view. | Follow-on warehouse milestone. |
-| Composition | Nested pipeline; bounded parameter sweep. | Later, with recursion prevention and expansion/resource limits. |
+| Group             | Operations                                                                              | Release boundary                                                               |
+| ----------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Sources           | Read saved dataset/version; load saved model; expose registered file set.               | First vertical slice for datasets; model/file sources with their adapters.     |
+| Preparation       | Apply Data Hub recipe; execute saved PrepFlow; partition data; fit/apply preprocessing. | Complete Web release; partitions and fit/apply before training.                |
+| Validation        | Schema/constraint checks; data-quality report; assert metric threshold.                 | Data checks in first slice; metric gates with evaluation.                      |
+| Code              | Run registered Python, JS, or TF.js step.                                               | Complete Web release within supported runtimes.                                |
+| ML                | Train saved graph; eligible fine-tune; evaluate; batch predict.                         | Complete Web release with explicit task/modality support.                      |
+| Outputs           | Materialize dataset/version; refresh report; save files; build deployment package.      | First slice for dataset/report; remaining outputs with corresponding adapters. |
+| Control           | Conditional branch; merge compatible selected branches; stop/fail with message.         | Complete Web release; no arbitrary loops.                                      |
+| Source automation | Refresh connection/URL/Kaggle/HF recipe; changed-source check.                          | Follow-on connector coverage, after consistent extraction is verified.         |
+| Data engineering  | Incremental extract; warehouse append/upsert; refresh view.                             | Follow-on warehouse milestone.                                                 |
+| Composition       | Nested pipeline; bounded parameter sweep.                                               | Later, with recursion prevention and expansion/resource limits.                |
 
 Triggers are definition-level configuration, optionally shown as a visual start marker. They are not ordinary data nodes and do not consume a compute slot.
 
@@ -421,11 +421,11 @@ Separate **validate**, **sample preview**, and **run**. Preview may execute supp
 
 ### 9.3 States
 
-| Record | States |
-|---|---|
-| Pipeline run | `queued`, `validating`, `running`, `cancelling`, `succeeded`, `succeeded_with_warnings`, `gated`, `failed`, `cancelled`, `interrupted`, `blocked`. |
-| Node run | `pending`, `ready`, `running`, `retry_wait`, `succeeded`, `cached`, `skipped`, `blocked`, `failed`, `cancelled`, `interrupted`, `needs_reconciliation`. |
-| Artifact publication | `staging`, `committed`, `abandoned`; these map onto or extend existing dataset readiness states deliberately. |
+| Record               | States                                                                                                                                                  |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pipeline run         | `queued`, `validating`, `running`, `cancelling`, `succeeded`, `succeeded_with_warnings`, `gated`, `failed`, `cancelled`, `interrupted`, `blocked`.      |
+| Node run             | `pending`, `ready`, `running`, `retry_wait`, `succeeded`, `cached`, `skipped`, `blocked`, `failed`, `cancelled`, `interrupted`, `needs_reconciliation`. |
+| Artifact publication | `staging`, `committed`, `abandoned`; these map onto or extend existing dataset readiness states deliberately.                                           |
 
 `Blocked` describes a missing capability, authorization, dependency, or explicit upstream cause and includes a reason. Pre-run blocks can be resolved and revalidated. Terminal historical results are preserved; resume/retry creates a linked execution segment or child run with new attempts rather than erasing the previous evidence.
 
@@ -502,17 +502,17 @@ Different GPU backends or numerical implementations may yield different model re
 
 ### 11.1 Runtime capability matrix
 
-| Capability | Web Studio session | Future desktop/local runner |
-|---|---|---|
-| Manual execution | Supported once adapters are implemented. | Supported through equivalent contracts. |
-| Continue when another Studio panel is open | Yes; execution is independent of panels. | Yes. |
-| Execute while project is switched | Initially blocked during active runs; future isolation work required. | Requires project-scoped runner contexts. |
-| Run while browser/app is closed | No browser guarantee; not an offered Web feature. | Only with an installed, running background service and accessible project. |
-| Wall-clock schedule | Best effort while the owning project session is running; handle delayed/missed occurrences. | Durable schedule service, subject to machine availability. |
-| Dataset-version event | After committed project events in the active session. | Durable event consumption. |
-| Arbitrary local file watching | No general reliable watcher in the initial Web module. | Native watcher with debounce and file-stability checks. |
-| Incoming webhook / database CDC | No browser-resident listener. | Requires a reachable authenticated service or connector-specific subscription. |
-| PyTorch/native Python/CUDA | Not provided by the existing Web workers. | Requires verified desktop execution/environment integration. |
+| Capability                                 | Web Studio session                                                                          | Future desktop/local runner                                                    |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Manual execution                           | Supported once adapters are implemented.                                                    | Supported through equivalent contracts.                                        |
+| Continue when another Studio panel is open | Yes; execution is independent of panels.                                                    | Yes.                                                                           |
+| Execute while project is switched          | Initially blocked during active runs; future isolation work required.                       | Requires project-scoped runner contexts.                                       |
+| Run while browser/app is closed            | No browser guarantee; not an offered Web feature.                                           | Only with an installed, running background service and accessible project.     |
+| Wall-clock schedule                        | Best effort while the owning project session is running; handle delayed/missed occurrences. | Durable schedule service, subject to machine availability.                     |
+| Dataset-version event                      | After committed project events in the active session.                                       | Durable event consumption.                                                     |
+| Arbitrary local file watching              | No general reliable watcher in the initial Web module.                                      | Native watcher with debounce and file-stability checks.                        |
+| Incoming webhook / database CDC            | No browser-resident listener.                                                               | Requires a reachable authenticated service or connector-specific subscription. |
+| PyTorch/native Python/CUDA                 | Not provided by the existing Web workers.                                                   | Requires verified desktop execution/environment integration.                   |
 
 Do not implement a cron promise by placing timers in a Next.js route handler or by assuming service workers keep long-running ML jobs alive. The browser UI should say **“Runs while this project is open.”** Closing the session leaves durable due times and interrupted-run evidence, not an imaginary background process.
 
@@ -618,22 +618,22 @@ Audit `DLWAY-IDE` before committing native milestones. Confirm access to its rea
 
 Keep the orchestration core outside components and let existing module code supply adapters. Suggested locations:
 
-| Location | Proposed responsibility |
-|---|---|
-| `components/studio/Pipelines.tsx` | Lazy-loaded view entry point. |
-| `components/studio/pipelines/` | Library, editor, asset picker, inspector, validation, run history/detail, trigger controls. |
-| `lib/pipelines/types.ts`, `schemas.ts` | Serializable domain types and runtime validation. |
-| `lib/pipelines/definitions/` | Draft/revision CRUD, executable hashing, snapshots, migrations, import/export. |
-| `lib/pipelines/assets/` | Asset catalogue, exact-version resolution, dependency closure, deletion impact. |
-| `lib/pipelines/graph/` | DAG compilation, port/schema validation, execution-plan creation. |
-| `lib/pipelines/runtime/` | Coordinator, state transitions, attempt management, leases, cancellation, resource admission. |
-| `lib/pipelines/adapters/` | Data Hub, recipe, PrepFlow, code, training, fine-tune, evaluation, inference, reports, deployment operations. |
-| `lib/pipelines/runs/` | Durable history, events, logs, metrics, recovery, cache references. |
-| `lib/pipelines/triggers/` | Schedule evaluation, dataset events, deduplication, overlap/misfire admission. |
-| `lib/runtime/` | Shared non-React worker clients and runtime capability discovery, extracted incrementally from hooks. |
-| `lib/artifacts/` | Shared model/file persistence and acknowledged publication helpers where existing storage needs generalization. |
-| `lib/pipelines/warehouse/` | Later catalogue, partition manifests, incremental cursors, compaction. |
-| `__tests__/lib/pipelines/` | Contract, persistence, graph, recovery, adapter, trigger, and migration tests. |
+| Location                               | Proposed responsibility                                                                                         |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `components/studio/Pipelines.tsx`      | Lazy-loaded view entry point.                                                                                   |
+| `components/studio/pipelines/`         | Library, editor, asset picker, inspector, validation, run history/detail, trigger controls.                     |
+| `lib/pipelines/types.ts`, `schemas.ts` | Serializable domain types and runtime validation.                                                               |
+| `lib/pipelines/definitions/`           | Draft/revision CRUD, executable hashing, snapshots, migrations, import/export.                                  |
+| `lib/pipelines/assets/`                | Asset catalogue, exact-version resolution, dependency closure, deletion impact.                                 |
+| `lib/pipelines/graph/`                 | DAG compilation, port/schema validation, execution-plan creation.                                               |
+| `lib/pipelines/runtime/`               | Coordinator, state transitions, attempt management, leases, cancellation, resource admission.                   |
+| `lib/pipelines/adapters/`              | Data Hub, recipe, PrepFlow, code, training, fine-tune, evaluation, inference, reports, deployment operations.   |
+| `lib/pipelines/runs/`                  | Durable history, events, logs, metrics, recovery, cache references.                                             |
+| `lib/pipelines/triggers/`              | Schedule evaluation, dataset events, deduplication, overlap/misfire admission.                                  |
+| `lib/runtime/`                         | Shared non-React worker clients and runtime capability discovery, extracted incrementally from hooks.           |
+| `lib/artifacts/`                       | Shared model/file persistence and acknowledged publication helpers where existing storage needs generalization. |
+| `lib/pipelines/warehouse/`             | Later catalogue, partition manifests, incremental cursors, compaction.                                          |
+| `__tests__/lib/pipelines/`             | Contract, persistence, graph, recovery, adapter, trigger, and migration tests.                                  |
 
 The exact file split can follow implementation size; these boundaries matter more than the filenames. Avoid prematurely rewriting all existing stores. Introduce services behind existing module actions, prove parity, then move execution ownership out of components.
 
@@ -643,31 +643,31 @@ Add the new view to `StudioView`, navigation, commands, project-open gating, and
 
 The current backlog describes a small team and ongoing stabilization work. Use vertical slices and acceptance gates rather than a large simultaneous rewrite. These phases are dependency-ordered work packages; calendar estimates should follow the first extraction/migration spike and be reconciled with existing sprint commitments.
 
-| Phase | Work packages | Depends on | Exit evidence |
-|---|---|---|---|
-| **P0 — Contracts and integration spike** | Inventory actual saved-asset shapes; verify two-source PrepFlow persistence strategy; spike non-React TF.js execution and browser model save; define versioned types, capability matrix, strict adapter contract, and migration fixtures. | None. | A saved recipe executes headlessly against an exact version; a worker returns an acknowledged durable model artifact; an existing project fixture remains readable. |
-| **P1 — Storage, resolver, and coordinator** | Add definition/revision/run stores and migrations; project-scoped resolver; snapshot storage; DAG validation; durable attempts/commits; leases, cancel/recovery; Jobs integration. | P0. | A small fixture DAG succeeds, fails, cancels, and recovers without duplicate outputs or active-UI dependencies. |
-| **P2 — Data-to-dashboard vertical slice** | Pipeline library/editor and picker; saved dataset/recipe adapters; complete PrepFlow graph save/strict run; quality validation; dataset publication; report binding/snapshot service; source-module entry points. | P1. | Reuse real existing data/prep/report work, reload, rerun, inspect lineage, and preserve the prior report when validation fails. |
-| **P3 — ML and Code integration** | Registered code steps; structured worker metrics; training service; model storage migration/registry; partition and fitted-state contracts; fine-tune recipes; evaluation and batch prediction; deployment configuration/package adapter. | P2; fit/apply and durable artifacts are mandatory prerequisites for ML completion. | Saved graph → correctly partitioned training → evaluation → predictions/report → validated package, all independent of open panels. |
-| **P4 — Complete Web release hardening** | Revision adoption/diffs, full dependency export/import, safe selective reruns/cache, browser-session schedules, dataset triggers, retention, notifications, Copilot tools, accessibility and performance verification. | P3; triggers also require P1 recovery/ownership. | All first-release acceptance criteria below pass; schedules are explicitly session-bound; imported workflows cannot auto-run. |
-| **P5 — Source automation and warehouse** | Complete refresh recipes for validated connectors, consistent full extracts, bounded incremental loading, local catalogue, append/upsert and view refresh, watermark/manifest commits, compaction. | P4. | Repeated and interrupted incremental loads produce neither gaps nor duplicate committed records; BI uses committed warehouse snapshots. |
-| **P6 — Native/unattended runtime** | Audit desktop code; implement native adapters and environment binding; durable background service, native watchers, authenticated trigger endpoints where needed, health/reconnect and shared-format tests. | Contracts from P0/P4 plus verified desktop prerequisites. | A scheduled pipeline runs while the UI is closed, survives service restart, and opens its outputs in the same project format. |
-| **P7 — Advanced composition and promotion** | Nested pipelines, parameter sweeps, run comparisons at scale, target-specific endpoint promotion/rollback, additional output connectors and modality adapters. | Relevant runtime and artifact support from earlier phases. | Each added capability passes its own cancellation, lineage, reproducibility, and idempotency tests. |
+| Phase                                       | Work packages                                                                                                                                                                                                                             | Depends on                                                                         | Exit evidence                                                                                                                                                       |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **P0 — Contracts and integration spike**    | Inventory actual saved-asset shapes; verify two-source PrepFlow persistence strategy; spike non-React TF.js execution and browser model save; define versioned types, capability matrix, strict adapter contract, and migration fixtures. | None.                                                                              | A saved recipe executes headlessly against an exact version; a worker returns an acknowledged durable model artifact; an existing project fixture remains readable. |
+| **P1 — Storage, resolver, and coordinator** | Add definition/revision/run stores and migrations; project-scoped resolver; snapshot storage; DAG validation; durable attempts/commits; leases, cancel/recovery; Jobs integration.                                                        | P0.                                                                                | A small fixture DAG succeeds, fails, cancels, and recovers without duplicate outputs or active-UI dependencies.                                                     |
+| **P2 — Data-to-dashboard vertical slice**   | Pipeline library/editor and picker; saved dataset/recipe adapters; complete PrepFlow graph save/strict run; quality validation; dataset publication; report binding/snapshot service; source-module entry points.                         | P1.                                                                                | Reuse real existing data/prep/report work, reload, rerun, inspect lineage, and preserve the prior report when validation fails.                                     |
+| **P3 — ML and Code integration**            | Registered code steps; structured worker metrics; training service; model storage migration/registry; partition and fitted-state contracts; fine-tune recipes; evaluation and batch prediction; deployment configuration/package adapter. | P2; fit/apply and durable artifacts are mandatory prerequisites for ML completion. | Saved graph → correctly partitioned training → evaluation → predictions/report → validated package, all independent of open panels.                                 |
+| **P4 — Complete Web release hardening**     | Revision adoption/diffs, full dependency export/import, safe selective reruns/cache, browser-session schedules, dataset triggers, retention, notifications, Copilot tools, accessibility and performance verification.                    | P3; triggers also require P1 recovery/ownership.                                   | All first-release acceptance criteria below pass; schedules are explicitly session-bound; imported workflows cannot auto-run.                                       |
+| **P5 — Source automation and warehouse**    | Complete refresh recipes for validated connectors, consistent full extracts, bounded incremental loading, local catalogue, append/upsert and view refresh, watermark/manifest commits, compaction.                                        | P4.                                                                                | Repeated and interrupted incremental loads produce neither gaps nor duplicate committed records; BI uses committed warehouse snapshots.                             |
+| **P6 — Native/unattended runtime**          | Audit desktop code; implement native adapters and environment binding; durable background service, native watchers, authenticated trigger endpoints where needed, health/reconnect and shared-format tests.                               | Contracts from P0/P4 plus verified desktop prerequisites.                          | A scheduled pipeline runs while the UI is closed, survives service restart, and opens its outputs in the same project format.                                       |
+| **P7 — Advanced composition and promotion** | Nested pipelines, parameter sweeps, run comparisons at scale, target-specific endpoint promotion/rollback, additional output connectors and modality adapters.                                                                            | Relevant runtime and artifact support from earlier phases.                         | Each added capability passes its own cancellation, lineage, reproducibility, and idempotency tests.                                                                 |
 
 ### 16.1 First implementation tickets
 
-| ID | Ticket | Acceptance |
-|---|---|---|
-| PIPE-001 | Define schemas and reusable-asset catalogue. | Catalogue distinguishes executable configuration, historical runs, models, and unavailable/unsupported assets. |
-| PIPE-002 | Add explicit dataset-version resolver. | Primary and secondary inputs resolve the requested version despite newer versions or a changed active dataset. |
-| PIPE-003 | Persist full PrepFlow graph and strict execution result. | A saved two-source join reloads with both branches and fails if any required output is unresolved. |
-| PIPE-004 | Extract shared worker/runtime client. | A supported operation runs with CodeEditor never mounted, then cancels and releases its worker cleanly. |
-| PIPE-005 | Add browser model-artifact persistence. | Training in a browser-only project produces a reloadable model available to inference and Fine-Tune. |
-| PIPE-006 | Migrate IDB and add durable run/attempt records. | Existing populated fixtures upgrade; completed and interrupted runs survive reload. |
-| PIPE-007 | Implement staged output commit and reconciliation. | Crash at each commit boundary neither exposes incomplete output nor creates duplicate dataset versions on retry. |
-| PIPE-008 | Build minimal library/editor and existing-asset picker. | User can create, save, validate, and run a pipeline without editing JSON. |
-| PIPE-009 | Add report snapshot bindings. | Refresh uses exact upstream versions and invalidates stale dataset-ID-only caches. |
-| PIPE-010 | Add fit/apply and explicit partition contracts. | Sentinel test data proves evaluation statistics cannot affect training fit state. |
+| ID       | Ticket                                                   | Acceptance                                                                                                       |
+| -------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| PIPE-001 | Define schemas and reusable-asset catalogue.             | Catalogue distinguishes executable configuration, historical runs, models, and unavailable/unsupported assets.   |
+| PIPE-002 | Add explicit dataset-version resolver.                   | Primary and secondary inputs resolve the requested version despite newer versions or a changed active dataset.   |
+| PIPE-003 | Persist full PrepFlow graph and strict execution result. | A saved two-source join reloads with both branches and fails if any required output is unresolved.               |
+| PIPE-004 | Extract shared worker/runtime client.                    | A supported operation runs with CodeEditor never mounted, then cancels and releases its worker cleanly.          |
+| PIPE-005 | Add browser model-artifact persistence.                  | Training in a browser-only project produces a reloadable model available to inference and Fine-Tune.             |
+| PIPE-006 | Migrate IDB and add durable run/attempt records.         | Existing populated fixtures upgrade; completed and interrupted runs survive reload.                              |
+| PIPE-007 | Implement staged output commit and reconciliation.       | Crash at each commit boundary neither exposes incomplete output nor creates duplicate dataset versions on retry. |
+| PIPE-008 | Build minimal library/editor and existing-asset picker.  | User can create, save, validate, and run a pipeline without editing JSON.                                        |
+| PIPE-009 | Add report snapshot bindings.                            | Refresh uses exact upstream versions and invalidates stale dataset-ID-only caches.                               |
+| PIPE-010 | Add fit/apply and explicit partition contracts.          | Sentinel test data proves evaluation statistics cannot affect training fit state.                                |
 
 ### 16.2 Release completion criteria
 
@@ -708,19 +708,19 @@ Test a database upgrade with a second tab open, partially migrated legacy assets
 
 ### 17.3 End-to-end acceptance scenarios
 
-| Scenario | Required result |
-|---|---|
-| Existing airline/airport data + reusable join + report | Both input versions are recorded; joined output is complete; the existing report layout receives the new binding. |
-| Existing tabular classification graph + dataset | Split and preprocessing provenance are saved; model artifact reloads; evaluation/prediction outputs appear in the project. |
-| Source module edited during a run | In-flight results retain the old snapshot; a new draft shows an available update. |
-| New dataset version arrives | Pinned pipeline stays unchanged; latest-at-admission pipeline selects it only on a new run. |
-| Run without opening Code/PrepFlow/Dashboard first | The same outputs are produced through shared services. |
-| Browser-only training without folder access | Model bytes persist locally and are usable by downstream nodes after reload. |
-| Gate rejects a candidate | Candidate and metrics are retained; package/promotion steps are withheld; prior selection remains intact. |
-| Reload during a write | Run is interrupted/reconciled; retry neither duplicates output nor consumes a newer input unexpectedly. |
-| Second tab attempts the same project schedule | Only the owner admits/commits the occurrence; stale completions are rejected. |
-| Export and import into another project | IDs/dependencies are remapped, missing connections are shown, and code/triggers do not execute automatically. |
-| Incremental source replay, later milestone | The same source window commits once; watermark advances only with output; late data follows policy. |
+| Scenario                                               | Required result                                                                                                            |
+| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| Existing airline/airport data + reusable join + report | Both input versions are recorded; joined output is complete; the existing report layout receives the new binding.          |
+| Existing tabular classification graph + dataset        | Split and preprocessing provenance are saved; model artifact reloads; evaluation/prediction outputs appear in the project. |
+| Source module edited during a run                      | In-flight results retain the old snapshot; a new draft shows an available update.                                          |
+| New dataset version arrives                            | Pinned pipeline stays unchanged; latest-at-admission pipeline selects it only on a new run.                                |
+| Run without opening Code/PrepFlow/Dashboard first      | The same outputs are produced through shared services.                                                                     |
+| Browser-only training without folder access            | Model bytes persist locally and are usable by downstream nodes after reload.                                               |
+| Gate rejects a candidate                               | Candidate and metrics are retained; package/promotion steps are withheld; prior selection remains intact.                  |
+| Reload during a write                                  | Run is interrupted/reconciled; retry neither duplicates output nor consumes a newer input unexpectedly.                    |
+| Second tab attempts the same project schedule          | Only the owner admits/commits the occurrence; stale completions are rejected.                                              |
+| Export and import into another project                 | IDs/dependencies are remapped, missing connections are shown, and code/triggers do not execute automatically.              |
+| Incremental source replay, later milestone             | The same source window commits once; watermark advances only with output; late data follows policy.                        |
 
 Use small existing fixtures such as `tests/datasets/airlines.csv`, `airports.csv`, `iris-data.csv`, and `titanic.csv`, supplemented with purpose-built edge-case fixtures. Keep GPU correctness assertions tolerant to documented numerical variation; use deterministic CPU fixtures for state-machine tests.
 
@@ -732,22 +732,22 @@ Run focused tests during each work package, then the existing relevant project/d
 
 ## 18. Risks, decisions, and scope controls
 
-| Risk | Mitigation / release gate |
-|---|---|
-| Orchestration becomes a duplicate implementation of each module. | Shared service extraction, thin adapters, and manual-module parity tests. |
-| Hidden active-project/dataset state contaminates a run. | Explicit execution context, exact-version resolver, project-switch restriction until isolation is complete. |
-| A graph looks saved but is not executable after reload. | Immutable dependency snapshots, full PrepFlow persistence, and cold-start acceptance tests. |
-| Dataset previews are mistaken for full data. | Completeness metadata, pre-materialization limits, explicit sampling, and full-extract validation. |
-| Training reports success without a usable model. | Acknowledged durable artifact storage and validation before node success. |
-| Broad ML support is implied by the presence of a code generator. | Runtime/task/serialization capability registry with tested supported combinations. |
-| Background browser scheduling is oversold. | Session-bound language and a separate native-service milestone. |
-| Refresh loops or duplicate outputs occur. | Trigger causation, admission deduplication, fencing, stable idempotency keys, and staged commits. |
-| Run retention exhausts browser storage. | Quota admission, bounded logs, reference-aware GC, explicit retention and archive paths. |
-| Data reaches a remote provider unexpectedly. | Runtime/source network disclosure, existing authorization checks, no implicit Copilot sample sharing. |
-| Arbitrary code is falsely described as securely sandboxed. | Trusted-code model for current workers; enforceable isolation required for stronger guarantees. |
-| Exported packages miss dependencies or include credentials. | Closure traversal, hash verification, sanitization, reference remapping, and package tests. |
-| Desktop work is planned against unverified parity. | Separate repository audit and a versioned runtime/storage contract before implementation commitments. |
-| Scope overwhelms the current team. | Deliver P2 as a usable vertical slice; complete the ML lifecycle before advanced warehouse/native expansion. |
+| Risk                                                             | Mitigation / release gate                                                                                    |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Orchestration becomes a duplicate implementation of each module. | Shared service extraction, thin adapters, and manual-module parity tests.                                    |
+| Hidden active-project/dataset state contaminates a run.          | Explicit execution context, exact-version resolver, project-switch restriction until isolation is complete.  |
+| A graph looks saved but is not executable after reload.          | Immutable dependency snapshots, full PrepFlow persistence, and cold-start acceptance tests.                  |
+| Dataset previews are mistaken for full data.                     | Completeness metadata, pre-materialization limits, explicit sampling, and full-extract validation.           |
+| Training reports success without a usable model.                 | Acknowledged durable artifact storage and validation before node success.                                    |
+| Broad ML support is implied by the presence of a code generator. | Runtime/task/serialization capability registry with tested supported combinations.                           |
+| Background browser scheduling is oversold.                       | Session-bound language and a separate native-service milestone.                                              |
+| Refresh loops or duplicate outputs occur.                        | Trigger causation, admission deduplication, fencing, stable idempotency keys, and staged commits.            |
+| Run retention exhausts browser storage.                          | Quota admission, bounded logs, reference-aware GC, explicit retention and archive paths.                     |
+| Data reaches a remote provider unexpectedly.                     | Runtime/source network disclosure, existing authorization checks, no implicit Copilot sample sharing.        |
+| Arbitrary code is falsely described as securely sandboxed.       | Trusted-code model for current workers; enforceable isolation required for stronger guarantees.              |
+| Exported packages miss dependencies or include credentials.      | Closure traversal, hash verification, sanitization, reference remapping, and package tests.                  |
+| Desktop work is planned against unverified parity.               | Separate repository audit and a versioned runtime/storage contract before implementation commitments.        |
+| Scope overwhelms the current team.                               | Deliver P2 as a usable vertical slice; complete the ML lifecycle before advanced warehouse/native expansion. |
 
 ### 18.1 Recommended defaults for implementation
 
@@ -776,20 +776,20 @@ The defaults above let implementation start. Resolve these choices into recorded
 
 These paths anchor the plan to the reviewed checkout. Comments in older files can lag behavior; verify the relevant call path when extracting a service.
 
-| Area | Primary references |
-|---|---|
-| Product intent and delivery context | [Description](DLWAY_Description.md), [backlog](docs/backlog.md), [sprint tracker](docs/sprint.md). |
-| Studio integration | [Studio page](app/studio/page.tsx), [dependency versions and scripts](package.json). |
-| Projects, persistence, locking | [Project store](lib/project-store.ts), [IDB schema](lib/idb/schema.ts), [tab lock](lib/tabLock.ts), [workspace bridge](lib/workspace-store.ts). |
-| Dataset model and resolution | [Dataset/version types](lib/dataHub/model/types.ts), [dataset store](lib/dataHub/store/datasetStore.ts), [current loader](lib/dataHub/transform/loadDatasetSource.ts), [database snapshot policy](lib/database/snapshotMode.ts). |
-| Recipe reuse | [Recipe store](lib/dataHub/transform/recipeStore.ts), [recipe execution/publication](lib/dataHub/transform/apply.ts), [multi-input SQL compiler](lib/dataHub/transform/compileMultiInputSql.ts). |
-| PrepFlow reuse and gaps | [Panel save/materialize paths](components/studio/PrepFlowPanel/index.tsx), [graph runner](lib/ml/preprocessing/graph/graphRunner.ts), [legacy flattening](lib/ml/preprocessing/graph/flatten.ts), [serialization](lib/ml/preprocessing/serialization.ts), [split transform](lib/ml/preprocessing/transforms/mlprep/splitDataset.ts). |
-| Builder and training | [Builder graph persistence](components/studio/builder/BuilderCanvas.tsx), [model dataset sampling](components/studio/ModelBuilder.tsx), [editor runtime integration](components/studio/CodeEditor.tsx), [TF.js hook](hooks/use-tfjs.tsx), [TF.js worker](public/tfjs-worker.js). |
-| Models and fine-tuning | [Model artifact format](lib/ml/modelArtifact.ts), [disk model registry](lib/ml/modelRegistry.ts), [Fine-Tune](components/studio/FineTune.tsx), [eligibility](lib/ml/fineTuneEligibility.ts). |
-| Inference and deployment | [Inference service](lib/ml/inferencePipeline.ts), [smoke validation](lib/ml/deploymentValidation.ts), [Deploy panel](components/studio/Deployment.tsx). |
-| Reporting | [Dashboard persistence](lib/dashboard-store.ts), [Dashboard execution/cache paths](components/studio/Dashboard.tsx). |
-| Jobs and recovery | [Job contracts](lib/jobs/types.ts), [queue runner](lib/jobs/runner.ts), [persistence behavior](lib/jobs/persist.ts). |
-| Packaging and resources | [Dataset bundle format](lib/dataHub/bundle/format.ts), [engine contract](lib/dataHub/engine/types.ts), [bundle discipline](scripts/check-bundle-discipline.mjs). |
-| Copilot | [Workspace tool bridge](lib/copilot/workspace-bridge.ts), [tool registry](lib/copilot/tools/index.ts), [permissions](lib/copilot/permissions.ts). |
+| Area                                | Primary references                                                                                                                                                                                                                                                                                                                   |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Product intent and delivery context | [Description](DLWAY_Description.md), [backlog](docs/backlog.md), [sprint tracker](docs/sprint.md).                                                                                                                                                                                                                                   |
+| Studio integration                  | [Studio page](app/studio/page.tsx), [dependency versions and scripts](package.json).                                                                                                                                                                                                                                                 |
+| Projects, persistence, locking      | [Project store](lib/project-store.ts), [IDB schema](lib/idb/schema.ts), [tab lock](lib/tabLock.ts), [workspace bridge](lib/workspace-store.ts).                                                                                                                                                                                      |
+| Dataset model and resolution        | [Dataset/version types](lib/dataHub/model/types.ts), [dataset store](lib/dataHub/store/datasetStore.ts), [current loader](lib/dataHub/transform/loadDatasetSource.ts), [database snapshot policy](lib/database/snapshotMode.ts).                                                                                                     |
+| Recipe reuse                        | [Recipe store](lib/dataHub/transform/recipeStore.ts), [recipe execution/publication](lib/dataHub/transform/apply.ts), [multi-input SQL compiler](lib/dataHub/transform/compileMultiInputSql.ts).                                                                                                                                     |
+| PrepFlow reuse and gaps             | [Panel save/materialize paths](components/studio/PrepFlowPanel/index.tsx), [graph runner](lib/ml/preprocessing/graph/graphRunner.ts), [legacy flattening](lib/ml/preprocessing/graph/flatten.ts), [serialization](lib/ml/preprocessing/serialization.ts), [split transform](lib/ml/preprocessing/transforms/mlprep/splitDataset.ts). |
+| Builder and training                | [Builder graph persistence](components/studio/builder/BuilderCanvas.tsx), [model dataset sampling](components/studio/ModelBuilder.tsx), [editor runtime integration](components/studio/CodeEditor.tsx), [TF.js hook](hooks/use-tfjs.tsx), [TF.js worker](public/tfjs-worker.js).                                                     |
+| Models and fine-tuning              | [Model artifact format](lib/ml/modelArtifact.ts), [disk model registry](lib/ml/modelRegistry.ts), [Fine-Tune](components/studio/FineTune.tsx), [eligibility](lib/ml/fineTuneEligibility.ts).                                                                                                                                         |
+| Inference and deployment            | [Inference service](lib/ml/inferencePipeline.ts), [smoke validation](lib/ml/deploymentValidation.ts), [Deploy panel](components/studio/Deployment.tsx).                                                                                                                                                                              |
+| Reporting                           | [Dashboard persistence](lib/dashboard-store.ts), [Dashboard execution/cache paths](components/studio/Dashboard.tsx).                                                                                                                                                                                                                 |
+| Jobs and recovery                   | [Job contracts](lib/jobs/types.ts), [queue runner](lib/jobs/runner.ts), [persistence behavior](lib/jobs/persist.ts).                                                                                                                                                                                                                 |
+| Packaging and resources             | [Dataset bundle format](lib/dataHub/bundle/format.ts), [engine contract](lib/dataHub/engine/types.ts), [bundle discipline](scripts/check-bundle-discipline.mjs).                                                                                                                                                                     |
+| Copilot                             | [Workspace tool bridge](lib/copilot/workspace-bridge.ts), [tool registry](lib/copilot/tools/index.ts), [permissions](lib/copilot/permissions.ts).                                                                                                                                                                                    |
 
 Implementation should also re-read the relevant installed guides under `node_modules/next/dist/docs/` before writing Next.js code, as required by `AGENTS.md`.

@@ -1,0 +1,28 @@
+// A small hand-off for "open this other Studio view" from inside one view (a pipeline's finished
+// package opening Deployment, say). The target view may not be mounted yet — Studio mounts views on
+// first visit — so the request is kept here until that view reads it on mount, and an event covers
+// the already-mounted case. Same shape as the "open the job centre" request in lib/jobs/notify.ts.
+
+export const OPEN_VIEW_EVENT = "dlway:open-view";
+
+export interface OpenViewRequest {
+  /** A sidebar view id, e.g. "deploy". */
+  view: string;
+  /** Which tab inside that view to show. */
+  tab?: string;
+}
+
+let pending: OpenViewRequest | null = null;
+
+export function requestOpenView(request: OpenViewRequest): void {
+  pending = request;
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent<OpenViewRequest>(OPEN_VIEW_EVENT, { detail: request }));
+}
+
+/** The pending request for `view`, once; null when there is none or it is for another view. */
+export function consumeOpenViewRequest(view: string): OpenViewRequest | null {
+  if (pending?.view !== view) return null;
+  const request = pending;
+  pending = null;
+  return request;
+}

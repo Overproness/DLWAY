@@ -119,7 +119,7 @@ async function runJob(job: Job): Promise<void> {
     } else {
       useJobStore.getState().updateJob(job.id, {
         state: "failed",
-        error: { message: err instanceof Error ? err.message : String(err), retryable: true },
+        error: { message: err instanceof Error ? err.message : String(err), retryable: isRetryableKind(job.kind) },
       });
     }
   } finally {
@@ -139,10 +139,18 @@ export function cancelJob(id: string): void {
   controllers.get(id)?.abort();
 }
 
+/** A pipeline step only means something inside the run that scheduled it (its inputs, its position
+ *  in the DAG, its fencing token) — re-running it on its own would write outputs no run knows
+ *  about. A failed step is retried by starting a new run. */
+export function isRetryableKind(kind: JobKind): boolean {
+  return kind !== "pipelineStep";
+}
+
 /** Re-queues a failed or cancelled job for another attempt. No-op for any other state. */
 export function retryJob(id: string): void {
   const job = useJobStore.getState().jobs[id];
   if (!job || (job.state !== "failed" && job.state !== "cancelled")) return;
+  if (!isRetryableKind(job.kind)) return;
   useJobStore.getState().updateJob(id, { state: "queued", error: undefined });
   tick();
 }

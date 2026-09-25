@@ -1,13 +1,17 @@
 import { openDatabase, type IdbStoreDef } from "./db";
 
 export const DB_NAME = "dlway-studio";
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 
 // Full v1 schema up front, even though only `projects`, `assets`, and `kv` have
 // a writer yet (project-store.ts, chunk 1). `datasets`/`versions`/`trees` land
 // in chunk 2, `blobs` in chunk 3, `profiles` in chunk 6, `recipes`/`jobs` in
 // chunks 7/9 — defining their stores now avoids a version-bump migration per
 // future chunk. An empty, unused object store costs nothing.
+//
+// v2 (Pipelines P1) appends 7 stores for definitions/revisions/runs/attempts/events/snapshots —
+// see below. openDatabase()'s onupgradeneeded skips any store name already present, so this is a
+// purely additive migration: every v1 store and its data is untouched.
 export const STORES: IdbStoreDef[] = [
   { name: "projects", keyPath: "id", indexes: [{ name: "by_updated", keyPath: "updatedAt" }] },
   {
@@ -56,6 +60,41 @@ export const STORES: IdbStoreDef[] = [
   { name: "recipes", keyPath: "id", indexes: [{ name: "by_project", keyPath: "projectId" }] },
   { name: "jobs", keyPath: "id", indexes: [{ name: "by_project_state", keyPath: ["projectId", "state"] }] },
   { name: "kv", keyPath: "key" },
+
+  // v2 (Pipelines P1) — durable definitions/revisions/runs/attempts/events/snapshots.
+  {
+    name: "pipelineDefinitions",
+    keyPath: "id",
+    indexes: [
+      { name: "by_project", keyPath: "projectId" },
+      { name: "by_project_updated", keyPath: ["projectId", "updatedAt"] },
+    ],
+  },
+  {
+    name: "pipelineRevisions",
+    keyPath: "id",
+    indexes: [
+      { name: "by_definition", keyPath: ["definitionId", "revisionNumber"] },
+      { name: "by_project", keyPath: "projectId" },
+    ],
+  },
+  // Content-addressed, same [projectId, contentHash] shape as `blobs`.
+  { name: "assetSnapshots", keyPath: ["projectId", "contentHash"] },
+  {
+    name: "pipelineRuns",
+    keyPath: "id",
+    indexes: [
+      { name: "by_project", keyPath: "projectId" },
+      { name: "by_project_status", keyPath: ["projectId", "status"] },
+      { name: "by_definition", keyPath: ["definitionId", "createdAt"] },
+    ],
+  },
+  // [runId, nodeId] compound primary key — queried via the IDBKeyRange.bound([runId,""],
+  // [runId,"￿"]) idiom already used by opfs.ts's gcProject, no extra index needed.
+  { name: "nodeRuns", keyPath: ["runId", "nodeId"] },
+  { name: "nodeAttempts", keyPath: "attemptId", indexes: [{ name: "by_run_node", keyPath: ["runId", "nodeId"] }] },
+  // [runId, sequence] — sequence is an app-assigned monotonic counter per run, not IDB autoIncrement.
+  { name: "runEvents", keyPath: ["runId", "sequence"] },
 ];
 
 let dbPromise: Promise<IDBDatabase> | null = null;

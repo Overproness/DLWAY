@@ -15,6 +15,14 @@ let resourceInterval = null;
 let modelsDirHandle = null;
 let checkpointsDirHandle = null;
 
+// Data handed to one run alongside its code (dlway.payload) — the Pipelines module passes training
+// rows this way instead of inlining them in the script text, which the import-stripping regexes
+// below would otherwise rewrite. Cleared when the run ends.
+let runPayload = null;
+// When set, dlway.saveModel also posts the serialized model back to the main thread
+// ("model-artifact"), so a caller with no project folder can store it in browser storage.
+let captureModelArtifacts = false;
+
 // ── Resource stats reporting ───────────────────────────────────────────────
 function startResourceReporting(id) {
   stopResourceReporting();
@@ -457,14 +465,34 @@ const dlway = {
       offset = Number(batch.nextOffset);
     }
   },
-  /** Saves a fully-trained model to <project>/models/<name>.json. No-ops with a warning if no project folder is open. */
-  async saveModel(model, name, modality) {
-    if (!modelsDirHandle) {
+  /** The data passed with this run (TfjsClient.run's `payload`), or null. */
+  get payload() {
+    return runPayload;
+  },
+
+  /** Saves a fully-trained model to <project>/models/<name>.json, and/or hands it back to the main
+   *  thread when the run asked for artifacts. No-ops with a warning if neither applies. `meta` may
+   *  carry { featureNames, classNames, inputShape } for the artifact. */
+  async saveModel(model, name, modality, meta) {
+    if (!modelsDirHandle && !captureModelArtifacts) {
       self.console.warn(`dlway.saveModel("${name}") skipped — no project folder open. Open a folder to persist trained models.`);
       return null;
     }
     try {
-      const artifact = await dlwaySerializeModel(model, { modelName: name, kind: "model", modality });
+      const extra = meta || {};
+      const artifact = await dlwaySerializeModel(model, {
+        modelName: name,
+        kind: "model",
+        modality,
+        featureNames: extra.featureNames,
+        classNames: extra.classNames,
+        inputShape: extra.inputShape,
+      });
+      if (captureModelArtifacts) {
+        self.postMessage({ type: "model-artifact", id: activeRunId, name, artifact });
+        self.console.log(`✓ Model captured: ${name}`);
+      }
+      if (!modelsDirHandle) return true;
       await dlwayWriteArtifact(modelsDirHandle, `${name}.json`, artifact);
       const sizeBytes = Math.ceil(artifact.weightDataBase64.length * 0.75);
       if (sizeBytes > DLWAY_LARGE_ARTIFACT_WARNING_BYTES) {
@@ -521,6 +549,11 @@ const dlway = {
     }
   },
 
+  /** Rebuilds a model from a serialized artifact (the object saveModel captured) — no folder needed. */
+  async loadModelArtifact(artifact) {
+    return dlwayDeserializeModel(artifact);
+  },
+
   /** Loads the latest checkpoint for a model name, or null if none exists / no folder is open. */
   async loadCheckpoint(name) {
     if (!checkpointsDirHandle) return null;
@@ -560,7 +593,11 @@ async function runUserCode(code, id, isTypeScript, filename) {
       jsCode = result.outputText;
     } catch (e) {
       self.postMessage({ type: "output", text: `TypeScript error: ${e.message}`, id, level: "error" });
+      self.postMessage({ type: "run-error", id, text: `TypeScript error: ${e.message}` });
       self.postMessage({ type: "done", id });
+      stopResourceReporting();
+      runPayload = null;
+      captureModelArtifacts = false;
       activeRunId = null;
       return;
     }
@@ -604,9 +641,14 @@ async function runUserCode(code, id, isTypeScript, filename) {
     self.postMessage({ type: "done", id });
   } catch (e) {
     self.postMessage({ type: "output", text: String(e), id, level: "error" });
+    // Typed failure for callers that need to tell a crashed script from a finished one; the
+    // output line above (and "done" below) are what the Code editor's terminal has always shown.
+    self.postMessage({ type: "run-error", id, text: String(e) });
     self.postMessage({ type: "done", id });
   } finally {
     stopResourceReporting();
+    runPayload = null;
+    captureModelArtifacts = false;
     activeRunId = null;
   }
 }
@@ -627,6 +669,8 @@ self.onmessage = async (e) => {
     // first epoch, before any later postMessage could arrive.
     modelsDirHandle = e.data.modelsDirHandle || null;
     checkpointsDirHandle = e.data.checkpointsDirHandle || null;
+    runPayload = e.data.payload === undefined ? null : e.data.payload;
+    captureModelArtifacts = e.data.captureModelArtifacts === true;
     await runUserCode(code, id, isTypeScript, filename);
   }
 };

@@ -81,6 +81,7 @@ export async function datasetToDataSource(
 
   const base = {
     id: dataset.id,
+    versionId: version.id,
     name: dataset.name,
     folderPath: dataset.folderPath,
     format: asset.formatId,

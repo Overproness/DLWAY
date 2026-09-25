@@ -1,0 +1,113 @@
+// The operations that need no existing asset, offered on the editor's Steps tab. Each carries the
+// config a freshly dropped node starts with.
+
+import { DEFAULT_SPLIT_CONFIG } from "@/lib/pipelines/ml/splitDefaults";
+import type { SplitDatasetAdapterConfig } from "@/lib/pipelines/adapters/splitDatasetAdapter";
+import type { BatchPredictAdapterConfig } from "@/lib/pipelines/adapters/batchPredictAdapter";
+import type { ApplyPreprocessingAdapterConfig } from "@/lib/pipelines/adapters/applyPreprocessingAdapter";
+import type { FitPreprocessingAdapterConfig } from "@/lib/pipelines/adapters/fitPreprocessingAdapter";
+import type { EvaluateModelAdapterConfig } from "@/lib/pipelines/adapters/evaluateModelAdapter";
+import type { QualityGateAdapterConfig } from "@/lib/pipelines/adapters/qualityGateAdapter";
+import type { BuildPackageAdapterConfig } from "@/lib/pipelines/adapters/buildPackageAdapter";
+import { DEFAULT_FINE_TUNE_CONFIG, type FineTuneModelAdapterConfig } from "@/lib/pipelines/adapters/fineTuneModelAdapter";
+import { DEFAULT_EXPORT_SCRIPT_CONFIG, type ExportFineTuneScriptAdapterConfig } from "@/lib/pipelines/adapters/exportFineTuneScriptAdapter";
+import { DEFAULT_CODE_TIMEOUT_SEC, type RunCodeAdapterConfig } from "@/lib/pipelines/adapters/runCodeAdapter";
+import { JS_TEMPLATE } from "@/lib/pipelines/code/codeSnapshot";
+import type { RefreshDashboardAdapterConfig } from "@/lib/pipelines/adapters/refreshDashboardAdapter";
+import type { ValidateDatasetAdapterConfig } from "@/lib/pipelines/adapters/validateDatasetAdapter";
+import { dashboardDatasetIds } from "@/lib/pipelines/report/dashboardBindings";
+
+export interface PaletteStep {
+  operationId: string;
+  label: string;
+  detail: string;
+  icon: "split" | "fit" | "apply" | "evaluate" | "predict" | "gate" | "package" | "finetune" | "export" | "code" | "report" | "validate";
+  defaultConfig: (projectId: string) => unknown;
+}
+
+export const STEP_PALETTE: PaletteStep[] = [
+  {
+    operationId: "ml.splitDataset",
+    label: "Split dataset",
+    detail: "Assign rows to train, validation and test partitions",
+    icon: "split",
+    defaultConfig: (projectId): SplitDatasetAdapterConfig => ({ projectId, ...DEFAULT_SPLIT_CONFIG }),
+  },
+  {
+    operationId: "ml.fitPreprocessing",
+    label: "Fit preprocessing",
+    detail: "Fit a PrepFlow workflow on the training rows only",
+    icon: "fit",
+    defaultConfig: (projectId): FitPreprocessingAdapterConfig => ({ projectId, prepFlowAssetId: "" }),
+  },
+  {
+    operationId: "ml.applyPreprocessing",
+    label: "Apply preprocessing",
+    detail: "Replay fitted preprocessing on a dataset, without re-fitting",
+    icon: "apply",
+    defaultConfig: (projectId): ApplyPreprocessingAdapterConfig => ({ projectId }),
+  },
+  {
+    operationId: "ml.evaluateModel",
+    label: "Evaluate model",
+    detail: "Score a trained model on held-out rows",
+    icon: "evaluate",
+    defaultConfig: (projectId): EvaluateModelAdapterConfig => ({ projectId, partition: "test" }),
+  },
+  {
+    operationId: "ml.batchPredict",
+    label: "Batch predict",
+    detail: "Add a model's predictions to every row of a dataset",
+    icon: "predict",
+    defaultConfig: (projectId): BatchPredictAdapterConfig => ({ projectId, batchSize: 2000, includeProbabilities: true, onBadRows: "mark" }),
+  },
+  {
+    operationId: "ml.fineTuneModel",
+    label: "Fine-tune model",
+    detail: "Continue training a trained model on new train rows",
+    icon: "finetune",
+    defaultConfig: (projectId): FineTuneModelAdapterConfig => ({ projectId, ...DEFAULT_FINE_TUNE_CONFIG }),
+  },
+  {
+    operationId: "ml.exportFineTuneScript",
+    label: "Export fine-tune script",
+    detail: "Export a Hugging Face LoRA script and its data (not run by DLWAY)",
+    icon: "export",
+    defaultConfig: (projectId): ExportFineTuneScriptAdapterConfig => ({ projectId, ...DEFAULT_EXPORT_SCRIPT_CONFIG }),
+  },
+  {
+    operationId: "code.runScript",
+    label: "Run code",
+    detail: "Run your own JavaScript or Python over a dataset",
+    icon: "code",
+    defaultConfig: (projectId): RunCodeAdapterConfig => ({ projectId, runtime: "javascript", code: JS_TEMPLATE, source: { origin: "inline" }, params: {}, timeoutSec: DEFAULT_CODE_TIMEOUT_SEC }),
+  },
+  {
+    operationId: "report.refreshDashboard",
+    label: "Refresh dashboard",
+    detail: "Feed the dashboard new data, after checking its fields",
+    icon: "report",
+    defaultConfig: (projectId): RefreshDashboardAdapterConfig => ({ projectId, datasetId: dashboardDatasetIds(projectId)[0] ?? "" }),
+  },
+  {
+    operationId: "data.validateDataset",
+    label: "Validate data",
+    detail: "Check a dataset against rules before anything relies on it",
+    icon: "validate",
+    defaultConfig: (projectId): ValidateDatasetAdapterConfig => ({ projectId, useDatasetConstraints: true, requiredColumns: [], extraConstraints: [], onViolation: "fail" }),
+  },
+  {
+    operationId: "ml.qualityGate",
+    label: "Quality gate",
+    detail: "Approve or reject an evaluation against conditions you set",
+    icon: "gate",
+    defaultConfig: (projectId): QualityGateAdapterConfig => ({ projectId, conditions: [{ metric: "accuracy", op: ">=", value: 0.9, against: "threshold" }] }),
+  },
+  {
+    operationId: "deploy.buildPackage",
+    label: "Build package",
+    detail: "Package a model as a browser demo and a model file",
+    icon: "package",
+    defaultConfig: (projectId): BuildPackageAdapterConfig => ({ projectId, targets: ["browserDemo", "modelFile"], smokeCheck: true }),
+  },
+];

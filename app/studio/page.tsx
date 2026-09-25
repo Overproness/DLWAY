@@ -29,6 +29,7 @@ import {
   Sparkles,
   Sun,
   User,
+  Waypoints,
   Workflow,
 } from "lucide-react";
 import Link from "next/link";
@@ -47,8 +48,10 @@ import { registerGcJobHandler } from "@/lib/jobs/handlers/gc";
 import { registerProfileJobHandler } from "@/lib/jobs/handlers/profile";
 import { registerBundleExportJobHandler } from "@/lib/jobs/handlers/bundleExport";
 import { registerArchiveJobHandler } from "@/lib/jobs/handlers/archive";
+import { registerPipelineStepJobHandler } from "@/lib/jobs/handlers/pipelineStep";
 import { startScheduler } from "@/lib/jobs/runner";
 import { OPEN_JOBS_EVENT, startJobNotifier } from "@/lib/jobs/notify";
+import { OPEN_VIEW_EVENT, type OpenViewRequest } from "@/lib/studioNavigation";
 import {
   getGitState,
   subscribeGitState,
@@ -117,6 +120,10 @@ const PrepFlowPanel = memo(dynamic(
   () => import("@/components/studio/PrepFlowPanel").then((m) => m.PrepFlowPanel),
   { ssr: false, loading: ViewLoadingFallback },
 ));
+const PipelinesView = memo(dynamic(
+  () => import("@/components/studio/Pipelines").then((m) => m.PipelinesView),
+  { ssr: false, loading: ViewLoadingFallback },
+));
 const DashboardView = memo(dynamic(
   () => import("@/components/studio/Dashboard").then((m) => m.DashboardView),
   { ssr: false, loading: ViewLoadingFallback },
@@ -170,6 +177,7 @@ type StudioView =
   | "data"
   | "connections"
   | "prepflow"
+  | "pipelines"
   | "dashboard"
   | "deploy"
   | "finetune"
@@ -389,6 +397,7 @@ const sidebarIcons: { id: StudioView; icon: typeof Code; label: string }[] = [
   { id: "data", icon: Database, label: "Data Hub" },
   { id: "connections", icon: Plug, label: "Connections" },
   { id: "prepflow", icon: Workflow, label: "PrepFlow (Preprocessing)" },
+  { id: "pipelines", icon: Waypoints, label: "Pipelines" },
   { id: "dashboard", icon: BarChart3, label: "Dashboard" },
   { id: "deploy", icon: Rocket, label: "Deployment" },
   { id: "finetune", icon: SlidersHorizontal, label: "Fine-Tune" },
@@ -468,7 +477,29 @@ const Studio = () => {
     registerProfileJobHandler();
     registerBundleExportJobHandler();
     registerArchiveJobHandler();
+    registerPipelineStepJobHandler();
+    // Dynamic, not a static top-level import: lib/pipelines/adapters's registration chain pulls
+    // in the full PrepFlow transform registry (prepFlowGraphAdapter.ts's own self-registration
+    // import) — a static import here would bloat this page's own eager bundle with everything
+    // PrepFlowPanel currently only loads lazily. This still runs at Studio boot (so a pipeline run
+    // never depends on which panel happens to be open first), just as a separately-fetched chunk.
+    void import("@/lib/pipelines/adapters");
     return startScheduler();
+  }, []);
+
+  // Pipelines with a schedule or a dataset trigger run from here, so they don't depend on which panel
+  // is open. Dynamic for the same bundle reason as the adapter import above; best effort, only while
+  // Studio is open in this tab (lib/pipelines/runtime/scheduler.ts).
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let cancelled = false;
+    void import("@/lib/pipelines/runtime/scheduler").then((m) => {
+      if (!cancelled) stop = m.startPipelineScheduler();
+    });
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
   }, []);
 
   // Desktop alerts / webhook when jobs finish (lib/jobs/notify.ts). Also starts once for the app.
@@ -481,6 +512,15 @@ const Studio = () => {
     const onOpenJobs = () => setActiveView("data");
     window.addEventListener(OPEN_JOBS_EVENT, onOpenJobs);
     return () => window.removeEventListener(OPEN_JOBS_EVENT, onOpenJobs);
+  }, []);
+  // A view can ask for another one (a finished pipeline package opening Deployment).
+  useEffect(() => {
+    const onOpenView = (event: Event) => {
+      const view = (event as CustomEvent<OpenViewRequest>).detail?.view;
+      if (view && sidebarIcons.some((item) => item.id === view)) setActiveView(view as StudioView);
+    };
+    window.addEventListener(OPEN_VIEW_EVENT, onOpenView);
+    return () => window.removeEventListener(OPEN_VIEW_EVENT, onOpenView);
   }, []);
   // Starts false to match SSR (no localStorage there); the subscribeProject effect below
   // corrects it immediately post-mount from the real, persisted active-project id. Every tab but
@@ -1262,6 +1302,12 @@ const Studio = () => {
                 onMaterialize={handlePrepFlowMaterialize}
               />
             )}
+          </div>
+          <div
+            style={{ display: activeView === "pipelines" ? "flex" : "none" }}
+            className="flex-1 flex-col overflow-hidden h-full"
+          >
+            {visitedViews.has("pipelines") && <PipelinesView projectId={activeProjectId} />}
           </div>
           <div
             style={{ display: activeView === "dashboard" ? "flex" : "none" }}

@@ -24,6 +24,10 @@ interface RunOptions {
   onError: (text: string) => void;
   onDone: () => void;
   onModelSaved?: (info: ModelSavedInfo) => void;
+  /** Ask the worker to hand back every model the script saves (dlway.saveModel), serialized, so it
+   *  can be kept in browser storage when no project folder is open. */
+  captureModelArtifacts?: boolean;
+  onModelArtifact?: (captured: { name: string; artifact: unknown }) => void;
   /** Structured training-result payload from a classical-ML run's dlway.reportMetrics() call —
    *  see classicalCodeGenerator.ts and tfjs-worker.js's dlway.reportMetrics for the producer side.
    *  Shape varies by algorithm (`metrics.kind`/`metrics.algorithm` discriminate it); left as
@@ -85,6 +89,8 @@ export function useTFJS() {
         if (cb) cb.onError(text);
       } else if (type === "model-saved") {
         cb?.onModelSaved?.(e.data as ModelSavedInfo);
+      } else if (type === "model-artifact") {
+        cb?.onModelArtifact?.({ name: e.data.name as string, artifact: e.data.artifact });
       } else if (type === "metrics") {
         cb?.onMetrics?.(e.data.metrics);
       } else if (type === "done") {
@@ -145,6 +151,7 @@ export function useTFJS() {
         filename,
         modelsDirHandle: diskHandles?.modelsDirHandle ?? null,
         checkpointsDirHandle: diskHandles?.checkpointsDirHandle ?? null,
+        captureModelArtifacts: options.captureModelArtifacts === true,
       });
       return id;
     },

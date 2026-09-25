@@ -30,7 +30,7 @@ import { profileTableSql } from "../engine/profile";
 import { putCachedProfile } from "../profile/profileStore";
 import { getFormat } from "../formats/registry";
 import { resolvePipeline, type ParameterValues } from "./parameters";
-import type { DatasetAsset, DatasetVersion } from "../model/types";
+import type { ContentHash, DatasetAsset, DatasetVersion } from "../model/types";
 
 /** Above this row count, the JS fallback refuses rather than risk exhausting memory or hanging
  *  the tab. Only applies when the pipeline has to run in JS — the fully-folded SQL path is
@@ -159,6 +159,10 @@ export async function executeRecipe(rawInput: ExecuteRecipeInput): Promise<Execu
 export interface ApplyRecipeInput {
   projectId: string;
   datasetId: string;
+  /** Publish the result as a new version of this dataset instead of `datasetId` (which then only
+   *  names the input the recipe was built against). Its previous version becomes the new one's
+   *  parent. */
+  outputDatasetId?: string;
   pipeline: PreprocessingPipeline;
   engine: EngineHandle;
   baseTableSql: string;
@@ -170,6 +174,11 @@ export interface ApplyRecipeInput {
   baseVersionId?: string;
   /** Values for the pipeline's parameters; stored on the new version's recipeRef. */
   parameterValues?: ParameterValues;
+  /** Re-applying an already-saved recipe (a pipeline run): stamp the new version with that
+   *  recipe's own ref instead of saving a duplicate recipe asset on every run. Also avoids
+   *  saveTransformRecipe's project-asset write, whose change notification triggers the studio's
+   *  project sync — which empties the dataset store just before addVersion reads it. */
+  existingRecipeRef?: { assetId: string; recipeHash: ContentHash };
 }
 
 export type ApplyRecipeResult =
@@ -224,7 +233,9 @@ export async function applyRecipe(input: ApplyRecipeInput): Promise<ApplyRecipeR
   // recipe rather than fail the whole apply over it; recipeRef just stays undefined, same as today.
   const baseVersionId = input.baseVersionId ?? useDatasetStore.getState().datasets?.[input.datasetId]?.currentVersionId;
   let recipeRef: DatasetVersion["recipeRef"];
-  if (baseVersionId) {
+  if (input.existingRecipeRef) {
+    recipeRef = input.pipeline.parameters?.length ? { ...input.existingRecipeRef, parameterValues } : input.existingRecipeRef;
+  } else if (baseVersionId) {
     try {
       recipeRef = await saveTransformRecipe({
         projectId: input.projectId,
@@ -238,7 +249,7 @@ export async function applyRecipe(input: ApplyRecipeInput): Promise<ApplyRecipeR
     }
   }
 
-  const version = await useDatasetStore.getState().addVersion(input.datasetId, {
+  const version = await useDatasetStore.getState().addVersion(input.outputDatasetId ?? input.datasetId, {
     createdBy: "transform",
     assets: [asset],
     primaryAssetPath: fileName,

@@ -59,11 +59,17 @@ export async function initJobPersistence(projectId: string): Promise<() => void>
   const stored = await getAllByIndex<Job>(db, "jobs", "by_project_state", range);
 
   const now = Date.now();
-  const recovered = stored.map((job) =>
-    job.state === "running"
+  const recovered = stored.map((job) => {
+    // A pipeline step is never resumed or re-run outside the run that scheduled it: that run is
+    // marked interrupted at boot (pipelines/runtime/recovery.ts), and re-running the step alone
+    // would publish outputs nothing accounts for.
+    if (job.kind === "pipelineStep" && (job.state === "running" || job.state === "queued")) {
+      return { ...job, state: "failed" as const, error: { message: "Interrupted by reload", retryable: false }, updatedAt: now };
+    }
+    return job.state === "running"
       ? { ...job, state: "failed" as const, error: { message: "Interrupted by reload", retryable: true }, updatedAt: now }
-      : job,
-  );
+      : job;
+  });
   useJobStore.getState().hydrate(recovered);
   const recoveredIds = recovered.filter((j) => j.state === "failed").map((j) => j.id);
   if (recoveredIds.length > 0) {

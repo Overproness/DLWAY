@@ -27,6 +27,7 @@ import {
   FileJson,
   Mic,
   Boxes,
+  PackageCheck,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -61,6 +62,10 @@ import {
   type InferenceResult,
 } from "@/lib/ml/inferencePipeline";
 import { validateDeployment, type ValidationResult } from "@/lib/ml/deploymentValidation";
+import { buildTrainedStandaloneHtml, safeFileName } from "@/lib/ml/standaloneExport";
+import { PipelinePackages } from "@/components/studio/deployment/PipelinePackages";
+import { browserModelPath } from "@/lib/ml/browserModels";
+import { OPEN_VIEW_EVENT, consumeOpenViewRequest } from "@/lib/studioNavigation";
 import { bumpCounter, logActivity } from "@/lib/account-store";
 
 // ── Modality display metadata ────────────────────────────────────────────────
@@ -103,156 +108,6 @@ function downloadBlob(blob: Blob, filename: string) {
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
-}
-
-function safeFileName(name: string): string {
-  return (name || "dlway-model").replace(/[^a-z0-9-_]+/gi, "-").replace(/^-|-$/g, "");
-}
-
-// ── Standalone export: a real, self-contained inference HTML (no build step) ─
-// Built from plain string lines (never backtick template literals) so this
-// generator never has to worry about escaping nested template syntax.
-function buildTrainedStandaloneHtml(artifact: ModelArtifactFile): string {
-  const scriptLines = [
-    "const ARTIFACT = " + JSON.stringify(artifact) + ";",
-    "function base64ToArrayBuffer(base64) {",
-    "  var binary = atob(base64);",
-    "  var bytes = new Uint8Array(binary.length);",
-    "  for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);",
-    "  return bytes.buffer;",
-    "}",
-    "function hashToken(token, vocabSize) {",
-    "  var hash = 0;",
-    "  for (var i = 0; i < token.length; i++) hash = (hash * 31 + token.charCodeAt(i)) >>> 0;",
-    "  return (hash % (vocabSize - 1)) + 1;",
-    "}",
-    "function tokenizeText(text, sequenceLength, vocabSize) {",
-    "  var tokens = text.toLowerCase().match(/[a-z0-9]+/g) || [];",
-    "  var ids = tokens.slice(0, sequenceLength).map(function(t) { return hashToken(t, vocabSize); });",
-    "  while (ids.length < sequenceLength) ids.push(0);",
-    "  return ids;",
-    "}",
-    "var model = null;",
-    "var inputArea = document.getElementById('inputArea');",
-    "var output = document.getElementById('output');",
-    "var runBtn = document.getElementById('run');",
-    "var MODALITY_INPUT = ARTIFACT.modality.input;",
-    "var MODALITY_OUTPUT = ARTIFACT.modality.output;",
-    "function buildInputUI() {",
-    "  if (MODALITY_INPUT === 'image') {",
-    "    inputArea.innerHTML = '<input type=\"file\" id=\"fileInput\" accept=\"image/*\" />';",
-    "  } else if (MODALITY_INPUT === 'text') {",
-    "    inputArea.innerHTML = '<textarea id=\"textInput\" placeholder=\"Enter text\"></textarea>';",
-    "  } else if (MODALITY_INPUT === 'tabular') {",
-    "    var names = (ARTIFACT.featureNames && ARTIFACT.featureNames.length) ? ARTIFACT.featureNames : ARTIFACT.inputShape.map(function(_, i) { return 'feature_' + i; });",
-    "    inputArea.innerHTML = names.map(function(n) {",
-    "      return '<label class=\"field\">' + n + '<input type=\"number\" data-feature=\"' + n + '\" /></label>';",
-    "    }).join('');",
-    "  } else {",
-    "    inputArea.innerHTML = '<p class=\"meta\">This model\\'s input modality (\"' + MODALITY_INPUT + '\") is not supported in the standalone export.</p>';",
-    "    runBtn.disabled = true;",
-    "  }",
-    "}",
-    "async function getInputTensor() {",
-    "  if (MODALITY_INPUT === 'image') {",
-    "    var file = document.getElementById('fileInput').files[0];",
-    "    if (!file) throw new Error('Choose an image file first.');",
-    "    var el = await new Promise(function(resolve, reject) {",
-    "      var url = URL.createObjectURL(file);",
-    "      var img = new Image();",
-    "      img.onload = function() { URL.revokeObjectURL(url); resolve(img); };",
-    "      img.onerror = reject;",
-    "      img.src = url;",
-    "    });",
-    "    var dims = ARTIFACT.inputShape.filter(function(d) { return d > 1; });",
-    "    var h = dims[0] || 224, w = dims[1] || 224;",
-    "    var lastDim = ARTIFACT.inputShape[ARTIFACT.inputShape.length - 1];",
-    "    var channels = (lastDim === 1 || lastDim === 3 || lastDim === 4) ? lastDim : 3;",
-    "    return tf.tidy(function() {",
-    "      return tf.image.resizeBilinear(tf.browser.fromPixels(el, channels), [h, w]).toFloat().div(255).expandDims(0);",
-    "    });",
-    "  }",
-    "  if (MODALITY_INPUT === 'text') {",
-    "    var text = document.getElementById('textInput').value;",
-    "    var seqLen = ARTIFACT.inputShape[0] || 128;",
-    "    var vocabSize = (ARTIFACT.tokenizer && ARTIFACT.tokenizer.vocabSize) || 10000;",
-    "    var ids = tokenizeText(text, seqLen, vocabSize);",
-    "    return tf.tensor2d([ids], [1, seqLen], 'int32');",
-    "  }",
-    "  if (MODALITY_INPUT === 'tabular') {",
-    "    var fields = Array.prototype.slice.call(document.querySelectorAll('[data-feature]'));",
-    "    var values = fields.map(function(el) { return Number(el.value) || 0; });",
-    "    return tf.tensor2d([values], [1, values.length]);",
-    "  }",
-    "  throw new Error('Unsupported input modality: ' + MODALITY_INPUT);",
-    "}",
-    "async function formatOutput(t) {",
-    "  var data = Array.from(await t.data());",
-    "  if (MODALITY_OUTPUT === 'classification') {",
-    "    var names = (ARTIFACT.classNames && ARTIFACT.classNames.length === data.length) ? ARTIFACT.classNames : data.map(function(_, i) { return 'class_' + i; });",
-    "    var ranked = names.map(function(label, i) { return { label: label, score: data[i] }; }).sort(function(a, b) { return b.score - a.score; });",
-    "    return ranked.map(function(r) { return r.label + ': ' + (r.score * 100).toFixed(1) + '%'; }).join('\\n');",
-    "  }",
-    "  if (MODALITY_OUTPUT === 'regression') return 'Predicted value: ' + data[0];",
-    "  if (MODALITY_OUTPUT === 'text') return 'Token IDs (no vocabulary available to decode): ' + data.slice(0, 32).join(', ');",
-    "  return JSON.stringify(data);",
-    "}",
-    "runBtn.onclick = async function() {",
-    "  output.textContent = 'Running...';",
-    "  try {",
-    "    if (!model) throw new Error('Model still loading');",
-    "    var xs = await getInputTensor();",
-    "    var result = model.predict(xs);",
-    "    var t = Array.isArray(result) ? result[0] : result;",
-    "    output.textContent = await formatOutput(t);",
-    "    xs.dispose();",
-    "    (Array.isArray(result) ? result : [result]).forEach(function(r) { r.dispose(); });",
-    "  } catch (e) {",
-    "    output.textContent = 'Error: ' + (e && e.message ? e.message : e);",
-    "  }",
-    "};",
-    "(async function() {",
-    "  buildInputUI();",
-    "  var weightData = base64ToArrayBuffer(ARTIFACT.weightDataBase64);",
-    "  model = await tf.loadLayersModel(tf.io.fromMemory(ARTIFACT.topology, ARTIFACT.weightSpecs, weightData));",
-    "  output.textContent = 'Model ready - ' + model.countParams().toLocaleString() + ' parameters.';",
-    "})();",
-  ];
-
-  return [
-    "<!DOCTYPE html>",
-    '<html lang="en">',
-    "<head>",
-    '<meta charset="UTF-8">',
-    '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    `<title>${artifact.modelName} — DLWAY Deployment</title>`,
-    '<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></' + "script>",
-    "<style>",
-    "body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;margin:0;background:#0f1117;color:#f8fafc}",
-    "main{max-width:720px;margin:0 auto;padding:32px}",
-    "textarea,input[type=file],input[type=number]{width:100%;box-sizing:border-box;border:1px solid #334155;border-radius:8px;background:#111827;color:#e5e7eb;padding:10px}",
-    "textarea{min-height:100px}",
-    ".field{display:block;margin-top:8px;font-size:12px;color:#94a3b8}",
-    "button{border:0;border-radius:6px;background:#6366f1;color:white;padding:10px 16px;font-weight:600;cursor:pointer;margin-top:14px}",
-    "button:disabled{opacity:.5;cursor:not-allowed}",
-    "pre{white-space:pre-wrap;background:#111827;border:1px solid #334155;border-radius:8px;padding:14px;margin-top:14px}",
-    ".meta{color:#94a3b8;font-size:13px}",
-    "</style>",
-    "</head>",
-    "<body>",
-    "<main>",
-    `<h1>${artifact.modelName}</h1>`,
-    `<p class="meta">Input: ${artifact.modality.input} · Output: ${artifact.modality.output} · Exported from DLWAY</p>`,
-    '<div id="inputArea"></div>',
-    '<button id="run">Run Inference</button>',
-    '<pre id="output">Loading model…</pre>',
-    "<script>",
-    scriptLines.join("\n"),
-    "</" + "script>",
-    "</main>",
-    "</body>",
-    "</html>",
-  ].join("\n");
 }
 
 function buildHFStandaloneHtml(selection: HFModelSelection): string {
@@ -431,6 +286,17 @@ export const DeploymentView = memo(function DeploymentView() {
   }, [savedModels, scanningModels]);
 
   const [selectedEntry, setSelectedEntry] = useState<ModelRegistryEntry | null>(null);
+  // Which tab is showing. A pipeline's "Open in Deployment" asks for "packages" (see lib/studioNavigation.ts),
+  // either before this view has mounted (read once here) or while it is mounted (the event below).
+  const [tab, setTab] = useState<string>(() => (typeof window === "undefined" ? undefined : consumeOpenViewRequest("deploy")?.tab) ?? "trained");
+  useEffect(() => {
+    const onOpenView = () => {
+      const request = consumeOpenViewRequest("deploy");
+      if (request?.tab) setTab(request.tab);
+    };
+    window.addEventListener(OPEN_VIEW_EVENT, onOpenView);
+    return () => window.removeEventListener(OPEN_VIEW_EVENT, onOpenView);
+  }, []);
   const [artifact, setArtifact] = useState<ModelArtifactFile | null>(null);
   const [loadingArtifact, setLoadingArtifact] = useState(false);
 
@@ -443,7 +309,7 @@ export const DeploymentView = memo(function DeploymentView() {
       if (snap?.path !== selectedEntry.path) return;
       setLoadingArtifact(false);
       if (!snap.file) {
-        toast.error(`Couldn't read ${selectedEntry.path} from disk`);
+        toast.error(selectedEntry.storage === "browser" ? `Couldn't read "${selectedEntry.name}" from browser storage` : `Couldn't read ${selectedEntry.path} from disk`);
         return;
       }
       setArtifact(snap.file);
@@ -642,7 +508,7 @@ export const DeploymentView = memo(function DeploymentView() {
 
       <ScrollArea className="flex-1 bg-studio-bg">
         <div className="max-w-4xl mx-auto p-8 space-y-8">
-          <Tabs defaultValue="trained">
+          <Tabs value={tab} onValueChange={setTab}>
             <TabsList className="bg-studio-panel border border-studio-border">
               <TabsTrigger value="trained" className="text-xs gap-1.5">
                 <Boxes className="h-3.5 w-3.5" /> Models You Trained
@@ -650,17 +516,20 @@ export const DeploymentView = memo(function DeploymentView() {
               <TabsTrigger value="huggingface" className="text-xs gap-1.5">
                 <Globe className="h-3.5 w-3.5" /> Pretrained Hugging Face Model
               </TabsTrigger>
+              <TabsTrigger value="packages" className="text-xs gap-1.5">
+                <PackageCheck className="h-3.5 w-3.5" /> Pipeline packages
+              </TabsTrigger>
             </TabsList>
 
             {/* ── Trained-in-DLWAY path ──────────────────────────────────── */}
             <TabsContent value="trained" className="mt-4 space-y-4">
-              {!workspace.hasDiskAccess ? (
+              {!workspace.hasDiskAccess && savedModels.length === 0 ? (
                 <Card className="p-6 text-center space-y-2">
                   <FolderOpen className="h-8 w-8 text-muted-foreground/40 mx-auto" />
                   <h3 className="text-sm font-semibold">Open a project folder to deploy a trained model</h3>
                   <p className="text-xs text-muted-foreground">
                     Trained models and checkpoints are saved to the project&apos;s <code className="bg-muted px-1 rounded">models/</code> folder
-                    on disk. Open a folder from the Explorer to deploy one.
+                    on disk. Open a folder from the Explorer to deploy one — or train a model in a pipeline, which keeps it in this browser.
                   </p>
                 </Card>
               ) : savedModels.length === 0 && !scanningModels ? (
@@ -757,6 +626,21 @@ export const DeploymentView = memo(function DeploymentView() {
                   Larger models can take a while on first load.
                 </p>
               </Card>
+            </TabsContent>
+
+            {/* ── Packages built by pipelines ────────────────────────────── */}
+            <TabsContent value="packages" className="mt-4 space-y-4">
+              <PipelinePackages
+                onUseModel={(assetId) => {
+                  const entry = savedModels.find((m) => m.path === browserModelPath(assetId));
+                  if (!entry) {
+                    toast.error("That model isn't in this browser's model list any more.");
+                    return;
+                  }
+                  setSelectedEntry(entry);
+                  setTab("trained");
+                }}
+              />
             </TabsContent>
           </Tabs>
 

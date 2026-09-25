@@ -85,6 +85,12 @@ const TYPE_LABELS: Record<ProjectAssetType, string> = {
   deploymentConfig: "Deployment config",
   datasetVersion: "Version",
   transformRecipe: "Transform recipe",
+  fittedPreprocessing: "Fitted preprocessing",
+  gateDecision: "Quality gate decision",
+  fineTuneRecipe: "Fine-tune recipe",
+  exportBundle: "Export bundle",
+  reportSnapshot: "Dashboard refresh",
+  validationReport: "Validation report",
 };
 
 export function labelForAssetType(type: ProjectAssetType): string {

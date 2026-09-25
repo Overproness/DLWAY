@@ -25,6 +25,8 @@ import { useAttachedDatasetsBridge } from "../../../hooks/use-attached-datasets-
 import { usePreprocessingWorker } from "../../../hooks/use-preprocessing-worker";
 import { runGraph } from "../../../lib/ml/preprocessing/graph/graphRunner";
 import { resolveDisplayNodeId } from "../../../lib/ml/preprocessing/graph/graphUtils";
+import { isSourceNode } from "../../../lib/ml/preprocessing/graph/types";
+import { serializeGraph } from "../../../lib/ml/preprocessing/graph/graphSerialization";
 import { dataFrameToSchema } from "../../../lib/ml/preprocessing/graph/schemaAtNode";
 import { flattenGraphToPipeline } from "../../../lib/ml/preprocessing/graph/flatten";
 import { serializePrepFlow } from "../../../lib/ml/preprocessing/serialization";
@@ -137,30 +139,55 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
 
   const handleSave = () => {
     if (!graph || !displayNodeId || displayResult?.status !== "ok") return;
+
+    // Computed unconditionally, outside the try/catch below: serializeGraph is a pure mapper over
+    // already-valid in-memory nodes/edges and cannot fail the way flattenGraphToPipeline can (it
+    // hard-throws for any multi-input/join/union node — see flatten.ts). Persisting this is what
+    // lets a Pipelines "prepFlow.runGraph" adapter run this graph headlessly later, even for a
+    // multi-source graph the legacy flatten path below can never produce a linear artifact for.
+    const sourceNodes = graph.nodes.filter(isSourceNode);
+    const serializedGraph = {
+      ...serializeGraph(graph.nodes, graph.edges),
+      outputNodeId: displayNodeId,
+      targetColumns,
+      primarySourceDatasetId: sourceNodes.length === 1 ? sourceNodes[0].data.datasetId : undefined,
+    };
+
+    let artifact: ReturnType<typeof serializePrepFlow> | undefined;
+    let legacyInputDatasetId: string | undefined;
     try {
       const { pipeline, inputDatasetId, inputDatasetName } = flattenGraphToPipeline(graph, displayNodeId, graph.name);
+      legacyInputDatasetId = inputDatasetId;
       const inputResult = nodeResults[`source-${inputDatasetId}`];
       const inputDf = inputResult?.status === "ok" ? inputResult.df : displayResult.df;
       const inputSchema = dataFrameToSchema(inputDf, inputDatasetId, inputDatasetName);
       const outputSchema = dataFrameToSchema(displayResult.df, inputDatasetId, `${inputDatasetName} output`);
-      const artifact = serializePrepFlow(pipeline, inputSchema, outputSchema, inputDf.rowCount, inputDatasetId, inputDatasetName);
-      const asset = upsertAsset({
-        id: pipeline.id,
-        type: "prepFlow",
-        name: pipeline.name,
-        status: "ready",
-        module: "prepFlow",
-        inputs: [inputDatasetId],
-        metadata: { artifact },
-      });
-      if (asset) {
-        setActiveAsset("prepFlowId", asset.id);
-        markDependentsStale(asset.id);
-      }
-      onSave?.(artifact);
+      artifact = serializePrepFlow(pipeline, inputSchema, outputSchema, inputDf.rowCount, inputDatasetId, inputDatasetName);
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : String(err));
+      // Multi-input (join/union) graphs can't flatten to the legacy linear format — no longer
+      // fatal to Save: serializedGraph above already lets this workflow run headlessly from
+      // Pipelines even without it, so only the legacy artifact (and Model Builder's inference-
+      // replay path, which consumes it) is skipped, not the whole save.
+      console.warn("PrepFlow Save: legacy flatten skipped —", err instanceof Error ? err.message : err);
     }
+
+    const asset = upsertAsset({
+      id: graph.id,
+      type: "prepFlow",
+      name: graph.name,
+      status: "ready",
+      module: "prepFlow",
+      inputs: legacyInputDatasetId ? [legacyInputDatasetId] : attachedDatasetIds,
+      // upsertAsset shallow-merges metadata into the existing asset, so a re-save whose graph no
+      // longer flattens must clear a previously saved artifact explicitly — omitting the key would
+      // leave the old one sitting next to a graph it no longer describes.
+      metadata: artifact ? { artifact, graph: serializedGraph } : { artifact: undefined, graph: serializedGraph },
+    });
+    if (asset) {
+      setActiveAsset("prepFlowId", asset.id);
+      markDependentsStale(asset.id);
+    }
+    if (artifact) onSave?.(artifact);
   };
 
   // No separate "Run" step anymore (Option B) — Materialize always executes the whole graph

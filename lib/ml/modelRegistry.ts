@@ -30,6 +30,10 @@ export interface ModelRegistryEntry {
   savedAt: string;
   sizeBytes: number;
   trainingState?: ModelArtifactFile["trainingState"];
+  /** Where the model lives. Absent means a file under the project folder's models/ directory. */
+  storage?: "disk" | "browser";
+  /** The project asset of a browser-stored model (its `path` is `browser:<assetId>`). */
+  assetId?: string;
 }
 
 async function readArtifactEntry(

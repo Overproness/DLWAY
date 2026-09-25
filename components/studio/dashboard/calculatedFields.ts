@@ -409,6 +409,25 @@ export function inferResultType(expr: string, sampleRows: Record<string, unknown
   return { ok: true, resultType: numericCount === sample.length ? "measure" : "dimension" };
 }
 
+/** Every field an expression reads, by name — `[Field Name]` references and bare identifiers alike.
+ *  Empty when the expression doesn't parse. */
+export function expressionFieldNames(src: string): string[] {
+  const names = new Set<string>();
+  const walk = (node: unknown): void => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) return void node.forEach(walk);
+    const n = node as { t?: string; name?: string };
+    if (n.t === "field" && typeof n.name === "string") names.add(n.name);
+    Object.values(node).forEach(walk);
+  };
+  try {
+    walk(parseExpression(src));
+  } catch {
+    return [];
+  }
+  return [...names];
+}
+
 export function calculatedFieldColumnId(calcId: string): string {
   return `__calc_${calcId}`;
 }

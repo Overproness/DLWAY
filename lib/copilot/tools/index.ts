@@ -10,6 +10,15 @@ import { todoWriteTool, todoReadTool } from "./todo";
 import { exitPlanTool } from "./plan";
 import { taskTool } from "./task";
 import { notebookReadTool, notebookEditTool } from "./notebook";
+import {
+  pipelinesListTool,
+  pipelinesGetTool,
+  pipelinesRunSummaryTool,
+  pipelinesOperationsTool,
+  pipelinesAssetsTool,
+  pipelinesSaveDraftTool,
+  pipelinesRunTool,
+} from "./pipelines";
 import type { ToolModule } from "./tool-module";
 
 export const TOOL_CLASSIFICATION: Record<string, ToolClass> = {
@@ -26,11 +35,20 @@ export const TOOL_CLASSIFICATION: Record<string, ToolClass> = {
   todo_read: "read_only",
   notebook_read: "read_only",
   exit_plan: "read_only",
+  pipelines_list: "read_only",
+  pipelines_get: "read_only",
+  pipelines_run_summary: "read_only",
+  pipelines_operations: "read_only",
+  pipelines_assets: "read_only",
   todo_write: "state_mutating",
   write_file: "file_mutating",
   edit_file: "file_mutating",
   multi_edit_file: "file_mutating",
   notebook_edit: "file_mutating",
+  // Saves a draft in the project (never publishes or runs), so it asks like any other edit.
+  pipelines_save_draft: "file_mutating",
+  // Starts real work that writes outputs, so it asks like code execution does.
+  pipelines_run: "execution",
   run_python: "execution",
   task: "spawning",
 };
@@ -56,6 +74,13 @@ const ALL_TOOLS: Record<string, ToolModule> = {
   task: taskTool,
   notebook_read: notebookReadTool,
   notebook_edit: notebookEditTool,
+  pipelines_list: pipelinesListTool,
+  pipelines_get: pipelinesGetTool,
+  pipelines_run_summary: pipelinesRunSummaryTool,
+  pipelines_operations: pipelinesOperationsTool,
+  pipelines_assets: pipelinesAssetsTool,
+  pipelines_save_draft: pipelinesSaveDraftTool,
+  pipelines_run: pipelinesRunTool,
 };
 
 export interface ToolAvailability {
