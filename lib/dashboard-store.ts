@@ -106,3 +106,33 @@ export function saveDashboardDocument(doc: DashboardDocument, projectId?: string
     }),
   );
 }
+
+// ── Dataset version pins ─────────────────────────────────────────────────────────────────────────
+// A dashboard normally draws each dataset's newest version. A pin keeps it on one version: "pinned to
+// v5" means a later version (an upload, a transform, another pipeline) doesn't change what the
+// dashboard shows until it is followed again. Pins live beside the document in the same asset's
+// metadata rather than inside it, so the dashboard's own autosave — which rewrites the document —
+// can never overwrite a pin a pipeline set while it was open.
+
+export type DatasetPins = Record<string, string>;
+
+const EMPTY_PINS: DatasetPins = {};
+
+export function loadDatasetPins(projectId?: string): DatasetPins {
+  const id = projectId || getActiveProjectId();
+  if (!id) return EMPTY_PINS;
+  const pins = getAsset(DASHBOARD_ASSET_ID, id)?.metadata?.datasetPins;
+  if (!pins || typeof pins !== "object" || Array.isArray(pins)) return EMPTY_PINS;
+  return Object.fromEntries(Object.entries(pins as Record<string, unknown>).filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1] !== ""));
+}
+
+/** Pins a dataset to a version, or follows its newest again when `versionId` is null. Returns false when nothing could be saved. */
+export function saveDatasetPin(datasetId: string, versionId: string | null, projectId?: string): boolean {
+  if (!canUseStorage()) return false;
+  const id = projectId || getActiveProjectId();
+  if (!id || !datasetId) return false;
+  const next: DatasetPins = { ...loadDatasetPins(id) };
+  if (versionId) next[datasetId] = versionId;
+  else delete next[datasetId];
+  return !!upsertAsset({ id: DASHBOARD_ASSET_ID, type: "visualReport", name: "Dashboard", module: "visuals", status: "ready", metadata: { datasetPins: next } }, id);
+}

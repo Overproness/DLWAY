@@ -4,7 +4,7 @@ let timeoutId = null;
 const MAX_EXECUTION_TIME = 60000; // 60 seconds
 
 self.onmessage = async (e) => {
-  const { type, code, id, filename, hubData, dataHeaders, dataName, fileContents } = e.data;
+  const { type, code, id, filename, hubData, dataHeaders, dataName, fileContents, packages, packageUrls } = e.data;
 
   if (type !== "run") return;
 
@@ -33,6 +33,11 @@ self.onmessage = async (e) => {
 
   const customConsole = makeConsole();
 
+  // npm packages a pipeline code step asked for ("name@1.2.3"), loaded as ES modules before the script runs. The name is
+  // checked again here — this worker never builds a URL from anything else.
+  const loadedPackages = {};
+  const NPM_SPEC = /^(@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*@\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
+
   // Build require() that resolves from fileContents
   function buildRequire(currentFile) {
     return function customRequire(mod) {
@@ -58,11 +63,13 @@ self.onmessage = async (e) => {
         }
       }
 
+      if (Object.prototype.hasOwnProperty.call(loadedPackages, mod)) return loadedPackages[mod];
+
       if (mod === "@tensorflow/tfjs" || mod === "@tensorflow/tfjs-core") {
         return self.tf || {};
       }
 
-      throw new Error("Cannot require '" + mod + "' in browser sandbox. Use CDN imports for external packages.");
+      throw new Error("Cannot require '" + mod + "' in browser sandbox." + (Array.isArray(packages) && packages.length ? " Add it to the step's packages (name@1.2.3) to load it." : " Use CDN imports for external packages."));
     };
   }
 
@@ -82,6 +89,32 @@ self.onmessage = async (e) => {
   }, MAX_EXECUTION_TIME);
 
   try {
+    if (Array.isArray(packages)) {
+      for (const spec of packages) {
+        if (typeof spec !== "string" || !NPM_SPEC.test(spec)) throw new Error("'" + spec + "' isn't an exact npm version (name@1.2.3).");
+        const name = spec.slice(0, spec.lastIndexOf("@"));
+        // A locked package arrives already verified, at an address of its own; the others load from the CDN.
+        let ns;
+        if (packageUrls && typeof packageUrls === "object") {
+          const url = packageUrls[spec];
+          if (typeof url !== "string" || !url.startsWith("blob:")) throw new Error("The locked package '" + spec + "' wasn't prepared.");
+          try {
+            ns = await import(url);
+          } catch (err) {
+            throw new Error("Couldn't load the locked package '" + spec + "': " + err);
+          }
+        } else {
+          try {
+            ns = await import("https://cdn.jsdelivr.net/npm/" + spec + "/+esm");
+          } catch (err) {
+            throw new Error("Couldn't load the package '" + spec + "' from the CDN: " + err);
+          }
+        }
+        // require("name") gives the package's default export when it has one (what a CommonJS package's module.exports becomes).
+        loadedPackages[name] = ns && ns.default !== undefined ? ns.default : ns;
+      }
+    }
+
     // Strip ES module import/export syntax
     const processedCode = code
       .replace(/^import\s+.*?from\s+['"][^'"]+['"]\s*;?\s*$/gm, (m) => "// " + m)

@@ -36,6 +36,11 @@ export interface CodeRunInput {
   filename?: string;
   /** Local files a JavaScript script may `require()`, by project path. */
   files?: Record<string, string>;
+  /** npm packages (`name@1.2.3`) a JavaScript script may `require()`; the worker loads them before the script runs. */
+  packages?: string[];
+  /** Where each package (by its "name@1.2.3" entry) has already been loaded to and verified, when it is locked: the worker imports from
+   *  these addresses instead of the CDN. */
+  packageUrls?: Record<string, string>;
   /** The rows the script reads, or several tables by input name (the step has extra inputs). */
   rows: Rows | Record<string, Rows>;
   timeoutMs: number;
@@ -97,7 +102,7 @@ export function runCodeInWorker(input: CodeRunInput): Promise<CodeResult> {
       timer = setTimeout(() => finish(() => reject(new Error(`The code didn't finish within ${Math.round(input.timeoutMs / 1000)} s and was stopped.`))), input.timeoutMs);
       worker.postMessage(
         input.runtime === "javascript"
-          ? { type: "run", id, code: input.code, filename: input.filename, hubData: input.rows, fileContents: input.files }
+          ? { type: "run", id, code: input.code, filename: input.filename, hubData: input.rows, fileContents: input.files, ...(input.packages?.length ? { packages: input.packages } : {}), ...(input.packageUrls ? { packageUrls: input.packageUrls } : {}) }
           : { type: "run", id, code: input.code, dataIn: input.rows, dataInName: "df", captureVar: "df" },
       );
     };

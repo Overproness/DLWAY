@@ -69,6 +69,8 @@ import { BookmarksPanel } from "./dashboard/BookmarksPanel";
 import { StoryPanel } from "./dashboard/StoryPanel";
 import { loadDashboardDocument, saveDashboardDocument } from "@/lib/dashboard-store";
 import { PipelineRefreshBanner } from "@/components/studio/dashboard/PipelineRefreshBanner";
+import { DashboardDataVersions } from "@/components/studio/dashboard/DashboardDataVersions";
+import { useDatasetPins, usePinnedSources } from "@/components/studio/dashboard/datasetPins";
 
 const NO_DATASET = "__none__";
 
@@ -288,6 +290,9 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   // by definition too late to affect the server-rendered HTML).
 
   const { resolvedTheme } = useTheme();
+  // The dashboard can be held on one version of a dataset (see dashboard/datasetPins.ts); everything below draws from `sources`.
+  const { pins: datasetPins, setPin: setDatasetPin } = useDatasetPins();
+  const sources = usePinnedSources(dataRegistry.sources, datasetPins);
   // ── Multi-dashboard pages ────────────────────────────────────────────────────
   // Each page owns its own widgets + filters; everything else (dataset cache,
   // aggregation cache, field-type overrides) is shared across pages since it's
@@ -720,7 +725,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     );
     const staleIds = [...neededIds].filter((id) => {
       const loaded = loadedVersionRef.current[id];
-      const current = dataRegistry.sources.find((s) => s.id === id)?.versionId;
+      const current = sources.find((s) => s.id === id)?.versionId;
       return !!loaded && !!current && loaded !== current && !loadingIds.has(id);
     });
     if (staleIds.length > 0) {
@@ -733,7 +738,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     }
     neededIds.forEach((id) => {
       if (datasetCache[id] || loadingIds.has(id) || errorIds[id]) return;
-      const source = dataRegistry.sources.find((s) => s.id === id);
+      const source = sources.find((s) => s.id === id);
       if (!source) return;
       if (source.versionId) loadedVersionRef.current[id] = source.versionId;
       setLoadingIds((prev) => new Set(prev).add(id));
@@ -757,7 +762,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           }),
         );
     });
-  }, [widgets, dataRegistry.sources, datasetCache, loadingIds, errorIds]);
+  }, [widgets, sources, datasetCache, loadingIds, errorIds]);
 
   // Database API wrapper (same as DataHub)
   const getValidToken = useAccountStore((state) => state.getValidToken);
@@ -784,7 +789,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   // Aggregate cursor or database sources when shelves are configured
   useEffect(() => {
     widgets.forEach((widget) => {
-      const source = dataRegistry.sources.find(
+      const source = sources.find(
         (s) => s.id === widget.datasetId,
       );
       const isDbSource =
@@ -850,7 +855,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           }),
         );
     });
-  }, [widgets, dataRegistry.sources, aggregateCache, aggregating, databaseApi]);
+  }, [widgets, sources, aggregateCache, aggregating, databaseApi]);
 
   // ── Selected widget & its dataset ───────────────────────────────────────────
   const selectedWidget = widgets.find((w) => w.id === selectedId);
@@ -1159,7 +1164,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   const computeWidgetChartData = useCallback(
     (rawWidget: DashboardWidget) => {
       const widget = resolveWidgetShelvesForParams(rawWidget, parameters);
-      const source = dataRegistry.sources.find(
+      const source = sources.find(
         (s) => s.id === widget.datasetId,
       );
       // Drill-down (treemap/matrix): when Columns holds 2+ dimension fields, they form an
@@ -1429,7 +1434,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
 
       return { chartData: applyTopNFilters(chartData, conditions), measureKeys: measureFields, hasConfig: true };
     },
-    [datasetCache, aggregateCache, dataRegistry.sources, effectiveConditionsFor, calculatedFields, parameters],
+    [datasetCache, aggregateCache, sources, effectiveConditionsFor, calculatedFields, parameters],
   );
 
   // computeWidgetChartData re-groups/re-aggregates a widget's full dataset —
@@ -1589,6 +1594,11 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       {/* Center: Shelves + Canvas */}
       <div className="flex-1 flex flex-col overflow-hidden min-w-0 h-full">
         <PipelineRefreshBanner />
+        <DashboardDataVersions
+          datasetIds={[...new Set(widgets.map((w) => w.datasetId).filter((id): id is string => !!id))]}
+          pins={datasetPins}
+          setPin={setDatasetPin}
+        />
         {/* Dataset picker bar — affects the selected widget */}
         <div className="flex-shrink-0 flex items-center gap-2 border-b border-studio-border bg-studio-panel px-3 py-1.5">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -1612,7 +1622,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value={NO_DATASET}>No dataset</SelectItem>
-              {dataRegistry.sources.map((s) => (
+              {sources.map((s) => (
                 <SelectItem key={s.id} value={s.id}>
                   {s.name}
                   {s.access === "cursor"
@@ -1641,7 +1651,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
             !loadingIds.has(selectedWidget.datasetId) &&
             !errorIds[selectedWidget.datasetId] &&
             (() => {
-              const source = dataRegistry.sources.find(
+              const source = sources.find(
                 (s) => s.id === selectedWidget.datasetId,
               );
               const isDbSource =
@@ -1741,7 +1751,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
               ? datasetCache[widget.datasetId]
               : null;
             // Pass aggregation status per widget
-            const source = dataRegistry.sources.find(
+            const source = sources.find(
               (s) => s.id === widget.datasetId,
             );
             const isDbSource =

@@ -4,7 +4,8 @@
 // downstream runs on data that broke it — or, when set to warn, lets the run finish "with warnings".
 // The dataset passes through unchanged, so the step can sit in the middle of a chain.
 
-import { getAsset, upsertAsset } from "@/lib/project-store";
+import { getAsset } from "@/lib/project-store";
+import { upsertStepAsset } from "../assets/commitProvenance";
 import type { Constraint } from "@/lib/dataHub/schema/constraints";
 import type { DataHubCell } from "@/lib/dataHub/types";
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
@@ -83,7 +84,7 @@ export const validateDatasetAdapter: OperationAdapter<ValidateDatasetAdapterConf
     if (outcome.checks.length === 0) return fail("There is nothing to check: the dataset has no saved constraints and this step adds no rules.");
 
     const summary = summarizeOutcome(outcome);
-    const report = upsertAsset(
+    const report = upsertStepAsset(
       {
         type: "validationReport",
         name: `Validation — ${getAsset(ctx.inputs.data.assetId ?? "", config.projectId)?.name ?? "dataset"} ${outcome.passed ? "passed" : "failed"}`,
@@ -104,6 +105,7 @@ export const validateDatasetAdapter: OperationAdapter<ValidateDatasetAdapterConf
         },
       },
       config.projectId,
+      { runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId }, { keepOnFailure: true },
     );
     if (!report) return fail("The validation report could not be recorded in the project.");
 

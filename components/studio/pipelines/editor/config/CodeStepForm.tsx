@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { hubSelectClass } from "@/components/studio/datahub/ui/hub";
@@ -8,6 +8,9 @@ import type { RunCodeAdapterConfig } from "@/lib/pipelines/adapters/runCodeAdapt
 import { codeContentHash, collectLocalDependencies, isCodeTrusted, JS_TEMPLATE, PYTHON_TEMPLATE } from "@/lib/pipelines/code/codeSnapshot";
 import { listProjectScripts, readProjectFilesNow } from "@/lib/pipelines/code/projectFiles";
 import type { CodeRuntime } from "@/lib/pipelines/ml/codeRun";
+import { lockPackages, lockProblems, type PackageLock } from "@/lib/pipelines/code/lockedPackages";
+import { packageProblems } from "@/lib/pipelines/code/packages";
+import { keepPythonOffline, pythonOfflineRegistered, pythonOfflineSupported, removeOfflinePython, savedPython, type SavedPython } from "@/lib/pipelines/code/pythonOffline";
 import { MAX_EXTRA_CODE_PORTS, runCodeAdapterConfigSchema } from "@/lib/pipelines/schemas";
 import { OutputDatasetSection } from "./OutputDatasetSection";
 
@@ -32,13 +35,192 @@ function parseParam(raw: string): ParamValue {
 
 /** The fields whose change makes any earlier trust stale — editing them clears it at once, so the
  *  step's summary can say "not trusted" without hashing. The hash is still checked when the step runs. */
-type ContentPatch = Partial<Pick<RunCodeAdapterConfig, "runtime" | "code" | "source" | "files" | "packages" | "inputNames" | "outputNames">>;
+type ContentPatch = Partial<Pick<RunCodeAdapterConfig, "runtime" | "code" | "source" | "files" | "packages" | "packageLock" | "inputNames" | "outputNames">>;
 
 /** What is typed into a names field, split into names; `problem` says what is wrong with them, when something is. */
 function parseNames(raw: string, key: "inputNames" | "outputNames"): { names: string[]; problem: string | null } {
   const names = raw.split(",").map((n) => n.trim()).filter(Boolean);
   const checked = runCodeAdapterConfigSchema.shape[key].safeParse(names);
   return { names, problem: checked.success ? null : (checked.error.issues[0]?.message ?? "Those names can't be used.") };
+}
+
+/** Python's runtime and packages come from CDNs; this keeps a copy on the device so the step can run with no network. */
+function OfflinePython({ packages }: { packages: string[] }) {
+  const [state, setState] = useState<{ saved: SavedPython; registered: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const supported = pythonOfflineSupported();
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([savedPython(), pythonOfflineRegistered()]).then(([saved, registered]) => {
+      if (!cancelled) setState({ saved, registered });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [busy]);
+
+  const keep = async () => {
+    setBusy(true);
+    setNote(null);
+    try {
+      const { runCodeInWorker } = await import("@/lib/pipelines/ml/codeRun");
+      const { withPreamble } = await import("@/lib/pipelines/code/codeSnapshot");
+      // One real run that loads the runtime and this step's packages: whatever it fetches is what gets kept.
+      const saved = await keepPythonOffline(async () => {
+        await runCodeInWorker({ runtime: "python", code: withPreamble("python", "df = df", {}, packages), rows: [], timeoutMs: 600_000 });
+      });
+      setNote(`Kept ${saved.files} file${saved.files === 1 ? "" : "s"} (${(saved.bytes / (1024 * 1024)).toFixed(1)} MB) on this device.`);
+    } catch (err) {
+      setNote(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    setBusy(true);
+    setNote(null);
+    try {
+      await removeOfflinePython();
+      setNote("Removed the offline copy.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!supported) return <p className="text-[10px] text-muted-foreground">This browser can&rsquo;t keep Python for offline use (it needs a secure page with service workers).</p>;
+  const kept = state && state.saved.files > 0;
+  return (
+    <div className="space-y-1 rounded-md border border-border/70 p-2">
+      {kept ? (
+        <p className="text-[11px] font-medium text-hub-success">
+          Kept for offline use — {state.saved.files} file{state.saved.files === 1 ? "" : "s"} ({(state.saved.bytes / (1024 * 1024)).toFixed(1)} MB) on this device{state.registered ? "" : ", but the worker that serves them is not registered in this browser"}. Python and the packages it has
+          used start with no network.
+        </p>
+      ) : (
+        <p className="text-[11px] text-muted-foreground">Not kept — Python downloads its runtime (about 10 MB) and packages on the first run of a session, so a run needs network access.</p>
+      )}
+      <div className="flex flex-wrap gap-1.5">
+        <button type="button" onClick={() => void keep()} disabled={busy} className="rounded-md border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50">
+          {busy ? "Working…" : kept ? "Keep again (add these packages)" : "Keep Python for offline use"}
+        </button>
+        {(kept || state?.registered) && (
+          <button type="button" onClick={() => void remove()} disabled={busy} className="rounded-md border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50">
+            Remove the offline copy
+          </button>
+        )}
+      </div>
+      {note && <p className="text-[11px] text-muted-foreground">{note}</p>}
+      <p className="text-[10px] leading-snug text-muted-foreground">
+        Registers a small worker on this site that keeps what a run fetches — Pyodide&rsquo;s runtime and packages, and PyPI wheels — and answers for it from then on. It runs the step&rsquo;s libraries once now (online) to fill the copy. Packages Pyodide ships are
+        checked by Pyodide itself; a PyPI wheel is kept as it came and is not checked further.
+      </p>
+    </div>
+  );
+}
+
+/** The libraries loaded before the script: what an entry looks like depends on the language. */
+function Libraries({
+  config,
+  changeContent,
+  applyLock,
+}: {
+  config: RunCodeAdapterConfig;
+  changeContent: (patch: ContentPatch) => void;
+  /** Sets or clears the lock on the settings as they are now; false when the packages are no longer `forPackages`. */
+  applyLock: (lock: PackageLock | undefined, forPackages?: string[]) => boolean;
+}) {
+  const id = useId();
+  const js = config.runtime === "javascript";
+  // Kept as typed (a trailing comma, a half-finished name); the settings take the entries as they are.
+  const [draft, setDraft] = useState((config.packages ?? []).join(", "));
+  const problems = packageProblems(config.runtime, draft.split(",").map((p) => p.trim()).filter(Boolean));
+  const [locking, setLocking] = useState(false);
+  const [lockNote, setLockNote] = useState<string | null>(null);
+  const specs = config.packages ?? [];
+  const lock = js ? config.packageLock : undefined;
+  const lockModules = lock ? Object.values(lock).reduce((n, modules) => n + Object.keys(modules).length, 0) : 0;
+  const lockStale = lockProblems(specs, lock).length > 0;
+
+  const lockNow = async () => {
+    setLocking(true);
+    setLockNote(null);
+    const result = await lockPackages(specs);
+    setLocking(false);
+    if (!result.ok) return setLockNote(result.message);
+    if (!applyLock(result.lock, specs)) return setLockNote("The packages changed while they were being locked — lock them again.");
+    setLockNote(`Locked ${result.files} file${result.files === 1 ? "" : "s"} (${Math.max(1, Math.round(result.bytes / 1024))} KB) and saved a copy on this device.`);
+  };
+
+  return (
+    <div className="space-y-1">
+      <FieldLabel htmlFor={`${id}-packages`}>{js ? "npm packages to load first (optional)" : "Python packages to load first (optional)"}</FieldLabel>
+      <Input
+        id={`${id}-packages`}
+        value={draft}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          const packages = e.target.value.split(",").map((p) => p.trim()).filter(Boolean);
+          // A lock is for exactly the packages it was made for.
+          changeContent({ packages: packages.length > 0 ? packages : undefined, packageLock: undefined });
+          setLockNote(null);
+        }}
+        disabled={locking}
+        placeholder={js ? "lodash@4.17.21, dayjs@1.11.10" : "numpy, pandas, tabulate==0.9.0"}
+        className="h-8 text-xs"
+      />
+      {problems.map((problem) => (
+        <p key={problem} className="text-[11px] text-destructive">
+          {problem}
+        </p>
+      ))}
+      {js && specs.length > 0 && problems.length === 0 && (
+        <div className="space-y-1 rounded-md border border-border/70 p-2">
+          {lock && !lockStale ? (
+            <p className="text-[11px] font-medium text-hub-success">
+              Locked — {lockModules} module{lockModules === 1 ? "" : "s"}, each checked against its SHA-256 before it runs. It runs from the copy saved on this device, so no network is needed once that is there.
+            </p>
+          ) : (
+            <p className="text-[11px] text-muted-foreground">Not locked — the CDN&rsquo;s current code is loaded on every run, and a run needs network access.</p>
+          )}
+          <div className="flex flex-wrap gap-1.5">
+            <button type="button" onClick={() => void lockNow()} disabled={locking} className="rounded-md border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50">
+              {locking ? "Fetching…" : lock && !lockStale ? "Lock again" : "Lock for offline use"}
+            </button>
+            {lock && (
+              <button
+                type="button"
+                onClick={() => {
+                  applyLock(undefined);
+                  setLockNote(null);
+                }}
+                disabled={locking}
+                className="rounded-md border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
+              >
+                Remove lock
+              </button>
+            )}
+          </div>
+          {lockNote && <p className="text-[11px] text-muted-foreground">{lockNote}</p>}
+        </div>
+      )}
+      {!js && <OfflinePython packages={specs} />}
+      <p className="text-[10px] leading-snug text-muted-foreground">
+        {js ? (
+          <>
+            Each one at an exact version, loaded from the jsDelivr CDN before the script runs; <code>require(&quot;lodash&quot;)</code> then gives the package&rsquo;s default export. Locking records a hash of every module, so the same code runs each time.
+          </>
+        ) : (
+          <>
+            A name loads a package Pyodide ships with; <code>name==1.2.3</code> installs that exact pure-Python version from PyPI. The first Python run downloads the runtime, which takes a while.
+          </>
+        )}{" "}
+        The libraries&rsquo; code runs with the same powers as your script, and changing an entry asks for the code to be trusted again.
+      </p>
+    </div>
+  );
 }
 
 /** Datasets besides "data" and "output" the script reads and produces, each a port of the step. */
@@ -113,10 +295,23 @@ export function CodeStepForm({ config, upstreamDatasetId, update }: { config: Ru
 
   const changeContent = (patch: ContentPatch) => update({ ...config, ...patch, trust: undefined });
 
+  // The lock isn't part of what was trusted (it only pins the same packages to the same bytes), so it never clears trust. It is set
+  // after a wait for the network, so it is applied to the settings as they are then, not as they were when locking began.
+  const latest = useRef(config);
+  useEffect(() => {
+    latest.current = config;
+  });
+  const applyLock = (lock: PackageLock | undefined, forPackages?: string[]) => {
+    const current = latest.current;
+    if (forPackages && (current.packages ?? []).join("\n") !== forPackages.join("\n")) return false;
+    update({ ...current, packageLock: lock });
+    return true;
+  };
+
   const changeRuntime = (runtime: CodeRuntime) => {
     if (runtime === config.runtime) return;
     const untouched = config.code === JS_TEMPLATE || config.code === PYTHON_TEMPLATE;
-    changeContent({ runtime, code: untouched ? (runtime === "python" ? PYTHON_TEMPLATE : JS_TEMPLATE) : config.code, files: undefined, source: { origin: "inline" } });
+    changeContent({ runtime, code: untouched ? (runtime === "python" ? PYTHON_TEMPLATE : JS_TEMPLATE) : config.code, files: undefined, packageLock: undefined, source: { origin: "inline" } });
     setImportPath("");
     setImportNote(null);
   };
@@ -224,22 +419,7 @@ export function CodeStepForm({ config, upstreamDatasetId, update }: { config: Ru
         />
       </div>
 
-      {config.runtime === "python" && (
-        <div className="space-y-1">
-          <FieldLabel htmlFor={`${id}-packages`}>Pyodide packages to load first (optional)</FieldLabel>
-          <Input
-            id={`${id}-packages`}
-            value={(config.packages ?? []).join(", ")}
-            onChange={(e) => {
-              const packages = e.target.value.split(",").map((p) => p.trim()).filter(Boolean);
-              changeContent({ packages: packages.length > 0 ? packages : undefined });
-            }}
-            placeholder="numpy, pandas"
-            className="h-8 text-xs"
-          />
-          <p className="text-[10px] text-muted-foreground">Built-in Pyodide packages only. The first Python run downloads the runtime, which takes a while.</p>
-        </div>
-      )}
+      <Libraries config={config} changeContent={changeContent} applyLock={applyLock} />
 
       <ExtraPorts config={config} changeContent={changeContent} />
 

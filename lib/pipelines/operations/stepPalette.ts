@@ -17,6 +17,10 @@ import type { RefreshDashboardAdapterConfig } from "@/lib/pipelines/adapters/ref
 import type { ValidateDatasetAdapterConfig } from "@/lib/pipelines/adapters/validateDatasetAdapter";
 import type { NewRowsAdapterConfig } from "@/lib/pipelines/adapters/newRowsAdapter";
 import type { UpsertRowsAdapterConfig } from "@/lib/pipelines/adapters/upsertRowsAdapter";
+import type { ReplacePartitionsAdapterConfig } from "@/lib/pipelines/adapters/replacePartitionsAdapter";
+import type { FetchUrlAdapterConfig } from "@/lib/pipelines/adapters/fetchUrlAdapter";
+import type { RefreshKaggleAdapterConfig } from "@/lib/pipelines/adapters/refreshKaggleAdapter";
+import type { RefreshDatabaseAdapterConfig } from "@/lib/pipelines/adapters/refreshDatabaseAdapter";
 import type { BranchAdapterConfig } from "@/lib/pipelines/adapters/branchAdapter";
 import type { MergeAdapterConfig } from "@/lib/pipelines/adapters/mergeAdapter";
 import type { StopAdapterConfig } from "@/lib/pipelines/adapters/stopAdapter";
@@ -28,7 +32,7 @@ export interface PaletteStep {
   operationId: string;
   label: string;
   detail: string;
-  icon: "split" | "fit" | "apply" | "evaluate" | "predict" | "gate" | "package" | "finetune" | "export" | "code" | "report" | "validate" | "branch" | "merge" | "stop" | "save" | "nested" | "increment" | "table";
+  icon: "split" | "fit" | "apply" | "evaluate" | "predict" | "gate" | "package" | "finetune" | "export" | "code" | "report" | "validate" | "branch" | "merge" | "stop" | "save" | "nested" | "increment" | "table" | "download";
   defaultConfig: (projectId: string) => unknown;
 }
 
@@ -104,6 +108,27 @@ export const STEP_PALETTE: PaletteStep[] = [
     defaultConfig: (projectId): ValidateDatasetAdapterConfig => ({ projectId, useDatasetConstraints: true, requiredColumns: [], extraConstraints: [], onViolation: "fail" }),
   },
   {
+    operationId: "data.fetchUrl",
+    label: "Fetch from URL",
+    detail: "Download a file from a public address, only when it changed",
+    icon: "download",
+    defaultConfig: (projectId): FetchUrlAdapterConfig => ({ projectId, url: "" }),
+  },
+  {
+    operationId: "data.refreshKaggle",
+    label: "Refresh from Kaggle",
+    detail: "Follow a Kaggle dataset: download it only when it has a newer version",
+    icon: "download",
+    defaultConfig: (projectId): RefreshKaggleAdapterConfig => ({ projectId, dataset: "" }),
+  },
+  {
+    operationId: "data.refreshDatabase",
+    label: "Refresh from database",
+    detail: "Read a table of a saved connection, only when its rows changed",
+    icon: "table",
+    defaultConfig: (projectId): RefreshDatabaseAdapterConfig => ({ projectId, connectionId: "", table: { engine: "", kind: "table", name: "" } }),
+  },
+  {
     operationId: "data.newRows",
     label: "New rows only",
     detail: "Pass on only the rows that arrived since the last successful run",
@@ -116,6 +141,13 @@ export const STEP_PALETTE: PaletteStep[] = [
     detail: "Merge rows into a table by key: replace matching rows, add new ones",
     icon: "table",
     defaultConfig: (projectId): UpsertRowsAdapterConfig => ({ projectId, keyColumns: [] }),
+  },
+  {
+    operationId: "data.replacePartitions",
+    label: "Replace partitions",
+    detail: "Keep a table in partitions: rows of a partition that arrives again replace the old ones",
+    icon: "table",
+    defaultConfig: (projectId): ReplacePartitionsAdapterConfig => ({ projectId, partitionColumn: "" }),
   },
   {
     operationId: "ml.qualityGate",

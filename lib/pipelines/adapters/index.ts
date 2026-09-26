@@ -29,6 +29,10 @@ import { trainClassicalAdapter } from "./trainClassicalAdapter";
 import { runPipelineAdapter } from "./runPipelineAdapter";
 import { newRowsAdapter } from "./newRowsAdapter";
 import { upsertRowsAdapter } from "./upsertRowsAdapter";
+import { fetchUrlAdapter } from "./fetchUrlAdapter";
+import { replacePartitionsAdapter } from "./replacePartitionsAdapter";
+import { refreshKaggleAdapter } from "./refreshKaggleAdapter";
+import { refreshDatabaseAdapter } from "./refreshDatabaseAdapter";
 import { registerOperationAdapter } from "./registry";
 
 registerOperationAdapter(readDatasetAdapter);
@@ -57,3 +61,7 @@ registerOperationAdapter(trainClassicalAdapter);
 registerOperationAdapter(runPipelineAdapter);
 registerOperationAdapter(newRowsAdapter);
 registerOperationAdapter(upsertRowsAdapter);
+registerOperationAdapter(fetchUrlAdapter);
+registerOperationAdapter(replacePartitionsAdapter);
+registerOperationAdapter(refreshKaggleAdapter);
+registerOperationAdapter(refreshDatabaseAdapter);

@@ -87,7 +87,7 @@ export function RunDetails({ run, live }: RunDetailsProps) {
   const order = executionOrder(loaded.revision, loaded.nodeRuns);
   const startedFrom = (run.triggerContext as { fromNodeId?: string } | undefined)?.fromNodeId;
   // Older sweeps recorded a single `parameter`; newer ones list `parameters`.
-  const sweep = (run.triggerContext as { sweep?: { parameter?: string; parameters?: string[]; index: number; of: number } } | undefined)?.sweep;
+  const sweep = (run.triggerContext as { sweep?: { parameter?: string; parameters?: string[]; index: number; of: number; backfill?: boolean } } | undefined)?.sweep;
   const swept = sweep ? (sweep.parameters ?? (sweep.parameter ? [sweep.parameter] : [])) : [];
   const names = nodeDisplayNames(steps.map((n) => ({ id: n.id, data: { operationId: n.operationId, operationVersion: n.operationVersion, config: n.config } })));
 
@@ -95,7 +95,7 @@ export function RunDetails({ run, live }: RunDetailsProps) {
     <div className="mt-1.5 space-y-1.5 border-t border-border/60 pt-2">
       {sweep && (
         <p className="text-[10px] leading-snug text-muted-foreground" data-testid="run-sweep">
-          Sweep run {sweep.index} of {sweep.of}: {swept.map((name) => `${name} = ${String(run.parameterValues?.[name])}`).join(", ")}
+          {sweep.backfill ? "Backfill window" : "Sweep run"} {sweep.index} of {sweep.of}: {swept.map((name) => `${name} = ${String(run.parameterValues?.[name])}`).join(", ")}
         </p>
       )}
       {nestedTriggerOf(run) && (

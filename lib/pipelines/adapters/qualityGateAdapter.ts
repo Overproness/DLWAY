@@ -4,7 +4,8 @@
 // deployment package, say) is withheld while the run ends "gated". A missing or NaN metric fails its
 // condition; a baseline comparison is only made between comparable evaluations.
 
-import { getAsset, upsertAsset, type ProjectAsset } from "@/lib/project-store";
+import { getAsset, type ProjectAsset } from "@/lib/project-store";
+import { upsertStepAsset } from "../assets/commitProvenance";
 import type { ClassificationMetrics, RegressionMetrics } from "@/lib/ml/metrics";
 import { evaluateGate, type EvaluationCohort, type GateCondition } from "@/lib/ml/qualityGate";
 import { qualityGateAdapterConfigSchema } from "../schemas";
@@ -37,6 +38,7 @@ export function loadEvaluation(projectId: string, ref: ArtifactReference | undef
         partition: asset.metadata?.partition as string | undefined,
         dataVersionId: asset.metadata?.dataVersionId as string | undefined,
         taskType: asset.metadata?.taskType as string | undefined,
+        head: asset.metadata?.head as string | undefined,
       },
     },
   };
@@ -99,7 +101,7 @@ export const qualityGateAdapter: OperationAdapter<QualityGateAdapterConfig> = {
     const modelAssetId = subject.value.asset.metadata?.modelAssetId as string | undefined;
     const modelName = modelAssetId ? getAsset(modelAssetId, config.projectId)?.name : undefined;
     const inputAssetIds = [subject.value.asset.id, baseline?.asset.id, modelAssetId].filter((id): id is string => !!id && !!getAsset(id, config.projectId));
-    const decision = upsertAsset(
+    const decision = upsertStepAsset(
       {
         type: "gateDecision",
         name: `${modelName ?? subject.value.asset.name} — quality gate ${outcome.approved ? "approved" : "rejected"}`,
@@ -121,6 +123,7 @@ export const qualityGateAdapter: OperationAdapter<QualityGateAdapterConfig> = {
         },
       },
       config.projectId,
+      { runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId },
     );
     if (!decision) return fail("The decision could not be registered in the project.");
 

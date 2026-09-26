@@ -109,6 +109,12 @@ export function PackageDialog({ definition, open, onOpenChange }: { definition: 
                       {w.type === "prepFlow" ? "PrepFlow workflow" : "Model graph"} &ldquo;{w.name}&rdquo;
                     </li>
                   ))}
+                  {result.plan.info.fitted.map((f) => (
+                    <li key={f.assetId}>Fitted preprocessing &ldquo;{f.name}&rdquo;</li>
+                  ))}
+                  {result.plan.info.recipes.map((r) => (
+                    <li key={r.assetId}>Recipe &ldquo;{r.name}&rdquo;</li>
+                  ))}
                   <li>The pipeline&rsquo;s steps, settings and connections</li>
                 </ul>
               </div>
@@ -203,7 +209,7 @@ export function DefinitionDialog({ definition, open, onOpenChange }: { definitio
 /** "Import": picks a pipeline file and saves it as a new draft, then says what still needs attention. */
 export function ImportPipelineButton({ projectId, onImported, onOpen }: { projectId: string; onImported: () => void; onOpen: (definitionId: string) => void }) {
   const input = useRef<HTMLInputElement>(null);
-  const [report, setReport] = useState<(ImportReport & { added?: { datasets: string[]; models: string[]; workflows: string[] } }) | null>(null);
+  const [report, setReport] = useState<(ImportReport & { added?: { datasets: string[]; models: string[]; workflows: string[]; fitted: string[]; recipes: string[] } }) | null>(null);
   const [busy, setBusy] = useState(false);
 
   const handleFile = async (file: File | undefined) => {
@@ -214,8 +220,8 @@ export function ImportPipelineButton({ projectId, onImported, onOpen }: { projec
         setBusy(true);
         const result = await importPipelinePackage(projectId, file);
         if (!result.ok) return void toast.error(result.message);
-        const { datasets, models, workflows, ...rest } = result.report;
-        setReport({ ...rest, added: { datasets, models, workflows } });
+        const { datasets, models, workflows, fitted, recipes, ...rest } = result.report;
+        setReport({ ...rest, added: { datasets, models, workflows, fitted, recipes } });
         onImported();
         return;
       }
@@ -249,7 +255,7 @@ export function ImportPipelineButton({ projectId, onImported, onOpen }: { projec
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <div className="max-h-[45vh] space-y-3 overflow-y-auto text-xs">
-                {report.added && (report.added.datasets.length > 0 || report.added.models.length > 0 || report.added.workflows.length > 0) && (
+                {report.added && Object.values(report.added).some((list) => list.length > 0) && (
                   <div>
                     <p className="font-medium">Came with the package</p>
                     <ul className="mt-1 list-disc space-y-0.5 pl-4 text-muted-foreground">
@@ -261,6 +267,12 @@ export function ImportPipelineButton({ projectId, onImported, onOpen }: { projec
                       ))}
                       {report.added.workflows.map((n) => (
                         <li key={`w:${n}`}>Workflow or model graph &ldquo;{n}&rdquo;</li>
+                      ))}
+                      {report.added.fitted.map((n) => (
+                        <li key={`f:${n}`}>Fitted preprocessing &ldquo;{n}&rdquo;</li>
+                      ))}
+                      {report.added.recipes.map((n) => (
+                        <li key={`r:${n}`}>Recipe &ldquo;{n}&rdquo;</li>
                       ))}
                     </ul>
                   </div>
