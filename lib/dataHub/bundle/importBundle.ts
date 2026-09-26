@@ -35,6 +35,10 @@ export interface ImportBundleResult {
   datasetIds: string[];
   names: string[];
   bytes: number;
+  /** Bundle's dataset id -> the id it has in this project (the same ids when restoring). */
+  datasetIdMap: Record<string, string>;
+  /** Bundle's version id -> the id it has in this project. */
+  versionIdMap: Record<string, string>;
 }
 
 export interface BundleContents {
@@ -99,11 +103,18 @@ export async function importBundle(projectId: string, file: Blob, opts: ImportBu
   const existingNames = new Set(Object.values(store.datasets).map((d) => d.name));
   const datasetIds: string[] = [];
   const names: string[] = [];
+  const datasetIdMap: Record<string, string> = {};
+  const versionIdMap: Record<string, string> = {};
   for (const raw of entries) {
     const entry = remapDatasetEntry(raw, {
       projectId,
       hashMap,
-      newId: opts.mode === "restore" ? (_kind, oldId) => oldId : (kind) => newId(kind === "version" ? "dsv" : kind),
+      newId: (kind, oldId) => {
+        const id = opts.mode === "restore" ? oldId : newId(kind === "version" ? "dsv" : kind);
+        if (kind === "dataset") datasetIdMap[oldId] = id;
+        else if (kind === "version") versionIdMap[oldId] = id;
+        return id;
+      },
     });
     if (opts.mode === "copy" && existingNames.has(entry.dataset.name)) entry.dataset.name = `${entry.dataset.name} (imported)`;
     if (opts.mode === "copy") entry.dataset = { ...entry.dataset, createdAt: Date.now(), updatedAt: Date.now() };
@@ -116,7 +127,7 @@ export async function importBundle(projectId: string, file: Blob, opts: ImportBu
     datasetIds.push(entry.dataset.id);
     names.push(entry.dataset.name);
   }
-  return { datasetIds, names, bytes: done };
+  return { datasetIds, names, bytes: done, datasetIdMap, versionIdMap };
 }
 
 export function isBundleFile(file: { name: string }): boolean {

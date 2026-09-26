@@ -20,9 +20,10 @@ import { getDatasetRow, resolveOutputDataset } from "../assets/outputDataset";
 import { publishDataFrameAsVersion } from "../assets/publishDataFrameAsVersion";
 import { DEFAULT_PREDICT_BATCH_SIZE, predictRows } from "../ml/predictRows";
 import { createThrottle } from "../ml/throttle";
-import { TfjsRunCancelled } from "../ml/tfjsRun";
+import { isTransientTfjsFailure, TfjsRunCancelled } from "../ml/tfjsRun";
 import { batchPredictAdapterConfigSchema } from "../schemas";
 import type { ArtifactReference, DatasetOutputPolicy, ExecuteContext, ExecuteResult, OperationAdapter, ValidateResult } from "../types";
+import { operationLabel } from "@/lib/pipelines/operations/operationInfo";
 
 export interface BatchPredictAdapterConfig {
   projectId: string;
@@ -62,7 +63,7 @@ export const batchPredictAdapter: OperationAdapter<BatchPredictAdapterConfig> = 
     cancellation: true,
     resume: false,
     batching: true,
-    retries: false,
+    retries: true,
     samplePreview: false,
     deterministicCaching: false,
     fitApplyModes: false,
@@ -84,7 +85,7 @@ export const batchPredictAdapter: OperationAdapter<BatchPredictAdapterConfig> = 
 
   async execute(ctx: ExecuteContext<BatchPredictAdapterConfig>): Promise<ExecuteResult> {
     const { config } = ctx;
-    const fail = (reason: string): ExecuteResult => ({ ok: false, outputs: {}, diagnostics: [], reason });
+    const fail = (reason: string, transient = false): ExecuteResult => ({ ok: false, outputs: {}, diagnostics: [], reason, ...(transient ? { transient: true } : {}) });
     const engine = ctx.runtimeServices?.engine as EngineHandle | undefined;
     if (!engine) return fail("batchPredictAdapter requires ctx.runtimeServices.engine (an EngineHandle).");
     const parsed = batchPredictAdapterConfigSchema.safeParse(config);
@@ -155,6 +156,8 @@ export const batchPredictAdapter: OperationAdapter<BatchPredictAdapterConfig> = 
         batchSize: config.batchSize ?? DEFAULT_PREDICT_BATCH_SIZE,
         signal: ctx.cancellationSignal,
         workerFactory: ctx.runtimeServices?.tfjsWorkerFactory as (() => TfjsWorkerLike) | undefined,
+        label: operationLabel("ml.batchPredict"),
+        onWaiting: (message) => ctx.onProgress?.(null, message),
         onProgress: (done, total) => {
           if (progressGate(done === total)) ctx.onProgress?.(done / total, `Predicted ${done.toLocaleString()} of ${total.toLocaleString()} row(s)`);
         },
@@ -164,7 +167,7 @@ export const batchPredictAdapter: OperationAdapter<BatchPredictAdapterConfig> = 
       });
     } catch (err) {
       if (err instanceof TfjsRunCancelled) return fail("Cancelled.");
-      return fail(`Prediction failed: ${err instanceof Error ? err.message : String(err)}`);
+      return fail(`Prediction failed: ${err instanceof Error ? err.message : String(err)}`, isTransientTfjsFailure(err));
     }
     if (!isRegression && !rows.every((row) => rowMatchesClasses(row, classNames))) {
       return fail(`Model "${modelAsset.name}" returned ${rows[0]?.length ?? 0} output value(s) per row, but it records ${classNames.length} classes.`);

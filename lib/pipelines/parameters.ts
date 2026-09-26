@@ -18,7 +18,7 @@ const MAX_OPTIONS = 50;
 /** First path segments no parameter may set, on any step. */
 const NEVER_BOUND = new Set(["projectId", "trust"]);
 /** …and on a code step, everything that decides what code runs. */
-const CODE_STEP_NEVER_BOUND = new Set(["code", "runtime", "packages", "files", "source"]);
+const CODE_STEP_NEVER_BOUND = new Set(["code", "runtime", "packages", "files", "source", "inputNames", "outputNames"]);
 
 export function normalizeParameters(list: PipelineParameter[] | undefined): PipelineParameter[] | undefined {
   if (!list || list.length === 0) return undefined;

@@ -10,6 +10,7 @@ import type { ReadDatasetAdapterConfig } from "../adapters/readDatasetAdapter";
 import type { ReadFittedAdapterConfig } from "../adapters/readFittedAdapter";
 import type { ReadModelAdapterConfig } from "../adapters/readModelAdapter";
 import type { RecipeAdapterConfig } from "../adapters/recipeAdapter";
+import type { TrainClassicalAdapterConfig } from "../adapters/trainClassicalAdapter";
 import type { TrainModelGraphAdapterConfig } from "../adapters/trainModelGraphAdapter";
 import { listPrepFlowSources } from "../assets/prepFlowSources";
 import type { DatasetVersionPolicy } from "../assets/resolveDatasetVersion";
@@ -22,7 +23,7 @@ export type AssetNodeType = (typeof ASSET_NODE_TYPES)[number];
 
 export type NodeFromAsset = {
   operationId: string;
-  config: ReadDatasetAdapterConfig | RecipeAdapterConfig | PrepFlowGraphAdapterConfig | TrainModelGraphAdapterConfig | ReadModelAdapterConfig | ReadFittedAdapterConfig | FineTuneModelAdapterConfig;
+  config: ReadDatasetAdapterConfig | RecipeAdapterConfig | PrepFlowGraphAdapterConfig | TrainModelGraphAdapterConfig | TrainClassicalAdapterConfig | ReadModelAdapterConfig | ReadFittedAdapterConfig | FineTuneModelAdapterConfig;
 };
 
 /** The operation and starting config for an asset, or null when the asset is gone or can't be used
@@ -59,6 +60,12 @@ export async function nodeFromAsset(projectId: string, type: string, assetId: st
     if (!settings) return null;
     return { operationId: "ml.fineTuneModel", config: { projectId, ...settings, recipeAssetId: assetId } };
   }
-  if (type === "modelGraph") return { operationId: "ml.trainModelGraph", config: { projectId, modelGraphAssetId: assetId } };
+  if (type === "modelGraph") {
+    // A graph built around a classical-ML node (a tree, a forest, logistic regression…) is scored, not trained into a model.
+    const nodes = (getAsset(assetId, projectId)?.metadata?.graph as { nodes?: { type?: string }[] } | undefined)?.nodes;
+    const { CLASSICAL_ALGORITHM_TYPES } = await import("@/components/studio/builder/classicalCodeGenerator");
+    if (Array.isArray(nodes) && nodes.some((n) => n.type && CLASSICAL_ALGORITHM_TYPES.has(n.type))) return { operationId: "ml.trainClassical", config: { projectId, modelGraphAssetId: assetId, evaluateOn: "test" } };
+    return { operationId: "ml.trainModelGraph", config: { projectId, modelGraphAssetId: assetId } };
+  }
   return null;
 }

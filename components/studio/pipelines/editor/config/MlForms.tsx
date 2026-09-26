@@ -13,6 +13,7 @@ import type { BatchPredictAdapterConfig } from "@/lib/pipelines/adapters/batchPr
 import type { EvaluateModelAdapterConfig } from "@/lib/pipelines/adapters/evaluateModelAdapter";
 import type { SplitDatasetAdapterConfig } from "@/lib/pipelines/adapters/splitDatasetAdapter";
 import type { TrainModelGraphAdapterConfig } from "@/lib/pipelines/adapters/trainModelGraphAdapter";
+import type { TrainClassicalAdapterConfig } from "@/lib/pipelines/adapters/trainClassicalAdapter";
 import type { QualityGateAdapterConfig } from "@/lib/pipelines/adapters/qualityGateAdapter";
 import type { BuildPackageAdapterConfig } from "@/lib/pipelines/adapters/buildPackageAdapter";
 import type { PackageTarget } from "@/lib/ml/deploymentPackages";
@@ -162,6 +163,39 @@ export function TrainModelForm({ config, update }: { config: TrainModelGraphAdap
       <div className="space-y-1">
         <FieldLabel htmlFor={nameId}>Model name</FieldLabel>
         <Input id={nameId} value={config.modelName ?? ""} onChange={(e) => update({ ...config, modelName: e.target.value || undefined })} placeholder={graph?.training?.modelName || asset.name} className="h-8 text-xs" />
+      </div>
+    </>
+  );
+}
+
+export function TrainClassicalForm({ config, update }: { config: TrainClassicalAdapterConfig; update: (config: TrainClassicalAdapterConfig) => void }) {
+  const asset = config.modelGraphAssetId ? getAsset(config.modelGraphAssetId, config.projectId) : null;
+  const graph = asset?.metadata?.graph as { nodes?: { type?: string; config?: Record<string, unknown> }[] } | undefined;
+  const algorithm = graph?.nodes?.find((n) => n.type && !["input", "output", "comment", "group_box"].includes(n.type))?.type;
+  const target = graph?.nodes?.filter((n) => n.type === "output").map((n) => String(n.config?.targetColumn ?? "").trim()).find(Boolean);
+  const selectId = useId();
+
+  if (!asset) {
+    return <p className="text-xs text-muted-foreground">This node&rsquo;s model graph no longer exists — drag a model graph from the &ldquo;Existing work&rdquo; tab to replace it.</p>;
+  }
+  return (
+    <>
+      <div className="rounded-md border border-border bg-card/55 p-2.5 text-xs">
+        <p className="font-medium">{asset.name}</p>
+        <p className="mt-0.5 text-[11px] text-muted-foreground">
+          {algorithm ? algorithm.replace(/_/g, " ") : "classical-ML graph"} · {target ? `predicts ${target}` : "no target column set on an Output node"}
+        </p>
+      </div>
+      <p className="text-[11px] text-muted-foreground">
+        Fits the algorithm on the rows marked &ldquo;train&rdquo; by the connected Split step and scores it on the rows you choose below. It hands on the metrics (accuracy and F1, or MAE and R²) — a
+        classical model isn&rsquo;t kept, so there is nothing to evaluate or package afterwards. The target comes from the graph&rsquo;s Output node or the Schema Editor.
+      </p>
+      <div className="space-y-1">
+        <FieldLabel htmlFor={selectId}>Score it on</FieldLabel>
+        <select id={selectId} className={`${hubSelectClass} w-full`} value={config.evaluateOn} onChange={(e) => update({ ...config, evaluateOn: e.target.value as TrainClassicalAdapterConfig["evaluateOn"] })}>
+          <option value="test">The test rows</option>
+          <option value="val">The validation rows</option>
+        </select>
       </div>
     </>
   );

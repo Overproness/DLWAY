@@ -79,8 +79,10 @@ export function registerPipelineStepJobHandler(): void {
       throw new Error(`Adapter for "${input.operationId}" is v${adapter.operationVersion}, expected v${input.operationVersion}.`);
     }
 
-    // Adapters that never touch DuckDB (model training, evaluation) opt out with usesEngine: false.
-    const engine = adapter.usesEngine === false ? null : withFileCleanup(engineFactoryOverride ? await engineFactoryOverride() : await createEngine());
+    // Adapters that never touch DuckDB (model training, evaluation) opt out with usesEngine: false; one that
+    // needs it only for some settings (a branch counting rows) says so with a function.
+    const needsEngine = typeof adapter.usesEngine === "function" ? adapter.usesEngine(input.config) : adapter.usesEngine !== false;
+    const engine = needsEngine ? withFileCleanup(engineFactoryOverride ? await engineFactoryOverride() : await createEngine()) : null;
     try {
       const executeContext: ExecuteContext = {
         projectId: input.projectId,
@@ -104,7 +106,10 @@ export function registerPipelineStepJobHandler(): void {
       };
 
       const result: ExecuteResult = await adapter.execute(executeContext);
-      if (!result.ok) throw new Error(result.reason ?? "Operation failed with no reason given.");
+      if (!result.ok) {
+        // Carries whether the failure can pass by itself, so the run can decide to try again.
+        throw Object.assign(new Error(result.reason ?? "Operation failed with no reason given."), { transient: result.transient === true });
+      }
       return { executeResult: result };
     } finally {
       if (engine) {

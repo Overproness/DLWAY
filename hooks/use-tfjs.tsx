@@ -1,4 +1,5 @@
 import { useRef, useState, useCallback, useEffect } from "react";
+import { describeHolder, tryAcquireTfjs, type TfjsLease } from "@/lib/runtime/tfjsLease";
 
 export type TFJSStatus = "loading" | "ready" | "running" | "error";
 
@@ -51,6 +52,8 @@ export function useTFJS() {
   const [status, setStatus] = useState<TFJSStatus>("loading");
   const callbacksRef = useRef<Map<string, RunOptions>>(new Map());
   const runIdCounter = useRef(0);
+  // The lease each in-flight run holds (lib/runtime/tfjsLease.ts), so a pipeline step never trains alongside it.
+  const leasesRef = useRef<Map<string, TfjsLease>>(new Map());
   const [backendInfo, setBackendInfo] = useState<string>("");
   const [resourceStats, setResourceStats] = useState<ResourceStats | null>(null);
 
@@ -105,6 +108,9 @@ export function useTFJS() {
     worker.onerror = (e) => {
       console.error("TF.js worker error:", e);
       setStatus("error");
+      // Runs that were in flight will never report done.
+      leasesRef.current.forEach((lease) => lease.release());
+      leasesRef.current.clear();
     };
   }, []);
 
@@ -122,8 +128,11 @@ export function useTFJS() {
   useEffect(() => {
     setStatus("loading");
     spawnWorker();
+    const leases = leasesRef.current; // the same Map for the hook's whole life; only its entries change
     return () => {
       workerRef.current?.terminate();
+      leases.forEach((lease) => lease.release());
+      leases.clear();
     };
   }, [spawnWorker]);
 
@@ -140,8 +149,24 @@ export function useTFJS() {
         options.onDone();
         return "";
       }
+      // Two trainings at once would fight over the GPU's memory: while a pipeline step is using TensorFlow.js, say so and don't start.
+      const claim = tryAcquireTfjs("interactive", "a run in the Code editor or Fine-Tune");
+      if (!claim.ok) {
+        const holder = describeHolder(claim.heldBy);
+        options.onError(`${holder.charAt(0).toUpperCase()}${holder.slice(1)} is using TensorFlow.js right now — try again when it finishes. Running both at once would fight over the GPU's memory.`);
+        options.onDone();
+        return "";
+      }
       const id = String(++runIdCounter.current);
-      callbacksRef.current.set(id, options);
+      leasesRef.current.set(id, claim);
+      callbacksRef.current.set(id, {
+        ...options,
+        onDone: () => {
+          leasesRef.current.get(id)?.release();
+          leasesRef.current.delete(id);
+          options.onDone();
+        },
+      });
       setStatus("running");
       workerRef.current.postMessage({
         type: "run",

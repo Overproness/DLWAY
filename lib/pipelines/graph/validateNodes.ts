@@ -7,6 +7,9 @@ import { getOperationAdapter } from "../adapters/registry";
 import { operationLabel } from "../operations/operationInfo";
 import type { PipelineEdge, PipelineNode, ValidateIssue } from "../types";
 
+/** The most times a step can be tried. */
+export const MAX_ATTEMPTS_LIMIT = 5;
+
 /** The longest time limit a step can be given. */
 export const MAX_TIME_LIMIT_MS = 24 * 60 * 60 * 1000;
 
@@ -34,6 +37,16 @@ export async function validateNodeConfigs(nodes: PipelineNode[], edges: Pipeline
         issues.push({ severity: "error", nodeId: node.id, message: `Node "${node.id}": the time limit must be between 1 millisecond and 24 hours.` });
       } else if (!adapter.capabilities.cancellation) {
         issues.push({ severity: "error", nodeId: node.id, message: `Node "${node.id}": ${operationLabel(node.operationId)} can't be interrupted, so it can't have a time limit.` });
+      }
+    }
+    if (node.retryPolicy !== undefined) {
+      const { maxAttempts, baseDelayMs } = node.retryPolicy;
+      if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > MAX_ATTEMPTS_LIMIT) {
+        issues.push({ severity: "error", nodeId: node.id, message: `Node "${node.id}": a step can be tried between 1 and ${MAX_ATTEMPTS_LIMIT} times.` });
+      } else if (baseDelayMs !== undefined && (!Number.isInteger(baseDelayMs) || baseDelayMs < 0 || baseDelayMs > 60_000)) {
+        issues.push({ severity: "error", nodeId: node.id, message: `Node "${node.id}": the wait before trying again must be between 0 and 60 seconds.` });
+      } else if (!adapter.capabilities.retries) {
+        issues.push({ severity: "error", nodeId: node.id, message: `Node "${node.id}": ${operationLabel(node.operationId)} is never retried, so it can't have a retry setting.` });
       }
     }
     try {

@@ -27,7 +27,7 @@ export interface PipelineExportFile {
   format: typeof PIPELINE_EXPORT_FORMAT;
   formatVersion: number;
   exportedAt: string;
-  contents: "definition-only";
+  contents: "definition-only" | "package";
   pipeline: {
     name: string;
     /** Which version of the pipeline this is: the saved draft, or the published revision. */
@@ -35,7 +35,7 @@ export interface PipelineExportFile {
     publishedRevision?: number;
     hasUnpublishedChanges?: boolean;
   };
-  nodes: { id: string; operationId: string; operationVersion: number; config: Record<string, unknown>; parameterBindings?: Record<string, string>; timeoutMs?: number }[];
+  nodes: { id: string; operationId: string; operationVersion: number; config: Record<string, unknown>; parameterBindings?: Record<string, string>; timeoutMs?: number; retryPolicy?: { maxAttempts: number; baseDelayMs?: number } }[];
   edges: PipelineEdge[];
   /** What a run can change (plan §8.4); each step's `parameterBindings` says which of its settings take a parameter's value. */
   parameters: PipelineParameter[];
@@ -49,7 +49,7 @@ export const EXPORT_NOTICE =
   "Code steps are never trusted on import, schedules are not exported, and nothing here runs until it is imported, reviewed and published.";
 
 /** Settings with the parts that belong to one project, or to one person's trust, removed. */
-function scrubConfig(config: unknown): Record<string, unknown> {
+export function scrubConfig(config: unknown): Record<string, unknown> {
   const { projectId: _projectId, trust: _trust, ...rest } = (config ?? {}) as Record<string, unknown>;
   void _projectId;
   void _trust;
@@ -92,6 +92,7 @@ export async function buildPipelineExport(projectId: string, definition: Pipelin
       config,
       ...(node.parameterBindings && Object.keys(node.parameterBindings).length > 0 ? { parameterBindings: node.parameterBindings } : {}),
       ...(node.timeoutMs !== undefined ? { timeoutMs: node.timeoutMs } : {}),
+      ...(node.retryPolicy !== undefined ? { retryPolicy: node.retryPolicy } : {}),
     };
   });
   references.sort((a, b) => (a.step + a.field < b.step + b.field ? -1 : 1));

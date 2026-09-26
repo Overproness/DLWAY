@@ -34,6 +34,13 @@ export async function appendNodeAttempt(attempt: NodeAttempt): Promise<void> {
   await idbPut(db, "nodeAttempts", attempt);
 }
 
+/** Every attempt of one step in one run, in order. */
+export async function getNodeAttempts(runId: string, nodeId: string): Promise<NodeAttempt[]> {
+  const db = await openStudioDb();
+  const all = await idbGetAllByIndex<NodeAttempt>(db, "nodeAttempts", "by_run_node", [runId, nodeId]);
+  return all.sort((a, b) => a.attemptNumber - b.attemptNumber);
+}
+
 export async function appendRunEvent(event: RunEvent): Promise<void> {
   const db = await openStudioDb();
   await idbPut(db, "runEvents", event);
@@ -165,6 +172,21 @@ export async function deleteRuns(runIds: string[]): Promise<void> {
   });
 }
 
+/** For each incremental step, the newest run that committed its reading position (newest first in `runs`). */
+export function watermarkHolders(runs: PipelineRun[]): Set<string> {
+  const claimed = new Set<string>();
+  const holders = new Set<string>();
+  for (const run of runs) {
+    if (run.status !== "succeeded" && run.status !== "succeeded_with_warnings") continue;
+    for (const nodeId of run.watermarkNodeIds ?? []) {
+      if (claimed.has(nodeId)) continue;
+      claimed.add(nodeId);
+      holders.add(run.id);
+    }
+  }
+  return holders;
+}
+
 export interface PruneRunHistoryOptions {
   /** How many of a pipeline's newest runs to keep. */
   keepPerPipeline: number;
@@ -184,7 +206,10 @@ export async function pruneRunHistory(projectId: string, options: PruneRunHistor
   const doomed: string[] = [];
   for (const list of byPipeline.values()) {
     list.sort((a, b) => b.createdAt - a.createdAt);
-    for (const run of list.slice(Math.max(0, options.keepPerPipeline))) doomed.push(run.id);
+    // The run that holds where an incremental step got to is never removed, however old: without it the step would
+    // read everything again and hand the rows it already passed on to the steps after it a second time.
+    const holders = watermarkHolders(list);
+    for (const run of list.slice(Math.max(0, options.keepPerPipeline))) if (!holders.has(run.id)) doomed.push(run.id);
   }
   await deleteRuns(doomed);
   return doomed.length;

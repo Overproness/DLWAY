@@ -12,6 +12,15 @@
 // output/error/model-saved/model-artifact/metrics/run-error/done — are the wire format of
 // use-tfjs.tsx's own protocol, since this talks to the exact same worker script.
 
+/** The worker couldn't load TensorFlow.js or pick a backend (it loads from a CDN). Nothing had run yet, so
+ *  trying again is safe, and a dropped connection often mends itself — this is the one failure pipelines retry. */
+export class TfjsInitError extends Error {
+  constructor(message = "TF.js worker failed to initialize.") {
+    super(message);
+    this.name = "TfjsInitError";
+  }
+}
+
 export type TfjsClientStatus = "loading" | "ready" | "running" | "error";
 
 export interface TfjsResourceStats {
@@ -107,8 +116,10 @@ export class TfjsClient {
     this.worker = worker;
     worker.onmessage = (e) => this.handleMessage(e.data);
     worker.onerror = () => {
+      // An error before the worker said it was ready is a failure to start; later ones are the script's own.
+      const starting = this.currentStatus === "loading";
       this.setStatus("error");
-      this.rejectAllPending(new Error("TF.js worker error"));
+      this.rejectAllPending(starting ? new TfjsInitError("TF.js worker error while starting.") : new Error("TF.js worker error"));
     };
   }
 
@@ -117,7 +128,7 @@ export class TfjsClient {
    *  ready yet", so callers that spawn a fresh worker wait for this before running. */
   waitUntilReady(): Promise<void> {
     if (this.currentStatus === "ready" || this.currentStatus === "running") return Promise.resolve();
-    if (this.currentStatus === "error") return Promise.reject(new Error("TF.js worker failed to initialize."));
+    if (this.currentStatus === "error") return Promise.reject(new TfjsInitError());
     return new Promise<void>((resolve, reject) => {
       const rejectOnTerminate = (err: Error) => {
         unsubscribe();
@@ -131,7 +142,7 @@ export class TfjsClient {
         } else if (status === "error") {
           unsubscribe();
           this.pendingRejects.delete(rejectOnTerminate);
-          reject(new Error("TF.js worker failed to initialize."));
+          reject(new TfjsInitError());
         }
       });
       this.pendingRejects.add(rejectOnTerminate);
@@ -151,7 +162,7 @@ export class TfjsClient {
     if (type === "ready") return this.setStatus("ready");
     if (type === "init-error") {
       this.setStatus("error");
-      this.rejectAllPending(new Error("TF.js worker failed to initialize."));
+      this.rejectAllPending(new TfjsInitError());
       return;
     }
     // "status"/"resource-stats" carry backend/resource telemetry the real hook mirrors into React

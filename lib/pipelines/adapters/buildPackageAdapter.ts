@@ -12,9 +12,10 @@ import { judgeSmokeOutput, smokeInput, type SmokeCheckResult } from "@/lib/ml/pa
 import { PACKAGE_NOTE, type PackageFileEntry, type PackageManifest, type PackageTarget } from "@/lib/ml/deploymentPackages";
 import type { TfjsWorkerLike } from "@/lib/runtime/tfjsClient";
 import { predictRows } from "../ml/predictRows";
-import { TfjsRunCancelled } from "../ml/tfjsRun";
+import { isTransientTfjsFailure, TfjsRunCancelled } from "../ml/tfjsRun";
 import { buildPackageAdapterConfigSchema } from "../schemas";
 import type { ArtifactReference, ExecuteContext, ExecuteResult, OperationAdapter, ValidateResult } from "../types";
+import { operationLabel } from "@/lib/pipelines/operations/operationInfo";
 
 export interface BuildPackageAdapterConfig {
   projectId: string;
@@ -39,7 +40,7 @@ export const buildPackageAdapter: OperationAdapter<BuildPackageAdapterConfig> = 
     cancellation: true,
     resume: false,
     batching: false,
-    retries: false,
+    retries: true,
     samplePreview: false,
     deterministicCaching: false,
     fitApplyModes: false,
@@ -55,7 +56,7 @@ export const buildPackageAdapter: OperationAdapter<BuildPackageAdapterConfig> = 
 
   async execute(ctx: ExecuteContext<BuildPackageAdapterConfig>): Promise<ExecuteResult> {
     const { config } = ctx;
-    const fail = (reason: string): ExecuteResult => ({ ok: false, outputs: {}, diagnostics: [], reason });
+    const fail = (reason: string, transient = false): ExecuteResult => ({ ok: false, outputs: {}, diagnostics: [], reason, ...(transient ? { transient: true } : {}) });
 
     // ── The model ────────────────────────────────────────────────────────────
     const modelRef = ctx.inputs.model;
@@ -93,12 +94,14 @@ export const buildPackageAdapter: OperationAdapter<BuildPackageAdapterConfig> = 
           features: [input],
           signal: ctx.cancellationSignal,
           workerFactory: ctx.runtimeServices?.tfjsWorkerFactory as (() => TfjsWorkerLike) | undefined,
+          label: operationLabel("deploy.buildPackage"),
+          onWaiting: (message) => ctx.onProgress?.(null, message),
           onOutput: (text, level) => ctx.onLog?.(level === "error" ? "error" : level === "warn" ? "warn" : "info", text),
         });
         smoke = judgeSmokeOutput(artifact, rows[0] ?? []);
       } catch (err) {
         if (err instanceof TfjsRunCancelled) return fail("Cancelled.");
-        return fail(`The smoke check couldn't run the model: ${err instanceof Error ? err.message : String(err)}`);
+        return fail(`The smoke check couldn't run the model: ${err instanceof Error ? err.message : String(err)}`, isTransientTfjsFailure(err));
       }
       if (smoke.status === "failed") return fail(`Smoke check failed: ${smoke.message} No package was built.`);
     }

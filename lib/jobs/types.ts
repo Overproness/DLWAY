@@ -33,6 +33,8 @@ export interface JobProgress {
 export interface JobErrorInfo {
   message: string;
   retryable: boolean;
+  /** A pipeline step's failure that can pass by itself; the run retries it (not the same as `retryable`, which re-queues a job by hand). */
+  transient?: boolean;
 }
 
 export interface JobLogEntry {

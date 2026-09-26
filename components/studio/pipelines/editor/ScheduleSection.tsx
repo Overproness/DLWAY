@@ -1,47 +1,123 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Callout, hubInputClass, hubSelectClass, SectionLabel, Segmented } from "@/components/studio/datahub/ui/hub";
 import { formatRelativeTime } from "@/components/studio/datahub/ui/format";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
-import { definitionStatus, getDefinition, setTrigger } from "@/lib/pipelines/definitions/revisionStore";
-import { INTERVAL_CHOICES, formatClock, initialDaily, initialInterval, parseClock } from "@/lib/pipelines/triggers";
-import type { PipelineDefinition, PipelineTriggerConfig } from "@/lib/pipelines/types";
+import { parseCron, nextCronOccurrence } from "@/lib/pipelines/cron";
+import { definitionStatus, getDefinition, getRevision, setTrigger } from "@/lib/pipelines/definitions/revisionStore";
+import { coerceParameterValue } from "@/lib/pipelines/parameters";
+import { INTERVAL_CHOICES, formatClock, initialCron, initialDaily, initialInterval, parseClock } from "@/lib/pipelines/triggers";
+import type { ParameterValue, PipelineDefinition, PipelineParameter, PipelineTriggerConfig } from "@/lib/pipelines/types";
 
-type Mode = "off" | "interval" | "daily" | "datasetVersion";
+type Mode = "off" | "timed" | "datasetVersion";
 
-const DEFAULT_MINUTES = 60;
-const DEFAULT_CLOCK = "08:00";
+interface Form {
+  mode: Mode;
+  /** "interval:<minutes>", "daily" or "cron". */
+  timed: string;
+  clock: string;
+  cron: string;
+  datasetId: string;
+  skipMissed: boolean;
+  /** What was typed for each parameter of the automatic runs; blank = the default. */
+  values: Record<string, string>;
+}
 
-/** Runs the pipeline by itself — on an interval, daily at a time, or when a dataset gets a new version. Honest about
- *  its limit: only while DLWAY is open in this tab, and always the last published version. */
+const DEFAULT_FORM: Form = { mode: "off", timed: "interval:60", clock: "08:00", cron: "0 8 * * 1-5", datasetId: "", skipMissed: false, values: {} };
+
+/** A form's state from a stored trigger. */
+function formFrom(trigger: PipelineTriggerConfig | undefined): Form {
+  if (!trigger?.enabled) return DEFAULT_FORM;
+  const values = Object.fromEntries(Object.entries(trigger.parameterValues ?? {}).map(([k, v]) => [k, String(v)]));
+  if (trigger.kind === "datasetVersion") return { ...DEFAULT_FORM, mode: "datasetVersion", datasetId: trigger.datasetId, values };
+  const skipMissed = trigger.catchUp === "skip";
+  if (trigger.kind === "interval") return { ...DEFAULT_FORM, mode: "timed", timed: `interval:${trigger.everyMinutes}`, skipMissed, values };
+  if (trigger.kind === "daily") return { ...DEFAULT_FORM, mode: "timed", timed: "daily", clock: formatClock(trigger.atMinutes), skipMissed, values };
+  return { ...DEFAULT_FORM, mode: "timed", timed: "cron", cron: trigger.expression, skipMissed, values };
+}
+
+type CronPreview = { ok: true; text: string } | { ok: false; message: string };
+
+/** What a cron expression means right now: when it next comes due, or what is wrong with it. */
+function previewCron(expression: string): CronPreview {
+  const parsed = parseCron(expression);
+  if (!parsed.ok) return { ok: false, message: parsed.message };
+  const at = nextCronOccurrence(parsed.spec, Date.now());
+  return { ok: true, text: at ? new Date(at).toLocaleString() : "" };
+}
+
+type Built = { ok: true; trigger: PipelineTriggerConfig } | { ok: false; message: string };
+
+/** The trigger a form describes, or what is wrong with it. */
+function buildTrigger(form: Form, schema: PipelineParameter[]): Built {
+  // What the automatic runs are given: only the parameters with something typed, each held to its own rules.
+  const parameterValues: Record<string, ParameterValue> = {};
+  for (const [name, text] of Object.entries(form.values)) {
+    const parameter = schema.find((p) => p.name === name);
+    if (!parameter || text === "") continue;
+    const coerced = coerceParameterValue(parameter, text);
+    if (!coerced.ok) return { ok: false, message: coerced.message };
+    parameterValues[name] = coerced.value;
+  }
+  const extras = Object.keys(parameterValues).length > 0 ? { parameterValues } : {};
+
+  if (form.mode === "datasetVersion") {
+    if (!form.datasetId) return { ok: false, message: "Choose a dataset to watch." };
+    // Start from the version that exists now, so nothing runs for data that was already there.
+    const current = useDatasetStore.getState().datasets[form.datasetId]?.currentVersionId;
+    return { ok: true, trigger: { kind: "datasetVersion", datasetId: form.datasetId, enabled: true, ...(current ? { lastVersionId: current } : {}), ...extras } };
+  }
+
+  let base: PipelineTriggerConfig | null;
+  if (form.timed === "daily") {
+    const at = parseClock(form.clock);
+    base = at === null ? null : initialDaily(at);
+    if (!base) return { ok: false, message: "Choose a time of day." };
+  } else if (form.timed === "cron") {
+    const parsed = parseCron(form.cron);
+    if (!parsed.ok) return { ok: false, message: parsed.message };
+    base = initialCron(form.cron);
+    if (!base) return { ok: false, message: "That schedule can't be read." };
+  } else {
+    base = initialInterval(Number(form.timed.split(":")[1]) || 60);
+  }
+  return { ok: true, trigger: { ...base, ...(form.skipMissed ? { catchUp: "skip" as const } : {}), ...extras } as PipelineTriggerConfig };
+}
+
+/** Runs the pipeline by itself — on an interval, daily, on a cron schedule, or when a dataset gets a new
+ *  version. Honest about its limit: only while DLWAY is open in this tab, and always the last published version. */
 export function ScheduleSection({ definitionId, reloadKey }: { definitionId?: string; reloadKey: number }) {
   const [definition, setDefinition] = useState<PipelineDefinition | null>(null);
-  const [mode, setMode] = useState<Mode>("off");
-  const [minutes, setMinutes] = useState(DEFAULT_MINUTES);
-  const [clock, setClock] = useState(DEFAULT_CLOCK);
-  const [datasetId, setDatasetId] = useState("");
+  const [schema, setSchema] = useState<PipelineParameter[]>([]);
+  const [form, setForm] = useState<Form>(DEFAULT_FORM);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [cronPreview, setCronPreview] = useState<CronPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The form is filled from the stored trigger once per pipeline; later reads only refresh what the scheduler writes (next time, last outcome).
+  const seededFor = useRef<string | null>(null);
 
   const datasets = useDatasetStore((s) => s.datasets);
   const datasetOrder = useDatasetStore((s) => s.datasetOrder);
   const choices = datasetOrder.map((id) => datasets[id]).filter((d) => d && !d.deletedAt);
 
-  // Reads the definition (and follows the scheduler's own updates: next time, last outcome).
   useEffect(() => {
     if (!definitionId) return;
     let cancelled = false;
-    const load = () =>
-      getDefinition(definitionId).then((row) => {
-        if (cancelled || !row) return;
-        setDefinition(row);
-        const trigger = row.trigger;
-        if (trigger?.enabled) {
-          setMode(trigger.kind);
-          if (trigger.kind === "interval") setMinutes(trigger.everyMinutes);
-          else if (trigger.kind === "daily") setClock(formatClock(trigger.atMinutes));
-          else setDatasetId(trigger.datasetId);
-        }
-      });
+    const load = async () => {
+      const row = await getDefinition(definitionId);
+      if (cancelled || !row) return;
+      setDefinition(row);
+      // Automatic runs use the PUBLISHED version, so its parameters are the ones that can be given values.
+      const revision = row.publishedRevisionId ? await getRevision(row.publishedRevisionId) : undefined;
+      if (cancelled) return;
+      setSchema(revision?.parameterSchema ?? []);
+      if (seededFor.current !== definitionId) {
+        seededFor.current = definitionId;
+        const seeded = formFrom(row.trigger);
+        setForm(seeded);
+        setCronPreview(seeded.timed === "cron" ? previewCron(seeded.cron) : null);
+      }
+    };
     void load();
     const timer = setInterval(() => void load(), 10_000);
     return () => {
@@ -64,31 +140,26 @@ export function ScheduleSection({ definitionId, reloadKey }: { definitionId?: st
     [definitionId],
   );
 
-  const changeMode = (value: Mode) => {
-    setMode(value);
-    if (value === "off") void apply(null);
-    else if (value === "interval") void apply(initialInterval(minutes));
-    else if (value === "daily") {
-      const at = parseClock(clock);
-      if (at !== null) void apply(initialDaily(at));
-    } else if (datasetId) void apply(watchDataset(datasetId));
-    // Watching a dataset waits until one is chosen.
-  };
-
-  const changeMinutes = (value: number) => {
-    setMinutes(value);
-    void apply(initialInterval(value));
-  };
-
-  const changeClock = (value: string) => {
-    setClock(value);
-    const at = parseClock(value); // an input that isn't a full time yet changes nothing
-    if (at !== null) void apply(initialDaily(at));
-  };
-
-  const changeDataset = (value: string) => {
-    setDatasetId(value);
-    if (value) void apply(watchDataset(value));
+  /** Takes a change of the form to the stored trigger. `retarget`: what runs, or when, changed — so the next time is worked out afresh;
+   *  otherwise only what the runs are given changed and the times are left alone. */
+  const change = (patch: Partial<Form>, retarget: boolean) => {
+    const next = { ...form, ...patch };
+    setForm(next);
+    setCronPreview(next.mode === "timed" && next.timed === "cron" ? previewCron(next.cron) : null);
+    if (next.mode === "off") return void apply(null);
+    const built = buildTrigger(next, schema);
+    setFormError(built.ok ? null : built.message);
+    if (!built.ok) return;
+    const existing = definition?.trigger;
+    if (!retarget && existing?.enabled && existing.kind === built.trigger.kind) {
+      const { parameterValues, ...rest } = built.trigger as { parameterValues?: Record<string, ParameterValue> } & PipelineTriggerConfig;
+      const kept = { ...existing } as PipelineTriggerConfig & { parameterValues?: unknown; catchUp?: unknown };
+      delete kept.parameterValues;
+      delete kept.catchUp;
+      void apply({ ...kept, ...(parameterValues ? { parameterValues } : {}), ...("catchUp" in rest && rest.catchUp ? { catchUp: rest.catchUp } : {}) } as PipelineTriggerConfig);
+      return;
+    }
+    void apply(built.trigger);
   };
 
   if (!definitionId) {
@@ -110,30 +181,47 @@ export function ScheduleSection({ definitionId, reloadKey }: { definitionId?: st
       <Segmented
         className="mt-2 w-full"
         size="sm"
-        value={mode}
-        onChange={changeMode}
+        value={form.mode}
+        onChange={(mode: Mode) => change({ mode }, true)}
         options={[
           { value: "off", label: "Off" },
-          { value: "interval", label: "Every…", disabled: !published, title: published ? undefined : "Publish the pipeline first" },
-          { value: "daily", label: "Daily", disabled: !published, title: published ? "Run once a day at a time you choose" : "Publish the pipeline first" },
+          { value: "timed", label: "On a schedule", disabled: !published, title: published ? "Run at times you choose" : "Publish the pipeline first" },
           { value: "datasetVersion", label: "New data", disabled: !published, title: published ? "Run when a dataset gets a new version" : "Publish the pipeline first" },
         ]}
       />
 
-      {mode === "interval" && (
-        <select aria-label="How often" className={`${hubSelectClass} mt-2 w-full`} value={minutes} onChange={(e) => changeMinutes(Number(e.target.value))}>
-          {INTERVAL_CHOICES.map((choice) => (
-            <option key={choice.minutes} value={choice.minutes}>
-              {choice.label}
-            </option>
-          ))}
-        </select>
+      {form.mode === "timed" && (
+        <div className="mt-2 space-y-2">
+          <select aria-label="How often" className={`${hubSelectClass} w-full`} value={form.timed} onChange={(e) => change({ timed: e.target.value }, true)}>
+            {INTERVAL_CHOICES.map((choice) => (
+              <option key={choice.minutes} value={`interval:${choice.minutes}`}>
+                {choice.label}
+              </option>
+            ))}
+            <option value="daily">Every day at a time…</option>
+            <option value="cron">Custom schedule…</option>
+          </select>
+          {form.timed === "daily" && <input type="time" aria-label="Time of day" className={hubInputClass} value={form.clock} onChange={(e) => change({ clock: e.target.value }, true)} />}
+          {form.timed === "cron" && (
+            <div className="space-y-1">
+              <input aria-label="Schedule expression" className={hubInputClass} value={form.cron} spellCheck={false} onChange={(e) => change({ cron: e.target.value }, true)} placeholder="30 8 * * 1-5" />
+              {cronPreview?.ok === false && <p className="text-[11px] text-destructive">{cronPreview.message}</p>}
+              {cronPreview?.ok && <p className="text-[10px] text-muted-foreground">Next: {cronPreview.text}</p>}
+              <p className="text-[10px] leading-snug text-muted-foreground">
+                Five parts — minute, hour, day of month, month, day of week — in your local time. <span className="font-mono">*/15 * * * *</span> is every 15 minutes; <span className="font-mono">30 8 * * 1-5</span> is
+                08:30 on weekdays.
+              </p>
+            </div>
+          )}
+          <label className="flex items-start gap-1.5 text-[11px] text-muted-foreground">
+            <input type="checkbox" className="mt-0.5" checked={form.skipMissed} onChange={(e) => change({ skipMissed: e.target.checked }, false)} />
+            <span>Skip a run that came due while DLWAY was closed (otherwise it runs once when you&rsquo;re back).</span>
+          </label>
+        </div>
       )}
 
-      {mode === "daily" && <input type="time" aria-label="Time of day" className={`${hubInputClass} mt-2`} value={clock} onChange={(e) => changeClock(e.target.value)} />}
-
-      {mode === "datasetVersion" && (
-        <select aria-label="Dataset to watch" className={`${hubSelectClass} mt-2 w-full`} value={datasetId} onChange={(e) => changeDataset(e.target.value)}>
+      {form.mode === "datasetVersion" && (
+        <select aria-label="Dataset to watch" className={`${hubSelectClass} mt-2 w-full`} value={form.datasetId} onChange={(e) => change({ datasetId: e.target.value }, true)}>
           <option value="">Choose a dataset to watch…</option>
           {choices.map((dataset) => (
             <option key={dataset.id} value={dataset.id}>
@@ -143,9 +231,44 @@ export function ScheduleSection({ definitionId, reloadKey }: { definitionId?: st
         </select>
       )}
 
+      {form.mode !== "off" && schema.length > 0 && (
+        <div className="mt-2 space-y-1.5">
+          <p className="text-[11px] font-medium">Values for automatic runs</p>
+          {schema.map((p) => (
+            <label key={p.name} className="block text-[11px] text-muted-foreground">
+              {p.label || p.name}
+              {p.type === "boolean" || p.type === "enum" ? (
+                <select
+                  aria-label={`Automatic run value of ${p.name}`}
+                  className={`${hubSelectClass} mt-0.5 w-full`}
+                  value={form.values[p.name] ?? ""}
+                  onChange={(e) => change({ values: { ...form.values, [p.name]: e.target.value } }, false)}
+                >
+                  <option value="">default ({String(p.default)})</option>
+                  {(p.type === "boolean" ? ["true", "false"] : (p.options ?? [])).map((o) => (
+                    <option key={o} value={o}>
+                      {o}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  aria-label={`Automatic run value of ${p.name}`}
+                  className={`${hubInputClass} mt-0.5`}
+                  value={form.values[p.name] ?? ""}
+                  placeholder={`default ${String(p.default)}`}
+                  onChange={(e) => change({ values: { ...form.values, [p.name]: e.target.value } }, false)}
+                />
+              )}
+            </label>
+          ))}
+        </div>
+      )}
+      {formError && form.mode !== "off" && <p className="mt-1 text-[11px] text-destructive">{formError}</p>}
+
       {trigger?.enabled && (
         <div className="mt-2 space-y-0.5 text-[11px] text-muted-foreground">
-          {(trigger.kind === "interval" || trigger.kind === "daily") && trigger.nextDueAt !== undefined && <p>Next run: {formatWhen(trigger.nextDueAt)}</p>}
+          {trigger.kind !== "datasetVersion" && trigger.nextDueAt !== undefined && <p>Next run: {formatWhen(trigger.nextDueAt)}</p>}
           {trigger.kind === "datasetVersion" && <p>Runs once when the dataset gets a version that a pipeline didn&rsquo;t write.</p>}
           {trigger.lastTriggeredAt !== undefined && (
             <p>
@@ -153,30 +276,27 @@ export function ScheduleSection({ definitionId, reloadKey }: { definitionId?: st
               {trigger.lastMessage ? ` — ${trigger.lastMessage}` : ""}
             </p>
           )}
+          {trigger.lastTriggeredAt === undefined && trigger.lastMessage && <p>{trigger.lastMessage}</p>}
         </div>
       )}
+      {!trigger?.enabled && trigger?.lastMessage && <p className="mt-2 text-[11px] text-hub-warn">{trigger.lastMessage}</p>}
 
-      {mode !== "off" && (
+      {form.mode !== "off" && (
         <p className="mt-2 text-[10px] leading-snug text-muted-foreground">
-          Runs only while DLWAY is open in this browser tab &mdash; nothing runs while the browser is closed. A run that came due meanwhile happens once when you&rsquo;re back. It always runs the last
-          published version, one run at a time.
+          Runs only while DLWAY is open in this browser tab &mdash; nothing runs while the browser is closed. It always runs the last published version, one run at a time.
         </p>
       )}
-      {mode !== "off" && stale && <Callout tone="warn">This pipeline has unpublished changes. Scheduled runs use the last published version until you Publish &amp; Run.</Callout>}
+      {form.mode !== "off" && stale && <Callout tone="warn">This pipeline has unpublished changes. Automatic runs use the last published version until you Publish &amp; Run.</Callout>}
       {error && <Callout tone="danger">{error}</Callout>}
     </div>
   );
 }
 
-function watchDataset(datasetId: string): PipelineTriggerConfig {
-  // Start from the version that exists now, so nothing runs for data that was already there.
-  const current = useDatasetStore.getState().datasets[datasetId]?.currentVersionId;
-  return { kind: "datasetVersion", datasetId, enabled: true, ...(current ? { lastVersionId: current } : {}) };
-}
-
 function formatWhen(timestamp: number): string {
-  const inMinutes = Math.round((timestamp - Date.now()) / 60_000);
-  if (inMinutes <= 0) return "as soon as possible";
+  const ahead = timestamp - Date.now();
+  if (ahead <= 0) return "as soon as possible"; // it is already due: the next check starts it
+  if (ahead < 60_000) return "in under a minute";
+  const inMinutes = Math.round(ahead / 60_000);
   if (inMinutes < 60) return `in ${inMinutes} minute${inMinutes === 1 ? "" : "s"}`;
   return new Date(timestamp).toLocaleString();
 }

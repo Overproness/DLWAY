@@ -110,15 +110,24 @@ export async function planExport(selections: ExportSelection[]): Promise<ExportP
   return { entries, blobs: blobList, totalBytes };
 }
 
+/** What a bundle can carry beyond datasets — a pipeline package adds its pipeline, models and workflows. A plain .dlway
+ *  importer ignores entries and manifest fields it doesn't know. */
+export interface BundleExtras {
+  entries?: (writer: ZipWriter) => Promise<void>;
+  manifest?: Record<string, unknown>;
+  readme?: string;
+}
+
 export async function writeBundle(
   projectId: string,
   plan: ExportPlan,
   sink: ZipSink,
-  opts: { signal?: AbortSignal; onProgress?: (bytesDone: number, bytesTotal: number) => void } = {},
+  opts: { signal?: AbortSignal; onProgress?: (bytesDone: number, bytesTotal: number) => void; extras?: BundleExtras } = {},
 ): Promise<number> {
   const writer = new ZipWriter(sink);
   const encoder = new TextEncoder();
-  const manifest: BundleManifest = {
+  const manifest: BundleManifest & Record<string, unknown> = {
+    ...opts.extras?.manifest,
     format: BUNDLE_FORMAT,
     formatVersion: BUNDLE_FORMAT_VERSION,
     createdAt: Date.now(),
@@ -127,7 +136,7 @@ export async function writeBundle(
     totalBytes: plan.totalBytes,
   };
   await writer.addBytes("manifest.json", encoder.encode(JSON.stringify(manifest, null, 2)));
-  await writer.addBytes("README.txt", encoder.encode(BUNDLE_README));
+  await writer.addBytes("README.txt", encoder.encode(opts.extras?.readme ?? BUNDLE_README));
   for (const entry of plan.entries) await writer.addBytes(datasetEntryPath(entry.dataset.id), encoder.encode(JSON.stringify(entry)));
 
   let done = 0;
@@ -139,6 +148,7 @@ export async function writeBundle(
     const written = await writer.addStream(blobPath(blob.hash), file.stream(), { signal: opts.signal, onBytes: (b) => opts.onProgress?.(base + b, plan.totalBytes) });
     done += written;
   }
+  await opts.extras?.entries?.(writer);
   await writer.finish();
   return writer.bytesWritten;
 }
@@ -157,11 +167,11 @@ export function canPickSaveFile(): boolean {
 
 /** Must run inside the click handler: browsers only open pickers during a user gesture. Returns
  *  null when the user cancels the picker. */
-export async function chooseBundleTarget(suggestedName: string): Promise<BundleTarget | null> {
+export async function chooseBundleTarget(suggestedName: string, kind: { description: string; extension: string } = { description: "DLWAY bundle", extension: ".dlway" }): Promise<BundleTarget | null> {
   const w = window as SavePickerWindow;
   if (!w.showSaveFilePicker) return { kind: "download", name: suggestedName };
   try {
-    const handle = await w.showSaveFilePicker({ suggestedName, types: [{ description: "DLWAY bundle", accept: { "application/zip": [".dlway"] } }] });
+    const handle = await w.showSaveFilePicker({ suggestedName, types: [{ description: kind.description, accept: { "application/zip": [kind.extension] } }] });
     return { kind: "file", handle };
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") return null;
@@ -180,11 +190,16 @@ export async function exportToTarget(
   projectId: string,
   plan: ExportPlan,
   target: BundleTarget,
-  opts: { signal?: AbortSignal; onProgress?: (bytesDone: number, bytesTotal: number) => void } = {},
+  opts: { signal?: AbortSignal; onProgress?: (bytesDone: number, bytesTotal: number) => void; extras?: BundleExtras } = {},
 ): Promise<number> {
+  return writeToTarget(target, (sink) => writeBundle(projectId, plan, sink, opts));
+}
+
+/** Runs `write` against a target (a picked file, a folder, or an in-memory download) and returns the bytes it wrote. */
+export async function writeToTarget(target: BundleTarget, write: (sink: ZipSink) => Promise<number>): Promise<number> {
   if (target.kind === "download") {
     const chunks: Uint8Array[] = [];
-    const bytes = await writeBundle(projectId, plan, async (c) => void chunks.push(c.slice()), opts);
+    const bytes = await write(async (c) => void chunks.push(c.slice()));
     const url = URL.createObjectURL(new Blob(chunks as BlobPart[], { type: "application/zip" }));
     const a = document.createElement("a");
     a.href = url;
@@ -197,7 +212,7 @@ export async function exportToTarget(
   // FileSystemWritableFileStream is a WritableStream; a writer respects its backpressure.
   const writer = (await handle.createWritable()).getWriter();
   try {
-    const bytes = await writeBundle(projectId, plan, (c) => writer.write(c), opts);
+    const bytes = await write((c) => writer.write(c));
     await writer.close();
     return bytes;
   } catch (err) {

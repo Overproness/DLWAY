@@ -5,8 +5,8 @@
 // lib/ml/preprocessing/graph/graphUtils.ts: that module's topologicalSort operates on PrepFlow's
 // unrelated Node<PrepFlowNodeData>/Edge (@xyflow/react) types, not this module's PipelineNode/Edge.
 
-import { getOperationAdapter } from "../adapters/registry";
-import { portKindsCompatible } from "./portKinds";
+import { getOperationAdapter, portsOf } from "../adapters/registry";
+import { createKindResolver, portKindsCompatible } from "./portKinds";
 import type { OperationAdapter, PipelineNode, PipelineRevision, ValidateIssue } from "../types";
 
 export interface ValidateGraphResult {
@@ -56,13 +56,17 @@ export function validatePipelineGraph(revision: PipelineRevision): ValidateGraph
 
   // Port existence + ArtifactKind compatibility — only checkable once both endpoints' adapters
   // resolved (a missing/mismatched operation is already reported above; don't double-report).
+  // A control step's "Any" output carries whatever was wired into it, so the source's kind is resolved.
+  const kindOf = createKindResolver(nodes, edges);
   for (const edge of edges) {
     const sourceAdapter = adapterByNodeId.get(edge.sourceNodeId);
     const targetAdapter = adapterByNodeId.get(edge.targetNodeId);
     if (!sourceAdapter || !targetAdapter) continue;
 
-    const sourcePort = sourceAdapter.outputPorts.find((p) => p.name === edge.sourcePort);
-    const targetPort = targetAdapter.inputPorts.find((p) => p.name === edge.targetPort);
+    const sourceNode = nodeById.get(edge.sourceNodeId)!;
+    const targetNode = nodeById.get(edge.targetNodeId)!;
+    const sourcePort = portsOf(sourceNode.operationId, sourceNode.config)?.outputs.find((p) => p.name === edge.sourcePort);
+    const targetPort = portsOf(targetNode.operationId, targetNode.config)?.inputs.find((p) => p.name === edge.targetPort);
     if (!sourcePort) {
       issues.push({ severity: "error", message: `Node "${edge.sourceNodeId}" has no output port "${edge.sourcePort}".`, portName: edge.sourcePort });
       continue;
@@ -71,11 +75,24 @@ export function validatePipelineGraph(revision: PipelineRevision): ValidateGraph
       issues.push({ severity: "error", message: `Node "${edge.targetNodeId}" has no input port "${edge.targetPort}".`, portName: edge.targetPort });
       continue;
     }
-    if (!portKindsCompatible(sourcePort.kind, targetPort.kind)) {
+    const sourceKind = kindOf(edge.sourceNodeId, edge.sourcePort) ?? sourcePort.kind;
+    if (!portKindsCompatible(sourceKind, targetPort.kind)) {
       issues.push({
         severity: "error",
-        message: `Edge "${edge.sourceNodeId}.${edge.sourcePort}" (${sourcePort.kind}) -> "${edge.targetNodeId}.${edge.targetPort}" (${targetPort.kind}) has mismatched artifact kinds.`,
+        message: `Edge "${edge.sourceNodeId}.${edge.sourcePort}" (${sourceKind}) -> "${edge.targetNodeId}.${edge.targetPort}" (${targetPort.kind}) has mismatched artifact kinds.`,
       });
+    }
+  }
+
+  // A merge picks one of its inputs, so they must all carry the same kind of artifact.
+  for (const node of nodes) {
+    const passThrough = adapterByNodeId.get(node.id)?.control?.role === "merge" ? (adapterByNodeId.get(node.id)?.control?.passThrough ?? []) : [];
+    const kinds = edges
+      .filter((e) => e.targetNodeId === node.id && passThrough.includes(e.targetPort))
+      .map((e) => kindOf(e.sourceNodeId, e.sourcePort))
+      .filter((k): k is NonNullable<typeof k> => !!k && k !== "Any");
+    if (new Set(kinds).size > 1) {
+      issues.push({ severity: "error", message: `Node "${node.id}" merges inputs of different kinds (${[...new Set(kinds)].join(" and ")}); a merge needs them all to carry the same kind of artifact.` });
     }
   }
 
@@ -115,7 +132,7 @@ export function validatePipelineGraph(revision: PipelineRevision): ValidateGraph
     const adapter = adapterByNodeId.get(node.id);
     if (!adapter) continue;
     const incomingTargetPorts = new Set(edges.filter((e) => e.targetNodeId === node.id && e.kind === "data").map((e) => e.targetPort));
-    for (const port of adapter.inputPorts) {
+    for (const port of portsOf(node.operationId, node.config)?.inputs ?? adapter.inputPorts) {
       if (!port.required || incomingTargetPorts.has(port.name) || node.binding) continue;
       issues.push({ severity: "error", message: `Node "${node.id}" is missing a required input for port "${port.name}".`, portName: port.name });
     }

@@ -1,8 +1,8 @@
-// Running one pipeline over several values of one parameter (plan §4.3, "repeat an ML experiment").
-// A sweep is nothing special to the engine: it is the same published revision run once per value, one
-// after another, each a normal recorded run with its own parameter values — so the results land in the
-// run history and can be compared like any other runs. Steps that don't depend on the swept value are
-// reused between the runs by the ordinary result cache.
+// Running one pipeline over several values of one or more parameters (plan §4.3, "repeat an ML
+// experiment"). A sweep is nothing special to the engine: it is the same published revision run once
+// per combination of values, one after another, each a normal recorded run with its own parameter
+// values — so the results land in the run history and can be compared like any other runs. Steps that
+// don't depend on the swept values are reused between the runs by the ordinary result cache.
 
 import { coerceParameterValue } from "../parameters";
 import type { ParameterValue, PipelineParameter, PipelineRunStatus } from "../types";
@@ -13,8 +13,8 @@ export const MAX_SWEEP_RUNS = 12;
 
 export type SweepValues = { ok: true; values: ParameterValue[] } | { ok: false; message: string };
 
-/** The values a sweep tries, from what was typed: a comma- or space-separated list, each held to the
- *  parameter's own rules. Repeats are dropped, and the order typed is the order run. */
+/** The values a sweep tries for one parameter, from what was typed: a comma- or space-separated list, each
+ *  held to the parameter's own rules. Repeats are dropped, and the order typed is the order run. */
 export function parseSweepValues(parameter: PipelineParameter, text: string): SweepValues {
   const parts = text
     .split(/[,\n]+/)
@@ -34,8 +34,38 @@ export function parseSweepValues(parameter: PipelineParameter, text: string): Sw
   return { ok: true, values };
 }
 
+/** One parameter of a sweep and the values it takes. */
+export interface SweepAxis {
+  parameter: PipelineParameter;
+  values: ParameterValue[];
+}
+
+/** How many runs the axes make together: every value of one with every value of the others. */
+export function countCombinations(axes: SweepAxis[]): number {
+  return axes.length === 0 ? 0 : axes.reduce((total, axis) => total * axis.values.length, 1);
+}
+
+/** Every combination of the axes' values, in order: the first axis changes slowest. */
+export function combinations(axes: SweepAxis[]): Record<string, ParameterValue>[] {
+  let out: Record<string, ParameterValue>[] = [{}];
+  for (const axis of axes) out = out.flatMap((base) => axis.values.map((value) => ({ ...base, [axis.parameter.name]: value })));
+  return axes.length === 0 ? [] : out;
+}
+
+/** Whether these axes make a runnable sweep: distinct parameters, each with values, in total no more than the limit. */
+export function checkAxes(axes: SweepAxis[]): string | null {
+  if (axes.length === 0) return "Choose at least one parameter.";
+  const names = axes.map((a) => a.parameter.name);
+  if (new Set(names).size !== names.length) return "Each parameter can only appear once.";
+  if (axes.some((a) => a.values.length === 0)) return "Give every parameter at least one value.";
+  const total = countCombinations(axes);
+  if (total > MAX_SWEEP_RUNS) return `These values make ${total} runs; a sweep can start at most ${MAX_SWEEP_RUNS}.`;
+  return null;
+}
+
 export interface SweepRunResult {
-  value: ParameterValue;
+  /** The values this run was given for the swept parameters. */
+  values: Record<string, ParameterValue>;
   /** Absent when the run could not even start. */
   runId?: string;
   status?: PipelineRunStatus;
@@ -46,8 +76,7 @@ export interface SweepRunResult {
 export interface SweepInput {
   projectId: string;
   revisionId: string;
-  parameter: PipelineParameter;
-  values: ParameterValue[];
+  axes: SweepAxis[];
   /** Values for the pipeline's other parameters, the same in every run of the sweep. */
   fixed: Record<string, unknown>;
   reuseResults?: boolean;
@@ -64,26 +93,32 @@ export interface SweepOutcome {
 }
 
 export async function runSweep(input: SweepInput): Promise<SweepOutcome> {
+  const problem = checkAxes(input.axes);
+  if (problem) throw new Error(problem);
+
+  const plan = combinations(input.axes);
+  const names = input.axes.map((a) => a.parameter.name);
   const results: SweepRunResult[] = [];
   let stopped = false;
 
-  for (let i = 0; i < input.values.length; i++) {
+  for (let i = 0; i < plan.length; i++) {
     if (input.signal?.aborted) {
       stopped = true;
       break;
     }
-    const value = input.values[i];
+    const values = plan[i];
     input.onProgress?.(results, i);
 
     const started = await startRun({
       projectId: input.projectId,
       revisionId: input.revisionId,
       reuseResults: input.reuseResults,
-      parameterValues: { ...input.fixed, [input.parameter.name]: value },
-      triggerContext: { kind: "manual", sweep: { parameter: input.parameter.name, index: i + 1, of: input.values.length } },
+      // The swept values win over anything typed for the same parameter in `fixed`.
+      parameterValues: { ...input.fixed, ...values },
+      triggerContext: { kind: "manual", sweep: { parameters: names, index: i + 1, of: plan.length } },
     });
     if (!started.ok) {
-      results.push({ value, issues: started.issues.map((issue) => issue.message) });
+      results.push({ values, issues: started.issues.map((issue) => issue.message) });
       continue;
     }
 
@@ -91,7 +126,7 @@ export async function runSweep(input: SweepInput): Promise<SweepOutcome> {
     input.signal?.addEventListener("abort", stop, { once: true });
     const finished = await awaitRunTerminal(started.runId);
     input.signal?.removeEventListener("abort", stop);
-    results.push({ value, runId: started.runId, status: finished.status });
+    results.push({ values, runId: started.runId, status: finished.status });
     if (input.signal?.aborted) {
       stopped = true;
       break;

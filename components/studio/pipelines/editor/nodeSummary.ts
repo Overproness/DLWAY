@@ -7,6 +7,7 @@ import type { DatasetOutputPolicy } from "@/lib/pipelines/types";
 import { metricOptionFor, type GateCondition } from "@/lib/ml/qualityGate";
 import type { OperationNodeData } from "./graphMapping";
 import { operationLabel } from "@/lib/pipelines/operations/operationInfo";
+import { pipelineNameOf } from "@/lib/pipelines/operations/pipelineNames";
 
 interface SummarizableConfig {
   projectId?: string;
@@ -31,8 +32,9 @@ interface SummarizableConfig {
   // ml.trainModelGraph
   modelGraphAssetId?: string;
   modelName?: string;
-  // ml.evaluateModel
+  // ml.evaluateModel (and where a classical model is scored)
   partition?: string;
+  evaluateOn?: string;
   // ml.batchPredict
   batchSize?: number;
   onBadRows?: string;
@@ -54,10 +56,28 @@ interface SummarizableConfig {
   source?: { origin?: string; path?: string };
   params?: Record<string, unknown>;
   trust?: unknown;
+  inputNames?: string[];
+  outputNames?: string[];
+  keyColumns?: string[];
+  includeChanged?: boolean;
   // ml.exportFineTuneScript
   hfModelId?: string;
   task?: string;
   textColumn?: string;
+  // control.branch
+  condition?: { kind?: string; takeThen?: boolean; op?: string; value?: number; conditions?: GateCondition[] };
+  // control.stop
+  outcome?: string;
+  message?: string;
+  // pipeline.run
+  pipelineId?: string;
+  parameterValues?: Record<string, unknown>;
+  resultStepId?: string;
+  resultPort?: string;
+  // files.saveToFolder
+  folder?: string;
+  onExisting?: string;
+  dataFormat?: string;
   // deploy.buildPackage
   targets?: string[];
   packageName?: string;
@@ -115,6 +135,8 @@ export function summarizeNode(data: OperationNodeData, connectedPorts: string[] 
     }
     case "ml.trainModelGraph":
       return [config.modelName || nameOf(config.modelGraphAssetId) || "unknown model graph", "trains on the train partition"];
+    case "ml.trainClassical":
+      return [nameOf(config.modelGraphAssetId) || "unknown model graph", `fits on train rows, scored on ${config.evaluateOn === "val" ? "validation" : "test"} rows`, "metrics only — no model kept"];
     case "ml.evaluateModel":
       return [`Score on ${config.partition === "val" ? "validation" : "test"} rows`, "accuracy · F1 · confusion matrix, or MAE · RMSE · R²"];
     case "ml.batchPredict":
@@ -132,12 +154,42 @@ export function summarizeNode(data: OperationNodeData, connectedPorts: string[] 
       if (config.extraConstraints?.length) parts.push(`${config.extraConstraints.length} extra rule${config.extraConstraints.length === 1 ? "" : "s"}`);
       return [parts.join(" · ") || "no rules yet", config.onViolation === "warn" ? "warns and continues" : "stops the pipeline if broken"];
     }
+    case "data.newRows": {
+      const keys = config.keyColumns?.length ? `keyed on ${config.keyColumns.join(", ")}` : "whole rows compared";
+      return ["Only rows new since the last successful run", config.keyColumns?.length && config.includeChanged ? `${keys} · changed rows too` : keys, outputLine()];
+    }
+    case "data.upsertRows":
+      return ["Merge rows into a table by key", config.keyColumns?.length ? `keyed on ${config.keyColumns.join(", ")}` : "no key column yet", outputLine()];
+    case "control.branch": {
+      const c = config.condition;
+      if (c?.kind === "rowCount") return [`then if rows ${c.op} ${(c.value ?? 0).toLocaleString()}`, "otherwise the else path"];
+      if (c?.kind === "metric") {
+        const first = c.conditions?.[0];
+        const label = first ? (metricOptionFor(first.metric)?.label ?? first.metric) : "?";
+        const value = first ? (metricOptionFor(first.metric)?.fraction ? `${+(first.value * 100).toFixed(2)}%` : String(first.value)) : "?";
+        const more = (c.conditions?.length ?? 0) - 1;
+        return [first ? `then if ${label} ${first.op} ${value}` : "no condition yet", more > 0 ? `+ ${more} more condition${more === 1 ? "" : "s"}` : "otherwise the else path"];
+      }
+      return [c?.takeThen === false ? "always the else path" : "always the then path", "a fixed switch"];
+    }
+    case "pipeline.run": {
+      const name = pipelineNameOf(config.pipelineId);
+      const values = Object.keys(config.parameterValues ?? {}).length;
+      return [config.pipelineId ? (name ? `Runs "${name}"` : "Runs another pipeline") : "pick a pipeline to run", values > 0 ? `${values} parameter value${values === 1 ? "" : "s"} set` : "its published version, default parameters", config.resultStepId ? `hands on ${config.resultStepId.slice(-6)} → ${config.resultPort}` : "result not used"];
+    }
+    case "files.saveToFolder":
+      return [`into ${config.folder || "?"}/`, config.onExisting === "replace" ? "replaces files of the same name" : "keeps files already there", "in the project folder on disk"];
+    case "control.merge":
+      return ["Continues with whichever path ran"];
+    case "control.stop":
+      return [config.message || "no message yet", config.outcome === "failed" ? "ends the run as failed" : "ends the run early, as a success"];
     case "report.refreshDashboard":
       return [nameOf(config.datasetId) ?? "pick the dashboard's dataset", "checks every field, then refreshes", "the dashboard reads the new version"];
     case "code.runScript": {
       const language = config.runtime === "python" ? "Python" : "JavaScript";
       const origin = config.source?.origin === "project-file" ? `from ${config.source.path}` : "written here";
-      return [`${language} · ${origin}`, config.trust ? "trusted" : "not trusted yet — set it in the settings", outputLine()];
+      const extras = (config.inputNames?.length ?? 0) + (config.outputNames?.length ?? 0);
+      return [`${language} · ${origin}`, config.trust ? "trusted" : "not trusted yet — set it in the settings", extras > 0 ? `+${config.inputNames?.length ?? 0} in · +${config.outputNames?.length ?? 0} out` : outputLine()];
     }
     case "ml.exportFineTuneScript":
       return [config.hfModelId || "pick a model", `${config.task ?? "?"} · text in ${config.textColumn || "?"}`, "export — not run by DLWAY"];

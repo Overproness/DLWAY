@@ -55,14 +55,23 @@ export function classificationMetrics(actual: number[], predicted: number[], cla
   if (actual.length !== predicted.length) throw new Error("classificationMetrics: actual and predicted differ in length.");
   const k = classNames.length;
   const confusion = Array.from({ length: k }, () => new Array<number>(k).fill(0));
-  let correct = 0;
   for (let i = 0; i < actual.length; i++) {
     const a = actual[i];
     const p = predicted[i];
     if (!(a >= 0 && a < k && p >= 0 && p < k)) throw new Error(`classificationMetrics: class index out of range at row ${i}.`);
     confusion[a][p]++;
-    if (a === p) correct++;
   }
+  return classificationMetricsFromConfusion(confusion, classNames);
+}
+
+/** The same metrics from a finished confusion matrix — `confusion[actual][predicted]`, in `classNames` order — for
+ *  a model that reports its matrix rather than its predictions. */
+export function classificationMetricsFromConfusion(confusion: number[][], classNames: string[]): ClassificationMetrics {
+  const k = classNames.length;
+  if (confusion.length !== k || confusion.some((row) => row.length !== k)) throw new Error("classificationMetricsFromConfusion: the matrix must be square, one row and column per class.");
+  if (confusion.some((row) => row.some((n) => !Number.isFinite(n) || n < 0))) throw new Error("classificationMetricsFromConfusion: counts must be non-negative numbers.");
+  const total = confusion.reduce((sum, row) => sum + row.reduce((s, n) => s + n, 0), 0);
+  const correct = confusion.reduce((sum, row, c) => sum + row[c], 0);
 
   const perClass: ClassMetricRow[] = classNames.map((label, c) => {
     const support = confusion[c].reduce((sum, n) => sum + n, 0);
@@ -80,8 +89,8 @@ export function classificationMetrics(actual: number[], predicted: number[], cla
 
   return {
     kind: "classification",
-    total: actual.length,
-    accuracy: actual.length === 0 ? null : correct / actual.length,
+    total,
+    accuracy: total === 0 ? null : correct / total,
     perClass,
     macro: { precision: mean((r) => r.precision), recall: mean((r) => r.recall), f1: mean((r) => r.f1) },
     weighted: { precision: weightedMean((r) => r.precision), recall: weightedMean((r) => r.recall), f1: weightedMean((r) => r.f1) },

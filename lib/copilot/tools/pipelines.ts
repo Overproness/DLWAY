@@ -52,6 +52,7 @@ function stepView(node: PipelineNode) {
     config,
     ...(node.parameterBindings && Object.keys(node.parameterBindings).length > 0 ? { takesFromParameters: node.parameterBindings } : {}),
     ...(node.timeoutMs !== undefined ? { timeLimitMinutes: +(node.timeoutMs / 60_000).toFixed(2) } : {}),
+    ...(node.retryPolicy !== undefined ? { maxAttempts: node.retryPolicy.maxAttempts } : {}),
   };
 }
 
@@ -227,6 +228,7 @@ const OPERATION_ASSET_HINT: Record<string, string> = {
   "ml.readFitted": 'Give it as { "asset": { "type": "fittedPreprocessing", "id": "<id>" } }.',
   "ml.readModel": 'Give it as { "asset": { "type": "modelArtifact", "id": "<model id>" } }.',
   "ml.trainModelGraph": 'Give it as { "asset": { "type": "modelGraph", "id": "<model graph id>" } }.',
+  "ml.trainClassical": 'Give it as { "asset": { "type": "modelGraph", "id": "<id of a graph built around a classical-ML node>" } } — dropping such a graph makes this step, not a neural-network training step. It scores the model (metrics only).',
 };
 
 export const pipelinesOperationsTool: ToolModule = {
@@ -455,6 +457,7 @@ export const pipelinesSaveDraftTool: ToolModule = {
         ...(bindings && Object.keys(bindings).length > 0 ? { parameterBindings: bindings } : {}),
         // A time limit a person set on the same step is kept (the Copilot can't set one).
         ...(before?.operationId === operationId && before.timeoutMs !== undefined ? { timeoutMs: before.timeoutMs } : {}),
+        ...(before?.operationId === operationId && before.retryPolicy !== undefined ? { retryPolicy: before.retryPolicy } : {}),
         inputs: [],
         outputs: [],
       });
@@ -468,8 +471,9 @@ export const pipelinesSaveDraftTool: ToolModule = {
         problems.push(`Connection ${c.from} → ${c.to}: ${!source ? `"${c.from}"` : `"${c.to}"`} isn't one of the steps that could be built.`);
         continue;
       }
-      const outs = getOperationAdapter(source.operationId)!.outputPorts;
-      const ins = getOperationAdapter(target.operationId)!.inputPorts;
+      const { portsOf } = await import("@/lib/pipelines/adapters/registry");
+      const outs = portsOf(source.operationId, source.config)?.outputs ?? [];
+      const ins = portsOf(target.operationId, target.config)?.inputs ?? [];
       const fromPort = c.fromPort ?? (outs.length === 1 ? outs[0].name : undefined);
       const toPort = c.toPort ?? (ins.length === 1 ? ins[0].name : undefined);
       if (!fromPort) {

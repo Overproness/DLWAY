@@ -15,10 +15,11 @@ import type { EngineHandle } from "@/lib/dataHub/engine/types";
 import type { TfjsWorkerLike } from "@/lib/runtime/tfjsClient";
 import { columnOf, frameToRecords, isMissing, loadVersionFrame, ML_MAX_ROWS } from "../assets/loadVersionFrame";
 import { checkNumericFeatures } from "../ml/trainingPlan";
-import { runInTfjsWorker, TfjsRunCancelled } from "../ml/tfjsRun";
+import { isTransientTfjsFailure, runInTfjsWorker, TfjsRunCancelled } from "../ml/tfjsRun";
 import { createThrottle } from "../ml/throttle";
 import { fineTuneModelAdapterConfigSchema } from "../schemas";
 import type { ArtifactReference, ExecuteContext, ExecuteResult, OperationAdapter, ValidateResult } from "../types";
+import { operationLabel } from "@/lib/pipelines/operations/operationInfo";
 
 export interface FineTuneModelAdapterConfig {
   projectId: string;
@@ -70,7 +71,7 @@ export const fineTuneModelAdapter: OperationAdapter<FineTuneModelAdapterConfig> 
     cancellation: true,
     resume: false,
     batching: false,
-    retries: false,
+    retries: true,
     samplePreview: false,
     deterministicCaching: false,
     fitApplyModes: false,
@@ -86,7 +87,7 @@ export const fineTuneModelAdapter: OperationAdapter<FineTuneModelAdapterConfig> 
 
   async execute(ctx: ExecuteContext<FineTuneModelAdapterConfig>): Promise<ExecuteResult> {
     const { config } = ctx;
-    const fail = (reason: string): ExecuteResult => ({ ok: false, outputs: {}, diagnostics: [], reason });
+    const fail = (reason: string, transient = false): ExecuteResult => ({ ok: false, outputs: {}, diagnostics: [], reason, ...(transient ? { transient: true } : {}) });
     const engine = ctx.runtimeServices?.engine as EngineHandle | undefined;
     if (!engine) return fail("fineTuneModelAdapter requires ctx.runtimeServices.engine (an EngineHandle).");
 
@@ -191,6 +192,8 @@ export const fineTuneModelAdapter: OperationAdapter<FineTuneModelAdapterConfig> 
         captureModelArtifacts: true,
         signal: ctx.cancellationSignal,
         workerFactory: ctx.runtimeServices?.tfjsWorkerFactory as (() => TfjsWorkerLike) | undefined,
+        label: operationLabel("ml.fineTuneModel"),
+        onWaiting: (message) => ctx.onProgress?.(null, message),
         onMetrics: (metrics) => {
           if (!isFineTuneEpoch(metrics)) return;
           result.lastEpoch = metrics;
@@ -206,7 +209,7 @@ export const fineTuneModelAdapter: OperationAdapter<FineTuneModelAdapterConfig> 
       });
     } catch (err) {
       if (err instanceof TfjsRunCancelled) return fail("Cancelled.");
-      return fail(`Fine-tuning failed: ${err instanceof Error ? err.message : String(err)}`);
+      return fail(`Fine-tuning failed: ${err instanceof Error ? err.message : String(err)}`, isTransientTfjsFailure(err));
     }
     if (!result.artifact) return fail("Fine-tuning finished without producing a model — the script never saved one.");
 

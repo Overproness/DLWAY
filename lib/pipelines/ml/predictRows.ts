@@ -37,6 +37,10 @@ export interface PredictRowsInput {
   /** Called as batches arrive with how many rows are predicted so far. */
   onProgress?: (done: number, total: number) => void;
   onOutput?: (text: string, level?: string) => void;
+  /** Said while waiting for another TF.js run to finish. */
+  onWaiting?: (message: string) => void;
+  /** Names this step for whoever it makes wait. */
+  label?: string;
 }
 
 /** Resolves to one output row per input row. Rejects with the script's error, or TfjsRunCancelled. */
@@ -50,6 +54,8 @@ export async function predictRows(input: PredictRowsInput): Promise<number[][]> 
     signal: input.signal,
     workerFactory: input.workerFactory,
     onOutput: input.onOutput,
+    onWaiting: input.onWaiting,
+    label: input.label,
     onMetrics: (payload) => {
       const p = payload as { kind?: string; offset?: number; predictions?: number[][] };
       if (p?.kind !== "predictions" || !Array.isArray(p.predictions)) return;
