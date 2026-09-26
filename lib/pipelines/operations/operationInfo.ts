@@ -8,6 +8,7 @@ export const OPERATION_LABELS: Record<string, string> = {
   "ml.readModel": "Use Model",
   "ml.splitDataset": "Split Dataset",
   "ml.trainModelGraph": "Train Model",
+  "ml.trainClassical": "Train Classical Model",
   "ml.evaluateModel": "Evaluate Model",
   "ml.batchPredict": "Batch Predict",
   "ml.fitPreprocessing": "Fit Preprocessing",
@@ -20,6 +21,13 @@ export const OPERATION_LABELS: Record<string, string> = {
   "code.runScript": "Run Code",
   "report.refreshDashboard": "Refresh Dashboard",
   "data.validateDataset": "Validate Data",
+  "data.newRows": "New Rows",
+  "data.upsertRows": "Upsert Rows",
+  "control.branch": "Branch",
+  "control.merge": "Merge",
+  "control.stop": "Stop",
+  "files.saveToFolder": "Save Files",
+  "pipeline.run": "Run Pipeline",
 };
 
 export function operationLabel(operationId: string): string {
@@ -43,4 +51,12 @@ export const PORT_LABELS: Record<string, string> = {
   files: "files",
   snapshot: "snapshot",
   report: "report",
+  value: "route",
+  check: "test",
+  then: "then",
+  else: "else",
+  a: "first",
+  b: "second",
+  after: "after",
+  result: "result",
 };

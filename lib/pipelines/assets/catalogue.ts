@@ -36,7 +36,7 @@ const TYPE_BUCKET: Record<ProjectAssetType, AssetCatalogueBucket> = {
   visualPage: "unsupported-no-adapter-yet",
   visualTile: "unsupported-no-adapter-yet",
   // A saved Model Builder graph is a training recipe: ml.trainModelGraph trains it (tabular
-  // neural-network graphs; the adapter refuses other kinds with a message).
+  // neural-network graphs) and ml.trainClassical scores a classical-ML one; each refuses the other's kind with a message.
   modelGraph: "reusable-executable",
   generatedCode: "unsupported-no-adapter-yet",
   // A trained model kept in browser storage becomes a ml.readModel source node; one saved only on disk

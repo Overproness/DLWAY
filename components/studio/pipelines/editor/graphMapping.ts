@@ -16,6 +16,8 @@ export interface OperationNodeData extends Record<string, unknown> {
   parameterBindings?: Record<string, string>;
   /** How long the step may run before it is stopped (only steps that can be interrupted have one). */
   timeoutMs?: number;
+  /** How many times the step is tried when it fails to start (only steps that support retries). */
+  retryPolicy?: PipelineNode["retryPolicy"];
 }
 
 const COLUMN_WIDTH = 260;
@@ -73,7 +75,7 @@ export function toFlowGraph(
       id: node.id,
       type: "operation",
       position: layout?.[node.id] ?? { x: depth * COLUMN_WIDTH, y: row * ROW_HEIGHT },
-      data: { operationId: node.operationId, operationVersion: node.operationVersion, config: node.config, binding: node.binding, parameterBindings: node.parameterBindings, timeoutMs: node.timeoutMs },
+      data: { operationId: node.operationId, operationVersion: node.operationVersion, config: node.config, binding: node.binding, parameterBindings: node.parameterBindings, timeoutMs: node.timeoutMs, retryPolicy: node.retryPolicy },
     };
   });
   const flowEdges: Edge[] = edges.map((e, i) => ({
@@ -98,6 +100,7 @@ export function toPipelineGraph(nodes: Node<OperationNodeData>[], edges: Edge[])
     binding: n.data.binding,
     ...(n.data.parameterBindings && Object.keys(n.data.parameterBindings).length > 0 ? { parameterBindings: n.data.parameterBindings } : {}),
     ...(n.data.timeoutMs !== undefined ? { timeoutMs: n.data.timeoutMs } : {}),
+    ...(n.data.retryPolicy !== undefined ? { retryPolicy: n.data.retryPolicy } : {}),
     config: n.data.config,
     // Port names come from the adapter's own registered inputPorts/outputPorts (looked up by
     // operationId) at validate/run time, not duplicated here.

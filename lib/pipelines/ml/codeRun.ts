@@ -24,6 +24,10 @@ export class CodeRunCancelled extends Error {
   }
 }
 
+type Rows = Record<string, unknown>[];
+/** What a script hands back: rows, or — for a step with several outputs — an object of rows by output name. */
+export type CodeResult = Rows | Record<string, unknown>;
+
 export interface CodeRunInput {
   runtime: CodeRuntime;
   /** The complete script to run (any preamble already added). */
@@ -32,7 +36,8 @@ export interface CodeRunInput {
   filename?: string;
   /** Local files a JavaScript script may `require()`, by project path. */
   files?: Record<string, string>;
-  rows: Record<string, unknown>[];
+  /** The rows the script reads, or several tables by input name (the step has extra inputs). */
+  rows: Rows | Record<string, Rows>;
   timeoutMs: number;
   signal?: AbortSignal;
   /** Test seam: supply an in-memory worker instead of the real one. */
@@ -60,7 +65,7 @@ function levelOf(text: string): "info" | "warn" | "error" {
 }
 
 /** Resolves to the rows the script produced. Rejects with the script's own error, a timeout message, or CodeRunCancelled. */
-export function runCodeInWorker(input: CodeRunInput): Promise<Record<string, unknown>[]> {
+export function runCodeInWorker(input: CodeRunInput): Promise<CodeResult> {
   if (input.signal?.aborted) return Promise.reject(new CodeRunCancelled());
 
   return new Promise((resolve, reject) => {
@@ -68,7 +73,7 @@ export function runCodeInWorker(input: CodeRunInput): Promise<Record<string, unk
     const id = `code-${Math.random().toString(36).slice(2, 10)}`;
     let settled = false;
     let started = false;
-    let result: Record<string, unknown>[] | null = null;
+    let result: CodeResult | null = null;
     let errorText: string | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -115,7 +120,7 @@ export function runCodeInWorker(input: CodeRunInput): Promise<Record<string, unk
           return;
         case "result":
         case "data-result":
-          if (m.id === id) result = Array.isArray(m.data) ? (m.data as Record<string, unknown>[]) : [];
+          if (m.id === id) result = Array.isArray(m.data) ? (m.data as Rows) : m.data !== null && typeof m.data === "object" ? (m.data as Record<string, unknown>) : [];
           return;
         case "error":
           // Python's stderr lines carry no run id; a script error always does.

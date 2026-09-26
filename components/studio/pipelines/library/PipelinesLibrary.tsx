@@ -9,6 +9,7 @@ import { describeTrigger } from "@/lib/pipelines/triggers";
 import type { PipelineDefinition, PipelineRun, PipelineRunStatus } from "@/lib/pipelines/types";
 import { cn } from "@/lib/utils";
 import { CleanUpHistoryButton, PipelineActions } from "./PipelineActions";
+import { FolderMirrorButton } from "./FolderMirrorDialog";
 import { ImportPipelineButton } from "./PortabilityActions";
 
 const STATUS_TONE: Record<PipelineRunStatus, "accent" | "neutral" | "success" | "warn" | "danger"> = {
@@ -112,6 +113,7 @@ export function PipelinesLibrary({ projectId, onOpen }: PipelinesLibraryProps) {
           />
         </label>
         <ImportPipelineButton projectId={projectId} onImported={() => setReloadKey((k) => k + 1)} onOpen={onOpen} />
+        <FolderMirrorButton projectId={projectId} onChanged={() => setReloadKey((k) => k + 1)} />
         <CleanUpHistoryButton projectId={projectId} onChanged={() => setReloadKey((k) => k + 1)} />
         <HubButton variant="gradient" size="md" onClick={() => onOpen()} className="px-3.5 py-1.5 text-[12.5px]">
           ＋ New pipeline

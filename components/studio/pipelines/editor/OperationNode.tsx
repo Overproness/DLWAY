@@ -2,7 +2,7 @@
 import { memo } from "react";
 import { Handle, Position, useNodeConnections, type NodeProps } from "@xyflow/react";
 import { Settings2, SlidersHorizontal, Timer } from "lucide-react";
-import { getOperationAdapter } from "@/lib/pipelines/adapters/registry";
+import { getOperationAdapter, portsOf } from "@/lib/pipelines/adapters/registry";
 import type { OperationNodeData } from "./graphMapping";
 import { operationLabel, PORT_LABELS } from "@/lib/pipelines/operations/operationInfo";
 import { summarizeNode } from "./nodeSummary";
@@ -27,9 +27,10 @@ export const OperationNode = memo(function OperationNode({ data, selected }: Ope
   const unknown = !adapter;
   const connectedPorts = useNodeConnections({ handleType: "target" }).map((c) => c.targetHandle ?? "primary");
   const summaryLines = summarizeNode(data, connectedPorts);
-  const inputPorts = adapter?.inputPorts ?? [];
+  const ports = portsOf(data.operationId, data.config);
+  const inputPorts = ports?.inputs ?? [];
   const labelPorts = inputPorts.length > 1;
-  const outputPorts = adapter?.outputPorts ?? [];
+  const outputPorts = ports?.outputs ?? [];
   const labelOutputs = outputPorts.length > 1;
   const boundCount = Object.keys(data.parameterBindings ?? {}).length;
 

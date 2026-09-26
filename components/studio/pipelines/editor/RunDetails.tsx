@@ -10,6 +10,7 @@ import type { NodeRun, NodeRunStatus, ParameterValue, PipelineNode, PipelineRevi
 import type { ClassificationMetrics, RegressionMetrics } from "@/lib/ml/metrics";
 import { operationLabel } from "@/lib/pipelines/operations/operationInfo";
 import { humanizeNodeIds, nodeDisplayNames, summarizeNode } from "./nodeSummary";
+import { nestedTriggerOf } from "@/lib/pipelines/adapters/runPipelineAdapter";
 import { requestOpenView } from "@/lib/studioNavigation";
 import { buildBundleZip, describeBundle, readBundleFile, type ExportBundleFile } from "@/lib/ml/exportBundles";
 import { getAsset } from "@/lib/project-store";
@@ -85,14 +86,21 @@ export function RunDetails({ run, live }: RunDetailsProps) {
   const runByNode = new Map(loaded.nodeRuns.map((n) => [n.nodeId, n]));
   const order = executionOrder(loaded.revision, loaded.nodeRuns);
   const startedFrom = (run.triggerContext as { fromNodeId?: string } | undefined)?.fromNodeId;
-  const sweep = (run.triggerContext as { sweep?: { parameter: string; index: number; of: number } } | undefined)?.sweep;
+  // Older sweeps recorded a single `parameter`; newer ones list `parameters`.
+  const sweep = (run.triggerContext as { sweep?: { parameter?: string; parameters?: string[]; index: number; of: number } } | undefined)?.sweep;
+  const swept = sweep ? (sweep.parameters ?? (sweep.parameter ? [sweep.parameter] : [])) : [];
   const names = nodeDisplayNames(steps.map((n) => ({ id: n.id, data: { operationId: n.operationId, operationVersion: n.operationVersion, config: n.config } })));
 
   return (
     <div className="mt-1.5 space-y-1.5 border-t border-border/60 pt-2">
       {sweep && (
         <p className="text-[10px] leading-snug text-muted-foreground" data-testid="run-sweep">
-          Sweep run {sweep.index} of {sweep.of}: {sweep.parameter} = {String(run.parameterValues?.[sweep.parameter])}
+          Sweep run {sweep.index} of {sweep.of}: {swept.map((name) => `${name} = ${String(run.parameterValues?.[name])}`).join(", ")}
+        </p>
+      )}
+      {nestedTriggerOf(run) && (
+        <p className="text-[10px] leading-snug text-muted-foreground" data-testid="run-nested">
+          Run by another pipeline{nestedTriggerOf(run)?.parentName ? `: "${nestedTriggerOf(run)?.parentName}"` : ""}.
         </p>
       )}
       {startedFrom && (
@@ -105,7 +113,7 @@ export function RunDetails({ run, live }: RunDetailsProps) {
           Parameters: {parameterEntries.map(([name, value]) => `${name} = ${String(value)}`).join(" · ")}
         </p>
       )}
-      {run.failureSummary && <p className={`text-[11px] leading-snug ${run.status === "gated" || run.status === "succeeded_with_warnings" ? "text-hub-warn" : "text-hub-danger"}`}>{humanizeNodeIds(run.failureSummary, names)}</p>}
+      {run.failureSummary && <p className={`text-[11px] leading-snug ${run.status === "gated" || run.status === "succeeded_with_warnings" ? "text-hub-warn" : run.status === "succeeded" ? "text-muted-foreground" : "text-hub-danger"}`}>{humanizeNodeIds(run.failureSummary, names)}</p>}
       {order.map((nodeId, index) => {
         const nodeRun = runByNode.get(nodeId);
         if (!nodeRun) return null;
@@ -131,7 +139,10 @@ function NodeRow({ index, projectId, node, nodeRun, names }: { index: number; pr
           {index}. {label}
           {summary && <span className="font-normal text-muted-foreground"> · {summary}</span>}
         </span>
-        <span className="shrink-0 text-[10px] capitalize text-muted-foreground">{nodeRun.status.replace(/_/g, " ")}</span>
+        <span className="shrink-0 text-[10px] capitalize text-muted-foreground">
+          {nodeRun.status.replace(/_/g, " ")}
+          {nodeRun.attempt > 1 && ` · attempt ${nodeRun.attempt}`}
+        </span>
       </div>
       {duration && <p className="ml-3.5 text-[10px] text-muted-foreground">{duration}</p>}
 
@@ -149,6 +160,8 @@ function NodeRow({ index, projectId, node, nodeRun, names }: { index: number; pr
       {nodeRun.errorMessage && nodeRun.status !== "succeeded" && (
         <p className={`ml-3.5 mt-1 text-[11px] leading-snug ${nodeRun.status === "skipped" ? "text-hub-warn" : nodeRun.status === "cached" ? "text-muted-foreground" : "text-hub-danger"}`}>{humanizeNodeIds(nodeRun.errorMessage, names)}</p>
       )}
+
+      {nodeRun.note && <p className="ml-3.5 mt-1 text-[10px] leading-snug text-muted-foreground">{humanizeNodeIds(nodeRun.note, names)}</p>}
 
       {nodeRun.warnings?.map((warning, i) => (
         <p key={i} className="ml-3.5 mt-1 text-[11px] leading-snug text-hub-warn">

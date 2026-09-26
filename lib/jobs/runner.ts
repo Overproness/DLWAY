@@ -119,7 +119,7 @@ async function runJob(job: Job): Promise<void> {
     } else {
       useJobStore.getState().updateJob(job.id, {
         state: "failed",
-        error: { message: err instanceof Error ? err.message : String(err), retryable: isRetryableKind(job.kind) },
+        error: { message: err instanceof Error ? err.message : String(err), retryable: isRetryableKind(job.kind), ...((err as { transient?: boolean } | null)?.transient === true ? { transient: true } : {}) },
       });
     }
   } finally {

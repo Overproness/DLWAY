@@ -11,7 +11,7 @@ import { dataFrameToCsv } from "@/lib/dataHub/transform/dataFrameToCsv";
 import { putBlob } from "@/lib/dataHub/storage/opfs";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { recordLineage } from "@/lib/project-store";
-import { stampPipelineCommit, type PipelineCommit } from "./commitProvenance";
+import { findStepOutputs, stampPipelineCommit, type PipelineCommit } from "./commitProvenance";
 import type { DataFrame } from "@/lib/ml/preprocessing/types";
 import type { DatasetAsset, DatasetVersion } from "@/lib/dataHub/model/types";
 import { ensureDatasetStoreLoaded } from "./ensureDatasetStoreLoaded";
@@ -30,7 +30,26 @@ export interface PublishDataFrameAsVersionInput {
   commit?: PipelineCommit;
 }
 
+/** The version this run's step already committed to this dataset, if any. */
+async function versionAlreadyCommitted(projectId: string, datasetId: string, commit: PipelineCommit): Promise<DatasetVersion | undefined> {
+  await ensureDatasetStoreLoaded(projectId);
+  const versions = useDatasetStore.getState().versions;
+  for (const asset of findStepOutputs(projectId, commit.runId, commit.nodeId)) {
+    if (asset.type !== "datasetVersion" || asset.metadata?.datasetId !== datasetId) continue;
+    const version = versions[asset.id];
+    if (version) return version;
+  }
+  return undefined;
+}
+
 export async function publishDataFrameAsVersion(input: PublishDataFrameAsVersionInput): Promise<DatasetVersion> {
+  // A step commits its output exactly once per run: if this run and step already wrote a version to this dataset — an
+  // attempt that wrote and then failed, or a step executed twice after a session takeover — that version is the result.
+  // A second attempt must never leave a second copy of the same output behind.
+  if (input.commit) {
+    const already = await versionAlreadyCommitted(input.projectId, input.datasetId, input.commit);
+    if (already) return already;
+  }
   const fileName = "data.csv";
   const contentType = "text/csv";
   const bytes = new TextEncoder().encode(dataFrameToCsv(input.df));

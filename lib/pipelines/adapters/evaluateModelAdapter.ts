@@ -14,9 +14,10 @@ import type { EngineHandle } from "@/lib/dataHub/engine/types";
 import type { TfjsWorkerLike } from "@/lib/runtime/tfjsClient";
 import { columnOf, isMissing, loadVersionFrame, ML_MAX_ROWS } from "../assets/loadVersionFrame";
 import { predictRows } from "../ml/predictRows";
-import { TfjsRunCancelled } from "../ml/tfjsRun";
+import { isTransientTfjsFailure, TfjsRunCancelled } from "../ml/tfjsRun";
 import { evaluateModelAdapterConfigSchema } from "../schemas";
 import type { ArtifactReference, ExecuteContext, ExecuteResult, OperationAdapter, ValidateResult } from "../types";
+import { operationLabel } from "@/lib/pipelines/operations/operationInfo";
 
 export interface EvaluateModelAdapterConfig {
   projectId: string;
@@ -41,7 +42,7 @@ export const evaluateModelAdapter: OperationAdapter<EvaluateModelAdapterConfig> 
     cancellation: true,
     resume: false,
     batching: false,
-    retries: false,
+    retries: true,
     samplePreview: false,
     deterministicCaching: false,
     fitApplyModes: false,
@@ -57,7 +58,7 @@ export const evaluateModelAdapter: OperationAdapter<EvaluateModelAdapterConfig> 
 
   async execute(ctx: ExecuteContext<EvaluateModelAdapterConfig>): Promise<ExecuteResult> {
     const { config } = ctx;
-    const fail = (reason: string): ExecuteResult => ({ ok: false, outputs: {}, diagnostics: [], reason });
+    const fail = (reason: string, transient = false): ExecuteResult => ({ ok: false, outputs: {}, diagnostics: [], reason, ...(transient ? { transient: true } : {}) });
     const engine = ctx.runtimeServices?.engine as EngineHandle | undefined;
     if (!engine) return fail("evaluateModelAdapter requires ctx.runtimeServices.engine (an EngineHandle).");
 
@@ -128,12 +129,14 @@ export const evaluateModelAdapter: OperationAdapter<EvaluateModelAdapterConfig> 
         features: scored.map((r) => r.features),
         signal: ctx.cancellationSignal,
         workerFactory: ctx.runtimeServices?.tfjsWorkerFactory as (() => TfjsWorkerLike) | undefined,
+        label: operationLabel("ml.evaluateModel"),
+        onWaiting: (message) => ctx.onProgress?.(null, message),
         onProgress: (done, total) => ctx.onProgress?.(done / total, `Predicted ${done.toLocaleString()} of ${total.toLocaleString()} row(s)`),
         onOutput: (text, level) => ctx.onLog?.(level === "error" ? "error" : level === "warn" ? "warn" : "info", text),
       });
     } catch (err) {
       if (err instanceof TfjsRunCancelled) return fail("Cancelled.");
-      return fail(`Prediction failed: ${err instanceof Error ? err.message : String(err)}`);
+      return fail(`Prediction failed: ${err instanceof Error ? err.message : String(err)}`, isTransientTfjsFailure(err));
     }
 
     // ── The metrics ──────────────────────────────────────────────────────────

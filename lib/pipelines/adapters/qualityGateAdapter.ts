@@ -15,13 +15,13 @@ export interface QualityGateAdapterConfig {
   conditions: GateCondition[];
 }
 
-interface LoadedEvaluation {
+export interface LoadedEvaluation {
   asset: ProjectAsset;
   metrics: ClassificationMetrics | RegressionMetrics;
   cohort: EvaluationCohort;
 }
 
-function loadEvaluation(projectId: string, ref: ArtifactReference | undefined, label: string): { ok: true; value: LoadedEvaluation } | { ok: false; message: string } {
+export function loadEvaluation(projectId: string, ref: ArtifactReference | undefined, label: string): { ok: true; value: LoadedEvaluation } | { ok: false; message: string } {
   const asset = ref?.assetId ? getAsset(ref.assetId, projectId) : null;
   if (!asset) return { ok: false, message: `The "${label}" input isn't connected to a step that produced metrics.` };
   const metrics = asset.metadata?.metrics as ClassificationMetrics | RegressionMetrics | undefined;

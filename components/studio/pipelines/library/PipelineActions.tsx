@@ -1,12 +1,12 @@
 "use client";
 import { useState } from "react";
 import { toast } from "sonner";
-import { Copy, Download, FileJson, MoreHorizontal, Trash2 } from "lucide-react";
+import { Copy, Download, FileJson, MoreHorizontal, Package, Trash2 } from "lucide-react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { deleteDefinition, duplicateDefinition } from "@/lib/pipelines/definitions/revisionStore";
 import type { PipelineDefinition } from "@/lib/pipelines/types";
-import { DefinitionDialog, exportPipeline } from "./PortabilityActions";
+import { DefinitionDialog, PackageDialog, exportPipeline } from "./PortabilityActions";
 
 interface PipelineActionsProps {
   definition: PipelineDefinition;
@@ -18,6 +18,7 @@ interface PipelineActionsProps {
 export function PipelineActions({ definition, onChanged }: PipelineActionsProps) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [viewing, setViewing] = useState(false);
+  const [packaging, setPackaging] = useState(false);
 
   const duplicate = async () => {
     const copy = await duplicateDefinition(definition.id, `${definition.name} (copy)`);
@@ -51,6 +52,9 @@ export function PipelineActions({ definition, onChanged }: PipelineActionsProps)
           <DropdownMenuItem onSelect={() => void exportPipeline(definition)}>
             <Download className="mr-2 h-3.5 w-3.5" /> Export…
           </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setPackaging(true)}>
+            <Package className="mr-2 h-3.5 w-3.5" /> Export package…
+          </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setConfirmDelete(true)}>
             <Trash2 className="mr-2 h-3.5 w-3.5" /> Delete…
@@ -59,6 +63,7 @@ export function PipelineActions({ definition, onChanged }: PipelineActionsProps)
       </DropdownMenu>
 
       <DefinitionDialog definition={definition} open={viewing} onOpenChange={setViewing} />
+      <PackageDialog definition={definition} open={packaging} onOpenChange={setPackaging} />
 
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <AlertDialogContent>

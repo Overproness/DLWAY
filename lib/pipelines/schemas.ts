@@ -3,6 +3,7 @@
 // route.ts's z.record(z.string(), z.unknown()) two-arg form).
 
 import { z } from "zod";
+import { parseFolderPath } from "./portability/folderPath";
 
 export const datasetVersionPolicySchema = z.discriminatedUnion("policy", [
   z.object({ policy: z.literal("pinned"), versionId: z.string().min(1) }),
@@ -86,6 +87,16 @@ export const trainModelGraphAdapterConfigSchema = z.object({
 
 export type TrainModelGraphAdapterConfigInput = z.infer<typeof trainModelGraphAdapterConfigSchema>;
 
+export const trainClassicalAdapterConfigSchema = z.object({
+  projectId: z.string().min(1),
+  /** The Model Builder graph (a `modelGraph` asset) holding one classical-ML node. */
+  modelGraphAssetId: z.string().min(1),
+  /** The partition it is scored on; the "train" rows fit it. */
+  evaluateOn: z.enum(["test", "val"]),
+});
+
+export type TrainClassicalAdapterConfigInput = z.infer<typeof trainClassicalAdapterConfigSchema>;
+
 export const evaluateModelAdapterConfigSchema = z.object({
   projectId: z.string().min(1),
   partition: z.enum(["test", "val"]),
@@ -132,6 +143,60 @@ export const qualityGateAdapterConfigSchema = z.object({
 });
 
 export type QualityGateAdapterConfigInput = z.infer<typeof qualityGateAdapterConfigSchema>;
+
+// Control flow: a branch sends what it was given down its "then" or its "else" output, chosen by one condition.
+export const branchConditionSchema = z.discriminatedUnion("kind", [
+  // Metrics of an evaluation, compared with fixed thresholds (a baseline comparison belongs to a quality gate).
+  z.object({ kind: z.literal("metric"), conditions: z.array(gateConditionSchema.extend({ against: z.literal("threshold") })).min(1, "Add at least one condition.").max(20) }),
+  z.object({ kind: z.literal("rowCount"), op: z.enum([">=", ">", "<=", "<", "==", "!="]), value: z.number().int().min(0) }),
+  // A fixed choice; bind it to a yes/no pipeline parameter to make it something a run can decide.
+  z.object({ kind: z.literal("switch"), takeThen: z.boolean() }),
+]);
+
+export const branchAdapterConfigSchema = z.object({
+  projectId: z.string().min(1),
+  condition: branchConditionSchema,
+});
+
+export type BranchAdapterConfigInput = z.infer<typeof branchAdapterConfigSchema>;
+
+export const mergeAdapterConfigSchema = z.object({ projectId: z.string().min(1) });
+
+export const stopAdapterConfigSchema = z.object({
+  projectId: z.string().min(1),
+  outcome: z.enum(["succeeded", "failed"]),
+  message: z.string().trim().min(1, "Say why the run stops here.").max(300),
+});
+
+export type StopAdapterConfigInput = z.infer<typeof stopAdapterConfigSchema>;
+
+export const saveFilesAdapterConfigSchema = z.object({
+  projectId: z.string().min(1),
+  folder: z
+    .string()
+    .max(400)
+    .superRefine((value, ctx) => {
+      const parsed = parseFolderPath(value);
+      if (!parsed.ok) ctx.addIssue({ code: "custom", message: parsed.message });
+      else if (parsed.segments.length === 0) ctx.addIssue({ code: "custom", message: "Give a folder inside the project folder, such as pipeline-output." });
+    }),
+  onExisting: z.enum(["rename", "replace"]),
+  dataFormat: z.enum(["original", "csv"]),
+});
+
+export type SaveFilesAdapterConfigInput = z.infer<typeof saveFilesAdapterConfigSchema>;
+
+export const runPipelineAdapterConfigSchema = z
+  .object({
+    projectId: z.string().min(1),
+    pipelineId: z.string().trim().min(1, "Pick the pipeline to run."),
+    parameterValues: z.record(z.string().min(1), z.union([z.string(), z.number().finite(), z.boolean()])).optional(),
+    resultStepId: z.string().min(1).optional(),
+    resultPort: z.string().min(1).optional(),
+  })
+  .refine((c) => (c.resultStepId === undefined) === (c.resultPort === undefined), { message: "Pick both a step and its output for the result, or neither." });
+
+export type RunPipelineAdapterConfigInput = z.infer<typeof runPipelineAdapterConfigSchema>;
 
 export const fineTuneModelAdapterConfigSchema = z.object({
   projectId: z.string().min(1),
@@ -193,7 +258,34 @@ export const validateDatasetAdapterConfigSchema = z.object({
 
 export type ValidateDatasetAdapterConfigInput = z.infer<typeof validateDatasetAdapterConfigSchema>;
 
+export const newRowsAdapterConfigSchema = z.object({
+  projectId: z.string().min(1),
+  keyColumns: z.array(z.string().trim().min(1)).max(10, "Use at most 10 key columns."),
+  includeChanged: z.boolean(),
+  restartToken: z.number().int().min(0).optional(),
+  output: datasetOutputPolicySchema.optional(),
+});
+
+export type NewRowsAdapterConfigInput = z.infer<typeof newRowsAdapterConfigSchema>;
+
+export const upsertRowsAdapterConfigSchema = z.object({
+  projectId: z.string().min(1),
+  keyColumns: z.array(z.string().trim().min(1)).min(1, "Pick at least one key column — it says which rows are the same row.").max(10, "Use at most 10 key columns."),
+  output: datasetOutputPolicySchema.optional(),
+});
+
+export type UpsertRowsAdapterConfigInput = z.infer<typeof upsertRowsAdapterConfigSchema>;
+
 export const CODE_MAX_CHARS = 200_000;
+
+/** A name a script uses for an extra input or output: a plain identifier that can't be one the script already has. */
+export const RESERVED_CODE_NAMES = new Set(["data", "output", "inputs", "outputs", "params", "df"]);
+export const MAX_EXTRA_CODE_PORTS = 4;
+const codeAxisName = z
+  .string()
+  .regex(/^[A-Za-z][A-Za-z0-9_]{0,30}$/, "A name starts with a letter and uses only letters, digits and underscores.")
+  .refine((name) => !RESERVED_CODE_NAMES.has(name.toLowerCase()), { message: "That name is already used by the script (data, output, inputs, outputs, params, df)." });
+const codeNameList = z.array(codeAxisName).max(MAX_EXTRA_CODE_PORTS).refine((names) => new Set(names.map((n) => n.toLowerCase())).size === names.length, { message: "Each name can be used once." });
 
 export const runCodeAdapterConfigSchema = z.object({
   projectId: z.string().min(1),
@@ -209,6 +301,10 @@ export const runCodeAdapterConfigSchema = z.object({
   timeoutSec: z.number().int().min(1).max(600),
   trust: z.object({ codeHash: z.string().min(1), trustedAt: z.number() }).optional(),
   output: datasetOutputPolicySchema.optional(),
+  /** Datasets besides "data" the script reads, by name (`inputs.<name>`). Each is an input the step needs connected. */
+  inputNames: codeNameList.optional(),
+  /** Datasets besides "output" the script produces, by name; when there are any the script returns an object with one entry per output. */
+  outputNames: codeNameList.optional(),
 });
 
 export type RunCodeAdapterConfigInput = z.infer<typeof runCodeAdapterConfigSchema>;

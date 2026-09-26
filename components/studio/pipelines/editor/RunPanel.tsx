@@ -8,12 +8,14 @@ import { validatePipelineGraph } from "@/lib/pipelines/graph/validate";
 import { publishRevision } from "@/lib/pipelines/definitions/revisionStore";
 import { queryRunsByProject } from "@/lib/pipelines/runs/store";
 import { awaitRunTerminal, cancelRun, startRun } from "@/lib/pipelines/runtime/coordinator";
-import { runSweep, type SweepOutcome, type SweepRunResult } from "@/lib/pipelines/runtime/sweep";
+import { runSweep, type SweepAxis, type SweepOutcome, type SweepRunResult } from "@/lib/pipelines/runtime/sweep";
 import { normalizeParameters, resolveRunParameters, validateParameterDefinitions } from "@/lib/pipelines/parameters";
-import type { ParameterValue, PipelineParameter, PipelineRun, PipelineRunStatus, ValidateIssue } from "@/lib/pipelines/types";
+import type { PipelineParameter, PipelineRun, PipelineRunStatus, ValidateIssue } from "@/lib/pipelines/types";
 import { toPipelineGraph, type OperationNodeData } from "./graphMapping";
 import { humanizeNodeIds, nodeDisplayNames } from "./nodeSummary";
+import { findUnresolved, type Unresolved } from "@/lib/pipelines/assets/references";
 import { CompareRunsDialog } from "./CompareRunsDialog";
+import { MissingAssetsSection } from "./MissingAssetsSection";
 import { ParametersDialog } from "./ParametersDialog";
 import { ParametersSection } from "./ParametersSection";
 import { RunDetails } from "./RunDetails";
@@ -45,6 +47,8 @@ interface RunPanelProps {
   /** The pipeline's parameters (defined here, bound to step settings in each step's sheet). */
   parameters: PipelineParameter[];
   onParametersChange: (parameters: PipelineParameter[]) => void;
+  /** A missing asset was replaced (or a missing version sent back to "latest") in one step's settings. */
+  onReplaceAsset: (nodeId: string, missing: Unresolved, choice?: string) => void;
   /** True while the editor is loading or saving — running waits for it. */
   busy: boolean;
   /** Saves the editor's working copy as the definition's draft; resolves to the definition id. */
@@ -63,7 +67,7 @@ async function loadRunHistory(projectId: string, definitionId: string): Promise<
  *  right-side result/status panel role but for a whole graph instead of one node. "Publish & Run"
  *  saves the draft, publishes it (reusing the published revision when nothing executable changed)
  *  and starts a run of that revision; while it runs, the panel follows each step and can cancel it. */
-export function RunPanel({ projectId, definitionId, name, nodes, edges, parameters, onParametersChange, busy, onSaveDraft }: RunPanelProps) {
+export function RunPanel({ projectId, definitionId, name, nodes, edges, parameters, onParametersChange, onReplaceAsset, busy, onSaveDraft }: RunPanelProps) {
   const [runs, setRuns] = useState<PipelineRun[]>([]);
   const [starting, setStarting] = useState(false);
   // Reuse the result of a step whose inputs and settings haven't changed. Off re-runs every step.
@@ -111,6 +115,8 @@ export function RunPanel({ projectId, definitionId, name, nodes, edges, paramete
     const known = new Set(parameters.map((p) => p.name));
     return Object.fromEntries(Object.entries(paramValues).filter(([key, value]) => value !== "" && known.has(key)));
   }, [paramValues, parameters]);
+  // Steps whose settings point at assets this project doesn't have (typically after an import).
+  const missingAssets = useMemo(() => findUnresolved(projectId, toPipelineGraph(nodes, edges).nodes), [projectId, nodes, edges]);
   const startFrom = nodes.some((n) => n.id === fromNodeId) ? fromNodeId : "";
   const parameterProblems = useMemo(() => {
     const definitions = validateParameterDefinitions(parameters);
@@ -171,10 +177,9 @@ export function RunPanel({ projectId, definitionId, name, nodes, edges, paramete
     }
   };
 
-  /** Publishes the pipeline as it is, then runs it once per value of `parameter` (the other parameters as typed). */
+  /** Publishes the pipeline as it is, then runs it once per combination of the axes' values (the other parameters as typed). */
   const startSweep = async (
-    parameter: PipelineParameter,
-    values: ParameterValue[],
+    axes: SweepAxis[],
     hooks: { onProgress: (results: SweepRunResult[], active: number | null) => void; signal: AbortSignal },
   ): Promise<SweepOutcome> => {
     setSweeping(true);
@@ -184,8 +189,9 @@ export function RunPanel({ projectId, definitionId, name, nodes, edges, paramete
       const requiredCapabilities = [...new Set(graph.nodes.flatMap((n) => getOperationAdapter(n.operationId)?.requiredCapabilities ?? []))];
       const savedDefinitionId = await onSaveDraft();
       const revision = await publishRevision({ projectId, definitionId: savedDefinitionId, name, nodes: graph.nodes, edges: graph.edges, parameterSchema: parameters, requiredCapabilities });
-      const fixed = Object.fromEntries(Object.entries(runOverrides).filter(([key]) => key !== parameter.name));
-      const outcome = await runSweep({ projectId, revisionId: revision.id, parameter, values, fixed, reuseResults, onProgress: hooks.onProgress, signal: hooks.signal });
+      const swept = new Set(axes.map((a) => a.parameter.name));
+      const fixed = Object.fromEntries(Object.entries(runOverrides).filter(([key]) => !swept.has(key)));
+      const outcome = await runSweep({ projectId, revisionId: revision.id, axes, fixed, reuseResults, onProgress: hooks.onProgress, signal: hooks.signal });
       setRuns(await loadRunHistory(projectId, revision.definitionId));
       return outcome;
     } finally {
@@ -253,6 +259,8 @@ export function RunPanel({ projectId, definitionId, name, nodes, edges, paramete
         )}
       </div>
 
+      <MissingAssetsSection projectId={projectId} missing={missingAssets} names={nodeNames} onReplace={(missing, choice) => onReplaceAsset(missing.nodeId, missing, choice)} disabled={running} />
+
       <ParametersSection
         parameters={parameters}
         values={paramValues}
@@ -263,10 +271,10 @@ export function RunPanel({ projectId, definitionId, name, nodes, edges, paramete
       />
       {parameters.length > 0 && (
         <HubButton variant="outline" size="sm" disabled={running || parameterProblems.length > 0 || nodes.length === 0 || !preview.ok} onClick={() => setSweepOpen(true)} className="w-full">
-          Sweep a parameter…
+          Sweep parameters…
         </HubButton>
       )}
-      <SweepDialog open={sweepOpen} onOpenChange={setSweepOpen} projectId={projectId} parameters={parameters} start={startSweep} />
+      <SweepDialog open={sweepOpen} onOpenChange={setSweepOpen} projectId={projectId} parameters={parameters} start={startSweep} hasIncrementalStep={nodes.some((n) => n.data.operationId === "data.newRows")} />
       <CompareRunsDialog open={compareOpen} onOpenChange={setCompareOpen} projectId={projectId} runs={runs} />
       <ParametersDialog open={editingParameters} onOpenChange={setEditingParameters} parameters={parameters} onApply={onParametersChange} />
 

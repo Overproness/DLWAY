@@ -39,9 +39,12 @@ export interface ArtifactReference {
 
 // ── §6.2 Shared operation/adapter contract ──────────────────────────────────────────────────────
 
+/** What a port carries. "Any" is only for control-flow steps (branch, merge): whatever arrives keeps its own kind. */
+export type PortKind = ArtifactKind | "Any";
+
 export interface PortSchema {
   name: string;
-  kind: ArtifactKind;
+  kind: PortKind;
   required: boolean;
 }
 
@@ -109,6 +112,8 @@ export interface ExecuteContext<TConfig = unknown> {
 
 export interface ExecuteResult {
   ok: boolean;
+  /** On a failure: it was the kind that can pass by itself (a worker that couldn't start), so the step may be tried again. */
+  transient?: boolean;
   outputs: Record<string, ArtifactReference>;
   diagnostics: string[];
   reason?: string;
@@ -118,6 +123,23 @@ export interface ExecuteResult {
   gate?: { approved: boolean; message: string };
   /** Findings that don't stop the step: it succeeded, and the run ends "succeeded with warnings". */
   warnings?: string[];
+  /** What the step decided, in words, shown in run details ("Took the else path — 42 rows is not ≥ 100"). */
+  note?: string;
+  /** Set only by a stop step: the run ends here. Steps that have not started are skipped. */
+  stopRun?: { outcome: "succeeded" | "failed"; message: string };
+  /** Set only by an incremental step: how far it has read. It is kept with the step's result and only counts once the
+   *  whole run has succeeded — a run that fails, is cancelled or is gated never moves the step forward. */
+  watermark?: Watermark;
+}
+
+/** How far an incremental step has read: the exact dataset version it consumed, and the settings that reading was for
+ *  (a different signature means the step was pointed somewhere else, so it reads everything again). */
+export interface Watermark {
+  signature: string;
+  datasetId: string;
+  versionId: string;
+  versionNumber?: number;
+  rows?: number;
 }
 
 /** What an adapter actually supports — missing support is a capability restriction, not a silent
@@ -138,16 +160,25 @@ export interface OperationAdapter<TConfig = unknown> {
   owningModule: string;
   inputPorts: PortSchema[];
   outputPorts: PortSchema[];
+  /** For a step whose ports depend on its settings (a code step with named inputs and outputs): the ports this step has. Use
+   *  `portsOf` (adapters/registry.ts) rather than reading inputPorts/outputPorts directly. */
+  portsFor?(config: unknown): { inputs: PortSchema[]; outputs: PortSchema[] };
   requiredCapabilities: CapabilityName[];
   sideEffects: SideEffectClass;
   capabilities: OperationCapabilities;
   /** False when execute() never needs `runtimeServices.engine` (a DuckDB connection) — the step
-   *  runner then doesn't open one. Defaults to true. */
-  usesEngine?: boolean;
+   *  runner then doesn't open one. Defaults to true. A function decides from the step's settings. */
+  usesEngine?: boolean | ((config: unknown) => boolean);
   /** Opt in to reusing this step's result when its inputs and settings are unchanged (see
    *  runtime/resultCache.ts). Only for deterministic steps that write from connected inputs — never code, training or
    *  anything that reaches outside the project. */
   cacheResult?: boolean;
+  /** Marks a control-flow step. A branch hands its input down ONE of its outputs (the others are "not taken" and what
+   *  depends on them is skipped); a merge runs when at least one of its inputs arrived; a stop ends the run; a subrun runs
+   *  another pipeline (it executes inside the coordinator, not as a job, so it never holds a job slot while it waits).
+   *  `passThrough` names the input ports whose kind the "Any" output ports take. An "optional" step may finish having
+   *  produced nothing on purpose (an incremental read with nothing new): what depends on it is skipped, not failed. */
+  control?: { role: "branch" | "merge" | "stop" | "subrun" | "optional"; passThrough?: string[] };
   /** Must not execute the operation or mutate anything (plan §9.1) — a read-only resolvability
    *  check (does this asset/version still exist) is fine and expected; async because that check
    *  is real I/O (IndexedDB), not a pure schema check alone. */
@@ -192,10 +223,26 @@ export interface PipelineDraft {
 
 /** When a pipeline runs by itself. Best effort, and only while the project is open in a browser tab —
  *  see runtime/scheduler.ts. Runs use the published revision. */
+interface TriggerCommon {
+  enabled: boolean;
+  lastTriggeredAt?: number;
+  lastMessage?: string;
+  /** Values for the pipeline's parameters in the automatic runs; a parameter left out uses its default. */
+  parameterValues?: Record<string, ParameterValue>;
+}
+
+/** A trigger that fires at times: what to do about the ones that passed while nothing was running. */
+interface TimedTrigger extends TriggerCommon {
+  nextDueAt?: number;
+  /** "once" (the default): a missed time runs once when the project is open again. "skip": it doesn't run. */
+  catchUp?: "once" | "skip";
+}
+
 export type PipelineTriggerConfig =
-  | { kind: "daily"; /** Minutes after local midnight, 0–1439. */ atMinutes: number; enabled: boolean; nextDueAt?: number; lastTriggeredAt?: number; lastMessage?: string }
-  | { kind: "interval"; everyMinutes: number; enabled: boolean; nextDueAt?: number; lastTriggeredAt?: number; lastMessage?: string }
-  | { kind: "datasetVersion"; datasetId: string; enabled: boolean; lastVersionId?: string; lastTriggeredAt?: number; lastMessage?: string };
+  | (TimedTrigger & { kind: "daily"; /** Minutes after local midnight, 0–1439. */ atMinutes: number })
+  | (TimedTrigger & { kind: "interval"; everyMinutes: number })
+  | (TimedTrigger & { kind: "cron"; /** Five fields, in local time (lib/pipelines/cron.ts). */ expression: string })
+  | (TriggerCommon & { kind: "datasetVersion"; datasetId: string; lastVersionId?: string });
 
 export interface PipelineDefinition {
   id: string;
@@ -235,6 +282,13 @@ export interface AssetSnapshot {
   adapterVersion: number;
 }
 
+export interface RetryPolicy {
+  /** Attempts in all, 1 (no retries) to 5. */
+  maxAttempts: number;
+  /** The first wait before trying again, in ms; it doubles each time. */
+  baseDelayMs?: number;
+}
+
 export interface PipelineNode {
   id: string;
   operationId: string;
@@ -245,7 +299,8 @@ export interface PipelineNode {
   outputs: string[];
   /** Setting path ("randomSeed", "output.name") -> the name of the parameter that supplies it. */
   parameterBindings?: Record<string, string>;
-  retryPolicy?: unknown;
+  /** How many times the step may be tried when it fails in a way that can pass by itself. Only steps whose adapter supports retries. */
+  retryPolicy?: RetryPolicy;
   /** How long the step may run before it is stopped and fails (plan §9.5). Only for steps that can be interrupted. */
   timeoutMs?: number;
   cachePolicy?: unknown;
@@ -289,6 +344,8 @@ export interface PipelineRun {
   fencingToken?: number;
   outputRefs: ArtifactReference[];
   failureSummary?: string;
+  /** Set when the run succeeded: the incremental steps whose reading progress this run committed. */
+  watermarkNodeIds?: string[];
 }
 
 export interface NodeRun {
@@ -308,6 +365,10 @@ export interface NodeRun {
   errorMessage?: string;
   /** Non-fatal findings of a step that succeeded (a warn-only validation that found a problem). */
   warnings?: string[];
+  /** What the step decided (which way a branch went, why a stop stopped the run). */
+  note?: string;
+  /** Where an incremental step got to. Honoured only when its run succeeded (see runs/watermark.ts). */
+  watermark?: Watermark;
 }
 
 export interface NodeAttempt {

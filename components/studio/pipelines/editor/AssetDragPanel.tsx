@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { Box, Brain, Database, Gauge, FileDown, Code2, ClipboardCheck, LayoutDashboard, Package as PackageIcon, Repeat2, Shuffle, ShieldCheck, SlidersHorizontal, Sparkles, Target, Workflow } from "lucide-react";
+import { Box, Brain, Database, Gauge, FileDown, Code2, ClipboardCheck, FolderDown, GitBranch, GitMerge, OctagonX, Layers, ListPlus, TableProperties, LayoutDashboard, Package as PackageIcon, Repeat2, Shuffle, ShieldCheck, SlidersHorizontal, Sparkles, Target, Workflow } from "lucide-react";
 import { classifyProjectAssets } from "@/lib/pipelines/assets/catalogue";
 import { listPrepFlowSources, type PrepFlowSourceInfo } from "@/lib/pipelines/assets/prepFlowSources";
 import { getProjectAssets, subscribeProject, type ProjectAsset, type ProjectAssetType } from "@/lib/project-store";
@@ -49,7 +49,7 @@ const TYPE_LABEL: Partial<Record<ProjectAssetType, string>> = {
   fineTuneRecipe: "Fine-tune recipe",
 };
 
-const STEP_ICON = { split: Shuffle, fit: SlidersHorizontal, apply: SlidersHorizontal, evaluate: Gauge, predict: Target, gate: ShieldCheck, package: PackageIcon, finetune: Repeat2, export: FileDown, code: Code2, report: LayoutDashboard, validate: ClipboardCheck } as const;
+const STEP_ICON = { split: Shuffle, fit: SlidersHorizontal, apply: SlidersHorizontal, evaluate: Gauge, predict: Target, gate: ShieldCheck, package: PackageIcon, finetune: Repeat2, export: FileDown, code: Code2, report: LayoutDashboard, validate: ClipboardCheck, branch: GitBranch, merge: GitMerge, stop: OctagonX, save: FolderDown, nested: Layers, increment: ListPlus, table: TableProperties } as const;
 
 /** The second line of a row — the type, plus whatever tells same-named assets apart (every saved
  *  PrepFlow workflow is called "Untitled Workflow" until renamed, every recipe "<name> — recipe"). */

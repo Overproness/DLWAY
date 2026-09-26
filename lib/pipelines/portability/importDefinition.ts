@@ -10,7 +10,8 @@
 import { z } from "zod";
 import { getAsset } from "@/lib/project-store";
 import { getOperationAdapter } from "../adapters/registry";
-import { listDefinitionsByProject, saveDraft } from "../definitions/revisionStore";
+import { remapAssetSlots } from "../assets/references";
+import { getDefinition, listDefinitionsByProject, saveDraft } from "../definitions/revisionStore";
 import { operationLabel } from "../operations/operationInfo";
 import { resolveRunParameters, validateParameterDefinitions } from "../parameters";
 import type { PipelineDefinition, PipelineEdge, PipelineNode, PipelineParameter } from "../types";
@@ -49,6 +50,7 @@ const pipelineFileSchema = z.object({
         config: z.record(z.string(), z.unknown()),
         parameterBindings: z.record(z.string().max(200), z.string().max(80)).optional(),
         timeoutMs: z.number().int().min(1).max(86_400_000).optional(),
+        retryPolicy: z.object({ maxAttempts: z.number().int().min(1).max(5), baseDelayMs: z.number().int().min(0).max(60_000).optional() }).optional(),
       }),
     )
     .min(1)
@@ -82,8 +84,10 @@ export interface ImportReport {
 
 export type ImportResult = { ok: true; report: ImportReport } | { ok: false; message: string };
 
+type PipelineFile = z.infer<typeof pipelineFileSchema>;
+
 /** A key that could change an object's prototype, or nesting deep enough to be an attack, anywhere in the file. */
-function unsafeConfigProblem(value: unknown, depth = 0): string | null {
+export function unsafeConfigProblem(value: unknown, depth = 0): string | null {
   if (depth > MAX_CONFIG_DEPTH) return "it is nested too deeply";
   if (Array.isArray(value)) {
     for (const item of value) {
@@ -102,13 +106,15 @@ function unsafeConfigProblem(value: unknown, depth = 0): string | null {
   return null;
 }
 
-function refuse(message: string): ImportResult {
+function refuse(message: string): { ok: false; message: string } {
   return { ok: false, message };
 }
 
-export async function importPipelineDefinition(projectId: string, text: string): Promise<ImportResult> {
+/** Everything that can be checked about a pipeline file without saving anything: size, JSON, format, safety, structure and
+ *  that this DLWAY has every step it uses. */
+export async function readPipelineFile(text: string): Promise<{ ok: true; file: PipelineFile } | { ok: false; message: string }> {
   if (new TextEncoder().encode(text).length > MAX_IMPORT_BYTES) {
-    return refuse(`This file is larger than ${MAX_IMPORT_BYTES / (1024 * 1024)} MB, which is more than a pipeline definition should be.`);
+    return { ok: false, message: `This file is larger than ${MAX_IMPORT_BYTES / (1024 * 1024)} MB, which is more than a pipeline definition should be.` };
   }
   let raw: unknown;
   try {
@@ -133,8 +139,7 @@ export async function importPipelineDefinition(projectId: string, text: string):
     return refuse(`This pipeline file was made by a newer version of DLWAY (file format ${file.formatVersion}); this version reads format ${PIPELINE_EXPORT_VERSION}. Update DLWAY to import it.`);
   }
 
-  const parameters = file.parameters as PipelineParameter[] | undefined;
-  const parameterProblems = validateParameterDefinitions(parameters);
+  const parameterProblems = validateParameterDefinitions(file.parameters as PipelineParameter[] | undefined);
   if (parameterProblems.length > 0) return refuse(`This file's parameters aren't valid: ${parameterProblems.join(" ")}`);
 
   const ids = new Set<string>();
@@ -153,9 +158,26 @@ export async function importPipelineDefinition(projectId: string, text: string):
   if (unknown.length > 0) {
     return refuse(`This pipeline uses steps this version of DLWAY doesn't have: ${unknown.join(", ")}. Nothing was imported.`);
   }
+  return { ok: true, file };
+}
+
+/** `definitionId` keeps a pipeline's own id when it is restored from the project folder, so it goes on mirroring to the
+ *  same place; it is refused when that pipeline is already in the project. `remap` points the steps' datasets, models and
+ *  workflows at copies made in this project (importing a package): asset ids are replaced only where a step holds one. */
+export async function importPipelineDefinition(
+  projectId: string,
+  text: string,
+  options: { definitionId?: string; remap?: { assetIds: ReadonlyMap<string, string>; versionIds?: ReadonlyMap<string, string> } } = {},
+): Promise<ImportResult> {
+  if (options.definitionId && (await getDefinition(options.definitionId))) return refuse("This pipeline is already in the project.");
+  const read = await readPipelineFile(text);
+  if (!read.ok) return read;
+  const file = read.file;
+  const parameters = file.parameters as PipelineParameter[] | undefined;
+  const ids = new Set(file.nodes.map((n) => n.id));
 
   const notes: string[] = [];
-  const nodes: PipelineNode[] = file.nodes.map((n) => {
+  let nodes: PipelineNode[] = file.nodes.map((n) => {
     // The file's project and any trust it claims are never carried over.
     const { projectId: _fromFile, trust: _trust, ...config } = n.config;
     void _fromFile;
@@ -173,10 +195,12 @@ export async function importPipelineDefinition(projectId: string, text: string):
       config: { ...config, projectId },
       ...(n.parameterBindings && Object.keys(n.parameterBindings).length > 0 ? { parameterBindings: n.parameterBindings } : {}),
       ...(n.timeoutMs !== undefined ? { timeoutMs: n.timeoutMs } : {}),
+      ...(n.retryPolicy !== undefined ? { retryPolicy: n.retryPolicy } : {}),
       inputs: [],
       outputs: [],
     };
   });
+  if (options.remap) nodes = remapAssetSlots(nodes, options.remap.assetIds, options.remap.versionIds);
   const edges: PipelineEdge[] = file.edges.map((e) => ({ ...e }));
   const layout = Object.fromEntries(Object.entries(file.layout ?? {}).filter(([id]) => ids.has(id)));
 
@@ -184,10 +208,10 @@ export async function importPipelineDefinition(projectId: string, text: string):
   let name = file.pipeline.name;
   for (let n = 1; existing.includes(name.trim().toLowerCase()); n++) name = `${file.pipeline.name} (imported${n > 1 ? ` ${n}` : ""})`;
 
-  const definition = await saveDraft({ projectId, name, nodes, edges, parameters, layout });
+  const definition = await saveDraft({ projectId, definitionId: options.definitionId, name, nodes, edges, parameters, layout });
 
   const missing: MissingReference[] = (file.references ?? [])
-    .filter((ref) => !getAsset(ref.assetId, projectId))
+    .filter((ref) => !getAsset(options.remap?.assetIds.get(ref.assetId) ?? options.remap?.versionIds?.get(ref.assetId) ?? ref.assetId, projectId))
     .map((ref) => ({ step: ref.step, field: ref.field, name: ref.name, assetType: ref.assetType }));
 
   // Whatever else is wrong with the imported graph, so it can be fixed before the first run.

@@ -6,8 +6,9 @@ import { hubSelectClass } from "@/components/studio/datahub/ui/hub";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import type { RunCodeAdapterConfig } from "@/lib/pipelines/adapters/runCodeAdapter";
 import { codeContentHash, collectLocalDependencies, isCodeTrusted, JS_TEMPLATE, PYTHON_TEMPLATE } from "@/lib/pipelines/code/codeSnapshot";
-import { listProjectScripts, readProjectFiles } from "@/lib/pipelines/code/projectFiles";
+import { listProjectScripts, readProjectFilesNow } from "@/lib/pipelines/code/projectFiles";
 import type { CodeRuntime } from "@/lib/pipelines/ml/codeRun";
+import { MAX_EXTRA_CODE_PORTS, runCodeAdapterConfigSchema } from "@/lib/pipelines/schemas";
 import { OutputDatasetSection } from "./OutputDatasetSection";
 
 function FieldLabel({ children, htmlFor }: { children: React.ReactNode; htmlFor?: string }) {
@@ -31,7 +32,64 @@ function parseParam(raw: string): ParamValue {
 
 /** The fields whose change makes any earlier trust stale — editing them clears it at once, so the
  *  step's summary can say "not trusted" without hashing. The hash is still checked when the step runs. */
-type ContentPatch = Partial<Pick<RunCodeAdapterConfig, "runtime" | "code" | "source" | "files" | "packages">>;
+type ContentPatch = Partial<Pick<RunCodeAdapterConfig, "runtime" | "code" | "source" | "files" | "packages" | "inputNames" | "outputNames">>;
+
+/** What is typed into a names field, split into names; `problem` says what is wrong with them, when something is. */
+function parseNames(raw: string, key: "inputNames" | "outputNames"): { names: string[]; problem: string | null } {
+  const names = raw.split(",").map((n) => n.trim()).filter(Boolean);
+  const checked = runCodeAdapterConfigSchema.shape[key].safeParse(names);
+  return { names, problem: checked.success ? null : (checked.error.issues[0]?.message ?? "Those names can't be used.") };
+}
+
+/** Datasets besides "data" and "output" the script reads and produces, each a port of the step. */
+function ExtraPorts({ config, changeContent }: { config: RunCodeAdapterConfig; changeContent: (patch: ContentPatch) => void }) {
+  const id = useId();
+  // What is typed is kept as typed (a trailing comma, a half-finished name); the settings only take names that are valid.
+  const [drafts, setDrafts] = useState({ inputNames: (config.inputNames ?? []).join(", "), outputNames: (config.outputNames ?? []).join(", ") });
+  const field = (key: "inputNames" | "outputNames", label: string, placeholder: string) => {
+    const { problem } = parseNames(drafts[key], key);
+    return (
+      <div className="space-y-1">
+        <FieldLabel htmlFor={`${id}-${key}`}>{label}</FieldLabel>
+        <Input
+          id={`${id}-${key}`}
+          value={drafts[key]}
+          placeholder={placeholder}
+          className="h-8 text-xs"
+          onChange={(e) => {
+            const raw = e.target.value;
+            setDrafts((d) => ({ ...d, [key]: raw }));
+            const parsed = parseNames(raw, key);
+            if (!parsed.problem) changeContent({ [key]: parsed.names.length > 0 ? parsed.names : undefined });
+          }}
+        />
+        {problem && <p className="text-[11px] text-destructive">{problem}</p>}
+      </div>
+    );
+  };
+  const outputs = config.outputNames ?? [];
+  const js = config.runtime === "javascript";
+  return (
+    <div className="space-y-2 rounded-md border border-border bg-card/55 p-2.5">
+      <FieldLabel>More inputs and outputs (optional)</FieldLabel>
+      {field("inputNames", "Extra inputs", "lookup, regions")}
+      {field("outputNames", "Extra outputs", "summary, rejects")}
+      <p className="text-[10px] leading-snug text-muted-foreground">
+        Each name becomes a connection point on the step (up to {MAX_EXTRA_CODE_PORTS} of each). The script reads them as <code>inputs.name</code> — <code>{js ? "data" : "df"}</code> stays the main input.
+        {outputs.length > 0 ? (
+          <>
+            {" "}
+            With extra outputs the script {js ? "returns" : "assigns to df"} an object with one array of rows per output:{" "}
+            <code>{js ? "return " : "df = "}{`{ output: rows, ${outputs.map((n) => `${n}: rows`).join(", ")} }`}</code>.
+          </>
+        ) : (
+          " Without any, the script returns its rows as before."
+        )}{" "}
+        Changing a name asks for the code to be trusted again.
+      </p>
+    </div>
+  );
+}
 
 export function CodeStepForm({ config, upstreamDatasetId, update }: { config: RunCodeAdapterConfig; upstreamDatasetId: string | undefined; update: (config: RunCodeAdapterConfig) => void }) {
   const id = useId();
@@ -65,14 +123,17 @@ export function CodeStepForm({ config, upstreamDatasetId, update }: { config: Ru
 
   const importFile = () => {
     if (!importPath) return;
-    const contents = readProjectFiles(config.projectId);
+    // The files as the Code editor has them right now — edits not saved yet included — when it has this project open.
+    const { contents, source, unsaved } = readProjectFilesNow(config.projectId);
     const code = contents[importPath];
     if (code === undefined) return setImportNote(`"${importPath}" is no longer in the project.`);
     const deps = config.runtime === "javascript" ? collectLocalDependencies(importPath, contents) : { files: {}, unresolved: [] as string[] };
     const count = Object.keys(deps.files).length;
+    const unsavedCopied = [importPath, ...Object.keys(deps.files)].filter((path) => unsaved.has(path));
     changeContent({ code, source: { origin: "project-file", path: importPath, importedAt: Date.now() }, files: count > 0 ? deps.files : undefined });
     setImportNote(
-      `Copied "${importPath}" as saved in the project${count > 0 ? ` with ${count} local file${count === 1 ? "" : "s"} it requires` : ""}. Later edits to the file do not change this step.` +
+      `Copied "${importPath}" ${source === "editor" ? "as it is in the Code editor now" : "as saved in the project"}${count > 0 ? ` with ${count} local file${count === 1 ? "" : "s"} it requires` : ""}. Later edits to the file do not change this step.` +
+        (unsavedCopied.length > 0 ? ` It includes changes not saved to the file yet (${unsavedCopied.join(", ")}) — save them in the editor too, or the file will differ from this copy.` : "") +
         (deps.unresolved.length > 0 ? ` Not found: ${deps.unresolved.join(", ")} — the script would fail on ${deps.unresolved.length === 1 ? "it" : "them"}.` : ""),
     );
   };
@@ -179,6 +240,8 @@ export function CodeStepForm({ config, upstreamDatasetId, update }: { config: Ru
           <p className="text-[10px] text-muted-foreground">Built-in Pyodide packages only. The first Python run downloads the runtime, which takes a while.</p>
         </div>
       )}
+
+      <ExtraPorts config={config} changeContent={changeContent} />
 
       <div className="space-y-1.5">
         <FieldLabel>Settings passed to the script (<code>params</code>)</FieldLabel>

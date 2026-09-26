@@ -27,6 +27,9 @@ export interface CodeContent {
   code: string;
   files?: Record<string, string>;
   packages?: string[];
+  /** Extra inputs and outputs, by name: they change how the script is called, so they are part of what was trusted. */
+  inputNames?: string[];
+  outputNames?: string[];
 }
 
 /** Identifies everything that decides what runs. Parameters are not part of it: they are visible
@@ -38,6 +41,9 @@ export async function codeContentHash(content: CodeContent): Promise<string> {
     code: content.code,
     files: content.files ?? {},
     packages: [...(content.packages ?? [])].sort(),
+    // Only when present, so a step without them keeps the hash it was trusted under.
+    ...(content.inputNames?.length ? { inputs: [...content.inputNames] } : {}),
+    ...(content.outputNames?.length ? { outputs: [...content.outputNames] } : {}),
   });
   return hashBlob(new Blob([canonical], { type: "application/json" }));
 }
@@ -110,9 +116,11 @@ type ParamValue = string | number | boolean;
 /** The user's script with the step's settings made available to it. JavaScript sees `data` (the
  *  rows) and `params`; Python sees `df` (the rows, set by the worker) and `params`. The preamble is a
  *  single line so error line numbers stay close to the user's own. */
-export function withPreamble(runtime: CodeRuntime, code: string, params: Record<string, ParamValue>, packages: string[] = []): string {
-  if (runtime === "javascript") return `const data = hubData, params = ${JSON.stringify(params)};\n${code}`;
+export function withPreamble(runtime: CodeRuntime, code: string, params: Record<string, ParamValue>, packages: string[] = [], extraInputs = false): string {
+  // With extra inputs the worker is handed ONE object keyed by input name; `data` / `df` stay the primary input's rows.
+  if (runtime === "javascript") return extraInputs ? `const inputs = hubData, data = inputs.data, params = ${JSON.stringify(params)};\n${code}` : `const data = hubData, params = ${JSON.stringify(params)};\n${code}`;
   const lines = ["import json as _json"];
+  if (extraInputs) lines.push('inputs = df', 'df = inputs["data"]');
   if (packages.length > 0) {
     lines.push("import pyodide_js as _pyodide_js");
     lines.push(`await _pyodide_js.loadPackage(_json.loads(${JSON.stringify(JSON.stringify(packages))}))`);

@@ -7,6 +7,7 @@
 
 import { hashBlob } from "@/lib/dataHub/storage/hash";
 import { stableStringify } from "@/lib/stableStringify";
+import { getOperationAdapter } from "../adapters/registry";
 import { getRevision } from "../definitions/revisionStore";
 import { pinnedAssetIds, pinnedContentMap } from "../assets/pinnedContent";
 import { resolveRunParameters } from "../parameters";
@@ -59,6 +60,12 @@ function reach(start: string[], edges: PipelineEdge[], direction: "forward" | "b
   return seen;
 }
 
+/** Whether a step runs another pipeline, or takes what such a step made — its result can change without this pipeline changing. */
+function dependsOnNestedPipeline(view: GraphView, nodeId: string): boolean {
+  const closure = reach([nodeId], view.edges, "backward");
+  return view.nodes.some((n) => closure.has(n.id) && getOperationAdapter(n.operationId)?.control?.role === "subrun");
+}
+
 /** Identifies what a step's result depends on: the step and every step upstream of it — operation,
  *  version and settings — how they connect, and the pinned graphs they read. */
 export async function stepSignature(view: GraphView, nodeId: string): Promise<string | null> {
@@ -99,8 +106,14 @@ export async function planPartialRun(input: { projectId: string; definitionId: s
     .slice(0, HISTORY_TO_SEARCH);
   const revisions = new Map<string, PipelineRevision | undefined>([[revision.id, revision]]);
   const issues: string[] = [];
+  const nested = new Set<string>();
 
   for (const feeder of feeders) {
+    if (dependsOnNestedPipeline(revision, feeder)) {
+      nested.add(feeder);
+      issues.push(feeder);
+      continue;
+    }
     const wanted = await stepSignature(revision, feeder);
     let found: ReusedResult | null = null;
     for (const run of runs) {
@@ -122,6 +135,15 @@ export async function planPartialRun(input: { projectId: string; definitionId: s
     else issues.push(feeder);
   }
 
-  if (issues.length > 0) return { ok: false, issues: issues.map((id) => `Step "${id}" has no earlier result to reuse — its settings, or what feeds it, changed since it last ran, or its outputs were removed. Run the whole pipeline first.`) };
+  if (issues.length > 0) {
+    return {
+      ok: false,
+      issues: issues.map((id) =>
+        nested.has(id)
+          ? `Step "${id}" runs another pipeline, or depends on one that does. That pipeline can change without this one changing, so its result is never reused — run the whole pipeline first.`
+          : `Step "${id}" has no earlier result to reuse — its settings, or what feeds it, changed since it last ran, or its outputs were removed. Run the whole pipeline first.`,
+      ),
+    };
+  }
   return { ok: true, plan: { inScope, reused } };
 }

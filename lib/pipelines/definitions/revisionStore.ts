@@ -9,6 +9,7 @@ import { openStudioDb } from "@/lib/idb/schema";
 import { hashBlob } from "@/lib/dataHub/storage/hash";
 import { stableStringify } from "@/lib/stableStringify";
 import { pinnedContentDrifted, snapshotPinnedContent } from "../assets/pinnedContent";
+import { emitPipelineEvent } from "../events";
 import { deleteRuns, queryRunsByProject } from "../runs/store";
 import { clearResultCache } from "../runtime/resultCache";
 import { resolveAssetBinding } from "../assets/resolveAssetBinding";
@@ -97,6 +98,7 @@ async function saveDraftNow(input: SaveDraftInput): Promise<PipelineDefinition> 
   await runTransaction(db, ["pipelineDefinitions"], (tx) => {
     tx.objectStore("pipelineDefinitions").put(definition);
   });
+  emitPipelineEvent({ kind: "draft", projectId: definition.projectId, definitionId: definition.id });
   return definition;
 }
 
@@ -206,6 +208,7 @@ async function publishRevisionNow(input: PublishRevisionInput): Promise<Pipeline
     tx.objectStore("pipelineDefinitions").put(updatedDefinition);
     tx.objectStore("pipelineRevisions").put(revision);
   });
+  emitPipelineEvent({ kind: "published", projectId: input.projectId, definitionId });
 
   return revision;
 }
@@ -213,6 +216,12 @@ async function publishRevisionNow(input: PublishRevisionInput): Promise<Pipeline
 export async function getRevision(revisionId: string): Promise<PipelineRevision | undefined> {
   const db = await openStudioDb();
   return idbGet<PipelineRevision>(db, "pipelineRevisions", revisionId);
+}
+
+/** Every published revision of a pipeline, oldest first. */
+export async function listRevisionsByDefinition(definitionId: string): Promise<PipelineRevision[]> {
+  const db = await openStudioDb();
+  return idbGetAllByIndex<PipelineRevision>(db, "pipelineRevisions", "by_definition", IDBKeyRange.bound([definitionId, 0], [definitionId, Number.MAX_SAFE_INTEGER]));
 }
 
 export async function getDefinition(definitionId: string): Promise<PipelineDefinition | undefined> {
@@ -294,5 +303,6 @@ export async function deleteDefinition(definitionId: string): Promise<{ ok: true
     for (const revision of revisions) tx.objectStore("pipelineRevisions").delete(revision.id);
     tx.objectStore("pipelineDefinitions").delete(definitionId);
   });
+  emitPipelineEvent({ kind: "deleted", projectId: definition.projectId, definitionId });
   return { ok: true };
 }

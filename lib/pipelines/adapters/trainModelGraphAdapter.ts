@@ -16,10 +16,11 @@ import type { TfjsWorkerLike } from "@/lib/runtime/tfjsClient";
 import { columnOf, frameToRecords, isMissing, loadVersionFrame, ML_MAX_ROWS } from "../assets/loadVersionFrame";
 import { getDatasetRow } from "../assets/outputDataset";
 import { checkGraphTrainable, planTraining, type SavedModelGraph } from "../ml/trainingPlan";
-import { runInTfjsWorker, TfjsRunCancelled } from "../ml/tfjsRun";
+import { isTransientTfjsFailure, runInTfjsWorker, TfjsRunCancelled } from "../ml/tfjsRun";
 import { createThrottle } from "../ml/throttle";
 import { trainModelGraphAdapterConfigSchema } from "../schemas";
 import type { ArtifactReference, ExecuteContext, ExecuteResult, OperationAdapter, ValidateResult } from "../types";
+import { operationLabel } from "@/lib/pipelines/operations/operationInfo";
 
 export interface TrainModelGraphAdapterConfig {
   projectId: string;
@@ -69,7 +70,7 @@ export const trainModelGraphAdapter: OperationAdapter<TrainModelGraphAdapterConf
     cancellation: true,
     resume: false,
     batching: false,
-    retries: false,
+    retries: true,
     samplePreview: false,
     deterministicCaching: false,
     fitApplyModes: false,
@@ -91,7 +92,7 @@ export const trainModelGraphAdapter: OperationAdapter<TrainModelGraphAdapterConf
 
   async execute(ctx: ExecuteContext<TrainModelGraphAdapterConfig>): Promise<ExecuteResult> {
     const { config } = ctx;
-    const fail = (reason: string): ExecuteResult => ({ ok: false, outputs: {}, diagnostics: [], reason });
+    const fail = (reason: string, transient = false): ExecuteResult => ({ ok: false, outputs: {}, diagnostics: [], reason, ...(transient ? { transient: true } : {}) });
     const engine = ctx.runtimeServices?.engine as EngineHandle | undefined;
     if (!engine) return fail("trainModelGraphAdapter requires ctx.runtimeServices.engine (an EngineHandle).");
 
@@ -155,6 +156,8 @@ export const trainModelGraphAdapter: OperationAdapter<TrainModelGraphAdapterConf
         captureModelArtifacts: true,
         signal: ctx.cancellationSignal,
         workerFactory: ctx.runtimeServices?.tfjsWorkerFactory as (() => TfjsWorkerLike) | undefined,
+        label: operationLabel("ml.trainModelGraph"),
+        onWaiting: (message) => ctx.onProgress?.(null, message),
         onMetrics: (metrics) => {
           if (!isEpochMetrics(metrics)) return;
           result.lastEpoch = metrics;
@@ -171,7 +174,7 @@ export const trainModelGraphAdapter: OperationAdapter<TrainModelGraphAdapterConf
       });
     } catch (err) {
       if (err instanceof TfjsRunCancelled) return fail("Cancelled.");
-      return fail(`Training failed: ${err instanceof Error ? err.message : String(err)}`);
+      return fail(`Training failed: ${err instanceof Error ? err.message : String(err)}`, isTransientTfjsFailure(err));
     }
     if (!result.artifact) return fail("Training finished without producing a model — the script never saved one.");
 

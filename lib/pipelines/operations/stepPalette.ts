@@ -15,13 +15,20 @@ import { DEFAULT_CODE_TIMEOUT_SEC, type RunCodeAdapterConfig } from "@/lib/pipel
 import { JS_TEMPLATE } from "@/lib/pipelines/code/codeSnapshot";
 import type { RefreshDashboardAdapterConfig } from "@/lib/pipelines/adapters/refreshDashboardAdapter";
 import type { ValidateDatasetAdapterConfig } from "@/lib/pipelines/adapters/validateDatasetAdapter";
+import type { NewRowsAdapterConfig } from "@/lib/pipelines/adapters/newRowsAdapter";
+import type { UpsertRowsAdapterConfig } from "@/lib/pipelines/adapters/upsertRowsAdapter";
+import type { BranchAdapterConfig } from "@/lib/pipelines/adapters/branchAdapter";
+import type { MergeAdapterConfig } from "@/lib/pipelines/adapters/mergeAdapter";
+import type { StopAdapterConfig } from "@/lib/pipelines/adapters/stopAdapter";
+import { DEFAULT_SAVE_FILES_CONFIG, type SaveFilesAdapterConfig } from "@/lib/pipelines/adapters/saveFilesAdapter";
+import type { RunPipelineAdapterConfig } from "@/lib/pipelines/adapters/runPipelineAdapter";
 import { dashboardDatasetIds } from "@/lib/pipelines/report/dashboardBindings";
 
 export interface PaletteStep {
   operationId: string;
   label: string;
   detail: string;
-  icon: "split" | "fit" | "apply" | "evaluate" | "predict" | "gate" | "package" | "finetune" | "export" | "code" | "report" | "validate";
+  icon: "split" | "fit" | "apply" | "evaluate" | "predict" | "gate" | "package" | "finetune" | "export" | "code" | "report" | "validate" | "branch" | "merge" | "stop" | "save" | "nested" | "increment" | "table";
   defaultConfig: (projectId: string) => unknown;
 }
 
@@ -97,6 +104,20 @@ export const STEP_PALETTE: PaletteStep[] = [
     defaultConfig: (projectId): ValidateDatasetAdapterConfig => ({ projectId, useDatasetConstraints: true, requiredColumns: [], extraConstraints: [], onViolation: "fail" }),
   },
   {
+    operationId: "data.newRows",
+    label: "New rows only",
+    detail: "Pass on only the rows that arrived since the last successful run",
+    icon: "increment",
+    defaultConfig: (projectId): NewRowsAdapterConfig => ({ projectId, keyColumns: [], includeChanged: false }),
+  },
+  {
+    operationId: "data.upsertRows",
+    label: "Upsert rows",
+    detail: "Merge rows into a table by key: replace matching rows, add new ones",
+    icon: "table",
+    defaultConfig: (projectId): UpsertRowsAdapterConfig => ({ projectId, keyColumns: [] }),
+  },
+  {
     operationId: "ml.qualityGate",
     label: "Quality gate",
     detail: "Approve or reject an evaluation against conditions you set",
@@ -109,5 +130,40 @@ export const STEP_PALETTE: PaletteStep[] = [
     detail: "Package a model as a browser demo and a model file",
     icon: "package",
     defaultConfig: (projectId): BuildPackageAdapterConfig => ({ projectId, targets: ["browserDemo", "modelFile"], smokeCheck: true }),
+  },
+  {
+    operationId: "control.branch",
+    label: "Branch",
+    detail: "Send a result down one of two paths, by a condition",
+    icon: "branch",
+    defaultConfig: (projectId): BranchAdapterConfig => ({ projectId, condition: { kind: "switch", takeThen: true } }),
+  },
+  {
+    operationId: "control.merge",
+    label: "Merge",
+    detail: "Bring the paths of a branch back together",
+    icon: "merge",
+    defaultConfig: (projectId): MergeAdapterConfig => ({ projectId }),
+  },
+  {
+    operationId: "control.stop",
+    label: "Stop",
+    detail: "End the run here, as a success or a failure",
+    icon: "stop",
+    defaultConfig: (projectId): StopAdapterConfig => ({ projectId, outcome: "succeeded", message: "Nothing more to do." }),
+  },
+  {
+    operationId: "files.saveToFolder",
+    label: "Save files",
+    detail: "Write a dataset, model, metrics or exported files into the project folder",
+    icon: "save",
+    defaultConfig: (projectId): SaveFilesAdapterConfig => ({ projectId, ...DEFAULT_SAVE_FILES_CONFIG }),
+  },
+  {
+    operationId: "pipeline.run",
+    label: "Run pipeline",
+    detail: "Run another published pipeline of this project and wait for it",
+    icon: "nested",
+    defaultConfig: (projectId): RunPipelineAdapterConfig => ({ projectId, pipelineId: "" }),
   },
 ];

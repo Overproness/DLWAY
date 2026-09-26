@@ -502,6 +502,19 @@ const Studio = () => {
     };
   }, []);
 
+  // Pipelines are also copied into the project's folder on disk (when it is open), as they are saved, published and run.
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let cancelled = false;
+    void import("@/lib/pipelines/portability/folderMirror").then((m) => {
+      if (!cancelled) stop = m.startPipelineMirror();
+    });
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, []);
+
   // Desktop alerts / webhook when jobs finish (lib/jobs/notify.ts). Also starts once for the app.
   useEffect(() => startJobNotifier(), []);
 

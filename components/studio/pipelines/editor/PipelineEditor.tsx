@@ -17,8 +17,11 @@ import {
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { stableStringify } from "@/lib/stableStringify";
 import { getOperationAdapter } from "@/lib/pipelines/adapters/registry";
-import { getDefinition, getRevision, saveDraft } from "@/lib/pipelines/definitions/revisionStore";
+import { getDefinition, getRevision, listDefinitionsByProject, saveDraft } from "@/lib/pipelines/definitions/revisionStore";
+import { rememberPipelineNames } from "@/lib/pipelines/operations/pipelineNames";
+import { portsOf } from "@/lib/pipelines/adapters/registry";
 import { nodeFromAsset } from "@/lib/pipelines/operations/nodeFromAsset";
+import { applyReplacement } from "@/lib/pipelines/assets/references";
 import { normalizeParameters } from "@/lib/pipelines/parameters";
 import type { PipelineParameter } from "@/lib/pipelines/types";
 import { AssetDragPanel, type DraggedAssetPayload, type DraggedOperationPayload } from "./AssetDragPanel";
@@ -50,6 +53,7 @@ function snapshotOf(name: string, nodes: Node<OperationNodeData>[], edges: Edge[
         binding: n.data.binding,
         parameterBindings: n.data.parameterBindings,
         timeoutMs: n.data.timeoutMs,
+        retryPolicy: n.data.retryPolicy,
         x: Math.round(n.position.x),
         y: Math.round(n.position.y),
       })),
@@ -84,6 +88,11 @@ export function PipelineEditor({ projectId, definitionId, onExit }: PipelineEdit
   const snapshot = useMemo(() => snapshotOf(name, nodes, edges, parameters), [name, nodes, edges, parameters]);
   const loading = savedSnapshot === null;
   const dirty = !loading && snapshot !== savedSnapshot;
+
+  // What a "Run Pipeline" step should call the pipeline it runs on the canvas.
+  useEffect(() => {
+    void listDefinitionsByProject(projectId).then(rememberPipelineNames);
+  }, [projectId]);
 
   useEffect(() => {
     if (!definitionId) return;
@@ -244,7 +253,7 @@ export function PipelineEditor({ projectId, definitionId, onExit }: PipelineEdit
         <ResizableHandle withHandle />
 
         <ResizablePanel id="pipelines-run" order={3} defaultSize={22} minSize={16} maxSize={36}>
-          <RunPanel projectId={projectId} definitionId={currentDefinitionId} name={name} nodes={nodes} edges={edges} parameters={parameters} onParametersChange={setParameters} busy={loading || saving} onSaveDraft={save} />
+          <RunPanel projectId={projectId} definitionId={currentDefinitionId} name={name} nodes={nodes} edges={edges} parameters={parameters} onParametersChange={setParameters} onReplaceAsset={(nodeId, missing, choice) => setNodes((prev) => prev.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, config: applyReplacement({ config: n.data.config }, missing, choice).config } } : n)))} busy={loading || saving} onSaveDraft={save} />
         </ResizablePanel>
       </ResizablePanelGroup>
 
@@ -253,8 +262,24 @@ export function PipelineEditor({ projectId, definitionId, onExit }: PipelineEdit
         connectedPorts={edges.filter((e) => e.target === configNodeId).map((e) => e.targetHandle ?? "primary")}
         upstreamDatasetId={upstreamDatasetId}
         parameters={parameters}
+        definitionId={currentDefinitionId}
         onClose={() => setConfigNodeId(null)}
-        onChange={(nodeId, config) => setNodes((prev) => prev.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, config } } : n)))}
+        onChange={(nodeId, config) => {
+          setNodes((prev) => prev.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, config } } : n)));
+          // A step whose ports follow its settings (a code step's extra inputs and outputs) can lose one: its wires go with it.
+          const operationId = nodes.find((n) => n.id === nodeId)?.data.operationId;
+          const ports = operationId ? portsOf(operationId, config) : undefined;
+          if (ports) {
+            setEdges((prev) =>
+              prev.filter(
+                (e) =>
+                  (e.target !== nodeId || ports.inputs.some((p) => p.name === (e.targetHandle ?? "primary"))) &&
+                  (e.source !== nodeId || ports.outputs.some((p) => p.name === (e.sourceHandle ?? "output"))),
+              ),
+            );
+          }
+        }}
+        onRetryChange={(nodeId, retryPolicy) => setNodes((prev) => prev.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, retryPolicy } } : n)))}
         onTimeoutChange={(nodeId, timeoutMs) => setNodes((prev) => prev.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, timeoutMs } } : n)))}
         onBindingsChange={(nodeId, parameterBindings) => setNodes((prev) => prev.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, parameterBindings } } : n)))}
       />
