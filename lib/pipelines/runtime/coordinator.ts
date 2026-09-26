@@ -10,6 +10,7 @@ import type { PipelineStepJobInput } from "@/lib/jobs/handlers/pipelineStep";
 import { getActiveProjectId } from "@/lib/project-store";
 import { emitPipelineEvent } from "../events";
 import { getOperationAdapter, portsOf } from "../adapters/registry";
+import { confirmStepAssets, rollBackStepAssets } from "../assets/commitProvenance";
 import { pinnedAssetIds, pinnedContentMap } from "../assets/pinnedContent";
 import { resolveAssetBinding } from "../assets/resolveAssetBinding";
 import { getRevision } from "../definitions/revisionStore";
@@ -293,6 +294,11 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
     nodeStatusById.set(nodeId, status);
     const commit = await commitNodeResult(run.id, nodeId, fencingToken, { status, endedAt: Date.now(), errorMessage, ...extra });
     if (!commit.ok && commit.reason === "stale-fencing-token") lostOwnership = true;
+    // What the step registered becomes a result only once its own outcome is durably recorded, and is taken back when it failed.
+    if (commit.ok) {
+      if (status === "succeeded") confirmStepAssets(run.projectId, run.id, nodeId);
+      else if (status === "failed" || status === "cancelled") rollBackStepAssets(run.projectId, run.id, nodeId);
+    }
   };
 
   const runningCommit = await commitRunResult(run.id, fencingToken, { status: "running" });

@@ -13,6 +13,8 @@ import { loadVersionFrame, ML_MAX_ROWS } from "../assets/loadVersionFrame";
 import { getDatasetRow, resolveOutputDataset } from "../assets/outputDataset";
 import { publishDataFrameAsVersion } from "../assets/publishDataFrameAsVersion";
 import { CodeRunCancelled, runCodeInWorker, type CodeResult, type CodeRuntime, type CodeWorkerLike } from "../ml/codeRun";
+import { lockProblems, loadLockedPackages, type LoadedPackages, type LockServices, type PackageLock } from "../code/lockedPackages";
+import { packageProblems } from "../code/packages";
 import { runCodeAdapterConfigSchema } from "../schemas";
 import type { ArtifactReference, DatasetOutputPolicy, ExecuteContext, ExecuteResult, OperationAdapter, PortSchema, ValidateResult } from "../types";
 
@@ -23,6 +25,8 @@ export interface RunCodeAdapterConfig {
   source: CodeStepSource;
   files?: Record<string, string>;
   packages?: string[];
+  /** JavaScript only: a hash for every module the packages load; the step then runs exactly those, from a copy saved on this device when there is one. */
+  packageLock?: PackageLock;
   params: Record<string, string | number | boolean>;
   timeoutSec: number;
   trust?: CodeTrust;
@@ -94,6 +98,10 @@ export const runCodeAdapter: OperationAdapter<RunCodeAdapterConfig> = {
     if (!parsed.success) {
       return { ok: false, issues: parsed.error.issues.map((issue) => ({ severity: "error" as const, message: issue.message })) };
     }
+    const packages = packageProblems(parsed.data.runtime, parsed.data.packages);
+    if (packages.length > 0) return { ok: false, issues: packages.map((message) => ({ severity: "error" as const, message })) };
+    const lock = parsed.data.runtime === "javascript" ? lockProblems(parsed.data.packages, parsed.data.packageLock) : parsed.data.packageLock ? ["A package lock only applies to JavaScript packages — remove it."] : [];
+    if (lock.length > 0) return { ok: false, issues: lock.map((message) => ({ severity: "error" as const, message })) };
     if (!(await isCodeTrusted(parsed.data, parsed.data.trust))) return { ok: false, issues: [{ severity: "error", message: UNTRUSTED_MESSAGE }] };
     return { ok: true, issues: [] };
   },
@@ -129,6 +137,14 @@ export const runCodeAdapter: OperationAdapter<RunCodeAdapterConfig> = {
 
     const script = withPreamble(config.runtime, config.code, config.params, config.packages, extraInputs);
     ctx.onProgress?.(null, config.runtime === "python" ? "Starting Python (the first run loads the runtime)…" : "Running the JavaScript…");
+    // Locked packages are checked against the lock (and loaded from this device when saved) before the script starts.
+    let locked: LoadedPackages | undefined;
+    if (config.runtime === "javascript" && config.packageLock && config.packages?.length) {
+      ctx.onProgress?.(null, "Loading the locked packages…");
+      const loaded = await loadLockedPackages(config.packages, config.packageLock, ctx.runtimeServices?.packageLoading as LockServices | undefined, ctx.cancellationSignal);
+      if (!loaded.ok) return fail(loaded.message);
+      locked = loaded.loaded;
+    }
     let raw: CodeResult;
     try {
       raw = await runCodeInWorker({
@@ -136,6 +152,9 @@ export const runCodeAdapter: OperationAdapter<RunCodeAdapterConfig> = {
         code: script,
         filename: config.source.path ?? "step.js",
         files: config.files,
+        // JavaScript libraries are loaded by the worker before the script; Python's are loaded by the script's own preamble.
+        packages: config.runtime === "javascript" ? config.packages : undefined,
+        packageUrls: locked?.urls,
         rows: extraInputs ? tables : tables.data,
         timeoutMs: config.timeoutSec * 1000,
         signal: ctx.cancellationSignal,
@@ -145,6 +164,8 @@ export const runCodeAdapter: OperationAdapter<RunCodeAdapterConfig> = {
     } catch (err) {
       if (err instanceof CodeRunCancelled) return fail("Cancelled.");
       return fail(err instanceof Error ? err.message : String(err));
+    } finally {
+      locked?.dispose();
     }
 
     const read = readCodeOutputs(raw, config.outputNames ?? []);

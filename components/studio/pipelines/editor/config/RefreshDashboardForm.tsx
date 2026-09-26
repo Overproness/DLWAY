@@ -59,11 +59,21 @@ export function RefreshDashboardForm({
         </div>
       )}
 
+      <label className="flex items-start gap-2 text-xs">
+        <input type="checkbox" className="mt-0.5" checked={config.pinDashboard === true} onChange={(e) => update({ ...config, pinDashboard: e.target.checked || undefined })} />
+        <span>
+          Keep the dashboard on this version
+          <span className="block text-[10px] text-muted-foreground">
+            After the refresh the dashboard is pinned to the version it just fed, so newer versions of the dataset don&rsquo;t change what it shows until the next refresh. You can follow the newest again from the Dashboard.
+          </span>
+        </span>
+      </label>
+
       <p className="text-[10px] text-muted-foreground">
         {sameAsInput
           ? "The connected data is already that dataset (an earlier step wrote its new version there), so it is checked and recorded, not copied again."
           : "The connected data is added to the dashboard's dataset as a new version; its earlier versions stay in Data Hub."}{" "}
-        The refresh is recorded with the dataset version, the fields checked and the layout it ran under. The Dashboard shows the dataset&rsquo;s newest version.
+        The refresh is recorded with the dataset version, the fields checked and the layout it ran under. Unless you keep the dashboard on this version, it shows the dataset&rsquo;s newest version.
       </p>
     </>
   );

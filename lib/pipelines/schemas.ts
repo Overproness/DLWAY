@@ -4,6 +4,7 @@
 
 import { z } from "zod";
 import { parseFolderPath } from "./portability/folderPath";
+import { LOCK_HASH, LOCK_PATH, MAX_MODULES_PER_PACKAGE } from "./code/lockedPackages";
 
 export const datasetVersionPolicySchema = z.discriminatedUnion("policy", [
   z.object({ policy: z.literal("pinned"), versionId: z.string().min(1) }),
@@ -101,12 +102,16 @@ export const evaluateModelAdapterConfigSchema = z.object({
   projectId: z.string().min(1),
   partition: z.enum(["test", "val"]),
   targetColumn: z.string().trim().min(1).optional(),
+  /** For a model with several outputs: which one to score, by name (the first when omitted). */
+  head: z.string().trim().min(1).optional(),
 });
 
 export type EvaluateModelAdapterConfigInput = z.infer<typeof evaluateModelAdapterConfigSchema>;
 
 export const batchPredictAdapterConfigSchema = z.object({
   projectId: z.string().min(1),
+  /** For a model with several outputs: which one to predict, by name (the first when omitted). */
+  head: z.string().trim().min(1).optional(),
   batchSize: z.number().int().min(1).max(50_000).optional(),
   includeProbabilities: z.boolean().optional(),
   onBadRows: z.enum(["mark", "fail"]).optional(),
@@ -236,6 +241,8 @@ export const refreshDashboardAdapterConfigSchema = z.object({
   projectId: z.string().min(1),
   /** The dataset the dashboard's widgets read (the dashboard's data slot). */
   datasetId: z.string().min(1, "Pick the dataset the dashboard reads."),
+  /** Also pin the dashboard to the version this refresh fed. */
+  pinDashboard: z.boolean().optional(),
 });
 
 export type RefreshDashboardAdapterConfigInput = z.infer<typeof refreshDashboardAdapterConfigSchema>;
@@ -276,6 +283,57 @@ export const upsertRowsAdapterConfigSchema = z.object({
 
 export type UpsertRowsAdapterConfigInput = z.infer<typeof upsertRowsAdapterConfigSchema>;
 
+export const replacePartitionsAdapterConfigSchema = z.object({
+  projectId: z.string().min(1),
+  partitionColumn: z.string().trim().min(1, "Name the column that says which partition a row belongs to.").max(200),
+  output: datasetOutputPolicySchema.optional(),
+});
+
+export type ReplacePartitionsAdapterConfigInput = z.infer<typeof replacePartitionsAdapterConfigSchema>;
+
+export const fetchUrlAdapterConfigSchema = z.object({
+  projectId: z.string().min(1),
+  url: z.string().trim().min(1, "Enter the address of the file to fetch.").max(2000),
+  whenUnchanged: z.enum(["skip", "pass"]).optional(),
+  restartToken: z.number().int().min(0).optional(),
+  output: datasetOutputPolicySchema.optional(),
+});
+
+export type FetchUrlAdapterConfigInput = z.infer<typeof fetchUrlAdapterConfigSchema>;
+
+export const refreshKaggleAdapterConfigSchema = z.object({
+  projectId: z.string().min(1),
+  dataset: z.string().trim().min(1, "Enter the Kaggle dataset as owner/dataset.").max(200),
+  fileName: z.string().trim().max(300).optional(),
+  whenUnchanged: z.enum(["skip", "pass"]).optional(),
+  restartToken: z.number().int().min(0).optional(),
+  output: datasetOutputPolicySchema.optional(),
+});
+
+export type RefreshKaggleAdapterConfigInput = z.infer<typeof refreshKaggleAdapterConfigSchema>;
+
+const databaseTableRefSchema = z.object({
+  engine: z.string().trim().min(1, "Choose a table.").max(40),
+  kind: z.enum(["table", "view", "collection"]),
+  database: z.string().max(200).optional(),
+  schema: z.string().max(200).optional(),
+  name: z.string().trim().min(1, "Choose a table.").max(300),
+  displayName: z.string().max(400).optional(),
+});
+
+export const refreshDatabaseAdapterConfigSchema = z.object({
+  projectId: z.string().min(1),
+  connectionId: z.string().trim().min(1, "Choose a database connection.").max(200),
+  connectionName: z.string().max(200).optional(),
+  table: databaseTableRefSchema,
+  maxRows: z.number().int().min(1).max(500_000).optional(),
+  whenUnchanged: z.enum(["skip", "pass"]).optional(),
+  restartToken: z.number().int().min(0).optional(),
+  output: datasetOutputPolicySchema.optional(),
+});
+
+export type RefreshDatabaseAdapterConfigInput = z.infer<typeof refreshDatabaseAdapterConfigSchema>;
+
 export const CODE_MAX_CHARS = 200_000;
 
 /** A name a script uses for an extra input or output: a plain identifier that can't be one the script already has. */
@@ -295,8 +353,20 @@ export const runCodeAdapterConfigSchema = z.object({
   source: z.object({ origin: z.enum(["inline", "project-file"]), path: z.string().optional(), importedAt: z.number().optional() }),
   /** Local files a JavaScript script requires, copied along with it (project path -> content). */
   files: z.record(z.string(), z.string().max(CODE_MAX_CHARS)).optional(),
-  /** Pyodide packages a Python script needs loaded first (numpy, pandas, ...). */
-  packages: z.array(z.string().regex(/^[A-Za-z0-9_.-]+$/, "Package names may only contain letters, digits, dots, dashes and underscores.")).max(20).optional(),
+  /** Libraries loaded before the script: Pyodide packages and exact PyPI versions for Python, exact npm versions for JavaScript
+   *  (see code/packages.ts, which also says what is wrong with an entry — it depends on the runtime). */
+  packages: z.array(z.string().regex(/^[@A-Za-z0-9_.\/=+!~-]+$/, "That isn't a valid package entry.").max(120)).max(20).optional(),
+  /** For JavaScript: a SHA-256 for every module the packages load (see code/lockedPackages.ts). With it the step runs those exact
+   *  modules — from a copy saved on this device when there is one, so it can run offline. */
+  packageLock: z
+    .record(
+      z.string().max(120),
+      z
+        .record(z.string().regex(LOCK_PATH, "That isn't a module path.").max(300), z.string().regex(LOCK_HASH, "That isn't a SHA-256 hash."))
+        .refine((modules) => Object.keys(modules).length <= MAX_MODULES_PER_PACKAGE, { message: "A package lock lists too many modules." }),
+    )
+    .refine((lock) => Object.keys(lock).length <= 20, { message: "A lock covers too many packages." })
+    .optional(),
   params: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])),
   timeoutSec: z.number().int().min(1).max(600),
   trust: z.object({ codeHash: z.string().min(1), trustedAt: z.number() }).optional(),

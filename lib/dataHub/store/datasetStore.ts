@@ -12,6 +12,7 @@
 
 import { create } from "zustand";
 import { openStudioDb } from "@/lib/idb/schema";
+import { clearBlobReferences, gcProject } from "../storage/opfs";
 import { get as idbGet, getAll as idbGetAll, getAllByIndex, put as idbPut, bulkPut as idbBulkPut, del as idbDel, bulkDelete as idbBulkDelete, txDone } from "@/lib/idb/db";
 import { getProjectAssets, upsertAsset, recordLineage, removeAsset as removeProjectAsset, archiveAsset, getAsset as getProjectAsset } from "@/lib/project-store";
 import { migrateLegacyAsset } from "../model/migrate";
@@ -158,6 +159,12 @@ interface DatasetStoreState {
    *  all removed. Blob bytes aren't touched here (sweepOrphanedBlobs/gcProject reconcile those
    *  independently) — see the method's own body comment. */
   removeDataset(id: string): Promise<void>;
+  /** Permanently removes some OLD versions of one dataset, keeping the dataset and its other versions: their rows, the file lists
+   *  no other version uses, the version's entry in the project's asset graph, and the bytes only they held. The dataset's current
+   *  version and its pinned version are never removed (they are skipped and reported), and a version that was not asked for is
+   *  never touched. Whatever else still points at a removed version — a pipeline, a dashboard, a model trained on it — is the
+   *  caller's to check first (see lib/pipelines/catalogue/compaction.ts, which does). Version numbers are not reused. */
+  removeVersions(datasetId: string, versionIds: string[]): Promise<{ removed: string[]; skipped: string[]; freedBytes: number }>;
   setActive(datasetId: string | null): void;
   setActiveVersion(datasetId: string, versionId: string): void;
   loadVersionHistory(datasetId: string): Promise<DatasetVersion[]>;
@@ -861,6 +868,78 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
         activeDatasetId: state.activeDatasetId === id ? null : state.activeDatasetId,
       };
     });
+  },
+
+  async removeVersions(datasetId: string, versionIds: string[]) {
+    const { projectId } = get();
+    if (!projectId) throw new Error("datasetStore.removeVersions: no project loaded — call load() first");
+    const db = await openStudioDb();
+    const dataset = await idbGet<Dataset>(db, "datasets", datasetId);
+    if (!dataset || dataset.projectId !== projectId) throw new Error(`datasetStore.removeVersions: unknown dataset "${datasetId}"`);
+
+    const ofDataset = await getAllByIndex<DatasetVersion>(db, "versions", "by_dataset", allForId(datasetId));
+    const byId = new Map(ofDataset.map((v) => [v.id, v]));
+    const removed: string[] = [];
+    const skipped: string[] = [];
+    for (const id of new Set(versionIds)) {
+      if (!byId.has(id) || id === dataset.currentVersionId || id === dataset.pinnedVersionId) skipped.push(id);
+      else removed.push(id);
+    }
+    if (removed.length === 0) return { removed, skipped, freedBytes: 0 };
+    const doomed = new Set(removed);
+
+    // Versions that pointed at a removed one as their parent now point at its nearest surviving ancestor, so the history stays a chain.
+    const survivingAncestor = (start: string | null): string | null => {
+      let id = start;
+      while (id && doomed.has(id)) id = byId.get(id)?.parentVersionId ?? null;
+      return id;
+    };
+    const reparented: DatasetVersion[] = [];
+    for (const v of ofDataset) {
+      if (doomed.has(v.id) || !v.parentVersionId || !doomed.has(v.parentVersionId)) continue;
+      reparented.push({ ...v, parentVersionId: survivingAncestor(v.parentVersionId) });
+    }
+    if (reparented.length > 0) await idbBulkPut(db, "versions", reparented);
+    await idbBulkDelete(db, "versions", removed);
+
+    // A file list is shared by every version (of any dataset) with the same files: it goes only when none of them is left.
+    const stillUsed = new Set((await getAllByIndex<DatasetVersion>(db, "versions", "by_project", projectId)).map((v) => v.treeId));
+    const goneTrees = [...new Set(removed.map((id) => byId.get(id)!.treeId))].filter((treeId) => !stillUsed.has(treeId));
+    const goneHashes = new Set<string>();
+    for (const treeId of goneTrees) {
+      const rows = await idbGetAll<DatasetAsset>(db, "trees", IDBKeyRange.bound([treeId, ""], [treeId, "￿"]));
+      for (const row of rows) if (row.blob?.hash) goneHashes.add(row.blob.hash);
+      await idbBulkDelete(db, "trees", rows.map((r) => [r.treeId, r.path]));
+    }
+
+    removed.forEach((id) => removeProjectAsset(id));
+
+    // Bytes go only when no remaining file list points at them. Files kept under a legacy shared key are not this store's to delete.
+    let freedBytes = 0;
+    for (const hash of goneHashes) {
+      if (hash.startsWith("legacy-")) continue;
+      if ((await getAllByIndex<DatasetAsset>(db, "trees", "by_hash", hash)).length > 0) continue;
+      const row = await idbGet<{ size?: number }>(db, "blobs", [projectId, hash]);
+      freedBytes += row?.size ?? 0;
+      await clearBlobReferences(projectId, hash);
+    }
+    if (goneHashes.size > 0) await gcProject(projectId).catch(() => {});
+    mutationCount++;
+
+    set((state) => {
+      const nextVersions = { ...state.versions };
+      for (const id of removed) delete nextVersions[id];
+      for (const v of reparented) nextVersions[v.id] = v;
+      const activeId = state.activeVersionIdByDataset[datasetId];
+      const nextActive = { ...state.activeVersionIdByDataset };
+      if (activeId && doomed.has(activeId)) delete nextActive[datasetId];
+      return {
+        versions: nextVersions,
+        versionIdsByDataset: { ...state.versionIdsByDataset, [datasetId]: (state.versionIdsByDataset[datasetId] ?? []).filter((id) => !doomed.has(id)) },
+        activeVersionIdByDataset: nextActive,
+      };
+    });
+    return { removed, skipped, freedBytes };
   },
 
   setActive(datasetId: string | null) {

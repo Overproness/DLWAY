@@ -4,11 +4,15 @@
 // which fields were checked, and the layout it was refreshed under). Nothing is published when the
 // check fails, so the dashboard is never refreshed onto data it cannot draw.
 //
-// What is NOT done here: the dashboard still draws from the dataset's current version rather than a
-// pinned one, and nothing computed from the data is stored — see the snapshot's note.
+// By default the dashboard goes on drawing the dataset's newest version. With "keep the dashboard on this
+// version" the step also PINS the dashboard to the version it just fed (see lib/dashboard-store.ts), so a
+// later version — an upload, a transform, another pipeline — doesn't change what it shows until the next
+// refresh or until someone follows the newest again. What is NOT done here: nothing computed from the
+// data (chart results) is stored — see the snapshot's note.
 
-import { DASHBOARD_ASSET_ID, loadDashboardDocument } from "@/lib/dashboard-store";
-import { getAsset, upsertAsset } from "@/lib/project-store";
+import { DASHBOARD_ASSET_ID, loadDashboardDocument, saveDatasetPin } from "@/lib/dashboard-store";
+import { getAsset } from "@/lib/project-store";
+import { upsertStepAsset } from "../assets/commitProvenance";
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
 import { loadVersionFrame, ML_MAX_ROWS } from "../assets/loadVersionFrame";
 import { getDatasetRow, resolveOutputDataset } from "../assets/outputDataset";
@@ -20,9 +24,12 @@ import type { ArtifactReference, ExecuteContext, ExecuteResult, OperationAdapter
 export interface RefreshDashboardAdapterConfig {
   projectId: string;
   datasetId: string;
+  /** Also pin the dashboard to the version this refresh fed, so newer versions don't change what it shows. */
+  pinDashboard?: boolean;
 }
 
-export const SNAPSHOT_NOTE = "Records which dataset version fed the dashboard and that its fields were checked. The dashboard still draws from the dataset's newest version; computed results are not stored.";
+export const SNAPSHOT_NOTE = "Records which dataset version fed the dashboard and that its fields were checked. The dashboard draws the dataset's newest version; computed results are not stored.";
+export const PINNED_SNAPSHOT_NOTE = "Records which dataset version fed the dashboard and that its fields were checked. The dashboard is pinned to that version until the next refresh; computed results are not stored.";
 
 export const refreshDashboardAdapter: OperationAdapter<RefreshDashboardAdapterConfig> = {
   operationId: "report.refreshDashboard",
@@ -113,13 +120,17 @@ export const refreshDashboardAdapter: OperationAdapter<RefreshDashboardAdapterCo
       versionId = published.id;
     }
 
+    // Held on this version, so what the dashboard shows only changes with the next refresh (pinning the same version again changes nothing).
+    const pinned = config.pinDashboard === true && saveDatasetPin(config.datasetId, versionId, config.projectId);
+    if (config.pinDashboard === true && !pinned) return fail("The data was checked and published, but the dashboard couldn't be pinned to it.");
+
     const docAfter = loadDashboardDocument(config.projectId);
     const layoutAfter = docAfter ? await dashboardLayoutHash(docAfter) : layoutBefore;
     const layoutChanged = layoutAfter !== layoutBefore;
     const versionAsset = getAsset(versionId, config.projectId);
     const versionNumber = typeof versionAsset?.metadata?.versionNumber === "number" ? (versionAsset.metadata.versionNumber as number) : undefined;
 
-    const snapshot = upsertAsset(
+    const snapshot = upsertStepAsset(
       {
         type: "reportSnapshot",
         name: `Dashboard refresh — ${slot.name}${versionNumber ? ` v${versionNumber}` : ""}`,
@@ -137,11 +148,13 @@ export const refreshDashboardAdapter: OperationAdapter<RefreshDashboardAdapterCo
           bindings: [{ slotDatasetId: config.datasetId, datasetName: slot.name, versionId, versionNumber, rows: df.rowCount, columns: df.columns.map((c) => c.name), publishedFromDatasetId: ctx.inputs.data.assetId }],
           fieldCheck: { checked: check.checked, missing: [], notNumeric: [] },
           widgetCount: refs.widgetCount,
-          note: SNAPSHOT_NOTE,
+          pinnedDashboard: pinned,
+          note: pinned ? PINNED_SNAPSHOT_NOTE : SNAPSHOT_NOTE,
           generatedAt: Date.now(),
         },
       },
       config.projectId,
+      { runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId },
     );
     if (!snapshot) return fail("The refresh could not be recorded in the project.");
 
@@ -158,7 +171,7 @@ export const refreshDashboardAdapter: OperationAdapter<RefreshDashboardAdapterCo
       ok: true,
       outputs: { snapshot: output },
       diagnostics: [
-        `Dashboard refreshed from ${slot.name}${versionNumber ? ` v${versionNumber}` : ""}: ${check.checked} field(s) across ${refs.widgetCount} widget(s) checked.`,
+        `Dashboard refreshed from ${slot.name}${versionNumber ? ` v${versionNumber}` : ""}: ${check.checked} field(s) across ${refs.widgetCount} widget(s) checked${pinned ? " and the dashboard pinned to that version" : ""}.`,
         ...(layoutChanged ? ["The dashboard's layout was edited while this ran; the snapshot records the layout it started with."] : []),
       ],
     };

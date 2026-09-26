@@ -20,6 +20,14 @@ import { RefreshDashboardForm } from "./config/RefreshDashboardForm";
 import { ValidateDataForm } from "./config/ValidateDataForm";
 import { NewRowsForm } from "./config/NewRowsForm";
 import { UpsertRowsForm } from "./config/UpsertRowsForm";
+import { FetchUrlForm } from "./config/FetchUrlForm";
+import type { FetchUrlAdapterConfig } from "@/lib/pipelines/adapters/fetchUrlAdapter";
+import { ReplacePartitionsForm } from "./config/ReplacePartitionsForm";
+import type { ReplacePartitionsAdapterConfig } from "@/lib/pipelines/adapters/replacePartitionsAdapter";
+import { RefreshKaggleForm } from "./config/RefreshKaggleForm";
+import { RefreshDatabaseForm } from "./config/RefreshDatabaseForm";
+import type { RefreshDatabaseAdapterConfig } from "@/lib/pipelines/adapters/refreshDatabaseAdapter";
+import type { RefreshKaggleAdapterConfig } from "@/lib/pipelines/adapters/refreshKaggleAdapter";
 import type { UpsertRowsAdapterConfig } from "@/lib/pipelines/adapters/upsertRowsAdapter";
 import type { NewRowsAdapterConfig } from "@/lib/pipelines/adapters/newRowsAdapter";
 import { BranchForm, StopForm } from "./config/ControlForms";
@@ -82,6 +90,10 @@ const SHEET_DESCRIPTION: Record<string, string> = {
   "data.validateDataset": "Checks a dataset against rules and records a report.",
   "data.newRows": "Passes on only the rows that are new since the last successful run.",
   "data.upsertRows": "Merges rows into a table by key.",
+  "data.replacePartitions": "Replaces whole partitions of a table with the connected rows.",
+  "data.fetchUrl": "Downloads a file from a public address and publishes it when it changed.",
+  "data.refreshKaggle": "Downloads a Kaggle dataset when it has a newer version and publishes it.",
+  "data.refreshDatabase": "Reads a table of a saved database connection and publishes it when its rows changed.",
   "deploy.buildPackage": "Packages a trained model into a browser demo and a model file.",
   "ml.readModel": "Uses a model already trained in this project.",
   "ml.fitPreprocessing": "Fits preprocessing on the training rows only.",
@@ -223,6 +235,18 @@ export function NodeConfigSheet({ node, connectedPorts, upstreamDatasetId, param
       break;
     case "ml.applyPreprocessing":
       body = <ApplyPreprocessingForm config={config as ApplyPreprocessingAdapterConfig} upstreamDatasetId={upstreamDatasetId} update={update} />;
+      break;
+    case "data.fetchUrl":
+      body = <FetchUrlForm key={`form-${node.id}`} config={config as FetchUrlAdapterConfig} update={update} />;
+      break;
+    case "data.refreshKaggle":
+      body = <RefreshKaggleForm key={`form-${node.id}`} config={config as RefreshKaggleAdapterConfig} update={update} />;
+      break;
+    case "data.refreshDatabase":
+      body = <RefreshDatabaseForm key={`form-${node.id}`} config={config as RefreshDatabaseAdapterConfig} update={update} />;
+      break;
+    case "data.replacePartitions":
+      body = <ReplacePartitionsForm key={`form-${node.id}`} config={config as ReplacePartitionsAdapterConfig} upstreamDatasetId={upstreamDatasetId} update={update} />;
       break;
     case "data.upsertRows":
       body = <UpsertRowsForm key={`form-${node.id}`} config={config as UpsertRowsAdapterConfig} upstreamDatasetId={upstreamDatasetId} update={update} />;

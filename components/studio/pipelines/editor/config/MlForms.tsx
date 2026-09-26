@@ -221,6 +221,17 @@ export function EvaluateModelForm({ config, update }: { config: EvaluateModelAda
         </div>
       </RadioGroup>
       <div className="space-y-1">
+        <FieldLabel htmlFor={`${groupId}-head`}>Output to score (optional)</FieldLabel>
+        <Input
+          id={`${groupId}-head`}
+          value={config.head ?? ""}
+          onChange={(e) => update({ ...config, head: e.target.value.trim() || undefined })}
+          placeholder="only for a model with several outputs"
+          className="h-8 text-xs"
+        />
+        <p className="text-[10px] text-muted-foreground">A model with several outputs is scored one at a time, by the output&rsquo;s name (the first when this is empty) — add a step per output to score them all.</p>
+      </div>
+      <div className="space-y-1">
         <FieldLabel htmlFor={`${groupId}-target`}>Target column (optional)</FieldLabel>
         <Input
           id={`${groupId}-target`}
@@ -247,6 +258,18 @@ export function BatchPredictForm({
   const id = useId();
   return (
     <>
+      <div className="space-y-1">
+        <FieldLabel htmlFor={`${id}-head`}>Output to predict (optional)</FieldLabel>
+        <Input
+          id={`${id}-head`}
+          value={config.head ?? ""}
+          onChange={(e) => update({ ...config, head: e.target.value.trim() || undefined })}
+          placeholder="only for a model with several outputs"
+          className="h-8 text-xs"
+        />
+        <p className="text-[10px] text-muted-foreground">A model with several outputs adds one output&rsquo;s columns per step, named for it (prediction_&lt;output&gt;); the first output when this is empty.</p>
+      </div>
+
       <div className="space-y-1">
         <FieldLabel htmlFor={`${id}-batch`}>Rows per batch</FieldLabel>
         <Input

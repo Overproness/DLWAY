@@ -121,9 +121,14 @@ export function withPreamble(runtime: CodeRuntime, code: string, params: Record<
   if (runtime === "javascript") return extraInputs ? `const inputs = hubData, data = inputs.data, params = ${JSON.stringify(params)};\n${code}` : `const data = hubData, params = ${JSON.stringify(params)};\n${code}`;
   const lines = ["import json as _json"];
   if (extraInputs) lines.push('inputs = df', 'df = inputs["data"]');
-  if (packages.length > 0) {
-    lines.push("import pyodide_js as _pyodide_js");
-    lines.push(`await _pyodide_js.loadPackage(_json.loads(${JSON.stringify(JSON.stringify(packages))}))`);
+  // Pyodide's own packages are loaded by name; a pinned PyPI version ("name==1.2.3") is installed with micropip.
+  const bundled = packages.filter((p) => !p.includes("=="));
+  const pinned = packages.filter((p) => p.includes("=="));
+  if (bundled.length > 0 || pinned.length > 0) lines.push("import pyodide_js as _pyodide_js");
+  if (bundled.length > 0) lines.push(`await _pyodide_js.loadPackage(_json.loads(${JSON.stringify(JSON.stringify(bundled))}))`);
+  if (pinned.length > 0) {
+    lines.push('await _pyodide_js.loadPackage("micropip")', "import micropip as _micropip");
+    lines.push(`await _micropip.install(_json.loads(${JSON.stringify(JSON.stringify(pinned))}))`);
   }
   lines.push(`params = _json.loads(${JSON.stringify(JSON.stringify(params))})`);
   return `${lines.join("\n")}\n${code}`;

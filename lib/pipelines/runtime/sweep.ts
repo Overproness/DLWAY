@@ -6,6 +6,7 @@
 
 import { coerceParameterValue } from "../parameters";
 import type { ParameterValue, PipelineParameter, PipelineRunStatus } from "../types";
+import { MAX_BACKFILL_WINDOWS } from "./backfill";
 import { awaitRunTerminal, cancelRun, startRun } from "./coordinator";
 
 /** How many runs one sweep may start. */
@@ -52,12 +53,30 @@ export function combinations(axes: SweepAxis[]): Record<string, ParameterValue>[
   return axes.length === 0 ? [] : out;
 }
 
-/** Whether these axes make a runnable sweep: distinct parameters, each with values, in total no more than the limit. */
-export function checkAxes(axes: SweepAxis[]): string | null {
+/** The values taken position by position — the first value of every axis together, then the second of each, and so on — instead of
+ *  every combination. This is what a backfill does with its windows: each window's start and end belong together. */
+export function pairedCombinations(axes: SweepAxis[]): Record<string, ParameterValue>[] {
+  if (axes.length === 0) return [];
+  return axes[0].values.map((_, i) => Object.fromEntries(axes.map((axis) => [axis.parameter.name, axis.values[i]])));
+}
+
+/** The runs a sweep makes: every combination of the axes' values, or — paired — one run per position. */
+export function planRuns(axes: SweepAxis[], paired = false): Record<string, ParameterValue>[] {
+  return paired ? pairedCombinations(axes) : combinations(axes);
+}
+
+/** Whether these axes make a runnable sweep: distinct parameters, each with values, in total no more than the limit. Paired axes
+ *  (a backfill's windows) must be as long as each other, and may make more runs. */
+export function checkAxes(axes: SweepAxis[], paired = false): string | null {
   if (axes.length === 0) return "Choose at least one parameter.";
   const names = axes.map((a) => a.parameter.name);
   if (new Set(names).size !== names.length) return "Each parameter can only appear once.";
   if (axes.some((a) => a.values.length === 0)) return "Give every parameter at least one value.";
+  if (paired) {
+    if (new Set(axes.map((a) => a.values.length)).size !== 1) return "Paired parameters need the same number of values each.";
+    if (axes[0].values.length > MAX_BACKFILL_WINDOWS) return `That makes ${axes[0].values.length} runs; a backfill can start at most ${MAX_BACKFILL_WINDOWS}.`;
+    return null;
+  }
   const total = countCombinations(axes);
   if (total > MAX_SWEEP_RUNS) return `These values make ${total} runs; a sweep can start at most ${MAX_SWEEP_RUNS}.`;
   return null;
@@ -77,6 +96,8 @@ export interface SweepInput {
   projectId: string;
   revisionId: string;
   axes: SweepAxis[];
+  /** Take the axes' values position by position rather than as every combination: a backfill over time windows. */
+  paired?: boolean;
   /** Values for the pipeline's other parameters, the same in every run of the sweep. */
   fixed: Record<string, unknown>;
   reuseResults?: boolean;
@@ -93,10 +114,10 @@ export interface SweepOutcome {
 }
 
 export async function runSweep(input: SweepInput): Promise<SweepOutcome> {
-  const problem = checkAxes(input.axes);
+  const problem = checkAxes(input.axes, input.paired);
   if (problem) throw new Error(problem);
 
-  const plan = combinations(input.axes);
+  const plan = planRuns(input.axes, input.paired);
   const names = input.axes.map((a) => a.parameter.name);
   const results: SweepRunResult[] = [];
   let stopped = false;
@@ -115,7 +136,7 @@ export async function runSweep(input: SweepInput): Promise<SweepOutcome> {
       reuseResults: input.reuseResults,
       // The swept values win over anything typed for the same parameter in `fixed`.
       parameterValues: { ...input.fixed, ...values },
-      triggerContext: { kind: "manual", sweep: { parameters: names, index: i + 1, of: plan.length } },
+      triggerContext: { kind: "manual", sweep: { parameters: names, index: i + 1, of: plan.length, ...(input.paired ? { backfill: true } : {}) } },
     });
     if (!started.ok) {
       results.push({ values, issues: started.issues.map((issue) => issue.message) });
