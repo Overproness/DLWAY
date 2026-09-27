@@ -8,8 +8,10 @@
 //
 // Predictions are made in bounded batches in a dedicated TF.js worker that a cancel terminates.
 
-import { getAsset, upsertAsset } from "@/lib/project-store";
+import { getAsset } from "@/lib/project-store";
+import { upsertStepAsset } from "../assets/commitProvenance";
 import { loadModelArtifact } from "@/lib/ml/modelArtifactStore";
+import { modelReadsImages, resolveModelHead } from "@/lib/ml/modelHeads";
 import { isBrowserModelAsset } from "@/lib/ml/browserModels";
 import { decodeClassification, decodeRegression, rowMatchesClasses } from "@/lib/ml/predictions";
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
@@ -18,7 +20,7 @@ import type { TfjsWorkerLike } from "@/lib/runtime/tfjsClient";
 import { columnOf, isMissing, loadVersionFrame, ML_MAX_ROWS } from "../assets/loadVersionFrame";
 import { getDatasetRow, resolveOutputDataset } from "../assets/outputDataset";
 import { publishDataFrameAsVersion } from "../assets/publishDataFrameAsVersion";
-import { DEFAULT_PREDICT_BATCH_SIZE, predictRows } from "../ml/predictRows";
+import { DEFAULT_IMAGE_BATCH_SIZE, DEFAULT_PREDICT_BATCH_SIZE, predictImages, predictRows } from "../ml/predictRows";
 import { createThrottle } from "../ml/throttle";
 import { isTransientTfjsFailure, TfjsRunCancelled } from "../ml/tfjsRun";
 import { batchPredictAdapterConfigSchema } from "../schemas";
@@ -27,6 +29,8 @@ import { operationLabel } from "@/lib/pipelines/operations/operationInfo";
 
 export interface BatchPredictAdapterConfig {
   projectId: string;
+  /** For a model with several outputs: which one to predict, by name (the first when omitted). */
+  head?: string;
   /** Rows per prediction batch. */
   batchSize?: number;
   /** Add one probability column per class (classification models). */
@@ -97,11 +101,18 @@ export const batchPredictAdapter: OperationAdapter<BatchPredictAdapterConfig> = 
     if (!isBrowserModelAsset(modelAsset)) return fail(`Model "${modelAsset.name}" is saved on disk, not in browser storage — import it into the project first.`);
     const artifact = await loadModelArtifact(config.projectId, modelAsset.metadata.hash as string);
     if (!artifact) return fail(`The stored copy of model "${modelAsset.name}" is missing or damaged — train or import it again.`);
-    const featureNames = artifact.featureNames ?? (modelAsset.metadata.featureNames as string[] | undefined);
-    if (!featureNames?.length) return fail(`Model "${modelAsset.name}" doesn't record which columns feed it, so it can't be applied to a dataset.`);
-    const isRegression = ((modelAsset.metadata.taskType as string | undefined) ?? artifact.modality.output) === "regression";
-    const classNames = artifact.classNames ?? (modelAsset.metadata.classNames as string[] | undefined) ?? [];
-    if (!isRegression && classNames.length < 2) return fail(`Model "${modelAsset.name}" doesn't record its class labels.`);
+    // A model that reads images is fed from the manifest's `media_ref` column; any other from the columns it was trained on.
+    const images = modelReadsImages(artifact);
+    const featureNames = images ? [] : (artifact.featureNames ?? (modelAsset.metadata.featureNames as string[] | undefined));
+    if (!images && !featureNames?.length) return fail(`Model "${modelAsset.name}" doesn't record which columns feed it, so it can't be applied to a dataset.`);
+    // Which output is applied: the model's only one, or — for a model with several — the one this step names (the first by default).
+    const resolved = resolveModelHead({ artifact, metadata: modelAsset.metadata, modelName: modelAsset.name, headName: config.head });
+    if (!resolved.ok) return fail(resolved.message);
+    const { head } = resolved;
+    const isRegression = head.taskType === "regression";
+    const classNames = head.classNames;
+    // The columns say which output they came from when the model has several, so two steps can add both to one table.
+    const suffix = head.multi ? `_${head.name}` : "";
 
     // ── The rows ─────────────────────────────────────────────────────────────
     const loaded = await loadVersionFrame({
@@ -116,14 +127,25 @@ export const batchPredictAdapter: OperationAdapter<BatchPredictAdapterConfig> = 
     if (df.rowCount > ML_MAX_ROWS) return fail(`The data has ${df.rowCount.toLocaleString()} rows; predicting in the browser is limited to ${ML_MAX_ROWS.toLocaleString()}.`);
     if (df.rowCount === 0) return fail("The data has no rows to predict.");
 
-    const featureColumns = featureNames.map((name) => columnOf(df, name));
-    const missingColumns = featureNames.filter((_, i) => !featureColumns[i]);
+    const featureColumns = (featureNames ?? []).map((name) => columnOf(df, name));
+    const missingColumns = (featureNames ?? []).filter((_, i) => !featureColumns[i]);
     if (missingColumns.length > 0) return fail(`The data is missing the model's feature column(s): ${missingColumns.join(", ")}.`);
+    const mediaColumn = images ? columnOf(df, "media_ref") : undefined;
+    if (images && !mediaColumn) return fail('The model reads images, but the data has no "media_ref" column — connect it to a dataset of images (a manifest with one row per image).');
 
-    // Rows whose every feature is a real number are scored; the rest keep their place, unscored.
+    // Rows whose every feature is a real number (for images: that name an image) are scored; the rest keep their place, unscored.
     const scoredRowIndexes: number[] = [];
     const features: number[][] = [];
+    const refs: string[] = [];
     for (let i = 0; i < df.rowCount; i++) {
+      if (mediaColumn) {
+        const ref = mediaColumn.values[i];
+        if (!isMissing(ref)) {
+          scoredRowIndexes.push(i);
+          refs.push(String(ref));
+        }
+        continue;
+      }
       const vector: number[] = [];
       let usable = true;
       for (const column of featureColumns) {
@@ -140,31 +162,35 @@ export const batchPredictAdapter: OperationAdapter<BatchPredictAdapterConfig> = 
         features.push(vector);
       }
     }
-    const badRows = df.rowCount - features.length;
-    if (badRows > 0 && config.onBadRows === "fail") return fail(`${badRows} row(s) have a missing or non-numeric feature value; this step is set to fail rather than skip them.`);
-    if (features.length === 0) return fail("No row has a numeric value for every feature the model needs, so nothing could be predicted.");
-    if (badRows > 0) ctx.onLog?.("warn", `${badRows} row(s) have a missing or non-numeric feature value and are left without a prediction (marked "${STATUS_BAD_FEATURES}").`);
+    const scoredCount = scoredRowIndexes.length;
+    const badRows = df.rowCount - scoredCount;
+    const problem = images ? "no image named in the media_ref column" : "a missing or non-numeric feature value";
+    if (badRows > 0 && config.onBadRows === "fail") return fail(`${badRows} row(s) have ${problem}; this step is set to fail rather than skip them.`);
+    if (scoredCount === 0) return fail(images ? "No row names an image, so nothing could be predicted." : "No row has a numeric value for every feature the model needs, so nothing could be predicted.");
+    if (badRows > 0) ctx.onLog?.("warn", `${badRows} row(s) have ${problem} and are left without a prediction (marked "${STATUS_BAD_FEATURES}").`);
 
     // ── The predictions ──────────────────────────────────────────────────────
-    ctx.onProgress?.(0, `Predicting ${features.length.toLocaleString()} row(s)…`);
+    ctx.onProgress?.(0, `Predicting ${scoredCount.toLocaleString()} row(s)…`);
     const progressGate = createThrottle(250);
     let rows: number[][];
     try {
-      rows = await predictRows({
+      const common = {
         artifact,
-        features,
-        batchSize: config.batchSize ?? DEFAULT_PREDICT_BATCH_SIZE,
+        headIndex: head.index,
         signal: ctx.cancellationSignal,
         workerFactory: ctx.runtimeServices?.tfjsWorkerFactory as (() => TfjsWorkerLike) | undefined,
         label: operationLabel("ml.batchPredict"),
-        onWaiting: (message) => ctx.onProgress?.(null, message),
-        onProgress: (done, total) => {
+        onWaiting: (message: string) => ctx.onProgress?.(null, message),
+        onProgress: (done: number, total: number) => {
           if (progressGate(done === total)) ctx.onProgress?.(done / total, `Predicted ${done.toLocaleString()} of ${total.toLocaleString()} row(s)`);
         },
-        onOutput: (text, level) => {
+        onOutput: (text: string, level?: string) => {
           if (level === "error" || level === "warn") ctx.onLog?.(level, text);
         },
-      });
+      };
+      rows = images
+        ? await predictImages({ ...common, projectId: config.projectId, refs, batchSize: config.batchSize ?? DEFAULT_IMAGE_BATCH_SIZE })
+        : await predictRows({ ...common, features, batchSize: config.batchSize ?? DEFAULT_PREDICT_BATCH_SIZE });
     } catch (err) {
       if (err instanceof TfjsRunCancelled) return fail("Cancelled.");
       return fail(`Prediction failed: ${err instanceof Error ? err.message : String(err)}`, isTransientTfjsFailure(err));
@@ -176,9 +202,9 @@ export const batchPredictAdapter: OperationAdapter<BatchPredictAdapterConfig> = 
     // ── The output rows: the input, in order, plus the predictions ───────────
     const taken = new Set<string>();
     const rowIdName = columnOf(df, "row_id") ? null : freeColumnName(df, taken, "row_id");
-    const predictionName = freeColumnName(df, taken, "prediction");
-    const confidenceName = isRegression ? null : freeColumnName(df, taken, "prediction_confidence");
-    const probabilityNames = !isRegression && config.includeProbabilities !== false ? classNames.map((c) => freeColumnName(df, taken, `prob_${c}`)) : [];
+    const predictionName = freeColumnName(df, taken, `prediction${suffix}`);
+    const confidenceName = isRegression ? null : freeColumnName(df, taken, `prediction_confidence${suffix}`);
+    const probabilityNames = !isRegression && config.includeProbabilities !== false ? classNames.map((c) => freeColumnName(df, taken, `prob${suffix}_${c}`)) : [];
     const statusName = freeColumnName(df, taken, "prediction_status");
 
     const n = df.rowCount;
@@ -226,10 +252,10 @@ export const batchPredictAdapter: OperationAdapter<BatchPredictAdapterConfig> = 
       datasetId: outputDatasetId,
       df: output,
       createdBy: "transform",
-      label: `${features.length} predicted by ${modelAsset.name}`,
+      label: `${scoredCount} predicted by ${modelAsset.name}`,
       inputVersionIds: [dataVersion.id, modelAsset.id],
     });
-    upsertAsset(
+    upsertStepAsset(
       {
         type: "predictionDataset",
         name: `${modelAsset.name} — predictions`,
@@ -244,12 +270,13 @@ export const batchPredictAdapter: OperationAdapter<BatchPredictAdapterConfig> = 
           versionId: version.id,
           modelAssetId: modelAsset.id,
           dataVersionId: dataVersion.id,
-          rows: { total: n, predicted: features.length, unscored: badRows },
+          rows: { total: n, predicted: scoredCount, unscored: badRows },
           taskType: isRegression ? "regression" : "classification",
           columns: { prediction: predictionName, status: statusName, rowId: rowIdName ?? "row_id" },
         },
       },
       config.projectId,
+      { runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId },
     );
 
     const predictions: ArtifactReference = {
@@ -263,7 +290,7 @@ export const batchPredictAdapter: OperationAdapter<BatchPredictAdapterConfig> = 
     return {
       ok: true,
       outputs: { predictions },
-      diagnostics: [`Predicted ${features.length} of ${n} row(s) with "${modelAsset.name}"${badRows > 0 ? `; ${badRows} left unscored for missing or invalid feature values` : ""}.`],
+      diagnostics: [`Predicted ${scoredCount} of ${n} row(s) with "${modelAsset.name}"${badRows > 0 ? `; ${badRows} left unscored for ${images ? "having no image" : "missing or invalid feature values"}` : ""}.`],
     };
   },
 };

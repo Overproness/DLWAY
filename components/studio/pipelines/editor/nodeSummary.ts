@@ -7,6 +7,8 @@ import type { DatasetOutputPolicy } from "@/lib/pipelines/types";
 import { metricOptionFor, type GateCondition } from "@/lib/ml/qualityGate";
 import type { OperationNodeData } from "./graphMapping";
 import { operationLabel } from "@/lib/pipelines/operations/operationInfo";
+import { parseKaggleDataset } from "@/lib/pipelines/data/kaggleRef";
+import { tableLabel, type DatabaseTableRef } from "@/lib/pipelines/data/databaseRef";
 import { pipelineNameOf } from "@/lib/pipelines/operations/pipelineNames";
 
 interface SummarizableConfig {
@@ -19,6 +21,13 @@ interface SummarizableConfig {
   primary?: DatasetVersionPolicy;
   sources?: Record<string, { datasetId: string; policy: DatasetVersionPolicy }>;
   output?: DatasetOutputPolicy;
+  // data.refreshKaggle
+  dataset?: string;
+  // data.replacePartitions
+  partitionColumn?: string;
+  // data.refreshDatabase
+  connectionName?: string;
+  table?: DatabaseTableRef;
   // ml.readModel
   modelAssetId?: string;
   // ml.readFitted
@@ -35,6 +44,7 @@ interface SummarizableConfig {
   // ml.evaluateModel (and where a classical model is scored)
   partition?: string;
   evaluateOn?: string;
+  head?: string;
   // ml.batchPredict
   batchSize?: number;
   onBadRows?: string;
@@ -60,6 +70,8 @@ interface SummarizableConfig {
   outputNames?: string[];
   keyColumns?: string[];
   includeChanged?: boolean;
+  url?: string;
+  whenUnchanged?: string;
   // ml.exportFineTuneScript
   hfModelId?: string;
   task?: string;
@@ -138,9 +150,9 @@ export function summarizeNode(data: OperationNodeData, connectedPorts: string[] 
     case "ml.trainClassical":
       return [nameOf(config.modelGraphAssetId) || "unknown model graph", `fits on train rows, scored on ${config.evaluateOn === "val" ? "validation" : "test"} rows`, "metrics only — no model kept"];
     case "ml.evaluateModel":
-      return [`Score on ${config.partition === "val" ? "validation" : "test"} rows`, "accuracy · F1 · confusion matrix, or MAE · RMSE · R²"];
+      return [`Score on ${config.partition === "val" ? "validation" : "test"} rows`, config.head ? `output "${config.head}"` : "accuracy · F1 · confusion matrix, or MAE · RMSE · R²"];
     case "ml.batchPredict":
-      return ["Predict every row", `${(config.batchSize ?? 2000).toLocaleString()}-row batches · ${config.onBadRows === "fail" ? "fail on bad rows" : "mark bad rows"}`, outputLine()];
+      return [config.head ? `Predict output "${config.head}"` : "Predict every row", `${(config.batchSize ?? 2000).toLocaleString()}-row batches · ${config.onBadRows === "fail" ? "fail on bad rows" : "mark bad rows"}`, outputLine()];
     case "ml.fineTuneModel": {
       const layers = (config.trainableLayers ?? 0) === 0 ? "all layers train" : `last ${config.trainableLayers} layer${config.trainableLayers === 1 ? "" : "s"} train`;
       const recipe = nameOf(config.recipeAssetId);
@@ -157,6 +169,27 @@ export function summarizeNode(data: OperationNodeData, connectedPorts: string[] 
     case "data.newRows": {
       const keys = config.keyColumns?.length ? `keyed on ${config.keyColumns.join(", ")}` : "whole rows compared";
       return ["Only rows new since the last successful run", config.keyColumns?.length && config.includeChanged ? `${keys} · changed rows too` : keys, outputLine()];
+    }
+    case "data.fetchUrl": {
+      let host = config.url?.trim() || "no address yet";
+      try {
+        host = new URL(config.url ?? "").host || host;
+      } catch {
+        // an address that isn't valid yet is shown as typed
+      }
+      return [host, config.whenUnchanged === "pass" ? "hands on the last copy when unchanged" : "skips what follows when unchanged", outputLine()];
+    }
+    case "data.refreshKaggle": {
+      const typed = String(config.dataset ?? "").trim();
+      const ref = parseKaggleDataset(typed);
+      const dataset = ref ? `${ref.ownerSlug}/${ref.datasetSlug}` : typed;
+      return [dataset ? `Kaggle: ${dataset}` : "no dataset yet", config.whenUnchanged === "pass" ? "hands on the last copy when nothing is newer" : "skips what follows when nothing is newer", outputLine()];
+    }
+    case "data.replacePartitions":
+      return ["Replace partitions of a table", config.partitionColumn?.trim() ? `partitioned by ${config.partitionColumn.trim()}` : "no partition column yet", outputLine()];
+    case "data.refreshDatabase": {
+      const table = config.table?.name ? tableLabel(config.table) : "";
+      return [table ? `${config.connectionName ?? "Database"}: ${table}` : "no table yet", config.whenUnchanged === "pass" ? "hands on the last copy when unchanged" : "skips what follows when unchanged", outputLine()];
     }
     case "data.upsertRows":
       return ["Merge rows into a table by key", config.keyColumns?.length ? `keyed on ${config.keyColumns.join(", ")}` : "no key column yet", outputLine()];

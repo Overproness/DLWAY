@@ -133,3 +133,14 @@ export function nextCronOccurrence(spec: CronSpec, from: number): number | null 
   }
   return null;
 }
+
+/** The time between two consecutive occurrences of a schedule after `from`, in milliseconds — what "how often" means for a cron
+ *  expression that isn't a plain interval. Null when the expression can't be read or has fewer than two occurrences to find. */
+export function cronGapMs(expression: string, from = Date.now()): number | null {
+  const parsed = parseCron(expression);
+  if (!parsed.ok) return null;
+  const first = nextCronOccurrence(parsed.spec, from);
+  if (first === null) return null;
+  const second = nextCronOccurrence(parsed.spec, first);
+  return second === null ? null : second - first;
+}

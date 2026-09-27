@@ -61,6 +61,7 @@ export function PipelineRefreshBanner() {
         {typeof binding?.rows === "number" ? ` · ${binding.rows.toLocaleString()} rows` : ""}
         {typeof fields === "number" ? ` · ${fields} field${fields === 1 ? "" : "s"} checked` : ""}
       </span>
+      {snapshot.metadata.pinnedDashboard === true && <span>· pinned to that version</span>}
       {layoutMoved && <span className="font-medium text-hub-warn">The layout has been edited since this refresh.</span>}
     </div>
   );

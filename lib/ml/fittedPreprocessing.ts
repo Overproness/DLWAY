@@ -68,6 +68,8 @@ export async function loadFittedPreprocessing(projectId: string, hash: ContentHa
 
 export interface RegisterFittedPreprocessingOptions {
   name: string;
+  /** Use this id for the asset (registering again with it updates that asset instead of adding another). */
+  assetId?: string;
   /** Assets it derives from — the data version it was fitted on, the workflow it came from. */
   inputs?: string[];
   metadata?: Record<string, unknown>;
@@ -82,6 +84,7 @@ export async function registerFittedPreprocessing(
   const saved = await saveFittedPreprocessing(projectId, file);
   const asset = upsertAsset(
     {
+      ...(options.assetId ? { id: options.assetId } : {}),
       type: "fittedPreprocessing",
       name: options.name,
       status: "ready",

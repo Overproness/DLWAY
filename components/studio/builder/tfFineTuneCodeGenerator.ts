@@ -14,7 +14,7 @@
 // so the embedded weight payload stays modest, and it sidesteps needing the
 // worker to know how to look up an arbitrary saved model by name.
 
-import type { ModelArtifactFile } from "@/lib/ml/modelArtifact";
+import type { ModelArtifactFile, ModelHeadInfo } from "@/lib/ml/modelArtifact";
 import type { DataHubCell } from "@/lib/dataHub/types";
 
 export interface TFFineTuneOptions {
@@ -24,6 +24,9 @@ export interface TFFineTuneOptions {
   targetColumn: string;
   /** Class labels in output-unit order, for classification models. Absent for regression. */
   classNames?: string[];
+  /** For a model with several outputs: each one's target, task and classes, in output order. Every output is fitted against its own
+   *  column (`targetColumn` then isn't used); the saved model records the same heads. */
+  heads?: ModelHeadInfo[];
   epochs: number;
   batchSize: number;
   learningRate: number;
@@ -72,7 +75,8 @@ export function generateTFJSFineTuneCode(
 ): string {
   const isClassification = artifact.modality.output === "classification" && !!options.classNames?.length;
   const records = toRecords(dataset);
-  const columns = [...options.featureNames, options.targetColumn];
+  const heads = options.heads && options.heads.length > 1 ? options.heads : null;
+  const columns = [...options.featureNames, ...(heads ? heads.map((h) => h.targetColumn) : [options.targetColumn])];
   const projected = projectColumns(records, columns);
 
   const lines: string[] = [];
@@ -109,14 +113,21 @@ export function generateTFJSFineTuneCode(
   const lossFn = isClassification
     ? (options.classNames!.length === 2 ? "binaryCrossentropy" : "categoricalCrossentropy")
     : "meanSquaredError";
-  lines.push(`model.compile({ optimizer: tf.train.adam(${options.learningRate}), loss: "${lossFn}", metrics: ["accuracy"] });`);
+  if (heads) {
+    // Each output has its own loss, named by the output layer (a head's name is its layer's name).
+    const losses = heads.map((h) => `${JSON.stringify(h.name)}: ${JSON.stringify(h.taskType === "regression" ? "meanSquaredError" : h.taskType === "binary" ? "binaryCrossentropy" : "categoricalCrossentropy")}`);
+    lines.push(`model.compile({ optimizer: tf.train.adam(${options.learningRate}), loss: { ${losses.join(", ")} }, metrics: ["accuracy"] });`);
+  } else {
+    lines.push(`model.compile({ optimizer: tf.train.adam(${options.learningRate}), loss: "${lossFn}", metrics: ["accuracy"] });`);
+  }
   lines.push("");
 
   lines.push(`const FEATURE_NAMES = ${JSON.stringify(options.featureNames)};`);
-  lines.push(`const TARGET_COLUMN = ${JSON.stringify(options.targetColumn)};`);
+  if (heads) lines.push(`const HEADS = ${JSON.stringify(heads)};`);
+  else lines.push(`const TARGET_COLUMN = ${JSON.stringify(options.targetColumn)};`);
   lines.push(options.fromPayload ? "const rows = dlway.payload.rows;" : `const rows = ${JSON.stringify(projected)};`);
   lines.push("");
-  if (isClassification) {
+  if (isClassification && !heads) {
     lines.push(`const CLASS_NAMES = ${JSON.stringify(options.classNames)};`);
     // A binary model trained in Model Builder ends in one sigmoid unit, not two softmax units: it takes
     // the class index as a single 0/1 target, everything else a one-hot row.
@@ -126,7 +137,18 @@ export function generateTFJSFineTuneCode(
   // One encoder for every list of rows, so training and validation rows are turned into tensors the same way.
   lines.push("function encode(list) {");
   lines.push("  const xs = tf.tensor2d(list.map((r) => FEATURE_NAMES.map((h) => Number(r[h]) || 0)));");
-  if (isClassification) {
+  if (heads) {
+    // One target tensor per output, keyed by the output's name; a binary output is one 0/1 column, a class output one-hot.
+    lines.push("  const ys = {};");
+    lines.push("  for (const head of HEADS) {");
+    lines.push("    if (head.taskType === 'regression') {");
+    lines.push("      ys[head.name] = tf.tensor2d(list.map((r) => [Number(r[head.targetColumn]) || 0]));");
+    lines.push("    } else {");
+    lines.push("      const indices = list.map((r) => Math.max(0, head.classNames.indexOf(String(r[head.targetColumn]))));");
+    lines.push("      ys[head.name] = head.taskType === 'binary' ? tf.tensor2d(indices.map((i) => [i])) : tf.oneHot(tf.tensor1d(indices, 'int32'), head.classNames.length).toFloat();");
+    lines.push("    }");
+    lines.push("  }");
+  } else if (isClassification) {
     lines.push("  const ys = tf.tidy(() => {");
     lines.push("    const indices = list.map((r) => Math.max(0, CLASS_NAMES.indexOf(String(r[TARGET_COLUMN]))));");
     lines.push("    if (OUTPUT_UNITS === 1) return tf.tensor2d(indices.map((i) => [i]));");
@@ -172,12 +194,12 @@ export function generateTFJSFineTuneCode(
   lines.push("});");
   lines.push("");
   lines.push("xs.dispose();");
-  lines.push("ys.dispose();");
-  if (options.fromPayload) lines.push("if (valData) { valData.xs.dispose(); valData.ys.dispose(); }");
+  lines.push(heads ? "Object.values(ys).forEach((t) => t.dispose());" : "ys.dispose();");
+  if (options.fromPayload) lines.push(heads ? "if (valData) { valData.xs.dispose(); Object.values(valData.ys).forEach((t) => t.dispose()); }" : "if (valData) { valData.xs.dispose(); valData.ys.dispose(); }");
   lines.push("");
   // The saved model records its columns and classes, so it can itself be fine-tuned, evaluated or
   // used for batch prediction later (each of those needs to know which columns feed it).
-  const saveMeta = { featureNames: options.featureNames, ...(isClassification ? { classNames: options.classNames } : {}) };
+  const saveMeta = heads ? { featureNames: options.featureNames, heads } : { featureNames: options.featureNames, ...(isClassification ? { classNames: options.classNames } : {}) };
   lines.push(`await dlway.saveModel(model, ${JSON.stringify(options.outputModelName)}, ${JSON.stringify(artifact.modality)}, ${JSON.stringify(saveMeta)});`);
   lines.push('console.log("Fine-tuning complete.");');
 

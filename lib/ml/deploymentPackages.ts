@@ -6,6 +6,7 @@
 
 import { getBlobByHash } from "@/lib/dataHub/storage/opfs";
 import { getProjectAssets, type ProjectAsset } from "@/lib/project-store";
+import type { ModelHeadInfo } from "./modelArtifact";
 import type { SmokeCheckResult } from "./packageSmokeCheck";
 
 export type PackageTarget = "browserDemo" | "modelFile";
@@ -33,6 +34,8 @@ export interface PackageManifest {
     modality: { input: string; output: string };
     featureNames?: string[];
     classNames?: string[];
+    /** For a model with several outputs: each one's target, task and classes, in output order. */
+    heads?: ModelHeadInfo[];
   };
   files: Omit<PackageFileEntry, "role">[];
   gate?: { approved: true; summary: string };

@@ -3,7 +3,8 @@
 // can't be back-propagated in the browser — so this is an EXPORT: the files are kept as an
 // `exportBundle` for the user to run elsewhere (Colab, a GPU machine), and the run details say so.
 
-import { getAsset, upsertAsset } from "@/lib/project-store";
+import { getAsset } from "@/lib/project-store";
+import { upsertStepAsset } from "../assets/commitProvenance";
 import { toCsvText } from "@/lib/ml/csvText";
 import { storeBundleFiles } from "@/lib/ml/exportBundles";
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
@@ -164,7 +165,7 @@ export const exportFineTuneScriptAdapter: OperationAdapter<ExportFineTuneScriptA
     ]);
 
     const inputAssetIds = [version.id].filter((id) => !!getAsset(id, config.projectId));
-    const asset = upsertAsset(
+    const asset = upsertStepAsset(
       {
         type: "exportBundle",
         name: `Fine-tune script: ${config.hfModelId}`,
@@ -190,6 +191,7 @@ export const exportFineTuneScriptAdapter: OperationAdapter<ExportFineTuneScriptA
         },
       },
       config.projectId,
+      { runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId },
     );
     if (!asset) return fail("The exported files could not be registered in the project.");
 

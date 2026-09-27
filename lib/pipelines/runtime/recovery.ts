@@ -5,6 +5,10 @@
 // (found by the `pipelineRunId` / `nodeId` every adapter stamps on what it writes — see
 // assets/commitProvenance.ts), so nothing a step wrote is silently forgotten and nothing is
 // silently duplicated: the user sees "it had already written vN" before deciding to run again.
+// What a step registered is "staged" until the run confirms it (settleNode): recovery finishes that
+// for steps whose outcome was already recorded (confirm what succeeded, take back what failed) and marks
+// what an unfinished step registered as "unconfirmed" — kept, because a long training that got as far as
+// registering its model is worth checking, but never presented as a confirmed result.
 //
 // Only call it where no run can be alive: this tab is the project's leader and has no run of its own
 // in flight (see recoverInterruptedRunsSafely).
@@ -12,16 +16,17 @@
 import { getAllByIndex as idbGetAllByIndex, put as idbPut } from "@/lib/idb/db";
 import { openStudioDb } from "@/lib/idb/schema";
 import { getProjectLockState } from "@/lib/project-store";
-import { findStepOutputs } from "../assets/commitProvenance";
+import { confirmStepAssets, findStepOutputs, markStepAssetsUnconfirmed, rollBackStepAssets } from "../assets/commitProvenance";
 import { getNodeRuns } from "../runs/store";
 import type { NodeRunStatus, PipelineRun, PipelineRunStatus } from "../types";
 import { hasActiveRuns } from "./coordinator";
 
 const NON_TERMINAL_RUN_STATUSES = new Set<PipelineRunStatus>(["queued", "validating", "running", "cancelling"]);
 
-function describeWritten(names: string[]): string {
+function describeWritten(names: string[], unconfirmed = 0): string {
   const shown = names.slice(0, 3).join(", ");
-  return `It had already recorded ${names.length} item${names.length === 1 ? "" : "s"} in the project (${shown}${names.length > 3 ? ", …" : ""}); they stay where they are — check them before running again.`;
+  const never = unconfirmed > 0 ? ` ${unconfirmed === names.length && unconfirmed > 1 ? "All" : unconfirmed} of them ${unconfirmed === 1 ? "was" : "were"} never confirmed by the run, because the step hadn't finished.` : "";
+  return `It had already recorded ${names.length} item${names.length === 1 ? "" : "s"} in the project (${shown}${names.length > 3 ? ", …" : ""}); they stay where they are — check them before running again.${never}`;
 }
 
 export async function recoverInterruptedRuns(projectId: string): Promise<void> {
@@ -41,8 +46,14 @@ export async function recoverInterruptedRuns(projectId: string): Promise<void> {
       if (nodeRun.status === "running") {
         nextStatus = "needs_reconciliation";
         reconcile++;
+        const unconfirmed = markStepAssetsUnconfirmed(projectId, run.id, nodeRun.nodeId).map((a) => a.name);
         const written = findStepOutputs(projectId, run.id, nodeRun.nodeId).map((a) => a.name);
-        errorMessage = `Stopped while running — the tab was closed or reloaded. ${written.length > 0 ? describeWritten(written) : "Nothing it wrote was found in the project."}`;
+        errorMessage = `Stopped while running — the tab was closed or reloaded. ${written.length > 0 ? describeWritten(written, unconfirmed.length) : "Nothing it wrote was found in the project."}`;
+      } else if (nodeRun.status === "succeeded") {
+        // Its outcome was recorded but the run was cut off before the assets were confirmed.
+        confirmStepAssets(projectId, run.id, nodeRun.nodeId);
+      } else if (nodeRun.status === "failed" || nodeRun.status === "cancelled") {
+        rollBackStepAssets(projectId, run.id, nodeRun.nodeId);
       } else if (nodeRun.status === "pending" || nodeRun.status === "ready") {
         nextStatus = "cancelled";
         errorMessage = "Never started — the run was interrupted first.";

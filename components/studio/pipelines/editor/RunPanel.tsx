@@ -181,6 +181,7 @@ export function RunPanel({ projectId, definitionId, name, nodes, edges, paramete
   const startSweep = async (
     axes: SweepAxis[],
     hooks: { onProgress: (results: SweepRunResult[], active: number | null) => void; signal: AbortSignal },
+    paired = false,
   ): Promise<SweepOutcome> => {
     setSweeping(true);
     setRunIssues([]);
@@ -191,7 +192,7 @@ export function RunPanel({ projectId, definitionId, name, nodes, edges, paramete
       const revision = await publishRevision({ projectId, definitionId: savedDefinitionId, name, nodes: graph.nodes, edges: graph.edges, parameterSchema: parameters, requiredCapabilities });
       const swept = new Set(axes.map((a) => a.parameter.name));
       const fixed = Object.fromEntries(Object.entries(runOverrides).filter(([key]) => !swept.has(key)));
-      const outcome = await runSweep({ projectId, revisionId: revision.id, axes, fixed, reuseResults, onProgress: hooks.onProgress, signal: hooks.signal });
+      const outcome = await runSweep({ projectId, revisionId: revision.id, axes, paired, fixed, reuseResults, onProgress: hooks.onProgress, signal: hooks.signal });
       setRuns(await loadRunHistory(projectId, revision.definitionId));
       return outcome;
     } finally {
@@ -274,7 +275,7 @@ export function RunPanel({ projectId, definitionId, name, nodes, edges, paramete
           Sweep parameters…
         </HubButton>
       )}
-      <SweepDialog open={sweepOpen} onOpenChange={setSweepOpen} projectId={projectId} parameters={parameters} start={startSweep} hasIncrementalStep={nodes.some((n) => n.data.operationId === "data.newRows")} />
+      <SweepDialog open={sweepOpen} onOpenChange={setSweepOpen} projectId={projectId} parameters={parameters} start={startSweep} hasIncrementalStep={nodes.some((n) => ["data.newRows", "data.fetchUrl", "data.refreshKaggle", "data.refreshDatabase"].includes(n.data.operationId))} />
       <CompareRunsDialog open={compareOpen} onOpenChange={setCompareOpen} projectId={projectId} runs={runs} />
       <ParametersDialog open={editingParameters} onOpenChange={setEditingParameters} parameters={parameters} onApply={onParametersChange} />
 

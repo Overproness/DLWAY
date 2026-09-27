@@ -287,6 +287,7 @@ async function dlwaySerializeModel(model, meta) {
     inputShape,
     classNames: meta.classNames,
     featureNames: meta.featureNames,
+    heads: meta.heads,
     tokenizer: meta.tokenizer,
     topology: captured.modelTopology,
     weightSpecs: captured.weightSpecs || [],
@@ -486,6 +487,7 @@ const dlway = {
         modality,
         featureNames: extra.featureNames,
         classNames: extra.classNames,
+        heads: extra.heads,
         inputShape: extra.inputShape,
       });
       if (captureModelArtifacts) {

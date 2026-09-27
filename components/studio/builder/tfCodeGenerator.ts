@@ -663,7 +663,7 @@ export function generateTFJSCode(
       // Image datasets keep the single-tensor-per-batch shape even for multi-output (ysObj below)
       // — see the module comment on the multi-output branch above for why heads are auto-sized
       // Dense projections rather than user-drawn layers.
-      if (!multiOutput) {
+      if (!multiOutput && singleHead?.taskType !== "regression") {
         const labelValues = singleHead
           ? computeLabelValues(dataset, singleHead.targetColumn)
           : dataset.records?.length
@@ -702,6 +702,9 @@ export function generateTFJSCode(
           lines.push(`    ${head.name}: ${ysExpr(head, "rows", `labelValues_${head.name}`)},`);
         });
         lines.push("  };");
+      } else if (singleHead) {
+        // The configured target and task decide the tensor, exactly as for tabular data: a class per image, or a number.
+        lines.push(`  const ys = ${ysExpr(singleHead, "rows", "labelValues")};`);
       } else {
         lines.push("  const ys = tf.oneHot(tf.tensor1d(rows.map((r) => labelValues.indexOf(String(r.label))), 'int32'), numClasses);");
       }
@@ -731,6 +734,7 @@ export function generateTFJSCode(
       lines.push("  }");
       lines.push("  const __avgLoss = epochLoss / Math.max(1, batches);");
       lines.push("  console.log(`Epoch ${epoch + 1}: loss=${__avgLoss.toFixed(4)}`);");
+      lines.push('  dlway.reportMetrics({ kind: "epoch", epoch: epoch + 1, totalEpochs: TOTAL_EPOCHS, loss: __avgLoss });');
       if (checkpointFrequency > 0) {
         lines.push(`  if ((epoch + 1) % ${checkpointFrequency} === 0) {`);
         lines.push(`    await dlway.saveCheckpoint(model, ${modelNameLiteral}, epoch + 1, TOTAL_EPOCHS, {});`);
@@ -949,8 +953,15 @@ export function generateTFJSCode(
     // Regression heads and multi-output models declare no `labelValues`, so they never reference it.
     const saveMeta: string[] = [];
     if (!isImageManifest) saveMeta.push("featureNames: featureHeaders");
-    const hasSingleClassNames = !multiOutput && (isImageManifest || !singleHead || singleHead.taskType !== "regression");
+    const hasSingleClassNames = !multiOutput && (!singleHead || singleHead.taskType !== "regression");
     if (hasSingleClassNames) saveMeta.push("classNames: labelValues");
+    // A multi-output model records each head — its target, task and classes — in output order, since one classNames can't say it.
+    if (multiOutput) {
+      const heads = outputHeads.map(
+        (h) => `{ name: ${JSON.stringify(h.name)}, targetColumn: ${JSON.stringify(h.targetColumn)}, taskType: ${JSON.stringify(h.taskType)}${h.taskType !== "regression" ? `, classNames: labelValues_${h.name}` : ""} }`,
+      );
+      saveMeta.push(`heads: [${heads.join(", ")}]`);
+    }
     const saveMetaArg = saveMeta.length > 0 ? `, { ${saveMeta.join(", ")} }` : "";
     lines.push(`await dlway.saveModel(model, ${modelNameLiteral}, ${modalityLiteral}${saveMetaArg});`);
     lines.push(`console.log('Training complete: model "' + ${modelNameLiteral} + '" saved.');`);
