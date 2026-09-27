@@ -336,7 +336,7 @@ export interface ToolContext {
   ): Promise<void>;
   /** Open a file in the Monaco editor. */
   openFile(path: string): void;
-  /** Pyodide bridge for Python execution, or `null` if not loaded. */
+  /** Active Python bridge (remote Jupyter or Pyodide fallback), or `null` if not ready. */
   pyodide: PyodideBridge | null;
   /** Request user permission for a side-effecting operation. */
   requestPermission(req: PermissionRequest): Promise<PermissionDecision>;
@@ -361,9 +361,9 @@ export interface ToolContext {
 // ═══════════════════════════════════════════════════════════════════════
 
 /**
- * Abstraction over the Pyodide runtime exposed by `hooks/use-pyodide.tsx`.
- * The copilot tools use this instead of importing Pyodide directly so the
- * agent loop can run in tests without a real WASM runtime.
+ * Abstraction over the active Python runtime. The copilot tools use this
+ * instead of importing a concrete Jupyter/Pyodide client so the agent loop
+ * can run in tests without a real runtime.
  */
 export interface PyodideBridge {
   /**

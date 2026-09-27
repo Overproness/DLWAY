@@ -23,12 +23,12 @@
 
 ## What is DLWΛY?
 
-DLWΛY is a **fully in-browser deep learning workspace** — think VS Code meets Google Colab, but with zero setup and no server dependencies. It combines a Monaco-powered code editor, a visual neural network builder, an interactive data hub, and real-time training dashboards into a single, cohesive application that runs entirely client-side.
+DLWΛY is a **browser-first deep learning workspace** — think VS Code meets Google Colab, with a zero-setup local mode and optional remote Jupyter compute. It combines a Monaco-powered code editor, a visual neural network builder, an interactive data hub, and real-time training dashboards in one application.
 
 ### Why browser-native?
 
 - **No Docker, no conda, no pip** — environments spin up instantly
-- **Your code never leaves your machine** — Python runs via Pyodide (WebAssembly)
+- **Local by default** — Python runs via Pyodide (WebAssembly) unless you explicitly attach a trusted Jupyter server; attached runs and optional project sync are sent to that server
 - **GPU-accelerated training** — TensorFlow.js leverages WebGL/WebGPU for near-native speed
 - **Universal access** — works on any OS with a modern browser
 
@@ -44,7 +44,7 @@ A full-featured Monaco Editor (the same engine powering VS Code) with:
 |---|---|
 | **Multi-file workspace** | Tree-based file explorer with open/close tabs, unsaved indicators, and recursive folder loading |
 | **Split editor** | Side-by-side editing for two files simultaneously |
-| **Multiple runtimes** | Python (Pyodide/WASM), JavaScript sandbox, and TensorFlow.js |
+| **Multiple runtimes** | Python (Pyodide/WASM or attached Jupyter), JavaScript sandbox, and TensorFlow.js |
 | **Integrated terminal** | In-browser terminal output with ANSI colour support |
 | **Resource estimation** | Real-time parameter count & memory estimate for TF.js models |
 | **Live templates** | Ready-to-run starter templates (Linear Regression, MNIST CNN, GAN, etc.) |
@@ -78,7 +78,7 @@ A drag-and-drop neural network designer with live code generation:
 - **Layer palette** — drag Dense, Conv2D, LSTM, GRU, Dropout, BatchNorm, Flatten, Pooling, Embedding, and more onto the canvas
 - **Visual connection lines** — draw connections between layer nodes with automatic topology validation
 - **Properties panel** — configure units, filters, kernel sizes, activations, regularisers, and input shapes per layer
-- **TF.js code generation** — instantly export a `tf.sequential` or functional-API model ready to train
+- **Dual-target code generation** — export browser TF.js locally or native TensorFlow/scikit-learn Python for an attached Jupyter kernel
 - **PyTorch / Keras code generation** — alternate codegen targets via the code generator module
 - **Resource estimator** — real-time parameter count, memory footprint, and training-time estimate shown before running
 - **Templates** — one-click scaffold for LeNet, VGG-style, ResNet-style, and LSTM architectures
@@ -237,13 +237,14 @@ DLWΛY/
 
 ## Runtime Architecture
 
-DLWΛY uses a **Web Worker-per-runtime** architecture to keep the UI thread responsive during heavy computation:
+DLWΛY keeps local execution off the UI thread and can optionally route Python through a shared remote Jupyter provider:
 
 ```
 Main Thread (React UI)
     |
-    +--> pyodide-worker.js    <- Python code execution via Pyodide/WASM
-    |        +-- stdout/stderr streamed back via postMessage
+    +--> Python runtime router
+    |        +--> attached Jupyter kernel (REST + WebSocket, when configured)
+    |        +--> pyodide-worker.js (local fallback)
     |
     +--> tfjs-worker.js       <- TensorFlow.js model training
     |        +-- epoch metrics streamed back for live charts
@@ -254,6 +255,8 @@ Main Thread (React UI)
     +--> data-worker.js       <- CSV/JSON parsing for large datasets
              +-- typed arrays transferred back via Transferable
 ```
+
+See [Remote compute architecture and operations](docs/remote-compute.md) for provider compatibility, the trust boundary, project sync semantics, and deployment requirements.
 
 The **Copilot panel** streams AI responses using the Fetch API + ReadableStream SSE protocol, decoding server-sent events chunk-by-chunk for a fluid typing effect.
 
@@ -287,7 +290,7 @@ The logo mark — a white "W" stroke reading as a gradient-descent trajectory on
 | **Animation** | Framer Motion |
 | **Code Editor** | Monaco Editor (`@monaco-editor/react`) |
 | **Charts** | Recharts |
-| **Python Runtime** | Pyodide (WebAssembly) |
+| **Python Runtime** | Pyodide (WebAssembly) or attached Jupyter Server |
 | **ML Framework** | TensorFlow.js |
 | **State / Data Fetching** | TanStack React Query |
 | **Forms** | React Hook Form + Zod |

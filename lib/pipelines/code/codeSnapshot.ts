@@ -122,8 +122,12 @@ export function withPreamble(runtime: CodeRuntime, code: string, params: Record<
   const lines = ["import json as _json"];
   if (extraInputs) lines.push('inputs = df', 'df = inputs["data"]');
   if (packages.length > 0) {
-    lines.push("import pyodide_js as _pyodide_js");
-    lines.push(`await _pyodide_js.loadPackage(_json.loads(${JSON.stringify(JSON.stringify(packages))}))`);
+    lines.push("try:");
+    lines.push("    import pyodide_js as _pyodide_js");
+    lines.push(`    await _pyodide_js.loadPackage(_json.loads(${JSON.stringify(JSON.stringify(packages))}))`);
+    lines.push("except ModuleNotFoundError:");
+    lines.push("    import subprocess as _subprocess, sys as _sys");
+    lines.push(`    _subprocess.check_call([_sys.executable, "-m", "pip", "install", *_json.loads(${JSON.stringify(JSON.stringify(packages))})])`);
   }
   lines.push(`params = _json.loads(${JSON.stringify(JSON.stringify(params))})`);
   return `${lines.join("\n")}\n${code}`;

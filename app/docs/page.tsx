@@ -44,7 +44,7 @@ DLWΛY is a browser-based development environment for machine learning and AI wo
 - **Dashboard:** Tableau-style chart building plus live training metrics
 
 ## Browser-based execution
-Python runs via Pyodide (a full CPython build compiled to WebAssembly) and models train using TensorFlow.js with WebGL or WebGPU acceleration. No GPU drivers, no CUDA installs required. Your code and data stay on your machine unless you explicitly export or share them.
+Python uses Pyodide (a full CPython build compiled to WebAssembly) by default, and local models train using TensorFlow.js with WebGL or WebGPU acceleration. You can explicitly attach a trusted Kaggle or Jupyter server for remote Python compute; remote runs send code—and, when enabled, changed project text files—to that server. JavaScript and TensorFlow.js remain in the browser, while Model Builder lets you choose browser TF.js or native TensorFlow/scikit-learn on the attached kernel.
 
 ## Next steps
 Continue to Quick Start to create your first project.`,
@@ -77,7 +77,7 @@ class NeuralNetwork(nn.Module):
 \`\`\`
 
 ## Train
-Run training from the Code Editor or the Model Builder's Train button. Loss and accuracy stream live from a dedicated Web Worker, so the interface never blocks.
+Run training from the Code Editor or the Model Builder's Train button. Browser runs use a dedicated worker; when Jupyter · Python is selected, generated native Python executes on the shared remote kernel and streams its output back to the terminal.
 
 ## Ship
 Open the Deployment panel to export a quantized model, a browser bundle, or a server wrapper.`,

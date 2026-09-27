@@ -15,6 +15,7 @@ interface WorkerHandle {
 let pyodideHandle: WorkerHandle | null = null;
 let jsHandle: WorkerHandle | null = null;
 let runCounter = 0;
+const REMOTE_RESULT_MARKER = "__DLWAY_PREPFLOW_RESULT__";
 
 function ensurePyodideWorker(): WorkerHandle {
   if (!pyodideHandle) {
@@ -48,6 +49,47 @@ function ensureJsWorker(): WorkerHandle {
 /** Runs Python code against `records` bound to a `df` global (a list of row dicts); the code
  *  must reassign `df` to the transformed rows, which are read back after execution. */
 export async function runPythonOnRecords(code: string, records: SandboxRow[], timeoutMs = 30000): Promise<SandboxRow[]> {
+  const { remoteRuntimeSummary, runRemotePython } = await import("@/lib/runtime/remoteRuntimeStore");
+  if (remoteRuntimeSummary().attached) {
+    const source = [
+      "import base64 as __dlway_b64",
+      "import json as __dlway_json",
+      `df = __dlway_json.loads(${JSON.stringify(JSON.stringify(records))})`,
+      code,
+      "if hasattr(df, 'to_dict'):",
+      "    df = df.to_dict(orient='records')",
+      `print(${JSON.stringify(REMOTE_RESULT_MARKER)} + __dlway_b64.b64encode(__dlway_json.dumps(df, default=str).encode('utf-8')).decode('ascii'))`,
+    ].join("\n");
+    return new Promise<SandboxRow[]>((resolve, reject) => {
+      let output = "";
+      let error = "";
+      const runId = runRemotePython(source, {
+        onOutput(text) { output += text; },
+        onError(text) { error += `${text}\n`; },
+        onDone() {
+          if (error.trim()) {
+            reject(new Error(error.trim()));
+            return;
+          }
+          const index = output.lastIndexOf(REMOTE_RESULT_MARKER);
+          if (index < 0) {
+            reject(new Error("The remote Python kernel finished without returning PrepFlow rows."));
+            return;
+          }
+          try {
+            const encoded = output.slice(index + REMOTE_RESULT_MARKER.length).trim().split(/\s/)[0];
+            const value = JSON.parse(atob(encoded)) as unknown;
+            if (!Array.isArray(value)) throw new Error("Custom Python must leave df as rows or a DataFrame.");
+            resolve(value as SandboxRow[]);
+          } catch (reason) {
+            reject(reason instanceof Error ? reason : new Error("The remote PrepFlow result could not be decoded."));
+          }
+        },
+      }, timeoutMs);
+      if (!runId) reject(new Error("The attached remote Python kernel is not ready."));
+    });
+  }
+
   const { worker, ready } = ensurePyodideWorker();
   await ready;
   const id = String(++runCounter);

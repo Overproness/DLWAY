@@ -1,0 +1,112 @@
+# Remote compute architecture and operations
+
+DLWΛY treats remote compute as one shared Python execution provider, not as a Kaggle-only branch in each feature. With no attachment, existing Pyodide/WASM execution remains unchanged.
+
+## Provider spike (verified September 2026)
+
+### Kaggle: supported in the web IDE
+
+Kaggle documents an experimental Jupyter Server panel with both “Colab Compatible URL” and “VS Code Compatible URL” values. To connect:
+
+1. Start a Kaggle notebook session and keep it running.
+2. Open **Run → Kaggle Jupyter Server**.
+3. Copy the **VS Code Compatible URL**, not the Colab-compatible value.
+4. Sign in to DLWΛY, open **Compute runtime**, and paste the URL. Public providers use the authenticated relay.
+5. Treat the URL as a credential. It expires when Kaggle ends the session, and detaching DLWΛY does not stop the Kaggle session or its quota usage.
+
+See [Kaggle Notebooks: Kaggle Jupyter Server](https://www.kaggle.com/docs/notebooks). Because Kaggle marks this feature experimental, its URL or behavior may change independently of DLWΛY.
+
+### Standard Jupyter: supported with prerequisites
+
+Compatible servers need token/query authentication, the Kernels REST API, Contents API, and kernel WebSocket endpoint. DLWΛY reuses the first running kernel; when none exists, it starts the configured `python3` kernelspec. There is no kernel picker yet. Project sync/save additionally requires a writable Contents API.
+
+Password forms, cookie-only login, and provider-specific OAuth flows are not supported by the URL field. Public relay targets must use HTTPS and pass the server-side SSRF check. Direct browser targets must permit the DLWΛY origin for both CORS and WebSockets; an HTTPS DLWΛY page cannot connect to an untrusted/self-signed or mixed-content HTTP endpoint. Consult the [Jupyter Server REST API](https://jupyter-server.readthedocs.io/en/latest/developers/rest-api.html), [WebSocket protocol](https://jupyter-server.readthedocs.io/en/latest/developers/websocket-protocols.html), and [security guidance](https://jupyter-server.readthedocs.io/en/latest/operators/security.html).
+
+Accepted input is a full HTTP(S) URL (including `?token=...`), a URL plus token override, or JSON containing `url`/`serverUrl`/`baseUrl` and optional `token`.
+
+### Hosted Colab: not supported in the web IDE
+
+Google's hosted Colab compute uses Google OAuth and runtime-proxy credentials rather than a pasteable standard Jupyter token. Do not paste a Colab notebook/runtime URL into DLWΛY. Google's supported routes today are its [Colab VS Code extension](https://github.com/googlecolab/colab-vscode) and [`google-colab-cli`](https://github.com/googlecolab/google-colab-cli), whose `colab ssh` command tunnels SSH over WebSocket. A native Desktop integration is the appropriate follow-up; the web IDE does not imitate or scrape Google's authentication flow.
+
+A user-controlled Jupyter server configured as a Colab local runtime is still a standard Jupyter connection and can work when it permits DLWΛY's origin.
+
+## What uses the attached kernel
+
+All routed Python surfaces share one kernel, namespace, installed packages, working directory, and interrupt/restart lifecycle.
+
+| Surface | Attached behavior |
+|---|---|
+| Editor `.py`, terminal Python/REPL, and pip | Remote Jupyter |
+| Editor `.ipynb` Run | Code cells execute in order; output streams to the terminal |
+| Copilot `run_python` | Remote Jupyter |
+| PrepFlow | The graph is generated as native pandas/scikit-learn Python, executed remotely, and returned to the existing node previews/materialization flow |
+| Pipeline Python code steps | Remote Jupyter |
+| JavaScript/TypeScript and TensorFlow.js | Browser-only |
+| Model Builder Train | User-selectable: browser TF.js, or native TensorFlow/scikit-learn Python on Jupyter |
+
+Model Builder and PrepFlow do not translate JavaScript source into Python. Their saved node graphs
+are the shared intermediate representation: the browser target lowers a graph to JavaScript/TF.js,
+while the Jupyter target lowers the same graph directly to Python libraries. Generated remote files
+are visible in the Code Editor (`generated_model.py` or `generated/prepflow.py`) alongside
+`requirements-remote.txt`. A generated script checks its imports and installs only missing packages
+into the attached kernel before running.
+
+Generated source files never contain the selected dataset or a browser/database access token.
+DLWΛY injects the current in-memory rows only into the transient execution request. A generated
+Model Builder script run outside DLWΛY can instead read `DLWAY_DATASET_PATH` (CSV, JSON, JSONL,
+or Parquet); a generated PrepFlow script can read `DLWAY_PREPFLOW_INPUT` (a JSON map from source
+node IDs to record arrays). Multi-input TensorFlow graphs consume consecutive flattened feature
+ranges in graph-input order and validate every declared tensor shape before training.
+
+This feature does not provide a remote shell, terminal session, filesystem browser, GPU provisioning, job scheduler, or background-run recovery.
+
+## Transport and trust boundary
+
+- Public HTTPS servers use the authenticated DLWΛY relay because browser CORS and WebSocket Origin checks commonly reject third-party web editors. The relay's URL input uses the shared SSRF guard; private, loopback, link-local, and cloud-metadata addresses are rejected.
+- Local/private servers use a direct browser connection and must explicitly allow the DLWΛY web origin.
+- Connection values are persisted only in the current tab's `sessionStorage` and are removed by **Use browser Python**. In relay mode, the credential, code, synced files, and pulled content still pass through DLWΛY's backend while requests are processed.
+- A remote kernel can execute arbitrary code and access whatever its Jupyter account can access. Only connect trusted servers and treat copied connection URLs as secrets.
+
+## Project files versus the remote filesystem
+
+When **Sync project files** is on, a Python run uploads changed editor-buffer text and known local deletions to `.dlway/<sanitized-project-name>`, then changes the kernel working directory there. Upload happens when code runs, not when a file is saved. `.git` and `node_modules` are excluded. A run fails before execution when more than 300 file changes or 4 MB of changed text must be transferred.
+
+Sync is incremental within the tab. Remote edits remain when the corresponding local buffer has not changed. Connecting, restarting, switching projects, or reloading the tab clears the in-memory hash cache, so the next run republishes current text; files deleted before that cache was established cannot be inferred and may remain remotely. Sanitized project names can collide, so users handling similarly named projects should choose distinct names.
+
+The remote filesystem is provider-controlled and may be temporary or durable. DLWΛY does not clean it up or shut it down.
+
+**Save to project** is an explicit, one-file pull. Enter the exact text-file path from the Jupyter Contents root—files created from the synced working directory normally begin with `.dlway/<project-name>/`. There is no remote path browser. Pulling is limited to 4 MB, overwrites the selected project path without confirmation, and writes through to the opened project directory when disk access is available. Binary artifacts and directories require a future streamed artifact-transfer path.
+
+## Disconnect, interrupt, and restart
+
+- A dropped WebSocket/request reports the current run as disconnected and attempts to establish a usable kernel for the next run. Code is never retried automatically because it may already have produced side effects.
+- Reconnect lists kernels and reuses the first available one, or starts `python3`; it does not guarantee the same in-memory state.
+- Same-tab reload restores the session-scoped connection and attempts to reconnect. New tabs and later browser sessions do not inherit it.
+- **Stop** interrupts the shared kernel and can also interrupt work started from the provider UI or another DLWΛY surface.
+- The shared kernel runs one DLWΛY request at a time. Editor, Model Builder, PrepFlow, Copilot, and
+  pipeline requests made while it is busy are rejected with a busy message instead of replacing
+  the active run's interrupt handle.
+- **Restart kernel** clears Python memory and the local sync cache, but does not delete remote files, uninstall packages, end the provider session, or release provider quota.
+- **Use browser Python** detaches DLWΛY and clears its session value. It does not shut down the remote kernel.
+- A timeout or lost stream does not prove execution stopped; inspect provider state before rerunning side-effecting work.
+
+## Known limits
+
+- Normal executions default to a 120-second stream; relayed requests are capped at 290 seconds by the route/deployment. Provider code may continue after the stream is lost. Long training should use provider-native jobs and checkpoints.
+- Interactive `input()` is disabled.
+- Streams, plain-text results, and PNG images are handled. Widgets, comms, HTML rendering, and other rich MIME output are not proxied.
+- `.ipynb` Run executes code cells as a batch. Markdown and saved outputs are not changed, and execution results are not written back into notebook JSON.
+- Remote syntax checking is deferred to execution instead of making network requests on every edit.
+- PrepFlow image transforms that read browser-private `archive://` or OPFS media references stay on
+  the browser runtime; a hosted kernel cannot dereference those URLs. The remote runner refuses such
+  a graph with an explicit list of affected transforms. Other PrepFlow steps—including tabular
+  cleaning/encoding/scaling, joins, text features, imbalance sampling, audio arrays, assertions, and
+  custom Python—use the generated Python path.
+- Model Builder also refuses `media_ref` image manifests on the remote path until a remote-file
+  bridge exists. Image models can train remotely when PrepFlow has already materialized the input as
+  flattened numeric features matching the declared tensor shape; browser image manifests continue
+  to use the TF.js path, which can decode browser-owned files.
+
+## Deployment checklist
+
+The relay requires authenticated API access, outbound HTTPS and WSS, streaming responses, the Node `ws` package, SSRF/DNS protections, and a platform request duration compatible with `maxDuration = 300`. Keep the per-user relay rate limit enabled. Manual acceptance should cover Kaggle, a direct local Jupyter server, a public relay server, expired URLs, reconnect/restart/interrupt, sync on/off and limits, tab reload, pull overwrite, and browser fallback.

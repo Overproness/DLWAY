@@ -34,6 +34,7 @@ import { CostControlsCard } from "./settings/CostControlsCard";
 import { HooksCard } from "./settings/HooksCard";
 import { McpServersCard } from "./settings/McpServersCard";
 import { KeyboardShortcutsCard } from "./settings/KeyboardShortcutsCard";
+import { RemoteComputeCard } from "./settings/RemoteComputeCard";
 
 const DEFAULT_GITHUB_SETTINGS: GitHubCredentials = {
   username: "",
@@ -240,6 +241,7 @@ export function SettingsPanel({
         <div className="max-w-2xl mx-auto p-8 space-y-6">
           <EditorSettingsCard settings={settings} onSet={set} />
           <DataAnalysisCard settings={settings} onSet={set} />
+          <RemoteComputeCard />
           <NotificationsCard />
           <ThemeCard theme={theme} onSetTheme={setTheme} />
           <AIAssistantQuickSettingsCard settings={settings} onSet={set} />

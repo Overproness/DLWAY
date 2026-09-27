@@ -226,7 +226,7 @@ export function CodeStepForm({ config, upstreamDatasetId, update }: { config: Ru
 
       {config.runtime === "python" && (
         <div className="space-y-1">
-          <FieldLabel htmlFor={`${id}-packages`}>Pyodide packages to load first (optional)</FieldLabel>
+          <FieldLabel htmlFor={`${id}-packages`}>Python packages to load first (optional)</FieldLabel>
           <Input
             id={`${id}-packages`}
             value={(config.packages ?? []).join(", ")}
@@ -237,7 +237,7 @@ export function CodeStepForm({ config, upstreamDatasetId, update }: { config: Ru
             placeholder="numpy, pandas"
             className="h-8 text-xs"
           />
-          <p className="text-[10px] text-muted-foreground">Built-in Pyodide packages only. The first Python run downloads the runtime, which takes a while.</p>
+          <p className="text-[10px] text-muted-foreground">Loaded in Pyodide locally, or installed with pip when a Jupyter runtime is attached.</p>
         </div>
       )}
 

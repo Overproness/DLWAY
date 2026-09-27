@@ -15,7 +15,7 @@ export const runPythonTool: ToolModule = {
   definition: {
     name: "run_python",
     description:
-      "Execute Python code in the in-browser Pyodide runtime. No shell, no network access; use micropip-style package installs sparingly. Returns stdout/stderr and any matplotlib images produced.",
+      "Execute Python code in the active DLWAY Python runtime (an attached Jupyter kernel, or the in-browser Pyodide fallback). Returns stdout/stderr and any matplotlib images produced.",
     input_schema: {
       type: "object",
       properties: {
