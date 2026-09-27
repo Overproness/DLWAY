@@ -8,7 +8,8 @@
 // The graph is turned into a script by the same generator Model Builder uses and run in a worker dedicated to this
 // step; the script reports its results as a structured payload, which is converted here — never scraped from text.
 
-import { getAsset, upsertAsset } from "@/lib/project-store";
+import { getAsset } from "@/lib/project-store";
+import { upsertStepAsset } from "../assets/commitProvenance";
 import { hashBlob } from "@/lib/dataHub/storage/hash";
 import { nonFeatureColumnNames } from "@/lib/dataHub/schema/mlSchema";
 import { classificationMetricsFromConfusion, regressionMetrics, type ClassificationMetrics, type RegressionMetrics } from "@/lib/ml/metrics";
@@ -243,7 +244,7 @@ export const trainClassicalAdapter: OperationAdapter<TrainClassicalAdapterConfig
     const trainRows = keep.filter((i) => splitColumn.values[i] === "train").length;
 
     const inputAssetIds = [dataVersion.id, config.modelGraphAssetId].filter((id) => !!getAsset(id, config.projectId));
-    const evaluation = upsertAsset(
+    const evaluation = upsertStepAsset(
       {
         type: "evaluationRun",
         name: `${loadedGraph.name} — ${config.evaluateOn} evaluation`,
@@ -269,6 +270,7 @@ export const trainClassicalAdapter: OperationAdapter<TrainClassicalAdapterConfig
         },
       },
       config.projectId,
+      { runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId },
     );
     if (!evaluation) return fail("The results could not be registered in the project.");
 

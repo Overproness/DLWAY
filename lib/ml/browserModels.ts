@@ -73,6 +73,8 @@ export async function readBrowserModelArtifact(projectId: string | null, path: s
 }
 
 export interface RegisterBrowserModelOptions {
+  /** Use this id for the model's asset (registering again with it updates that asset instead of adding another). */
+  assetId?: string;
   /** Return the model's existing asset when one with identical stored content is already registered,
    *  instead of adding a duplicate (importing the same file twice). */
   reuseExisting?: boolean;
@@ -96,6 +98,7 @@ export async function registerBrowserModel(
   }
   const asset = upsertAsset(
     {
+      ...(options.assetId ? { id: options.assetId } : {}),
       type: "modelArtifact",
       name: artifact.modelName,
       status: "ready",

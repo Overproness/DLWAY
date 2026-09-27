@@ -5,13 +5,15 @@
 // Deployment view lists — a ready-to-use file set, not a running endpoint.
 
 import { putBlob } from "@/lib/dataHub/storage/opfs";
-import { getAsset, getProjectAssets, upsertAsset } from "@/lib/project-store";
+import { getAsset, getProjectAssets } from "@/lib/project-store";
+import { upsertStepAsset } from "../assets/commitProvenance";
 import { loadModelArtifact } from "@/lib/ml/modelArtifactStore";
 import { buildTrainedStandaloneHtml, safeFileName } from "@/lib/ml/standaloneExport";
-import { judgeSmokeOutput, smokeInput, type SmokeCheckResult } from "@/lib/ml/packageSmokeCheck";
+import { judgeSmokeHeads, judgeSmokeOutput, smokeInput, type SmokeCheckResult } from "@/lib/ml/packageSmokeCheck";
 import { PACKAGE_NOTE, type PackageFileEntry, type PackageManifest, type PackageTarget } from "@/lib/ml/deploymentPackages";
 import type { TfjsWorkerLike } from "@/lib/runtime/tfjsClient";
-import { predictRows } from "../ml/predictRows";
+import { modelReadsImages } from "@/lib/ml/modelHeads";
+import { predictBlankImage, predictRows } from "../ml/predictRows";
 import { isTransientTfjsFailure, TfjsRunCancelled } from "../ml/tfjsRun";
 import { buildPackageAdapterConfigSchema } from "../schemas";
 import type { ArtifactReference, ExecuteContext, ExecuteResult, OperationAdapter, ValidateResult } from "../types";
@@ -81,24 +83,36 @@ export const buildPackageAdapter: OperationAdapter<BuildPackageAdapterConfig> = 
     }
 
     // ── The smoke check ──────────────────────────────────────────────────────
+    const heads = artifact.heads ?? [];
     let smoke: SmokeCheckResult = { status: "skipped", message: "The smoke check was turned off for this package." };
     if (config.smokeCheck) {
-      const input = smokeInput(artifact);
+      // A model that reads pictures is checked with a blank one of its size; text and audio can't be made up, so they aren't checked.
+      const images = modelReadsImages(artifact) && artifact.inputShape.length === 3;
+      const input = images ? [] : smokeInput(artifact);
       if (!input) {
         return fail(`Model "${modelAsset.name}" takes ${artifact.modality.input} input, which a pipeline can't smoke-check. Turn the smoke check off to package it without one.`);
       }
-      ctx.onProgress?.(null, "Checking the model with one input…");
+      ctx.onProgress?.(null, images ? "Checking the model with a blank image…" : "Checking the model with one input…");
       try {
-        const rows = await predictRows({
-          artifact,
-          features: [input],
-          signal: ctx.cancellationSignal,
-          workerFactory: ctx.runtimeServices?.tfjsWorkerFactory as (() => TfjsWorkerLike) | undefined,
-          label: operationLabel("deploy.buildPackage"),
-          onWaiting: (message) => ctx.onProgress?.(null, message),
-          onOutput: (text, level) => ctx.onLog?.(level === "error" ? "error" : level === "warn" ? "warn" : "info", text),
-        });
-        smoke = judgeSmokeOutput(artifact, rows[0] ?? []);
+        const check = (headIndex: number) =>
+          (images ? predictBlankImage : predictRows)({
+            artifact,
+            features: [input],
+            headIndex,
+            signal: ctx.cancellationSignal,
+            workerFactory: ctx.runtimeServices?.tfjsWorkerFactory as (() => TfjsWorkerLike) | undefined,
+            label: operationLabel("deploy.buildPackage"),
+            onWaiting: (message) => ctx.onProgress?.(null, message),
+            onOutput: (text, level) => ctx.onLog?.(level === "error" ? "error" : level === "warn" ? "warn" : "info", text),
+          });
+        if (heads.length > 1) {
+          // Every output of a model with several is checked, one after the other.
+          const answers: number[][] = [];
+          for (let i = 0; i < heads.length; i++) answers.push((await check(i))[0] ?? []);
+          smoke = judgeSmokeHeads(heads, answers);
+        } else {
+          smoke = judgeSmokeOutput(artifact, (await check(0))[0] ?? []);
+        }
       } catch (err) {
         if (err instanceof TfjsRunCancelled) return fail("Cancelled.");
         return fail(`The smoke check couldn't run the model: ${err instanceof Error ? err.message : String(err)}`, isTransientTfjsFailure(err));
@@ -124,7 +138,7 @@ export const buildPackageAdapter: OperationAdapter<BuildPackageAdapterConfig> = 
       name,
       readiness: "ready-to-use",
       note: PACKAGE_NOTE,
-      model: { name: artifact.modelName, hash, modality: artifact.modality, featureNames: artifact.featureNames, classNames: artifact.classNames },
+      model: { name: artifact.modelName, hash, modality: artifact.modality, featureNames: artifact.featureNames, classNames: artifact.classNames, ...(heads.length > 1 ? { heads } : {}) },
       files: files.map((f) => ({ name: f.name, hash: f.hash, size: f.size, contentType: f.contentType })),
       gate: gateSummary !== undefined ? { approved: true, summary: gateSummary } : undefined,
       smokeCheck: smoke,
@@ -136,7 +150,7 @@ export const buildPackageAdapter: OperationAdapter<BuildPackageAdapterConfig> = 
     const existing = getProjectAssets(config.projectId).find((a) => a.type === "deploymentConfig" && a.metadata?.source === "pipeline" && a.metadata?.packageHash === packageHash);
     const asset =
       existing ??
-      upsertAsset(
+      upsertStepAsset(
         {
           type: "deploymentConfig",
           name: `${name} — package`,
@@ -161,6 +175,7 @@ export const buildPackageAdapter: OperationAdapter<BuildPackageAdapterConfig> = 
           },
         },
         config.projectId,
+        { runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId },
       );
     if (!asset) return fail("The package could not be registered in the project.");
 

@@ -1,13 +1,14 @@
-// Trains the tabular neural network drawn in Model Builder on the partitions a Split step produced,
+// Trains the neural network drawn in Model Builder on the partitions a Split step produced,
 // entirely in the browser: the graph is turned into TF.js code by the same generator Model Builder
 // uses, and run in a worker dedicated to this step. The trained model is stored in browser storage
 // (content-addressed, no project folder needed) and registered as a `modelArtifact`, with a
 // `trainingRun` recording what it was trained on and how it ended.
 //
-// Scope of this slice: single-output tabular classification/regression graphs. Classical-ML, image
-// and multi-output graphs are refused with a message (see ml/trainingPlan.ts).
+// Scope: tabular or image (a manifest of images) data; classification, binary or regression targets;
+// one Output node or several (one head each). Classical-ML graphs are refused with a message (see ml/trainingPlan.ts).
 
-import { getAsset, upsertAsset } from "@/lib/project-store";
+import { getAsset } from "@/lib/project-store";
+import { commitAssetId, stepStamp, upsertStepAsset } from "../assets/commitProvenance";
 import { hashBlob } from "@/lib/dataHub/storage/hash";
 import { isValidModelArtifactFile, type ModelArtifactFile } from "@/lib/ml/modelArtifact";
 import { registerBrowserModel } from "@/lib/ml/browserModels";
@@ -121,12 +122,17 @@ export const trainModelGraphAdapter: OperationAdapter<TrainModelGraphAdapterConf
     // The target column the graph names; rows without a target can't be trained on or scored.
     const graphCheck = await checkGraphTrainable(loadedGraph.graph);
     if (!graphCheck.ok) return fail(graphCheck.message);
-    const targetColumn = columnOf(df, graphCheck.head.targetColumn);
-    if (!targetColumn) return fail(`The graph's target column "${graphCheck.head.targetColumn}" isn't in the training data.`);
+    const targetColumns = [];
+    for (const h of graphCheck.heads) {
+      const column = columnOf(df, h.targetColumn);
+      if (!column) return fail(`The graph's target column "${h.targetColumn}" isn't in the training data.`);
+      targetColumns.push(column);
+    }
+    // A row is trained on only when every output has a target for it.
     const keep: number[] = [];
-    for (let i = 0; i < df.rowCount; i++) if (!isMissing(targetColumn.values[i])) keep.push(i);
+    for (let i = 0; i < df.rowCount; i++) if (targetColumns.every((c) => !isMissing(c.values[i]))) keep.push(i);
     const droppedMissingTarget = df.rowCount - keep.length;
-    if (droppedMissingTarget > 0) ctx.onLog?.("warn", `${droppedMissingTarget} row(s) have no "${targetColumn.name}" value and were left out.`);
+    if (droppedMissingTarget > 0) ctx.onLog?.("warn", `${droppedMissingTarget} row(s) have no value for ${targetColumns.length > 1 ? "one of the targets" : `"${targetColumns[0].name}"`} and were left out.`);
 
     const mlSchema = ctx.inputs.data.assetId ? (await getDatasetRow(config.projectId, ctx.inputs.data.assetId))?.mlSchema : undefined;
     const headers = df.columns.map((c) => c.name);
@@ -136,6 +142,7 @@ export const trainModelGraphAdapter: OperationAdapter<TrainModelGraphAdapterConf
       graph: loadedGraph.graph,
       dataset: { name: loadedGraph.name, headers, rows: [], records, mlSchema },
       modelName: config.modelName,
+      projectId: config.projectId,
     });
     if (!planned.ok) return fail(planned.message);
     const { plan } = planned;
@@ -177,12 +184,15 @@ export const trainModelGraphAdapter: OperationAdapter<TrainModelGraphAdapterConf
       return fail(`Training failed: ${err instanceof Error ? err.message : String(err)}`, isTransientTfjsFailure(err));
     }
     if (!result.artifact) return fail("Training finished without producing a model — the script never saved one.");
+    // The generator can't always tell from the layers that a model reads pictures (Flatten and Dense say nothing): the data does.
+    if (plan.images && result.artifact.modality.input !== "image") result.artifact = { ...result.artifact, modality: { ...result.artifact.modality, input: "image" } };
+    if (plan.heads.length > 1 && (result.artifact.heads?.length ?? 0) !== plan.heads.length) return fail("The trained model didn't record its outputs, so it can't be scored or applied later — train it again.");
 
     const finalMetrics = result.lastEpoch;
     const epochsCompleted = finalMetrics?.epoch ?? plan.epochs;
 
     const inputAssetIds = [dataVersion.id, config.modelGraphAssetId].filter((id) => !!getAsset(id, config.projectId));
-    const trainingRun = upsertAsset(
+    const trainingRun = upsertStepAsset(
       {
         type: "trainingRun",
         name: `${plan.modelName} — training`,
@@ -205,13 +215,18 @@ export const trainModelGraphAdapter: OperationAdapter<TrainModelGraphAdapterConf
         },
       },
       config.projectId,
+      { runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId },
     );
     const registered = await registerBrowserModel(config.projectId, result.artifact, {
+      assetId: commitAssetId("modelArtifact", ctx),
       module: "modelBuilder",
       inputs: trainingRun ? [trainingRun.id] : [],
       metadata: {
-        targetColumn: plan.head.targetColumn,
-        taskType: plan.head.taskType,
+        ...stepStamp({ runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId }),
+        // A model with several outputs lists them all, as the trained file recorded them; the target and task here are the first one's.
+        targetColumn: result.artifact.heads?.[0]?.targetColumn ?? plan.head.targetColumn,
+        taskType: result.artifact.heads?.[0]?.taskType ?? plan.head.taskType,
+        ...(plan.heads.length > 1 ? { heads: result.artifact.heads!.map((h) => ({ name: h.name, targetColumn: h.targetColumn, taskType: h.taskType })) } : {}),
         epochs: epochsCompleted,
         metrics: finalMetrics ?? undefined,
       },
@@ -227,7 +242,8 @@ export const trainModelGraphAdapter: OperationAdapter<TrainModelGraphAdapterConf
       producedByOperationId: "ml.trainModelGraph",
       completeness: "full",
     };
-    const diagnostics = [`Trained "${plan.modelName}" for ${epochsCompleted} epoch(s) on ${partitionCounts.train} train row(s).`, ...plan.warnings];
+    const outputs = plan.heads.length > 1 ? ` with ${plan.heads.length} outputs (${plan.heads.map((h) => h.name).join(", ")})` : "";
+    const diagnostics = [`Trained "${plan.modelName}"${outputs} for ${epochsCompleted} epoch(s) on ${partitionCounts.train} train row(s).`, ...plan.warnings];
     return { ok: true, outputs: { model }, diagnostics };
   },
 };

@@ -93,6 +93,8 @@ export interface EvaluationCohort {
   partition?: string;
   dataVersionId?: string;
   taskType?: string;
+  /** Which output of a multi-output model was measured. */
+  head?: string;
 }
 
 export interface GateInput {
@@ -132,6 +134,7 @@ export function baselineIncompatibility(input: GateInput): string | null {
   const a = input.cohort;
   const b = baseline.cohort;
   if (a?.partition && b?.partition && a.partition !== b.partition) return `they were measured on different partitions (${a.partition} vs ${b.partition})`;
+  if ((a?.head ?? null) !== (b?.head ?? null)) return `they measure different outputs of the model (${a?.head ?? "its only output"} vs ${b?.head ?? "its only output"})`;
   if (a?.dataVersionId && b?.dataVersionId && a.dataVersionId !== b.dataVersionId) return "they were measured on different dataset versions";
   if (input.metrics.total !== baseline.metrics.total) return `they scored different numbers of rows (${input.metrics.total} vs ${baseline.metrics.total})`;
   return null;

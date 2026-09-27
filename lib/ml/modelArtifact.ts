@@ -61,6 +61,15 @@ export interface ModelArtifactTrainingState {
   optimizerNote: "weights-and-topology-only";
 }
 
+/** One output of a multi-output model: what it predicts and how to read it. The array's order is the order of the model's outputs. */
+export interface ModelHeadInfo {
+  name: string;
+  targetColumn: string;
+  taskType: "classification" | "binary" | "regression";
+  /** Sorted class labels for a classification or binary head; absent for regression. */
+  classNames?: string[];
+}
+
 export interface ModelArtifactFile {
   formatVersion: typeof MODEL_ARTIFACT_FORMAT_VERSION;
   kind: "model" | "checkpoint";
@@ -73,6 +82,8 @@ export interface ModelArtifactFile {
   classNames?: string[];
   /** Named numeric input columns, for tabular-input models. */
   featureNames?: string[];
+  /** For a model with two or more outputs: each one's target, task and classes, in output order. A single-output model has none (see classNames). */
+  heads?: ModelHeadInfo[];
   /** Tokenization scheme used for text input/output, so deployment can reconstruct it deterministically. */
   tokenizer?: { scheme: string; vocabSize: number };
   topology: unknown;
@@ -90,6 +101,7 @@ export interface SaveModelArtifactMeta {
   inputShape?: number[];
   classNames?: string[];
   featureNames?: string[];
+  heads?: ModelHeadInfo[];
   tokenizer?: { scheme: string; vocabSize: number };
   trainingState?: ModelArtifactTrainingState;
   prepFlow?: PrepFlowArtifact;
@@ -175,6 +187,7 @@ export async function serializeModelArtifact(
     inputShape: meta.inputShape ?? inferInputShapeFromModel(model),
     classNames: meta.classNames,
     featureNames: meta.featureNames,
+    heads: meta.heads,
     tokenizer: meta.tokenizer,
     topology: artifacts.modelTopology,
     weightSpecs: artifacts.weightSpecs ?? [],

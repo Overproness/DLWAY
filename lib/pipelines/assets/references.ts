@@ -207,6 +207,12 @@ export function remapAssetSlots<T extends Pick<PipelineNode, "id" | "operationId
     const slots = listAssetSlots([node]).filter((s) => idMap.has(s.assetId));
     if (slots.length === 0) return node;
     const config = structuredClone(node.config) as Record<string, unknown>;
+    // The datasets a recipe joins with are read from the recipe itself; a version pinned for one of the old ones doesn't exist in the copy.
+    if (node.operationId === "dataHub.applyRecipe" && config.secondary && typeof config.secondary === "object") {
+      for (const [stepId, policy] of Object.entries(config.secondary as Record<string, { policy?: string }>)) {
+        if (policy?.policy === "pinned") (config.secondary as Record<string, unknown>)[stepId] = { policy: "latestReady" };
+      }
+    }
     for (const slot of slots) {
       setAt(config, slot.path, idMap.get(slot.assetId));
       if (slot.pinPath && slot.pinnedVersionId !== undefined) {

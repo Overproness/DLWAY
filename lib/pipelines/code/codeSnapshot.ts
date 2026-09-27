@@ -122,12 +122,22 @@ export function withPreamble(runtime: CodeRuntime, code: string, params: Record<
   const lines = ["import json as _json"];
   if (extraInputs) lines.push('inputs = df', 'df = inputs["data"]');
   if (packages.length > 0) {
+    // Keep the richer local behavior from the package/offline feature while remaining portable:
+    // Pyodide loads built-ins and pinned wheels with its native loaders; ordinary CPython kernels
+    // do not expose pyodide_js, so the same trusted package list is installed with pip instead.
+    const bundled = packages.filter((p) => !p.includes("=="));
+    const pinned = packages.filter((p) => p.includes("=="));
     lines.push("try:");
     lines.push("    import pyodide_js as _pyodide_js");
-    lines.push(`    await _pyodide_js.loadPackage(_json.loads(${JSON.stringify(JSON.stringify(packages))}))`);
     lines.push("except ModuleNotFoundError:");
     lines.push("    import subprocess as _subprocess, sys as _sys");
     lines.push(`    _subprocess.check_call([_sys.executable, "-m", "pip", "install", *_json.loads(${JSON.stringify(JSON.stringify(packages))})])`);
+    lines.push("else:");
+    if (bundled.length > 0) lines.push(`    await _pyodide_js.loadPackage(_json.loads(${JSON.stringify(JSON.stringify(bundled))}))`);
+    if (pinned.length > 0) {
+      lines.push('    await _pyodide_js.loadPackage("micropip")', "    import micropip as _micropip");
+      lines.push(`    await _micropip.install(_json.loads(${JSON.stringify(JSON.stringify(pinned))}))`);
+    }
   }
   lines.push(`params = _json.loads(${JSON.stringify(JSON.stringify(params))})`);
   return `${lines.join("\n")}\n${code}`;

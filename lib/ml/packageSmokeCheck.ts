@@ -4,7 +4,7 @@
 // Deployment view's "Validate" does (lib/ml/deploymentValidation.ts) but without needing TF.js on the
 // main thread.
 
-import type { ModelArtifactFile } from "./modelArtifact";
+import type { ModelArtifactFile, ModelHeadInfo } from "./modelArtifact";
 
 export interface SmokeCheckResult {
   status: "passed" | "failed" | "skipped";
@@ -19,6 +19,17 @@ export function smokeInput(artifact: Pick<ModelArtifactFile, "modality" | "featu
   if (artifact.modality.input !== "tabular") return null;
   const width = artifact.featureNames?.length ?? (artifact.inputShape.length === 1 ? artifact.inputShape[0] : 0);
   return width > 0 ? new Array<number>(width).fill(0) : null;
+}
+
+/** Judges each output of a multi-output model (`rows[i]` is output i's answer to the check input) with the checks a single-output
+ *  model gets, and passes only when every output passes. */
+export function judgeSmokeHeads(heads: ModelHeadInfo[], rows: number[][]): SmokeCheckResult {
+  const judged = heads.map((head, i) =>
+    judgeSmokeOutput({ modality: { input: "tabular", output: head.taskType === "regression" ? "regression" : "classification" }, classNames: head.classNames }, rows[i] ?? []),
+  );
+  const failed = judged.findIndex((r) => r.status === "failed");
+  const message = judged.map((r, i) => `${heads[i].name}: ${r.message}`).join(" ");
+  return { status: failed >= 0 ? "failed" : "passed", message, sample: judged[failed >= 0 ? failed : 0]?.sample };
 }
 
 export function judgeSmokeOutput(artifact: Pick<ModelArtifactFile, "modality" | "classNames">, row: number[]): SmokeCheckResult {

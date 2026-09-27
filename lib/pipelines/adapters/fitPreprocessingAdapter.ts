@@ -13,6 +13,7 @@
 import { PipelineRunner } from "@/lib/ml/preprocessing/pipeline";
 import type { Column, DataFrame } from "@/lib/ml/preprocessing/types";
 import { registerFittedPreprocessing, type FittedPreprocessingFile } from "@/lib/ml/fittedPreprocessing";
+import { commitAssetId, stepStamp } from "../assets/commitProvenance";
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
 import { columnOf, loadVersionFrame, ML_MAX_ROWS } from "../assets/loadVersionFrame";
 import { getDatasetRow, resolveOutputDataset } from "../assets/outputDataset";
@@ -137,9 +138,10 @@ export const fitPreprocessingAdapter: OperationAdapter<FitPreprocessingAdapterCo
       fittedAt: new Date().toISOString(),
     };
     const registered = await registerFittedPreprocessing(config.projectId, file, {
+      assetId: commitAssetId("fittedPreprocessing", ctx),
       name: `${workflow.assetName} — fitted`,
       inputs: [dataVersion.id, config.prepFlowAssetId],
-      metadata: { source: "pipeline", pipelineRunId: ctx.runId, nodeId: ctx.nodeId, prepFlowAssetId: config.prepFlowAssetId },
+      metadata: { source: "pipeline", ...stepStamp({ runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId }), prepFlowAssetId: config.prepFlowAssetId },
     });
     if (!registered) return fail("The fitted preprocessing could not be registered in the project.");
 

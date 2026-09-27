@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { CleanUpHistoryButton, PipelineActions } from "./PipelineActions";
 import { FolderMirrorButton } from "./FolderMirrorDialog";
 import { ImportPipelineButton } from "./PortabilityActions";
+import { TablesButton } from "./TablesDialog";
 
 const STATUS_TONE: Record<PipelineRunStatus, "accent" | "neutral" | "success" | "warn" | "danger"> = {
   queued: "neutral",
@@ -113,6 +114,7 @@ export function PipelinesLibrary({ projectId, onOpen }: PipelinesLibraryProps) {
           />
         </label>
         <ImportPipelineButton projectId={projectId} onImported={() => setReloadKey((k) => k + 1)} onOpen={onOpen} />
+        <TablesButton projectId={projectId} onOpen={onOpen} />
         <FolderMirrorButton projectId={projectId} onChanged={() => setReloadKey((k) => k + 1)} />
         <CleanUpHistoryButton projectId={projectId} onChanged={() => setReloadKey((k) => k + 1)} />
         <HubButton variant="gradient" size="md" onClick={() => onOpen()} className="px-3.5 py-1.5 text-[12.5px]">
