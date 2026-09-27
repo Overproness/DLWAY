@@ -9,6 +9,7 @@ import "../../../lib/ml/preprocessing/transforms/index";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "../../ui/button";
 import { Badge } from "../../ui/badge";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../ui/select";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "../../ui/resizable";
 import {
   DropdownMenu,
@@ -40,6 +41,10 @@ import { NodeConfigPanel } from "./canvas/NodeConfigPanel";
 import { PrepFlowGrid } from "./PrepFlowGrid";
 import { StatusBar } from "./StatusBar";
 import { PrepFlowEmptyState } from "./PrepFlowEmptyState";
+import { useRemoteRuntimeStore } from "../../../lib/runtime/remoteRuntimeStore";
+import { generatePrepFlowPython, PREPFLOW_REMOTE_RESULT_MARKER } from "../../../lib/ml/preprocessing/pythonCodeGenerator";
+import { dfFromRecords } from "../../../lib/ml/preprocessing/types";
+import { applyFileChanges, openWorkspaceFile } from "../../../lib/workspace-store";
 
 interface PrepFlowPanelProps {
   activeDataset: DataSource | null;
@@ -73,6 +78,12 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
   const [showLog, setShowLog] = useState(false);
   const [centerView, setCenterView] = useState<"canvas" | "grid">("canvas");
   const [materializing, setMaterializing] = useState(false);
+  const remoteAttached = useRemoteRuntimeStore((state) => Boolean(state.config));
+  const remoteStatus = useRemoteRuntimeStore((state) => state.status);
+  const executeRemote = useRemoteRuntimeStore((state) => state.execute);
+  const [runtimePreference, setRuntimePreference] = useState<"browser" | "remote" | null>(null);
+  const runtimeTarget: "browser" | "remote" =
+    runtimePreference === "browser" || !remoteAttached ? "browser" : "remote";
   // Off-thread execution for workerRequired:true nodes only (SMOTE, sentence embeddings, TF-IDF,
   // fuzzy clustering, …) — see graphRunner.ts's own header for exactly what this does and doesn't
   // cover. Booting the worker here (once, alongside the rest of this panel's own setup) rather
@@ -137,6 +148,83 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
     [targetColumns, setTargetColumns],
   );
 
+  const writeRemotePythonFiles = useCallback(() => {
+    if (!graph) return null;
+    const generated = generatePrepFlowPython(graph.nodes, graph.edges, nodeResults, graph.targetColumns);
+    applyFileChanges({
+      [generated.filename]: generated.code,
+      [generated.requirementsFilename]: generated.requirements,
+    });
+    // Applying changes can also mirror them to a user-opened folder. Let the editor commit its
+    // state before asking it to reveal the new file.
+    window.setTimeout(() => openWorkspaceFile(generated.filename), 100);
+    return generated;
+  }, [graph, nodeResults]);
+
+  const handleGeneratePython = useCallback(() => {
+    const generated = writeRemotePythonFiles();
+    if (!generated) return;
+    if (generated.unsupportedTransformIds.length > 0) {
+      appendLog(
+        `Generated Python, but these browser-file transforms cannot run remotely: ${generated.unsupportedTransformIds.join(", ")}.`,
+      );
+    } else {
+      appendLog(`Generated ${generated.filename} and ${generated.requirementsFilename}.`);
+    }
+  }, [appendLog, writeRemotePythonFiles]);
+
+  const runRemoteGraph = useCallback(async () => {
+    if (!graph) return;
+    const generated = generatePrepFlowPython(graph.nodes, graph.edges, nodeResults, graph.targetColumns);
+    if (generated.unsupportedTransformIds.length > 0) {
+      throw new Error(
+        `These steps read browser-only media files and must use Browser runtime: ${generated.unsupportedTransformIds.join(", ")}.`,
+      );
+    }
+    appendLog("Sending native pandas/scikit-learn PrepFlow code to the attached kernel…");
+    await new Promise<void>((resolve, reject) => {
+      let output = "";
+      let error = "";
+      executeRemote(`${generated.executionPreamble}\n${generated.code}`, {
+        onOutput(text) { output += text; },
+        onError(text) { error += `${text}\n`; },
+        onDone() {
+          if (error.trim()) {
+            reject(new Error(error.trim()));
+            return;
+          }
+          const markerIndex = output.lastIndexOf(PREPFLOW_REMOTE_RESULT_MARKER);
+          if (markerIndex < 0) {
+            reject(new Error("The remote kernel finished without returning PrepFlow results."));
+            return;
+          }
+          try {
+            const humanOutput = output.slice(0, markerIndex).trim();
+            if (humanOutput) humanOutput.split("\n").filter(Boolean).forEach(appendLog);
+            const encoded = output.slice(markerIndex + PREPFLOW_REMOTE_RESULT_MARKER.length).trim().split(/\s/)[0];
+            const bytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
+            const payload = JSON.parse(new TextDecoder().decode(bytes)) as Record<
+              string,
+              { records?: unknown; log?: unknown }
+            >;
+            for (const [nodeId, value] of Object.entries(payload)) {
+              if (!Array.isArray(value.records)) continue;
+              setNodeResult(nodeId, {
+                status: "ok",
+                df: dfFromRecords(value.records as Record<string, unknown>[]),
+                log: Array.isArray(value.log) ? value.log.map(String) : [],
+              });
+              updateNodeData(nodeId, { status: "executed", errorMessage: undefined });
+            }
+            resolve();
+          } catch (reason) {
+            reject(reason instanceof Error ? reason : new Error("Could not decode remote PrepFlow results."));
+          }
+        },
+      }, 600_000);
+    });
+  }, [appendLog, executeRemote, graph, nodeResults, setNodeResult, updateNodeData]);
+
   const handleSave = () => {
     if (!graph || !displayNodeId || displayResult?.status !== "ok") return;
 
@@ -200,10 +288,14 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
     setRunStatus("running");
     clearLog();
     try {
-      await runGraph(graph.nodes, graph.edges, nodeResults, {
-        onNodeResult: setNodeResult,
-        onNodeStatus: (nodeId, status, errorMessage) => updateNodeData(nodeId, { status, errorMessage }),
-      }, graph.targetColumns, { ready: workerReady, runTransformStep });
+      if (runtimeTarget === "remote") {
+        await runRemoteGraph();
+      } else {
+        await runGraph(graph.nodes, graph.edges, nodeResults, {
+          onNodeResult: setNodeResult,
+          onNodeStatus: (nodeId, status, errorMessage) => updateNodeData(nodeId, { status, errorMessage }),
+        }, graph.targetColumns, { ready: workerReady, runTransformStep });
+      }
       appendLog("Graph run complete.");
       setRunStatus("done");
     } catch (e) {
@@ -305,6 +397,33 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
           </span>
         )}
         <div className="ml-auto flex items-center gap-2">
+          <Select
+            value={runtimeTarget}
+            onValueChange={(value) => setRuntimePreference(value as "browser" | "remote")}
+          >
+            <SelectTrigger className="h-7 w-[174px] text-xs" aria-label="PrepFlow execution runtime">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="browser">Browser · JavaScript</SelectItem>
+              <SelectItem value="remote" disabled={!remoteAttached}>
+                {remoteAttached ? "Jupyter · Python" : "Jupyter · connect first"}
+              </SelectItem>
+            </SelectContent>
+          </Select>
+          {runtimeTarget === "remote" && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={handleGeneratePython}
+              disabled={!graph || remoteStatus === "running"}
+              className="gap-1.5"
+              title="Generate inspectable pandas/scikit-learn code and its requirements file"
+            >
+              <Terminal className="h-3.5 w-3.5" />
+              Python
+            </Button>
+          )}
           <Button size="sm" variant="ghost" onClick={undoGraph} disabled={graphPast.length === 0} className="h-7 w-7 p-0" title="Undo">
             <Undo2 className="h-3.5 w-3.5" />
           </Button>
@@ -362,16 +481,22 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
           <Button
             size="sm"
             onClick={handleMaterialize}
-            disabled={!graph || runStatus === "running" || materializing}
+            disabled={!graph || runStatus === "running" || materializing || (runtimeTarget === "remote" && remoteStatus !== "ready")}
             className="gap-1.5"
-            title="Run the full graph and save the result as a new Data Hub dataset"
+            title={runtimeTarget === "remote" ? "Run native Python on the attached kernel and save the result" : "Run the full graph in the browser and save the result"}
           >
             {runStatus === "running" || materializing ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
               <HardDriveDownload className="w-3.5 h-3.5" />
             )}
-            {runStatus === "running" ? "Running…" : materializing ? "Materializing…" : "Materialize"}
+            {runStatus === "running"
+              ? "Running…"
+              : materializing
+                ? "Materializing…"
+                : runtimeTarget === "remote"
+                  ? "Run on Jupyter"
+                  : "Materialize"}
           </Button>
           <Button
             size="sm"

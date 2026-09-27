@@ -108,6 +108,8 @@ import {
   subscribeProject,
   upsertAsset,
 } from "@/lib/project-store";
+import { applyFileChanges } from "@/lib/workspace-store";
+import { generatePythonModelCode } from "./pythonCodeGenerator";
 
 // ─── Minimap node coloring ────────────────────────────────────────────────
 // Category → hex color mapping (SVG/canvas fill needs an actual color value,
@@ -446,8 +448,10 @@ const FlowCanvas = memo(function FlowCanvas({
 });
 
 interface BuilderCanvasProps {
-  onGenerateCode?: (code: string) => void;
+  onGenerateCode?: (code: string, filename?: string) => void;
   sharedDataset?: SharedDataset | null;
+  runtimeTarget?: "browser" | "remote";
+  remoteRuntimeStatus?: "disconnected" | "connecting" | "ready" | "running" | "reconnecting" | "error";
 }
 
 export function BuilderCanvas(props: BuilderCanvasProps) {
@@ -458,10 +462,11 @@ export function BuilderCanvas(props: BuilderCanvasProps) {
   );
 }
 
-function CanvasInner({ onGenerateCode, sharedDataset }: BuilderCanvasProps) {
+function CanvasInner({ onGenerateCode, sharedDataset, runtimeTarget = "browser", remoteRuntimeStatus = "disconnected" }: BuilderCanvasProps) {
   const { screenToFlowPosition, fitView, zoomIn, zoomOut, getViewport, setViewport } =
     useReactFlow();
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const remoteRuntimeUnavailable = runtimeTarget === "remote" && remoteRuntimeStatus !== "ready";
 
   const [nodes, setNodes] = useState<BuilderNodeData[]>([]);
   const [connections, setConnections] = useState<Connection[]>([]);
@@ -805,6 +810,24 @@ function CanvasInner({ onGenerateCode, sharedDataset }: BuilderCanvasProps) {
     [modelName, checkpointFrequency, resumeEnabled, epochs, batchSize, shuffle, earlyStoppingEnabled, earlyStoppingPatience],
   );
 
+  const generateCurrentCode = useCallback(() => {
+    if (runtimeTarget === "remote") {
+      const generated = generatePythonModelCode(nodes, connections, sharedDataset, codegenOptions);
+      return {
+        code: generated.code,
+        filename: generated.filename,
+        requirements: generated.requirements,
+        requirementsFilename: generated.requirementsFilename,
+      };
+    }
+    return {
+      code: generateTFJSCode(nodes, connections, sharedDataset, codegenOptions),
+      filename: "generated_model.js" as const,
+      requirements: null,
+      requirementsFilename: null,
+    };
+  }, [codegenOptions, connections, nodes, runtimeTarget, sharedDataset]);
+
   const persistGraph = useCallback(() => {
     const project = getActiveProject();
     if (!project || nodes.length === 0) return null;
@@ -909,21 +932,21 @@ function CanvasInner({ onGenerateCode, sharedDataset }: BuilderCanvasProps) {
     return () => window.clearTimeout(timer);
   }, [persistGraph]);
 
-  // ─── Auto-generate TF.js code whenever nodes/connections change ──────────
+  // ─── Auto-generate code for the selected execution target ────────────────
   // Debounced: onGenerateCode bubbles up to Studio's top-level page state,
   // which re-renders the whole (always-mounted) view tree.
   useEffect(() => {
     if (nodes.length === 0) return;
     const timer = window.setTimeout(() => {
-      const code = generateTFJSCode(nodes, connections, sharedDataset, codegenOptions);
-      onGenerateCode?.(code);
+      const generated = generateCurrentCode();
+      onGenerateCode?.(generated.code, generated.filename);
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [nodes, connections, sharedDataset, codegenOptions, onGenerateCode]);
+  }, [generateCurrentCode, nodes.length, onGenerateCode]);
 
   // ─── Generate Code (manual trigger for toast feedback) ────────────────────
   const handleGenerateCode = useCallback(() => {
-    const code = generateTFJSCode(nodes, connections, sharedDataset, codegenOptions);
+    const generated = generateCurrentCode();
     const graphAsset = persistGraph();
     const project = getActiveProject();
     if (graphAsset && project) {
@@ -939,16 +962,23 @@ function CanvasInner({ onGenerateCode, sharedDataset }: BuilderCanvasProps) {
         module: "code",
         inputs: [graphAsset.id, ...(project.active.datasetId ? [project.active.datasetId] : [])],
         metadata: {
-          path: "generated_model.js",
+          path: generated.filename,
           modelGraphId: graphAsset.id,
           datasetId: project.active.datasetId,
           generatedAt: Date.now(),
         },
       });
     }
-    onGenerateCode?.(code);
-    toast.success("TF.js code generated! Check generated_model.js in the Code Editor.");
-  }, [codegenOptions, connections, modelName, nodes, onGenerateCode, persistGraph, sharedDataset]);
+    if (generated.requirements && generated.requirementsFilename) {
+      applyFileChanges({ [generated.requirementsFilename]: generated.requirements });
+    }
+    onGenerateCode?.(generated.code, generated.filename);
+    toast.success(
+      runtimeTarget === "remote"
+        ? "Python training code generated with remote requirements."
+        : "TF.js training code generated for the browser.",
+    );
+  }, [generateCurrentCode, modelName, onGenerateCode, persistGraph, runtimeTarget]);
 
   // ─── JSON Export ──────────────────────────────────────────
   const handleExportJSON = useCallback(() => {
@@ -1267,14 +1297,24 @@ function CanvasInner({ onGenerateCode, sharedDataset }: BuilderCanvasProps) {
                       setShowResourceWarning(true);
                       return;
                     }
-                    const code = generateTFJSCode(nodes, connections, sharedDataset, codegenOptions);
-                    onGenerateCode?.(code);
-                    window.dispatchEvent(new CustomEvent("studio:runCode"));
-                    toast.success("Training started — check terminal for output");
+                    const generated = generateCurrentCode();
+                    if (generated.requirements && generated.requirementsFilename) {
+                      applyFileChanges({ [generated.requirementsFilename]: generated.requirements });
+                    }
+                    onGenerateCode?.(generated.code, generated.filename);
+                    window.dispatchEvent(new CustomEvent("studio:runGeneratedCode", {
+                      detail: { code: generated.code, filename: generated.filename },
+                    }));
+                    toast.success(
+                      runtimeTarget === "remote"
+                        ? "Training sent to the attached Python kernel."
+                        : "Training started in the browser.",
+                    );
                   }}
-                  disabled={nodes.length === 0}
+                  disabled={nodes.length === 0 || remoteRuntimeUnavailable}
+                  title={remoteRuntimeUnavailable ? `Jupyter kernel is ${remoteRuntimeStatus}. Wait until it is ready.` : undefined}
                 >
-                  <Play className="h-3 w-3" /> Train
+                  <Play className="h-3 w-3" /> {runtimeTarget === "remote" ? "Train on Jupyter" : "Train in browser"}
                 </Button>
                 {modelEstimate && modelEstimate.totalParams > 0 && (
                   <Badge
@@ -1538,7 +1578,7 @@ function CanvasInner({ onGenerateCode, sharedDataset }: BuilderCanvasProps) {
               Resource Warning
             </DialogTitle>
             <DialogDescription>
-              This model may require significant resources to train in the browser.
+              This model may require significant resources to train on the selected runtime.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3 text-sm">
@@ -1581,11 +1621,21 @@ function CanvasInner({ onGenerateCode, sharedDataset }: BuilderCanvasProps) {
               className="border-warning/30 text-warning hover:bg-warning/10"
               onClick={() => {
                 setShowResourceWarning(false);
-                const code = generateTFJSCode(nodes, connections, sharedDataset, codegenOptions);
-                onGenerateCode?.(code);
-                window.dispatchEvent(new CustomEvent("studio:runCode"));
-                toast.success("Training started — check terminal for output");
+                const generated = generateCurrentCode();
+                if (generated.requirements && generated.requirementsFilename) {
+                  applyFileChanges({ [generated.requirementsFilename]: generated.requirements });
+                }
+                onGenerateCode?.(generated.code, generated.filename);
+                window.dispatchEvent(new CustomEvent("studio:runGeneratedCode", {
+                  detail: { code: generated.code, filename: generated.filename },
+                }));
+                toast.success(
+                  runtimeTarget === "remote"
+                    ? "Training sent to the attached Python kernel."
+                    : "Training started in the browser.",
+                );
               }}
+              disabled={remoteRuntimeUnavailable}
             >
               Run Anyway
             </Button>

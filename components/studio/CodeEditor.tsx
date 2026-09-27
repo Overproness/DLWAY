@@ -7,7 +7,7 @@ import {
   type SetStateAction,
 } from "react";
 import dynamic from "next/dynamic";
-import { usePyodide } from "@/hooks/use-pyodide";
+import { usePythonRuntime } from "@/hooks/use-python-runtime";
 import { useTFJS, type DiskHandles } from "@/hooks/use-tfjs";
 import { useJSSandbox } from "@/hooks/use-js-sandbox";
 import { useGPUAdapter } from "@/hooks/use-gpu-adapter";
@@ -203,6 +203,7 @@ function guessLanguage(name: string): string {
     txt: "text",
     csv: "csv",
     py: "python",
+    ipynb: "json",
     yaml: "yaml",
     yml: "yaml",
     sh: "shell",
@@ -211,6 +212,20 @@ function guessLanguage(name: string): string {
     gitignore: "text",
   };
   return map[ext] || "text";
+}
+
+function extractNotebookCode(content: string): { cells: string[]; code: string; cellCount: number } {
+  const notebook = JSON.parse(content) as {
+    cells?: Array<{ cell_type?: string; source?: string | string[] }>;
+  };
+  const codeCells = (notebook.cells ?? []).filter((cell) => cell.cell_type === "code");
+  const cells = codeCells.map((cell) =>
+    Array.isArray(cell.source) ? cell.source.join("") : cell.source ?? "",
+  );
+  const chunks = cells.map((source, index) => {
+    return `# %% [cell ${index + 1}]\n${source}`;
+  });
+  return { cells, code: chunks.join("\n\n"), cellCount: codeCells.length };
 }
 
 // ─── JS/TS TensorFlow.js Default Project ─────────────────────────────────────
@@ -1520,7 +1535,7 @@ export function CodeEditorView({
   showSourceControl?: boolean;
   onCursorChange?: (info: CodeEditorExports) => void;
   onEditorStatusChange?: (status: CodeEditorStatus) => void;
-  generatedCode?: string | null;
+  generatedCode?: { code: string; filename: string } | null;
   editorRefCallback?: (ref: Parameters<OnMount>[0] | null) => void;
   editorSettings?: EditorSettings;
   onEditorSettingsChange?: (s: EditorSettings) => void;
@@ -1689,7 +1704,9 @@ export function CodeEditorView({
     installPackages: pyodideInstallPackages,
     checkSyntax: pyodideCheckSyntax,
     stop: stopPyodide,
-  } = usePyodide();
+    runtimeKind: pythonRuntimeKind,
+    runtimeLabel: pythonRuntimeLabel,
+  } = usePythonRuntime();
   // Mirrors pyodideStatus for the syntax-check listener registered once in
   // handlePrimaryMount, whose closure would otherwise see a stale value.
   const pyodideStatusRef = useRef(pyodideStatus);
@@ -1911,8 +1928,8 @@ export function CodeEditorView({
   // ── Generated code from Model Builder ────────────────────────────────────
   useEffect(() => {
     if (generatedCode) {
-      const filename = "generated_model.js";
-      setFileContents((prev) => ({ ...prev, [filename]: generatedCode }));
+      const { filename, code } = generatedCode;
+      setFileContents((prev) => ({ ...prev, [filename]: code }));
       if (!openTabs.includes(filename))
         setOpenTabs((prev) => [...prev, filename]);
       setActiveFile(filename);
@@ -2027,6 +2044,25 @@ export function CodeEditorView({
     const onSave = () => saveFile();
     const onSaveAll = () => saveAllFiles();
     const onRun = () => runActiveFile();
+    // Model Builder supplies the exact freshly generated source here, avoiding a render/effect
+    // race between changing generated_model.js ↔ generated_model.py and pressing Train.
+    const onRunGeneratedCode = (event: Event) => {
+      if (isRunning || activeRunnerRef.current) {
+        toast.info("A run is already in progress.");
+        return;
+      }
+      const detail = (event as CustomEvent).detail as { code?: unknown; filename?: unknown } | undefined;
+      if (typeof detail?.code !== "string" || typeof detail.filename !== "string") return;
+      const extension = detail.filename.split(".").pop()?.toLowerCase();
+      if (extension === "py") {
+        setReplMode(false);
+        runPythonCode(detail.code, `python ${detail.filename}`, detail.filename);
+        return;
+      }
+      if (extension === "js" || extension === "jsx" || extension === "ts" || extension === "tsx") {
+        runTFJSCode(detail.code, `node ${detail.filename}`, extension === "ts" || extension === "tsx", detail.filename);
+      }
+    };
     const onToggleTerm = () => setTerminalOpen((p) => !p);
     const onClear = () => setTerminalLines(["$ _"]);
     const onSplit = () => {
@@ -2239,6 +2275,7 @@ export function CodeEditorView({
     window.addEventListener("studio:saveFile", onSave);
     window.addEventListener("studio:saveAll", onSaveAll);
     window.addEventListener("studio:runCode", onRun);
+    window.addEventListener("studio:runGeneratedCode", onRunGeneratedCode);
     window.addEventListener("studio:toggleTerminal", onToggleTerm);
     window.addEventListener("studio:clearTerminal", onClear);
     window.addEventListener("studio:toggleSplit", onSplit);
@@ -2265,6 +2302,7 @@ export function CodeEditorView({
       window.removeEventListener("studio:saveFile", onSave);
       window.removeEventListener("studio:saveAll", onSaveAll);
       window.removeEventListener("studio:runCode", onRun);
+      window.removeEventListener("studio:runGeneratedCode", onRunGeneratedCode);
       window.removeEventListener("studio:toggleTerminal", onToggleTerm);
       window.removeEventListener("studio:clearTerminal", onClear);
       window.removeEventListener("studio:toggleSplit", onSplit);
@@ -2298,6 +2336,12 @@ export function CodeEditorView({
     originalContents,
     fileTree,
     currentProjectId,
+    pythonRuntimeKind,
+    pyodideStatus,
+    tfjsStatus,
+    sharedDataset,
+    activeSource,
+    isRunning,
   ]);
 
   // ─── Global keyboard shortcuts ────────────────────────────────────────────
@@ -3483,6 +3527,16 @@ export function CodeEditorView({
   // ─── Python runner (Pyodide in a Web Worker) ──────────────────────────────
   const runPythonCode = useCallback(
     (code: string, cmd: string, filename = "script.py") => {
+      if (pyodideStatus === "running") {
+        setTerminalLines((prev) => [
+          ...prev.slice(0, -1),
+          `$ ${cmd}`,
+          `${pythonRuntimeLabel} is busy with another run. Wait for it to finish or stop it first.`,
+          "$ _",
+        ]);
+        setTerminalOpen(true);
+        return;
+      }
       if (pyodideStatus === "loading") {
         setTerminalLines((prev) => [
           ...prev.slice(0, -1),
@@ -3498,7 +3552,7 @@ export function CodeEditorView({
         setTerminalLines((prev) => [
           ...prev.slice(0, -1),
           `$ ${cmd}`,
-          "[error] Python runtime failed to initialize",
+          `[error] ${pythonRuntimeLabel} runtime is unavailable`,
           "$ _",
         ]);
         setTerminalOpen(true);
@@ -3512,19 +3566,22 @@ export function CodeEditorView({
       activeRunnerRef.current = "pyodide";
       setOutputLines([`$ ${cmd}`]);
 
-      const pyDataSourceToken = activeSource?.databaseToken || "";
-      const dataPreamble = sharedDataset
+      // Browser database credentials must never be copied into source sent to an external
+      // kernel. Remote runs receive only the in-memory dataset snapshot; Pyodide can keep using
+      // the same-origin batch endpoint for query-backed data.
+      const datasetAccessPreamble = pythonRuntimeKind === "remote"
         ? [
-            "import json as __dlway_json",
-            `hubData = __dlway_json.loads(${JSON.stringify(
-              JSON.stringify(sharedDataset.records),
-            )})`,
-            `dataHeaders = __dlway_json.loads(${JSON.stringify(
-              JSON.stringify(sharedDataset.headers),
-            )})`,
-            `dataName = ${JSON.stringify(sharedDataset.name)}`,
-            `dataQueryBacked = ${activeSource?.access === "cursor" || activeSource?.queryBacked ? "True" : "False"}`,
-            `dataSourceToken = ${JSON.stringify(pyDataSourceToken)}`,
+            'dataSourceToken = ""',
+            'dataServerDatasetId = ""',
+            "async def dlway_dataset_batch(limit=1000, offset=0):",
+            "    records = hubData[int(offset):int(offset) + int(limit)]",
+            "    next_offset = int(offset) + len(records)",
+            "    return {'headers': dataHeaders, 'records': records, 'rows': [], 'nextOffset': next_offset if next_offset < len(hubData) else None}",
+            "async def dlway_load_dataset_rows(limit=1000, offset=0):",
+            "    return (await dlway_dataset_batch(limit, offset)).get('records', [])",
+          ]
+        : [
+            `dataSourceToken = ${JSON.stringify(activeSource?.databaseToken || "")}`,
             `dataServerDatasetId = ${JSON.stringify(activeSource?.serverDatasetId || "")}`,
             "async def dlway_dataset_batch(limit=1000, offset=0):",
             "    if not dataSourceToken:",
@@ -3538,6 +3595,19 @@ export function CodeEditorView({
             "async def dlway_load_dataset_rows(limit=1000, offset=0):",
             "    batch = await dlway_dataset_batch(limit, offset)",
             "    return batch.get('records', [])",
+          ];
+      const dataPreamble = sharedDataset
+        ? [
+            "import json as __dlway_json",
+            `hubData = __dlway_json.loads(${JSON.stringify(
+              JSON.stringify(sharedDataset.records),
+            )})`,
+            `dataHeaders = __dlway_json.loads(${JSON.stringify(
+              JSON.stringify(sharedDataset.headers),
+            )})`,
+            `dataName = ${JSON.stringify(sharedDataset.name)}`,
+            `dataQueryBacked = ${activeSource?.access === "cursor" || activeSource?.queryBacked ? "True" : "False"}`,
+            ...datasetAccessPreamble,
             "",
           ].join("\n")
         : [
@@ -3596,7 +3666,7 @@ export function CodeEditorView({
         },
       });
     },
-    [pyodideRunCode, pyodideStatus, sharedDataset, activeSource],
+    [pyodideRunCode, pyodideStatus, sharedDataset, activeSource, pythonRuntimeKind, pythonRuntimeLabel],
   );
 
   const installPythonPackages = useCallback(
@@ -3615,7 +3685,7 @@ export function CodeEditorView({
         setTerminalLines((prev) => [
           ...prev.slice(0, -1),
           `$ ${cmd}`,
-          "[error] Python runtime failed to initialize",
+          `[error] ${pythonRuntimeLabel} runtime is unavailable`,
           "$ _",
         ]);
         return;
@@ -3662,9 +3732,20 @@ export function CodeEditorView({
             : "No packages were installed",
           "$ _",
         ]);
+      }).catch((reason) => {
+        setIsRunning(false);
+        setTerminalLines((prev) => {
+          const last = prev[prev.length - 1];
+          const prompt = last === "$ _" ? [] : ["$ _"];
+          return [
+            ...prev,
+            `[error] pip install failed: ${reason instanceof Error ? reason.message.split("\n")[0] : String(reason)}`,
+            ...prompt,
+          ];
+        });
       });
     },
-    [pyodideInstallPackages, pyodideStatus],
+    [pyodideInstallPackages, pyodideStatus, pythonRuntimeLabel],
   );
 
   // ─── Stop the in-flight run (hard-kills and respawns the relevant worker) ──
@@ -3717,6 +3798,33 @@ export function CodeEditorView({
     } else if (ext === "py") {
       setReplMode(false);
       runPythonCode(code, `python ${activeFile}`, activeFile);
+    } else if (ext === "ipynb") {
+      try {
+        const notebook = extractNotebookCode(code);
+        if (notebook.cellCount === 0) {
+          toast.info("This notebook has no code cells to run.");
+          return;
+        }
+        setReplMode(false);
+        const executable = pythonRuntimeKind === "remote"
+          ? [
+              "__dlway_ipython = get_ipython()",
+              ...notebook.cells.flatMap((cell, index) => [
+                `print(${JSON.stringify(`── cell ${index + 1} ──`)})`,
+                `__dlway_cell_result = __dlway_ipython.run_cell(${JSON.stringify(cell)}, store_history=True)`,
+                "if not __dlway_cell_result.success:",
+                `    raise RuntimeError(${JSON.stringify(`Notebook stopped in cell ${index + 1}.`)})`,
+              ]),
+            ].join("\n")
+          : notebook.code;
+        runPythonCode(
+          executable,
+          `jupyter run ${activeFile} (${notebook.cellCount} code cells)`,
+          activeFile,
+        );
+      } catch {
+        toast.error("The notebook file is not valid Jupyter JSON.");
+      }
     } else {
       toast.info(
         `No runner for .${ext} files. Try 'node' or 'python' in the terminal.`,
@@ -3731,6 +3839,7 @@ export function CodeEditorView({
     codeEstimate,
     syncEditorBuffers,
     codeNeedsTFJS,
+    pythonRuntimeKind,
   ]);
 
   // ─── Terminal command dispatcher ──────────────────────────────────────────
@@ -3767,7 +3876,7 @@ export function CodeEditorView({
           setTerminalLines((prev) => [
             ...prev.slice(0, -1),
             `$ ${c}`,
-            "[error] Python runtime failed to initialize",
+            `[error] ${pythonRuntimeLabel} runtime is unavailable`,
             "$ _",
           ]);
           setTerminalInput("");
@@ -3781,7 +3890,9 @@ export function CodeEditorView({
         setTerminalLines((prev) => [
           ...prev.slice(0, -1),
           `$ ${c}`,
-          "Python 3.11.3 (Pyodide 0.26.4, WebAssembly)",
+          pythonRuntimeKind === "remote"
+            ? `Python (remote Jupyter · ${pythonRuntimeLabel})`
+            : "Python 3.11.3 (Pyodide 0.26.4, WebAssembly)",
           'Type "help", "copyright", "credits" or "license" for more information.',
           ">>> ",
         ]);
@@ -3910,9 +4021,9 @@ export function CodeEditorView({
           "  npm install     — Install packages from package.json",
           "  npm install <pkg> — Install a specific package",
           "  npm run <script> — Run a package.json script",
-          "  python          — Start Python REPL (Pyodide)",
+          `  python          — Start Python REPL (${pythonRuntimeKind === "remote" ? pythonRuntimeLabel : "Pyodide"})`,
           "  python <file>   — Run a Python file",
-          "  pip install <pkg> — Install a Pyodide or pure-Python package",
+          `  pip install <pkg> — Install into ${pythonRuntimeKind === "remote" ? "the remote kernel" : "Pyodide"}`,
           "  pip install -r <file> — Install Python requirements",
           "  ls              — List files",
           "  cat <file>      — Show file contents",
@@ -3959,6 +4070,8 @@ export function CodeEditorView({
       installPythonPackages,
       projectName,
       pyodideStatus,
+      pythonRuntimeKind,
+      pythonRuntimeLabel,
       runActiveFile,
       runJavaScript,
       runPythonCode,

@@ -4,7 +4,7 @@ import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { Loader2, Sparkles, RotateCcw, Plug } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { usePyodide } from "@/hooks/use-pyodide";
+import { usePythonRuntime } from "@/hooks/use-python-runtime";
 import { getWorkspace, openWorkspaceFile } from "@/lib/workspace-store";
 import { getAISettings } from "@/lib/account-store";
 import { runAgentTurn, DEFAULT_MAX_ITERATIONS, type AgentLoopCallbacks } from "@/lib/copilot/agent-loop";
@@ -123,7 +123,7 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
   // impure call in the render body.
   const [createdAt, setCreatedAt] = useState(() => Date.now());
 
-  const pyodide = usePyodide();
+  const pyodide = usePythonRuntime();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const apiMessagesRef = useRef<any[]>([]);
   const turnStartIndicesRef = useRef<number[]>([]);

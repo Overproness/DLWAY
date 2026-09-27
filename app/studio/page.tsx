@@ -44,6 +44,7 @@ import { storeBlob } from "@/lib/dataHub/storage";
 import { legacyDataRegistryFromProject } from "@/lib/dataHub/model/legacyDataRegistry";
 import { mergeDataRegistry } from "@/lib/dataHub/model/mergeDataRegistry";
 import { JobToasts } from "@/components/studio/jobs/JobToasts";
+import { RemoteComputeButton } from "@/components/studio/runtime/RemoteComputeButton";
 import { registerGcJobHandler } from "@/lib/jobs/handlers/gc";
 import { registerProfileJobHandler } from "@/lib/jobs/handlers/profile";
 import { registerBundleExportJobHandler } from "@/lib/jobs/handlers/bundleExport";
@@ -684,7 +685,7 @@ const Studio = () => {
     warnings: 0,
     formatterAvailable: false,
   });
-  const [generatedCode, setGeneratedCode] = useState<string | null>(null);
+  const [generatedCode, setGeneratedCode] = useState<{ code: string; filename: string } | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   // Data Hub's own ⌘K palette (dataset search + quick actions) — a separate component from the
   // editor CommandPalette above, but sharing the same single "palette.open" shortcut handler
@@ -771,8 +772,8 @@ const Studio = () => {
     [],
   );
 
-  const handleGenerateCode = useCallback((code: string) => {
-    setGeneratedCode(code);
+  const handleGenerateCode = useCallback((code: string, filename = "generated_model.js") => {
+    setGeneratedCode({ code, filename });
   }, []);
 
   const handleEditorRef = useCallback((ref: Parameters<OnMount>[0] | null) => {
@@ -1113,6 +1114,7 @@ const Studio = () => {
               </TooltipContent>
             </Tooltip>
           )}
+          <RemoteComputeButton />
           <Button
             variant="ghost"
             size="icon"

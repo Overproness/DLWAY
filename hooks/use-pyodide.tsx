@@ -2,7 +2,7 @@ import { useRef, useState, useCallback, useEffect } from "react";
 
 export type PyodideStatus = "loading" | "ready" | "running" | "error";
 
-interface RunOptions {
+export interface RunOptions {
   onOutput: (text: string) => void;
   onError: (text: string) => void;
   onImage?: (base64: string) => void;

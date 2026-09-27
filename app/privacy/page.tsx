@@ -61,7 +61,7 @@ const sections = [
 
 **Access Controls:** We restrict access to personal information to employees, contractors, and agents who need that information in order to process it on our behalf.
 
-**Local Execution:** DLWΛY is designed so that your Python code and model training runs locally in your browser via Pyodide (WebAssembly). Your code does not leave your device unless you explicitly share it.
+**Execution choices:** DLWΛY runs Python locally in your browser via Pyodide (WebAssembly) by default. If you explicitly attach remote Jupyter compute, the code you run and any project files you choose to sync are transmitted to that Jupyter provider. Public-server relay mode also transmits the connection credential and execution data through DLWΛY's backend while the request is processed. JavaScript and TensorFlow.js execution remain local unless a feature clearly says otherwise.
 
 **Incident Response:** We have procedures in place to respond to security incidents, including notifying affected users when required by applicable law.
 

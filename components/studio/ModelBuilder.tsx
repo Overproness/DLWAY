@@ -1,9 +1,10 @@
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
-import { BuilderCanvas } from "./builder/BuilderCanvas";
+import { BuilderCanvas, type SharedDataset as BuilderSharedDataset } from "./builder/BuilderCanvas";
 import { openCursorForSource } from "@/lib/dataHub/cursor";
 import type { DataHubCell, DataSource, DataRegistry } from "@/lib/dataHub/types";
 import { upsertAsset, setActiveAsset } from "@/lib/project-store";
+import { useRemoteRuntimeStore } from "@/lib/runtime/remoteRuntimeStore";
 import {
   Select,
   SelectContent,
@@ -18,8 +19,29 @@ const NO_DATASET = "__none__";
 // training without pulling an arbitrarily large file fully into memory.
 const MATERIALIZE_SAMPLE_ROWS = 5000;
 
+function toBuilderDataset(source: Extract<DataSource, { access: "inline" }>): BuilderSharedDataset {
+  const normalize = (value: DataHubCell): string | number => {
+    if (value === null) return "";
+    if (typeof value === "boolean") return String(value);
+    return value;
+  };
+  return {
+    name: source.name,
+    headers: source.headers,
+    rows: source.rows.map((row) => row.map(normalize)),
+    records: source.records.map((record) => Object.fromEntries(
+      Object.entries(record).map(([key, value]) => [key, normalize(value)]),
+    )),
+    queryBacked: source.queryBacked,
+    databaseToken: source.databaseToken,
+    serverDatasetId: source.serverDatasetId,
+    modelMeta: source.modelMeta,
+    mlSchema: source.mlSchema,
+  };
+}
+
 interface ModelBuilderViewProps {
-  onGenerateCode?: (code: string) => void;
+  onGenerateCode?: (code: string, filename?: string) => void;
   dataRegistry: DataRegistry;
   onDataRegistryChange: React.Dispatch<React.SetStateAction<DataRegistry>>;
   sharedDataset?: DataSource | null; // fallback prop
@@ -32,6 +54,13 @@ export function ModelBuilderView({
   sharedDataset,
 }: ModelBuilderViewProps) {
   const [materializing, setMaterializing] = useState(false);
+  const remoteAttached = useRemoteRuntimeStore((state) => Boolean(state.config));
+  const remoteStatus = useRemoteRuntimeStore((state) => state.status);
+  const [runtimePreference, setRuntimePreference] = useState<"browser" | "remote" | null>(null);
+  // Follow the global attachment until the user explicitly chooses a target for this module.
+  // A disconnected kernel always falls back to the fully local browser path.
+  const runtimeTarget: "browser" | "remote" =
+    runtimePreference === "browser" || !remoteAttached ? "browser" : "remote";
 
   // Active source from registry, falling back to prop if needed
   const activeSource =
@@ -45,18 +74,11 @@ export function ModelBuilderView({
   // real, pre-existing gap, not something this pass introduced.
   const canvasDataset =
     activeSource?.access === "inline"
-      ? {
-          name: activeSource.name,
-          headers: activeSource.headers,
-          rows: activeSource.rows,
-          records: activeSource.records,
-          queryBacked: activeSource.queryBacked,
-          databaseToken: activeSource.databaseToken,
-          serverDatasetId: activeSource.serverDatasetId,
-          modelMeta: activeSource.modelMeta,
-          mlSchema: activeSource.mlSchema,
-        }
+      ? toBuilderDataset(activeSource)
       : null;
+  const fallbackDataset = sharedDataset?.access === "inline"
+    ? toBuilderDataset(sharedDataset)
+    : null;
 
   const handleDatasetChange = (value: string) => {
     const newId = value === NO_DATASET ? null : value;
@@ -67,6 +89,9 @@ export function ModelBuilderView({
   // into memory as a new inline dataset, so it becomes trainable — cursor
   // datasets themselves stay unsupported (BuilderCanvas needs rows/records
   // resolved up front, not paged on demand).
+  // This event callback intentionally captures the selected source as one snapshot. The source
+  // object comes from an external registry and React Compiler cannot prove it is immutable.
+  /* eslint-disable react-hooks/preserve-manual-memoization */
   const handleMaterializeSample = useCallback(async () => {
     if (!activeSource || activeSource.access !== "cursor") return;
     setMaterializing(true);
@@ -124,19 +149,20 @@ export function ModelBuilderView({
       setMaterializing(false);
     }
   }, [activeSource, onDataRegistryChange]);
+  /* eslint-enable react-hooks/preserve-manual-memoization */
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden">
       {/* Dataset selector bar */}
       <div className="flex-shrink-0 flex items-center gap-2 border-b border-studio-border bg-studio-panel px-3 py-1.5">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+        <span className="hidden text-[11px] font-semibold uppercase tracking-wider text-muted-foreground sm:inline">
           Dataset
         </span>
         <Select
           value={activeSource?.id ?? NO_DATASET}
           onValueChange={handleDatasetChange}
         >
-          <SelectTrigger className="h-7 text-xs min-w-[160px]">
+          <SelectTrigger className="h-7 w-[122px] text-xs sm:min-w-[160px]">
             <SelectValue placeholder="No dataset" />
           </SelectTrigger>
           <SelectContent>
@@ -167,6 +193,31 @@ export function ModelBuilderView({
             </button>
           </div>
         )}
+        <div className="ml-auto flex items-center gap-2">
+          <span className="hidden text-[10px] font-semibold uppercase tracking-wider text-muted-foreground sm:inline">
+            Training runtime
+          </span>
+          <Select
+            value={runtimeTarget}
+            onValueChange={(value) => setRuntimePreference(value as "browser" | "remote")}
+          >
+            <SelectTrigger className="h-7 w-[145px] text-xs sm:w-[174px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="browser">Browser · TF.js</SelectItem>
+              <SelectItem value="remote" disabled={!remoteAttached}>
+                {remoteAttached ? "Jupyter · Python" : "Jupyter · connect first"}
+              </SelectItem>
+            </SelectContent>
+          </Select>
+          <span
+            className={`hidden h-2 w-2 rounded-full sm:block ${
+              runtimeTarget === "remote" && remoteStatus === "ready" ? "bg-success" : "bg-muted-foreground/50"
+            }`}
+            title={runtimeTarget === "remote" ? `Remote kernel: ${remoteStatus}` : "Runs locally in this browser"}
+          />
+        </div>
       </div>
 
       {/* tfCodeGenerator.ts/classicalCodeGenerator.ts both already honor a real "split" column
@@ -183,7 +234,9 @@ export function ModelBuilderView({
       {/* Pass only inline-resolved dataset */}
       <BuilderCanvas
         onGenerateCode={onGenerateCode}
-        sharedDataset={canvasDataset ?? (sharedDataset as any) ?? null}
+        sharedDataset={canvasDataset ?? fallbackDataset}
+        runtimeTarget={runtimeTarget}
+        remoteRuntimeStatus={remoteStatus}
       />
     </div>
   );

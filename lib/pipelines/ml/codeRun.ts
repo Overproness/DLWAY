@@ -45,6 +45,82 @@ export interface CodeRunInput {
   onOutput?: (text: string, level: "info" | "warn" | "error") => void;
 }
 
+const REMOTE_RESULT_MARKER = "__DLWAY_PIPELINE_RESULT__";
+
+async function runPythonOnAttachedKernel(input: CodeRunInput): Promise<CodeResult | null> {
+  if (input.runtime !== "python" || input.workerFactory) return null;
+  const { remoteRuntimeSummary, runRemotePython, useRemoteRuntimeStore } = await import("@/lib/runtime/remoteRuntimeStore");
+  if (!remoteRuntimeSummary().attached) return null;
+  if (input.signal?.aborted) throw new CodeRunCancelled();
+
+  const initialRows = JSON.stringify(input.rows);
+  const capture = [
+    "import base64 as __dlway_b64",
+    "import json as __dlway_json_out",
+    "def __dlway_rows(value):",
+    "    if hasattr(value, 'to_dict'):",
+    "        try: return value.to_dict(orient='records')",
+    "        except TypeError: return value.to_dict()",
+    "    if isinstance(value, dict): return {str(k): __dlway_rows(v) for k, v in value.items()}",
+    "    if isinstance(value, (list, tuple)): return [__dlway_rows(v) for v in value]",
+    "    return value",
+    `print(${JSON.stringify(REMOTE_RESULT_MARKER)} + __dlway_b64.b64encode(__dlway_json_out.dumps(__dlway_rows(df), default=str).encode('utf-8')).decode('ascii'))`,
+  ].join("\n");
+  const code = [
+    "import json as __dlway_json_in",
+    `df = __dlway_json_in.loads(${JSON.stringify(initialRows)})`,
+    input.code,
+    capture,
+  ].join("\n");
+
+  return new Promise<CodeResult>((resolve, reject) => {
+    let output = "";
+    let error = "";
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      input.signal?.removeEventListener("abort", abort);
+      fn();
+    };
+    const abort = () => {
+      void useRemoteRuntimeStore.getState().interrupt();
+      finish(() => reject(new CodeRunCancelled()));
+    };
+    input.signal?.addEventListener("abort", abort, { once: true });
+    const runId = runRemotePython(code, {
+      onOutput(text) { output += text; },
+      onError(text) { error += `${text}\n`; },
+      onDone() {
+        finish(() => {
+          const markerIndex = output.lastIndexOf(REMOTE_RESULT_MARKER);
+          const ordinaryOutput = markerIndex >= 0 ? output.slice(0, markerIndex) : output;
+          if (ordinaryOutput.trim()) input.onOutput?.(ordinaryOutput, "info");
+          if (error.trim()) {
+            reject(new Error(error.trim()));
+            return;
+          }
+          if (markerIndex < 0) {
+            reject(new Error("The remote Python kernel finished without returning pipeline rows."));
+            return;
+          }
+          const encoded = output.slice(markerIndex + REMOTE_RESULT_MARKER.length).trim().split(/\s/)[0];
+          try {
+            const json = atob(encoded);
+            resolve(JSON.parse(json) as CodeResult);
+          } catch {
+            reject(new Error("The remote Python result could not be decoded."));
+          }
+        });
+      },
+    }, input.timeoutMs);
+    if (!runId) {
+      input.signal?.removeEventListener("abort", abort);
+      reject(new Error("The attached remote Python kernel is not ready."));
+    }
+  });
+}
+
 const WORKER_URL: Record<CodeRuntime, string> = { javascript: "/js-sandbox-worker.js", python: "/pyodide-worker.js" };
 
 function defaultWorker(runtime: CodeRuntime): CodeWorkerLike {
@@ -65,8 +141,11 @@ function levelOf(text: string): "info" | "warn" | "error" {
 }
 
 /** Resolves to the rows the script produced. Rejects with the script's own error, a timeout message, or CodeRunCancelled. */
-export function runCodeInWorker(input: CodeRunInput): Promise<CodeResult> {
+export async function runCodeInWorker(input: CodeRunInput): Promise<CodeResult> {
   if (input.signal?.aborted) return Promise.reject(new CodeRunCancelled());
+
+  const remoteResult = await runPythonOnAttachedKernel(input);
+  if (remoteResult !== null) return remoteResult;
 
   return new Promise((resolve, reject) => {
     const worker = (input.workerFactory ?? defaultWorker)(input.runtime);
