@@ -1,6 +1,6 @@
 # E13 — Research papers to runnable DLWΛY projects
 
-Implementation plan for epic #25. Prepared against this repository on 27 September 2026.
+Implementation plan for epic #25. Prepared against this repository on 27 September 2026; expanded on 28 September 2026 with the detailed implementation and acceptance plans for issues #26 and #27.
 
 **Deliverable:** let a researcher add one or several PDFs and/or arXiv references, review an evidence-linked reproduction specification, and generate an ordinary DLWΛY project containing editable model code, explicit configuration, data preparation, training, evaluation, and result plots.
 
@@ -19,6 +19,9 @@ The product brief is [DLWAY_Description.md](DLWAY_Description.md). Use the actua
 - [Delivery sequence and review boundaries](#16-delivery-sequence-and-review-boundaries).
 - [Testing the implementation and final result](#17-testing-the-implementation-and-final-result).
 - [Epic acceptance demonstration](#18-epic-acceptance-demonstration).
+- [Issue #26 — Editable configuration and defaults](#20-issue-26--editable-configuration-and-defaults).
+- [Issue #27 — Automatic paper-matched result visualizations](#21-issue-27--automatic-paper-matched-result-visualizations).
+- [Combined dependency and completion checklist](#22-combined-dependency-and-completion-checklist).
 
 ## 1. Product decisions and completion criteria
 
@@ -60,11 +63,13 @@ For the supported acceptance corpus, the complete flow must work without writing
 
 Provider expansion is shared infrastructure delivered first within A. B can develop against checked-in specifications and mocked provider responses while A is being implemented. These are engineering workstreams, not a requirement to introduce autonomous AI agents into the product.
 
-The epic's references to #10 and #11 have unrelated displayed PR titles. Treat defaults transparency and result visualization as requirements here; confirm the correct tracking references when creating the two sub-issues. Do not assume those PRs already implement the requirements.
+The supplied follow-up issues are **[#26 — Editable paper-derived configuration](https://github.com/Overproness/DLWAY/issues/26)** and **[#27 — Automatic paper-matched result visualizations](https://github.com/Overproness/DLWAY/issues/27)**. Both declare **[#9 — paper → project scaffolding](https://github.com/Overproness/DLWAY/pull/9)** as their dependency. A and B remain the two engineering workstreams; #26 and #27 are separately tracked deliverables within them, with extraction inputs supplied by A and implementation in B. Use these references instead of treating #10/#11 as the defaults/figures work. The #9 dependency comes from the supplied issue descriptions; this plan does not assert that its implementation is merged or satisfies the contracts below.
+
+Sections 20–22 detail both additions at the end of the plan. They extend the existing requirements, rather than postponing defaults or figures until after E13 acceptance. Scaffolding must supply the versioned spec, generated files, configuration bindings, and run identity needed by these issues; verify that hand-off before integration.
 
 ### 1.4 What is included and what follows later
 
-**Required for E13:** multi-PDF input; arXiv input; primary/supplement/reference roles; evidence-linked extraction; Gemini and DeepSeek alongside existing providers; explicit defaults; complete generation for a documented model subset; real execution validation; editable project assets; training/evaluation; standard result plots; persistence/export; regression and acceptance tests.
+**Required for E13:** multi-PDF input; arXiv input; primary/supplement/reference roles; evidence-linked extraction; Gemini and DeepSeek alongside existing providers; explicit defaults and a complete editable config panel (#26); complete generation for a documented model subset; real execution validation; editable project assets; training/evaluation; automatic paper-matched result plots with normal Dashboard editing/regeneration (#27); persistence/export; regression and acceptance tests.
 
 **Included as staged extensions in this plan:** comparison experiments from multiple primary papers; additional provider presets; OCR; multimodal interpretation of architecture diagrams; additional model families and plot types.
 
@@ -242,6 +247,8 @@ Architecture rows/nodes show operation, dimensions, parameters, evidence, and su
 
 Each field supports edit, reset to extracted value, choose a conflicting candidate, and inspect the reason for a default. A user override is retained across reanalysis until deliberately reset. Generation is disabled only for blocking issues; noncritical defaults remain editable without an approval dialog per field.
 
+After generation, the same parameter model powers a persistent **Project configuration** panel. Show all effective fields by default, including paper-stated values and defaults, with an Assumed defaults filter. Use typed sliders/exact numeric inputs, dropdowns, and other appropriate controls. Apply writes the project's actual config and any affected generated source, with acknowledged persistence and inline validation; it is not a display-only edit. See §20 for provenance labels, conditional parameters, code synchronization, and active-run behavior.
+
 ### 4.5 Screen C — Generate and validate
 
 Show framework/runtime, dataset mapping, selected experiment, planned files, dependency list, expected hardware, budget, and validation mode in one review.
@@ -257,6 +264,8 @@ For regeneration, show added/modified/deleted files, preserve user edits, and al
 Provide runs with dataset version, seed, effective config, source/spec revision, runtime, status, and validation evidence. Tabs: Metrics, Figures, Paper comparison, Artifacts, Logs.
 
 Labels distinguish **This run**, **Reported in paper**, and **Digitized estimate**. Display comparison gaps when splits, preprocessing, metric definitions, or hardware differ. A figure requiring five ablations remains pending until those runs exist.
+
+For supported detected figures, completion of the accepted train/evaluate workflow automatically creates ordinary BI Dashboard widgets. Show Ready, Waiting for evaluation, Missing runs, Unsupported, or Generation failed per figure. Provide Open in Dashboard, Regenerate, and the existing chart editing controls; do not require the user to build shelves manually. §21 specifies triggers, artifact prerequisites, and how edits survive regeneration.
 
 ### 4.7 Responsive and accessible behavior
 
@@ -288,8 +297,12 @@ flowchart TD
   J --> K[Staged project files and assets]
   K --> L[Static checks and selected runtime validation]
   L --> M[Normal DLWAY project]
+  M --> P[Editable configuration and provenance - issue 26]
+  P --> Q[Saved config and code revision]
+  Q --> N
   M --> N[Train and evaluate]
-  N --> O[Metrics artifacts and reproducible figures]
+  N --> O[Verified metrics and artifacts]
+  O --> R[Automatic paper-matched BI figures - issue 27]
 ```
 
 The browser owns project state and task checkpoints. Next.js handles authentication, safe external fetching, short provider calls, and usage enforcement. Training runs on an explicit browser/Jupyter runtime or in the exported project. The Next.js server never executes generated Python.
@@ -326,6 +339,8 @@ Propose IndexedDB v3 in `lib/idb/schema.ts` with additive stores:
 Keep large PDFs, page images, parsed-page payloads, and lengthy outputs in the existing project-scoped blob store. Keep only summaries/references in `ProjectAsset.metadata`. Put neither base64 PDFs nor full paper text in localStorage.
 
 The shared `jobs` store remains the UI scheduler history. `researchTasks` stores domain-specific revisions and pause/resume checkpoints; it is not a second competing scheduler. A Research task points to its current generic job ID.
+
+For #26, accepted spec revisions retain effective values/provenance and `researchGenerations` retains the corresponding config/source hashes and apply journal; portable parameter definitions are generated project assets. For #27, accepted figure definitions live in the spec, scheduling/recovery lives in `researchTasks`, and `researchFigure` assets retain output bindings, status, generated baselines and deletion suppressions. Keep suppression records outside widgets so deletion does not erase them. Large datasets/baselines use blob references. These additions reuse the proposed stores rather than introducing independent configuration or chart schedulers.
 
 Add project asset types `researchSession`, `researchDocument`, `researchSpec`, `researchGeneration`, and `researchFigure`, plus module `research`. Continue using existing `generatedCode`, `modelGraph`, `trainingRun`, `evaluationRun`, `predictionDataset`, and `visualReport` types where they fit. Add a native artifact discriminant under model artifacts as described later.
 
@@ -364,6 +379,9 @@ Create Zod schemas and derive TypeScript types in `lib/research/schemas.ts` and 
 | `GenerationManifest` | Spec hash, compiler/template versions, target, files with hashes and provenance, dependency manifest, baseline for regeneration, publication status |
 | `ValidationReport` | Source/config/data hashes, runtime/version, checks performed, actual outputs, duration, failure diagnostics, repair history, result |
 | `ResearchRun` | Stable run ID, code/config/spec hashes, dataset version/splits, environment, seed, checkpoint refs, metrics/plots, status, start/end timestamps |
+| `ParameterDefinition` | Versioned field identity, type/domain, applicability, control hints and config/code consumers; resolved values keep the provenance in §6.2 (§20) |
+| `FigureSpec` / `FigureDataRequirement` | Stable source figure/panel identity, evidence, experiment/metric semantics, supported chart intent and required actual artifacts (§21) |
+| Figure generation record | Run/figure identity, input hashes, adapter/spec revision, state/reason, dataset/widget refs, generated baseline, user overrides and suppression (§21.4–21.6) |
 
 Do not use model-reported confidence as a calibrated probability. Display evidence quality and validation failures directly. If an internal confidence score is retained, document its heuristic meaning.
 
@@ -752,6 +770,8 @@ paper-project/
     effective.json
     smoke.json
     provenance.json
+    schema.json                  # portable executable config validation
+    parameters.json              # typed controls, provenance and consumer bindings
   src/
     __init__.py
     model.py
@@ -997,6 +1017,10 @@ Export `configs/paper.json`, `configs/effective.json`, `configs/smoke.json`, and
 
 CLI commands print/save the resolved configuration before execution. A reloaded project, exported folder, and Studio UI must agree on the same values. Tests compare these representations to prevent a setting looking editable while being ignored by the runner.
 
+### 12.4 Issue #26 implementation contract
+
+The full delivery plan is in §20. A parameter definition registry must drive the panel, validation, generated config bindings, and completeness checks. Preserve the reported/default baseline separately from user changes, support conditional fields, and persist a versioned effective config before a new run can start. This deliverable is a prerequisite for B3's end-to-end configuration validation, not merely an extraction review screen.
+
 ## 13. Result figures and scientific comparison
 
 ### 13.1 Extract intent, generate figures from run data
@@ -1031,11 +1055,15 @@ Create `lib/research/results/normalizeMetrics.ts`, `datasets.ts`, `figureRegistr
 
 Normalize run outputs into immutable Data Hub dataset versions with run/experiment IDs, metric name, value, unit, epoch/step, split, seed, and sequence. Build dashboard widgets using existing shelf/widget types and chart generators. Store actual predictions separately with size/privacy controls.
 
-Append a **Research results — <session>** page to the existing dashboard document. Use stable generated-widget IDs and generation metadata so re-running updates only managed widgets; preserve user-added pages/widgets and overrides.
+Append a **Research results — <session> / <run>** page to the existing dashboard document for each completed run with eligible figures. Use stable generated-widget IDs and generation metadata so regenerating the same run updates only managed widgets; preserve user-added pages/widgets and overrides. A new training run gets its own page and immutable metric datasets so it cannot silently replace an older run's figures.
 
 Provide interactive Studio charts and deterministic exported PNG/SVG plus source data/config. The native `plot_results.py` uses a tested plotting library and the same FigureSpec semantics. Browser export uses existing chart rendering/export capabilities where suitable. Match scientific content and axes rather than promising pixel-identical publisher styling.
 
 Empty plot states must identify the missing artifact/run. A chart with no observations must not render fake sample values. Reopening or importing the project should restore figures from stored metrics without another AI call.
+
+### 13.4 Issue #27 implementation contract
+
+The full delivery plan is in §21. Extract figure intent before training so runners collect the needed measurements. Schedule deterministic chart generation automatically after the required artifacts are durable, with persistent retry/recovery independent of the mounted Results or Dashboard view. Extend existing BI renderers where their categorical axes, series limits, missing-value handling, or heatmap scaling would misrepresent scientific data. Unsupported figures remain explicit; generic fallback charts do not satisfy a detected figure's acceptance check.
 
 ## 14. Portability, privacy, and operational safeguards
 
@@ -1098,6 +1126,7 @@ Keep hosted proxy authentication and existing plan/usage enforcement. Do not inf
 | New | `components/studio/research/PaperEvidenceViewer.tsx` | Lazy PDF rendering, page navigation, text fallback, source highlighting |
 | New | `components/studio/research/SpecReviewPanel.tsx` | Experiment picker and architecture/data/training/evaluation tabs |
 | New | `components/studio/research/ParameterTable.tsx` | Editable values, origin/evidence links, reset behavior |
+| New | `components/studio/research/ProjectConfigPanel.tsx`, `ParameterControl.tsx` | #26: complete typed configuration editor, source labels, validation, Apply/reset and save status; shared with specification review |
 | New | `components/studio/research/ConflictResolver.tsx` | Candidate comparison and persisted explicit resolutions |
 | New | `components/studio/research/GenerationReview.tsx` | Files/dependencies/runtime/dataset summary and generation action |
 | New | `components/studio/research/ResearchRunPanel.tsx` | Preflight, trust/run actions, validation report, progress and artifacts |
@@ -1144,6 +1173,8 @@ The current rate limiter explicitly uses per-process memory. A production deploy
 | New | `lib/research/extraction/prompts/` | Versioned stage prompt templates with fixture coverage |
 | New | `lib/research/reconciliation/experiments.ts`, `merge.ts`, `conflicts.ts` | Scope-aware merging and conflict decisions |
 | New | `lib/research/defaults/registry.ts`, `resolve.ts` | Explicit task/target default policies and audit output |
+| New | `lib/research/config/definitions.ts`, `schemas.ts`, `resolve.ts`, `bindings.ts`, `apply.ts`, `reconcile.ts` | #26: parameter definitions, complete effective config, config-to-code bindings, acknowledged edits and external-edit reconciliation (§20.7) |
+| New | `lib/research/extraction/figures.ts` | #27: evidence-linked figure/panel detection and experiment assignment (§21.2) |
 | New | `lib/research/workflow/coordinator.ts`, `transitions.ts`, `recovery.ts` | Prerequisites, retries, leases, checkpoint recovery |
 | Modify | `lib/idb/schema.ts` | Additive research stores/versionchange handling |
 | Modify | `lib/project-store.ts` | New asset types/module, awaited publication API, stale lineage, comprehensive deletion |
@@ -1169,7 +1200,9 @@ The current rate limiter explicitly uses per-process memory. A production deploy
 | Modify | `lib/ml/modelRegistry.ts`, `modelArtifactStore.ts` | Discover/load/display native references; preserve legacy TF.js behavior |
 | Modify | `lib/pipelines/code/codeSnapshot.ts` or shared trust helper | Reuse exact-content trust without granting arbitrary generated-code execution |
 | New | `lib/research/results/` modules listed in §13.3 | Metric datasets, figure rendering/binding, comparison, export |
+| New | `lib/research/results/requirements.ts`, `eligibility.ts`, `coordinator.ts`, `widgetMerge.ts` | #27: pre-run artifact requirements, deterministic eligibility, durable automatic generation and edit-preserving regeneration (§21.8) |
 | Modify | `lib/dashboard-store.ts` | Managed Research pages/widgets with merge-safe updates |
+| Modify | `components/studio/dashboard/types.ts`, `ChartArea.tsx`, chart generator types/renderers/controls | #27: generated-widget provenance and normal editing, scientific axis/missing-data/matrix semantics (§21.5) |
 | New | `lib/research/portability/exportProject.ts`, `importProject.ts`, `manifest.ts` | Full project ZIP/folder contract and checksums |
 | Modify | `lib/dataHub/bundle/zip.ts` only if needed | Shared archive mechanics; existing dataset bundle format remains distinct |
 | Modify | `scripts/check-bundle-discipline.mjs` only if needed | Narrowly permit new lazy worker paths; never broadly exempt Research UI |
@@ -1181,6 +1214,7 @@ Existing pipeline ML adapters can execute compatible generated graphs. If a reus
 | Action | Location | Exact responsibility |
 |---|---|---|
 | New | `__tests__/lib/research/*.test.ts` | Domain/schema/extraction/defaults/compiler/storage/lineage tests |
+| New | Focused config/figure tests and fixtures listed in §§20.9 and 21.10 | #26/#27: completeness, execution read-back, caption detection, automatic publication, renderer accuracy and regeneration |
 | New | `__tests__/lib/ai/*.test.ts` | Provider adapters, streams, profiles, budgets, credential redaction |
 | New | `__tests__/api/research/*.test.ts` | Request auth/limits/SSRF/provider errors and endpoint contracts |
 | Modify | Existing account/project/dashboard/Python/Jupyter tests | Required compatibility regressions |
@@ -1198,7 +1232,7 @@ Existing pipeline ML adapters can execute compatible generated graphs. If a reus
 
 ### 16.1 Milestones
 
-Each milestone has its own reviewable patch/PR and exit evidence, while the epic still tracks only sub-issues A and B. IDs below are plan labels, not existing GitHub issues.
+Each milestone has its own reviewable patch/PR and exit evidence. A and B are workstream labels; #26 and #27 are the supplied tracked issues within that work. Milestone IDs below are plan labels, not additional GitHub issues.
 
 | Milestone | Under | Work | Exit evidence | Dependencies |
 |---|---|---|---|---|
@@ -1209,9 +1243,10 @@ Each milestone has its own reviewable patch/PR and exit evidence, while the epic
 | A4 — Extraction and review | A | Chunking, evidence, reconciliation, defaults, review UI, spec export/import | Annotated corpus results; conflicts remain visible; export validates | A2, A3 |
 | B1 — Deterministic generation | B | Spec import, shape-aware supported targets, complete template files/config | Clean native/browser fixture projects; no model TODOs | A0; does not wait for A4 UI |
 | B2 — Publication and editability | B | Awaited project writes, source baselines, regeneration, graph authority, portability | Project opens/edits/reloads/exports with correct lineage | B1 |
-| B3 — Runtime validation | B | Preflight, data binding, native artifact path, smoke ladder, segment/status handling | Actual train/evaluate/checkpoint/reload on supported runtimes | B1, B2 |
-| B4 — Results and paper comparison | B | Metric artifacts, standard figure registry, Dashboard merge, comparison validity | Real plots from known fixtures; paper values separated | B3; figure specs from A4 |
-| E13 acceptance | A+B | Full real-paper/user flow, regressions, performance/a11y, docs | Acceptance checklist below passes | A4, B4 |
+| B2a — Editable configuration (#26) | B; evidence from A | Complete parameter registry, typed panel, provenance, acknowledged config/source updates, run snapshots | Every effective field visible; UI/file/runtime values agree; edits survive reload/export | #9 scaffolding contract/B1–B2; A4 evidence, or gold specs during development |
+| B3 — Runtime validation | B | Preflight, data binding, native artifact path, smoke ladder, segment/status handling; collect required figure artifacts | Actual train/evaluate/checkpoint/reload on supported runtimes using applied config | B1, B2, B2a for integrated acceptance |
+| B4 — Automatic results and paper comparison (#27) | B; figure extraction in A | Figure detection, artifact eligibility, automatic durable generation, scientific BI renderers, edit-preserving regeneration, comparison validity | Completed training/evaluation produces matching charts without manual building; paper values separated | #9 scaffolding contract; B3 artifacts; figure specs from A4 |
+| E13 acceptance | A+B, #26, #27 | Full real-paper/user flow, regressions, performance/a11y, docs | Acceptance checklist and issue-specific matrices below pass | A4, B2a, B3, B4 |
 | Extensions | A/B | More provider presets, OCR, multiple comparison experiments, more architecture/figure packs | Each has its own capability/fixture gate | Stable E13 core |
 
 A can ship as an experimental extraction/review tool before B. B can ship behind a feature flag with imported specs before A is ready. The epic remains open until the connected paper-to-runnable-project flow is validated.
@@ -1225,6 +1260,8 @@ Time-box the following before large UI work:
 3. **Runtime/artifacts:** round-trip a small binary checkpoint through both direct Jupyter and relay; test shared-kernel busy handling and a forced disconnect.
 4. **Providers:** same small schema against Anthropic, OpenAI, Gemini, DeepSeek; capture redacted contract fixtures and unsupported-option behavior.
 5. **Extraction:** two-column methods page plus hyperparameter table and conflicting supplement; compare against human annotations.
+6. **Configuration (#26):** change one optimizer setting and one shape-affecting setting through a prototype binding service; prove the emitted config/model and actual next run consume both, including disk-backed save failure.
+7. **Scientific charts (#27):** render unevenly spaced curve points, missing epochs, and a confusion matrix with more than eight classes through the BI stack; establish the necessary renderer extensions and verify no silent aggregation/truncation.
 
 If a spike fails, narrow the declared support matrix or implement the missing dependency explicitly. Do not hide the result behind a generic fallback model.
 
@@ -1239,10 +1276,14 @@ Use engineering days rather than promising a delivery date before the spikes:
 | Multi-PDF/arXiv ingestion and storage | 8–12 days |
 | Extraction, reconciliation, provenance review UI | 12–18 days |
 | Complete supported compiler/template packs | 12–20 days |
+| Editable configuration panel and code bindings (#26) | 6–10 days |
 | Publication, runtime validation, artifacts | 12–20 days |
-| Figures, portability, end-to-end hardening | 10–16 days |
+| Automatic paper-matched figures and BI integration (#27) | 8–14 days |
+| Portability and end-to-end hardening | 6–10 days |
 
 These ranges include targeted tests but exclude an entire desktop application and broad arbitrary-architecture support. Compiler correctness and native runtime/artifact integration carry the largest uncertainty. Some work can proceed independently through the shared spec contract; review capacity and ML validation still constrain the calendar.
+
+The #26 range covers controls, synchronization, and coverage auditing beyond the shared extraction/default/compiler work. The #27 range covers figure-specific extraction, scheduling, renderer extensions, and regeneration beyond the shared runtime/artifact work. The detailed work packages at the end decompose these ranges; do not add their shared prerequisites a second time. Re-estimate after the two added spikes, especially for renderer and file-persistence changes.
 
 ### 16.4 Rollout and rollback
 
@@ -1276,6 +1317,8 @@ Minimum coverage:
 | Prompt-injection text inside a paper | No tool use, credential exposure, or task diversion |
 | Missing dataset, missing architecture dimension, unsupported custom operator | Distinguish runnable defaults from blocking gaps |
 | Ablation figure requiring several runs | No fabricated chart values or missing-run success |
+| Omitted optimizer/preprocessing settings and conditional optimizer switch | Complete #26 field inventory, provenance, typed controls, valid zero/false, and execution read-back |
+| Composite result figure, uneven epochs, >4 series and >8 classes | #27 panel detection, numeric axes, missing observations and complete matrix/series rendering |
 
 Annotations must include field value, unit, experiment scope, exact evidence, whether a default is allowed, and expected conflicts. Store gold specs separately from provider recordings so tests measure extraction correctness rather than comparing a model response to itself.
 
@@ -1289,11 +1332,13 @@ Use current Vitest Node tests for pure services and `fake-indexeddb` for persist
 - Evidence references point to real spans and quotes; fabricated evidence is rejected.
 - Experiment-scoped merges, all conflict policies, primary changes, supplement reassignment, user override preservation.
 - Default resolution includes every required field; reported/default/derived values never lose their origin.
+- #26: every consumed parameter has a definition, provenance, visible control/binding, and resolved run value; conditional defaults, invalid edits, resets, and external-file reconciliation follow §20.9.
 - Shape inference and semantic contracts for each supported operation, branches and output heads.
 - Dependency allowlist, path traversal/collision rejection, unsupported template rejection.
 - Regeneration three-way merge, user-file preservation, stale validation after code/config edits.
 - Metric definitions, units, class ordering, threshold edge cases, missing classes, macro/micro averaging.
 - Figure eligibility, unknown/missing observations, incompatible comparison protocols.
+- #27: figure/panel matching, numeric axes, missing points, full class matrices, content-based generation deduplication, preserved user edits/deletions, and run-specific dataset bindings follow §21.10.
 - Blob reference ownership, source deletion, session deletion, project deletion, orphan cleanup.
 
 ### 17.3 Provider contract and API tests
@@ -1326,6 +1371,8 @@ Exercise real service boundaries with deterministic provider fixtures:
 - Runtime busy/disconnected states; native requirements cannot fall back to Pyodide.
 - Direct and relayed binary artifact transfer with truncation/hash mismatch/oversize rejection.
 - Actual metrics → immutable dataset version → appended Dashboard page → reload with user widgets preserved.
+- #26: panel edit → persisted config/source revision → native/browser runner read-back; failed writes and stale revisions cannot appear saved or start a mismatched run.
+- #27: training/evaluation completion → automatic chart job → appended run page with no mounted Dashboard; duplicate events, project switches, partial chart failures, and concurrent Dashboard autosave retain all valid data and user edits.
 - Complete project export/import with source-only and binary-inclusive modes; remapped IDs, checksums, missing external assets, malicious ZIP paths.
 
 ### 17.5 Generated-project execution tests
@@ -1362,6 +1409,7 @@ Automate these user journeys:
 | One bad PDF among valid papers | Valid sources remain; error is local to the bad file |
 | Main + supplement with conflict | User sees both citations and can choose a value |
 | Missing hyperparameter | Visible default with reason, editable and exported |
+| Complete config panel (#26) | All active hyperparameters have From paper/Assumed default source labels; sliders/dropdowns and exact inputs change the next run's recorded config |
 | Generate supported project | Editor files and normal project assets appear; no model code needs hand-writing |
 | Run smoke with browser target | Training/evaluation/checkpoint/figure checks actually pass |
 | Run native target without Jupyter | Clear runtime-required state; no false success |
@@ -1369,6 +1417,7 @@ Automate these user journeys:
 | Reload/cancel/retry | Completed work is retained; stale/duplicate publication prevented |
 | Edit generated source and regenerate | User changes produce a diff/conflict and survive Keep |
 | Results and export/import | Real plots, paper comparison labels, portable configuration and assets |
+| Automatic paper figures (#27) | Training/evaluation creates the supported detected charts without manual building; edit and regenerate through normal BI controls, then reload/export/import |
 | Keyboard/narrow viewport/reduced motion | Flow remains operable and understandable |
 
 For browser-specific storage restrictions, assert a clear supported fallback or limitation rather than skipping failures silently. Test the actual supported minimum browsers, including the PDF.js legacy path.
@@ -1385,6 +1434,8 @@ Targets are proposed release gates to calibrate in A0, not measurements already 
 | Missing information | Zero fabricated reported values in the missing-field/adversarial fixture set |
 | Multi-paper correctness | All conflict/version/role fixtures pass; comparison experiments remain separate |
 | Defaults | 100% of effective configuration fields classified and exported; no UI/runner mismatch |
+| Config controls (#26) | Every active field is present with a supported control or explicit dependency editor; applying changes updates config/affected code and the next run snapshot |
+| Automatic figures (#27) | Every eligible supported detected figure in the acceptance corpus appears automatically; no duplicate widgets, fabricated observations, or loss of user edits |
 | Editability/portability | All end-to-end project open/edit/reload/export/import cases pass |
 | Secrets | Zero credentials in tested logs/artifacts/exports |
 | Cancellation | UI acknowledges within 1 second; new work stops immediately; provider/runtime termination status remains accurate |
@@ -1426,10 +1477,10 @@ Use this repeatable release demo as the final proof:
 4. Show one genuinely reported hyperparameter, one explicitly unstated/defaulted parameter, and one deliberate conflict fixture. Edit/resolve them in the UI.
 5. Save/reload the draft and export/import the spec. Confirm no re-entry of keys and no loss of citations/decisions.
 6. Select a supported architecture, bind the small real acceptance dataset, and generate a normal project with concrete model/train/evaluate code.
-7. Open the files in CodeEditor and the graph in Model Builder where supported. Change a parameter through the UI and verify the generated effective config.
+7. Open the files in CodeEditor and the graph in Model Builder where supported. In Project configuration, inspect all effective parameters and their From paper/Assumed default sources. Change a learning-rate slider and optimizer dropdown, apply them, and verify the generated config/affected files and the next run's recorded values (#26).
 8. Run smoke validation on the chosen runtime: verify weight updates, checkpoint reload, test metrics, and an actual result plot.
 9. Run the full small acceptance experiment using the intended dataset/config; show the exact deviations from the paper. Do not use smoke results as the paper result.
-10. Open the Dashboard's Research page and distinguish run measurements from reported paper values. Show an unsupported/missing ablation as pending.
+10. Without manually building a chart, open the automatically generated Dashboard page for that run: verify its supported loss curve, confusion matrix, and comparison chart against the acceptance paper's figure intents and actual artifacts. Distinguish run measurements from reported paper values; show an unsupported/missing ablation as pending. Change a title/palette, regenerate, and prove those edits and unrelated widgets survive (#27).
 11. Edit a model file, regenerate, and keep the edit through the conflict UI.
 12. Export the folder and execute its README train/evaluate/plot commands in a clean native environment without AI credentials. Reimport and verify editability.
 13. Demonstrate cancel/reload recovery, provider failure, and native-runtime-required behavior without false success states.
@@ -1442,15 +1493,358 @@ The release checklist is:
 - [ ] Provider expansion has a tested registry path for the additional named presets.
 - [ ] A supported paper generates complete model, data, training, evaluation, and plot code without hand-written model work.
 - [ ] Defaults and overrides are visible, editable, versioned, and honored at execution time.
+- [ ] #26 passes §20.9: every effective field is represented, correctly sourced, and connected to real config/code and run behavior.
 - [ ] Execution success is supported by real validation artifacts; published-result reproduction is a separate claim.
 - [ ] Generated assets behave as a normal editable DLWΛY project and survive reload/export/import.
 - [ ] Result figures are based on real metrics and properly attributed paper values.
+- [ ] #27 passes §21.10: supported detected paper figures appear automatically after training/evaluation and remain editable/regenerable as ordinary BI charts.
 - [ ] No regressions in existing Copilot, Data Hub PDF import, Model Builder, Dashboard, or Jupyter flows.
 - [ ] Source/document/credential boundaries, cancellation, storage cleanup, and failure recovery pass tests.
-- [ ] Sub-issues A and B have separate review evidence; epic #25 closes only after the connected acceptance demonstration passes.
+- [ ] Workstreams A and B and tracked issues #26/#27 have separate review evidence; the #9 scaffolding hand-off is verified and epic #25 closes only after the connected acceptance demonstration passes.
 
 ## 19. Implementation reference notes
 
 Repository source is the authority for current integration points. Provider documents were consulted on 27 September 2026 to establish API boundaries, not to fix a permanent list of model names or prices. Recheck the selected SDK/API versions when implementation begins.
 
 The plan intentionally reuses DLWΛY's project assets, Settings, jobs, Data Hub, Model Builder, runtime routing, and Dashboard. The central new contract is the versioned evidence-linked `ResearchSpec`: it makes ingestion independently useful, generation testable without live AI, and every generated decision inspectable after the original provider connection is gone.
+
+## 20. Issue #26 — Editable configuration and defaults
+
+**Tracking:** [Surface all paper-derived defaults in an editable config panel (sliders/dropdowns) #26](https://github.com/Overproness/DLWAY/issues/26). **Declared dependency:** [paper → project scaffolding #9](https://github.com/Overproness/DLWAY/pull/9). This section expands §§6.2 and 12 and delivers milestone B2a.
+
+### 20.1 Outcome and scope
+
+Every generated research project includes a persistent **Project configuration** panel. It lists every hyperparameter used by the selected experiment, including values supplied by the paper, assumptions, derived settings, and user overrides. Changing a supported setting updates the effective config and any necessary generated code; the next run records and uses those values.
+
+The default view is **All parameters**, grouped into Model, Data, Optimization, Training, Evaluation, and Runtime. An **Assumed defaults** filter answers the original transparency problem without hiding paper-stated parameters from the complete configuration view. The pre-generation review and post-generation panel share definitions, validation, controls, and provenance; there must not be two diverging forms.
+
+The initial contract covers the supported template families in §3.2, including defaults introduced by preprocessing, evaluators, and consequential framework arguments. Arbitrary user-written Python is not automatically reverse-engineered into controls. A custom module must declare configuration bindings or visibly lose the complete-config guarantee until reviewed; it must not silently retain a verified badge.
+
+### 20.2 Scaffolding hand-off and completeness contract
+
+Before integrating #26, #9/B1–B2 must provide:
+
+1. A versioned `ResearchSpec` with stable experiment/operation/field IDs and evidence-linked values; missing fields are distinguishable from explicitly stated zero, false, or null values.
+2. An effective config schema and complete generated config files, plus the immutable paper baseline and provenance from §12.3.
+3. A generation manifest mapping configurable fields to JSON paths, template inputs, generated files, and affected assets. Use structured bindings, not textual search-and-replace over Python.
+4. A target-project publication API that acknowledges saved revisions and detects conflicting live editor buffers or disk writes (§10.9).
+5. A runner that accepts a frozen config snapshot and records the resolved values and source/config hashes (§11).
+
+Add a compiler coverage report: every active consumed parameter must resolve to a definition, an effective value, an origin, a panel row, and a runtime/code binding. Conversely, every enabled editable row must have a consumer; decorative controls fail validation. Template authors explicitly register meaningful library defaults rather than relying on omitted constructor arguments. Audit native and browser templates separately against actual constructor/loader inputs.
+
+Computed quantities such as flattened feature size remain visible with their formula and an **Edit inputs** action. Model/data dimensions are changed through their supported dependency controls and shape validation. These fields are not presented as freely editable scalar hyperparameters when doing so would create an invalid model.
+
+### 20.3 Parameter definitions and provenance
+
+Introduce versioned `ParameterDefinition` records and validated config documents. Reuse `ResolvedValue<T>` from §6.2; do not replace its richer provenance with only a UI badge.
+
+| Definition field | Required behavior |
+|---|---|
+| Identity | Stable field ID, experiment ID, operation ID when relevant, config path, label, group, description, unit |
+| Type and validation | Number/integer/boolean/enum/string/list/object, nullability, hard domain limits, cross-field constraints, supported target/framework |
+| Control hints | Control kind, recommended slider range/step, linear/log scale, enum options, exact-input format; hints never override valid paper values |
+| Applicability | Condition such as optimizer = Adam, prerequisite paths, enabled/read-only state and reason; distinguish inactive fields from missing fields |
+| Resolution | Paper candidates, effective value, origin, source evidence, default rule ID/version/reason, derivation, override history |
+| Binding | Runtime JSON path, template/model inputs, source files/assets to regenerate, validation/invalidation scope |
+| Compatibility | Definition/schema version and migration policy, including renamed paths and retired enum values |
+
+Keep the issue's two source labels visible: **From paper** and **Assumed default**. They describe the baseline source; a separate **User changed** indicator describes an override. For example, learning rate 0.002 can show “Base: From paper · 0.001” and “User changed · 0.002” without claiming that 0.002 appeared in the paper.
+
+For a deterministic derived field, show **Derived** and its formula/input sources. A value derived entirely from explicit paper facts may use “From paper · derived”; any unstated rule or assumed input makes its baseline “Assumed default · derived.” Preserve `origin: derived` internally. A user-entered value with no reported baseline is shown as user supplied, with the non-paper baseline category explained rather than an invented DLWAY default rule. Unresolved/conflicting fields remain visibly unresolved and cannot acquire a fabricated origin merely to satisfy a label.
+
+The source detail reveals the document/page/quote for reported values or the rule version and rationale for assumptions. Preserve the original evidence when the user changes or resets a value. A provider connection is not required to inspect provenance, edit, save, or reset an existing project.
+
+### 20.4 Controls and interaction
+
+Reuse the existing `components/ui/slider.tsx`, `select.tsx`, `input.tsx`, and `switch.tsx` primitives. Each row has a label, current value, source, validation message, reset action, and optional evidence/reason detail.
+
+| Parameter shape | Control and behavior | Examples |
+|---|---|---|
+| Positive continuous value spanning orders of magnitude | Log slider paired with exact numeric/scientific-notation input; store the actual value, not the slider position | Learning rate, positive epsilon |
+| Bounded continuous value | Linear slider and exact numeric input; respect open/closed domain endpoints | Dropout, momentum, split fraction |
+| Nonnegative value that includes zero | Exact input plus linear slider or an explicit zero/off choice before log scaling; never take log(0) | Weight decay, clipping threshold |
+| Integer count | Integer input/stepper; optional slider for a useful bounded range | Epochs, batch size, accumulation steps |
+| Enum/categorical setting | Dropdown with supported values and dependency-aware availability | Optimizer, scheduler, activation, averaging mode |
+| Boolean | Labeled switch | Shuffle, deterministic mode |
+| Structured value | Typed repeated fields or a focused editor, with validation of the whole value | Adam betas, class order, layer widths, augmentation options |
+| Resource/path/identity | Dataset/runtime picker or validated text field | Dataset version, checkpoint identity, exported dataset path |
+| Derived setting | Value and derivation plus Edit inputs | Flattened dimensions, resolved output class count |
+
+A slider's convenient range must not clamp an otherwise valid extracted or manually entered value. Expand the visual range or keep the exact input usable. Use numeric inputs for large seeds; do not force all numbers onto sliders. Preserve precision and units across input, serialization, and display.
+
+Changing optimizer or task family re-evaluates applicability and resolves newly required fields before Apply. For example, switching Adam to SGD exposes momentum and disables Adam betas; inactive values may be retained for switching back but are excluded from the active runner arguments and coverage denominator. New defaults immediately display their rationale. Cross-field checks include split totals, valid optimizer combinations, warm-up versus training budget, class count versus head dimensions, and runtime-supported precision.
+
+Edits form a local draft with **Apply changes** and **Discard changes**. Show changed field count and any affected generated files. Do not write files on every slider movement. Apply succeeds only after validation and acknowledged persistence; display Saving, Saved revision, Conflict, or Save failed accurately. Reset field restores the selected reported value or the project-pinned default rule; Reset changed fields previews the affected set. Updating defaults to a newer rule version is a distinct migration, not an implicit reset.
+
+Use keyboard-operable sliders, visible units, exact input alternatives, associated error text, and text source labels in both themes. Follow §4.7 for narrow-screen layout; avoid making hundreds of parameters a single nested form with no search or grouping.
+
+### 20.5 Apply changes to real config and code
+
+Use one project-targeted apply service with this sequence:
+
+1. Capture the expected project/config/spec/generation revisions and draft field changes. Validate that the experiment and project still match the panel.
+2. Resolve the complete active config through the shared default policy; validate types, applicability, cross-field constraints, shape contracts, and runtime capabilities. Return field-specific errors without partially publishing the draft.
+3. Build a change set. Ordinary runtime settings such as learning rate update `configs/effective.json`; model/preprocessing settings also update affected template inputs, generated files, graph assets, and provenance. Avoid regenerating unrelated files.
+4. Compare affected files with generation baselines and live CodeEditor buffers. Use the existing three-way merge workflow for user edits; never overwrite an edited `model.py` just because a control changed.
+5. Stage the new config, provenance, accepted spec revision, generation manifest, and affected code/assets. Publish with revision checks and the journal/acknowledgements from B2. IndexedDB and a folder cannot share one atomic transaction, so record recoverable partial-write state and block new runs until it is resolved.
+6. After successful publication, update the panel's saved revision and emit project-specific change notifications. Invalidate dependent validation reports and mark prior results as belonging to an older config; do not erase them.
+7. At the next Run action, freeze the saved config and source snapshot. The generated runner records what it actually consumed; compare it with the expected applied config before accepting the run's provenance.
+
+Every target uses one validated config loader with explicit defaults and no hidden second set of constants. Avoid `value || fallback`, which would replace legitimate zero/false values. Generated CLI overrides are validated and captured in the run config; they do not silently rewrite the project's baseline.
+
+For disk-backed projects, lost folder permission or failed writes leave the change pending/failed, with Retry and recovery. A successful browser-only save must be labelled as such and cannot imply that an external folder was updated. Project switches and completion in another tab must not redirect an in-flight save into the active project.
+
+### 20.6 External edits, runs, and portability
+
+- **Config file edits:** when a changed file/buffer is saved or explicitly applied, parse it through the same schema. Show valid changes in the panel as overrides. Invalid JSON or unsupported fields remain in the editor with diagnostics; preserve the last valid executable revision and block a mismatched run.
+- **Concurrent edits:** compare saved/base/draft revisions. Merge disjoint changes; surface same-field conflicts. Use the same protection when reanalysis supplies new paper values. Never infer that the last UI to autosave should win.
+- **Generated source edits:** reconcile against the manifest. If code hardcodes a value or bypasses its config binding, mark that binding unverified and require repair/review before claiming complete panel control. No regex-only attempt to infer arbitrary Python semantics.
+- **Active/completed runs:** edits apply to the next run. The running process continues with its frozen configuration and records its original hashes. Show which revision is running and which is now saved; changing a slider cannot mutate a historical result.
+- **Smoke mode:** display the paper/effective baseline separately from smoke overrides. A reduced smoke epoch count or dataset is visibly scoped to smoke mode and never persists back as the paper experiment.
+- **Export/import:** include config definitions/bindings, all four config files, schema/rule versions, and the generation baseline needed for editing. Validate/migrate imported versions and preserve overrides. The exported CLI runs without AI credentials or a browser-only field resolver.
+
+The `configs/schema.json` and `configs/parameters.json` files in §10.4 describe supported fields/controls and portable provenance/bindings; they contain no credentials. Keep the executable values in `effective.json` and per-run snapshots instead of creating another independent configuration authority.
+
+### 20.7 Concrete implementation locations
+
+All new paths below are proposed; common Research storage/compiler services remain as defined earlier.
+
+| Location | Work |
+|---|---|
+| `lib/research/config/definitions.ts` | Parameter definitions by template/framework, control hints, applicability and versioning |
+| `lib/research/config/schemas.ts` | Shared typed field/config validation and portable schema representation |
+| `lib/research/config/resolve.ts` | Compose definitions with `defaults/resolve.ts`, provenance and smoke overlays; emit active-field coverage report |
+| `lib/research/config/bindings.ts` | Map each field to runtime/template consumers and affected artifacts; detect missing or orphan bindings |
+| `lib/research/config/apply.ts` | Stage validated changes, enforce expected revisions, invoke acknowledged publication and invalidation |
+| `lib/research/config/reconcile.ts` | Reconcile panel/file/spec edits, retain overrides, expose conflicts and unverified custom bindings |
+| `components/studio/research/ProjectConfigPanel.tsx`, `ParameterControl.tsx`, `ParameterTable.tsx` | Shared all-parameter UI, typed controls, source detail, draft/reset/apply states |
+| `components/studio/research/SpecReviewPanel.tsx`, `ResearchRunPanel.tsx` | Reuse controls before generation; select saved config/smoke profile and show running revision |
+| `lib/research/generation/` and its templates | Emit portable schema/parameter files; bind all supported arguments; regenerate only affected files |
+| `components/studio/CodeEditor.tsx`, `lib/project-store.ts`, Research repository/runtime modules | Acknowledged writes, external-edit notifications, durable revisions and immutable run read-back |
+
+### 20.8 Work packages and review boundaries
+
+| Package | Implement | Exit evidence | Depends on |
+|---|---|---|---|
+| C1 — Contract and audit | Definitions, provenance projection, config schema, template binding inventory | Gold spec produces a complete field/consumer report, including unstated optimizer and preprocessing settings | A0 and B1/#9 contract |
+| C2 — Typed editor | All-parameter view, controls, applicability, evidence/reason display, validation and drafts | Paper/default/derived/overridden values work with keyboard controls and exact inputs | C1; A4 evidence or fixtures |
+| C3 — Real application | Revision-aware apply, file/code regeneration, conflict handling, invalidation | Panel changes are visible in files; save failure cannot show Saved; edited code is preserved | C1, C2, B2 |
+| C4 — Execution and portability | Runner read-back, active-run isolation, external-file reconciliation, export/import | Native/browser runs record changed config; standalone CLI and reimport agree | C3, B3 runtime integration |
+| C5 — Acceptance | Coverage, failure, browser and generated-project tests; user docs | §20.9 passes on each declared supported template/target | C1–C4 |
+
+Runtime work and C4 can develop together against fixtures; C4 is the integrated proof, not a circular prerequisite for implementing B3. Issue #26 closes only after C5, not when the panel first renders.
+
+### 20.9 Acceptance and test matrix
+
+| Requirement/scenario | Test and observable evidence |
+|---|---|
+| Every used hyperparameter appears | For each supported template/target, compare compiler consumer inventory, active resolved config, panel field IDs, and runner-recorded inputs; all match, including hidden framework defaults made explicit |
+| Paper/default tags are truthful | Fixture includes reported LR, unstated epsilon/seed, derived dimensions, conflict, and a user override; inspect source labels, evidence/rule details, and retained baseline after reset |
+| Slider/dropdown changes affect execution | Set LR to a nondefault exact value and change Adam to SGD; assert persisted config, actual optimizer type/arguments in a native/browser run, and absence of inactive Adam arguments |
+| Changes requiring code are honored | Change a supported hidden width or dropout setting; inspect regenerated model/graph and instantiate the model to verify shape/layer behavior, without overwriting unrelated edits |
+| Validation protects valid states | Reject NaN/infinity, fractional batch size, invalid splits and unsupported enum combinations; accept valid zero/false and scientific notation; failed Apply leaves the saved revision intact |
+| Persistence and conflicts | Test reload, project switch, two writers, dirty editor buffer, denied folder write, crash during publication, and imported old schema; no false Saved status or silent lost updates |
+| Runs and exports agree | Edit while a run is active; old run keeps its config, next run consumes the new one. Execute exported CLI config, then reimport and compare values/provenance |
+| Supported usability | Keyboard/exact-input access, source filters, inline errors, small viewport and both themes pass the existing accessibility expectations |
+
+Add focused Node suites such as `__tests__/lib/research/configCoverage.test.ts`, `configApply.test.ts`, and `configReconcile.test.ts`; generated-project execution cases under `tests/generated_projects/`; and `e2e/research-config.spec.ts`. These are implementation deliverables, not tests already present. Do not use only snapshots of rendered inputs as proof that settings reach the model.
+
+## 21. Issue #27 — Automatic paper-matched result visualizations
+
+**Tracking:** [Auto-generate the paper's result visualizations from the trained model #27](https://github.com/Overproness/DLWAY/issues/27). **Declared dependency:** [paper → project scaffolding #9](https://github.com/Overproness/DLWAY/pull/9). This section expands §13 and delivers milestone B4, with figure extraction in A4 and measurement collection in B3.
+
+### 21.1 Outcome and supported matching
+
+When a paper-derived project's accepted train/evaluate workflow finishes, the user sees an automatically populated BI Dashboard page containing its eligible, supported paper figures, calculated from actual run artifacts. Loss curves, confusion matrices, and method-comparison bars form the required initial acceptance set. A normal supported run needs no manual chart construction or separate Generate charts click.
+
+Matching means the same scientific chart intent, metric definition, split, axes/units, grouping, and normalization where known. It does not promise identical publisher typography or recovered source data. A paper figure needing five experiments cannot be reproduced from one trained model; retain the figure intent and identify the missing runs instead of substituting invented bars.
+
+Initial deterministic adapters also cover ROC/PR and regression plots where their required artifacts and BI rendering semantics pass fixtures. Unsupported specialized result figures remain stored with diagnostics. Architecture drawings and example-input images are classified separately and do not count as generated result plots. Generic diagnostic charts may be added under their own labels, but cannot stand in for a detected unsupported figure.
+
+### 21.2 Detect figure intent during extraction
+
+Extend the ingestion/extraction pipeline before project generation:
+
+1. Collect figure labels, captions, page positions and nearby explanatory text using the richer PDF page representation. Preserve document identity and evidence spans; associate supplementary figures with the correct primary experiment.
+2. Classify each figure as a result plot, table, architecture/diagram, qualitative example, or unknown. Split composite figures into stable panel intents such as Figure 4a and 4b when the evidence supports that distinction.
+3. Extract plot kind, metric definition, x/y axes and scale, units, series/splits, class ordering, normalization, model/dataset scope, and required run group. Leave unsupported or unstated properties unknown.
+4. Resolve each intent against the accepted experiment IDs and metric registry. A caption mentioning accuracy does not establish whether it is training/validation/test or macro/micro; use surrounding evidence or mark that binding unresolved.
+5. For ambiguous image-only figures, use the optional page-image/vision path from §7 only when configured. Otherwise retain Needs review with the page reference. Do not silently fabricate classification from an unreadable image.
+6. Show detected result figures in the existing Figures review tab with source, panel, matched experiment, proposed chart, and required artifacts. Permit corrections/exclusions; preserve them across reanalysis. High-confidence, validated supported intents do not require individual user confirmation before automatic generation.
+
+Extend `FigureSpec` with stable document/figure/panel identity, caption evidence, extraction/version data, original intent, accepted user correction, semantic chart properties, artifact requirements, support diagnostics, and a deterministic adapter version. Link output widgets back to this record and source page. Extraction uses the configured AI provider; metric transforms and chart generation after training require no new AI call.
+
+### 21.3 Plan measurements before training
+
+Compile each accepted `FigureSpec` into a versioned `FigureDataRequirement`. Attach the combined requirements to the generation/run plan so the runner collects what will actually be needed. #9/B1–B3 must provide the config/source hashes, stable run IDs, metric protocol, and artifact manifests described earlier.
+
+| Detected paper figure | Required actual artifacts | Mapping and missing-data behavior |
+|---|---|---|
+| Loss/accuracy curves | Per-epoch or per-step observations, split/metric names and true x values | Line series in the paper's units/order; no smoothing, interpolation, or zero fill by default |
+| Confusion matrix | Full-evaluation class counts or labels/predictions, complete ordered class vocabulary, split/threshold identity | Raw or explicitly normalized matrix; zeros are valid counts, absent observations are not zero counts |
+| Method-comparison bars | Comparable evaluation rows for model/run/method and metric; optional evidence-backed paper scalars in a separate source series | Grouped bars with actual versus reported provenance; unrun methods stay pending, and every reproduced value comes from a real run |
+| Ablation comparison | Completed variant runs with the required config differences and compatible protocol | Explicit run group; generate each available valid result with missing variants clearly marked, and call the complete figure ready only when required variants exist |
+| ROC / precision–recall | Labels and per-class decision scores, or validated full-evaluation curve points with their averaging/threshold definitions | Numeric x/y curves; hard class labels alone cannot reconstruct these curves |
+| Regression scatter/residuals | Matched target/prediction pairs with row identity, units and evaluation split | Actual-versus-predicted and residual bindings; any display sampling is disclosed and never used to compute the reported metrics |
+| Repeated-run/error-bar figure | Actual run group or supported resampling outputs, uncertainty method, sample count | Error bars only when the intended statistic can be computed; never create variance from a single point |
+
+Log epoch/step metrics for supported training templates by default. Where the task requires evaluation, the standard research **Train and evaluate** workflow performs the accepted evaluation stage and then generates its figures. A training-only action can still generate eligible learning curves, while evaluation figures show Waiting for evaluation. Chart generation cannot silently authorize a new dataset access, rerun training, or execute an unapproved custom evaluator.
+
+Bind multi-run figures by the experiment/variant/seed group declared in the accepted spec and matching completed run manifests. Do not choose whichever run is newest across the project. When several compatible groups exist, use the selected reproduction group or surface an unresolved binding. Resolving run identity is separate from manually building chart shelves; completing a previously missing group member automatically rechecks the dependent figure.
+
+Compute aggregate confusion counts and curve artifacts on the runtime when possible, especially if raw predictions are large or private. Artifacts must state their schema, hashes, run/config/data identity, full-split coverage, class order, units, and metric implementation version. Storage/transfer limits produce an actionable pending/error state rather than silently calculating a matrix or ROC curve from a truncated sample.
+
+If a user adds a new figure intent after training and its required artifact was never collected, explain exactly what is missing. Regenerate can reuse existing observations; evaluating a saved checkpoint or rerunning training is a separate action with the existing execution contract.
+
+### 21.4 Automatic trigger, persistence, and recovery
+
+Use the Research workflow coordinator and existing jobs infrastructure; do not put chart creation only in a React effect on the Results screen.
+
+1. Validate and durably persist run events, final status and artifact hashes. A `run_completed` stdout event is a notification to check the manifest, not sufficient proof by itself.
+2. Evaluate requirements per figure whenever training/evaluation artifacts become available. Learning curves can become eligible before an evaluation matrix; partial success must remain useful.
+3. Create persistent generation work keyed by project/session/run, stable figure/panel ID, accepted FigureSpec revision, input artifact hashes and adapter version. Duplicate completion messages or reconnection cannot schedule duplicate outputs.
+4. Normalize metrics and derive bounded result datasets deterministically. Validate units, class/series order and data identity, then publish immutable Data Hub dataset versions.
+5. Build normal Dashboard widgets and merge them into the run's generated page using the latest document revision. Acknowledge persistence before marking each figure Ready.
+6. Persist the output dataset/widget IDs, input fingerprints, warnings and any failure. Retry a transient storage/publication failure independently of training, with bounded retries and an explicit Retry action afterward.
+7. On reload/reconnect, reconcile completed run manifests with pending chart jobs. Recover already written datasets/widgets by their stable identity instead of creating another copy. Completed CLI runs imported with valid manifests follow the same pipeline.
+
+Track run outcome and visualization outcome separately. A renderer failure does not change successful training into failed training. Suggested figure states are Detected, Needs review, Waiting for artifacts, Queued, Generating, Ready, Partial, Unsupported, and Failed; record a machine-readable reason and readable next action.
+
+Jobs are browser-coordinated under the current architecture. If the tab closes, resume generation when the project is reopened and the artifacts are accessible; do not promise a background server worker. Losing a remote connection leaves affected figures waiting for verified artifacts. A result created while another project/view is active is saved under its explicit project ID and surfaced without stealing navigation.
+
+### 21.5 Scientific behavior in the existing BI charting
+
+Reuse `DashboardWidget`, shelf bindings, Marks controls, Data Hub sources and chart generators so generated figures remain ordinary editable charts. Inspection of the current code identifies these concrete changes before claiming scientific equivalence:
+
+| Existing behavior/location | Required extension and regression evidence |
+|---|---|
+| `chartGenerators/line/render.ts` takes four measure keys, uses `d3.scalePoint()`, defaults to smoothing, and coerces missing values through numeric fallback | Add explicit scientific options for numeric/log axes, exact x ordering, unsmoothed/step curves where appropriate, gaps for missing values, and declared series handling; never silently drop extra series. Preserve legacy BI defaults for existing charts |
+| `chartGenerators/heatmap/render.ts` takes eight measures and scales colors separately per column | Add complete class-matrix support, a shared color domain, explicit row/column/all normalization, class-order preservation, cell labels and axis titles; more than eight classes must remain complete or use an explicitly labelled viewport, never truncation |
+| `chartGenerators/scatter/render.ts` coerces missing coordinates to zero | Validate/filter invalid pairs with reported counts; keep numeric target/prediction coordinates and row identity, without inventing points at the origin |
+| Dashboard aggregation and row-level sampling paths | Bind precomputed figure data with known grain; do not sum epoch losses or average ROC coordinates through normal shelf defaults. Compute scientific statistics from full artifacts before any disclosed rendering sample |
+| Dataset pins are scoped to a dataset across the Dashboard | Publish separate immutable datasets per run/figure input set so different run pages cannot force each other onto the wrong version; regeneration pins the exact data it used |
+| Dashboard uses component state and whole-document autosave | Add revision-aware shared updates/subscriptions and merge generated changes with current unsaved/persisted user edits; a background chart job and an older UI autosave must not overwrite each other |
+| `saveDashboardDocument()` currently dispatches a disk-mirroring event | Extend the publication boundary with acknowledgements/recovery consistent with B2; dispatch alone is not proof that generated results reached disk |
+
+Explicitly serialize scientific renderer options through `MarksConfig`/`VisualChartConfig`, controls, widget storage and export. Extend the shared BI implementation with tested options or a registered chart adapter rather than creating an isolated image-only Research chart surface. If a new registered chart kind is necessary, include registry, shelf configuration, editing, persistence, and export support in the same patch.
+
+Loss curves preserve real epoch spacing and split names. ROC/PR curves use bounded numeric domains and the specified definition of AUC/average precision. Confusion matrices preserve true-versus-predicted orientation and explain normalization; a class with no examples has undefined row normalization, which must be labelled rather than divided by zero. Comparison bars include units and method identity; paper values are visibly attributed and cannot masquerade as measured runs.
+
+Check existing page/global filters and cross-filter interactions against generated dataset schemas. Preserve user filters, but surface when a filter changes or empties a scientific figure so the displayed result is not mistaken for the unfiltered full evaluation. Chart export includes the effective filters/transforms and source/run provenance.
+
+### 21.6 Dashboard lifecycle, edits, and regeneration
+
+Use a stable page key `(projectId, sessionId, runId)` and stable widget key `(projectId, sessionId, runId, figureId, panelId)`. Keep spec/adapter/artifact revisions in generation metadata rather than changing the logical widget ID on every retry. Layouts, IDs and default titles should be deterministic for the same figure set.
+
+Extend widget metadata with a versioned research binding: source figure/evidence, run/config hashes, source dataset/version IDs, generated baseline, last applied revision, managed fields, and user overrides. Preserve the ordinary Dashboard document shape through an additive migration; older widgets have no research binding and remain unchanged.
+
+| User action | Required behavior |
+|---|---|
+| Initial completed run | Append its generated page and eligible widgets; show a Results summary with Open in Dashboard |
+| Repeat event or retry | Reuse existing page/widgets and datasets; update only incomplete/outdated generation work |
+| Edit title, axes, palette, legend, size or position | Use normal BI controls and persist edits; record user-owned fields relative to the generated baseline |
+| Regenerate selected/all figures | Recompute from selected existing artifacts and accepted figure definitions; three-way merge baseline/current/new generated state, preserving user formatting/layout |
+| User changes a data binding or chart type | Treat that field as a user override; do not silently reattach it. Surface incompatible bindings, and offer explicit Reset to generated definition or a separate regenerated copy |
+| Duplicate a chart | Create an ordinary independent widget unless the user explicitly chooses to retain a research binding |
+| Delete a generated chart/page | Record suppression for that run; automatic retry must not recreate a deliberate deletion. Restore generated figures is explicit |
+| New training run | Append a new run page and datasets; previous run figures remain reproducible |
+| Change current config after a run | Retain the figure's frozen run config and show that a newer project config exists; never relabel old values as the new configuration |
+| Reopen/export/import | Restore figure definitions, datasets, metadata, overrides and suppressions without AI; remap asset IDs while retaining original source/run provenance |
+
+Regenerate is distinct from Retrain and does not silently collect new measurements. Presentation edits alone should not re-run model evaluation. Caption/detection corrections may update an accepted FigureSpec but preserve the original extraction/evidence and existing run identity.
+
+### 21.7 Scientific comparison and honest failure states
+
+Apply §13.2 before combining observations: dataset/version, split, metric/scale/averaging, model variant, preprocessing, training budget and evaluation protocol must be compatible. Changes made through #26 become explicit run deviations and feed this comparison check. Show unknown compatibility and withhold numerical deltas when equivalence cannot be established.
+
+Do not use paper-reported numbers to fill missing reproduced methods. They may be an explicitly attributed reference series extracted from supported text/tables. A caption or image alone is not a numeric dataset. If a figure requires unavailable ablations, retain the required list with completed/missing runs and generate only defensible partial results; the full figure remains Partial/Waiting.
+
+Keep malformed events, nonfinite measurements, conflicting class vocabularies, missing score vectors, empty held-out splits, transfer/hash failures, and unsupported chart types local to the affected figure. The user should see which artifact is missing or invalid and whether Retry, Evaluate saved checkpoint, Add required run, or Review figure can resolve it. Never render sample/demo data as an empty-state substitute.
+
+### 21.8 Concrete implementation locations
+
+| Location | Work |
+|---|---|
+| `lib/research/extraction/figures.ts`, stage prompts and schemas | Caption/panel extraction, evidence, classification and experiment scope; preserve corrections |
+| `lib/research/results/requirements.ts` | Compile FigureSpecs into metric/prediction/aggregate requirements before generation/training |
+| `lib/research/results/eligibility.ts` | Validate artifacts and compatibility; emit Ready/Waiting/Unsupported prerequisites and reasons |
+| `lib/research/results/normalizeMetrics.ts`, `datasets.ts` | Typed full-artifact transforms, deduplication, immutable run-specific datasets and provenance |
+| `lib/research/results/figureRegistry.ts` | Deterministic kind-to-BI mappings, supported metrics/scales, defaults and adapter versions |
+| `lib/research/results/coordinator.ts` | Durable automatic scheduling, fingerprints, recovery, independent retries and project targeting |
+| `lib/research/results/dashboard.ts`, `widgetMerge.ts` | Stable IDs, revision-aware publication, managed baseline/override merges and deletion suppressions |
+| `lib/research/results/compare.ts`, `export.ts` | Protocol compatibility, attributed reference data, portable data/chart artifacts |
+| `lib/research/runtime/events.ts`, artifact services and generated train/evaluate templates | Required logging, aggregate production, manifests and verified completion hand-offs |
+| `lib/jobs/handlers/researchStage.ts` and Research workflow modules | Register/recover figure-generation tasks alongside existing bounded stages |
+| `lib/dashboard-store.ts`, `components/studio/Dashboard.tsx`, dashboard types/controls/generators | Additive provenance/options, atomic revision checks, notifications, normal chart editing and tested scientific rendering |
+| `components/studio/research/ResearchResults.tsx` | Automatic generation progress, per-figure reasons, source links, Open/Edit/Regenerate/Restore actions |
+| Research portability modules and generated `plot_results.py` | Export/import figures/specs/data/options and equivalent standalone scientific semantics |
+
+Extend `figures/specs.json` with accepted definitions and generation versions. Persist output bindings/status with the run's artifact manifest and Research records. Export PNG/SVG plus source data and chart configuration; test supported browser export behavior before promising a format for every renderer. Native plots use the same metric/axis/normalization contract, even when the rendering libraries differ.
+
+### 21.9 Work packages and review boundaries
+
+| Package | Implement | Exit evidence | Depends on |
+|---|---|---|---|
+| V1 — Figure intent | Caption/panel detection, scope, correction UI and required-artifact contract | Gold captions map to expected figure kinds and requirements without invented measurements | A3/A4; #9 spec hand-off |
+| V2 — Measurement collection | Training/evaluation logging, predictions/aggregates, validated manifests and metric normalization | Known small model emits sufficient verified artifacts for loss, matrix and comparison fixtures | B1/B3, V1 requirements |
+| V3 — BI scientific support | Numeric curves, correct matrices, data grain, registry/options and immutable datasets | Uneven spacing/missing values/>8 classes/>4 series fixtures render accurately; existing charts retain behavior | BI spike; V1, fixture metrics |
+| V4 — Automatic delivery | Durable completion-triggered jobs, stable pages/widgets, revision-aware Dashboard merge | Finishing a run with Dashboard closed produces charts; duplicate events and project switch are safe | V2, V3, B2 publication |
+| V5 — Edit and regenerate | Ordinary controls, generated baselines, override/suppression preservation, export/import | Edit/delete/regenerate/reopen sequence preserves user intent and run identity | V4 |
+| V6 — Acceptance | Corpus detection checks, full training-to-chart journeys, failure recovery and docs | §21.10 passes, including no manual chart-building step | V1–V5 |
+
+V1 and V3 can develop against annotated specs and metrics while runtime work proceeds. A screenshot of a prefilled chart is not V4 acceptance; the trigger must originate from a verified real completed run.
+
+### 21.10 Acceptance and test matrix
+
+| Requirement/scenario | Test and observable evidence |
+|---|---|
+| Detect figures actually used by the paper | Annotated captions/pages contain loss curves, confusion matrix, grouped comparison, composite panels, unrelated diagram and ambiguous scan; compare exact supported kinds, panel IDs, evidence and experiment bindings |
+| Automatic completion path | Train/evaluate the supported acceptance project with Results/Dashboard unmounted; after required artifacts commit, assert the ordinary generated widgets exist without manual shelf building |
+| Values come from the trained model | Independently compute known epoch values, matrix counts/normalization and evaluation bars from fixture artifacts; compare source datasets and plotted coordinates/labels within declared tolerances |
+| Correct scientific rendering | Exercise uneven epochs, absent points, valid zero, >4 series, >8 classes, unused classes, multiclass scores, percentage/fraction units and incompatible splits; no silent truncation, averaging, normalization or invented zeros |
+| Missing/unsupported figures are honest | Missing scores, unrun baselines/ablations, unknown figure kind and malformed artifact produce explicit states; generic charts do not count as matching these figures |
+| Idempotency and recovery | Replay completion messages, restart mid-generation, switch projects, reopen/import a CLI run and simulate publication failure; no duplicate page/widget or unrelated-project writes |
+| BI editability and regeneration | Edit title/palette/layout, add an ordinary widget, change a binding, delete a generated chart, then regenerate; preserve overrides, user widgets and suppressions with explicit reset/restore behavior |
+| Concurrent Dashboard save | Keep Dashboard open with a pending user edit while a job publishes; both survive the next autosave/reload and disk-backed export |
+| Run/config identity | Change config through #26 and run again; old figures keep their old config/data, new figures bind to the new run, and invalid comparison deltas are withheld |
+| Export and portability | Export source data, chart config and PNG/SVG where supported; execute native plot command and reimport without AI; verify scientific content, labels, provenance and editability |
+
+Add `__tests__/lib/research/figureExtraction.test.ts`, `figureEligibility.test.ts`, `figureGeneration.test.ts`, and `figureRegeneration.test.ts`; focused existing/new chart-generator regression tests; and `e2e/research-results.spec.ts`. Use independent golden metrics and caption annotations, plus bounded rendered-chart checks, rather than asserting only that a chart component mounted. Keep the real-model automatic path in generated-project/browser acceptance while deterministic metric fixtures exercise failure and renderer edge cases cheaply.
+
+## 22. Combined dependency and completion checklist
+
+### 22.1 Delivery order and integration boundaries
+
+The two issues share scaffolding and provenance but have distinct outcomes:
+
+| Boundary | Producer → consumer | Required hand-off |
+|---|---|---|
+| Source interpretation | A4 → #26 and #27 | Versioned experiment spec with reported/default candidates, evidence, conflicts, and accepted figure intents |
+| Project scaffolding (#9) | B1–B2 → #26 | Complete config/schema, generated template consumers, source baselines, target-specific acknowledged publication |
+| Configuration (#26) | B2a → B3/#27 | Saved effective config revision, all source/code bindings, deviation metadata, immutable run snapshot |
+| Training/evaluation | B3 → #27 | Actual observations and verified artifacts, required class/metric semantics, run/config/data hashes and durable completion |
+| Figure delivery (#27) | B4 → BI Dashboard/export | Ordinary editable widgets with exact dataset bindings, figure/run provenance, generation status and saved user overrides |
+
+Implement shared contracts first, then #26's definitions/editor/apply service and #27's detection/rendering against fixtures. Complete the runtime hand-off, then automatic chart delivery and the connected acceptance journey. Neither issue requires waiting for a live AI provider to test its deterministic services. #27 does not require that every config control be completed before renderer work starts, but final acceptance must prove that #26 changes flow into the model and the resulting figures.
+
+### 22.2 Final combined demonstration
+
+Use a licensed or synthetic acceptance paper with a supported small classifier, at least one stated and one omitted hyperparameter, and annotated loss, confusion-matrix and method-comparison figures. Provide any necessary second comparable run as an explicit completed fixture/run; never invent a baseline to make the demo appear complete.
+
+1. Ingest the main paper and supplement, review source evidence and detected figure intents, and generate the normal project through the #9/B1–B2 contract.
+2. Open All parameters. Demonstrate the complete field inventory, From paper/Assumed default labels, derived inputs, exact slider entry and optimizer dropdown.
+3. Apply a nondefault learning rate and optimizer change. Inspect the actual saved config/affected files; reload and verify that values and original evidence remain intact.
+4. Run the supported train/evaluate workflow. Check its recorded optimizer/config, training history, checkpoint, evaluation values and artifact hashes.
+5. Observe automatic chart progress and open the resulting BI page without dragging fields or choosing chart types. Compare each eligible chart with its source figure intent and independently checked actual metrics.
+6. Edit a generated chart's title/color/layout, add a normal widget and suppress one generated figure. Regenerate the others, reload, and verify user edits/deletions survive.
+7. Change config and run again. Demonstrate separate historical/current run figures, clear deviations from the paper, and no invalid comparison deltas.
+8. Export the project and chart data, run the generated train/evaluate/plot commands without AI credentials, reimport, and verify config/figure editability and provenance.
+9. Exercise missing artifacts, a save failure and interrupted chart generation. Show recovery without retraining unnecessarily, fabricating measurements, duplicating widgets, or losing edits.
+
+### 22.3 Issue closure evidence
+
+- [ ] **#9 hand-off verified:** required scaffolding/spec/config/file/run contracts are present or their missing work is included in B1–B3; a tracking link alone is not treated as implementation evidence.
+- [ ] **#26 complete:** all supported active hyperparameters are visible and sourced; typed controls update actual config/code; validation, persistence, external edits, runner read-back and export/import pass §20.9.
+- [ ] **#27 complete:** supported detected paper figures are generated automatically from verified measurements; ordinary BI editing/regeneration, renderer accuracy, partial/unsupported states, recovery and portability pass §21.10.
+- [ ] **Existing scope retained:** multi-paper/arXiv ingestion, shared provider expansion, evidence review, complete supported code generation, runtime validation and all other E13 requirements remain covered by §§1–19.
+- [ ] **Epic completion proven:** attach fixture/source attribution, spec/config revisions, generated-project validation report, actual run artifacts, chart datasets, browser test evidence and exported/reimported project to the review. Close #25 only after the connected demonstration passes, not after either individual screen ships.
