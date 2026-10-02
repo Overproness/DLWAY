@@ -7,16 +7,22 @@
 // By default the dashboard goes on drawing the dataset's newest version. With "keep the dashboard on this
 // version" the step also PINS the dashboard to the version it just fed (see lib/dashboard-store.ts), so a
 // later version — an upload, a transform, another pipeline — doesn't change what it shows until the next
-// refresh or until someone follows the newest again. What is NOT done here: nothing computed from the
-// data (chart results) is stored — see the snapshot's note.
+// refresh or until someone follows the newest again.
+//
+// The snapshot also keeps the table behind each chart that reads the dataset, computed from the data just
+// published with the dashboard's own chart computation (see report/chartResults.ts) — so a later look at the
+// refresh shows what the charts were drawn from then, and the dashboard can be compared against it. A
+// failure to compute or keep them doesn't undo the refresh (the data is already checked and published); the
+// snapshot records why nothing was kept.
 
-import { DASHBOARD_ASSET_ID, loadDashboardDocument, saveDatasetPin } from "@/lib/dashboard-store";
+import { DASHBOARD_ASSET_ID, loadDashboardDocument, loadDatasetPins, saveDatasetPin } from "@/lib/dashboard-store";
 import { getAsset } from "@/lib/project-store";
 import { upsertStepAsset } from "../assets/commitProvenance";
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
-import { loadVersionFrame, ML_MAX_ROWS } from "../assets/loadVersionFrame";
+import { frameToRecords, loadVersionFrame, ML_MAX_ROWS } from "../assets/loadVersionFrame";
 import { getDatasetRow, resolveOutputDataset } from "../assets/outputDataset";
 import { publishDataFrameAsVersion } from "../assets/publishDataFrameAsVersion";
+import { computeResultsForDataset, MAX_RESULT_ROWS, storeChartResults, summarizeResults } from "../report/chartResults";
 import { checkDashboardFields, collectDashboardFieldRefs, dashboardLayoutHash, describeFieldProblems } from "../report/dashboardBindings";
 import { refreshDashboardAdapterConfigSchema } from "../schemas";
 import type { ArtifactReference, ExecuteContext, ExecuteResult, OperationAdapter, ValidateResult } from "../types";
@@ -28,8 +34,13 @@ export interface RefreshDashboardAdapterConfig {
   pinDashboard?: boolean;
 }
 
-export const SNAPSHOT_NOTE = "Records which dataset version fed the dashboard and that its fields were checked. The dashboard draws the dataset's newest version; computed results are not stored.";
-export const PINNED_SNAPSHOT_NOTE = "Records which dataset version fed the dashboard and that its fields were checked. The dashboard is pinned to that version until the next refresh; computed results are not stored.";
+export const SNAPSHOT_NOTE = "Records which dataset version fed the dashboard, that its fields were checked, and the table behind each chart as computed from that version. The dashboard draws the dataset's newest version.";
+export const PINNED_SNAPSHOT_NOTE = "Records which dataset version fed the dashboard, that its fields were checked, and the table behind each chart as computed from that version. The dashboard is pinned to that version until the next refresh.";
+
+export const HELD_BACK_SNAPSHOT_NOTE = "Records which dataset version fed the dashboard, that its fields were checked, and the table behind each chart as computed from that version. The dashboard is still pinned to an earlier version, so it keeps drawing that one until it follows the newest.";
+
+/** What the snapshot says about the stored chart tables: where they are, or why there are none. */
+export type StoredResultsSummary = { hash: string; widgets: number; skipped: number; rows: number; truncated: number; computedAt: number } | { error: string };
 
 export const refreshDashboardAdapter: OperationAdapter<RefreshDashboardAdapterConfig> = {
   operationId: "report.refreshDashboard",
@@ -124,6 +135,22 @@ export const refreshDashboardAdapter: OperationAdapter<RefreshDashboardAdapterCo
     const pinned = config.pinDashboard === true && saveDatasetPin(config.datasetId, versionId, config.projectId);
     if (config.pinDashboard === true && !pinned) return fail("The data was checked and published, but the dashboard couldn't be pinned to it.");
 
+    // The table behind every chart that reads this dataset, from the rows just published and the layout this run started with.
+    let storedResults: StoredResultsSummary;
+    try {
+      const shared = { name: slot.name, headers: df.columns.map((c) => c.name), rows: [], records: frameToRecords(df) };
+      const results = computeResultsForDataset(doc, config.datasetId, shared);
+      const hash = await storeChartResults(config.projectId, DASHBOARD_ASSET_ID, results);
+      storedResults = { hash, ...summarizeResults(results), computedAt: Date.now() };
+    } catch (err) {
+      storedResults = { error: err instanceof Error ? err.message : String(err) };
+    }
+
+    // A pin set earlier (by a pinned refresh, or by hand on the dashboard) stays until someone follows the newest again — so a refresh that doesn't pin can leave the dashboard on an older version. Say so rather than claim it draws this one.
+    const heldVersionId = pinned ? undefined : loadDatasetPins(config.projectId)[config.datasetId];
+    const heldVersionNumber = heldVersionId ? getAsset(heldVersionId, config.projectId)?.metadata?.versionNumber : undefined;
+    const stillPinnedTo = heldVersionId && heldVersionId !== versionId ? { versionId: heldVersionId, versionNumber: typeof heldVersionNumber === "number" ? heldVersionNumber : undefined } : undefined;
+
     const docAfter = loadDashboardDocument(config.projectId);
     const layoutAfter = docAfter ? await dashboardLayoutHash(docAfter) : layoutBefore;
     const layoutChanged = layoutAfter !== layoutBefore;
@@ -148,8 +175,10 @@ export const refreshDashboardAdapter: OperationAdapter<RefreshDashboardAdapterCo
           bindings: [{ slotDatasetId: config.datasetId, datasetName: slot.name, versionId, versionNumber, rows: df.rowCount, columns: df.columns.map((c) => c.name), publishedFromDatasetId: ctx.inputs.data.assetId }],
           fieldCheck: { checked: check.checked, missing: [], notNumeric: [] },
           widgetCount: refs.widgetCount,
+          computedResults: storedResults,
           pinnedDashboard: pinned,
-          note: pinned ? PINNED_SNAPSHOT_NOTE : SNAPSHOT_NOTE,
+          stillPinnedTo,
+          note: pinned ? PINNED_SNAPSHOT_NOTE : stillPinnedTo ? HELD_BACK_SNAPSHOT_NOTE : SNAPSHOT_NOTE,
           generatedAt: Date.now(),
         },
       },
@@ -172,6 +201,10 @@ export const refreshDashboardAdapter: OperationAdapter<RefreshDashboardAdapterCo
       outputs: { snapshot: output },
       diagnostics: [
         `Dashboard refreshed from ${slot.name}${versionNumber ? ` v${versionNumber}` : ""}: ${check.checked} field(s) across ${refs.widgetCount} widget(s) checked${pinned ? " and the dashboard pinned to that version" : ""}.`,
+        "error" in storedResults
+          ? `The data was published, but the charts' results could not be kept: ${storedResults.error}`
+          : `Kept the table behind ${storedResults.widgets} chart${storedResults.widgets === 1 ? "" : "s"} (${storedResults.rows.toLocaleString()} rows)${storedResults.skipped > 0 ? `; ${storedResults.skipped} chart${storedResults.skipped === 1 ? " has" : "s have"} nothing to keep` : ""}${storedResults.truncated > 0 ? `; ${storedResults.truncated} cut to the first ${MAX_RESULT_ROWS.toLocaleString()} rows` : ""}.`,
+        ...(stillPinnedTo ? [`The dashboard is still pinned to ${stillPinnedTo.versionNumber ? `v${stillPinnedTo.versionNumber}` : "an earlier version"} of ${slot.name}, so it isn't drawing this refresh until it follows the newest version.`] : []),
         ...(layoutChanged ? ["The dashboard's layout was edited while this ran; the snapshot records the layout it started with."] : []),
       ],
     };

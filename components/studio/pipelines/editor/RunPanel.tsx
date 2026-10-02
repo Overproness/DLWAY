@@ -275,7 +275,7 @@ export function RunPanel({ projectId, definitionId, name, nodes, edges, paramete
           Sweep parameters…
         </HubButton>
       )}
-      <SweepDialog open={sweepOpen} onOpenChange={setSweepOpen} projectId={projectId} parameters={parameters} start={startSweep} hasIncrementalStep={nodes.some((n) => ["data.newRows", "data.fetchUrl", "data.refreshKaggle", "data.refreshDatabase"].includes(n.data.operationId))} />
+      <SweepDialog open={sweepOpen} onOpenChange={setSweepOpen} projectId={projectId} parameters={parameters} start={startSweep} hasIncrementalStep={nodes.some((n) => ["data.newRows", "data.fetchUrl", "data.refreshKaggle", "data.refreshHuggingFace", "data.refreshDatabase"].includes(n.data.operationId))} />
       <CompareRunsDialog open={compareOpen} onOpenChange={setCompareOpen} projectId={projectId} runs={runs} />
       <ParametersDialog open={editingParameters} onOpenChange={setEditingParameters} parameters={parameters} onApply={onParametersChange} />
 

@@ -54,16 +54,17 @@ import type {
 } from "./dashboard/types";
 import { DEFAULT_MARKS, createDashboardPage, createFilterId, createShelfState, createCalculatedFieldId, SINGLE_FIELD_SHELVES, createParameterId, createStoryId } from "./dashboard/types";
 import { augmentRecordsWithCalculatedFields, calculatedFieldColumnId } from "./dashboard/calculatedFields";
-import { aggregateValues } from "./dashboard/aggFns";
 import { ParametersPanel } from "./dashboard/ParametersPanel";
-import { getShelfSlots, SIZE_CHART_TYPES } from "./dashboard/shelfConfig";
+import { getShelfSlots } from "./dashboard/shelfConfig";
 import {
   aggregateCursorDataset,
   AggregateResult,
 } from "./dashboard/aggregateCursor";
 import { aggregateDatabaseDataset } from "@/components/studio/dashboard/aggregate";
 import { useAccountStore } from "@/lib/account-store";
-import { applyRowFilters, applyTopNFilters, conditionsForWidget, getDistinctValues } from "./dashboard/filterEngine";
+import { getDistinctValues } from "./dashboard/filterEngine";
+import { computeWidgetChartData as computeChartData, effectiveConditionsFor as effectiveConditionsForWidget } from "./dashboard/chartData";
+import { computeResultsForDataset } from "@/lib/pipelines/report/chartResults";
 import { FiltersShelf } from "./dashboard/FiltersShelf";
 import { BookmarksPanel } from "./dashboard/BookmarksPanel";
 import { StoryPanel } from "./dashboard/StoryPanel";
@@ -217,61 +218,6 @@ async function compositeChartCaptures(
 }
 
 const CANVAS_ID = "dashboard-canvas";
-
-// Chart types whose natural unit is a raw row (a point, a value, a distribution)
-// rather than a value summed per dimension member. These can render with just
-// measures dropped — no Columns dimension required — using a sample of the
-// widget's raw records instead of a grouped aggregate.
-// (boxplot is deliberately excluded — a box plot's whole point is quartiles
-// *per group*, so it always needs a real Columns dimension to group by.)
-const ROW_LEVEL_CHART_TYPES = new Set([
-  "scatter",
-  "scatter-plot",
-  "histogram",
-  "packed-bubble",
-  "azure-maps",
-]);
-// card/kpi/gauge have no Columns well at all (shelfConfig.ts) — a single
-// aggregate value/target, summed (or averaged/etc. per measure) across every
-// row regardless of grouping. Handled separately from ROW_LEVEL_CHART_TYPES
-// below since that path samples to ROW_LEVEL_SAMPLE_SIZE raw rows, which
-// would silently truncate a KPI/gauge total on a dataset bigger than the cap.
-const NO_DIMENSION_CHART_TYPES = new Set(["card", "kpi", "gauge"]);
-const ROW_LEVEL_SAMPLE_SIZE = 5000;
-
-// Resolves any shelf field bound to a list-kind parameter (Field.paramId) to that parameter's
-// current value before data is read — a "Measure" parameter listing Sales/Profit/Quantity lets
-// the user swap which column drives a chart without re-dragging fields. Applied once, at the
-// single entry point every aggregation branch in computeWidgetChartData reads shelves from, so
-// none of those branches need their own parameter-awareness.
-function resolveWidgetShelvesForParams(widget: DashboardWidget, parameters: DashboardParameter[]): DashboardWidget {
-  const hasParamField = (Object.keys(widget.shelves) as ShelfRole[]).some((role) =>
-    widget.shelves[role].some((f) => f.paramId),
-  );
-  if (!hasParamField) return widget;
-  const resolveField = (f: Field): Field => {
-    if (!f.paramId) return f;
-    const param = parameters.find((p) => p.id === f.paramId);
-    if (!param || param.kind !== "list") return f;
-    const value = String(param.currentValue);
-    return { ...f, id: value, name: value, calc: false };
-  };
-  const resolveList = (fields: Field[]) => fields.map(resolveField);
-  return {
-    ...widget,
-    shelves: {
-      columns: resolveList(widget.shelves.columns),
-      rows: resolveList(widget.shelves.rows),
-      color: resolveList(widget.shelves.color),
-      size: resolveList(widget.shelves.size),
-      shape: resolveList(widget.shelves.shape),
-      detail: resolveList(widget.shelves.detail),
-      tooltip: resolveList(widget.shelves.tooltip),
-      playAxis: resolveList(widget.shelves.playAxis),
-    },
-  };
-}
-
 
 interface DashboardViewProps {
   dataRegistry: DataRegistry;
@@ -1123,318 +1069,27 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     [updateWidget],
   );
 
-  // Every condition that should apply to a given widget's data: its own visual
-  // filters + this page's filters + all-pages filters + the page's active
-  // cross-filter (unless this widget is the one that produced it) + any
-  // slicer widgets on the page (a slicer filters everything except itself).
-  // Cross-filter/slicer conditions are dropped for widgets whose dataset
-  // doesn't even have that field — otherwise an unrelated widget on the same
-  // page would render empty (every row fails an "is one of" match against a
-  // column it doesn't have) instead of simply being unaffected.
+  // Every condition that should apply to a widget's data lives in dashboard/chartData.ts (effectiveConditionsFor); this binds it to the page on screen.
   const effectiveConditionsFor = useCallback(
-    (widget: DashboardWidget): FilterCondition[] => {
-      const base = conditionsForWidget(widget.id, activePage.filterConditions, globalFilters);
-      const widgetHeaders = widget.datasetId ? datasetCache[widget.datasetId]?.headers : undefined;
-      const hasField = (field: string) => !widgetHeaders || widgetHeaders.includes(field);
-
-      const extra: FilterCondition[] = [];
-      const cf = activePage.crossFilter;
-      if (cf && cf.sourceWidgetId !== widget.id && hasField(cf.field)) {
-        extra.push({ id: "__cross_filter__", field: cf.field, fieldType: "dimension", op: "in", values: [cf.value], scope: "page" });
-      }
-      for (const w of widgets) {
-        if (w.chartType !== "slicer" || w.id === widget.id) continue;
-        const boundField = w.shelves.columns[0];
-        const field = boundField?.id;
-        if (!field || !w.sliceSelection || w.sliceSelection.length === 0 || !hasField(field)) continue;
-        if (boundField.type === "measure" && w.sliceSelection.length === 2) {
-          const [lo, hi] = w.sliceSelection as number[];
-          extra.push({ id: `__slicer_${w.id}_gte__`, field, fieldType: "measure", op: "gte", numValue: lo, scope: "page" });
-          extra.push({ id: `__slicer_${w.id}_lte__`, field, fieldType: "measure", op: "lte", numValue: hi, scope: "page" });
-        } else {
-          extra.push({ id: `__slicer_${w.id}__`, field, fieldType: "dimension", op: "in", values: w.sliceSelection, scope: "page" });
-        }
-      }
-      return [...base, ...extra];
-    },
+    (widget: DashboardWidget): FilterCondition[] =>
+      effectiveConditionsForWidget(widget, { page: { filterConditions: activePage.filterConditions, crossFilter: activePage.crossFilter }, globalFilters, widgets, datasetCache }),
     [activePage.filterConditions, activePage.crossFilter, globalFilters, widgets, datasetCache],
   );
 
   // ── Chart data per widget ────────────────────────────────────────────────────
+  // The computation itself is in dashboard/chartData.ts; this binds it to the data and settings on screen.
   const computeWidgetChartData = useCallback(
-    (rawWidget: DashboardWidget) => {
-      const widget = resolveWidgetShelvesForParams(rawWidget, parameters);
-      const source = sources.find(
-        (s) => s.id === widget.datasetId,
-      );
-      // Drill-down (treemap/matrix): when Columns holds 2+ dimension fields, they form an
-      // outer->inner hierarchy. drillPath (already-selected values at each shallower level)
-      // picks which level is actively grouped-by, and constrains rows to that branch — distinct
-      // from drill-through, which is a separate whole-page navigation (see DrillthroughContext).
-      const hierarchyDims = widget.shelves.columns.filter((f) => f.type === "dimension");
-      const drillPath = widget.drillPath ?? [];
-      const activeLevel = Math.min(drillPath.length, Math.max(hierarchyDims.length - 1, 0));
-      const groupByField = hierarchyDims[activeLevel]?.id;
-      const measureFieldObjs = [
-        ...widget.shelves.rows.filter((f) => f.type === "measure"),
-        ...widget.shelves.columns.filter((f) => f.type === "measure"),
-      ];
-      const measureFields = measureFieldObjs.map((f) => f.id);
-      const aggFor = (id: string): AggFn => measureFieldObjs.find((f) => f.id === id)?.agg ?? "sum";
-
-      if (measureFields.length === 0) {
-        return { chartData: [], measureKeys: measureFields, hasConfig: false };
-      }
-
-      const drillConditions: FilterCondition[] = drillPath.slice(0, activeLevel).map((value, i) => ({
-        id: `__drilldown_${i}__`,
-        field: hierarchyDims[i].id,
-        fieldType: "dimension",
-        op: "in",
-        values: [value],
-        scope: "visual",
-      }));
-      const conditions = [...effectiveConditionsFor(widget), ...drillConditions];
-
-      // No dimension in Columns — card/kpi/gauge have no Columns well at all
-      // (single aggregate value/target over the whole dataset); row-level
-      // chart types (scatter, histogram, packed-bubble) render one mark per
-      // raw record instead. Everything else still needs a dimension.
-      if (!groupByField) {
-        if (NO_DIMENSION_CHART_TYPES.has(widget.chartType)) {
-          const ds = widget.datasetId ? datasetCache[widget.datasetId] : null;
-          if (!ds) {
-            return { chartData: [], measureKeys: measureFields, hasConfig: false };
-          }
-          const dsRecords = augmentRecordsWithCalculatedFields(
-            ds.records,
-            calculatedFields.filter((cf) => cf.datasetId === widget.datasetId),
-          );
-          const filteredRecords = applyRowFilters(dsRecords, conditions);
-          const vals: Record<string, number> = {};
-          measureFields.forEach((m) => {
-            vals[m] = aggregateValues(
-              filteredRecords.map((row) => Number(row[m]) || 0),
-              aggFor(m),
-            );
-          });
-          return { chartData: [{ name: "Total", ...vals }], measureKeys: measureFields, hasConfig: true };
-        }
-        if (!ROW_LEVEL_CHART_TYPES.has(widget.chartType)) {
-          return { chartData: [], measureKeys: measureFields, hasConfig: false };
-        }
-        const ds = widget.datasetId ? datasetCache[widget.datasetId] : null;
-        if (!ds) {
-          return { chartData: [], measureKeys: measureFields, hasConfig: false };
-        }
-        const dsRecords = augmentRecordsWithCalculatedFields(
-          ds.records,
-          calculatedFields.filter((cf) => cf.datasetId === widget.datasetId),
-        );
-        const filteredRecords = applyRowFilters(dsRecords, conditions);
-        const sizeField = widget.shelves.size[0];
-        const colorField = widget.shelves.color[0];
-        const shapeField = widget.shelves.shape[0];
-        const detailField = widget.shelves.detail[0];
-        const tooltipFields = widget.shelves.tooltip;
-        const playAxisField = widget.shelves.playAxis[0];
-
-        // Tableau/Power BI semantics: any *dimension* on Color/Shape/Detail
-        // raises the mark's level of detail. Color=Continent with nothing
-        // else present aggregates every measure down to one mark per
-        // continent (not one per raw row) — only an empty Color/Shape/Detail
-        // keeps the chart at true row-level, one mark per record. Play Axis
-        // (e.g. Year) is included the same way so each animation frame gets
-        // its own aggregated row, but it's tracked separately from the other
-        // three below since it must NEVER end up composited into a mark's
-        // identity/name — that would break frame-to-frame point continuity.
-        const lodFieldsMap = new Map<string, Field>();
-        [colorField, shapeField, detailField, playAxisField].forEach((f) => {
-          if (f && f.type === "dimension") lodFieldsMap.set(f.id, f);
-        });
-        const lodFields = Array.from(lodFieldsMap.values());
-
-        if (SIZE_CHART_TYPES.has(widget.chartType) && lodFields.length > 0) {
-          const groups = new Map<
-            string,
-            { keyParts: Record<string, string>; values: Record<string, number[]>; firstRow: Record<string, unknown> }
-          >();
-          for (const row of filteredRecords) {
-            const keyParts: Record<string, string> = {};
-            lodFields.forEach((f) => {
-              keyParts[f.id] = String(row[f.id] ?? "");
-            });
-            const groupKey = lodFields.map((f) => keyParts[f.id]).join("␟");
-            if (!groups.has(groupKey)) groups.set(groupKey, { keyParts, values: {}, firstRow: row });
-            const g = groups.get(groupKey)!;
-            measureFields.forEach((m) => {
-              (g.values[m] ??= []).push(Number(row[m]) || 0);
-            });
-            if (sizeField) (g.values[sizeField.id] ??= []).push(Number(row[sizeField.id]) || 0);
-            tooltipFields.forEach((f) => {
-              if (f.type === "measure") (g.values[f.id] ??= []).push(Number(row[f.id]) || 0);
-            });
-          }
-          const chartData = Array.from(groups.values())
-            .slice(0, ROW_LEVEL_SAMPLE_SIZE)
-            .map((g) => {
-              const vals: Record<string, number | string> = {};
-              measureFields.forEach((m) => {
-                vals[m] = aggregateValues(g.values[m] ?? [], aggFor(m));
-              });
-              if (sizeField) vals[sizeField.id] = aggregateValues(g.values[sizeField.id] ?? [], sizeField.agg ?? "sum");
-              lodFields.forEach((f) => {
-                vals[f.id] = g.keyParts[f.id];
-              });
-              tooltipFields.forEach((f) => {
-                vals[f.id] = f.type === "measure" ? aggregateValues(g.values[f.id] ?? [], f.agg ?? "sum") : String(g.firstRow[f.id] ?? "");
-              });
-              const name = detailField
-                ? g.keyParts[detailField.id]
-                : colorField && colorField.type === "dimension"
-                  ? g.keyParts[colorField.id]
-                  : lodFields.filter((f) => f.id !== playAxisField?.id).map((f) => g.keyParts[f.id]).join(" / ") ||
-                    g.keyParts[playAxisField?.id ?? ""];
-              return { name, ...vals };
-            });
-          return { chartData, measureKeys: measureFields, hasConfig: true };
-        }
-
-        // No dimension anywhere on Color/Shape/Detail — true row-level, one
-        // mark per raw record (uncommon: usually means the chart isn't
-        // encoding any category yet).
-        const extraFieldIds = Array.from(
-          new Set(
-            [sizeField?.id, colorField?.id, shapeField?.id, detailField?.id, ...tooltipFields.map((f) => f.id)].filter(
-              Boolean,
-            ) as string[],
-          ),
-        );
-        const chartData = filteredRecords
-          .slice(0, ROW_LEVEL_SAMPLE_SIZE)
-          .map((row, i) => {
-            const vals: Record<string, number | string> = {};
-            measureFields.forEach((m) => {
-              vals[m] = Number(row[m]) || 0;
-            });
-            extraFieldIds.forEach((f) => {
-              if (f === sizeField?.id) {
-                vals[f] = Number(row[f]) || 0;
-                return;
-              }
-              const raw = row[f];
-              vals[f] = typeof raw === "number" ? raw : String(raw ?? "");
-            });
-            const name = detailField ? String(row[detailField.id] ?? `Row ${i + 1}`) : `Row ${i + 1}`;
-            return { name, ...vals };
-          });
-        return { chartData, measureKeys: measureFields, hasConfig: true };
-      }
-
-      const isDbSource =
-        source?.access === "inline" &&
-        source.queryBacked &&
-        source.connectionId &&
-        source.tableRef;
-
-      // Cursor or database (query-backed) source — use aggregated result.
-      // NOTE: filters/slicers/cross-filtering only apply to in-browser (inline)
-      // datasets for now — the streaming aggregators below don't yet accept
-      // filter predicates, so cursor/DB-backed visuals stay unfiltered.
-      if (source?.access === "cursor" || isDbSource) {
-        const cacheKey = `${widget.id}:${groupByField}:${measureFields.join(",")}`;
-        const result = aggregateCache[cacheKey];
-        if (!result) {
-          return {
-            chartData: [],
-            measureKeys: measureFields,
-            hasConfig: false,
-          }; // still aggregating
-        }
-        return {
-          chartData: applyTopNFilters(result.chartData, conditions),
-          measureKeys: measureFields,
-          hasConfig: true,
-        };
-      }
-
-      // Inline source (non‑query) — use pre-loaded datasetCache
-      const dsRaw = widget.datasetId ? datasetCache[widget.datasetId] : null;
-      if (!dsRaw) return { chartData: [], measureKeys: [], hasConfig: false };
-      const dsRawRecords = augmentRecordsWithCalculatedFields(
-        dsRaw.records,
-        calculatedFields.filter((cf) => cf.datasetId === widget.datasetId),
-      );
-      const ds = { ...dsRaw, records: applyRowFilters(dsRawRecords, conditions) };
-
-      // Legend/Color shelf — pivot a second dimension into series, à la Tableau's
-      // Color shelf. Only the first measure is used (matching how Tableau's own
-      // color-encoded charts work: one measure, broken down by the color field).
-      // Boxplot/violin are exempt: they compute their own per-category stats
-      // straight from rawRecords (boxplot also uses Color as a secondary
-      // grouping dimension) — pivoting here would corrupt `data`.
-      const colorField =
-        widget.chartType === "boxplot" || widget.chartType === "violin" ? undefined : widget.shelves.color[0]?.id;
-      if (colorField) {
-        const measureField = measureFields[0];
-        const agg = aggFor(measureField);
-        const colorTotalValues = new Map<string, number[]>();
-        const pivoted = new Map<string, Map<string, number[]>>();
-        for (const row of ds.records) {
-          const catKey = String(row[groupByField] ?? "");
-          const colorKey = String(row[colorField] ?? "");
-          const v = Number(row[measureField]) || 0;
-          if (!pivoted.has(catKey)) pivoted.set(catKey, new Map());
-          const catRow = pivoted.get(catKey)!;
-          if (!catRow.has(colorKey)) catRow.set(colorKey, []);
-          catRow.get(colorKey)!.push(v);
-          if (!colorTotalValues.has(colorKey)) colorTotalValues.set(colorKey, []);
-          colorTotalValues.get(colorKey)!.push(v);
-        }
-        // Cap to the top N color values by total so a high-cardinality field
-        // (e.g. a free-text column) doesn't explode into hundreds of series.
-        const topColorKeys = Array.from(colorTotalValues.entries())
-          .map(([k, vals]) => [k, aggregateValues(vals, agg)] as const)
-          .sort((a, b) => b[1] - a[1])
-          .slice(0, 10)
-          .map(([k]) => k);
-        const chartData = Array.from(pivoted.entries()).map(([name, vals]) => {
-          const row: Record<string, number> = {};
-          topColorKeys.forEach((k) => {
-            row[k] = aggregateValues(vals.get(k) ?? [], agg);
-          });
-          return { name, ...row };
-        });
-        return { chartData: applyTopNFilters(chartData, conditions), measureKeys: topColorKeys, hasConfig: true };
-      }
-
-      const grouped = new Map<string, Record<string, number[]>>();
-      for (const row of ds.records) {
-        const key = String(row[groupByField] ?? "");
-        if (!grouped.has(key)) {
-          const init: Record<string, number[]> = {};
-          measureFields.forEach((m) => {
-            init[m] = [];
-          });
-          grouped.set(key, init);
-        }
-        const g = grouped.get(key)!;
-        measureFields.forEach((m) => {
-          g[m].push(Number(row[m]) || 0);
-        });
-      }
-
-      const chartData = Array.from(grouped.entries()).map(([name, valsByMeasure]) => {
-        const row: Record<string, number> = {};
-        measureFields.forEach((m) => {
-          row[m] = aggregateValues(valsByMeasure[m], aggFor(m));
-        });
-        return { name, ...row };
-      });
-
-      return { chartData: applyTopNFilters(chartData, conditions), measureKeys: measureFields, hasConfig: true };
-    },
+    (rawWidget: DashboardWidget) => computeChartData(rawWidget, { parameters, sources, datasetCache, aggregateCache, calculatedFields, conditionsFor: effectiveConditionsFor }),
     [datasetCache, aggregateCache, sources, effectiveConditionsFor, calculatedFields, parameters],
+  );
+
+  // The tables behind every chart that reads one dataset, as the dashboard computes them now — what the refresh banner sets a pipeline's stored results against.
+  const liveChartResults = useCallback(
+    (datasetId: string) => {
+      const dataset = datasetCache[datasetId];
+      return dataset ? computeResultsForDataset({ pages, globalFilters, parameters, calculatedFields }, datasetId, dataset, sources) : null;
+    },
+    [datasetCache, pages, globalFilters, parameters, calculatedFields, sources],
   );
 
   // computeWidgetChartData re-groups/re-aggregates a widget's full dataset —
@@ -1593,7 +1248,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
 
       {/* Center: Shelves + Canvas */}
       <div className="flex-1 flex flex-col overflow-hidden min-w-0 h-full">
-        <PipelineRefreshBanner />
+        <PipelineRefreshBanner liveResults={liveChartResults} />
         <DashboardDataVersions
           datasetIds={[...new Set(widgets.map((w) => w.datasetId).filter((id): id is string => !!id))]}
           pins={datasetPins}

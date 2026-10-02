@@ -1,17 +1,37 @@
 "use client";
-import { useId } from "react";
+import { useEffect, useId, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import type { RefreshKaggleAdapterConfig } from "@/lib/pipelines/adapters/refreshKaggleAdapter";
 import { kaggleDatasetProblem } from "@/lib/pipelines/data/kaggleRef";
+import { authorizedGet } from "./accountApi";
 import { OutputDatasetSection } from "./OutputDatasetSection";
 
 const FIELD = "text-[11px] font-semibold uppercase tracking-wider text-muted-foreground";
 
+/** Whether the signed-in account has a Kaggle key saved (the step downloads with it). */
+function useKaggleKey(): { state: "loading" } | { state: "saved"; username: string } | { state: "missing" } | { state: "error"; message: string } {
+  const [result, setResult] = useState<ReturnType<typeof useKaggleKey>>({ state: "loading" });
+  useEffect(() => {
+    let cancelled = false;
+    void authorizedGet("/api/studio/kaggle/credential").then((answer) => {
+      if (cancelled) return;
+      if (!answer.ok) return setResult({ state: "error", message: answer.message });
+      const credential = answer.body.credential as { username?: string; hasCredential?: boolean } | null | undefined;
+      setResult(credential?.hasCredential ? { state: "saved", username: credential.username ?? "" } : { state: "missing" });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return result;
+}
+
 export function RefreshKaggleForm({ config, update }: { config: RefreshKaggleAdapterConfig; update: (config: RefreshKaggleAdapterConfig) => void }) {
   const id = useId();
   const problem = config.dataset.trim() ? kaggleDatasetProblem(config.dataset) : null;
+  const key = useKaggleKey();
 
   return (
     <>
@@ -36,6 +56,9 @@ export function RefreshKaggleForm({ config, update }: { config: RefreshKaggleAda
         <p className="text-[10px] text-muted-foreground">Leave it empty when the download holds one table file. When it holds several, say which one — the step lists them if you don&rsquo;t.</p>
       </div>
 
+      {key.state === "saved" && <p className="text-[11px] font-medium text-hub-success">Your Kaggle key is saved{key.username ? ` (${key.username})` : ""} — this step downloads with it.</p>}
+      {key.state === "missing" && <p className="text-[11px] text-hub-warn">No Kaggle key is saved under your account, so this step will fail when it runs. Add one in Data Hub (Add data &rarr; Kaggle).</p>}
+      {key.state === "error" && <p className="text-[11px] text-hub-warn">Couldn&rsquo;t check for a saved Kaggle key: {key.message}</p>}
       <p className="text-[10px] leading-snug text-muted-foreground">
         It uses the Kaggle key saved under your DLWAY account (the same as importing from Kaggle in Data Hub), so you have to be signed in. Downloads up to 150 MB, tables up to 100 MB. It runs in your browser, so nothing is refreshed
         while Studio is closed.

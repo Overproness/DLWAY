@@ -26,6 +26,7 @@ export const OPERATION_LABELS: Record<string, string> = {
   "data.replacePartitions": "Replace Partitions",
   "data.fetchUrl": "Fetch from URL",
   "data.refreshKaggle": "Refresh from Kaggle",
+  "data.refreshHuggingFace": "Refresh from Hugging Face",
   "data.refreshDatabase": "Refresh from Database",
   "control.branch": "Branch",
   "control.merge": "Merge",

@@ -46,13 +46,19 @@ export interface PipelineExportFile {
 
 export const EXPORT_NOTICE =
   "Definition only: this file names the datasets, models and workflows its steps use but does not contain them. " +
-  "Code steps are never trusted on import, schedules are not exported, and nothing here runs until it is imported, reviewed and published.";
+  "Code steps are never trusted on import, schedules are not exported, database connections are not exported (a step that reads one asks for a " +
+  "connection of yours), and nothing here runs until it is imported, reviewed and published.";
 
-/** Settings with the parts that belong to one project, or to one person's trust, removed. */
-export function scrubConfig(config: unknown): Record<string, unknown> {
+/** Settings that belong to one account, by step: a saved database connection is that person's, so a file carrying its id would point
+ *  whoever opens it at a connection they don't have (and tell them it exists). The connection's name and the table stay. */
+const ACCOUNT_SETTINGS: Record<string, string[]> = { "data.refreshDatabase": ["connectionId"] };
+
+/** Settings with the parts that belong to one project, to one account, or to one person's trust, removed. */
+export function scrubConfig(config: unknown, operationId?: string): Record<string, unknown> {
   const { projectId: _projectId, trust: _trust, ...rest } = (config ?? {}) as Record<string, unknown>;
   void _projectId;
   void _trust;
+  for (const key of (operationId && ACCOUNT_SETTINGS[operationId]) || []) delete rest[key];
   return rest;
 }
 
@@ -83,7 +89,7 @@ export async function buildPipelineExport(projectId: string, definition: Pipelin
 
   const references: ExportReference[] = [];
   const nodes = graph.nodes.map((node) => {
-    const config = scrubConfig(node.config);
+    const config = scrubConfig(node.config, node.operationId);
     findReferences(projectId, node.id, config, "", references);
     return {
       id: node.id,

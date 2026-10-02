@@ -53,7 +53,7 @@ function fileNameOf(url: URL, response: Response): string {
 }
 
 /** Reads the body, refusing to hold more than the limit. */
-async function readBody(response: Response, limit: number): Promise<Uint8Array | { tooLarge: number }> {
+export async function readBody(response: Response, limit: number): Promise<Uint8Array | { tooLarge: number }> {
   const declared = Number(response.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > limit) return { tooLarge: declared };
   if (!response.body) {

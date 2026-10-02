@@ -52,6 +52,12 @@ export interface CodeRunInput {
 
 const REMOTE_RESULT_MARKER = "__DLWAY_PIPELINE_RESULT__";
 
+/** Whether a Python step would run on an attached remote kernel instead of the browser's own Python. */
+export async function pythonRunsRemotely(): Promise<boolean> {
+  const { remoteRuntimeSummary } = await import("@/lib/runtime/remoteRuntimeStore");
+  return remoteRuntimeSummary().attached;
+}
+
 async function runPythonOnAttachedKernel(input: CodeRunInput): Promise<CodeResult | null> {
   if (input.runtime !== "python" || input.workerFactory) return null;
   const { remoteRuntimeSummary, runRemotePython, useRemoteRuntimeStore } = await import("@/lib/runtime/remoteRuntimeStore");

@@ -12,7 +12,9 @@ import { codeContentHash, isCodeTrusted, UNTRUSTED_MESSAGE, withPreamble, type C
 import { loadVersionFrame, ML_MAX_ROWS } from "../assets/loadVersionFrame";
 import { getDatasetRow, resolveOutputDataset } from "../assets/outputDataset";
 import { publishDataFrameAsVersion } from "../assets/publishDataFrameAsVersion";
-import { CodeRunCancelled, runCodeInWorker, type CodeResult, type CodeRuntime, type CodeWorkerLike } from "../ml/codeRun";
+import { CodeRunCancelled, pythonRunsRemotely, runCodeInWorker, type CodeResult, type CodeRuntime, type CodeWorkerLike } from "../ml/codeRun";
+import { withPythonGate } from "../code/pythonGate";
+import { beginStrictPython, endStrictPython, pythonLockProblems, verifyPythonLock, type PythonLock, type StrictRun } from "../code/pythonLock";
 import { lockProblems, loadLockedPackages, type LoadedPackages, type LockServices, type PackageLock } from "../code/lockedPackages";
 import { packageProblems } from "../code/packages";
 import { runCodeAdapterConfigSchema } from "../schemas";
@@ -27,6 +29,8 @@ export interface RunCodeAdapterConfig {
   packages?: string[];
   /** JavaScript only: a hash for every module the packages load; the step then runs exactly those, from a copy saved on this device when there is one. */
   packageLock?: PackageLock;
+  /** Python only: a hash for every file of the offline copy of Python on this device; the step then runs only those files. */
+  pythonLock?: PythonLock;
   params: Record<string, string | number | boolean>;
   timeoutSec: number;
   trust?: CodeTrust;
@@ -102,6 +106,8 @@ export const runCodeAdapter: OperationAdapter<RunCodeAdapterConfig> = {
     if (packages.length > 0) return { ok: false, issues: packages.map((message) => ({ severity: "error" as const, message })) };
     const lock = parsed.data.runtime === "javascript" ? lockProblems(parsed.data.packages, parsed.data.packageLock) : parsed.data.packageLock ? ["A package lock only applies to JavaScript packages — remove it."] : [];
     if (lock.length > 0) return { ok: false, issues: lock.map((message) => ({ severity: "error" as const, message })) };
+    const pythonLock = parsed.data.runtime === "python" ? pythonLockProblems(parsed.data.pythonLock) : parsed.data.pythonLock ? ["A Python lock only applies to Python steps — remove it."] : [];
+    if (pythonLock.length > 0) return { ok: false, issues: pythonLock.map((message) => ({ severity: "error" as const, message })) };
     if (!(await isCodeTrusted(parsed.data, parsed.data.trust))) return { ok: false, issues: [{ severity: "error", message: UNTRUSTED_MESSAGE }] };
     return { ok: true, issues: [] };
   },
@@ -145,28 +151,50 @@ export const runCodeAdapter: OperationAdapter<RunCodeAdapterConfig> = {
       if (!loaded.ok) return fail(loaded.message);
       locked = loaded.loaded;
     }
-    let raw: CodeResult;
-    try {
-      raw = await runCodeInWorker({
-        runtime: config.runtime,
-        code: script,
-        filename: config.source.path ?? "step.js",
-        files: config.files,
-        // JavaScript libraries are loaded by the worker before the script; Python's are loaded by the script's own preamble.
-        packages: config.runtime === "javascript" ? config.packages : undefined,
-        packageUrls: locked?.urls,
-        rows: extraInputs ? tables : tables.data,
-        timeoutMs: config.timeoutSec * 1000,
-        signal: ctx.cancellationSignal,
-        workerFactory: ctx.runtimeServices?.codeWorkerFactory as ((runtime: CodeRuntime) => CodeWorkerLike) | undefined,
-        onOutput: (text, level) => ctx.onLog?.(level, text),
-      });
-    } catch (err) {
-      if (err instanceof CodeRunCancelled) return fail("Cancelled.");
-      return fail(err instanceof Error ? err.message : String(err));
-    } finally {
-      locked?.dispose();
-    }
+    const codeWorkerFactory = ctx.runtimeServices?.codeWorkerFactory as ((runtime: CodeRuntime) => CodeWorkerLike) | undefined;
+    // A step locked to Python's offline copy runs alone (the keeping worker refuses files outside the lock while it does), after
+    // every file of the copy has been checked against the lock. Other Python runs in the browser share the runtime as before.
+    const pythonLock = config.runtime === "python" ? config.pythonLock : undefined;
+    const locking = (ctx.runtimeServices?.pythonLocking as { verify: typeof verifyPythonLock; begin: typeof beginStrictPython; end: typeof endStrictPython } | undefined) ?? { verify: verifyPythonLock, begin: beginStrictPython, end: endStrictPython };
+    const runIt = async (): Promise<{ raw: CodeResult } | { failure: ExecuteResult }> => {
+      let strict: StrictRun | undefined;
+      try {
+        if (pythonLock) {
+          if (!codeWorkerFactory && (await pythonRunsRemotely())) return { failure: fail("This step is locked to the Python files kept in this browser, but a remote Python runtime is attached, which would run it instead. Detach the remote runtime, or remove the lock.") };
+          ctx.onProgress?.(null, "Checking Python against the lock…");
+          const verified = await locking.verify(pythonLock);
+          if (!verified.ok) return { failure: fail(verified.message) };
+          // Longer than the step may run, so the lock can't lapse mid-run; ended explicitly when it finishes.
+          const begun = await locking.begin(Object.keys(pythonLock), config.timeoutSec * 1000 + 10 * 60_000);
+          if (!begun.ok) return { failure: fail(begun.message) };
+          strict = begun.run;
+        }
+        const raw = await runCodeInWorker({
+          runtime: config.runtime,
+          code: script,
+          filename: config.source.path ?? "step.js",
+          files: config.files,
+          // JavaScript libraries are loaded by the worker before the script; Python's are loaded by the script's own preamble.
+          packages: config.runtime === "javascript" ? config.packages : undefined,
+          packageUrls: locked?.urls,
+          rows: extraInputs ? tables : tables.data,
+          timeoutMs: config.timeoutSec * 1000,
+          signal: ctx.cancellationSignal,
+          workerFactory: codeWorkerFactory,
+          onOutput: (text, level) => ctx.onLog?.(level, text),
+        });
+        return { raw };
+      } catch (err) {
+        if (err instanceof CodeRunCancelled) return { failure: fail("Cancelled.") };
+        return { failure: fail(err instanceof Error ? err.message : String(err)) };
+      } finally {
+        locked?.dispose();
+        if (strict) await locking.end(strict).catch(() => {});
+      }
+    };
+    const outcome = config.runtime === "python" ? await withPythonGate(!!pythonLock, runIt) : await runIt();
+    if ("failure" in outcome) return outcome.failure;
+    const raw = outcome.raw;
 
     const read = readCodeOutputs(raw, config.outputNames ?? []);
     if (!read.ok) return fail(read.message);

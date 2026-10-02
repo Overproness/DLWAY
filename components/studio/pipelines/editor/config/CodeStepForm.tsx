@@ -10,6 +10,7 @@ import { listProjectScripts, readProjectFilesNow } from "@/lib/pipelines/code/pr
 import type { CodeRuntime } from "@/lib/pipelines/ml/codeRun";
 import { lockPackages, lockProblems, type PackageLock } from "@/lib/pipelines/code/lockedPackages";
 import { packageProblems } from "@/lib/pipelines/code/packages";
+import { lockPythonCopy, pythonLockProblems, type PythonLock } from "@/lib/pipelines/code/pythonLock";
 import { keepPythonOffline, pythonOfflineRegistered, pythonOfflineSupported, removeOfflinePython, savedPython, type SavedPython } from "@/lib/pipelines/code/pythonOffline";
 import { useRemoteRuntimeStore } from "@/lib/runtime/remoteRuntimeStore";
 import { MAX_EXTRA_CODE_PORTS, runCodeAdapterConfigSchema } from "@/lib/pipelines/schemas";
@@ -36,7 +37,7 @@ function parseParam(raw: string): ParamValue {
 
 /** The fields whose change makes any earlier trust stale — editing them clears it at once, so the
  *  step's summary can say "not trusted" without hashing. The hash is still checked when the step runs. */
-type ContentPatch = Partial<Pick<RunCodeAdapterConfig, "runtime" | "code" | "source" | "files" | "packages" | "packageLock" | "inputNames" | "outputNames">>;
+type ContentPatch = Partial<Pick<RunCodeAdapterConfig, "runtime" | "code" | "source" | "files" | "packages" | "packageLock" | "pythonLock" | "inputNames" | "outputNames">>;
 
 /** What is typed into a names field, split into names; `problem` says what is wrong with them, when something is. */
 function parseNames(raw: string, key: "inputNames" | "outputNames"): { names: string[]; problem: string | null } {
@@ -46,11 +47,28 @@ function parseNames(raw: string, key: "inputNames" | "outputNames"): { names: st
 }
 
 /** Python's runtime and packages come from CDNs; this keeps a copy on the device so the step can run with no network. */
-function OfflinePython({ packages }: { packages: string[] }) {
+function OfflinePython({ packages, lock, applyPythonLock }: { packages: string[]; lock: PythonLock | undefined; applyPythonLock: (lock: PythonLock | undefined) => void }) {
   const [state, setState] = useState<{ saved: SavedPython; registered: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const supported = pythonOfflineSupported();
+  const lockFiles = lock ? Object.keys(lock).length : 0;
+  const lockValid = !!lock && pythonLockProblems(lock).length === 0;
+
+  const lockCopy = async () => {
+    setBusy(true);
+    setNote(null);
+    try {
+      const result = await lockPythonCopy();
+      if (!result.ok) return setNote(result.message);
+      applyPythonLock(result.lock);
+      setNote(`Locked ${result.files} file${result.files === 1 ? "" : "s"} (${(result.bytes / (1024 * 1024)).toFixed(1)} MB).`);
+    } catch (err) {
+      setNote(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -113,10 +131,45 @@ function OfflinePython({ packages }: { packages: string[] }) {
           </button>
         )}
       </div>
+      {(kept || lock) && (
+        <div className="space-y-1 border-t border-border/60 pt-1.5">
+          {lock && lockValid && !kept ? (
+            <p className="text-[11px] font-medium text-hub-warn">
+              This step is locked to {lockFiles} file{lockFiles === 1 ? "" : "s"} that aren&rsquo;t kept on this device, so it won&rsquo;t run here yet. Keep Python for offline use (online) to fetch them — they are checked against the lock — or remove the lock.
+            </p>
+          ) : lock && lockValid ? (
+            <p className="text-[11px] font-medium text-hub-success">
+              Locked — {lockFiles} file{lockFiles === 1 ? "" : "s"}, each checked against its SHA-256 before every run. While this step runs, nothing outside the lock can be loaded, and it won&rsquo;t run if a file changed or is missing.
+            </p>
+          ) : lock ? (
+            <p className="text-[11px] font-medium text-destructive">This step&rsquo;s Python lock isn&rsquo;t valid, so it won&rsquo;t run. Remove it and lock again.</p>
+          ) : (
+            <p className="text-[11px] text-muted-foreground">Not locked — what is kept is used as it is, without being checked against anything.</p>
+          )}
+          <div className="flex flex-wrap gap-1.5">
+            <button type="button" onClick={() => void lockCopy()} disabled={busy} className="rounded-md border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50">
+              {lock ? "Lock again (what is kept now)" : "Lock the kept files"}
+            </button>
+            {lock && (
+              <button
+                type="button"
+                onClick={() => {
+                  applyPythonLock(undefined);
+                  setNote(null);
+                }}
+                disabled={busy}
+                className="rounded-md border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
+              >
+                Remove lock
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       {note && <p className="text-[11px] text-muted-foreground">{note}</p>}
       <p className="text-[10px] leading-snug text-muted-foreground">
         Registers a small worker on this site that keeps what a run fetches — Pyodide&rsquo;s runtime and packages, and PyPI wheels — and answers for it from then on. It runs the step&rsquo;s libraries once now (online) to fill the copy. Packages Pyodide ships are
-        checked by Pyodide itself; a PyPI wheel is kept as it came and is not checked further.
+        checked by Pyodide itself; a PyPI wheel is kept as it came and is not checked further unless you lock the step. A lock pins these files, not what your script does with them.
       </p>
     </div>
   );
@@ -127,12 +180,14 @@ function Libraries({
   config,
   changeContent,
   applyLock,
+  applyPythonLock,
   remoteAttached,
 }: {
   config: RunCodeAdapterConfig;
   changeContent: (patch: ContentPatch) => void;
   /** Sets or clears the lock on the settings as they are now; false when the packages are no longer `forPackages`. */
   applyLock: (lock: PackageLock | undefined, forPackages?: string[]) => boolean;
+  applyPythonLock: (lock: PythonLock | undefined) => void;
   remoteAttached: boolean;
 }) {
   const id = useId();
@@ -167,7 +222,7 @@ function Libraries({
           setDraft(e.target.value);
           const packages = e.target.value.split(",").map((p) => p.trim()).filter(Boolean);
           // A lock is for exactly the packages it was made for.
-          changeContent({ packages: packages.length > 0 ? packages : undefined, packageLock: undefined });
+          changeContent({ packages: packages.length > 0 ? packages : undefined, packageLock: undefined, pythonLock: undefined });
           setLockNote(null);
         }}
         disabled={locking}
@@ -209,7 +264,7 @@ function Libraries({
           {lockNote && <p className="text-[11px] text-muted-foreground">{lockNote}</p>}
         </div>
       )}
-      {!js && !remoteAttached && <OfflinePython packages={specs} />}
+      {!js && !remoteAttached && <OfflinePython packages={specs} lock={config.pythonLock} applyPythonLock={applyPythonLock} />}
       {!js && remoteAttached && (
         <p className="rounded-md border border-border/70 p-2 text-[11px] text-muted-foreground">
           The attached Jupyter kernel installs missing entries with <code>pip</code>. Switch back to browser Python to manage the offline Pyodide copy stored on this device.
@@ -322,11 +377,13 @@ export function CodeStepForm({ config, upstreamDatasetId, update }: { config: Ru
     update({ ...current, packageLock: lock });
     return true;
   };
+  // A Python lock covers what is kept on this device, not what the settings list, so it doesn't clear trust either.
+  const applyPythonLock = (lock: PythonLock | undefined) => update({ ...latest.current, pythonLock: lock });
 
   const changeRuntime = (runtime: CodeRuntime) => {
     if (runtime === config.runtime) return;
     const untouched = config.code === JS_TEMPLATE || config.code === PYTHON_TEMPLATE;
-    changeContent({ runtime, code: untouched ? (runtime === "python" ? PYTHON_TEMPLATE : JS_TEMPLATE) : config.code, files: undefined, packageLock: undefined, source: { origin: "inline" } });
+    changeContent({ runtime, code: untouched ? (runtime === "python" ? PYTHON_TEMPLATE : JS_TEMPLATE) : config.code, files: undefined, packageLock: undefined, pythonLock: undefined, source: { origin: "inline" } });
     setImportPath("");
     setImportNote(null);
   };
@@ -434,7 +491,7 @@ export function CodeStepForm({ config, upstreamDatasetId, update }: { config: Ru
         />
       </div>
 
-      <Libraries config={config} changeContent={changeContent} applyLock={applyLock} remoteAttached={remoteAttached} />
+      <Libraries config={config} changeContent={changeContent} applyLock={applyLock} applyPythonLock={applyPythonLock} remoteAttached={remoteAttached} />
 
       <ExtraPorts config={config} changeContent={changeContent} />
 
