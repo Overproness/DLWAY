@@ -14,6 +14,7 @@ import { nestedTriggerOf } from "@/lib/pipelines/adapters/runPipelineAdapter";
 import { requestOpenView } from "@/lib/studioNavigation";
 import { buildBundleZip, describeBundle, readBundleFile, type ExportBundleFile } from "@/lib/ml/exportBundles";
 import { getAsset } from "@/lib/project-store";
+import { StoredChartResults } from "@/components/studio/dashboard/StoredChartResults";
 import { describeOutput, formatDuration, formatNumber, formatPercent, type OutputView } from "./runOutputs";
 
 const NODE_TONE: Record<NodeRunStatus, "accent" | "neutral" | "success" | "warn" | "danger"> = {
@@ -274,6 +275,7 @@ function OutputBlock({ view, projectId, assetId }: { view: OutputView; projectId
         </p>
         {view.layoutChanged && <p className="font-medium text-hub-warn">The dashboard&rsquo;s layout was edited while this ran.</p>}
         {view.note && <p className="leading-snug text-muted-foreground">{view.note}</p>}
+        {view.results && <StoredChartResults projectId={projectId} summary={view.results} />}
       </div>
     );
   }

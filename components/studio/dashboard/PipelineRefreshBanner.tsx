@@ -5,8 +5,12 @@ import { Waypoints } from "lucide-react";
 import { loadDashboardDocument } from "@/lib/dashboard-store";
 import { getActiveProjectId, getProjectAssets, subscribeProject, type ProjectAsset } from "@/lib/project-store";
 import { dashboardLayoutHash } from "@/lib/pipelines/report/dashboardBindings";
+import type { DashboardChartResults } from "@/lib/pipelines/report/chartResults";
+import type { StoredResultsSummary } from "@/lib/pipelines/adapters/refreshDashboardAdapter";
+import { StoredChartResults } from "./StoredChartResults";
 
 interface Binding {
+  slotDatasetId?: string;
   datasetName?: string;
   versionNumber?: number;
   rows?: number;
@@ -20,9 +24,10 @@ function latestSnapshot(projectId: string): ProjectAsset | undefined {
 
 /** One line above the dashboard when a pipeline has refreshed it: when, from which dataset version,
  *  and whether the layout has been edited since. Renders nothing for a dashboard no pipeline has touched. */
-export function PipelineRefreshBanner() {
+export function PipelineRefreshBanner({ liveResults }: { /** The tables the dashboard computes now for a dataset, from the data it has loaded — null when that dataset isn't loaded. */ liveResults?: (datasetId: string) => DashboardChartResults | null }) {
   const [snapshot, setSnapshot] = useState<ProjectAsset | undefined>(undefined);
   const [layoutMoved, setLayoutMoved] = useState(false);
+  const [projectId, setProjectId] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -37,6 +42,7 @@ export function PipelineRefreshBanner() {
       if (!cancelled) {
         setSnapshot(latest);
         setLayoutMoved(moved);
+        setProjectId(projectId ?? "");
       }
     };
     void refresh();
@@ -51,6 +57,9 @@ export function PipelineRefreshBanner() {
   const binding = (snapshot.metadata.bindings as Binding[] | undefined)?.[0];
   const when = typeof snapshot.metadata.generatedAt === "number" ? new Date(snapshot.metadata.generatedAt).toLocaleString() : "";
   const fields = (snapshot.metadata.fieldCheck as { checked?: number } | undefined)?.checked;
+  const stored = snapshot.metadata.computedResults as StoredResultsSummary | undefined;
+  const slotDatasetId = binding?.slotDatasetId;
+  const stillPinned = snapshot.metadata.stillPinnedTo as { versionNumber?: number } | undefined;
 
   return (
     <div className="flex flex-shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-studio-border bg-studio-panel px-3 py-1 text-[11px] text-muted-foreground" data-testid="pipeline-refresh-banner">
@@ -62,7 +71,13 @@ export function PipelineRefreshBanner() {
         {typeof fields === "number" ? ` · ${fields} field${fields === 1 ? "" : "s"} checked` : ""}
       </span>
       {snapshot.metadata.pinnedDashboard === true && <span>· pinned to that version</span>}
+      {stillPinned && <span className="font-medium text-hub-warn">The dashboard is still pinned to {stillPinned.versionNumber ? `v${stillPinned.versionNumber}` : "an earlier version"}, so it isn&rsquo;t drawing this refresh.</span>}
       {layoutMoved && <span className="font-medium text-hub-warn">The layout has been edited since this refresh.</span>}
+      {stored && typeof stored === "object" && (
+        <div className="basis-full">
+          <StoredChartResults projectId={projectId} summary={stored} live={liveResults && slotDatasetId ? () => liveResults(slotDatasetId) : undefined} />
+        </div>
+      )}
     </div>
   );
 }

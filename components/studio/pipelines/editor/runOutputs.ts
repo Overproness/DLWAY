@@ -7,6 +7,7 @@ import type { ConditionResult } from "@/lib/ml/qualityGate";
 import { describePackage } from "@/lib/ml/deploymentPackages";
 import { describeBundle, type ExportBundleFile } from "@/lib/ml/exportBundles";
 import type { CheckResult } from "@/lib/pipelines/data/validateRules";
+import type { StoredResultsSummary } from "@/lib/pipelines/adapters/refreshDashboardAdapter";
 import type { ArtifactReference } from "@/lib/pipelines/types";
 
 export type OutputView =
@@ -16,7 +17,7 @@ export type OutputView =
   | { type: "package"; title: string; detail: string }
   | { type: "files"; title: string; detail: string; note?: string; files: ExportBundleFile[] }
   | { type: "validation"; title: string; passed: boolean; summary: string; checks: CheckResult[] }
-  | { type: "report"; title: string; detail: string; note?: string; layoutChanged: boolean }
+  | { type: "report"; title: string; detail: string; note?: string; layoutChanged: boolean; results?: StoredResultsSummary }
   | { type: "metrics"; title: string; metrics: ClassificationMetrics | RegressionMetrics; partition?: string; excluded?: number }
   | { type: "other"; title: string; detail: string };
 
@@ -56,7 +57,8 @@ export function describeOutput(projectId: string, ref: ArtifactReference): Outpu
     const binding = (m.bindings as { datasetName?: string; versionNumber?: number; rows?: number }[] | undefined)?.[0];
     const fields = (m.fieldCheck as { checked?: number } | undefined)?.checked ?? 0;
     const parts = [binding?.datasetName ? `${binding.datasetName}${binding.versionNumber ? ` v${binding.versionNumber}` : ""}` : "dataset", typeof binding?.rows === "number" ? `${binding.rows.toLocaleString()} rows` : "", `${fields} field${fields === 1 ? "" : "s"} checked across ${m.widgetCount ?? 0} widget${m.widgetCount === 1 ? "" : "s"}`];
-    return { type: "report", title, detail: parts.filter(Boolean).join(" · "), note: typeof m.note === "string" ? m.note : undefined, layoutChanged: m.layoutChangedDuringRun === true };
+    const results = m.computedResults as StoredResultsSummary | undefined;
+    return { type: "report", title, detail: parts.filter(Boolean).join(" · "), note: typeof m.note === "string" ? m.note : undefined, layoutChanged: m.layoutChangedDuringRun === true, results: results && typeof results === "object" ? results : undefined };
   }
 
   if (ref.kind === "FileSet" && asset) {

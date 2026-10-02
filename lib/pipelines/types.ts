@@ -143,7 +143,7 @@ export interface Watermark {
   /** For a step that fetches from outside: the content hash of what it last delivered, to tell whether it changed. */
   contentHash?: string;
   /** For a step that refreshes from a service that numbers its versions (Kaggle): which upstream version it last delivered. */
-  upstream?: { version: number | null; lastUpdated: string | null };
+  upstream?: { version: number | null; lastUpdated: string | null; /** For a service that names versions by commit (Hugging Face). */ commit?: string };
 }
 
 /** What an adapter actually supports — missing support is a capability restriction, not a silent

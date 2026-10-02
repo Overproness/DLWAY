@@ -5,6 +5,7 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import type { RefreshDatabaseAdapterConfig } from "@/lib/pipelines/adapters/refreshDatabaseAdapter";
 import { DEFAULT_DATABASE_ROWS, MAX_DATABASE_ROWS, tableLabel, type DatabaseTableRef } from "@/lib/pipelines/data/databaseRef";
+import { authorizedGet } from "./accountApi";
 import { OutputDatasetSection } from "./OutputDatasetSection";
 
 const FIELD = "text-[11px] font-semibold uppercase tracking-wider text-muted-foreground";
@@ -14,21 +15,6 @@ interface ConnectionChoice {
   id: string;
   name: string;
   engine: string;
-}
-
-/** What DLWAY's server lists for the signed-in account: the saved connections, and one connection's tables. */
-async function authorizedGet(url: string): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; message: string }> {
-  try {
-    const { useAccountStore } = await import("@/lib/account-store");
-    const token = await useAccountStore.getState().getValidToken();
-    if (!token) return { ok: false, message: "Sign in to DLWAY to see your database connections." };
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-    if (!res.ok) return { ok: false, message: typeof body.error === "string" ? body.error : `The server answered ${res.status}.` };
-    return { ok: true, body };
-  } catch (err) {
-    return { ok: false, message: err instanceof Error ? err.message : String(err) };
-  }
 }
 
 function useConnections() {
@@ -159,7 +145,7 @@ export function RefreshDatabaseForm({ config, update }: { config: RefreshDatabas
         />
         <p className="text-[10px] text-muted-foreground">
           A table with more rows than this fails the step instead of publishing part of it. Up to {MAX_DATABASE_ROWS.toLocaleString()}. You have to be signed in to DLWAY; nothing is refreshed while Studio is closed. Values arrive as text and
-          numbers, so dates and decimals are text.
+          numbers, so dates and decimals are text. The table is read page by page with no snapshot, so rows can be missed or read twice if it is written to while it is read — refresh a table that is quiet, or a view.
         </p>
       </div>
 

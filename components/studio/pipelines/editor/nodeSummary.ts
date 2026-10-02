@@ -8,6 +8,7 @@ import { metricOptionFor, type GateCondition } from "@/lib/ml/qualityGate";
 import type { OperationNodeData } from "./graphMapping";
 import { operationLabel } from "@/lib/pipelines/operations/operationInfo";
 import { parseKaggleDataset } from "@/lib/pipelines/data/kaggleRef";
+import { parseHuggingFaceDataset } from "@/lib/pipelines/data/huggingFaceRef";
 import { tableLabel, type DatabaseTableRef } from "@/lib/pipelines/data/databaseRef";
 import { pipelineNameOf } from "@/lib/pipelines/operations/pipelineNames";
 
@@ -187,6 +188,12 @@ export function summarizeNode(data: OperationNodeData, connectedPorts: string[] 
     }
     case "data.replacePartitions":
       return ["Replace partitions of a table", config.partitionColumn?.trim() ? `partitioned by ${config.partitionColumn.trim()}` : "no partition column yet", outputLine()];
+    case "data.refreshHuggingFace": {
+      const typed = String(config.dataset ?? "").trim();
+      const ref = parseHuggingFaceDataset(typed);
+      const dataset = ref ? `${ref.owner}/${ref.name}` : typed;
+      return [dataset ? `Hugging Face: ${dataset}` : "no dataset yet", config.whenUnchanged === "pass" ? "hands on the last copy when nothing is newer" : "skips what follows when nothing is newer", outputLine()];
+    }
     case "data.refreshDatabase": {
       const table = config.table?.name ? tableLabel(config.table) : "";
       return [table ? `${config.connectionName ?? "Database"}: ${table}` : "no table yet", config.whenUnchanged === "pass" ? "hands on the last copy when unchanged" : "skips what follows when unchanged", outputLine()];

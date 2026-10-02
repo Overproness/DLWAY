@@ -5,8 +5,9 @@
 //
 // Honest limits: you have to be signed in to DLWAY with the connection saved under your account (the same connections Data Hub
 // uses); it reads the whole table, up to the row limit, and REFUSES a table with more rows than the limit rather than publishing
-// part of it; values arrive as text and numbers, so dates and decimals are text; it runs in the browser, so nothing runs while
-// Studio is closed. It was checked against a stand-in for the server routes, not against a real database.
+// part of it; values arrive as text and numbers, so dates and decimals are text; the table is read page by page with no snapshot
+// (the server pages with limit/offset), so a table written to while it is read can have rows missed or read twice; it runs in the
+// browser, so nothing runs while Studio is closed. It was checked against a real Postgres (PGlite over its wire protocol).
 
 import { hashBlob } from "@/lib/dataHub/storage/hash";
 import { dfFromRecords } from "@/lib/ml/preprocessing/types";

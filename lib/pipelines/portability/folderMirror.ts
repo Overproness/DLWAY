@@ -50,7 +50,7 @@ export function revisionFileText(revision: PipelineRevision): string {
         id: n.id,
         operationId: n.operationId,
         operationVersion: n.operationVersion,
-        config: scrubConfig(n.config),
+        config: scrubConfig(n.config, n.operationId),
         ...(n.parameterBindings && Object.keys(n.parameterBindings).length > 0 ? { parameterBindings: n.parameterBindings } : {}),
         ...(n.timeoutMs !== undefined ? { timeoutMs: n.timeoutMs } : {}),
         ...(n.retryPolicy !== undefined ? { retryPolicy: n.retryPolicy } : {}),

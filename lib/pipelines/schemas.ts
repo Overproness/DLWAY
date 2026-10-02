@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { parseFolderPath } from "./portability/folderPath";
 import { LOCK_HASH, LOCK_PATH, MAX_MODULES_PER_PACKAGE } from "./code/lockedPackages";
+import { MAX_PYTHON_LOCK_FILES, PYTHON_LOCK_HASH, PYTHON_LOCK_KEY } from "./code/pythonLock";
 
 export const datasetVersionPolicySchema = z.discriminatedUnion("policy", [
   z.object({ policy: z.literal("pinned"), versionId: z.string().min(1) }),
@@ -312,6 +313,18 @@ export const refreshKaggleAdapterConfigSchema = z.object({
 
 export type RefreshKaggleAdapterConfigInput = z.infer<typeof refreshKaggleAdapterConfigSchema>;
 
+export const refreshHuggingFaceAdapterConfigSchema = z.object({
+  projectId: z.string().min(1),
+  dataset: z.string().trim().min(1, "Enter the Hugging Face dataset as owner/name.").max(200),
+  file: z.string().trim().max(300).optional(),
+  revision: z.string().trim().max(120).optional(),
+  whenUnchanged: z.enum(["skip", "pass"]).optional(),
+  restartToken: z.number().int().min(0).optional(),
+  output: datasetOutputPolicySchema.optional(),
+});
+
+export type RefreshHuggingFaceAdapterConfigInput = z.infer<typeof refreshHuggingFaceAdapterConfigSchema>;
+
 const databaseTableRefSchema = z.object({
   engine: z.string().trim().min(1, "Choose a table.").max(40),
   kind: z.enum(["table", "view", "collection"]),
@@ -366,6 +379,12 @@ export const runCodeAdapterConfigSchema = z.object({
         .refine((modules) => Object.keys(modules).length <= MAX_MODULES_PER_PACKAGE, { message: "A package lock lists too many modules." }),
     )
     .refine((lock) => Object.keys(lock).length <= 20, { message: "A lock covers too many packages." })
+    .optional(),
+  /** For Python: a SHA-256 for every file of the offline copy of Python kept on this device (see code/pythonLock.ts). With it the step runs
+   *  only those exact files, and refuses to run if any has changed or is missing. */
+  pythonLock: z
+    .record(z.string().regex(PYTHON_LOCK_KEY, "That isn't a kept Python file.").max(600), z.string().regex(PYTHON_LOCK_HASH, "That isn't a SHA-256 hash."))
+    .refine((lock) => Object.keys(lock).length >= 1 && Object.keys(lock).length <= MAX_PYTHON_LOCK_FILES, { message: "A Python lock lists between 1 and " + MAX_PYTHON_LOCK_FILES + " files." })
     .optional(),
   params: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])),
   timeoutSec: z.number().int().min(1).max(600),

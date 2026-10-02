@@ -32,6 +32,7 @@ import { upsertRowsAdapter } from "./upsertRowsAdapter";
 import { fetchUrlAdapter } from "./fetchUrlAdapter";
 import { replacePartitionsAdapter } from "./replacePartitionsAdapter";
 import { refreshKaggleAdapter } from "./refreshKaggleAdapter";
+import { refreshHuggingFaceAdapter } from "./refreshHuggingFaceAdapter";
 import { refreshDatabaseAdapter } from "./refreshDatabaseAdapter";
 import { registerOperationAdapter } from "./registry";
 
@@ -64,4 +65,5 @@ registerOperationAdapter(upsertRowsAdapter);
 registerOperationAdapter(fetchUrlAdapter);
 registerOperationAdapter(replacePartitionsAdapter);
 registerOperationAdapter(refreshKaggleAdapter);
+registerOperationAdapter(refreshHuggingFaceAdapter);
 registerOperationAdapter(refreshDatabaseAdapter);

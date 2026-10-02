@@ -20,6 +20,7 @@ import type { UpsertRowsAdapterConfig } from "@/lib/pipelines/adapters/upsertRow
 import type { ReplacePartitionsAdapterConfig } from "@/lib/pipelines/adapters/replacePartitionsAdapter";
 import type { FetchUrlAdapterConfig } from "@/lib/pipelines/adapters/fetchUrlAdapter";
 import type { RefreshKaggleAdapterConfig } from "@/lib/pipelines/adapters/refreshKaggleAdapter";
+import type { RefreshHuggingFaceAdapterConfig } from "@/lib/pipelines/adapters/refreshHuggingFaceAdapter";
 import type { RefreshDatabaseAdapterConfig } from "@/lib/pipelines/adapters/refreshDatabaseAdapter";
 import type { BranchAdapterConfig } from "@/lib/pipelines/adapters/branchAdapter";
 import type { MergeAdapterConfig } from "@/lib/pipelines/adapters/mergeAdapter";
@@ -120,6 +121,13 @@ export const STEP_PALETTE: PaletteStep[] = [
     detail: "Follow a Kaggle dataset: download it only when it has a newer version",
     icon: "download",
     defaultConfig: (projectId): RefreshKaggleAdapterConfig => ({ projectId, dataset: "" }),
+  },
+  {
+    operationId: "data.refreshHuggingFace",
+    label: "Refresh from Hugging Face",
+    detail: "Follow a public Hugging Face dataset: download it only when it has a newer commit",
+    icon: "download",
+    defaultConfig: (projectId): RefreshHuggingFaceAdapterConfig => ({ projectId, dataset: "" }),
   },
   {
     operationId: "data.refreshDatabase",

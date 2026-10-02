@@ -17,6 +17,7 @@
 import type { AdapterContext, DatabaseConnectionConfig } from "./types";
 import { assertConnectionHostAllowed } from "./security";
 import { evictTableMetaCache } from "./schemaCache";
+import { withZonelessDates } from "./pgTypes";
 
 declare global {
   var _dlwayDbPools: {
@@ -47,8 +48,10 @@ export async function getPostgresPool(ctx: AdapterContext): Promise<any> {
   const mergedConfig = { ...config, connectionString: ctx.connection.secrets.connectionString };
   await assertConnectionHostAllowed(mergedConfig);
 
-  const { Pool } = await import("pg");
+  const { Pool, types } = await import("pg");
   const pool = new Pool({
+    // DATE / TIMESTAMP carry no time zone: hand them over as written instead of shifting them by this server's offset.
+    types: withZonelessDates(types),
     connectionString: ctx.connection.secrets.connectionString,
     host: config.host,
     port: config.port,

@@ -406,7 +406,7 @@ export function SweepDialog({ open, onOpenChange, projectId, parameters, start, 
         </DialogHeader>
         {hasIncrementalStep && (
           <p role="note" className="rounded-md border border-hub-warn/40 bg-hub-warn/10 px-3 py-2 text-xs text-foreground">
-            This pipeline has a step (New Rows, Fetch from URL, Refresh from Kaggle or Refresh from Database) that passes on only what is new since the last successful run. The first run of a sweep or backfill uses it up, so the later runs find nothing new and
+            This pipeline has a step (New Rows, Fetch from URL, or a Refresh from Kaggle, Hugging Face or Database) that passes on only what is new since the last successful run. The first run of a sweep or backfill uses it up, so the later runs find nothing new and
             the steps after it are skipped. Use a pipeline without that step, or expect only the first run to have data.
           </p>
         )}

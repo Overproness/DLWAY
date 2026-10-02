@@ -25,6 +25,8 @@ import type { FetchUrlAdapterConfig } from "@/lib/pipelines/adapters/fetchUrlAda
 import { ReplacePartitionsForm } from "./config/ReplacePartitionsForm";
 import type { ReplacePartitionsAdapterConfig } from "@/lib/pipelines/adapters/replacePartitionsAdapter";
 import { RefreshKaggleForm } from "./config/RefreshKaggleForm";
+import { RefreshHuggingFaceForm } from "./config/RefreshHuggingFaceForm";
+import type { RefreshHuggingFaceAdapterConfig } from "@/lib/pipelines/adapters/refreshHuggingFaceAdapter";
 import { RefreshDatabaseForm } from "./config/RefreshDatabaseForm";
 import type { RefreshDatabaseAdapterConfig } from "@/lib/pipelines/adapters/refreshDatabaseAdapter";
 import type { RefreshKaggleAdapterConfig } from "@/lib/pipelines/adapters/refreshKaggleAdapter";
@@ -93,6 +95,7 @@ const SHEET_DESCRIPTION: Record<string, string> = {
   "data.replacePartitions": "Replaces whole partitions of a table with the connected rows.",
   "data.fetchUrl": "Downloads a file from a public address and publishes it when it changed.",
   "data.refreshKaggle": "Downloads a Kaggle dataset when it has a newer version and publishes it.",
+  "data.refreshHuggingFace": "Downloads a public Hugging Face dataset file when it has a newer commit and publishes it.",
   "data.refreshDatabase": "Reads a table of a saved database connection and publishes it when its rows changed.",
   "deploy.buildPackage": "Packages a trained model into a browser demo and a model file.",
   "ml.readModel": "Uses a model already trained in this project.",
@@ -241,6 +244,9 @@ export function NodeConfigSheet({ node, connectedPorts, upstreamDatasetId, param
       break;
     case "data.refreshKaggle":
       body = <RefreshKaggleForm key={`form-${node.id}`} config={config as RefreshKaggleAdapterConfig} update={update} />;
+      break;
+    case "data.refreshHuggingFace":
+      body = <RefreshHuggingFaceForm key={`form-${node.id}`} config={config as RefreshHuggingFaceAdapterConfig} update={update} />;
       break;
     case "data.refreshDatabase":
       body = <RefreshDatabaseForm key={`form-${node.id}`} config={config as RefreshDatabaseAdapterConfig} update={update} />;
