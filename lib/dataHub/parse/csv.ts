@@ -6,7 +6,7 @@ export interface ParsedTable {
 function coerceCell(raw: string): string | number {
   if (raw === "") return "";
   const n = Number(raw);
-  return Number.isNaN(n) ? raw : n;
+  return !Number.isFinite(n) || (Number.isInteger(n) && !Number.isSafeInteger(n)) ? raw : n;
 }
 
 /**

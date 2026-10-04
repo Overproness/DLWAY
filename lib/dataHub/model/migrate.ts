@@ -100,12 +100,17 @@ export function migrateLegacyAsset(projectId: string, asset: ProjectAsset): Migr
       : legacy?.headers?.length;
   const modelMeta = legacy?.modelMeta ?? (flatMeta.modelMeta as DataSource["modelMeta"] | undefined);
   const kaggleRef = legacy?.kaggleRef ?? (flatMeta.kaggleRef as DataSource["kaggleRef"] | undefined);
-  const databaseRef =
+  const databaseRef: DatasetVersion["databaseRef"] =
     format === "database" && typeof flatMeta.connectionId === "string"
       ? {
           connectionId: flatMeta.connectionId,
           engine: typeof flatMeta.dbEngine === "string" ? flatMeta.dbEngine : "database",
           table: typeof flatMeta.dbTable === "string" ? flatMeta.dbTable : asset.name,
+          ...(flatMeta.dbTableRef && typeof flatMeta.dbTableRef === "object" ? { tableRef: flatMeta.dbTableRef as NonNullable<DatasetVersion["databaseRef"]>["tableRef"] } : {}),
+          ...(flatMeta.dbImportMode === "live" || flatMeta.dbImportMode === "snapshot" ? { mode: flatMeta.dbImportMode } : {}),
+          ...(typeof flatMeta.dbRowCountEstimate === "number" ? { rowCountEstimate: flatMeta.dbRowCountEstimate } : {}),
+          ...(flatMeta.dbSnapshotTruncated === true ? { snapshotTruncated: true } : {}),
+          ...(flatMeta.dbSnapshotConsistency === "key" || flatMeta.dbSnapshotConsistency === "offset" ? { snapshotConsistency: flatMeta.dbSnapshotConsistency } : {}),
         }
       : undefined;
   const diskPath = legacy?.diskPath ?? (typeof flatMeta.diskPath === "string" ? flatMeta.diskPath : undefined);

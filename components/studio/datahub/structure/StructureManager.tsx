@@ -111,6 +111,7 @@ import { buildManifestDataFrame, type ExtractedColumn } from "@/lib/dataHub/stru
 import { readImageDimensions, type ImageDimensions } from "@/lib/dataHub/structure/imageDimensions";
 import { dataFrameToJsonl } from "@/lib/dataHub/transform/dataFrameToJsonl";
 import { createEngine } from "@/lib/dataHub/engine";
+import { withScopedFiles } from "@/lib/dataHub/engine/scopedFiles";
 import { copySelectToParquet } from "@/lib/dataHub/engine/convert";
 import { quoteLiteral } from "@/lib/dataHub/engine/sql";
 import {
@@ -266,8 +267,7 @@ async function saveBytesAsFileDataset(
   columnCount: number,
 ): Promise<void> {
   const stored = await putBlob(projectId, new File([bytes], fileName, { type: contentType }));
-  const dataset = await useDatasetStore.getState().addDataset({ name: fileName, kind: "tabular", origin: "data_hub" });
-  await useDatasetStore.getState().addVersion(dataset.id, {
+  await useDatasetStore.getState().addDataset({ name: fileName, kind: "tabular", origin: "data_hub", initialVersion: {
     createdBy: "manual",
     assets: [{
       treeId: "",
@@ -285,7 +285,7 @@ async function saveBytesAsFileDataset(
     }],
     primaryAssetPath: fileName,
     stats: { fileCount: 1, totalBytes: stored.size, rowCount, columnCount },
-  });
+  } });
 }
 
 /** Shared by every "save as dataset" export in this file that has a plain synchronous string
@@ -301,7 +301,7 @@ async function saveDataFrameAsFileDataset(projectId: string, fileName: string, d
   await saveBytesAsFileDataset(projectId, fileName, content, contentType, format, df.columns.map((c) => c.name), df.rowCount, df.columns.length);
 }
 
-export function StructureManager({ datasetId, onClose }: { datasetId: string; onClose: () => void }) {
+export function StructureManager({ datasetId, initialDetection, onClose }: { datasetId: string; initialDetection?: TemplateDetectionResult; onClose: () => void }) {
   const dataset = useDatasetStore((s) => s.datasets[datasetId]);
   const version = useDatasetStore((s) => (dataset ? s.versions[dataset.currentVersionId] : undefined));
   const listAllAssets = useDatasetStore((s) => s.listAllAssets);
@@ -361,10 +361,10 @@ export function StructureManager({ datasetId, onClose }: { datasetId: string; on
   const [seededDatasetId, setSeededDatasetId] = useState<string | null>(null);
   if (dataset && dataset.id !== seededDatasetId) {
     setSeededDatasetId(dataset.id);
-    setRules(dataset.structureMapping?.rules ?? []);
-    setTemplateId(dataset.structureMapping?.templateId ?? null);
+    setRules(dataset.structureMapping?.rules ?? initialDetection?.suggestedRules.map(rule => ({ ...rule, id: genId() })) ?? []);
+    setTemplateId(dataset.structureMapping?.templateId ?? initialDetection?.templateId ?? null);
     setSplitConfig(dataset.structureMapping?.splitConfig ?? DEFAULT_SPLIT_CONFIG);
-    setExtractedColumns(dataset.structureMapping?.extractedColumns ?? []);
+    setExtractedColumns(dataset.structureMapping?.extractedColumns ?? initialDetection?.suggestedExtractedColumns?.map(column => ({ ...column, id: genId() })) ?? []);
   }
   // Loads every asset in the tree once per treeId. Unlike the synchronous seeding above, this is
   // real I/O (an IDB read) and belongs in an effect, not the render body — render must stay pure.
@@ -645,18 +645,33 @@ export function StructureManager({ datasetId, onClose }: { datasetId: string; on
   const [treeActionError, setTreeActionError] = useState<string | null>(null);
   const [draggedPath, setDraggedPath] = useState<string | null>(null);
   const [dragOverPath, setDragOverPath] = useState<string | null>(null);
+  const [newFolder, setNewFolder] = useState<{ parentPath: string; name: string } | null>(null);
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
+  const [editingColumnId, setEditingColumnId] = useState<string | null>(null);
 
   const handleNewFolder = useCallback(
     (parentPath: string) => {
       if (!dataset) return;
-      const name = window.prompt(parentPath ? `New folder inside "${parentPath}"` : "New folder name")?.trim();
-      if (!name) return;
-      void addDirectory(dataset.id, parentPath, name)
-        .then(() => setTreeActionError(null))
-        .catch((err: unknown) => setTreeActionError(err instanceof Error ? err.message : String(err)));
+      setNewFolder({ parentPath, name: "" });
+      setTreeActionError(null);
     },
-    [dataset, addDirectory],
+    [dataset],
   );
+
+  const createFolder = async () => {
+    if (!dataset || !newFolder?.name.trim() || creatingFolder) return;
+    setCreatingFolder(true);
+    try {
+      await addDirectory(dataset.id, newFolder.parentPath, newFolder.name.trim());
+      setNewFolder(null);
+      setTreeActionError(null);
+    } catch (err) {
+      setTreeActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCreatingFolder(false);
+    }
+  };
 
   // Only a real "file"-kind row is draggable (see moveAsset's own single-file scope) — dropping is
   // accepted on any directory row (real or path-synthesized, drag-to-reorganize doesn't care which)
@@ -761,7 +776,9 @@ export function StructureManager({ datasetId, onClose }: { datasetId: string; on
   );
 
   const addRule = useCallback(() => {
-    setRules((prev) => [...prev, { id: genId(), role: "", pattern: "" }]);
+    const id = genId();
+    setRules((prev) => [...prev, { id, role: "", pattern: "" }]);
+    setEditingRuleId(id);
     markDirty();
   }, [markDirty]);
 
@@ -855,7 +872,9 @@ export function StructureManager({ datasetId, onClose }: { datasetId: string; on
   }, [splitAssignment, markDirty]);
 
   const addExtractedColumn = useCallback(() => {
-    setExtractedColumns((prev) => [...prev, { id: genId(), name: "", regex: "" }]);
+    const id = genId();
+    setExtractedColumns((prev) => [...prev, { id, name: "", regex: "" }]);
+    setEditingColumnId(id);
     markDirty();
   }, [markDirty]);
 
@@ -957,7 +976,7 @@ export function StructureManager({ datasetId, onClose }: { datasetId: string; on
     try {
       const csv = dataFrameToCsv(manifestDf);
       const registeredName = `manifest-${crypto.randomUUID()}.csv`;
-      engine = await createEngine();
+      engine = withScopedFiles(await createEngine());
       await engine.registerFile(registeredName, new File([csv], registeredName, { type: "text/csv" }));
       const { bytes, rowCount } = await copySelectToParquet(engine, `SELECT * FROM read_csv_auto(${quoteLiteral(registeredName)})`);
       const fileName = manifestFileName.replace(/\.csv$/, ".parquet");
@@ -1043,9 +1062,7 @@ export function StructureManager({ datasetId, onClose }: { datasetId: string; on
   // ─── Screen state (declared before the guard below — hooks can't follow an early return) ────
   const [reviewUnmatched, setReviewUnmatched] = useState(false);
   const [excludeDropActive, setExcludeDropActive] = useState(false);
-  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
   const [loaderOpen, setLoaderOpen] = useState(false);
-  const [editingColumnId, setEditingColumnId] = useState<string | null>(null);
 
   const unmatchedSet = useMemo(() => new Set(roleSummary.unmatchedPaths), [roleSummary]);
 
@@ -1318,6 +1335,14 @@ export function StructureManager({ datasetId, onClose }: { datasetId: string; on
               </Callout>
             )}
             {treeActionError && <Callout tone="danger">{treeActionError}</Callout>}
+            {newFolder && (
+              <form className="flex flex-wrap items-center gap-1.5" onSubmit={e => { e.preventDefault(); void createFolder(); }}>
+                <span className="w-full text-xs text-muted-foreground">{newFolder.parentPath ? `New folder in ${newFolder.parentPath}/` : "New folder at the root"}</span>
+                <input autoFocus aria-label="Folder name" value={newFolder.name} onChange={e => setNewFolder({ ...newFolder, name: e.target.value })} className={`${hubInputClass} min-w-0 flex-1`} />
+                <HubButton type="submit" size="xs" disabled={creatingFolder || !newFolder.name.trim()} busy={creatingFolder}>Create folder</HubButton>
+                <HubButton size="xs" disabled={creatingFolder} onClick={() => setNewFolder(null)}>Cancel</HubButton>
+              </form>
+            )}
             <div
               className={cn("min-h-0 flex-1 overflow-y-auto rounded-lg font-mono text-[11.5px]", dragOverPath === "" && "bg-primary/5 ring-1 ring-primary/30")}
               onDragOver={(e) => {

@@ -27,12 +27,14 @@
 //    never needs DuckDB at all — cursor.ts's own openCursor() reads the raw bytes directly.
 
 import { getBlobByHash } from "@/lib/dataHub/storage/opfs";
-import type { DataHubCell, DataSource } from "@/lib/dataHub/types";
+import type { DataHubCell, DataSource, RowIndex } from "@/lib/dataHub/types";
+import { dataRowIndex } from "../lineCursorFormat";
 import type { Dataset, DatasetVersion } from "./types";
 import { isLegacyBlobHash, legacyBlobKeyFromHash } from "./migrate";
 import { useDatasetStore } from "../store/datasetStore";
-import { getFormat } from "../formats/registry";
+import { readableTable } from "../engine/readableTable";
 import type { EngineHandle } from "../engine/types";
+import { restoreDatabaseBinding } from "./databaseBinding";
 
 /**
  * The most rows the flat registry will hold for ONE dataset. Every row becomes a JS array AND a JS object (rows, records), all at once, so a table of millions of
@@ -125,10 +127,11 @@ export async function datasetToDataSource(
     // and falls back to a literal flat-namespace OPFS key — so blobKey/rowIndexKey here can be
     // either a real content hash or a legacy opfsKey; both resolve correctly on that read path,
     // matching the inline branch below's identical `legacyBlobKeyFromHash(...) ?? hash` fallback.
-    const rowIndex = await readJsonBlob<{ offsets: number[]; totalRows: number }>(
+    const storedIndex = await readJsonBlob<RowIndex>(
       await getBlobByHash(dataset.projectId, asset.rowIndex.hash),
     );
-    if (!rowIndex) return null;
+    if (!storedIndex) return null;
+    const rowIndex = dataRowIndex(storedIndex, asset.formatId ?? "csv");
     return {
       ...base,
       access: "cursor",
@@ -136,11 +139,11 @@ export async function datasetToDataSource(
       blobKey: legacyBlobKeyFromHash(asset.blob.hash) ?? asset.blob.hash,
       rowIndexKey: legacyBlobKeyFromHash(asset.rowIndex.hash) ?? asset.rowIndex.hash,
       rowIndex,
-      totalRows: version.stats.rowCount ?? rowIndex.totalRows,
+      totalRows: rowIndex.totalRows,
     };
   }
 
-  const file = await getBlobByHash(dataset.projectId, asset.blob.hash);
+  const file = await getBlobByHash(dataset.projectId, (asset.parsedTable ?? asset.blob).hash);
   if (!file) return null;
 
   let headers: string[];
@@ -148,7 +151,7 @@ export async function datasetToDataSource(
   let records: Record<string, DataHubCell>[] | undefined;
   let cacheKey: string | undefined;
 
-  if (isLegacyBlobHash(asset.blob.hash)) {
+  if (asset.parsedTable || isLegacyBlobHash(asset.blob.hash)) {
     const payload = await readJsonBlob<{ headers?: unknown; rows?: unknown }>(file);
     if (!payload) return null;
     headers = Array.isArray(payload.headers)
@@ -165,12 +168,13 @@ export async function datasetToDataSource(
       const knownRows = version.stats.rowCount ?? asset.rowCount ?? null;
       if (knownRows !== null && knownRows > LEGACY_INLINE_MAX_ROWS) return null;
       const engine = (await getEngine?.()) ?? null;
-      const duckdbReader = getFormat(asset.formatId)?.duckdbReader;
-      if (!engine || !duckdbReader) return null;
+      if (!engine) return null;
       const registeredName = `legacy-src-${dataset.id}-${version.id}`;
       try {
-        await engine.registerFile(registeredName, file);
-        const reader = duckdbReader(registeredName);
+        const resolved = await readableTable(file, asset.formatId);
+        if (!resolved) return null;
+        await engine.registerFile(registeredName, resolved.file);
+        const reader = resolved.reader(registeredName);
         if (knownRows === null) {
           // A version that doesn't record its row count is counted by the engine (no rows come back) before it is read in full.
           const counted = await engine.query(`SELECT count(*) AS n FROM ${reader}`);
@@ -202,6 +206,7 @@ export async function datasetToDataSource(
 
   return {
     ...base,
+    ...await restoreDatabaseBinding(version.databaseRef, dataset.id),
     access: "inline",
     headers,
     rows,

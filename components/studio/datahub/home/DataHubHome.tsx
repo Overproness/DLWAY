@@ -144,6 +144,7 @@ export function DataHubHome(props: DataHubHomeProps) {
   const [layout, setLayout] = useState<"list" | "grid">("list");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [quality, setQuality] = useState<Record<string, number | null>>({});
+  const [columnNames, setColumnNames] = useState<Record<string, string[]>>({});
   const profileCacheRevision = useProfileCacheRevision();
   const [estimate, setEstimate] = useState<StorageEstimate | null>(null);
   const [smartCollections, setSmartCollections] = useState<SmartCollectionDef[]>([]);
@@ -203,12 +204,17 @@ export function DataHubHome(props: DataHubHomeProps) {
       const entries = await Promise.all(
         datasetOrder.map(async (id) => {
           const version = datasets[id] && versions[datasets[id].currentVersionId];
-          if (!version?.primaryAssetPath) return [id, null] as const;
+          if (!version?.primaryAssetPath) return [id, null, []] as const;
           const cached = await getCachedProfile(version.id, version.primaryAssetPath).catch(() => null);
-          return [id, cached ? qualityFromProfiles(cached.profiles) : null] as const;
+          const asset = await useDatasetStore.getState().getAsset(version.treeId, version.primaryAssetPath).catch(() => null);
+          const names = version.schema?.columns.map(c => c.name) ?? asset?.headers ?? asset?.schema?.columns.map(c => c.name) ?? cached?.profiles.map(p => p.header) ?? [];
+          return [id, cached ? qualityFromProfiles(cached.profiles) : null, names] as const;
         }),
       );
-      if (!cancelled) setQuality(Object.fromEntries(entries));
+      if (!cancelled) {
+        setQuality(Object.fromEntries(entries.map(([id, score]) => [id, score])));
+        setColumnNames(Object.fromEntries(entries.map(([id, , names]) => [id, [...names]])));
+      }
     })();
     return () => {
       cancelled = true;
@@ -267,7 +273,7 @@ export function DataHubHome(props: DataHubHomeProps) {
     if (q) {
       list = list.filter((d) => {
         const version = versions[d.currentVersionId];
-        const columns = version?.schema?.columns?.map((c) => c.name) ?? [];
+        const columns = columnNames[d.id] ?? [];
         return (
           d.name.toLowerCase().includes(q) ||
           (d.tags ?? []).some((t) => t.toLowerCase().includes(q)) ||
@@ -283,7 +289,7 @@ export function DataHubHome(props: DataHubHomeProps) {
     else if (sortKey === "quality") sorted.sort((a, b) => (quality[b.id] ?? -1) - (quality[a.id] ?? -1));
     else sorted.sort((a, b) => b.updatedAt - a.updatedAt);
     return sorted;
-  }, [view, trashedIds, archivedIds, activeIds, datasets, versions, modality, search, sortKey, quality, smartMatches]);
+  }, [view, trashedIds, archivedIds, activeIds, datasets, versions, modality, search, sortKey, quality, smartMatches, columnNames]);
 
   const modalityCounts = useMemo(() => {
     const counts = new Map<Modality, number>();
@@ -1045,7 +1051,7 @@ function FirstRun({
         <HubButton variant="ghost" size="lg" onClick={onImportKaggle}>
           Kaggle
         </HubButton>
-        <HubButton variant="ghost" size="lg" disabled title="Hugging Face import isn't available yet">
+        <HubButton variant="ghost" size="lg" onClick={onAddData} title="Import through the Add data wizard">
           Hugging Face
         </HubButton>
         <HubButton variant="ghost" size="lg" onClick={onImportUrl}>

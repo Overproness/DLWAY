@@ -268,8 +268,8 @@ describe("datasetToDataSource", () => {
       expect(source!.headers).toEqual(["x", "y"]);
       expect(source!.blobKey).toBe("blob-huge");
       expect(source!.rowIndexKey).toBe("rowindex-1");
-      expect(source!.rowIndex).toEqual({ offsets: [0, 10, 20], totalRows: 2 });
-      expect(source!.totalRows).toBe(2);
+      expect(source!.rowIndex).toEqual({ offsets: [0, 10, 20], totalRows: 1, headerRows: 1, delimiter: "," });
+      expect(source!.totalRows).toBe(1);
     }
   });
 

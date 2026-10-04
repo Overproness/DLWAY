@@ -271,6 +271,7 @@ describe("dirty tracking", () => {
     const { session } = addStep(base(), "a", {});
     expect(isDirty(session)).toBe(true);
     const clean = markClean(session, session.pipeline.steps.length);
+    expect(markClean(clean, session.pipeline.steps.length)).toBe(clean);
     expect(isDirty(clean)).toBe(false);
   });
 

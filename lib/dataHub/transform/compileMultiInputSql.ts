@@ -17,6 +17,7 @@ import { quoteIdent } from "../engine/sql";
 import { foldStep, type FoldResult } from "./compileSql";
 import { loadDatasetSource } from "./loadDatasetSource";
 import { getTransform } from "../../ml/preprocessing/registry";
+import { joinManualRenames, unionColumnMappings } from "../../ml/preprocessing/recordParam";
 import type { PipelineStep } from "../../ml/preprocessing/types";
 import type { EngineHandle } from "../engine/types";
 import type { CompileStepsResult } from "./compileSql";
@@ -217,7 +218,7 @@ async function foldMultiInputStep(step: PipelineStep, leftSql: string, ctx: Mult
         leftColumns,
         rightColumns,
         columnConflictResolution: params.columnConflictResolution ?? "suffix_both",
-        manualRenames: params.manualRenames ?? {},
+        manualRenames: joinManualRenames(params.manualRenames),
       });
       return sql ? { sql } : null;
     }
@@ -231,7 +232,7 @@ async function foldMultiInputStep(step: PipelineStep, leftSql: string, ctx: Mult
       // A non-empty per-input column mapping needs a per-input SELECT ... AS rename/drop pass
       // before the union — real, buildable, but a separate, larger addition than this pass's
       // scope; refuse rather than silently ignore the mapping the user configured.
-      const hasMapping = Object.values(params.columnMappings ?? {}).some((m) => Object.keys(m).length > 0);
+      const hasMapping = Object.values(unionColumnMappings(params.columnMappings)).some((m) => Object.keys(m).length > 0);
       if (hasMapping) return null;
 
       const secondary = await loadDatasetSource(ctx.projectId, secondaryDatasetId, ctx.engine, 0);

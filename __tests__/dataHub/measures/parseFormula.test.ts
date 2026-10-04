@@ -66,6 +66,16 @@ describe("parseFormula — literals and arithmetic", () => {
 });
 
 describe("parseFormula — aggregates", () => {
+  it("references imported filenames and column names using escaped backticks", () => {
+    expect(ok("AVG(`Iris.csv`.`Sepal length (cm)`)"))
+      .toEqual({ kind: "aggregate", fn: "AVG", table: "Iris.csv", column: "Sepal length (cm)" });
+    expect(ok("COUNT(`HF Iris download QA`)"))
+      .toEqual({ kind: "aggregate", fn: "COUNT", table: "HF Iris download QA", column: null });
+    expect(ok("SUM(`name``with``ticks`.amount)"))
+      .toEqual({ kind: "aggregate", fn: "SUM", table: "name`with`ticks", column: "amount" });
+    expect(fails("SUM(`missing.amount)").message).toContain("Unterminated quoted name");
+    expect(fails("COUNT(``)").message).toContain("cannot be empty");
+  });
   it("parses SUM/AVG/MIN/MAX(table.column), case-insensitively", () => {
     expect(ok("SUM(orders.amount)")).toEqual({ kind: "aggregate", fn: "SUM", table: "orders", column: "amount" });
     expect(ok("sum(orders.amount)")).toEqual({ kind: "aggregate", fn: "SUM", table: "orders", column: "amount" });

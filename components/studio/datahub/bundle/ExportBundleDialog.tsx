@@ -21,7 +21,7 @@ export function ExportBundleDialog({ projectId, datasetIds, open, onClose, onSta
   const datasets = useDatasetStore((s) => s.datasets);
   const [versionsByDataset, setVersionsByDataset] = useState<Record<string, ExportableVersion[]> | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [destination, setDestination] = useState<"choose" | "project">("choose");
+  const [destination, setDestination] = useState<"choose" | "project" | "download">("choose");
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const idsKey = datasetIds.join("|");
@@ -77,6 +77,8 @@ export function ExportBundleDialog({ projectId, datasetIds, open, onClose, onSta
           return;
         }
         target = { kind: "directory", dir: await ensureSubdirectory(folder, [".dlway", "bundles"]), name: fileName };
+      } else if (destination === "download") {
+        target = { kind: "download", name: fileName };
       } else {
         target = await chooseBundleTarget(fileName);
       }
@@ -158,6 +160,7 @@ export function ExportBundleDialog({ projectId, datasetIds, open, onClose, onSta
               onChange={setDestination}
               options={[
                 { value: "choose", label: canPickSaveFile() ? "Choose location…" : "Downloads" },
+                ...(canPickSaveFile() ? [{ value: "download" as const, label: "Downloads" }] : []),
                 { value: "project", label: "Project folder", disabled: !folderAvailable },
               ]}
             />
@@ -166,7 +169,7 @@ export function ExportBundleDialog({ projectId, datasetIds, open, onClose, onSta
             </span>
           </div>
           {destination === "project" && <span className="text-[11px] text-muted-foreground">Saved as .dlway/bundles/{fileName} inside the project folder.</span>}
-          {!canPickSaveFile() && destination === "choose" && <span className="text-[11px] text-muted-foreground">This browser builds the file in memory before downloading it, so very large bundles may fail. A Chromium browser writes straight to disk.</span>}
+          {(destination === "download" || (!canPickSaveFile() && destination === "choose")) && <span className="text-[11px] text-muted-foreground">Downloads builds the file in memory, so very large bundles may fail. Choose a location to stream straight to disk.</span>}
           {totalBytes > GIT_LARGE_FILE_BYTES && <Callout tone="warn">Over 100 MB: GitHub rejects files this large unless the repo uses Git LFS.</Callout>}
           {totalBytes > BUNDLE_MAX_BYTES && <Callout tone="danger">A bundle can hold at most 4 GB. Deselect some versions.</Callout>}
           {archived.length > 0 && <Callout tone="warn">{archived.map((id) => datasets[id]?.name).join(", ")} {archived.length === 1 ? "is" : "are"} archived to disk. Restore first to export.</Callout>}

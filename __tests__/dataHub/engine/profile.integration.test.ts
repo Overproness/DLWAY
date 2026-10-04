@@ -52,6 +52,11 @@ describe("profiling against real DuckDB-WASM", () => {
           expect(values(js[i])).toEqual(values(sql[i]));
         }
       }
+      // The live HF Iris IDs 1..150 used to produce approx_count_distinct=156.
+      const ids = await engine.query("SELECT i AS Id FROM range(1, 151) AS r(i) LIMIT 0");
+      const [profile] = await profileTableSql(engine, "range(1, 151) AS r(Id)", ids.columns);
+      expect(profile.count).toBe(150);
+      expect(profile.distinct).toBe(150);
     } finally {
       conn.close();
       db.dropFile("profile.csv");

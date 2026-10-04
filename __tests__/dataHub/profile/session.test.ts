@@ -5,6 +5,10 @@ import { getBlobByHash } from "@/lib/dataHub/storage/opfs";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { profileDataset } from "@/lib/dataHub/profile";
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
+import "@/lib/dataHub/formats";
+import { readFileSync } from "node:fs";
+import * as XLSX from "xlsx";
+import { tableFromArrays, tableToIPC } from "apache-arrow";
 
 vi.mock("@/lib/dataHub/engine", () => ({ createEngine: vi.fn() }));
 vi.mock("@/lib/dataHub/storage/opfs", () => ({ getBlobByHash: vi.fn() }));
@@ -21,6 +25,41 @@ beforeEach(() => {
 });
 
 describe("profile sessions", () => {
+  it("uses the exact imported table, retaining numeric-looking text and chosen headers", async () => {
+    getAsset.mockResolvedValue({ formatId: "xlsx", blob: { hash: "workbook" }, parsedTable: { hash: "chosen-sheet" } });
+    vi.mocked(getBlobByHash).mockResolvedValue(new File([JSON.stringify({ headers: ["postal_code", "measurement"], rows: [["001", 5.1], ["002", 4.9]] })], "parsed.json"));
+    const session = await openProfileSession("p1", version, true);
+    expect(getBlobByHash).toHaveBeenCalledWith("p1", "chosen-sheet");
+    const profiles = await profileDataset(session.source!);
+    expect(profiles[0].kind).toBe("categorical");
+    expect(session.sampleDf.columns[0].values).toEqual(["001", "002"]);
+    expect(profiles[1].numeric?.mean).toBe(5);
+  });
+  it("profiles database snapshots saved as migrated table payloads", async () => {
+    getAsset.mockResolvedValue({ formatId: "database", blob: { hash: "legacy-dataset-db" } });
+    vi.mocked(getBlobByHash).mockResolvedValue(new File([JSON.stringify({ headers: ["amount", "category"], rows: [[1, "A"], [2, "B"], [3, "A"]] })], "snapshot.json"));
+    const session = await openProfileSession("p1", version, true);
+    expect(session.sampleDf.rowCount).toBe(3);
+    expect((await profileDataset(session.source!))[0].numeric?.mean).toBe(2);
+  });
+  it.each(["xlsx", "arrow"])("profiles actual Iris observations imported as %s", async formatId => {
+    const lines = readFileSync("public/samples/iris.csv", "utf8").trim().split(/\r?\n/).map(line => line.split(","));
+    const headers = lines.shift()!;
+    const rows = lines.map(row => row.map((cell, i) => i < 4 ? Number(cell) : cell));
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([headers, ...rows]), "Iris");
+    const bytes = formatId === "xlsx" ? XLSX.write(book, { type: "buffer", bookType: "xlsx" }) : tableToIPC(tableFromArrays(Object.fromEntries(headers.map((header, i) => [header, rows.map(row => row[i])]))), "file");
+    getAsset.mockResolvedValue({ formatId, blob: { hash: "actual-iris" } });
+    vi.mocked(getBlobByHash).mockResolvedValue(new File([bytes], `iris.${formatId}`));
+    const session = await openProfileSession("p1", version, true);
+    const profile = await profileDataset(session.source!);
+    expect(session.sampleDf.rowCount).toBe(150);
+    expect(profile).toHaveLength(5);
+    expect(profile[0].numeric?.mean).toBeCloseTo(5.8433333333);
+    const duplicates = await readProfileIssueRows(session.source!, { kind: "duplicate-rows", count: 3 }, null);
+    expect(duplicates.columns.at(-1)?.values.reduce<number>((sum, count) => sum + Number(count) - 1, 0)).toBe(3);
+    expect(createEngine).not.toHaveBeenCalled();
+  });
   it("opens and profiles a small table without instantiating DuckDB", async () => {
     const session = await openProfileSession("p1", version, true);
     expect(session.source?.kind).toBe("js");

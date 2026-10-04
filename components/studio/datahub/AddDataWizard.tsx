@@ -30,10 +30,10 @@ import { hashBlob } from "@/lib/dataHub/storage/hash";
 import { findDatasetsByContentHash, type DuplicateDatasetMatch } from "@/lib/dataHub/store/findDuplicateDatasets";
 import { linkExistingBlobAsDataset } from "@/lib/dataHub/linkExistingContent";
 import { previewDelimitedFromFile, type DelimitedPreviewResult } from "@/lib/dataHub/parse/previewDelimited";
-import { detectTemplates } from "@/lib/dataHub/structure/detectTemplate";
+import { detectTemplates, type TemplateDetectionResult } from "@/lib/dataHub/structure/detectTemplate";
 import type { DroppedFile } from "@/lib/dataHub/dropEntries";
 import type { FolderIngestFile } from "@/lib/dataHub/ingestFolderDataset";
-import type { LoadedFile } from "@/lib/dataHub/types";
+import { INLINE_THRESHOLD_BYTES, type LoadedFile } from "@/lib/dataHub/types";
 import { cn } from "@/lib/utils";
 import { DropZone } from "./DropZone";
 import { KaggleSource, type KaggleAttachResult } from "./wizard/KaggleSource";
@@ -180,14 +180,14 @@ function inferPreviewType(values: (string | number)[], inferTypes: boolean): str
 
 export interface AddDataWizardProps {
   onClose: () => void;
-  addFile: (file: File, folder?: string, parseOverrides?: ParseOverrides) => Promise<{ loaded: LoadedFile | null; id: string }>;
+  addFile: (file: File, folder?: string, parseOverrides?: ParseOverrides) => Promise<{ loaded: LoadedFile | null; id: string; datasetIds?: string[] }>;
   addFolderDataset: (datasetName: string, files: FolderIngestFile[]) => Promise<{ datasetId: string } | null>;
   /** Runs a Hugging Face download/link as a background job; resolves with the dataset. */
   addHuggingFaceDataset: (input: HfImportJobInput) => Promise<{ datasetId: string } | null>;
   /** Imports a .dlway bundle (every dataset and version inside it). */
   importBundleFile: (file: File) => Promise<{ datasetIds: string[]; names: string[] } | null>;
   onOpenDatabasePanel: () => void;
-  onOpenStructureManager: (datasetId: string) => void;
+  onOpenStructureManager: (datasetId: string, detection?: TemplateDetectionResult) => void;
   onOpenDataset: (datasetId: string) => void;
   onNavigateToView?: (view: "dashboard" | "prepflow" | "model") => void;
   /** Opens straight on a source's Files step (the library's Kaggle / From URL entry points). */
@@ -230,9 +230,10 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
   const filesInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
 
+  const streamingDelimited = uploadRows.length === 1 && isDelimitedExt(uploadRows[0].name) && (uploadRows[0].file?.size ?? 0) > INLINE_THRESHOLD_BYTES;
   const currentParseOverrides = useMemo<ParseOverrides>(
-    () => ({ delimiter: parseDelimiter, hasHeaderRow: parseHasHeaderRow, inferTypes: parseInferTypes, quoteChar: parseQuoteChar, encoding: parseEncoding }),
-    [parseDelimiter, parseHasHeaderRow, parseInferTypes, parseQuoteChar, parseEncoding],
+    () => ({ delimiter: parseDelimiter, hasHeaderRow: streamingDelimited ? true : parseHasHeaderRow, inferTypes: streamingDelimited ? true : parseInferTypes, quoteChar: streamingDelimited ? '"' : parseQuoteChar, encoding: streamingDelimited ? "utf-8" : parseEncoding }),
+    [parseDelimiter, parseHasHeaderRow, parseInferTypes, parseQuoteChar, parseEncoding, streamingDelimited],
   );
   useEffect(() => saveParsePrefs(currentParseOverrides), [currentParseOverrides]);
 
@@ -247,15 +248,16 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
   const uploadFresh = useCallback(
     async (key: string, file: File, folderPath?: string, parseOverrides?: ParseOverrides, kaggleRef?: KaggleRef) => {
       updateRow(key, { status: "uploading" });
-      const { loaded, id } = await addFile(file, folderPath, parseOverrides);
+      const { loaded, id, datasetIds } = await addFile(file, folderPath, parseOverrides);
       if (loaded && id) {
         updateRow(key, { status: "done", datasetId: id });
-        setCreatedDatasets((prev) => [...prev, { id, name: loaded.name }]);
+        const importedIds = datasetIds ?? [id];
+        setCreatedDatasets((prev) => [...prev, ...importedIds.map(datasetId => ({ id: datasetId, name: useDatasetStore.getState().datasets[datasetId]?.name ?? loaded.name }))]);
         if (kaggleRef) {
-          await useDatasetStore
+          await Promise.all(importedIds.map(datasetId => useDatasetStore
             .getState()
-            .setDatasetKaggleOrigin(id, { ...kaggleRef, importedAt: Date.now() })
-            .catch(() => {});
+            .setDatasetKaggleOrigin(datasetId, { ...kaggleRef, importedAt: Date.now() })
+            .catch(() => {})));
         }
       } else {
         updateRow(key, { status: "error", errorMessage: "Import failed — the Jobs screen has the details." });
@@ -502,7 +504,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
         run: () => setStep(folderIngestPaths ? 3 : 4),
       };
     }
-    if (step === 3) return { label: "Open structure manager →", disabled: !folderDatasetId, run: () => folderDatasetId && onOpenStructureManager(folderDatasetId) };
+    if (step === 3) return { label: "Open structure manager →", disabled: !folderDatasetId, run: () => folderDatasetId && onOpenStructureManager(folderDatasetId, topDetection ?? undefined) };
     if (step === 4) return { label: createdDatasets.length === 1 ? "Open dataset →" : "Done", disabled: false, run: () => (createdDatasets.length === 1 ? onOpenDataset(createdDatasets[0].id) : onClose()) };
     return null;
   })();
@@ -614,7 +616,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
 
         {/* ── Step content ── */}
         <div className="flex min-w-0 flex-1 justify-center overflow-y-auto">
-          <div className={cn("flex w-full flex-col gap-[18px] px-5 pb-8 pt-[34px]", step === 2 && ((source === "kaggle" && kagglePanelOpen) || (source === "huggingface" && hfPanelOpen)) ? "max-w-[1000px]" : "max-w-[780px]")}>
+          <div className={cn("flex h-fit min-h-full w-full flex-col gap-[18px] px-5 pb-8 pt-[34px]", step === 2 && ((source === "kaggle" && kagglePanelOpen) || (source === "huggingface" && hfPanelOpen)) ? "max-w-[1000px]" : "max-w-[780px]")}>
             {step === 1 && (
               <>
                 <div className="flex flex-col gap-2">
@@ -841,6 +843,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
                         Reset to detected
                       </HubButton>
                     </div>
+                    {streamingDelimited && <Callout tone="neutral">Files over 2 MB use streaming: UTF-8, the first row as headers, double quotes and inferred types. You can change the delimiter.</Callout>}
                     <fieldset disabled={soleFileRow.status !== "pending-options"} className="flex flex-wrap items-end gap-[22px] rounded-xl border border-border bg-card/55 px-4 py-3.5 disabled:opacity-70">
                       <div className="flex flex-col gap-1.5">
                         <FieldLabel>delimiter</FieldLabel>
@@ -870,7 +873,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
                       </div>
                       <label className="flex flex-col gap-1.5">
                         <FieldLabel>quote</FieldLabel>
-                        <select value={parseQuoteChar ?? ""} onChange={(e) => setParseQuoteChar(e.target.value === "" ? null : e.target.value)} className={cn(hubSelectClass, "px-3 py-[5px] text-[11.5px]")}>
+                        <select disabled={streamingDelimited} value={currentParseOverrides.quoteChar ?? ""} onChange={(e) => setParseQuoteChar(e.target.value === "" ? null : e.target.value)} className={cn(hubSelectClass, "px-3 py-[5px] text-[11.5px]")}>
                           <option value={'"'}>&quot;</option>
                           <option value="'">&apos;</option>
                           <option value="">none</option>
@@ -878,7 +881,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
                       </label>
                       <label className="flex flex-col gap-1.5">
                         <FieldLabel>encoding</FieldLabel>
-                        <select value={parseEncoding} onChange={(e) => setParseEncoding(e.target.value)} className={cn(hubSelectClass, "px-3 py-[5px] text-[11.5px]")}>
+                        <select disabled={streamingDelimited} value={currentParseOverrides.encoding} onChange={(e) => setParseEncoding(e.target.value)} className={cn(hubSelectClass, "px-3 py-[5px] text-[11.5px]")}>
                           {ENCODING_OPTIONS.map((opt) => (
                             <option key={opt.value} value={opt.value}>
                               {opt.label}
@@ -888,7 +891,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
                       </label>
                       <label className="flex flex-col gap-1.5">
                         <FieldLabel>header row</FieldLabel>
-                        <select value={parseHasHeaderRow ? "1" : "0"} onChange={(e) => setParseHasHeaderRow(e.target.value === "1")} className={cn(hubSelectClass, "px-3 py-[5px] text-[11.5px]")}>
+                        <select disabled={streamingDelimited} value={currentParseOverrides.hasHeaderRow ? "1" : "0"} onChange={(e) => setParseHasHeaderRow(e.target.value === "1")} className={cn(hubSelectClass, "px-3 py-[5px] text-[11.5px]")}>
                           <option value="1">row 1</option>
                           <option value="0">none</option>
                         </select>
@@ -896,8 +899,8 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
                       <div className="flex flex-col gap-1.5">
                         <FieldLabel>infer types</FieldLabel>
                         <span className="flex items-center gap-2 py-[5px]">
-                          <Toggle checked={parseInferTypes} onChange={setParseInferTypes} label="Infer column types" />
-                          <span className="text-[11.5px] text-muted-foreground">{parseInferTypes ? "on" : "off"}</span>
+                          <Toggle disabled={streamingDelimited} checked={currentParseOverrides.inferTypes} onChange={setParseInferTypes} label="Infer column types" />
+                          <span className="text-[11.5px] text-muted-foreground">{currentParseOverrides.inferTypes ? "on" : "off"}</span>
                         </span>
                       </div>
                     </fieldset>
@@ -925,7 +928,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
                                 <span className="font-mono text-[9.5px] text-primary">
                                   {inferPreviewType(
                                     preview.rows.filter((_, ri) => !preview.rowErrors.some((e) => e.rowIndex === ri)).map((r) => r[ci] ?? ""),
-                                    parseInferTypes,
+                                    currentParseOverrides.inferTypes,
                                   )}
                                 </span>
                               </span>

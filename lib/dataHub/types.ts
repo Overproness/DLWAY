@@ -160,7 +160,10 @@ interface BaseDataSourceFields {
 /** Full row index stored alongside cursor datasets — one byte offset per row. */
 export interface RowIndex {
   offsets: number[];
-  totalRows: number;   // excluding header
+  /** Data rows. Older indices omitted headerRows and counted physical rows. */
+  totalRows: number;
+  headerRows?: 0 | 1;
+  delimiter?: string;
 }
 
 export const INLINE_THRESHOLD_BYTES = 2 * 1024 * 1024; // 2 MB

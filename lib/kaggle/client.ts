@@ -1,15 +1,13 @@
 // lib/kaggle/client.ts
 //
-// Minimal Kaggle API v1 client. Kaggle requires HTTP Basic auth (account
-// username + API key, from kaggle.com -> Settings -> Create New API Token)
-// on essentially every endpoint, including dataset search — there is no
-// anonymous browse mode. Reference: https://www.kaggle.com/docs/api
+// Kaggle API v1 client: current KGAT tokens use Bearer auth; legacy username/key
+// credentials still use HTTP Basic. Reference: https://www.kaggle.com/docs/api
 
 const KAGGLE_API_BASE = "https://www.kaggle.com/api/v1";
 const FETCH_TIMEOUT_MS = 15_000;
 
 export interface KaggleCredentialInput {
-  username: string;
+  username?: string | null;
   key: string;
 }
 
@@ -36,6 +34,7 @@ export interface KaggleDatasetFile {
 
 export interface KaggleDatasetDetail extends KaggleDatasetSummary {
   files: KaggleDatasetFile[];
+  filesTruncated?: boolean;
   description: string | null;
   /** Kaggle's own monotonically-increasing version number for the dataset. `/datasets/view`
    *  returns this; `/datasets/list` (search) does not. Used to detect "a newer version exists
@@ -44,6 +43,8 @@ export interface KaggleDatasetDetail extends KaggleDatasetSummary {
 }
 
 function authHeader(cred: KaggleCredentialInput): string {
+  if (cred.key.startsWith("KGAT_")) return `Bearer ${cred.key}`;
+  if (!cred.username?.trim()) throw new Error("A Kaggle username is required for a legacy API key.");
   return `Basic ${Buffer.from(`${cred.username}:${cred.key}`).toString("base64")}`;
 }
 
@@ -152,16 +153,35 @@ export async function getKaggleDatasetDetail(
     throw new Error(`Kaggle dataset lookup failed: ${res.status} ${res.statusText}`);
   }
   const raw = (await res.json()) as Record<string, unknown>;
-  const files = Array.isArray(raw.files)
+  let files = Array.isArray(raw.files)
     ? (raw.files as Record<string, unknown>[]).map((f) => ({
         name: String(f.name ?? ""),
         totalBytes: Number(f.totalBytes ?? 0),
         description: (f.description as string | null) ?? null,
       }))
     : [];
+  let filesTruncated = false;
+  // /view currently returns an empty files array for real datasets. The file
+  // catalogue has its own endpoint and continuation token.
+  if (!files.length) {
+    let pageToken = "";
+    for (let page = 0; page < 10; page++) {
+      const params = new URLSearchParams({ pageSize: "200" });
+      if (pageToken) params.set("pageToken", pageToken);
+      const listed = await kaggleFetch(cred, `/datasets/list/${ownerSlug}/${datasetSlug}?${params}`);
+      if (!listed.ok) throw new Error(`Kaggle file lookup failed: ${listed.status} ${listed.statusText}`);
+      const catalogue = await listed.json() as { datasetFiles?: Record<string, unknown>[]; nextPageToken?: string; errorMessage?: string };
+      if (catalogue.errorMessage) throw new Error(catalogue.errorMessage);
+      files = files.concat((catalogue.datasetFiles ?? []).map(file => ({ name: String(file.name ?? ""), totalBytes: Number(file.totalBytes ?? 0), description: typeof file.description === "string" ? file.description : null })));
+      pageToken = catalogue.nextPageToken ?? "";
+      if (!pageToken) break;
+      if (page === 9) filesTruncated = true;
+    }
+  }
   return {
     ...toSummary({ ...raw, ref: `${ownerSlug}/${datasetSlug}` }),
     files,
+    filesTruncated,
     description: (raw.description as string | null) ?? null,
     currentVersionNumber: raw.currentVersionNumber != null ? Number(raw.currentVersionNumber) : null,
   };

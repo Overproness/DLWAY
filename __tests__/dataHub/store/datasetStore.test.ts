@@ -178,6 +178,62 @@ describe("lib/dataHub/store/datasetStore.ts", () => {
     };
   }
 
+  it("imports content as v1 and preserves it when a genuine edit creates v2", async () => {
+    const { projectStore, useDatasetStore } = await freshStores();
+    await projectStore.initProjectStore();
+    projectStore.setActiveProjectId("proj-1");
+    await useDatasetStore.getState().load("proj-1");
+    const initial = { ...csvVersionInput(150), createdBy: "import" as const, label: "Original file" };
+    const dataset = await useDatasetStore.getState().addDataset({ name: "iris.csv", kind: "tabular", origin: "data_hub", initialVersion: initial });
+    await useDatasetStore.getState().load("proj-1");
+    const v1 = useDatasetStore.getState().versions[dataset.currentVersionId];
+    expect(v1.versionNumber).toBe(1);
+    expect(v1.createdBy).toBe("import");
+    expect(v1.label).toBe("Original file");
+    expect(v1.parentVersionId).toBeNull();
+    expect(v1.stats.rowCount).toBe(150);
+    expect(await useDatasetStore.getState().getAsset(v1.treeId, "data.csv")).toMatchObject({ blob: { hash: "sha256-150" } });
+    expect((await useDatasetStore.getState().loadVersionHistory(dataset.id))).toHaveLength(1);
+    const v2 = await useDatasetStore.getState().addVersion(dataset.id, csvVersionInput(100));
+    expect(v2.versionNumber).toBe(2);
+    expect(v2.parentVersionId).toBe(v1.id);
+    expect(useDatasetStore.getState().versions[v1.id].stats.rowCount).toBe(150);
+    expect(projectStore.getAsset(v1.id, "proj-1")?.inputs).toEqual([dataset.id]);
+    expect(projectStore.getAsset(v2.id, "proj-1")?.inputs).toEqual([v1.id]);
+  });
+
+  it("keeps different parse results of the same raw file in separate immutable trees", async () => {
+    const { projectStore, useDatasetStore } = await freshStores();
+    await projectStore.initProjectStore();
+    projectStore.setActiveProjectId("proj-1");
+    await useDatasetStore.getState().load("proj-1");
+    const initial = csvVersionInput(150);
+    const datasets = [];
+    for (const parsedHash of ["sheet-one", "sheet-two"]) {
+      datasets.push(await useDatasetStore.getState().addDataset({ name: parsedHash, kind: "tabular", origin: "data_hub", initialVersion: { ...initial, assets: [{ ...initial.assets[0], parsedTable: { hash: parsedHash, size: 50 } }] } }));
+    }
+    const versions = datasets.map(dataset => useDatasetStore.getState().versions[dataset.currentVersionId]);
+    expect(versions[0].treeId).not.toBe(versions[1].treeId);
+    expect((await useDatasetStore.getState().getAsset(versions[0].treeId, "data.csv"))?.parsedTable?.hash).toBe("sheet-one");
+  });
+
+  it("rolls back a failed initial tree write without leaving a dataset or version", async () => {
+    const { projectStore, useDatasetStore } = await freshStores();
+    await projectStore.initProjectStore();
+    projectStore.setActiveProjectId("proj-1");
+    await useDatasetStore.getState().load("proj-1");
+    const { openStudioDb } = await import("../../../lib/idb/schema");
+    const db = await openStudioDb();
+    const original = csvVersionInput(150);
+    // Invalid IndexedDB key fails the tree request after dataset/version requests are queued.
+    const invalid = { ...original, assets: [{ ...original.assets[0], path: undefined as unknown as string }] };
+    await expect(useDatasetStore.getState().addDataset({ name: "broken", kind: "tabular", origin: "data_hub", initialVersion: invalid })).rejects.toThrow();
+    const { getAll } = await import("../../../lib/idb/db");
+    expect(await getAll(db, "datasets")).toHaveLength(0);
+    expect(await getAll(db, "versions")).toHaveLength(0);
+    expect(useDatasetStore.getState().datasetOrder).toEqual([]);
+  });
+
   it("addVersion still works when the in-memory store has been emptied or replaced (overlapping reloads)", async () => {
     const { projectStore, useDatasetStore } = await freshStores();
     await projectStore.initProjectStore();
@@ -367,6 +423,7 @@ describe("lib/dataHub/store/datasetStore.ts", () => {
     expect(useDatasetStore.getState().datasets[dataset.id].name).toBe("New Name");
     const asset = projectStore.getAsset(dataset.id, "proj-1");
     expect(asset?.name).toBe("New Name");
+    expect(projectStore.getAsset(dataset.currentVersionId, "proj-1")?.name).toBe("New Name — v1");
     expect(asset?.metadata.currentVersionId).toBe(dataset.currentVersionId); // untouched by the rename
   });
 

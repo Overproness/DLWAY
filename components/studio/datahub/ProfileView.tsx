@@ -266,6 +266,7 @@ export function ProfileView({
   const tabCrumb = activeTab === "versions" ? "Versions" : activeTab === "lineage" ? "Lineage" : null;
   const showSummary = !tabCrumb;
   const rowCount = version.stats.rowCount ?? profiles?.[0]?.count ?? null;
+  const liveDatabase = !!version.databaseRef && version.databaseRef.mode !== "snapshot";
   const sortedHistory = [...versionHistory].sort((a, b) => b.versionNumber - a.versionNumber);
   const qualityDelta = qualityPct !== null && previousQuality ? qualityPct - previousQuality.value : null;
 
@@ -344,7 +345,7 @@ export function ProfileView({
             )}
           </span>
           <span className="h-[30px] w-px bg-border" />
-          {rowCount !== null && <StripTag>{formatCompact(rowCount)} rows</StripTag>}
+          {rowCount !== null && <StripTag>{formatCompact(rowCount)} {liveDatabase ? "preview rows" : "rows"}</StripTag>}
           <StripTag>{version.stats.columnCount ?? profiles?.length ?? "—"} columns</StripTag>
           <StripTag>{formatBytes(version.stats.totalBytes)}</StripTag>
           {qualityPct !== null && qualityPct < 100 && <StripTag warn>{formatPercent(100 - qualityPct)} missing</StripTag>}
@@ -466,6 +467,14 @@ export function ProfileView({
         </CenterMessage>
       ) : (
         <>
+          {version.databaseRef?.snapshotTruncated && (
+            <div className="shrink-0 border-b border-border/70 px-[18px] py-2.5"><Callout tone="warn">This snapshot contains the first 25,000 source rows. It is a partial copy.</Callout></div>
+          )}
+          {liveDatabase && (
+            <div className="shrink-0 border-b border-border/70 px-[18px] py-2.5">
+              <Callout tone="neutral">This profile describes the saved preview{version.databaseRef?.rowCountEstimate != null ? ` of approximately ${version.databaseRef.rowCountEstimate.toLocaleString()} source rows` : ""}. Import a snapshot in Connections to profile or transform a complete copy.</Callout>
+            </div>
+          )}
           {duplicateRowsIssue && (
             <div className="shrink-0 border-b border-border/70 px-[18px] py-2.5">
               <Callout

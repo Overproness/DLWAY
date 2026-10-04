@@ -100,14 +100,13 @@ async function createLiveDataset(ctx: JobContext, input: HfImportJobInput): Prom
     rowCount: rows ?? undefined,
     addedAt: Date.now(),
   };
-  const dataset = await store.addDataset({ name: input.datasetName, kind: "tabular", origin: "huggingface" });
-  await store.addVersion(dataset.id, {
+  const dataset = await store.addDataset({ name: input.datasetName, kind: "tabular", origin: "huggingface", initialVersion: {
     createdBy: "import",
     assets: [asset],
     primaryAssetPath: path,
     stats: { fileCount: input.files.length, totalBytes, rowCount: rows, columnCount: null },
     label: "linked to Hugging Face",
-  });
+  } });
   await store.setDatasetHuggingFaceOrigin(
     dataset.id,
     hfRefFor(

@@ -1,7 +1,7 @@
 import { createEngine } from "../engine";
+import { withScopedFiles } from "../engine/scopedFiles";
 import { quoteIdent } from "../engine/sql";
-import { getFormat } from "../formats/registry";
-import { getBlobByHash } from "../storage/opfs";
+import { readableTable, resolveAssetFile } from "../engine/readableTable";
 import { useDatasetStore } from "../store/datasetStore";
 import { engineResultToDataFrame } from "../transform/loadDatasetSource";
 import type { DatasetVersion } from "../model/types";
@@ -29,15 +29,14 @@ export async function openProfileSession(
   if (!version.primaryAssetPath) throw new Error("This dataset has no single table to profile. Open it in Structure.");
   const asset = await useDatasetStore.getState().getAsset(version.treeId, version.primaryAssetPath);
   if (!asset) throw new Error("Dataset asset not found.");
-  const file = asset.blob ? await getBlobByHash(projectId, asset.blob.hash) : null;
+  const stored = asset.remote ? null : await resolveAssetFile(projectId, asset);
+  const file = stored?.file ?? null;
   signal?.throwIfAborted();
   if (file && !asset.remote) {
-    const local = await loadLocalTable(file, asset.formatId);
+    const local = await loadLocalTable(file, stored!.formatId);
     signal?.throwIfAborted();
     if (local && (!full || local.source)) return { ...local, close: async () => {} };
   }
-  const reader = getFormat(asset.parquet ? "parquet" : asset.formatId)?.duckdbReader;
-  if (!reader) throw new Error("This file's format cannot be profiled directly.");
   let engine: EngineHandle | null = null;
   const name = `profile-${crypto.randomUUID()}`;
   const tableName = `${name}-table`;
@@ -49,17 +48,19 @@ export async function openProfileSession(
     await engine.close().catch(() => {});
   };
   try {
-    engine = await createEngine();
+    engine = withScopedFiles(await createEngine());
     signal?.throwIfAborted();
     let tableSql: string;
     if (asset.remote) {
       const [{ registerRemoteParquet }, { getHfToken }] = await Promise.all([import("@/lib/huggingface/remoteSource"), import("@/lib/huggingface/token")]);
       tableSql = await registerRemoteParquet(engine, asset.remote, name, { token: await getHfToken(), signal });
     } else {
-      const readable = asset.parquet ? await getBlobByHash(projectId, asset.parquet.hash) : file;
+      const readable = file;
       if (!readable) throw new Error("Dataset file could not be resolved.");
-      await engine.registerFile(name, readable);
-      tableSql = reader(name);
+      const resolved = await readableTable(readable, stored!.formatId);
+      if (!resolved) throw new Error("This file has no table to profile. Open it in Structure.");
+      await engine.registerFile(name, resolved.file);
+      tableSql = resolved.reader(name);
       // Reuse parsed text for repeated analysis queries, bounded to avoid buffering big files.
       if (full && !asset.parquet && readable.size <= 8 * 1024 * 1024) {
         await engine.query(`CREATE TEMP TABLE ${quoteIdent(tableName)} AS SELECT * FROM ${tableSql}`);

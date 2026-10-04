@@ -96,6 +96,26 @@ function tokenize(text: string): Token[] {
       tokens.push({ kind: "num", value: text.slice(start, i), pos: start });
       continue;
     }
+    // Backticks quote dataset/column names containing spaces, dots or punctuation.
+    // Doubled backticks escape a backtick inside the name.
+    if (c === "`") {
+      const start = i++;
+      let value = "";
+      let closed = false;
+      while (i < n) {
+        if (text[i] === "`") {
+          if (text[i + 1] === "`") { value += "`"; i += 2; continue; }
+          i++;
+          closed = true;
+          break;
+        }
+        value += text[i++];
+      }
+      if (!closed) throw new FormulaSyntaxError(`Unterminated quoted name starting at position ${start}`, start);
+      if (!value) throw new FormulaSyntaxError("A quoted name cannot be empty", start);
+      tokens.push({ kind: "ident", value, pos: start });
+      continue;
+    }
     if (c === '"' || c === "'") {
       const quote = c;
       const start = i;

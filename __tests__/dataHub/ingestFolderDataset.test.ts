@@ -48,6 +48,8 @@ describe("lib/dataHub/ingestFolderDataset.ts", () => {
     expect(dataset.origin).toBe("data_hub");
 
     const version = useDatasetStore.getState().versions[dataset.currentVersionId];
+    expect(dataset.versionCount).toBe(1);
+    expect(version.versionNumber).toBe(1);
     expect(version.primaryAssetPath).toBeNull();
     expect(version.stats).toEqual({ fileCount: 3, totalBytes: 4 + 4 + 7, rowCount: 3, columnCount: null });
 

@@ -13,6 +13,7 @@ import type { SplitConfig } from "@/lib/dataHub/structure/splits";
 import type { ExtractedColumn } from "@/lib/dataHub/structure/manifest";
 import type { DatasetMLSchema } from "@/lib/dataHub/schema/mlSchema";
 import type { DatasetConstraints } from "@/lib/dataHub/schema/constraints";
+import type { TableRef } from "@/lib/database/types";
 
 /** "sha256-<64 hex>" for small blobs (single-shot digest), "mrkl-<64 hex>" for large blobs
  *  (chunk-merkle-hashed while streaming — see lib/dataHub/storage/hash.ts, chunk 3). */
@@ -66,6 +67,9 @@ export interface DatasetAsset {
   remote?: RemoteParquetRef;
   /** Set once the asset has been converted to Parquet (chunk 5). Reads prefer this. */
   parquet?: BlobRef;
+  /** Exact imported table, including parse settings and selected sheet/table.
+   * Raw bytes remain available for download and deduplication. */
+  parsedTable?: BlobRef;
   /** Only for line-cursor assets that were NOT Parquet-converted. */
   rowIndex?: BlobRef;
   /** Column names, always available for a tabular asset even when `schema` (the richer,
@@ -124,11 +128,18 @@ export interface DatasetVersion {
     /** Kaggle's licence name at import time; null when Kaggle listed none. */
     licenseName?: string | null;
   };
-  /** Provenance for a database-imported table (origin === "database") — which connection and
-   *  table it came from, for a library badge. Not used for behavior: the live query-backed
-   *  DataSource (its ephemeral 15-min token, sourceKind/queryBacked fields) is owned entirely by
-   *  DataHub.tsx's own in-memory registry push, not reconstructed from this. */
-  databaseRef?: { connectionId: string; engine: string; table: string };
+  /** Database provenance and the complete table binding. Live imports reconnect after
+   * a reload using the saved connection; short-lived tokens are never persisted. */
+  databaseRef?: {
+    connectionId: string;
+    engine: string;
+    table: string;
+    tableRef?: TableRef;
+    mode?: "live" | "snapshot";
+    rowCountEstimate?: number | null;
+    snapshotTruncated?: boolean;
+    snapshotConsistency?: "key" | "offset";
+  };
   /** Provenance for a Hugging Face dataset (origin === "huggingface"). `revision` is the repo
    *  commit at import time; "Check for updates" compares the Hub's current sha against it. */
   hfRef?: {
@@ -260,6 +271,13 @@ export function computeTreeId(entries: { path: string; blobHash: ContentHash | n
   const sorted = [...entries].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const serialized = sorted.map((e) => `${e.path}:${e.blobHash ?? ""}`).join("\n");
   return `tree-${fnv1a(serialized)}`;
+}
+
+export function assetTreeEntries(assets: DatasetAsset[]): { path: string; blobHash: ContentHash | null }[] {
+  return assets.flatMap(asset => [
+    { path: asset.path, blobHash: asset.blob?.hash ?? asset.remote?.key ?? null },
+    ...(asset.parsedTable ? [{ path: `${asset.path}\u0000parsed`, blobHash: asset.parsedTable.hash }] : []),
+  ]);
 }
 
 /** Small, fast, non-cryptographic string hash (FNV-1a, 32-bit) — sufficient for a tree-sharing

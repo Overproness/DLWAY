@@ -17,9 +17,9 @@
 // strict downgrade for that id. Every other source takes the fresh value unchanged (a real file
 // edit/delete still propagates normally), and ordering + activeId come from `next` as before.
 //
-// On a page reload the current registry starts empty, so nothing is preserved and a DB import
-// falls back to the preview-only reconstruction — the same pre-existing "the token is dead after
-// a reload" behavior, unchanged. A proper reconnect flow is separate, still-open work.
+// New live imports reconnect from their saved table reference. Older imports
+// remain query-backed without a token; preserve an existing authenticated binding
+// while it is available, instead of replacing it with that incomplete reconstruction.
 
 import type { DataRegistry, DataSource } from "@/lib/dataHub/types";
 
@@ -32,7 +32,7 @@ export function mergeDataRegistry(current: DataRegistry, next: DataRegistry): Da
 
   const sources = next.sources.map((fresh) => {
     const existing = currentById.get(fresh.id);
-    if (isQueryBacked(existing) && !isQueryBacked(fresh)) return existing!;
+    if (isQueryBacked(existing) && (!isQueryBacked(fresh) || (!!existing?.databaseToken && !fresh.databaseToken))) return existing!;
     return fresh;
   });
 

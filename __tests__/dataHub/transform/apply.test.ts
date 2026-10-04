@@ -318,7 +318,7 @@ describe("executeRecipe — join/union SQL folding (compileStepsWithMultiInput)"
     const result = await executeRecipe({
       pipeline: pipeline([{
         id: "s1", transformId: "union", enabled: true,
-        params: { secondaryDatasetId: "ds2", columnAlignment: "by_name", schemaMismatchStrategy: "fill_null" },
+        params: { secondaryDatasetId: "ds2", columnAlignment: "by_name", schemaMismatchStrategy: "fill_null", columnMappings: "{}" },
       }]),
       engine,
       projectId: "proj1",

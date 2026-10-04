@@ -133,7 +133,9 @@ export async function profileTableSql(
     const numeric = isNumericType(c.type);
     nextOffset += numeric ? 7 : 2;
     const stats = numeric ? `, min(${ident}) AS "lo${i}", max(${ident}) AS "hi${i}", avg(${ident}) AS "mean${i}", stddev_pop(${ident}) AS "std${i}", quantile_cont(${ident}, 0.5) AS "median${i}"` : "";
-    return `count(${ident}) AS "n${i}", approx_count_distinct(${ident}) AS "d${i}"${stats}`;
+    // The UI presents this as an exact count. HyperLogLog can overestimate even a
+    // 150-row Iris ID column (156), hiding uniqueness and inventing extra values.
+    return `count(${ident}) AS "n${i}", count(DISTINCT ${ident}) AS "d${i}"${stats}`;
   });
   const aggResult = await engine.query(`SELECT count(*) AS "total", ${perColumnExprs.join(", ")} FROM ${tableSql}`);
   const row = aggResult.rows[0] ?? [];

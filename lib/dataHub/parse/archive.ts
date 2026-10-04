@@ -23,6 +23,53 @@ export const MAX_ARCHIVE_ENTRIES = 50_000;
 
 export class ArchiveLimitError extends Error {}
 
+/** Some writers use per-entry ZIP64 sizes even when the archive has a normal
+ * end record (including Kaggle). fflate only enables those sizes for a ZIP64
+ * end record. Normalize representable central-directory fields before its
+ * filter sees them; retain sentinel values for genuinely oversized entries. */
+function normalizeZip64Entries(buffer: Uint8Array): Uint8Array {
+  const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+  let end = buffer.length - 22;
+  const earliest = Math.max(0, end - 65535);
+  for (; end >= earliest; end--) {
+    if (view.getUint32(end, true) === 0x06054b50 && end + 22 + view.getUint16(end + 20, true) === buffer.length) break;
+  }
+  if (end < earliest) return buffer; // Let the ZIP reader report a malformed archive.
+  let pos = view.getUint32(end + 16, true);
+  const count = view.getUint16(end + 10, true);
+  if (pos === 0xffffffff || count === 0xffff) return buffer; // Global ZIP64 is already supported.
+  let copy: Uint8Array | undefined;
+  for (let i = 0; i < count; i++) {
+    if (pos + 46 > end || view.getUint32(pos, true) !== 0x02014b50) throw new Error("Invalid ZIP central directory.");
+    const nameLength = view.getUint16(pos + 28, true);
+    const extraLength = view.getUint16(pos + 30, true);
+    const extraStart = pos + 46 + nameLength;
+    const next = extraStart + extraLength + view.getUint16(pos + 32, true);
+    if (next > end) throw new Error("Invalid ZIP entry length.");
+    const offsets = [24, 20, 42].filter(offset => view.getUint32(pos + offset, true) === 0xffffffff);
+    if (offsets.length) {
+      for (let extra = extraStart; extra + 4 <= extraStart + extraLength;) {
+        const length = view.getUint16(extra + 2, true);
+        if (extra + 4 + length > extraStart + extraLength) throw new Error("Invalid ZIP extra field.");
+        if (view.getUint16(extra, true) === 1) {
+          if (length < offsets.length * 8) throw new Error("Invalid ZIP64 sizes.");
+          offsets.forEach((offset, index) => {
+            const size = view.getBigUint64(extra + 4 + index * 8, true);
+            if (size < BigInt(0xffffffff)) {
+              copy ??= Uint8Array.from(buffer);
+              new DataView(copy.buffer).setUint32(pos + offset, Number(size), true);
+            }
+          });
+          break;
+        }
+        extra += 4 + length;
+      }
+    }
+    pos = next;
+  }
+  return copy ?? buffer;
+}
+
 /** Streams the ZIP central directory to enforce caps before fully decompressing any entry that
  *  would exceed them.
  *
@@ -59,7 +106,7 @@ export function extractZip(
     };
 
     const terminate = unzip(
-      buffer,
+      normalizeZip64Entries(buffer),
       {
         filter(file) {
           if (file.name.endsWith("/")) return false; // directory entries

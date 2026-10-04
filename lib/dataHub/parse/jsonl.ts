@@ -9,7 +9,7 @@ function coerceValue(value: unknown): DataHubCell {
   if (typeof value === "number") return value;
   if (typeof value === "string") {
     const n = Number(value);
-    return value.trim() !== "" && !Number.isNaN(n) ? n : value;
+    return value.trim() !== "" && Number.isFinite(n) && (!Number.isInteger(n) || Number.isSafeInteger(n)) ? n : value;
   }
   if (typeof value === "boolean") return value ? "true" : "false";
   if (value == null) return "";

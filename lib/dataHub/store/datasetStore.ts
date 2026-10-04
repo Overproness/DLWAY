@@ -16,7 +16,8 @@ import { clearBlobReferences, gcProject } from "../storage/opfs";
 import { get as idbGet, getAll as idbGetAll, getAllByIndex, put as idbPut, bulkPut as idbBulkPut, del as idbDel, bulkDelete as idbBulkDelete, txDone } from "@/lib/idb/db";
 import { getProjectAssets, upsertAsset, recordLineage, removeAsset as removeProjectAsset, archiveAsset, getAsset as getProjectAsset } from "@/lib/project-store";
 import { migrateLegacyAsset } from "../model/migrate";
-import { computeTreeId } from "../model/types";
+import { assetTreeEntries, computeTreeId } from "../model/types";
+import { assetBlobRefs } from "../bundle/format";
 import type { Dataset, DatasetVersion, DatasetAsset, DatasetVersionStats, StructureMapping } from "../model/types";
 import type { DatasetMLSchema } from "../schema/mlSchema";
 import type { DatasetConstraints } from "../schema/constraints";
@@ -72,6 +73,9 @@ export interface NewDatasetInput {
    *  with the dataset's own row — setMLSchema() can't be used right after creation, since it does
    *  nothing while the in-memory store is mid-reload. */
   mlSchema?: DatasetMLSchema;
+  /** Content present at creation is v1, committed with the dataset and tree. Omit only when
+   *  deliberately creating an empty dataset (for example, a reserved pipeline output). */
+  initialVersion?: Omit<NewVersionInput, "parentVersionId">;
 }
 
 export interface NewVersionInput {
@@ -357,6 +361,8 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
     const datasetId = input.id ?? newId("dataset");
     const versionId = newId("dsv");
     const now = Date.now();
+    const initial = input.initialVersion;
+    const treeId = computeTreeId(assetTreeEntries(initial?.assets ?? []));
 
     const version: DatasetVersion = {
       id: versionId,
@@ -364,11 +370,14 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
       projectId,
       versionNumber: 1,
       createdAt: now,
-      createdBy: "import",
+      createdBy: initial?.createdBy ?? "import",
       parentVersionId: null,
-      treeId: computeTreeId([]),
-      stats: { fileCount: 0, totalBytes: 0, rowCount: null, columnCount: null },
-      primaryAssetPath: null,
+      treeId,
+      stats: initial?.stats ?? { fileCount: 0, totalBytes: 0, rowCount: null, columnCount: null },
+      primaryAssetPath: initial?.primaryAssetPath ?? null,
+      schema: initial?.schema,
+      recipeRef: initial?.recipeRef,
+      label: initial?.label,
       status: "ready",
     };
 
@@ -389,8 +398,20 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
 
     // IndexedDB first: the asset writes below fire project-change events, and the reloads those
     // start must find this dataset.
-    await idbPut(db, "datasets", dataset);
-    await idbPut(db, "versions", version);
+    const tx = db.transaction(["datasets", "versions", "trees"], "readwrite");
+    const committed = txDone(tx);
+    try {
+      tx.objectStore("datasets").add(dataset);
+      tx.objectStore("versions").add(version);
+      for (const asset of initial?.assets ?? []) tx.objectStore("trees").put({ ...asset, treeId });
+      await committed;
+    } catch (error) {
+      // A synchronous DataError/DataCloneError does not abort an IndexedDB transaction itself.
+      // Explicitly abort so queued dataset/version writes cannot become an incomplete import.
+      try { tx.abort(); } catch { /* already aborted or finished */ }
+      await committed.catch(() => {});
+      throw error;
+    }
     mutationCount++;
 
     // The project this dataset was stamped with — never whatever project happens to be active by
@@ -440,7 +461,7 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
     const now = Date.now();
     // A remote (query-in-place) asset has no blob; its remote key stands in so two different
     // remote datasets with the same file name never share a tree.
-    const treeId = computeTreeId(input.assets.map((a) => ({ path: a.path, blobHash: a.blob?.hash ?? a.remote?.key ?? null })));
+    const treeId = computeTreeId(assetTreeEntries(input.assets));
     const assetsWithTree = input.assets.map((a) => ({ ...a, treeId }));
 
     // The dataset row is read from IndexedDB inside the same transaction that writes the new
@@ -546,7 +567,12 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
     // metadata: {} is a no-op merge (upsertAsset spreads existing metadata under new keys) —
     // this only updates the top-level ProjectAsset.name, which dataSourceFromAsset's legacy
     // reconstruction also reads directly, so a rename here is visible on the old read path too.
-    upsertAsset({ id, type: "dataSource", name, module: "dataHub", status: "ready", metadata: {} });
+    upsertAsset({ id, type: "dataSource", name, module: "dataHub", status: "ready", metadata: {} }, existing.projectId);
+    for (const asset of getProjectAssets(existing.projectId)) {
+      if (asset.type === "datasetVersion" && asset.metadata.datasetId === id) {
+        upsertAsset({ id: asset.id, type: asset.type, name: `${name} — v${asset.metadata.versionNumber}`, module: asset.module, status: asset.status, metadata: {} }, existing.projectId);
+      }
+    }
     set((state) => ({ datasets: { ...state.datasets, [id]: updated } }));
   },
 
@@ -908,7 +934,7 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
     const goneHashes = new Set<string>();
     for (const treeId of goneTrees) {
       const rows = await idbGetAll<DatasetAsset>(db, "trees", IDBKeyRange.bound([treeId, ""], [treeId, "￿"]));
-      for (const row of rows) if (row.blob?.hash) goneHashes.add(row.blob.hash);
+      for (const row of rows) for (const ref of assetBlobRefs(row)) goneHashes.add(ref.hash);
       await idbBulkDelete(db, "trees", rows.map((r) => [r.treeId, r.path]));
     }
 
@@ -916,9 +942,10 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
 
     // Bytes go only when no remaining file list points at them. Files kept under a legacy shared key are not this store's to delete.
     let freedBytes = 0;
+    const remainingHashes = new Set((await idbGetAll<DatasetAsset>(db, "trees")).flatMap(asset => assetBlobRefs(asset).map(ref => ref.hash)));
     for (const hash of goneHashes) {
       if (hash.startsWith("legacy-")) continue;
-      if ((await getAllByIndex<DatasetAsset>(db, "trees", "by_hash", hash)).length > 0) continue;
+      if (remainingHashes.has(hash)) continue;
       const row = await idbGet<{ size?: number }>(db, "blobs", [projectId, hash]);
       freedBytes += row?.size ?? 0;
       await clearBlobReferences(projectId, hash);
