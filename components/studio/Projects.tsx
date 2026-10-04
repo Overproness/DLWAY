@@ -35,6 +35,7 @@ import {
   type StudioProject,
 } from "@/lib/project-store";
 import { TEMPLATES } from "@/components/studio/CodeEditor";
+import { confirmLeaveProject } from "@/lib/pipelines/runtime/projectSwitchGuard";
 
 function assetSummary(project: StudioProject | null) {
   const assets = Object.values(project?.assets || {}).filter((a) => a.status !== "archived");
@@ -87,7 +88,14 @@ export function ProjectsView({
     return map;
   }, [projects]);
 
-  const openProject = (id: string) => {
+  /** Switching to another project stops a pipeline running in this one — ask first (not when it is the same project). */
+  const mayLeaveForProject = async (id?: string) => {
+    const open = getActiveProjectId();
+    return !open || open === id || (await confirmLeaveProject(open));
+  };
+
+  const openProject = async (id: string) => {
+    if (!(await mayLeaveForProject(id))) return;
     window.dispatchEvent(
       new CustomEvent("studio:openProject", { detail: { projectId: id } }),
     );
@@ -118,6 +126,8 @@ export function ProjectsView({
     const target = deleteTarget;
     if (!target?.id) return;
     setDeleteTarget(null);
+    // Deleting the open project closes it, which stops a pipeline running in it.
+    if (target.id === getActiveProjectId() && !(await confirmLeaveProject(target.id))) return;
     await deleteProject(target.id);
     window.dispatchEvent(
       new CustomEvent("studio:projectDeleted", {
@@ -127,7 +137,8 @@ export function ProjectsView({
     toast.info(`Deleted "${target.projectName}"`);
   };
 
-  const createFromTemplate = (key: keyof typeof TEMPLATES) => {
+  const createFromTemplate = async (key: keyof typeof TEMPLATES) => {
+    if (!(await mayLeaveForProject())) return;
     const name = newName.trim() || "my-project";
     window.dispatchEvent(
       new CustomEvent("studio:newProjectFromTemplate", {
@@ -358,6 +369,11 @@ export function ProjectsView({
               />
             </div>
             <div className="grid grid-cols-2 gap-2.5">
+              <button className="flex items-center gap-2.5 p-3 rounded-lg border border-studio-border bg-studio-panel hover:border-primary/50 text-left" onClick={async () => {
+                await createFromTemplate('empty');
+                const { requestOpenView } = await import('@/lib/studioNavigation');
+                requestOpenView({ view: 'research' });
+              }}><FileCode2 className="h-5 w-5 text-primary" /><span className="text-sm font-medium">From research papers</span></button>
               {Object.entries(TEMPLATES).map(([key, tpl]) => (
                 <button
                   key={key}

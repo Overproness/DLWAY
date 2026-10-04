@@ -259,3 +259,57 @@ describe("a published pipeline whose model graph changed since", () => {
     expect(await env.revisionStore.hasPinnedDrift(definition)).toBe(true);
   });
 });
+
+describe("listPinnedDrift", () => {
+  beforeEach(() => {
+    installLocalStorageShim();
+    installOpfsShim();
+  });
+  afterEach(() => {
+    uninstallLocalStorageShim();
+    uninstallOpfsShim();
+  });
+
+  async function revisionFor(env: Env, assetId: string) {
+    const revision = await env.revisionStore.publishRevision({ projectId: "proj-1", name: "p", nodes: [trainNode(assetId)], edges: [], requiredCapabilities: ["manualExecution"] });
+    return revision;
+  }
+
+  it("names the asset that changed, with the graph as pinned and as it is now, and the steps that read it", async () => {
+    const env = await freshEnv();
+    const graph = saveModelGraph(env, graphV1);
+    const revision = await revisionFor(env, graph.id);
+    expect(await env.pinned.listPinnedDrift("proj-1", revision.nodes, revision.dependencySnapshots)).toEqual([]);
+
+    saveModelGraph(env, graphV2, graph.id);
+    const drift = await env.pinned.listPinnedDrift("proj-1", revision.nodes, revision.dependencySnapshots);
+    expect(drift).toEqual([{ assetId: graph.id, assetName: "my-model", nodeIds: ["train"], state: "changed", pinned: graphV1, current: graphV2 }]);
+  });
+
+  it("says when the asset is gone, and when one that had nothing saved gets a graph", async () => {
+    const env = await freshEnv();
+    const graph = saveModelGraph(env, graphV1);
+    const revision = await revisionFor(env, graph.id);
+    env.projectStore.removeAsset(graph.id, "proj-1");
+    const gone = await env.pinned.listPinnedDrift("proj-1", revision.nodes, revision.dependencySnapshots);
+    expect(gone).toEqual([{ assetId: graph.id, assetName: graph.id, nodeIds: ["train"], state: "removed", pinned: graphV1 }]);
+
+    const blank = env.projectStore.upsertAsset({ type: "modelGraph", name: "blank", status: "draft", module: "modelBuilder", inputs: [], metadata: {} }, "proj-1")!;
+    const second = await revisionFor(env, blank.id);
+    expect(await env.pinned.listPinnedDrift("proj-1", second.nodes, second.dependencySnapshots)).toEqual([]);
+    saveModelGraph(env, graphV1, blank.id);
+    expect(await env.pinned.listPinnedDrift("proj-1", second.nodes, second.dependencySnapshots)).toEqual([expect.objectContaining({ assetId: blank.id, state: "added", current: graphV1 })]);
+  });
+
+  it("agrees with the yes/no check publishing uses, and lists a graph once however many steps read it", async () => {
+    const env = await freshEnv();
+    const graph = saveModelGraph(env, graphV1);
+    const nodes: PipelineNode[] = [trainNode(graph.id), { ...trainNode(graph.id), id: "train-2" }];
+    const revision = await env.revisionStore.publishRevision({ projectId: "proj-1", name: "two", nodes, edges: [], requiredCapabilities: ["manualExecution"] });
+    saveModelGraph(env, graphV2, graph.id);
+    const drift = await env.pinned.listPinnedDrift("proj-1", revision.nodes, revision.dependencySnapshots);
+    expect(drift).toHaveLength(1);
+    expect(drift[0].nodeIds).toEqual(["train", "train-2"]);
+    expect(await env.pinned.pinnedContentDrifted("proj-1", revision.nodes, revision.dependencySnapshots)).toBe(drift.length > 0);
+  });
+});

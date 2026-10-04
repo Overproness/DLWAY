@@ -68,6 +68,7 @@ export interface LineageGraph {
 }
 
 const TYPE_LABELS: Record<ProjectAssetType, string> = {
+  researchSession: "Research session", researchDocument: "Paper", researchSpec: "Reproduction specification", researchGeneration: "Research generation", researchFigure: "Research figure",
   sourceFile: "Source file",
   dataSource: "Dataset",
   dataset: "Materialized dataset",

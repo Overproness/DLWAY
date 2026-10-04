@@ -163,6 +163,16 @@ export function computeWidgetChartData(rawWidget: DashboardWidget, ctx: WidgetCh
   }));
   const conditions = [...effectiveConditionsFor(widget), ...drillConditions];
 
+  if (widget.marks.scientific) {
+    const dataset = widget.datasetId ? datasetCache[widget.datasetId] : null;
+    if (!dataset) return { chartData: [], measureKeys: measureFields, hasConfig: false };
+    const records = augmentRecordsWithCalculatedFields(dataset.records, calculatedFields.filter(cf => cf.datasetId === widget.datasetId));
+    const rows = applyRowFilters(records, conditions).map((row, index) => ({ name: String(row[groupByField ?? 'name'] ?? index), ...Object.fromEntries(measureFields.filter(key => row[key] !== null && row[key] !== undefined && row[key] !== '').map(key => [key, typeof row[key] === 'number' ? row[key] : String(row[key])])) }));
+    // Missing measures remain absent so D3 breaks the curve; scientific observations
+    // are neither grouped nor sampled by the ordinary BI aggregation path.
+    return { chartData: applyTopNFilters(rows, conditions), measureKeys: measureFields, hasConfig: true };
+  }
+
   // No dimension in Columns — card/kpi/gauge have no Columns well at all
   // (single aggregate value/target over the whole dataset); row-level
   // chart types (scatter, histogram, packed-bubble) render one mark per

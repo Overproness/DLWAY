@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { copilotAuthHeaders } from "../authHeaders";
 import { errorResult, okResult, type ToolModule } from "./tool-module";
 
 const DEFAULT_MAX_LENGTH = 50 * 1024;
@@ -29,7 +30,7 @@ export const webFetchTool: ToolModule = {
     try {
       response = await fetch("/api/studio/copilot/web-fetch", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(await copilotAuthHeaders()) },
         body: JSON.stringify({ url: parsed.data.url, maxBytes: parsed.data.max_length ?? DEFAULT_MAX_LENGTH }),
       });
     } catch {
@@ -68,7 +69,7 @@ export const webSearchTool: ToolModule = {
     try {
       response = await fetch("/api/studio/copilot/web-search", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(await copilotAuthHeaders()) },
         body: JSON.stringify({ query: parsed.data.query, max_results: parsed.data.max_results ?? 5 }),
       });
     } catch {

@@ -68,7 +68,8 @@ import { computeResultsForDataset } from "@/lib/pipelines/report/chartResults";
 import { FiltersShelf } from "./dashboard/FiltersShelf";
 import { BookmarksPanel } from "./dashboard/BookmarksPanel";
 import { StoryPanel } from "./dashboard/StoryPanel";
-import { loadDashboardDocument, saveDashboardDocument } from "@/lib/dashboard-store";
+import { loadDashboardDocument, saveDashboardDocument, publishDashboardDraft, clearDashboardDraft, DASHBOARD_EXTERNAL, type DashboardDocument } from "@/lib/dashboard-store";
+import { getActiveProjectId } from '@/lib/project-store';
 import { PipelineRefreshBanner } from "@/components/studio/dashboard/PipelineRefreshBanner";
 import { DashboardDataVersions } from "@/components/studio/dashboard/DashboardDataVersions";
 import { useDatasetPins, usePinnedSources } from "@/components/studio/dashboard/datasetPins";
@@ -160,7 +161,7 @@ interface ChartCapture {
   height: number;
 }
 
-function requestChartCapture(iframe: HTMLIFrameElement, canvasRect: DOMRect): Promise<ChartCapture | null> {
+function requestChartCapture(iframe: HTMLIFrameElement, canvasRect: DOMRect, scrollLeft = 0, scrollTop = 0): Promise<ChartCapture | null> {
   const win = iframe.contentWindow;
   if (!win) return Promise.resolve(null);
   const rect = iframe.getBoundingClientRect();
@@ -173,14 +174,14 @@ function requestChartCapture(iframe: HTMLIFrameElement, canvasRect: DOMRect): Pr
       window.removeEventListener("message", onMessage);
       resolve(
         data.dataUrl
-          ? { dataUrl: data.dataUrl, x: rect.left - canvasRect.left, y: rect.top - canvasRect.top, width: rect.width, height: rect.height }
+          ? { dataUrl: data.dataUrl, x: rect.left - canvasRect.left + scrollLeft, y: rect.top - canvasRect.top + scrollTop, width: rect.width, height: rect.height }
           : null,
       );
     };
     const timer = setTimeout(() => {
       window.removeEventListener("message", onMessage);
       resolve(null);
-    }, 2000);
+    }, 5000);
     window.addEventListener("message", onMessage);
     win.postMessage("dlway-capture", "*");
   });
@@ -207,12 +208,8 @@ async function compositeChartCaptures(
   if (!ctx) return base.src;
   ctx.drawImage(base, 0, 0);
   for (const capture of captures) {
-    try {
-      const img = await loadImageElement(capture.dataUrl);
-      ctx.drawImage(img, capture.x * scale, capture.y * scale, capture.width * scale, capture.height * scale);
-    } catch {
-      // Leave this tile's blank area from the base screenshot as-is.
-    }
+    const img = await loadImageElement(capture.dataUrl);
+    ctx.drawImage(img, capture.x * scale, capture.y * scale, capture.width * scale, capture.height * scale);
   }
   return canvas.toDataURL("image/png");
 }
@@ -224,6 +221,7 @@ interface DashboardViewProps {
 }
 
 export function DashboardView({ dataRegistry }: DashboardViewProps) {
+  const [exporting, setExporting] = useState(false), [exportError, setExportError] = useState('');
   // ── Persistence — restore a previously-saved dashboard for this project, if
   // any (see lib/dashboard-store.ts). NOT read via a useState lazy initializer:
   // this component is server-rendered for the initial HTML (it's "use client"
@@ -526,7 +524,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         ...src,
         id: crypto.randomUUID(),
         name: `${src.name} copy`,
-        widgets: src.widgets.map((w) => ({ ...w, id: crypto.randomUUID() })),
+        widgets: src.widgets.map((w) => ({ ...w, id: crypto.randomUUID(), research: undefined })),
       };
       const idx = prev.findIndex((p) => p.id === id);
       const next = [...prev];
@@ -620,6 +618,19 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     /* eslint-enable react-hooks/set-state-in-effect */
   }, []);
 
+  useEffect(() => {
+    const projectId = getActiveProjectId(); if (!projectId) return;
+    const handle = (event: Event) => {
+      const detail = (event as CustomEvent<{ projectId: string; document: DashboardDocument }>).detail;
+      if (detail.projectId !== projectId) return;
+      const doc = detail.document;
+      setPages(doc.pages); setActivePageId(doc.activePageId);
+      setGlobalFilters(doc.globalFilters); setBookmarks(doc.bookmarks); setStories(doc.stories ?? []);
+      setParameters(doc.parameters); setCalculatedFields(doc.calculatedFields); setFieldTypeOverrides(doc.fieldTypeOverrides);
+    };
+    window.addEventListener(DASHBOARD_EXTERNAL, handle);
+    return () => { window.removeEventListener(DASHBOARD_EXTERNAL, handle); clearDashboardDraft(projectId); };
+  }, []);
   const skipNextAutosaveRef = useRef(true);
   useEffect(() => {
     if (skipNextAutosaveRef.current) {
@@ -630,8 +641,8 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       skipNextAutosaveRef.current = false;
       return;
     }
-    const timer = setTimeout(() => {
-      saveDashboardDocument({
+    const projectId = getActiveProjectId(); if (!projectId) return;
+    const document = {
         pages,
         activePageId,
         globalFilters,
@@ -640,8 +651,9 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         parameters,
         calculatedFields,
         fieldTypeOverrides,
-      });
-    }, 800);
+      };
+    publishDashboardDraft(projectId, document);
+    const timer = setTimeout(() => { saveDashboardDocument(document, projectId); }, 800);
     return () => clearTimeout(timer);
   }, [pages, activePageId, globalFilters, bookmarks, stories, parameters, calculatedFields, fieldTypeOverrides]);
 
@@ -1167,7 +1179,8 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   // ── Export ──────────────────────────────────────────────────────────────────
   const exportCanvas = async () => {
     const node = document.getElementById(CANVAS_ID);
-    if (!node) return;
+    if (!node || exporting) return;
+    setExporting(true); setExportError('');
     try {
       // skipFonts avoids html-to-image scanning every stylesheet in the
       // document to embed web fonts — including cross-origin ones it has no
@@ -1181,35 +1194,29 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       const backgroundColor = getComputedStyle(node).backgroundColor || undefined;
       const canvasRect = node.getBoundingClientRect();
 
-      // Ask every chart iframe for its own content in parallel with the base
-      // screenshot — see the ChartCapture helpers above for why this is
-      // necessary (html-to-image can't see inside them at all).
+      // Capture frames before html-to-image's expensive DOM cloning, which can
+      // delay their message delivery beyond the capture deadline.
       const iframes = Array.from(node.querySelectorAll("iframe"));
-      const [baseDataUrl, captureResults] = await Promise.all([
-        toPng(node, { backgroundColor, skipFonts: true }),
-        Promise.all(iframes.map((iframe) => requestChartCapture(iframe, canvasRect))),
-      ]);
+      const captureResults = await Promise.all(iframes.map((iframe) => requestChartCapture(iframe, canvasRect, node.scrollLeft, node.scrollTop)));
       const captures = captureResults.filter((c): c is ChartCapture => c !== null);
+      if (captures.length !== iframes.length) throw new Error('A chart did not respond. Wait for the charts to render and try exporting again.');
+      const width = Math.max(node.clientWidth, node.scrollWidth), height = Math.max(node.clientHeight, node.scrollHeight);
+      const baseDataUrl = await toPng(node, { backgroundColor, skipFonts: true, width, height, style: { overflow: 'visible', width: width + 'px', height: height + 'px' } });
 
       const base = await loadImageElement(baseDataUrl);
       // toPng renders at devicePixelRatio by default, so its output pixel
       // size doesn't match the CSS-pixel rects captures were measured in.
-      const scale = base.width / (canvasRect.width || base.width);
+      const scale = base.width / (width || base.width);
       const finalDataUrl = captures.length ? await compositeChartCaptures(base, captures, scale) : baseDataUrl;
 
-      // Matches --studio-bg's actual light/dark values (app/globals.css) — html-to-image
-      // rasterizes a cloned node and doesn't reliably resolve `var()` for this option,
-      // so the two theme colors are inlined rather than reading the CSS custom property.
-      const exportBackground =
-        resolvedTheme === "dark" ? "hsl(240, 10%, 3%)" : "hsl(240, 8%, 97%)";
-      const dataUrl = await toPng(node, { backgroundColor: exportBackground });
       const link = document.createElement("a");
       link.download = "dashboard.png";
       link.href = finalDataUrl;
       link.click();
     } catch (error) {
       console.error("Export failed:", error);
-    }
+      setExportError(error instanceof Error ? error.message : 'PNG export failed.');
+    } finally { setExporting(false); }
   };
 
   const isSelected = !!selectedWidget;
@@ -1448,6 +1455,8 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                 measureKeys={measureKeys}
                 hasConfig={hasConfig}
                 rawRecords={widgetDataset?.records}
+                researchFiltersActive={!!widget.research && effectiveConditionsFor(widget).length > 0}
+                researchDataSampled={!!widget.research && source?.access === 'cursor' && (source.totalRows ?? 0) > (widgetDataset?.records.length ?? 0)}
                 isAggregating={isAggregating}
                 groupByField={groupByField}
                 onSlicerSelectionChange={handleSlicerSelectionChange}
@@ -1817,12 +1826,14 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         {widgets.length > 0 && (
           <Button
             onClick={exportCanvas}
+            disabled={exporting}
             size="sm"
             className="gap-1.5 shadow-lg"
           >
-            <Download className="h-4 w-4" /> Export PNG
+            <Download className="h-4 w-4" /> {exporting ? 'Exporting…' : 'Export PNG'}
           </Button>
         )}
+        {exportError && <p role="alert" className="max-w-xs text-xs text-destructive">{exportError}</p>}
       </div>
 
       {/* Story Player — appears while a story is playing; each Prev/Next replays

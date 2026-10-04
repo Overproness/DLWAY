@@ -18,6 +18,8 @@ import { cn } from "@/lib/utils";
 import { Callout, CenterMessage, Dot, FieldLabel, HubButton, HubScreen, HubTopBar, IconButton, LoadingMessage, Pill, SectionLabel, Spacer, Toggle, TypeBadge, hubInputClass } from "../ui/hub";
 import { formatCompact, formatRelativeTime } from "../ui/format";
 import { ENGINE_ORDER, engineMeta } from "./engineMeta";
+import { WritePolicyDialog, type WriteLogRow } from "./WritePolicyDialog";
+import { canWriteTo, WRITE_MODE_INFO, type WritePolicy } from "@/lib/database/write/policy";
 
 const LATENCY_HINT = "Round trip from the DLWAY server to your database during the last test, not from this browser.";
 import { connectionSummary, connectionTableCount, initialDatabaseForm, tableDisplayName, type DatabaseFormState, type HttpAuthMode, type VectorProvider } from "./connectionForm";
@@ -53,6 +55,10 @@ export interface ConnectionsScreenProps {
   onPreviewTable: (connectionId: string, table: TableMeta) => void;
   onImportTable: (connectionId: string, table: TableMeta, mode: DatabaseImportMode) => Promise<string | null>;
   onOpenDataset: (datasetId: string) => void;
+  /** Saves how pipelines may write to a connection (off until turned on). */
+  onSaveWritePolicy: (connectionId: string, policy: WritePolicy) => Promise<void>;
+  /** What pipelines have done to a connection, newest first. */
+  onLoadWrites: (connectionId: string) => Promise<WriteLogRow[]>;
 }
 
 function Field({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
@@ -69,16 +75,11 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
   const [browsingId, setBrowsingId] = useState<string | null>(null);
   const [sqlAuth, setSqlAuth] = useState<"password" | "connectionString">("password");
   const [imported, setImported] = useState<{ key: string; datasetId: string } | null>(null);
+  const [writesFor, setWritesFor] = useState<string | null>(null);
 
   const update = <K extends keyof DatabaseFormState>(key: K, value: DatabaseFormState[K]) => setForm((prev) => ({ ...prev, [key]: value }));
   const input = (key: keyof DatabaseFormState, placeholder?: string, type = "text") => (
-    <input
-      type={type}
-      value={String(form[key] ?? "")}
-      placeholder={placeholder}
-      onChange={(e) => update(key, e.target.value as never)}
-      className={cn(hubInputClass, "bg-background")}
-    />
+    <input type={type} value={String(form[key] ?? "")} placeholder={placeholder} onChange={(e) => update(key, e.target.value as never)} className={cn(hubInputClass, "bg-background")} />
   );
 
   const startNew = (engine: DatabaseEngine) => {
@@ -108,7 +109,15 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
 
   return (
     <HubScreen background="glow">
-      <HubTopBar size="lg" crumbs={[{ label: "DataHub", onClick: onClose }, { label: "Connections", strong: true }]} onClose={onClose}>
+      <WritePolicyDialog connection={connections.find((c) => c.id === writesFor) ?? null} onClose={() => setWritesFor(null)} onSave={props.onSaveWritePolicy} loadWrites={props.onLoadWrites} />
+      <HubTopBar
+        size="lg"
+        crumbs={[
+          { label: "DataHub", onClick: onClose },
+          { label: "Connections", strong: true },
+        ]}
+        onClose={onClose}
+      >
         <Spacer />
         <IconButton onClick={props.onRefresh} title="Refresh connections" disabled={busy}>
           <RefreshCw className={cn("h-3.5 w-3.5", busy && "animate-spin")} />
@@ -119,12 +128,12 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
       </HubTopBar>
 
       <div className="relative min-h-0 flex-1">
-        <div className={cn("h-full overflow-y-auto pb-[26px] pl-11 pt-8 transition-[padding]", sheetOpen ? "pr-[calc(min(820px,100%-48px)+32px)] xl:pr-[444px]" : "pr-11", browsing && "xl:pr-[860px]")}>
+        <div
+          className={cn("h-full overflow-y-auto pb-[26px] pl-11 pt-8 transition-[padding]", sheetOpen ? "pr-[calc(min(820px,100%-48px)+32px)] xl:pr-[444px]" : "pr-11", browsing && "xl:pr-[860px]")}
+        >
           <div className="flex flex-wrap items-baseline gap-3.5">
             <span className="font-display text-[26px] font-bold tracking-[-0.01em]">Connections</span>
-            <span className="text-[12.5px] text-muted-foreground">
-              {connections.length} active · tables become datasets in the library
-            </span>
+            <span className="text-[12.5px] text-muted-foreground">{connections.length} active · tables become datasets in the library</span>
           </div>
 
           {connections.length === 0 ? (
@@ -153,10 +162,15 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
                           {meta.label.split(" ").pop()} · {c.name}
                         </span>
                         <span className="truncate font-mono text-[10.5px] text-muted-foreground">
-                          {connectionSummary(c)} · {c.adminMode ? "admin mode" : "read-only"}
+                          {connectionSummary(c)} · {canWriteTo(c.engine) && c.writePolicy.mode !== "off" ? `pipeline writes: ${WRITE_MODE_INFO[c.writePolicy.mode].label.toLowerCase()}` : "read-only"}
                         </span>
                       </span>
-                      <span className={cn("ml-auto flex shrink-0 items-center gap-1.5 font-mono text-[10.5px]", health === "ok" ? "text-hub-success" : health === "failed" ? "text-hub-danger" : "text-muted-foreground")}>
+                      <span
+                        className={cn(
+                          "ml-auto flex shrink-0 items-center gap-1.5 font-mono text-[10.5px]",
+                          health === "ok" ? "text-hub-success" : health === "failed" ? "text-hub-danger" : "text-muted-foreground",
+                        )}
+                      >
                         <Dot tone={health === "ok" ? "success" : health === "failed" ? "danger" : "neutral"} size={7} glow={health === "ok"} />
                         {health === "ok" ? "healthy" : health === "failed" ? "failing" : "untested"}
                       </span>
@@ -165,13 +179,11 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
                       <CardStat value={tables === null ? "—" : tables.toLocaleString()} label="tables found" />
                       <CardStat value={props.importedCount(c.id).toLocaleString()} label="imported here" accent={props.importedCount(c.id) > 0} />
                       <CardStat value={c.lastTestedAt ? formatRelativeTime(c.lastTestedAt) : "never"} label="last checked" />
-                      <CardStat
-                        value={health === "ok" && c.lastTestLatencyMs != null ? `${c.lastTestLatencyMs.toLocaleString()} ms` : "—"}
-                        label="latency"
-                        title={LATENCY_HINT}
-                      />
+                      <CardStat value={health === "ok" && c.lastTestLatencyMs != null ? `${c.lastTestLatencyMs.toLocaleString()} ms` : "—"} label="latency" title={LATENCY_HINT} />
                     </div>
-                    {health === "failed" && c.lastTestMessage && <div className="border-t border-hub-danger/30 bg-hub-danger/[0.06] px-[17px] py-1.5 font-mono text-[10.5px] text-hub-danger">{c.lastTestMessage}</div>}
+                    {health === "failed" && c.lastTestMessage && (
+                      <div className="border-t border-hub-danger/30 bg-hub-danger/[0.06] px-[17px] py-1.5 font-mono text-[10.5px] text-hub-danger">{c.lastTestMessage}</div>
+                    )}
                     <div className="flex items-center gap-3.5 border-t border-border/80 px-[17px] py-[11px]">
                       <HubButton variant="text" onClick={() => browse(c)}>
                         Browse tables →
@@ -179,6 +191,17 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
                       <button type="button" disabled={busy} onClick={() => void props.onTest(c.id)} className="text-xs text-muted-foreground hover:text-foreground disabled:opacity-50">
                         Test
                       </button>
+                      {canWriteTo(c.engine) && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setWritesFor(c.id)}
+                          className="text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
+                          title="Let pipelines write to this connection — off until you turn it on"
+                        >
+                          Writes
+                        </button>
+                      )}
                       <button type="button" disabled={busy} onClick={() => props.onDelete(c.id)} className="text-xs text-muted-foreground hover:text-hub-danger disabled:opacity-50">
                         Delete
                       </button>
@@ -202,7 +225,10 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
                   key={engine}
                   type="button"
                   onClick={() => startNew(engine)}
-                  className={cn("group flex items-center gap-3 border-b border-border/60 px-1 py-3 text-left hover:bg-foreground/[0.02]", newConnectionOpen && form.engine === engine && "bg-primary/[0.05]")}
+                  className={cn(
+                    "group flex items-center gap-3 border-b border-border/60 px-1 py-3 text-left hover:bg-foreground/[0.02]",
+                    newConnectionOpen && form.engine === engine && "bg-primary/[0.05]",
+                  )}
                 >
                   <TypeBadge label={meta.short} size={32} tone={i % 2 === 0 ? "accent" : "magenta"} />
                   <span className="flex min-w-0 flex-col gap-px">
@@ -319,7 +345,13 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
                     </div>
                   ) : (
                     <Field label="connection string">
-                      <textarea value={form.connectionString} onChange={(e) => update("connectionString", e.target.value)} rows={3} placeholder="postgres://user:pass@host:5432/db" className={cn(hubInputClass, "resize-none bg-background")} />
+                      <textarea
+                        value={form.connectionString}
+                        onChange={(e) => update("connectionString", e.target.value)}
+                        rows={3}
+                        placeholder="postgres://user:pass@host:5432/db"
+                        className={cn(hubInputClass, "resize-none bg-background")}
+                      />
                     </Field>
                   )}
                   {form.engine === "snowflake" && (
@@ -392,7 +424,9 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
                       ))}
                     </div>
                   </div>
-                  <Field label={form.vectorProvider === "pinecone" ? "index host url" : "base url"}>{input("baseUrl", form.vectorProvider === "pinecone" ? "https://…svc.pinecone.io" : "http://localhost:6333")}</Field>
+                  <Field label={form.vectorProvider === "pinecone" ? "index host url" : "base url"}>
+                    {input("baseUrl", form.vectorProvider === "pinecone" ? "https://…svc.pinecone.io" : "http://localhost:6333")}
+                  </Field>
                   {form.vectorProvider === "pinecone" ? <Field label="namespace (optional)">{input("namespace")}</Field> : <Field label="collection (optional)">{input("collection")}</Field>}
                   <Field label="api key">{input("token", undefined, "password")}</Field>
                 </>
@@ -404,9 +438,11 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
                     <Toggle checked={form.ssl} onChange={(v) => update("ssl", v)} label="SSL" /> SSL
                   </span>
                 )}
-                <span className="flex items-center gap-2 text-[11.5px] text-foreground/80">
-                  <Toggle checked={form.adminMode} onChange={(v) => update("adminMode", v)} label="Admin mode" /> admin mode <span className="text-muted-foreground">— allows write queries</span>
-                </span>
+                {canWriteTo(form.engine) && (
+                  <span className="text-[11px] text-muted-foreground">
+                    Pipelines can read from this connection. To let them write too, use the Writes button on the saved connection — it is off until you turn it on.
+                  </span>
+                )}
               </div>
 
               <div className="flex flex-col gap-1.5">
@@ -466,8 +502,10 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
             {browsing.lastTestStatus && (
               <div className="border-b border-border px-5 py-2">
                 {browsing.lastTestStatus === "ok" ? (
-                  <Callout tone="success">Connection OK{browsing.lastTestedAt ? ` · checked ${formatRelativeTime(browsing.lastTestedAt)}` : ""}
-                    {browsing.lastTestLatencyMs != null ? ` · ${browsing.lastTestLatencyMs.toLocaleString()} ms from the DLWAY server` : ""}</Callout>
+                  <Callout tone="success">
+                    Connection OK{browsing.lastTestedAt ? ` · checked ${formatRelativeTime(browsing.lastTestedAt)}` : ""}
+                    {browsing.lastTestLatencyMs != null ? ` · ${browsing.lastTestLatencyMs.toLocaleString()} ms from the DLWAY server` : ""}
+                  </Callout>
                 ) : (
                   <Callout tone="danger">{browsing.lastTestMessage ?? "The last connection test failed."}</Callout>
                 )}
@@ -497,12 +535,19 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
                             key={tableDisplayName(table.ref)}
                             type="button"
                             onClick={() => props.onPreviewTable(browsing.id, table)}
-                            className={cn("flex items-center gap-2 rounded-[7px] px-2 py-[5px] text-left", selected ? "bg-primary/[0.12] text-primary" : "text-foreground/80 hover:bg-foreground/[0.04]")}
+                            className={cn(
+                              "flex items-center gap-2 rounded-[7px] px-2 py-[5px] text-left",
+                              selected ? "bg-primary/[0.12] text-primary" : "text-foreground/80 hover:bg-foreground/[0.04]",
+                            )}
                           >
                             <span className="min-w-0 truncate font-mono text-[11.5px]">{table.ref.name}</span>
                             <span className="font-mono text-[9.5px] uppercase text-muted-foreground/70">{table.ref.kind}</span>
                             <span className="flex-1" />
-                            {done ? <span className="text-[11px] text-hub-success">✓</span> : table.rowCountEstimate != null && <span className="font-mono text-[10px] text-muted-foreground">{formatCompact(table.rowCountEstimate)}</span>}
+                            {done ? (
+                              <span className="text-[11px] text-hub-success">✓</span>
+                            ) : (
+                              table.rowCountEstimate != null && <span className="font-mono text-[10px] text-muted-foreground">{formatCompact(table.rowCountEstimate)}</span>
+                            )}
                           </button>
                         );
                       })}

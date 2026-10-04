@@ -14,13 +14,58 @@
 import type { DataRegistry, DataSource } from "@/lib/dataHub/types";
 import type { StudioProject } from "@/lib/project-store";
 import { useDatasetStore } from "../store/datasetStore";
-import { datasetToDataSource } from "./toLegacyDataSource";
+import { datasetToDataSource, type LegacyRows, type LegacyRowsCache } from "./toLegacyDataSource";
 import { createEngine } from "@/lib/dataHub/engine";
 import type { EngineHandle } from "@/lib/dataHub/engine";
 
-export async function legacyDataRegistryFromProject(project: StudioProject | null): Promise<DataRegistry> {
-  if (!project) return { sources: [], activeId: null };
+/** How many datasets are read at once. The engine is one worker, so more only means more half-read tables held in memory together. */
+const READ_CONCURRENCY = 4;
 
+/** Rows read back from engine-parsed blobs, per project; entries not used by the latest sync are dropped, so it holds what the registry itself holds and no more. */
+const rowsCaches = new Map<string, Map<string, LegacyRows>>();
+
+interface Sync {
+  running: Promise<DataRegistry>;
+  /** The run that follows `running`, built from the newest project handed in while it was waiting. */
+  next?: { project: StudioProject; promise: Promise<DataRegistry> };
+}
+const syncs = new Map<string, Sync>();
+
+/**
+ * Called on EVERY project change (a pipeline run commits many assets, so that is many calls in quick succession), and each call reads every dataset. Left alone, k
+ * overlapping calls read every dataset k times at once on the one engine — minutes of work and gigabytes of rows for a project with a few large tables. So one sync
+ * runs per project at a time; a call that arrives while one is running waits for it and shares ONE more run (the running one may have read the store before the change that
+ * prompted this call), built from the newest project it was handed.
+ */
+export function legacyDataRegistryFromProject(project: StudioProject | null): Promise<DataRegistry> {
+  if (!project) return Promise.resolve({ sources: [], activeId: null });
+  const current = syncs.get(project.id);
+  if (!current) return startSync(project);
+  if (current.next) {
+    current.next.project = project;
+    return current.next.promise;
+  }
+  const next = { project, promise: undefined as unknown as Promise<DataRegistry> };
+  next.promise = current.running.then(
+    () => undefined,
+    () => undefined,
+  ).then(() => startSync(next.project));
+  current.next = next;
+  return next.promise;
+}
+
+function startSync(project: StudioProject): Promise<DataRegistry> {
+  const running = readRegistry(project);
+  const sync: Sync = { running };
+  syncs.set(project.id, sync);
+  const finished = () => {
+    if (syncs.get(project.id) === sync) syncs.delete(project.id);
+  };
+  running.then(finished, finished);
+  return running;
+}
+
+async function readRegistry(project: StudioProject): Promise<DataRegistry> {
   await useDatasetStore.getState().load(project.id);
   const { datasets, datasetOrder, versions } = useDatasetStore.getState();
 
@@ -52,17 +97,33 @@ export async function legacyDataRegistryFromProject(project: StudioProject | nul
     }
   };
 
+  const previous = rowsCaches.get(project.id);
+  const used = new Map<string, LegacyRows>();
+  // Reads go through a view of the last sync's cache: a hit or a fresh read is recorded in `used`, so what's in `used` afterwards is exactly what this sync needed.
+  const rowsCache: LegacyRowsCache = {
+    get: (key) => {
+      const hit = previous?.get(key) ?? used.get(key);
+      if (hit) used.set(key, hit);
+      return hit;
+    },
+    set: (key, value) => {
+      used.set(key, value);
+    },
+  };
+
   try {
-    const sources = (
-      await Promise.all(
-        visibleIds.map((id) => {
-          const dataset = datasets[id];
-          const version = versions[dataset.currentVersionId];
-          if (!version) return Promise.resolve(null);
-          return datasetToDataSource(dataset, version, getEngine);
-        }),
-      )
-    )
+    const read = async (id: string): Promise<DataSource | null> => {
+      const dataset = datasets[id];
+      const version = versions[dataset.currentVersionId];
+      if (!version) return null;
+      return datasetToDataSource(dataset, version, getEngine, rowsCache);
+    };
+    const results: (DataSource | null)[] = [];
+    for (let i = 0; i < visibleIds.length; i += READ_CONCURRENCY) {
+      results.push(...(await Promise.all(visibleIds.slice(i, i + READ_CONCURRENCY).map(read))));
+    }
+    rowsCaches.set(project.id, used);
+    const sources = results
       .filter((source): source is DataSource => source !== null)
       // Matches the old dataRegistryFromProject's own sort exactly — datasetOrder itself is
       // sorted by updatedAt (a different, "recently touched" semantic that would reorder the

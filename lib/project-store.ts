@@ -15,6 +15,7 @@ import {
   bulkDelete as idbBulkDelete,
   getAll as idbGetAll,
   getAllByIndex as idbGetAllByIndex,
+  txDone as idbTxDone,
 } from "@/lib/idb/db";
 import { openStudioDb } from "@/lib/idb/schema";
 import { migrateProjectsFromLocalStorage } from "@/lib/idb/migrateProjectsFromLocalStorage";
@@ -42,6 +43,11 @@ export interface RecentProject {
 
 export type ProjectAssetType =
   | "sourceFile"
+  | "researchSession"
+  | "researchDocument"
+  | "researchSpec"
+  | "researchGeneration"
+  | "researchFigure"
   | "dataSource"
   | "dataset"
   | "prepFlow"
@@ -82,6 +88,7 @@ export type ProjectAssetType =
 
 export type ProjectAssetModule =
   | "explorer"
+  | "research"
   | "dataHub"
   | "prepFlow"
   | "visuals"
@@ -188,6 +195,7 @@ const canUseStorage = () => typeof globalThis !== "undefined" && "window" in glo
 // made by a *different* tab/window — same-tab writes never trigger it)
 // invalidates it so another tab's changes aren't missed.
 let projectsListCache: SavedSession[] | null = null;
+const durableSessions = new Map<string, SavedSession>();
 if (canUseStorage()) {
   window.addEventListener("storage", (event) => {
     if (event.key === PROJECTS_KEY || event.key === null) projectsListCache = null;
@@ -444,6 +452,8 @@ export function initProjectStore(): Promise<void> {
       await migrateProjectsFromLocalStorage();
       const db = await openStudioDb();
       const rows = await idbGetAll<Partial<StudioProject>>(db, "projects");
+      const savedSessions = await idbGetAll<{ key: string; value: SavedSession }>(db, "kv");
+      for (const row of savedSessions) if (row.key.startsWith("research:editor:") && row.value?.id) durableSessions.set(row.value.id, row.value);
       for (const raw of rows) {
         if (!raw.id) continue;
         const normalized = normalizeProject(raw, raw.id, raw.name || "Untitled project");
@@ -473,7 +483,7 @@ function readManifest(projectId: string): StudioProject | null {
 
 function writeManifest(project: StudioProject, notify = true): StudioProject {
   const next = normalizeProject(
-    { ...project, updatedAt: Date.now() },
+    { ...project, updatedAt: Math.max(Date.now(), project.updatedAt + 1) },
     project.id,
     project.name,
   );
@@ -606,6 +616,36 @@ export function getActiveProject(): StudioProject | null {
 
 export function saveProject(project: StudioProject): StudioProject {
   return writeManifest(project);
+}
+
+/** Research publication acknowledges one transaction spanning the manifest, assets and files. */
+export async function commitProjectBatch(projectId: string, expectedUpdatedAt: number, drafts: ProjectAssetDraft[], session?: SavedSession, generation?: unknown, active?: StudioProject['active']): Promise<StudioProject> {
+  await flushPendingProjectWrites();
+  const current = readManifest(projectId);
+  if (!current || current.updatedAt !== expectedUpdatedAt || (canUseStorage() && (getActiveProjectId() !== projectId || getProjectLockState() !== "leader"))) throw new Error("FILE_CONFLICT: project changed or write ownership was lost.");
+  const next = structuredClone(current); next.updatedAt = Math.max(Date.now(), current.updatedAt + 1);
+  if (active) next.active = { ...next.active, ...active };
+  for (const draft of drafts) {
+    const assetId = draft.id ?? createAssetId(draft.type), old = next.assets[assetId];
+    next.assets[assetId] = { ...old, ...draft, id: assetId, createdAt: old?.createdAt ?? Date.now(), updatedAt: Date.now(), version: (old?.version ?? 0) + 1, inputs: draft.inputs ?? old?.inputs ?? [], outputs: draft.outputs ?? old?.outputs ?? [], metadata: { ...old?.metadata, ...draft.metadata } };
+  }
+  for (const asset of Object.values(next.assets)) for (const input of asset.inputs) if (next.assets[input]) next.assets[input].outputs = unique([...next.assets[input].outputs, asset.id]);
+  const task = writeChain.then(async () => {
+    const db = await openStudioDb(); const tx = db.transaction(["projects", "assets", "kv", "researchGenerations"], "readwrite"), done = idbTxDone(tx);
+    const request = tx.objectStore("projects").get(projectId);
+    request.onsuccess = () => {
+      if (request.result && request.result.updatedAt !== expectedUpdatedAt) { tx.abort(); return; }
+      tx.objectStore("projects").put(next);
+      for (const asset of Object.values(next.assets)) tx.objectStore("assets").put({ ...asset, projectId });
+      if (session) tx.objectStore("kv").put({ key: `research:editor:${projectId}`, projectId, value: session });
+      if (generation) tx.objectStore("researchGenerations").put(generation);
+    };
+    await done;
+  });
+  writeChain = task.catch(() => {}); await task;
+  projectCache.set(projectId, next);
+  if (session) { durableSessions.set(projectId, session); saveProjectList([session, ...loadSavedProjects().filter(s => s.id !== projectId)]); }
+  notifyProjectChanged(next); return next;
 }
 
 export function subscribeProject(
@@ -840,7 +880,7 @@ export function importProjectManifest(
 
 export function loadSavedProjects(): SavedSession[] {
   if (!canUseStorage()) return [];
-  if (projectsListCache) return projectsListCache;
+  if (projectsListCache) return mergeSavedSessions(projectsListCache);
   try {
     const projects = JSON.parse(
       localStorage.getItem(PROJECTS_KEY) || "[]",
@@ -850,17 +890,31 @@ export function loadSavedProjects(): SavedSession[] {
           .filter((project) => project.id && project.fileContents)
           .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
       : [];
-    return projectsListCache;
+    return mergeSavedSessions(projectsListCache);
   } catch {
-    return [];
+    return mergeSavedSessions([]);
   }
+}
+
+function mergeSavedSessions(local: SavedSession[]): SavedSession[] {
+  const merged = new Map<string | undefined, SavedSession>();
+  for (const session of [...local, ...durableSessions.values()]) {
+    const previous = merged.get(session.id);
+    if (!previous || (session.updatedAt ?? 0) >= (previous.updatedAt ?? 0)) merged.set(session.id, session);
+  }
+  return [...merged.values()].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
 }
 
 export function saveProjectList(projects: SavedSession[]) {
   if (!canUseStorage()) return;
   const trimmed = projects.slice(0, 20);
+  projectsListCache = trimmed;
   try {
-    localStorage.setItem(PROJECTS_KEY, JSON.stringify(trimmed));
+    // Research buffers are durable in IndexedDB. Keep only the project index here.
+    const index = trimmed.map(session => session.id && durableSessions.has(session.id)
+      ? { ...session, fileContents: {}, fileTree: [], openTabs: [] }
+      : session);
+    localStorage.setItem(PROJECTS_KEY, JSON.stringify(index));
     // Keep the cache in sync with what we just wrote instead of waiting for
     // the next loadSavedProjects() to re-parse it back out of storage.
     projectsListCache = trimmed;
@@ -873,6 +927,10 @@ export function upsertProject(session: SavedSession) {
   const id = session.id || createProjectId(session.projectName);
   const projects = loadSavedProjects();
   const saved = { ...session, id, updatedAt: session.updatedAt || Date.now() };
+  if (durableSessions.has(id)) {
+    durableSessions.set(id, saved);
+    writeChain = writeChain.then(async () => { await idbPut(await openStudioDb(), "kv", { key: `research:editor:${id}`, projectId: id, value: saved }); }).catch(error => console.warn("Research editor save failed:", error));
+  }
   saveProjectList([saved, ...projects.filter((project) => project.id !== id)]);
   ensureProject(id, saved.projectName);
   notifyProjectsChanged();
@@ -901,6 +959,9 @@ function collectBlobKeys(project: StudioProject): Set<string> {
  *  forever, since nothing else in the app enumerates a project's assets to clean them up (compare
  *  DataHub.tsx's own removeFile, which does the equivalent for a single dataset). */
 export async function deleteProject(id: string) {
+  durableSessions.delete(id);
+  const { deleteResearchProject } = await import("@/lib/research/repository");
+  await deleteResearchProject(id);
   const project = readManifest(id);
   if (project) {
     await Promise.allSettled([...collectBlobKeys(project)].map((key) => deleteBlob(key)));

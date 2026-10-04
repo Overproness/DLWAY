@@ -46,7 +46,9 @@ function buildAppCsp(nonce: string) {
     // a fixed allowlist without breaking that. The narrower directives above
     // (script-src, object-src, frame-ancestors, base-uri, form-action) carry
     // most of this policy's actual XSS/clickjacking defense.
-    "connect-src 'self' https: wss: blob: data:",
+    // Explicitly selected local Jupyter runtimes use HTTP and kernel WebSockets.
+    // Keep insecure connections scoped to loopback; arbitrary HTTP hosts stay blocked.
+    "connect-src 'self' https: wss: blob: data: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*",
     `worker-src 'self' blob: ${JSDELIVR}`,
     "frame-src 'self'",
     "object-src 'none'",

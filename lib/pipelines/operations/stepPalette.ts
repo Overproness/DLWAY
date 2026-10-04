@@ -9,6 +9,7 @@ import type { FitPreprocessingAdapterConfig } from "@/lib/pipelines/adapters/fit
 import type { EvaluateModelAdapterConfig } from "@/lib/pipelines/adapters/evaluateModelAdapter";
 import type { QualityGateAdapterConfig } from "@/lib/pipelines/adapters/qualityGateAdapter";
 import type { BuildPackageAdapterConfig } from "@/lib/pipelines/adapters/buildPackageAdapter";
+import type { RunSqlAdapterConfig } from "@/lib/pipelines/adapters/runSqlAdapter";
 import { DEFAULT_FINE_TUNE_CONFIG, type FineTuneModelAdapterConfig } from "@/lib/pipelines/adapters/fineTuneModelAdapter";
 import { DEFAULT_EXPORT_SCRIPT_CONFIG, type ExportFineTuneScriptAdapterConfig } from "@/lib/pipelines/adapters/exportFineTuneScriptAdapter";
 import { DEFAULT_CODE_TIMEOUT_SEC, type RunCodeAdapterConfig } from "@/lib/pipelines/adapters/runCodeAdapter";
@@ -22,6 +23,7 @@ import type { FetchUrlAdapterConfig } from "@/lib/pipelines/adapters/fetchUrlAda
 import type { RefreshKaggleAdapterConfig } from "@/lib/pipelines/adapters/refreshKaggleAdapter";
 import type { RefreshHuggingFaceAdapterConfig } from "@/lib/pipelines/adapters/refreshHuggingFaceAdapter";
 import type { RefreshDatabaseAdapterConfig } from "@/lib/pipelines/adapters/refreshDatabaseAdapter";
+import type { WriteDatabaseAdapterConfig } from "@/lib/pipelines/adapters/writeDatabaseAdapter";
 import type { BranchAdapterConfig } from "@/lib/pipelines/adapters/branchAdapter";
 import type { MergeAdapterConfig } from "@/lib/pipelines/adapters/mergeAdapter";
 import type { StopAdapterConfig } from "@/lib/pipelines/adapters/stopAdapter";
@@ -137,11 +139,25 @@ export const STEP_PALETTE: PaletteStep[] = [
     defaultConfig: (projectId): RefreshDatabaseAdapterConfig => ({ projectId, connectionId: "", table: { engine: "", kind: "table", name: "" } }),
   },
   {
+    operationId: "data.writeDatabase",
+    label: "Write to database",
+    detail: "Put the rows into a table of a saved connection — after you allow writing on it",
+    icon: "table",
+    defaultConfig: (projectId): WriteDatabaseAdapterConfig => ({ projectId, connectionId: "", table: { engine: "", name: "" }, kind: "append" }),
+  },
+  {
     operationId: "data.newRows",
     label: "New rows only",
     detail: "Pass on only the rows that arrived since the last successful run",
     icon: "increment",
     defaultConfig: (projectId): NewRowsAdapterConfig => ({ projectId, keyColumns: [], includeChanged: false }),
+  },
+  {
+    operationId: "data.runSql",
+    label: "Run SQL",
+    detail: "Query the connected datasets with SQL and publish the result",
+    icon: "table",
+    defaultConfig: (projectId): RunSqlAdapterConfig => ({ projectId, sql: "select *\nfrom data\nlimit 1000" }),
   },
   {
     operationId: "data.upsertRows",

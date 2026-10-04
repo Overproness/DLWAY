@@ -34,6 +34,25 @@ import { useDatasetStore } from "../store/datasetStore";
 import { getFormat } from "../formats/registry";
 import type { EngineHandle } from "../engine/types";
 
+/**
+ * The most rows the flat registry will hold for ONE dataset. Every row becomes a JS array AND a JS object (rows, records), all at once, so a table of millions of
+ * rows takes gigabytes and crashes the tab on load — and a pipeline's SQL steps are allowed to make tables that big (publishQueryAsVersion). Past this a
+ * dataset is simply not in the registry: Data Hub's library, the pipeline steps and every DuckDB-based reader still see it (they read it with the engine, not
+ * as JS values); only the readers of this flat shape (Model Builder, Fine-Tune, the Code editor, Dashboard) don't. Matches the "table side" ceiling of the SQL twins.
+ */
+export const LEGACY_INLINE_MAX_ROWS = 1_000_000;
+
+/** What reading an engine-parsed blob back as rows gave, by blob content — so a dataset that hasn't changed isn't read in full again at the next sync. */
+export interface LegacyRows {
+  headers: string[];
+  rows: DataHubCell[][];
+  records: Record<string, DataHubCell>[];
+}
+export interface LegacyRowsCache {
+  get(key: string): LegacyRows | undefined;
+  set(key: string, value: LegacyRows): unknown;
+}
+
 async function readJsonBlob<T>(file: File | null): Promise<T | null> {
   if (!file) return null;
   try {
@@ -69,11 +88,15 @@ function toDataHubCell(value: unknown): DataHubCell {
  * back here, matching the exact pre-fix behavior for that case; legacyDataRegistry.ts always
  * supplies one. It's a provider rather than a handle so a caller resolving many datasets in one
  * batch can share a single engine/connection and only pay for it if one is actually needed.
+ *
+ * `rowsCache`, when given, holds the rows read back from engine-parsed blobs (see LegacyRowsCache): a hit needs no engine at all. A table over LEGACY_INLINE_MAX_ROWS
+ * is not read — it returns null, exactly as for a blob that can't be resolved.
  */
 export async function datasetToDataSource(
   dataset: Dataset,
   version: DatasetVersion,
   getEngine?: () => Promise<EngineHandle | null>,
+  rowsCache?: LegacyRowsCache,
 ): Promise<DataSource | null> {
   if (!version.primaryAssetPath) return null;
   const asset = await useDatasetStore.getState().getAsset(version.treeId, version.primaryAssetPath);
@@ -122,6 +145,8 @@ export async function datasetToDataSource(
 
   let headers: string[];
   let rows: DataHubCell[][];
+  let records: Record<string, DataHubCell>[] | undefined;
+  let cacheKey: string | undefined;
 
   if (isLegacyBlobHash(asset.blob.hash)) {
     const payload = await readJsonBlob<{ headers?: unknown; rows?: unknown }>(file);
@@ -132,30 +157,48 @@ export async function datasetToDataSource(
     rows = Array.isArray(payload.rows) ? (payload.rows as DataHubCell[][]) : [];
     if (!headers.length) return null;
   } else {
-    const engine = (await getEngine?.()) ?? null;
-    const duckdbReader = getFormat(asset.formatId)?.duckdbReader;
-    if (!engine || !duckdbReader) return null;
-    const registeredName = `legacy-src-${dataset.id}-${version.id}`;
-    try {
-      await engine.registerFile(registeredName, file);
-      const result = await engine.query(`SELECT * FROM ${duckdbReader(registeredName)}`);
-      headers = asset.headers?.length ? asset.headers : result.columns.map((c) => c.name);
-      rows = result.rows.map((row) => row.map(toDataHubCell));
-    } catch {
-      return null;
-    } finally {
-      await engine.dropFile(registeredName).catch(() => {});
+    cacheKey = `${asset.blob.hash}:${asset.formatId}:${(asset.headers ?? []).join("\u0001")}`;
+    const cached = rowsCache?.get(cacheKey);
+    if (cached) {
+      ({ headers, rows, records } = cached);
+    } else {
+      const knownRows = version.stats.rowCount ?? asset.rowCount ?? null;
+      if (knownRows !== null && knownRows > LEGACY_INLINE_MAX_ROWS) return null;
+      const engine = (await getEngine?.()) ?? null;
+      const duckdbReader = getFormat(asset.formatId)?.duckdbReader;
+      if (!engine || !duckdbReader) return null;
+      const registeredName = `legacy-src-${dataset.id}-${version.id}`;
+      try {
+        await engine.registerFile(registeredName, file);
+        const reader = duckdbReader(registeredName);
+        if (knownRows === null) {
+          // A version that doesn't record its row count is counted by the engine (no rows come back) before it is read in full.
+          const counted = await engine.query(`SELECT count(*) AS n FROM ${reader}`);
+          if (Number(counted.rows[0]?.[0] ?? 0) > LEGACY_INLINE_MAX_ROWS) return null;
+        }
+        const result = await engine.query(`SELECT * FROM ${reader}`);
+        headers = asset.headers?.length ? asset.headers : result.columns.map((c) => c.name);
+        rows = result.rows.map((row) => row.map(toDataHubCell));
+      } catch {
+        return null;
+      } finally {
+        await engine.dropFile(registeredName).catch(() => {});
+      }
+      if (!headers.length) return null;
     }
-    if (!headers.length) return null;
   }
 
-  const records: Record<string, DataHubCell>[] = rows.map((row) => {
-    const record: Record<string, DataHubCell> = {};
-    headers.forEach((h, i) => {
-      record[h] = row[i];
+  if (!records) {
+    const columns = headers;
+    records = rows.map((row) => {
+      const record: Record<string, DataHubCell> = {};
+      columns.forEach((h, i) => {
+        record[h] = row[i];
+      });
+      return record;
     });
-    return record;
-  });
+    if (cacheKey) rowsCache?.set(cacheKey, { headers, rows, records });
+  }
 
   return {
     ...base,

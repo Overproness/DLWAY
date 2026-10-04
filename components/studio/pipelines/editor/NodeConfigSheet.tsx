@@ -20,6 +20,7 @@ import { RefreshDashboardForm } from "./config/RefreshDashboardForm";
 import { ValidateDataForm } from "./config/ValidateDataForm";
 import { NewRowsForm } from "./config/NewRowsForm";
 import { UpsertRowsForm } from "./config/UpsertRowsForm";
+import { RunSqlForm } from "./config/RunSqlForm";
 import { FetchUrlForm } from "./config/FetchUrlForm";
 import type { FetchUrlAdapterConfig } from "@/lib/pipelines/adapters/fetchUrlAdapter";
 import { ReplacePartitionsForm } from "./config/ReplacePartitionsForm";
@@ -28,9 +29,12 @@ import { RefreshKaggleForm } from "./config/RefreshKaggleForm";
 import { RefreshHuggingFaceForm } from "./config/RefreshHuggingFaceForm";
 import type { RefreshHuggingFaceAdapterConfig } from "@/lib/pipelines/adapters/refreshHuggingFaceAdapter";
 import { RefreshDatabaseForm } from "./config/RefreshDatabaseForm";
+import { WriteDatabaseForm } from "./config/WriteDatabaseForm";
+import type { WriteDatabaseAdapterConfig } from "@/lib/pipelines/adapters/writeDatabaseAdapter";
 import type { RefreshDatabaseAdapterConfig } from "@/lib/pipelines/adapters/refreshDatabaseAdapter";
 import type { RefreshKaggleAdapterConfig } from "@/lib/pipelines/adapters/refreshKaggleAdapter";
 import type { UpsertRowsAdapterConfig } from "@/lib/pipelines/adapters/upsertRowsAdapter";
+import type { RunSqlAdapterConfig } from "@/lib/pipelines/adapters/runSqlAdapter";
 import type { NewRowsAdapterConfig } from "@/lib/pipelines/adapters/newRowsAdapter";
 import { BranchForm, StopForm } from "./config/ControlForms";
 import { SaveFilesForm } from "./config/SaveFilesForm";
@@ -92,11 +96,13 @@ const SHEET_DESCRIPTION: Record<string, string> = {
   "data.validateDataset": "Checks a dataset against rules and records a report.",
   "data.newRows": "Passes on only the rows that are new since the last successful run.",
   "data.upsertRows": "Merges rows into a table by key.",
+  "data.runSql": "Runs a SQL query over the connected datasets and publishes the result.",
   "data.replacePartitions": "Replaces whole partitions of a table with the connected rows.",
   "data.fetchUrl": "Downloads a file from a public address and publishes it when it changed.",
   "data.refreshKaggle": "Downloads a Kaggle dataset when it has a newer version and publishes it.",
   "data.refreshHuggingFace": "Downloads a public Hugging Face dataset file when it has a newer commit and publishes it.",
   "data.refreshDatabase": "Reads a table of a saved database connection and publishes it when its rows changed.",
+  "data.writeDatabase": "Writes the connected rows into a table of a saved database connection, once the connection allows pipeline writes.",
   "deploy.buildPackage": "Packages a trained model into a browser demo and a model file.",
   "ml.readModel": "Uses a model already trained in this project.",
   "ml.fitPreprocessing": "Fits preprocessing on the training rows only.",
@@ -113,6 +119,8 @@ interface NodeConfigSheetProps {
   node: Node<OperationNodeData> | null;
   /** Names of the node's input ports that have an edge into them. */
   connectedPorts: string[];
+  /** The step's connections as form fields (what feeds each input), shown in the sheet. */
+  connections?: ReactNode;
   /** The dataset feeding the node's input, when the node upstream reads a known one. */
   upstreamDatasetId?: string;
   /** The pipeline's parameters, which this step's settings can take their values from. */
@@ -202,7 +210,7 @@ function PrepFlowForm({ config, update }: { config: PrepFlowConfig; update: (con
  *  (AssetDragPanel), the same way a PrepFlow Step node's transform identity is fixed at drop time
  *  and only its params are edited afterward; this sheet edits the orchestration choices around it —
  *  which dataset versions it reads and where its output goes. */
-export function NodeConfigSheet({ node, connectedPorts, upstreamDatasetId, parameters, definitionId, onClose, onChange, onBindingsChange, onTimeoutChange, onRetryChange }: NodeConfigSheetProps) {
+export function NodeConfigSheet({ node, connectedPorts, connections, upstreamDatasetId, parameters, definitionId, onClose, onChange, onBindingsChange, onTimeoutChange, onRetryChange }: NodeConfigSheetProps) {
   if (!node) return null;
   const update = (config: unknown) => onChange(node.id, config);
   const config = node.data.config;
@@ -251,8 +259,14 @@ export function NodeConfigSheet({ node, connectedPorts, upstreamDatasetId, param
     case "data.refreshDatabase":
       body = <RefreshDatabaseForm key={`form-${node.id}`} config={config as RefreshDatabaseAdapterConfig} update={update} />;
       break;
+    case "data.writeDatabase":
+      body = <WriteDatabaseForm key={`form-${node.id}`} config={config as WriteDatabaseAdapterConfig} update={update} />;
+      break;
     case "data.replacePartitions":
       body = <ReplacePartitionsForm key={`form-${node.id}`} config={config as ReplacePartitionsAdapterConfig} upstreamDatasetId={upstreamDatasetId} update={update} />;
+      break;
+    case "data.runSql":
+      body = <RunSqlForm key={`form-${node.id}`} config={config as RunSqlAdapterConfig} upstreamDatasetId={upstreamDatasetId} update={update} />;
       break;
     case "data.upsertRows":
       body = <UpsertRowsForm key={`form-${node.id}`} config={config as UpsertRowsAdapterConfig} upstreamDatasetId={upstreamDatasetId} update={update} />;
@@ -314,6 +328,12 @@ export function NodeConfigSheet({ node, connectedPorts, upstreamDatasetId, param
           <SheetDescription>{SHEET_DESCRIPTION[node.data.operationId] ?? "Settings for this step."}</SheetDescription>
         </SheetHeader>
         {body}
+        {connections && (
+          <div className="space-y-1 border-t border-border pt-3">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Connections</p>
+            {connections}
+          </div>
+        )}
         {/* Steps that can be interrupted can be given a time limit; code steps have their own in their settings. */}
         {getOperationAdapter(node.data.operationId)?.capabilities.cancellation && node.data.operationId !== "code.runScript" && (
           <TimeLimit key={`limit-${node.id}`} timeoutMs={node.data.timeoutMs} onChange={(ms) => onTimeoutChange(node.id, ms)} />

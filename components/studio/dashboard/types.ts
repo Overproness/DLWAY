@@ -110,6 +110,8 @@ export type SortOrder = "none" | "asc" | "desc" | "axis-asc" | "axis-desc" | "cu
 export type ColorVisionMode = "normal" | "deuteranomaly" | "protanomaly" | "tritanomaly" | "grayscale";
 
 export interface MarksConfig {
+  /** Preserve numeric spacing, gaps and the entire class vocabulary. */
+  scientific?: { numericX: boolean; sharedDomain?: [number, number]; normalization?: string; classLabels?: Record<string, string>; xDomain?: [number, number]; step?: 'before'; logX?: boolean; logY?: boolean };
   barSize: number;
   opacity: number;
   showLabels: boolean;
@@ -204,6 +206,7 @@ export interface MarksConfig {
 }
 
 export interface DashboardWidget {
+  research?: { sessionId: string; runId: string; figureId: string; specHash: string; figureSpecHash?: string; dataHash: string; generatedAt: number; baseline?: Omit<DashboardWidget, 'research'>; overrides?: string[] };
   id: string;
   datasetId: string | null;
   chartType: ChartType;

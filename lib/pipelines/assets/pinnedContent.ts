@@ -61,3 +61,47 @@ export async function pinnedContentDrifted(projectId: string, nodes: PipelineNod
 export function pinnedContentMap(snapshots: AssetSnapshot[]): Record<string, unknown> {
   return Object.fromEntries(snapshots.map((s) => [s.originalAssetId, s.serialized]));
 }
+
+/** One model graph or workflow a published pipeline pinned that no longer matches the asset as it is now. */
+export interface PinnedDrift {
+  assetId: string;
+  /** The asset's name now, or its id when it is gone. */
+  assetName: string;
+  /** The steps that read it. */
+  nodeIds: string[];
+  state: "changed" | "removed" | "added";
+  /** What was pinned when the pipeline was published (undefined when nothing was) and what the asset holds now (undefined when it is gone). */
+  pinned?: unknown;
+  current?: unknown;
+}
+
+/** Everything `pinnedContentDrifted` would call a change, asset by asset, with both sides so what changed can be shown. */
+export async function listPinnedDrift(projectId: string, nodes: PipelineNode[], snapshots: AssetSnapshot[]): Promise<PinnedDrift[]> {
+  const pinnedBy = new Map(snapshots.map((s) => [s.originalAssetId, s]));
+  const readBy = new Map<string, { nodeIds: string[]; adapterVersion: number }>();
+  for (const node of nodes) {
+    for (const assetId of pinnedAssetIds(node)) {
+      const entry = readBy.get(assetId) ?? { nodeIds: [], adapterVersion: node.operationVersion };
+      entry.nodeIds.push(node.id);
+      readBy.set(assetId, entry);
+    }
+  }
+  const drift: PinnedDrift[] = [];
+  for (const [assetId, { nodeIds, adapterVersion }] of readBy) {
+    const before = pinnedBy.get(assetId);
+    const asset = getAsset(assetId, projectId);
+    const graph = asset?.metadata?.graph;
+    const assetName = asset?.name ?? assetId;
+    if (!before) {
+      if (graph) drift.push({ assetId, assetName, nodeIds, state: "added", current: graph });
+      continue;
+    }
+    if (!asset || !graph) {
+      drift.push({ assetId, assetName, nodeIds, state: "removed", pinned: before.serialized });
+      continue;
+    }
+    const now = await snapshotConfig({ projectId, originalAssetId: assetId, originalAssetVersion: asset.version, serialized: graph, schemaVersion: 1, adapterVersion });
+    if (now.contentHash !== before.contentHash) drift.push({ assetId, assetName, nodeIds, state: "changed", pinned: before.serialized, current: graph });
+  }
+  return drift;
+}

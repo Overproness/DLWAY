@@ -19,5 +19,6 @@ export function databaseRowsToJson(result: DatabaseRowsResult) {
     columns: result.columns,
     rowCountEstimate: result.rowCountEstimate ?? null,
     nextOffset: result.nextOffset ?? null,
+    paging: result.paging ?? null,
   };
 }

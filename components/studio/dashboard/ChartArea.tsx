@@ -252,6 +252,7 @@ export function ChartArea({
     const resolvedPalette = simulateColorVision(rawPalette, marks.colorVisionMode);
 
     const config: VisualChartConfig = {
+      scientific: marks.scientific,
       measureKeys,
       groupByKey: "name",
       colorKey: colorField ?? null,

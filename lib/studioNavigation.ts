@@ -10,6 +10,10 @@ export interface OpenViewRequest {
   view: string;
   /** Which tab inside that view to show. */
   tab?: string;
+  /** What inside that view to open, as the view defines it (Pipelines: `definitionId`, optionally `runId`; Data Hub: `datasetId`). */
+  target?: Record<string, string>;
+  /** Anything else the view needs to act on the request (Pipelines: a step to add). Typed by whoever sends and reads it. */
+  payload?: unknown;
 }
 
 let pending: OpenViewRequest | null = null;

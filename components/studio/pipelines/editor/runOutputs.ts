@@ -11,7 +11,7 @@ import type { StoredResultsSummary } from "@/lib/pipelines/adapters/refreshDashb
 import type { ArtifactReference } from "@/lib/pipelines/types";
 
 export type OutputView =
-  | { type: "dataset"; title: string; detail: string }
+  | { type: "dataset"; title: string; detail: string; datasetId?: string }
   | { type: "model"; title: string; detail: string }
   | { type: "decision"; title: string; approved: boolean; summary: string; results: ConditionResult[] }
   | { type: "package"; title: string; detail: string }
@@ -33,7 +33,7 @@ export function describeOutput(projectId: string, ref: ArtifactReference): Outpu
   if (ref.kind === "Dataset" || ref.kind === "DatasetPartitions" || ref.kind === "PredictionDataset") {
     const versionNumber = ref.versionId ? getAsset(ref.versionId, projectId)?.metadata?.versionNumber : undefined;
     const kind = ref.kind === "DatasetPartitions" ? "train / val / test partitions" : ref.kind === "PredictionDataset" ? "predictions" : "dataset";
-    return { type: "dataset", title, detail: `${typeof versionNumber === "number" ? `v${versionNumber} · ` : ""}${kind}` };
+    return { type: "dataset", title, detail: `${typeof versionNumber === "number" ? `v${versionNumber} · ` : ""}${kind}`, datasetId: ref.assetId };
   }
 
   if (ref.kind === "ModelArtifact") {

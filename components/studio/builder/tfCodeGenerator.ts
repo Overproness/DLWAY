@@ -106,7 +106,7 @@ function tfLayer(node: BuilderNodeData, isFirst: boolean, inputShape?: number[])
   switch (node.type) {
     // ── Dense / Linear ──────────────────────────────────────────────────────
     case "dense":
-      return `tf.layers.dense({ units: ${c.units || 128}, activation: '${c.activation || "relu"}'${shapeStr}${kernelBias} })`;
+      return `tf.layers.dense({ units: ${c.units ?? 128}, activation: '${c.activation === "none" ? "linear" : c.activation || "relu"}', useBias: ${c.use_bias !== "false"}${shapeStr}${kernelBias} })`;
 
     // ── Convolutional ────────────────────────────────────────────────────────
     case "conv2d":
@@ -147,7 +147,7 @@ function tfLayer(node: BuilderNodeData, isFirst: boolean, inputShape?: number[])
     case "alpha_dropout":
     case "spatial_dropout1d":
     case "spatial_dropout2d":
-      return `tf.layers.dropout({ rate: ${c.p || 0.5}${shapeStr} })`;
+      return `tf.layers.dropout({ rate: ${c.p ?? 0.5}${shapeStr} })`;
 
     // ── Normalization ─────────────────────────────────────────────────────────
     case "batch_norm":
@@ -187,7 +187,7 @@ function tfLayer(node: BuilderNodeData, isFirst: boolean, inputShape?: number[])
     case "add":      return `tf.layers.add()`;
     case "multiply": return `tf.layers.multiply()`;
     case "average":  return `tf.layers.average()`;
-    case "concatenate": return `tf.layers.concatenate()`;
+    case "concatenate": return `tf.layers.concatenate({ axis: ${c.axis ?? -1} })`;
 
     // ── Skip / meta ────────────────────────────────────────────────────────────
     case "input":
@@ -452,6 +452,7 @@ export function generateTFJSCode(
   }
 
   const sorted = topoSort(nodes, connections);
+  if (sorted.length !== nodes.length) throw new Error('The model graph contains a cycle or invalid connection.');
 
   const skipTypes = new Set(["cross_entropy", "mse_loss", "bce_loss", "adam", "adamw", "sgd", "rmsprop", "comment", "group_box"]);
   const inputNodes = sorted.filter(n => n.type === "input");
@@ -560,7 +561,26 @@ export function generateTFJSCode(
   // the freshly-built architecture below with its own trained weights.
   const modelDecl = resume ? "let" : "const";
 
-  if (multiOutput) {
+  const branched = moduleNodes.some(node => connections.filter(edge => edge.toNode === node.id).length > 1) ||
+    [...inputNodes, ...moduleNodes].some(node => connections.filter(edge => edge.fromNode === node.id).length > 1);
+  if (branched && !multiOutput) {
+    if (inputNodes.length !== 1) throw new Error('Branched models require exactly one explicit input.');
+    const tensors = new Map<string, string>([[inputNodes[0].id, '__input']]);
+    lines.push(`const __input = tf.input({ shape: [${inputShape.join(", ")}] });`);
+    for (const [index, node] of moduleNodes.entries()) {
+      const inputs = connections.filter(edge => edge.toNode === node.id).sort((a, b) => a.toPort - b.toPort).map(edge => tensors.get(edge.fromNode));
+      if (!inputs.length || inputs.some(input => !input)) throw new Error('Graph input is missing or cyclic for ' + node.id);
+      const merge = ['add', 'multiply', 'average', 'concatenate'].includes(node.type), layer = tfLayer(node, false);
+      if (!layer || layer.startsWith('//') || layer.startsWith('/*')) throw new Error('No faithful functional mapping for ' + node.type);
+      if (!merge && inputs.length !== 1) throw new Error(node.id + ' needs one input tensor.');
+      const variable = '__node_' + index; tensors.set(node.id, variable);
+      lines.push(`const ${variable} = ${layer}.apply(${merge ? '[' + inputs.join(', ') + ']' : inputs[0]});`);
+    }
+    const outputNode = sorted.find(node => node.type === 'output'), outputEdge = outputNode && connections.find(edge => edge.toNode === outputNode.id);
+    const output = outputEdge ? tensors.get(outputEdge.fromNode) : tensors.get(moduleNodes.at(-1)!.id);
+    if (!output) throw new Error('Branched model output is missing.');
+    lines.push(`${modelDecl} model = tf.model({ inputs: __input, outputs: ${output} });`);
+  } else if (multiOutput) {
     // ─── Multi-output model: shared trunk + one head per target column ─────────────────────
     // The same mechanism Faster R-CNN/Mask R-CNN use — one shared backbone (everything the user
     // placed on the canvas between Input and the Output nodes), multiple task-specific heads

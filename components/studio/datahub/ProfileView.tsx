@@ -11,21 +11,20 @@
 // trees to the Structure Manager instead, and this screen says so plainly if reached anyway.
 // "change type ▾" opens the schema editor, where type conversions are previewed and applied.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { MoreHorizontal, Search } from "lucide-react";
 import { getActiveProject } from "@/lib/project-store";
+import { AddToPipelineMenu } from "@/components/studio/pipelines/AddToPipelineMenu";
+import { stepForAsset, suggestedPipelineName } from "@/lib/pipelines/operations/addToPipeline";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
-import { createEngine } from "@/lib/dataHub/engine";
-import { quoteIdent } from "@/lib/dataHub/engine/sql";
-import { engineResultToDataFrame, loadDatasetSource, type LoadedDatasetSource } from "@/lib/dataHub/transform/loadDatasetSource";
-import { profileDataset, type DuckDbProfileSource } from "@/lib/dataHub/profile";
-import { getCachedProfile, putCachedProfile } from "@/lib/dataHub/profile/profileStore";
-import { detectQualityIssues, type QualityIssue } from "@/lib/dataHub/profile/qualityIssues";
-import { computeCorrelations, type CorrelationPair } from "@/lib/dataHub/profile/correlations";
+import { getCachedProfile } from "@/lib/dataHub/profile/profileStore";
+import type { QualityIssue } from "@/lib/dataHub/profile/qualityIssues";
 import { seedStepsForIssue } from "@/lib/dataHub/profile/quickFix";
 import type { StepSpec } from "@/lib/dataHub/transform/session";
 import type { ColumnProfile } from "@/lib/dataHub/eda";
-import type { EngineHandle } from "@/lib/dataHub/engine/types";
+import { useDatasetProfile } from "./useDatasetProfile";
+import { warmEngine } from "@/lib/dataHub/engine";
+import { LOCAL_PROFILE_MAX_BYTES } from "@/lib/dataHub/profile/localTable";
 import type { DatasetAsset, DatasetVersion } from "@/lib/dataHub/model/types";
 import type { DataFrame } from "@/lib/ml/preprocessing/types";
 import { dataFrameSource } from "@/components/studio/grid/adapters/dataFrameSource";
@@ -68,9 +67,8 @@ const TABS: { id: ProfileTab; label: string }[] = [
   { id: "versions", label: "Versions" },
   { id: "lineage", label: "Lineage" },
 ];
-
-const PREVIEW_ROWS = 500;
 const VIEW_ROWS_LIMIT = 200;
+
 
 /** Up to 5 normalized bar heights for a column row's inline distribution. */
 function sparklineBars(profile: ColumnProfile): number[] {
@@ -103,26 +101,6 @@ function issueCopy(issue: QualityIssue): { headline: string; detail: string } {
   }
 }
 
-/** The real rows behind a quality issue — null where there's nothing row-shaped to show. */
-function rowsQueryFor(issue: QualityIssue, profile: ColumnProfile | null, tableSql: string): string | null {
-  switch (issue.kind) {
-    case "outliers": {
-      const numeric = profile?.numeric;
-      if (!numeric || !Number.isFinite(numeric.mean) || !Number.isFinite(numeric.std)) return null;
-      const col = quoteIdent(issue.column);
-      return `SELECT * FROM ${tableSql} WHERE ${col} IS NOT NULL AND ABS(CAST(${col} AS DOUBLE) - ${numeric.mean}) > ${3 * numeric.std} LIMIT ${VIEW_ROWS_LIMIT}`;
-    }
-    case "mixed-type": {
-      const col = quoteIdent(issue.column);
-      return `SELECT * FROM ${tableSql} WHERE ${col} IS NOT NULL AND TRY_CAST(CAST(${col} AS VARCHAR) AS DOUBLE) IS NULL LIMIT ${VIEW_ROWS_LIMIT}`;
-    }
-    case "duplicate-rows":
-      return `SELECT *, COUNT(*) AS copies FROM ${tableSql} GROUP BY ALL HAVING COUNT(*) > 1 LIMIT ${VIEW_ROWS_LIMIT}`;
-    default:
-      return null;
-  }
-}
-
 function QualityRing({ value }: { value: number | null }) {
   return (
     <span
@@ -143,7 +121,7 @@ function StripTag({ children, warn }: { children: React.ReactNode; warn?: boolea
 
 export function ProfileView({
   datasetId,
-  initialTab = "columns",
+  initialTab = "preview",
   onClose,
   onOpenTransform,
   onOpenSchema,
@@ -164,14 +142,11 @@ export function ProfileView({
   const [activeTab, setActiveTab] = useState<ProfileTab>(initialTab);
   const [leftSlot, setLeftSlot] = useState<HTMLDivElement | null>(null);
   const [rightSlot, setRightSlot] = useState<HTMLDivElement | null>(null);
-  const [resolved, setResolved] = useState<LoadedDatasetSource | null>(null);
-  const [profiles, setProfiles] = useState<ColumnProfile[] | null>(null);
-  const [profiledAt, setProfiledAt] = useState<number | null>(null);
-  const [qualityIssues, setQualityIssues] = useState<QualityIssue[]>([]);
-  const [correlations, setCorrelations] = useState<CorrelationPair[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [reprofiling, setReprofiling] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { result, preview, loading, profiling: reprofiling, stage, error, runProfile, readIssueRows, retryPreview } = useDatasetProfile(getActiveProject()?.id, version, activeTab === "preview");
+  const profiles = result?.profiles ?? null;
+  const profiledAt = result?.computedAt ?? null;
+  const qualityIssues = useMemo(() => result?.analysis?.qualityIssues ?? [], [result]);
+  const correlations = useMemo(() => result?.analysis?.correlations ?? [], [result]);
   const [versionHistory, setVersionHistory] = useState<DatasetVersion[]>([]);
   const [previousQuality, setPreviousQuality] = useState<{ value: number; versionNumber: number } | null>(null);
   const [assets, setAssets] = useState<{ treeId: string; list: DatasetAsset[] } | null>(null);
@@ -179,82 +154,10 @@ export function ProfileView({
   const [sortKey, setSortKey] = useState<"missing" | "name" | "issues">("missing");
   const [selectedColumn, setSelectedColumn] = useState<string | null>(null);
   const [lineageColumn, setLineageColumn] = useState<string | null>(null);
-  const [rowsView, setRowsView] = useState<{ title: string; sql: string } | null>(null);
+  const [rowsView, setRowsView] = useState<{ title: string; sql: string; issue: QualityIssue; profile: ColumnProfile | null } | null>(null);
   const [rowsResult, setRowsResult] = useState<{ sql: string; df?: DataFrame; error?: string } | null>(null);
 
-  const engineRef = useRef<EngineHandle | null>(null);
-  useEffect(() => () => void engineRef.current?.close().catch(() => {}), []);
-
   const versionId = version?.id;
-
-  useEffect(() => {
-    if (!versionId) return;
-    let cancelled = false;
-    void (async () => {
-      setLoading(true);
-      setError(null);
-      const { datasets, versions } = useDatasetStore.getState();
-      const current = datasets[datasetId];
-      const currentVersion = current ? versions[current.currentVersionId] : undefined;
-      const projectId = getActiveProject()?.id;
-      if (!projectId || !current || !currentVersion) {
-        if (!cancelled) {
-          setError("No active project.");
-          setLoading(false);
-        }
-        return;
-      }
-      if (!currentVersion.primaryAssetPath) {
-        if (!cancelled) {
-          setError("This dataset is a multi-file tree with no single table to profile — open it in Structure.");
-          setLoading(false);
-        }
-        return;
-      }
-      const assetPath = currentVersion.primaryAssetPath;
-      const engine = engineRef.current ?? (await createEngine());
-      if (cancelled) {
-        if (!engineRef.current) engine.close().catch(() => {});
-        return;
-      }
-      engineRef.current = engine;
-      try {
-        const source = await loadDatasetSource(projectId, datasetId, engine, PREVIEW_ROWS);
-        if (cancelled) return;
-        if (!source) {
-          setError("This file's format can't be profiled directly — it isn't a table DuckDB can read.");
-          setLoading(false);
-          return;
-        }
-        setResolved(source);
-        const profileSource: DuckDbProfileSource = { kind: "duckdb", engine, tableSql: source.tableSql, columns: source.columns };
-        const cached = await getCachedProfile(currentVersion.id, assetPath);
-        let profs: ColumnProfile[];
-        if (cached) {
-          profs = cached.profiles;
-          if (!cancelled) setProfiledAt(cached.computedAt);
-        } else {
-          profs = await profileDataset(profileSource);
-          if (cancelled) return;
-          await putCachedProfile(currentVersion.id, assetPath, profs);
-          if (!cancelled) setProfiledAt(Date.now());
-        }
-        if (cancelled) return;
-        setProfiles(profs);
-        const issues = await detectQualityIssues(profileSource, profs);
-        if (!cancelled) setQualityIssues(issues);
-        const corr = await computeCorrelations(profileSource, profs);
-        if (!cancelled) setCorrelations(corr);
-      } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [datasetId, versionId]);
 
   // Version history, and the previous version's cached quality for the "▲ +5 since v2" delta.
   useEffect(() => {
@@ -291,13 +194,12 @@ export function ProfileView({
   }, [activeTab, version, assets, listAllAssets]);
 
   useEffect(() => {
-    if (!rowsView || !engineRef.current) return;
+    if (!rowsView) return;
     let cancelled = false;
     const sql = rowsView.sql;
-    engineRef.current
-      .query(sql)
-      .then((result) => {
-        if (!cancelled) setRowsResult({ sql, df: engineResultToDataFrame(result) });
+    readIssueRows(rowsView.issue, rowsView.profile)
+      .then((df) => {
+        if (!cancelled) setRowsResult({ sql, df });
       })
       .catch((err: unknown) => {
         if (!cancelled) setRowsResult({ sql, error: err instanceof Error ? err.message : String(err) });
@@ -305,23 +207,7 @@ export function ProfileView({
     return () => {
       cancelled = true;
     };
-  }, [rowsView]);
-
-  const handleReprofile = useCallback(async () => {
-    if (!version?.primaryAssetPath || !resolved || !engineRef.current) return;
-    setReprofiling(true);
-    try {
-      const profileSource: DuckDbProfileSource = { kind: "duckdb", engine: engineRef.current, tableSql: resolved.tableSql, columns: resolved.columns };
-      const profs = await profileDataset(profileSource);
-      await putCachedProfile(version.id, version.primaryAssetPath, profs);
-      setProfiles(profs);
-      setProfiledAt(Date.now());
-      setQualityIssues(await detectQualityIssues(profileSource, profs));
-      setCorrelations(await computeCorrelations(profileSource, profs));
-    } finally {
-      setReprofiling(false);
-    }
-  }, [version, resolved]);
+  }, [rowsView, readIssueRows]);
 
   const columnsWithIssues = useMemo(() => new Set(qualityIssues.flatMap((q) => ("column" in q ? [q.column] : []))), [qualityIssues]);
 
@@ -358,16 +244,20 @@ export function ProfileView({
   const outlierColumnCount = qualityIssues.filter((q) => q.kind === "outliers").length;
   const otherIssueCount = qualityIssues.length - outlierColumnCount;
 
-  const previewSource = useMemo(() => (resolved && versionId ? dataFrameSource(`profile-preview-${versionId}`, resolved.sampleDf) : null), [resolved, versionId]);
+  const previewSource = useMemo(() => (preview && versionId ? dataFrameSource(`profile-preview-${versionId}`, preview) : null), [preview, versionId]);
   const shownRows = rowsView && rowsResult?.sql === rowsView.sql ? rowsResult : null;
   const rowsSource = useMemo(() => (shownRows?.df ? dataFrameSource(`profile-rows-${shownRows.sql}`, shownRows.df) : null), [shownRows]);
 
   const openRows = (issue: QualityIssue, profile: ColumnProfile | null) => {
-    if (!resolved) return;
-    const sql = rowsQueryFor(issue, profile, resolved.tableSql);
-    if (!sql) return;
+    if (issue.kind === "constant-column") return;
+    const sql = JSON.stringify([versionId, issue, profile?.header]);
     const copy = issueCopy(issue);
-    setRowsView({ title: "column" in issue ? `${issue.column} · ${copy.headline}` : copy.headline, sql });
+    setRowsView({ title: "column" in issue ? `${issue.column} · ${copy.headline}` : copy.headline, sql, issue, profile });
+  };
+
+  const requestProfile = (force = false) => {
+    setActiveTab("columns");
+    void runProfile(force);
   };
 
   if (!dataset || !version) return null;
@@ -375,7 +265,7 @@ export function ProfileView({
   const modality = modalityOf(dataset, version);
   const tabCrumb = activeTab === "versions" ? "Versions" : activeTab === "lineage" ? "Lineage" : null;
   const showSummary = !tabCrumb;
-  const rowCount = version.stats.rowCount ?? resolved?.sampleDf.rowCount ?? null;
+  const rowCount = version.stats.rowCount ?? profiles?.[0]?.count ?? null;
   const sortedHistory = [...versionHistory].sort((a, b) => b.versionNumber - a.versionNumber);
   const qualityDelta = qualityPct !== null && previousQuality ? qualityPct - previousQuality.value : null;
 
@@ -408,7 +298,13 @@ export function ProfileView({
             <HubButton variant="ghost" onClick={() => onOpenStructure(dataset.id)} title="Files, roles and splits">
               Structure
             </HubButton>
-            <HubButton variant="gradient" disabled={!resolved} onClick={() => onOpenTransform(dataset.id)}>
+            {getActiveProject()?.id && (
+              <AddToPipelineMenu projectId={getActiveProject()!.id!} what="this dataset" label="Add to pipeline" suggestedName={suggestedPipelineName(dataset.name)} step={() => stepForAsset(getActiveProject()!.id!, "dataSource", dataset.id)} />
+            )}
+            <HubButton variant="outline" disabled={reprofiling} onPointerEnter={() => { if (version.stats.totalBytes > LOCAL_PROFILE_MAX_BYTES) void warmEngine().catch(() => {}); }} onClick={() => requestProfile(!!profiles)}>
+              {reprofiling ? "Profiling…" : profiles ? "Re-profile" : "Profile dataset"}
+            </HubButton>
+            <HubButton variant="gradient" onClick={() => onOpenTransform(dataset.id)}>
               Open in Transform
             </HubButton>
           </>
@@ -421,8 +317,8 @@ export function ProfileView({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-52 text-xs">
             <DropdownMenuItem onSelect={() => onOpenSchema(dataset.id)}>Edit schema &amp; ML roles</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => void handleReprofile()} disabled={!resolved || reprofiling}>
-              Re-profile
+            <DropdownMenuItem onSelect={() => requestProfile(true)} disabled={reprofiling}>
+              {profiles ? "Re-profile" : "Profile dataset"}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             {TABS.map((t) => (
@@ -444,7 +340,7 @@ export function ProfileView({
                 {qualityDelta === 0 ? "± 0" : qualityDelta > 0 ? `▲ +${qualityDelta}` : `▼ ${qualityDelta}`} since v{previousQuality!.versionNumber}
               </span>
             ) : (
-              <span className="text-[11px] text-muted-foreground/60">{loading ? "profiling…" : "non-missing cells"}</span>
+              <span className="text-[11px] text-muted-foreground/60">{stage ?? (profiles ? "non-missing cells" : "not profiled")}</span>
             )}
           </span>
           <span className="h-[30px] w-px bg-border" />
@@ -490,12 +386,20 @@ export function ProfileView({
         {profiledAt && showSummary && (
           <span className="font-mono text-[11px] text-muted-foreground/80">
             profiled {formatRelativeTime(profiledAt)} ·{" "}
-            <button type="button" onClick={() => void handleReprofile()} disabled={reprofiling || !resolved} className="text-primary hover:underline disabled:opacity-50">
+            <button type="button" onClick={() => requestProfile(true)} disabled={reprofiling} className="text-primary hover:underline disabled:opacity-50">
               {reprofiling ? "re-profiling…" : "re-profile"}
             </button>
           </span>
         )}
       </div>
+
+      {error && (
+        <div className="border-b border-border/70 px-[18px] py-3">
+          <Callout tone="warn" actions={<HubButton variant="outline" size="sm" onClick={() => error.kind === "preview" ? retryPreview() : void runProfile(true)}>Retry</HubButton>}>
+            {error.message}
+          </Callout>
+        </div>
+      )}
 
       {activeTab === "versions" ? (
         <VersionsPanel datasetId={datasetId} actionsSlot={rightSlot} onOpenColumns={() => setActiveTab("columns")} />
@@ -540,21 +444,26 @@ export function ProfileView({
             </div>
           )}
         </div>
-      ) : loading && !resolved ? (
-        <LoadingMessage>Profiling…</LoadingMessage>
-      ) : error ? (
-        <CenterMessage>{error}</CenterMessage>
+      ) : loading ? (
+        <LoadingMessage>Loading preview…</LoadingMessage>
       ) : activeTab === "preview" ? (
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="min-h-0 flex-1">{previewSource && <DataGrid source={previewSource} />}</div>
           <div className="flex items-center gap-3 border-t border-border/70 px-[18px] py-2 font-mono text-[11px] text-muted-foreground">
-            first {resolved?.sampleDf.rowCount.toLocaleString()} rows{rowCount !== null ? ` of ${rowCount.toLocaleString()}` : ""} · read-only sample
+            first {preview?.rowCount.toLocaleString() ?? "—"} rows{rowCount !== null ? ` of ${rowCount.toLocaleString()}` : ""} · read-only sample
             <Spacer />
             <HubButton variant="text" onClick={() => onOpenTransform(dataset.id)}>
               Edit in Transform →
             </HubButton>
           </div>
         </div>
+      ) : !profiles ? (
+        <CenterMessage>
+          <div className="flex flex-col items-center gap-3">
+            <span>Full profiling is optional. Analyze column statistics, data quality and correlations when you are ready.</span>
+            <HubButton variant="gradient" disabled={reprofiling} onClick={() => void runProfile()}>{stage ?? "Profile dataset"}</HubButton>
+          </div>
+        </CenterMessage>
       ) : (
         <>
           {duplicateRowsIssue && (
@@ -705,7 +614,7 @@ export function ProfileView({
 
                   {selectedIssues.map((issue) => {
                     const copy = issueCopy(issue);
-                    const canViewRows = !!resolved && rowsQueryFor(issue, selectedProfile, resolved.tableSql) !== null;
+                    const canViewRows = issue.kind !== "constant-column";
                     return (
                       <Callout
                         key={issue.kind}

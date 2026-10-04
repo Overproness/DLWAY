@@ -6,6 +6,9 @@ import { hubSelectClass } from "@/components/studio/datahub/ui/hub";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import type { DatasetVersion } from "@/lib/dataHub/model/types";
 import type { DatasetPins } from "@/lib/dashboard-store";
+import { getActiveProjectId } from "@/lib/project-store";
+import { AddToPipelineMenu } from "@/components/studio/pipelines/AddToPipelineMenu";
+import { refreshDashboardStep, suggestedPipelineName } from "@/lib/pipelines/operations/addToPipeline";
 
 const FOLLOW = "";
 
@@ -81,6 +84,15 @@ export function DashboardDataVersions({
               </span>
             )}
             {gone && <span className="text-hub-danger">its pinned version is gone — showing the newest</span>}
+            {getActiveProjectId() && (
+              <AddToPipelineMenu
+                projectId={getActiveProjectId()!}
+                what={`a refresh of this dashboard from ${dataset.name}`}
+                suggestedName={`${suggestedPipelineName(dataset.name).replace(/ pipeline$/, "")} dashboard refresh`}
+                step={() => refreshDashboardStep(getActiveProjectId()!, id)}
+                className="inline-flex items-center rounded border border-border p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              />
+            )}
           </label>
         );
       })}

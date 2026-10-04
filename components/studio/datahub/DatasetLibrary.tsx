@@ -37,11 +37,15 @@
 // of force-fitting mismatched labels).
 
 import { useEffect, useMemo, useState, useCallback } from "react";
+import { useToast } from "@/hooks/use-toast";
+import { PipelineUsageNotice, usePipelinesUsing } from "@/components/studio/pipelines/PipelineUsageNotice";
+import { describeDependents, findPipelinesUsing } from "@/lib/pipelines/assets/dependents";
 import { X, Search, Plus, Trash2, HardDrive, RotateCcw, FolderPlus, Sparkles, ChevronDown, ArrowLeft } from "lucide-react";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { useJobStore } from "@/lib/jobs/jobStore";
 import type { ProfileJobInput } from "@/lib/jobs/handlers/profile";
 import { getCachedProfile } from "@/lib/dataHub/profile/profileStore";
+import { useProfileCacheRevision } from "./useProfileCacheRevision";
 import { getStorageEstimate, type StorageEstimate } from "@/lib/dataHub/quota";
 import { checkKaggleUpdate, type KaggleUpdateStatus } from "@/lib/dataHub/kaggleSync";
 import { useAccountStore } from "@/lib/account-store";
@@ -239,8 +243,14 @@ export function DatasetLibrary({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [viewingTrash, setViewingTrash] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  // The pipelines that use what is about to be permanently deleted (its versions too: a step can be pinned to one).
+  const versionIdsByDataset = useDatasetStore((s) => s.versionIdsByDataset);
+  const idsAtRisk = useMemo(() => [...selected].flatMap((id) => [id, ...(versionIdsByDataset[id] ?? [])]), [selected, versionIdsByDataset]);
+  const pipelinesUsingSelected = usePipelinesUsing(projectId, idsAtRisk, confirmDeleteOpen);
+  const { toast } = useToast();
   const [deleting, setDeleting] = useState(false);
   const [quality, setQuality] = useState<Record<string, number | null>>({});
+  const profileCacheRevision = useProfileCacheRevision();
   const [estimate, setEstimate] = useState<StorageEstimate | null>(null);
   /** Per-dataset Kaggle "check for updates" result — "checking" while the request is in flight. */
   const [kaggleUpdate, setKaggleUpdate] = useState<Record<string, KaggleUpdateStatus | "checking">>({});
@@ -327,7 +337,7 @@ export function DatasetLibrary({
     };
     // profileJobsDoneVersion re-triggers this fetch once a "Profile" job actually finishes —
     // otherwise a freshly-populated cache would sit unread until the library was closed/reopened.
-  }, [open, datasetOrder, datasets, versions, profileJobsDoneVersion]);
+  }, [open, datasetOrder, datasets, versions, profileJobsDoneVersion, profileCacheRevision]);
 
   const handleProfileDataset = useCallback(
     (dataset: Dataset, version: DatasetVersion) => {
@@ -519,9 +529,12 @@ export function DatasetLibrary({
   // Reversible and instant — no confirmation dialog, matching the general convention that only
   // genuinely irreversible actions (the permanent delete below) warrant one.
   const handleTrashSelected = useCallback(async () => {
+    // Trashing hides a dataset from every pipeline that uses it, so say which, once, rather than ask first.
+    const used = projectId ? await findPipelinesUsing(projectId, [...selected].flatMap((id) => [id, ...(useDatasetStore.getState().versionIdsByDataset[id] ?? [])])).catch(() => []) : [];
     for (const id of selected) await trashDataset(id);
     setSelected(new Set());
-  }, [selected, trashDataset]);
+    if (used.length > 0) toast({ title: "Pipelines use this dataset", description: describeDependents(used, { trashed: true }) });
+  }, [selected, trashDataset, projectId, toast]);
 
   const handleRestoreSelected = useCallback(async () => {
     for (const id of selected) await restoreDataset(id);
@@ -1045,6 +1058,7 @@ export function DatasetLibrary({
             <AlertDialogDescription>
               This permanently deletes the selected dataset{selected.size === 1 ? "" : "s"} and all of their versions —
               there is no undo once deleted from trash. Anything still referencing them (PrepFlow, models) will break.
+              <PipelineUsageNotice dependents={pipelinesUsingSelected} />
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

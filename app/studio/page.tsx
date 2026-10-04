@@ -11,6 +11,7 @@ import {
 import { useTheme } from "@/hooks/use-theme";
 import {
   BarChart3,
+  BookOpen,
   Boxes,
   ChevronLeft,
   Code,
@@ -44,6 +45,10 @@ import { storeBlob } from "@/lib/dataHub/storage";
 import { legacyDataRegistryFromProject } from "@/lib/dataHub/model/legacyDataRegistry";
 import { mergeDataRegistry } from "@/lib/dataHub/model/mergeDataRegistry";
 import { JobToasts } from "@/components/studio/jobs/JobToasts";
+// Asks before the open project is switched or closed while a pipeline is running in it. Loaded on its own, like the other pipeline services.
+const RunGuardDialog = dynamic(() => import("@/components/studio/pipelines/RunGuardDialog").then((m) => m.RunGuardDialog), { ssr: false });
+// Asks before a pipeline writes to a database (what it will do, and — by the connection's write mode — a click, the table's name, or the dry run's rows).
+const WriteApprovalDialog = dynamic(() => import("@/components/studio/pipelines/WriteApprovalDialog").then((m) => m.WriteApprovalDialog), { ssr: false });
 import { RemoteComputeButton } from "@/components/studio/runtime/RemoteComputeButton";
 import { registerGcJobHandler } from "@/lib/jobs/handlers/gc";
 import { registerProfileJobHandler } from "@/lib/jobs/handlers/profile";
@@ -51,6 +56,7 @@ import { registerBundleExportJobHandler } from "@/lib/jobs/handlers/bundleExport
 import { registerArchiveJobHandler } from "@/lib/jobs/handlers/archive";
 import { registerPipelineStepJobHandler } from "@/lib/jobs/handlers/pipelineStep";
 import { startScheduler } from "@/lib/jobs/runner";
+import { registerJobHandler } from "@/lib/jobs/runner";
 import { OPEN_JOBS_EVENT, startJobNotifier } from "@/lib/jobs/notify";
 import { OPEN_VIEW_EVENT, type OpenViewRequest } from "@/lib/studioNavigation";
 import {
@@ -125,6 +131,10 @@ const PipelinesView = memo(dynamic(
   () => import("@/components/studio/Pipelines").then((m) => m.PipelinesView),
   { ssr: false, loading: ViewLoadingFallback },
 ));
+const ResearchView = memo(dynamic(
+  () => import("@/components/studio/Research").then(m => m.ResearchView),
+  { ssr: false, loading: ViewLoadingFallback },
+));
 const DashboardView = memo(dynamic(
   () => import("@/components/studio/Dashboard").then((m) => m.DashboardView),
   { ssr: false, loading: ViewLoadingFallback },
@@ -179,6 +189,7 @@ type StudioView =
   | "connections"
   | "prepflow"
   | "pipelines"
+  | "research"
   | "dashboard"
   | "deploy"
   | "finetune"
@@ -399,6 +410,7 @@ const sidebarIcons: { id: StudioView; icon: typeof Code; label: string }[] = [
   { id: "connections", icon: Plug, label: "Connections" },
   { id: "prepflow", icon: Workflow, label: "PrepFlow (Preprocessing)" },
   { id: "pipelines", icon: Waypoints, label: "Pipelines" },
+  { id: "research", icon: BookOpen, label: "Research" },
   { id: "dashboard", icon: BarChart3, label: "Dashboard" },
   { id: "deploy", icon: Rocket, label: "Deployment" },
   { id: "finetune", icon: SlidersHorizontal, label: "Fine-Tune" },
@@ -479,13 +491,26 @@ const Studio = () => {
     registerBundleExportJobHandler();
     registerArchiveJobHandler();
     registerPipelineStepJobHandler();
+    // Register a lightweight delegate synchronously so a recovered job can never start
+    // before its lazily loaded implementation is ready.
+    registerJobHandler('extract', async context => {
+      const { researchExtractionJob } = await import('@/lib/research/workflow');
+      return researchExtractionJob(context);
+    });
+    registerJobHandler('researchStage', async context => {
+      const { researchFigureJob } = await import('@/lib/research/workflow');
+      return researchFigureJob(context);
+    });
+    let recoveryCleanup: (() => void) | undefined, stopped = false;
+    void import('@/lib/research/workflow').then(module => { if (!stopped) recoveryCleanup = module.installResearchRecovery(); });
     // Dynamic, not a static top-level import: lib/pipelines/adapters's registration chain pulls
     // in the full PrepFlow transform registry (prepFlowGraphAdapter.ts's own self-registration
     // import) — a static import here would bloat this page's own eager bundle with everything
     // PrepFlowPanel currently only loads lazily. This still runs at Studio boot (so a pipeline run
     // never depends on which panel happens to be open first), just as a separately-fetched chunk.
     void import("@/lib/pipelines/adapters");
-    return startScheduler();
+    const stopScheduler = startScheduler();
+    return () => { stopped = true; recoveryCleanup?.(); stopScheduler(); };
   }, []);
 
   // Pipelines with a schedule or a dataset trigger run from here, so they don't depend on which panel
@@ -518,6 +543,18 @@ const Studio = () => {
 
   // Desktop alerts / webhook when jobs finish (lib/jobs/notify.ts). Also starts once for the app.
   useEffect(() => startJobNotifier(), []);
+  // One alert when a pipeline RUN ends (a failure, a gate, a warning, or a finish) — dynamic like the scheduler, for the bundle.
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let cancelled = false;
+    void import("@/lib/pipelines/runtime/runNotify").then((m) => {
+      if (!cancelled) stop = m.startRunNotifier();
+    });
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, []);
 
   const [activeView, setActiveView] = useState<StudioView>("code");
 
@@ -531,7 +568,7 @@ const Studio = () => {
   useEffect(() => {
     const onOpenView = (event: Event) => {
       const view = (event as CustomEvent<OpenViewRequest>).detail?.view;
-      if (view && sidebarIcons.some((item) => item.id === view)) setActiveView(view as StudioView);
+      if (view && [...sidebarIcons, ...bottomIcons].some((item) => item.id === view)) setActiveView(view as StudioView);
     };
     window.addEventListener(OPEN_VIEW_EVENT, onOpenView);
     return () => window.removeEventListener(OPEN_VIEW_EVENT, onOpenView);
@@ -1324,11 +1361,14 @@ const Studio = () => {
           >
             {visitedViews.has("pipelines") && <PipelinesView projectId={activeProjectId} />}
           </div>
+          <div style={{ display: activeView === "research" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
+            {visitedViews.has("research") && <ResearchView key={activeProjectId} projectId={activeProjectId} />}
+          </div>
           <div
             style={{ display: activeView === "dashboard" ? "flex" : "none" }}
             className="flex-1 flex-col overflow-hidden h-full"
           >
-            {visitedViews.has("dashboard") && <DashboardView dataRegistry={dataRegistry} />}
+            {visitedViews.has("dashboard") && <DashboardView key={activeProjectId} dataRegistry={dataRegistry} />}
           </div>
           <div
             style={{ display: activeView === "deploy" ? "flex" : "none" }}
@@ -1371,6 +1411,8 @@ const Studio = () => {
             </div>
             */}
           {activeProjectId && <JobToasts projectId={activeProjectId} />}
+          <RunGuardDialog />
+          <WriteApprovalDialog />
         </div>
       </div>
 

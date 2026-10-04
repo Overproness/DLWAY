@@ -15,7 +15,7 @@
 // failure to compute or keep them doesn't undo the refresh (the data is already checked and published); the
 // snapshot records why nothing was kept.
 
-import { DASHBOARD_ASSET_ID, loadDashboardDocument, loadDatasetPins, saveDatasetPin } from "@/lib/dashboard-store";
+import { DASHBOARD_ASSET_ID, loadDashboardDocument, loadDatasetPins, loadPinOwner, saveDatasetPin } from "@/lib/dashboard-store";
 import { getAsset } from "@/lib/project-store";
 import { upsertStepAsset } from "../assets/commitProvenance";
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
@@ -132,7 +132,8 @@ export const refreshDashboardAdapter: OperationAdapter<RefreshDashboardAdapterCo
     }
 
     // Held on this version, so what the dashboard shows only changes with the next refresh (pinning the same version again changes nothing).
-    const pinned = config.pinDashboard === true && saveDatasetPin(config.datasetId, versionId, config.projectId);
+    const owner = { definitionId: ctx.definitionId, nodeId: ctx.nodeId };
+    const pinned = config.pinDashboard === true && saveDatasetPin(config.datasetId, versionId, config.projectId, owner);
     if (config.pinDashboard === true && !pinned) return fail("The data was checked and published, but the dashboard couldn't be pinned to it.");
 
     // The table behind every chart that reads this dataset, from the rows just published and the layout this run started with.
@@ -146,10 +147,25 @@ export const refreshDashboardAdapter: OperationAdapter<RefreshDashboardAdapterCo
       storedResults = { error: err instanceof Error ? err.message : String(err) };
     }
 
-    // A pin set earlier (by a pinned refresh, or by hand on the dashboard) stays until someone follows the newest again — so a refresh that doesn't pin can leave the dashboard on an older version. Say so rather than claim it draws this one.
+    // Not pinning: this step lets go of a pin IT set on an earlier run (the option has been switched off), so the dashboard follows the newest again. A pin a person set by hand, or another pipeline step set, is left alone.
+    const versionNumberOf = (id: string | undefined) => {
+      const n = id ? getAsset(id, config.projectId)?.metadata?.versionNumber : undefined;
+      return typeof n === "number" ? n : undefined;
+    };
+    let releasedPin: { versionId: string; versionNumber?: number } | undefined;
+    if (!pinned) {
+      const held = loadDatasetPins(config.projectId)[config.datasetId];
+      const heldBy = loadPinOwner(config.datasetId, config.projectId);
+      if (held && heldBy && heldBy.definitionId === owner.definitionId && heldBy.nodeId === owner.nodeId && saveDatasetPin(config.datasetId, null, config.projectId)) {
+        releasedPin = { versionId: held, versionNumber: versionNumberOf(held) };
+      }
+    }
+    // Any pin still in place stays until someone follows the newest again — so a refresh that doesn't pin can leave the dashboard on an older version. Say so (and whose it is) rather than claim it draws this one.
     const heldVersionId = pinned ? undefined : loadDatasetPins(config.projectId)[config.datasetId];
-    const heldVersionNumber = heldVersionId ? getAsset(heldVersionId, config.projectId)?.metadata?.versionNumber : undefined;
-    const stillPinnedTo = heldVersionId && heldVersionId !== versionId ? { versionId: heldVersionId, versionNumber: typeof heldVersionNumber === "number" ? heldVersionNumber : undefined } : undefined;
+    const stillPinnedTo =
+      heldVersionId && heldVersionId !== versionId
+        ? { versionId: heldVersionId, versionNumber: versionNumberOf(heldVersionId), heldBy: loadPinOwner(config.datasetId, config.projectId) ? ("pipeline" as const) : ("person" as const) }
+        : undefined;
 
     const docAfter = loadDashboardDocument(config.projectId);
     const layoutAfter = docAfter ? await dashboardLayoutHash(docAfter) : layoutBefore;
@@ -178,6 +194,7 @@ export const refreshDashboardAdapter: OperationAdapter<RefreshDashboardAdapterCo
           computedResults: storedResults,
           pinnedDashboard: pinned,
           stillPinnedTo,
+          releasedPin,
           note: pinned ? PINNED_SNAPSHOT_NOTE : stillPinnedTo ? HELD_BACK_SNAPSHOT_NOTE : SNAPSHOT_NOTE,
           generatedAt: Date.now(),
         },
@@ -204,7 +221,8 @@ export const refreshDashboardAdapter: OperationAdapter<RefreshDashboardAdapterCo
         "error" in storedResults
           ? `The data was published, but the charts' results could not be kept: ${storedResults.error}`
           : `Kept the table behind ${storedResults.widgets} chart${storedResults.widgets === 1 ? "" : "s"} (${storedResults.rows.toLocaleString()} rows)${storedResults.skipped > 0 ? `; ${storedResults.skipped} chart${storedResults.skipped === 1 ? " has" : "s have"} nothing to keep` : ""}${storedResults.truncated > 0 ? `; ${storedResults.truncated} cut to the first ${MAX_RESULT_ROWS.toLocaleString()} rows` : ""}.`,
-        ...(stillPinnedTo ? [`The dashboard is still pinned to ${stillPinnedTo.versionNumber ? `v${stillPinnedTo.versionNumber}` : "an earlier version"} of ${slot.name}, so it isn't drawing this refresh until it follows the newest version.`] : []),
+        ...(releasedPin ? [`The dashboard had been pinned to ${releasedPin.versionNumber ? `v${releasedPin.versionNumber}` : "an earlier version"} of ${slot.name} by this step; pinning is switched off, so it now follows the newest version.`] : []),
+        ...(stillPinnedTo ? [`The dashboard is still pinned to ${stillPinnedTo.versionNumber ? `v${stillPinnedTo.versionNumber}` : "an earlier version"} of ${slot.name}${stillPinnedTo.heldBy === "person" ? " (set by hand on the dashboard)" : " (set by another pipeline step)"}, so it isn't drawing this refresh until it follows the newest version.`] : []),
         ...(layoutChanged ? ["The dashboard's layout was edited while this ran; the snapshot records the layout it started with."] : []),
       ],
     };

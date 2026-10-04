@@ -58,7 +58,7 @@ interface RemoteRuntimeState {
   restart(): Promise<void>;
   interrupt(): Promise<void>;
   setSyncProject(enabled: boolean): void;
-  execute(code: string, handlers: RemoteRunHandlers, timeoutMs?: number): string;
+  execute(code: string, handlers: RemoteRunHandlers, timeoutMs?: number, options?: { syncProject?: boolean }): string;
   pullFile(remotePath: string, localPath: string): Promise<void>;
 }
 
@@ -481,7 +481,7 @@ export const useRemoteRuntimeStore = create<RemoteRuntimeState>((set, get) => ({
     set({ config: next });
   },
 
-  execute(code, handlers, timeoutMs = 120_000) {
+  execute(code, handlers, timeoutMs = 120_000, options) {
     const runId = newMessageId();
     const { config, kernel, status } = get();
     if (!config || !kernel || status !== "ready") {
@@ -500,7 +500,7 @@ export const useRemoteRuntimeStore = create<RemoteRuntimeState>((set, get) => ({
       let disconnected = false;
       let reportedDone = false;
       try {
-        const remoteRoot = await syncProject(config);
+        const remoteRoot = options?.syncProject === false ? null : await syncProject(config);
         const preparedCode = withWorkingDirectory(code, remoteRoot);
         const onEvent = (event: JupyterExecutionEvent) => {
           if (event.type === "output") handlers.onOutput(event.text);

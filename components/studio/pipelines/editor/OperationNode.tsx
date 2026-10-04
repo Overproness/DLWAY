@@ -1,11 +1,12 @@
 "use client";
 import { memo } from "react";
-import { Handle, Position, useNodeConnections, type NodeProps } from "@xyflow/react";
+import { Handle, Position, useNodeConnections, useNodeId, type NodeProps } from "@xyflow/react";
 import { Settings2, SlidersHorizontal, Timer } from "lucide-react";
 import { getOperationAdapter, portsOf } from "@/lib/pipelines/adapters/registry";
 import type { OperationNodeData } from "./graphMapping";
 import { operationLabel, PORT_LABELS } from "@/lib/pipelines/operations/operationInfo";
 import { summarizeNode } from "./nodeSummary";
+import { useNodeActions } from "./nodeActions";
 
 function formatLimit(ms: number): string {
   if (ms < 60_000) return `${Math.max(1, Math.round(ms / 1000))} s`;
@@ -33,6 +34,8 @@ export const OperationNode = memo(function OperationNode({ data, selected }: Ope
   const outputPorts = ports?.outputs ?? [];
   const labelOutputs = outputPorts.length > 1;
   const boundCount = Object.keys(data.parameterBindings ?? {}).length;
+  const nodeId = useNodeId();
+  const actions = useNodeActions();
 
   return (
     <div className={`w-[200px] rounded-lg border-2 bg-studio-panel shadow-sm ${selected ? "border-primary" : "border-studio-border"}`}>
@@ -72,9 +75,18 @@ export const OperationNode = memo(function OperationNode({ data, selected }: Ope
             {line}
           </p>
         ))}
-        <span className="flex items-center gap-0.5 text-[9px] text-muted-foreground">
+        <button
+          type="button"
+          className="nodrag nopan flex items-center gap-0.5 rounded text-[9px] text-muted-foreground hover:text-foreground focus-visible:outline focus-visible:outline-1 focus-visible:outline-primary"
+          aria-label={`Open settings for ${label}`}
+          title="Open this step's settings (or double-click the step)"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (nodeId) actions?.openSettings(nodeId);
+          }}
+        >
           <Settings2 className="h-2.5 w-2.5" /> double-click to configure
-        </span>
+        </button>
         {data.timeoutMs !== undefined && (
           <span className="flex items-center gap-0.5 text-[9px] text-muted-foreground" title="The step is stopped, and the run fails, if it runs longer than this">
             <Timer className="h-2.5 w-2.5" /> limit {formatLimit(data.timeoutMs)}

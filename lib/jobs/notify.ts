@@ -10,8 +10,9 @@ import type { Job, JobKind } from "./types";
 
 type FinishedJob = Job & { state: "done" | "failed" };
 
-/** Background housekeeping — never worth interrupting someone for. */
-const SILENT_KINDS = new Set<JobKind>(["gc", "sync"]);
+/** Background housekeeping — never worth interrupting someone for. A pipeline's steps are silent too: the run
+ *  they belong to raises ONE alert when it ends (lib/pipelines/runtime/runNotify.ts), not one per step. */
+const SILENT_KINDS = new Set<JobKind>(["gc", "sync", "pipelineStep"]);
 
 const KIND_LABEL: Record<JobKind, string> = {
   import: "Import",
@@ -24,6 +25,7 @@ const KIND_LABEL: Record<JobKind, string> = {
   gc: "Clean-up",
   archive: "Archive",
   pipelineStep: "Pipeline step",
+  researchStage: "Research figures",
 };
 
 /** Jobs that were queued/running in `prev` and are done or failed in `next`. Jobs absent from `prev`
@@ -109,7 +111,7 @@ export type WebhookResult = { status: "delivered" } | { status: "unconfirmed" } 
 /** POSTs as text/plain so the browser sends a simple request (no preflight). If the endpoint
  *  doesn't allow cross-origin requests, retries in no-cors mode: the request still goes out, but
  *  the browser hides the response, so delivery can't be confirmed. */
-export async function sendWebhook(url: string, payload: WebhookPayload, fetchImpl: typeof fetch = fetch): Promise<WebhookResult> {
+export async function sendWebhook(url: string, payload: WebhookPayload | object, fetchImpl: typeof fetch = fetch): Promise<WebhookResult> {
   const init: RequestInit = { method: "POST", headers: { "Content-Type": "text/plain;charset=UTF-8" }, body: JSON.stringify(payload), keepalive: true };
   try {
     const res = await fetchImpl(url, { ...init, mode: "cors" });

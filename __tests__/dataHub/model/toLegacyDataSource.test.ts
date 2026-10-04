@@ -4,6 +4,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { installLocalStorageShim, uninstallLocalStorageShim } from "../../helpers/localStorageShim";
 import { installOpfsShim, uninstallOpfsShim } from "../../helpers/opfsShim";
 import type { EngineHandle } from "../../../lib/dataHub/engine/types";
+import type { LegacyRows } from "../../../lib/dataHub/model/toLegacyDataSource";
 
 async function freshStores() {
   (globalThis as unknown as { indexedDB: IDBFactory }).indexedDB = new IDBFactory();
@@ -11,9 +12,27 @@ async function freshStores() {
   await import("../../../lib/dataHub/formats"); // side-effect: populates the format registry
   const projectStore = await import("../../../lib/project-store");
   const { useDatasetStore } = await import("../../../lib/dataHub/store/datasetStore");
-  const { datasetToDataSource } = await import("../../../lib/dataHub/model/toLegacyDataSource");
+  const { datasetToDataSource, LEGACY_INLINE_MAX_ROWS } = await import("../../../lib/dataHub/model/toLegacyDataSource");
   const storage = await import("../../../lib/dataHub/storage");
-  return { projectStore, useDatasetStore, datasetToDataSource, storage };
+  return { projectStore, useDatasetStore, datasetToDataSource, LEGACY_INLINE_MAX_ROWS, storage };
+}
+
+/** A stand-in for DuckDB: every query gets `result`, and what was asked is recorded. */
+function fakeEngine(result: { columns: { name: string; type: string }[]; rows: unknown[][] }) {
+  const query = vi.fn(async (sql: string) => {
+    void sql; // recorded by the mock itself (query.mock.calls)
+    return { columns: result.columns, rowCount: result.rows.length, rows: result.rows };
+  });
+  const engine: EngineHandle = {
+    query: query as unknown as EngineHandle["query"],
+    queryArrow: vi.fn(),
+    registerFile: vi.fn(async () => {}),
+    registerFileURL: vi.fn(async () => {}),
+    readFile: vi.fn(async () => new Uint8Array()),
+    dropFile: vi.fn(async () => {}),
+    close: vi.fn(async () => {}),
+  };
+  return { engine, query };
 }
 
 describe("datasetToDataSource", () => {
@@ -118,6 +137,99 @@ describe("datasetToDataSource", () => {
       expect(source!.rows).toEqual([[1, true, null]]);
       expect(source!.records).toEqual([{ id: 1, active: true, note: null }]);
     }
+  });
+
+  describe("tables the flat registry can't hold", () => {
+    /** A dataset whose primary file is a real (content-hashed) blob, as a SQL step or Apply & save writes it. */
+    async function engineReadDataset(name: string, stats: { rowCount: number | null }) {
+      const stores = await freshStores();
+      const { putBlob } = await import("../../../lib/dataHub/storage/opfs");
+      await stores.projectStore.initProjectStore();
+      stores.projectStore.setActiveProjectId("proj-1");
+      await stores.useDatasetStore.getState().load("proj-1");
+      const stored = await putBlob("proj-1", new File([`${name}-bytes`], "data.parquet"));
+      const dataset = await stores.useDatasetStore.getState().addDataset({ name, kind: "tabular", origin: "transform" });
+      const version = await stores.useDatasetStore.getState().addVersion(dataset.id, {
+        createdBy: "transform",
+        assets: [
+          {
+            treeId: "", path: "data.parquet", parentPath: "", name: "data.parquet", nameLower: "data.parquet",
+            kind: "file", role: "primary", formatId: "parquet", headers: ["n"],
+            blob: { hash: stored.hash, size: stored.size }, addedAt: Date.now(),
+          },
+        ],
+        primaryAssetPath: "data.parquet",
+        stats: { fileCount: 1, totalBytes: stored.size, rowCount: stats.rowCount, columnCount: 1 },
+      });
+      return { ...stores, dataset: { ...dataset, currentVersionId: version.id, versionCount: 2 }, version };
+    }
+
+    it("leaves out a table over the row ceiling without registering or reading it", async () => {
+      const { datasetToDataSource, LEGACY_INLINE_MAX_ROWS, dataset, version } = await engineReadDataset("Huge", { rowCount: 5_000_000 });
+      expect(5_000_000).toBeGreaterThan(LEGACY_INLINE_MAX_ROWS);
+      const { engine, query } = fakeEngine({ columns: [{ name: "n", type: "Int64" }], rows: [[1]] });
+      const getEngine = vi.fn(async () => engine);
+
+      expect(await datasetToDataSource(dataset, version, getEngine)).toBeNull();
+      expect(getEngine).not.toHaveBeenCalled();
+      expect(query).not.toHaveBeenCalled();
+    });
+
+    it("still reads a table exactly at the ceiling", async () => {
+      const { datasetToDataSource, LEGACY_INLINE_MAX_ROWS, dataset, version } = await engineReadDataset("Edge", { rowCount: 1_000_000 });
+      expect(LEGACY_INLINE_MAX_ROWS).toBe(1_000_000);
+      const { engine } = fakeEngine({ columns: [{ name: "n", type: "Int64" }], rows: [[1], [2]] });
+      const source = await datasetToDataSource(dataset, version, async () => engine);
+      expect(source?.access).toBe("inline");
+    });
+
+    it("counts a version that doesn't record its row count before reading it, and leaves it out when it is over the ceiling", async () => {
+      const { datasetToDataSource, dataset, version } = await engineReadDataset("Unknown size", { rowCount: null });
+      const { engine, query } = fakeEngine({ columns: [{ name: "n", type: "Int64" }], rows: [[3_000_000]] });
+
+      expect(await datasetToDataSource(dataset, version, async () => engine)).toBeNull();
+      expect(query).toHaveBeenCalledTimes(1); // the count only — no SELECT * of three million rows
+      expect(query.mock.calls[0][0]).toMatch(/count\(\*\)/i);
+      expect(engine.dropFile).toHaveBeenCalled();
+    });
+
+    it("reads a version with no recorded row count when the count is within the ceiling", async () => {
+      const { datasetToDataSource, dataset, version } = await engineReadDataset("Small unknown", { rowCount: null });
+      const { engine, query } = fakeEngine({ columns: [{ name: "n", type: "Int64" }], rows: [[2]] });
+      const source = await datasetToDataSource(dataset, version, async () => engine);
+      expect(source?.access).toBe("inline");
+      expect(query).toHaveBeenCalledTimes(2); // the count, then the rows
+    });
+
+    it("hands back the rows it read before, without an engine, when the blob hasn't changed", async () => {
+      const { datasetToDataSource, dataset, version } = await engineReadDataset("Cached", { rowCount: 2 });
+      const { engine, query } = fakeEngine({ columns: [{ name: "n", type: "Int64" }], rows: [[1], [2]] });
+      const cache = new Map<string, LegacyRows>();
+      const getEngine = vi.fn(async () => engine);
+
+      const first = await datasetToDataSource(dataset, version, getEngine, cache);
+      expect(getEngine).toHaveBeenCalledTimes(1);
+      expect(cache.size).toBe(1);
+
+      const second = await datasetToDataSource(dataset, version, getEngine, cache);
+      expect(getEngine).toHaveBeenCalledTimes(1); // not asked for again
+      expect(query).toHaveBeenCalledTimes(1);
+      expect(second).toMatchObject({ access: "inline", headers: ["n"], rows: [[1], [2]] });
+      // the very same arrays, so the registry doesn't hold a second copy of a big table
+      if (first?.access === "inline" && second?.access === "inline") {
+        expect(second.rows).toBe(first.rows);
+        expect(second.records).toBe(first.records);
+      }
+    });
+
+    it("takes the name and roles from the dataset as it is now, even when the rows come from the cache", async () => {
+      const { datasetToDataSource, dataset, version } = await engineReadDataset("Before", { rowCount: 1 });
+      const { engine } = fakeEngine({ columns: [{ name: "n", type: "Int64" }], rows: [[1]] });
+      const cache = new Map<string, LegacyRows>();
+      await datasetToDataSource(dataset, version, async () => engine, cache);
+      const renamed = await datasetToDataSource({ ...dataset, name: "After" }, version, undefined, cache);
+      expect(renamed?.name).toBe("After");
+    });
   });
 
   it("resolves a cursor-backed dataset by reading its rowIndex blob", async () => {

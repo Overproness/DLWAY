@@ -7,7 +7,7 @@
   },
   "scripts": {
     "dev": "next dev",
-    "postinstall": "node scripts/postinstall-duckdb.mjs",
+    "postinstall": "node scripts/postinstall-duckdb.mjs && node scripts/postinstall-pdf.mjs",
     "prebuild": "npm run check:bundle-discipline",
     "build": "next build",
     "start": "next start",

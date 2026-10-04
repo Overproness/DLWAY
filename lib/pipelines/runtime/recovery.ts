@@ -17,6 +17,7 @@ import { getAllByIndex as idbGetAllByIndex, put as idbPut } from "@/lib/idb/db";
 import { openStudioDb } from "@/lib/idb/schema";
 import { getProjectLockState } from "@/lib/project-store";
 import { confirmStepAssets, findStepOutputs, markStepAssetsUnconfirmed, rollBackStepAssets } from "../assets/commitProvenance";
+import { createRunEventLog, getRunEvents } from "../runs/events";
 import { getNodeRuns } from "../runs/store";
 import type { NodeRunStatus, PipelineRun, PipelineRunStatus } from "../types";
 import { hasActiveRuns } from "./coordinator";
@@ -36,6 +37,8 @@ export async function recoverInterruptedRuns(projectId: string): Promise<void> {
 
   for (const run of interrupted) {
     const nodeRuns = await getNodeRuns(run.id);
+    // The timeline carries on from wherever the run's own events stopped.
+    const log = createRunEventLog(run.id, (await getRunEvents(run.id).catch(() => [])).at(-1)?.sequence ?? 0);
     let reconcile = 0;
     for (const nodeRun of nodeRuns) {
       // A "running" node's real outcome is unknown at reload — did it finish? half-commit?
@@ -49,6 +52,7 @@ export async function recoverInterruptedRuns(projectId: string): Promise<void> {
         const unconfirmed = markStepAssetsUnconfirmed(projectId, run.id, nodeRun.nodeId).map((a) => a.name);
         const written = findStepOutputs(projectId, run.id, nodeRun.nodeId).map((a) => a.name);
         errorMessage = `Stopped while running — the tab was closed or reloaded. ${written.length > 0 ? describeWritten(written, unconfirmed.length) : "Nothing it wrote was found in the project."}`;
+        log.add("node.interrupted", { reason: errorMessage }, { nodeId: nodeRun.nodeId });
       } else if (nodeRun.status === "succeeded") {
         // Its outcome was recorded but the run was cut off before the assets were confirmed.
         confirmStepAssets(projectId, run.id, nodeRun.nodeId);
@@ -60,12 +64,10 @@ export async function recoverInterruptedRuns(projectId: string): Promise<void> {
       }
       if (nextStatus) await idbPut(db, "nodeRuns", { ...nodeRun, status: nextStatus, errorMessage: errorMessage ?? nodeRun.errorMessage, endedAt: Date.now() });
     }
-    await idbPut(db, "pipelineRuns", {
-      ...run,
-      status: "interrupted",
-      updatedAt: Date.now(),
-      failureSummary: run.failureSummary ?? `Interrupted — the tab was closed or reloaded while this run was in progress${reconcile > 0 ? `; ${reconcile} step${reconcile === 1 ? " needs" : "s need"} checking` : ""}.`,
-    });
+    const failureSummary = run.failureSummary ?? `Interrupted — the tab was closed or reloaded while this run was in progress${reconcile > 0 ? `; ${reconcile} step${reconcile === 1 ? " needs" : "s need"} checking` : ""}.`;
+    await idbPut(db, "pipelineRuns", { ...run, status: "interrupted", updatedAt: Date.now(), failureSummary });
+    log.add("run.ended", { status: "interrupted", summary: failureSummary });
+    await log.flush();
   }
 }
 

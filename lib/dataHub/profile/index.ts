@@ -10,6 +10,8 @@ import type { ColumnProfile } from "../eda";
 import { profileTable } from "../eda";
 import { profileTableSql } from "../engine/profile";
 import type { EngineColumn, EngineHandle } from "../engine/types";
+import type { DataHubCell } from "../types";
+import { profileTypedTable } from "./localTable";
 
 export interface DuckDbProfileSource {
   kind: "duckdb";
@@ -22,7 +24,9 @@ export interface DuckDbProfileSource {
 export interface JsProfileSource {
   kind: "js";
   headers: string[];
-  rows: (string | number)[][];
+  rows: DataHubCell[][];
+  /** Known types and complete rows: use full-table, SQL-compatible statistics. */
+  columns?: EngineColumn[];
 }
 
 export type ProfileSource = DuckDbProfileSource | JsProfileSource;
@@ -31,5 +35,5 @@ export async function profileDataset(source: ProfileSource): Promise<ColumnProfi
   if (source.kind === "duckdb") {
     return profileTableSql(source.engine, source.tableSql, source.columns);
   }
-  return profileTable(source.headers, source.rows);
+  return source.columns ? profileTypedTable(source.headers, source.rows, source.columns) : profileTable(source.headers, source.rows);
 }

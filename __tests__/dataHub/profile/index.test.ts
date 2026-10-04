@@ -16,7 +16,7 @@ describe("profileDataset", () => {
   it("routes a duckdb source through the engine profiler", async () => {
     const engine: EngineHandle = {
       query: vi.fn(async (sql: string) => {
-        if (sql.includes("count(*)")) return { columns: [], rowCount: 1, rows: [[2, 2, 2]] };
+        if (sql.includes('AS "total"')) return { columns: [], rowCount: 1, rows: [[2, 2, 2, 1, 2, 1.5, 0.5, 1.5]] };
         return { columns: [], rowCount: 1, rows: [[1, 2, 1.5, 0.5, 1.5]] };
       }),
       queryArrow: vi.fn(),

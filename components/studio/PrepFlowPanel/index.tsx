@@ -32,7 +32,9 @@ import { dataFrameToSchema } from "../../../lib/ml/preprocessing/graph/schemaAtN
 import { flattenGraphToPipeline } from "../../../lib/ml/preprocessing/graph/flatten";
 import { serializePrepFlow } from "../../../lib/ml/preprocessing/serialization";
 import type { PreprocessingPipeline } from "../../../lib/ml/preprocessing/types";
-import { markDependentsStale, recordLineage, setActiveAsset, upsertAsset } from "../../../lib/project-store";
+import { getActiveProjectId, markDependentsStale, recordLineage, setActiveAsset, upsertAsset } from "../../../lib/project-store";
+import { AddToPipelineMenu } from "../pipelines/AddToPipelineMenu";
+import { stepForAsset, suggestedPipelineName } from "../../../lib/pipelines/operations/addToPipeline";
 import { materializeStepOutput, nextVersionedName } from "../../../lib/dataHub/materialize";
 import { DatasetBrowserPanel } from "./DatasetBrowserPanel";
 import { PrepFlowCanvas } from "./canvas/PrepFlowCanvas";
@@ -478,6 +480,16 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
             <Save className="w-3.5 h-3.5" />
             Save
           </Button>
+          {getActiveProjectId() && graph && (
+            <AddToPipelineMenu
+              projectId={getActiveProjectId()!}
+              what="this workflow"
+              label="Add to pipeline"
+              suggestedName={suggestedPipelineName(graph.name)}
+              unavailable="Save the workflow first, then add it."
+              step={() => stepForAsset(getActiveProjectId()!, "prepFlow", graph.id)}
+            />
+          )}
           <Button
             size="sm"
             onClick={handleMaterialize}

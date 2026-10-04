@@ -6,7 +6,7 @@
 // PDF import fail on otherwise-supported browsers and in the Node test environment.
 // The legacy build ships those polyfills itself; it costs ~59 KB minified and is what
 // upstream recommends for any non-bleeding-edge target. Fully typed via pdf.d.mts.
-import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
+import { parsePdfDocument } from "./pdfDocument";
 import { buildDocumentTable, type ParsedTable } from "./documentRows";
 
 // No workerSrc configured: pdf.js falls back to "fake worker" (same-thread) mode,
@@ -19,29 +19,6 @@ interface TextItemLike {
 
 /** Extracts text page-by-page. Pages with a near-empty text layer are flagged `needs_ocr`. */
 export async function parsePdf(buffer: ArrayBuffer, fileName: string): Promise<ParsedTable> {
-  const loadingTask = pdfjsLib.getDocument({ data: buffer });
-  try {
-    const pdf = await loadingTask.promise;
-    const rows = [];
-    for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
-      const page = await pdf.getPage(pageNum);
-      const content = await page.getTextContent();
-      const text = (content.items as TextItemLike[])
-        .map((item) => item.str ?? "")
-        .join(" ")
-        .replace(/\s+/g, " ")
-        .trim();
-      rows.push({
-        doc_id: fileName,
-        source_file: fileName,
-        location: `page ${pageNum}`,
-        text,
-        needs_ocr: text.length < MIN_CHARS_FOR_TEXT_LAYER ? "true" : "false",
-      });
-      page.cleanup();
-    }
-    return buildDocumentTable(rows, ["needs_ocr"]);
-  } finally {
-    await loadingTask.destroy();
-  }
+  const pages = await parsePdfDocument(buffer, { maxPages: Infinity });
+  return buildDocumentTable(pages.map(page => ({ doc_id: fileName, source_file: fileName, location: `page ${page.page}`, text: page.blocks.map(block => block.text).join(" ").replace(/\s+/g, " ").trim(), needs_ocr: page.needsOcr ? "true" : "false" })), ["needs_ocr"]);
 }

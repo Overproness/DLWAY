@@ -311,3 +311,172 @@ describe("lib/pipelines/runtime/coordinator.ts — fixture DAG", () => {
     expect(datasetAfter.versionCount).toBe(versionCountBefore);
   });
 });
+
+describe("lib/pipelines/runtime/coordinator.ts — run timeline", () => {
+  beforeEach(() => {
+    installLocalStorageShim();
+    installOpfsShim();
+  });
+  afterEach(() => {
+    uninstallLocalStorageShim();
+    uninstallOpfsShim();
+  });
+
+  it("records a successful run in order: admitted, each step started then succeeded, ended", async () => {
+    const env = await freshEnv();
+    const { revision, stopScheduler } = await setupTwoNodeFixture(env, makeFakeEngine());
+    try {
+      const started = await env.coordinator.startRun({ projectId: "proj-1", revisionId: revision.id });
+      if (!started.ok) throw new Error("did not start");
+      await env.coordinator.awaitRunTerminal(started.runId);
+      const { getRunEvents } = await import("../../../lib/pipelines/runs/events");
+      const events = await getRunEvents(started.runId);
+      expect(events.map((e) => [e.type, e.nodeId])).toEqual([
+        ["run.admitted", undefined],
+        ["node.started", "n1"],
+        ["node.succeeded", "n1"],
+        ["node.started", "n2"],
+        ["node.succeeded", "n2"],
+        ["run.ended", undefined],
+      ]);
+      expect(events.map((e) => e.sequence)).toEqual([1, 2, 3, 4, 5, 6]);
+      expect(events[0].payload).toMatchObject({ trigger: "manual", steps: 2 });
+      expect(events[2].payload).toMatchObject({ committed: true });
+      expect(events[5].payload).toMatchObject({ status: "succeeded" });
+      // sequence and time never go backwards
+      expect(events.every((e, i) => i === 0 || e.timestamp >= events[i - 1].timestamp)).toBe(true);
+    } finally {
+      stopScheduler();
+    }
+  });
+
+  it("records why a step failed, that what it wrote was taken back, and that the next step was blocked", async () => {
+    const env = await freshEnv();
+    const { revision, stopScheduler } = await setupTwoNodeFixture(env, makeFakeEngine(true));
+    try {
+      const started = await env.coordinator.startRun({ projectId: "proj-1", revisionId: revision.id });
+      if (!started.ok) throw new Error("did not start");
+      await env.coordinator.awaitRunTerminal(started.runId);
+      const { getRunEvents, describeRunEvent } = await import("../../../lib/pipelines/runs/events");
+      const events = await getRunEvents(started.runId);
+      expect(events.map((e) => e.type)).toEqual(["run.admitted", "node.started", "node.failed", "node.blocked", "run.ended"]);
+      const failed = events.find((e) => e.type === "node.failed")!;
+      expect(failed.payload.reason).toContain("engine failure");
+      expect(failed.payload.rolledBack).toBe(true);
+      expect(describeRunEvent(failed, (id) => `step ${id}`)).toContain("what it had written was taken back");
+      expect(events.find((e) => e.type === "run.ended")!.payload).toMatchObject({ status: "failed" });
+    } finally {
+      stopScheduler();
+    }
+  });
+
+  it("records a cancel request, and a run's events go with the run when its history is removed", async () => {
+    const env = await freshEnv();
+    const { revision, stopScheduler } = await setupTwoNodeFixture(env, makeFakeEngine());
+    try {
+      const started = await env.coordinator.startRun({ projectId: "proj-1", revisionId: revision.id });
+      if (!started.ok) throw new Error("did not start");
+      env.coordinator.cancelRun(started.runId);
+      env.coordinator.cancelRun(started.runId); // asking twice is one request
+      await env.coordinator.awaitRunTerminal(started.runId);
+      const { getRunEvents } = await import("../../../lib/pipelines/runs/events");
+      const events = await getRunEvents(started.runId);
+      expect(events.filter((e) => e.type === "run.cancel_requested")).toHaveLength(1);
+      expect(events.at(-1)!.payload).toMatchObject({ status: "cancelled" });
+
+      await env.runsStore.deleteRuns([started.runId]);
+      expect(await getRunEvents(started.runId)).toEqual([]);
+    } finally {
+      stopScheduler();
+    }
+  });
+
+  it("a failing event write never affects the run", async () => {
+    const env = await freshEnv();
+    const { revision, stopScheduler } = await setupTwoNodeFixture(env, makeFakeEngine());
+    try {
+      const store = await import("../../../lib/pipelines/runs/store");
+      const spy = vi.spyOn(store, "appendRunEvent").mockRejectedValue(new Error("disk full"));
+      const started = await env.coordinator.startRun({ projectId: "proj-1", revisionId: revision.id });
+      if (!started.ok) throw new Error("did not start");
+      const run = await env.coordinator.awaitRunTerminal(started.runId);
+      expect(run.status).toBe("succeeded");
+      expect(spy).toHaveBeenCalled(); // the writes really were attempted, and refused
+      spy.mockRestore();
+      const { getRunEvents } = await import("../../../lib/pipelines/runs/events");
+      expect(await getRunEvents(started.runId)).toEqual([]);
+    } finally {
+      stopScheduler();
+    }
+  });
+});
+
+describe("lib/pipelines/runtime/recovery.ts — run timeline", () => {
+  beforeEach(() => {
+    installLocalStorageShim();
+    installOpfsShim();
+  });
+  afterEach(() => {
+    uninstallLocalStorageShim();
+    uninstallOpfsShim();
+  });
+
+  it("continues an interrupted run's timeline with what recovery found, after the events it had already written", async () => {
+    const env = await freshEnv();
+    await env.projectStore.initProjectStore();
+    env.projectStore.setActiveProjectId("proj-1");
+    const run: PipelineRun = {
+      id: "run-9", projectId: "proj-1", definitionId: "def-1", revisionId: "rev-1", triggerContext: {}, resolvedInputManifest: {}, parameterValues: {}, runtimeFingerprint: "hash",
+      status: "running", createdAt: Date.now(), updatedAt: Date.now(), fencingToken: 1, outputRefs: [],
+    };
+    await env.runsStore.createRun(run, [{ runId: "run-9", nodeId: "n1", resolvedInputHashes: {}, status: "running", attempt: 1, outputCommitRefs: [] }]);
+    const { createRunEventLog, getRunEvents } = await import("../../../lib/pipelines/runs/events");
+    const before = createRunEventLog("run-9");
+    before.add("run.admitted", { trigger: "manual", steps: 1 });
+    before.add("node.started", { attempt: 1 }, { nodeId: "n1" });
+    await before.flush();
+
+    await env.recovery.recoverInterruptedRuns("proj-1");
+    const events = await getRunEvents("run-9");
+    expect(events.map((e) => [e.sequence, e.type])).toEqual([[1, "run.admitted"], [2, "node.started"], [3, "node.interrupted"], [4, "run.ended"]]);
+    expect(events[2].payload.reason).toContain("the tab was closed or reloaded");
+    expect(events[3].payload).toMatchObject({ status: "interrupted" });
+  });
+});
+
+describe("lib/pipelines/runtime/coordinator.ts — history limit", () => {
+  beforeEach(() => {
+    installLocalStorageShim();
+    installOpfsShim();
+  });
+  afterEach(() => {
+    uninstallLocalStorageShim();
+    uninstallOpfsShim();
+  });
+
+  it("starting a run removes the oldest finished runs beyond the number the settings keep", async () => {
+    const env = await freshEnv();
+    const settings = await import("../../../lib/pipelines/settings");
+    await settings.savePipelineSettings({ runsKeptPerPipeline: 5 });
+    const { revision, stopScheduler } = await setupTwoNodeFixture(env, makeFakeEngine());
+    try {
+      const ids: string[] = [];
+      for (let i = 0; i < 8; i++) {
+        const started = await env.coordinator.startRun({ projectId: "proj-1", revisionId: revision.id });
+        if (!started.ok) throw new Error("did not start");
+        await env.coordinator.awaitRunTerminal(started.runId);
+        ids.push(started.runId);
+      }
+      // the prune a run starts with is not awaited by the run; give it a moment to land
+      await new Promise((r) => setTimeout(r, 100));
+      const kept = (await env.runsStore.queryRunsByProject("proj-1")).map((r) => r.id);
+      // the 8th run's own start pruned down to 5 (counting only finished runs, so the newest runs survive)
+      expect(kept.length).toBeLessThanOrEqual(6);
+      expect(kept).toContain(ids[7]);
+      expect(kept).not.toContain(ids[0]);
+      expect(kept).not.toContain(ids[1]);
+    } finally {
+      stopScheduler();
+    }
+  });
+});

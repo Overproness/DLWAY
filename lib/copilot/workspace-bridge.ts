@@ -10,7 +10,7 @@ const APPLY_TIMEOUT_MS = 5000;
  * rather than trusting a fixed delay.
  */
 export function applyWorkspaceChangesAsync(files: Record<string, string>, deletions: string[] = []): Promise<void> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     let settled = false;
     const finish = () => {
       if (settled) return;
@@ -27,7 +27,7 @@ export function applyWorkspaceChangesAsync(files: Record<string, string>, deleti
       if (applied) finish();
     });
 
-    const timer = setTimeout(finish, APPLY_TIMEOUT_MS);
+    const timer = setTimeout(() => { if (settled) return; settled = true; unsubscribe(); reject(new Error("Workspace changes were not acknowledged before timeout.")); }, APPLY_TIMEOUT_MS);
     applyFileChanges(files, deletions);
   });
 }

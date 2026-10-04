@@ -1,4 +1,6 @@
 import type { DatabaseEngine } from "@/lib/models";
+import type { IncrementalRequest, KeysetRequest, PagingInfo } from "./keysetPaging";
+import type { WritePolicy } from "./write/policy";
 
 export type { DatabaseEngine };
 
@@ -54,6 +56,8 @@ export interface DatabaseConnectionInput {
   name: string;
   engine: DatabaseEngine;
   adminMode?: boolean;
+  /** How pipelines may write to it. Omitted: off. */
+  writePolicy?: Partial<WritePolicy>;
   config: DatabaseConnectionConfig;
   secrets: DatabaseConnectionSecret;
 }
@@ -63,6 +67,8 @@ export interface DatabaseConnectionPublic {
   name: string;
   engine: DatabaseEngine;
   adminMode: boolean;
+  /** How pipelines may write to it; "off" unless it was turned on. */
+  writePolicy: WritePolicy;
   config: DatabaseConnectionConfig;
   schemaCache?: SchemaSnapshot | null;
   lastTestedAt?: string | null;
@@ -101,6 +107,8 @@ export interface TableMeta {
   ref: TableRef;
   columns?: ColumnMeta[];
   rowCountEstimate?: number | null;
+  /** The primary key's columns, in order, when the engine could say — what a table is read in order by. */
+  primaryKey?: string[];
 }
 
 export interface SchemaMeta {
@@ -123,6 +131,8 @@ export interface DatabaseRowsResult {
   columns: ColumnMeta[];
   rowCountEstimate?: number | null;
   nextOffset?: number | null;
+  /** Set when the page was read by key (or says why not): how to ask for the page after it. */
+  paging?: PagingInfo;
 }
 
 export interface DatabaseDatasetBinding {
@@ -139,6 +149,10 @@ export interface DatabaseDatasetBinding {
 export interface AdapterPreviewOptions {
   limit?: number;
   offset?: number;
+  /** Read in key order, resuming after a key, instead of by offset. */
+  keyset?: KeysetRequest;
+  /** Only rows whose growing column (a timestamp, a date, a number) is at least `since`. */
+  incremental?: IncrementalRequest;
 }
 
 export interface AdapterContext {

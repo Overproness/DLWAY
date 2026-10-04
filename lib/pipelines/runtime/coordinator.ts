@@ -18,8 +18,10 @@ import { portKindsCompatible } from "../graph/portKinds";
 import { validatePipelineGraph } from "../graph/validate";
 import { validateNodeConfigs } from "../graph/validateNodes";
 import { resolveRunParameters } from "../parameters";
-import { planPartialRun, type PartialPlan } from "./partialRun";
+import { planPartialRun, planReplay, type PartialPlan } from "./partialRun";
+import { createRunEventLog, type RunEventLog, type RunEventType } from "../runs/events";
 import { appendNodeAttempt, commitNodeResult, commitRunResult, createRun, getRun, pruneRunHistory } from "../runs/store";
+import { DEFAULT_PIPELINE_SETTINGS, pipelineSettings } from "../settings";
 import { getRunOwnerToken, getSessionId } from "./ownership";
 import { computeCacheKey, lookupCachedResult, storeCachedResult } from "./resultCache";
 import type {
@@ -46,6 +48,8 @@ export interface StartRunInput {
   parameterValues?: Record<string, unknown>;
   /** Run from this step: it and everything after it run again; the steps feeding into them reuse their last results (plan §9.7). */
   fromNodeId?: string;
+  /** Replay this finished run: the same revision and parameter values, the source steps handing over the data they read then, every other step running again. */
+  replayOfRunId?: string;
   /** Reuse the result of a step whose inputs and settings haven't changed (default true). False re-runs every step. */
   reuseResults?: boolean;
   /** Why this run started; recorded on the run. Manual when omitted. */
@@ -55,6 +59,8 @@ export interface StartRunInput {
 export type StartRunResult = { ok: true; runId: string } | { ok: false; issues: ValidateIssue[] };
 
 interface RunHandle {
+  projectId: string;
+  definitionId: string;
   cancelled: boolean;
   reuseResults: boolean;
   /** The job of the step currently executing, and whether its adapter can be interrupted. A step
@@ -64,11 +70,11 @@ interface RunHandle {
   activeJobCancellable: boolean;
   /** Aborted by a cancel, so a step running inside the coordinator (a nested pipeline) can stop what it started. */
   abort: AbortController;
+  /** The run's timeline (see runs/events.ts). */
+  log: RunEventLog;
   terminalPromise: Promise<PipelineRun>;
 }
 
-/** How many runs a pipeline keeps; older finished ones are removed when a new run starts. */
-export const MAX_RUNS_PER_PIPELINE = 50;
 
 const activeRuns = new Map<string, RunHandle>();
 
@@ -92,13 +98,14 @@ function startLimitClock(jobId: string, limitMs: number, onExpire: () => void): 
 }
 
 /** How many times a step may be tried when it fails in a way that can pass by itself, and how long the first wait is. */
-export const DEFAULT_MAX_ATTEMPTS = 3;
-export const DEFAULT_RETRY_DELAY_MS = 2000;
+export const DEFAULT_MAX_ATTEMPTS = DEFAULT_PIPELINE_SETTINGS.retryAttempts;
+export const DEFAULT_RETRY_DELAY_MS = DEFAULT_PIPELINE_SETTINGS.retryDelaySeconds * 1000;
 const MAX_RETRY_DELAY_MS = 30_000;
 
 export function resolveRetryPolicy(node: PipelineNode): { maxAttempts: number; baseDelayMs: number } {
   const policy = node.retryPolicy;
-  return { maxAttempts: policy?.maxAttempts ?? DEFAULT_MAX_ATTEMPTS, baseDelayMs: policy?.baseDelayMs ?? DEFAULT_RETRY_DELAY_MS };
+  const defaults = pipelineSettings();
+  return { maxAttempts: policy?.maxAttempts ?? defaults.retryAttempts, baseDelayMs: policy?.baseDelayMs ?? defaults.retryDelaySeconds * 1000 };
 }
 
 /** The wait before the next attempt: doubles each time (capped), with a little randomness so that several runs that failed
@@ -130,6 +137,11 @@ export function hasActiveRuns(): boolean {
   return activeRuns.size > 0;
 }
 
+/** The runs this tab is executing right now. */
+export function listActiveRuns(): { runId: string; projectId: string; definitionId: string }[] {
+  return [...activeRuns].map(([runId, handle]) => ({ runId, projectId: handle.projectId, definitionId: handle.definitionId }));
+}
+
 export async function startRun(input: StartRunInput): Promise<StartRunResult> {
   const stored = await getRevision(input.revisionId);
   if (!stored) {
@@ -142,7 +154,16 @@ export async function startRun(input: StartRunInput): Promise<StartRunResult> {
   // Parameters (§8.4) are resolved at admission, before anything else looks at the steps: the run
   // executes a copy of the revision whose bound settings hold this run's values, and records them.
   // The stored revision is never changed.
-  const parameters = resolveRunParameters(stored, input.parameterValues);
+  // A replay is of one finished run: it fixes the revision and the parameter values, and cannot also start from a step.
+  let replayOf: PipelineRun | undefined;
+  if (input.replayOfRunId) {
+    if (input.fromNodeId) return { ok: false, issues: [{ severity: "error", message: "A replay can't also start from a step — choose one." }] };
+    replayOf = await getRun(input.replayOfRunId);
+    if (!replayOf || replayOf.projectId !== input.projectId) return { ok: false, issues: [{ severity: "error", message: "The run to replay wasn't found." }] };
+    if (replayOf.revisionId !== stored.id) return { ok: false, issues: [{ severity: "error", message: "That run was of a different revision of this pipeline." }] };
+    if (["queued", "validating", "running", "cancelling"].includes(replayOf.status)) return { ok: false, issues: [{ severity: "error", message: "That run hasn't finished." }] };
+  }
+  const parameters = resolveRunParameters(stored, replayOf ? (replayOf.parameterValues as Record<string, unknown>) : input.parameterValues);
   if (!parameters.ok) return { ok: false, issues: parameters.issues.map((message) => ({ severity: "error" as const, message })) };
   const revision: PipelineRevision = { ...stored, nodes: parameters.nodes };
 
@@ -189,7 +210,11 @@ export async function startRun(input: StartRunInput): Promise<StartRunResult> {
 
   // A partial run needs a valid earlier result for every step that feeds into the part being re-run.
   let plan: PartialPlan | null = null;
-  if (input.fromNodeId) {
+  if (replayOf) {
+    const planned = await planReplay({ projectId: input.projectId, run: replayOf, revision });
+    if (!planned.ok) return { ok: false, issues: planned.issues.map((message) => ({ severity: "error" as const, message })) };
+    plan = planned.plan;
+  } else if (input.fromNodeId) {
     const planned = await planPartialRun({ projectId: input.projectId, definitionId: revision.definitionId, revision, fromNodeId: input.fromNodeId });
     if (!planned.ok) return { ok: false, issues: planned.issues.map((message) => ({ severity: "error" as const, message })) };
     plan = planned.plan;
@@ -207,7 +232,7 @@ export async function startRun(input: StartRunInput): Promise<StartRunResult> {
     projectId: input.projectId,
     definitionId: revision.definitionId,
     revisionId: revision.id,
-    triggerContext: input.triggerContext ?? { kind: "manual", ...(input.fromNodeId ? { fromNodeId: input.fromNodeId } : {}) },
+    triggerContext: input.triggerContext ?? { kind: "manual", ...(input.fromNodeId ? { fromNodeId: input.fromNodeId } : {}), ...(replayOf ? { replayOfRunId: replayOf.id, replayOfAt: replayOf.createdAt } : {}) },
     resolvedInputManifest,
     parameterValues: parameters.values,
     runtimeFingerprint: revision.contentHash,
@@ -229,9 +254,12 @@ export async function startRun(input: StartRunInput): Promise<StartRunResult> {
 
   await createRun(run, nodeRuns);
   // Bounded history: a pipeline keeps its newest runs, so a schedule or many manual runs can't grow storage forever.
-  void pruneRunHistory(input.projectId, { keepPerPipeline: MAX_RUNS_PER_PIPELINE, definitionId: revision.definitionId }).catch(() => {});
+  void pruneRunHistory(input.projectId, { keepPerPipeline: pipelineSettings().runsKeptPerPipeline, definitionId: revision.definitionId }).catch(() => {});
 
-  const handle: RunHandle = { cancelled: false, reuseResults: input.reuseResults !== false, activeJobId: null, activeJobCancellable: false, abort: new AbortController(), terminalPromise: Promise.resolve(run) };
+  const log = createRunEventLog(runId);
+  const trigger = run.triggerContext as { kind?: unknown } | null;
+  log.add("run.admitted", { trigger: typeof trigger?.kind === "string" ? trigger.kind : "manual", steps: revision.nodes.length, revisionId: revision.id, ...(input.fromNodeId ? { fromNodeId: input.fromNodeId } : {}), ...(replayOf ? { replayOfRunId: replayOf.id } : {}) });
+  const handle: RunHandle = { projectId: input.projectId, definitionId: revision.definitionId, cancelled: false, reuseResults: input.reuseResults !== false, activeJobId: null, activeJobCancellable: false, abort: new AbortController(), log, terminalPromise: Promise.resolve(run) };
   handle.terminalPromise = driveRun(revision, run, validation.topoOrder, handle, plan);
   activeRuns.set(runId, handle);
 
@@ -244,6 +272,7 @@ export function cancelRun(runId: string): void {
   const handle = activeRuns.get(runId);
   if (!handle || handle.cancelled) return;
   handle.cancelled = true;
+  handle.log.add("run.cancel_requested");
   handle.abort.abort();
   if (handle.activeJobId && handle.activeJobCancellable) cancelJobById(handle.activeJobId);
 }
@@ -285,6 +314,8 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
   // Incremental steps that finished with a reading position; it is committed only if the whole run succeeds.
   const watermarkedNodes = new Set<string>();
 
+  const log = handle.log;
+  const startedAtByNode = new Map<string, number>();
   const noteFailure = (nodeId: string, message: string) => {
     anyRuntimeFailure = true;
     failureSummary ??= `Node "${nodeId}": ${message}`;
@@ -298,6 +329,21 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
     if (commit.ok) {
       if (status === "succeeded") confirmStepAssets(run.projectId, run.id, nodeId);
       else if (status === "failed" || status === "cancelled") rollBackStepAssets(run.projectId, run.id, nodeId);
+    }
+    if (commit.ok) {
+      const type = ({ succeeded: "node.succeeded", cached: "node.cached", skipped: "node.skipped", blocked: "node.blocked", failed: "node.failed", cancelled: "node.cancelled", interrupted: "node.interrupted" } as Partial<Record<NodeRun["status"], RunEventType>>)[status];
+      const started = startedAtByNode.get(nodeId);
+      if (type) {
+        log.add(
+          type,
+          {
+            ...(errorMessage ? { reason: errorMessage } : {}),
+            ...(status === "succeeded" && started ? { durationMs: Date.now() - started, committed: true } : {}),
+            ...(status === "failed" || status === "cancelled" ? { rolledBack: true } : {}),
+          },
+          { nodeId },
+        );
+      }
     }
   };
 
@@ -335,7 +381,8 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
       const reusedResult = plan.reused.get(nodeId);
       if (reusedResult) {
         outputRefsByNode.set(nodeId, reusedResult.outputs);
-        await settleNode(nodeId, "cached", `Reused from the run on ${new Date(reusedResult.at).toLocaleString()} — this run started from a later step.`, {
+        const reason = plan.kind === "replay" ? `Reused what it read in the run on ${new Date(reusedResult.at).toLocaleString()} — a replay keeps its source data.` : `Reused from the run on ${new Date(reusedResult.at).toLocaleString()} — this run started from a later step.`;
+        await settleNode(nodeId, "cached", reason, {
           startedAt: Date.now(),
           outputCommitRefs: Object.values(reusedResult.outputs),
           outputsByPort: reusedResult.outputs,
@@ -438,6 +485,8 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
         break nodes;
       }
       await appendNodeAttempt({ attemptId, runId: run.id, nodeId, attemptNumber, runtimeJobId: attemptId, startedAt, logRefs: [], idempotencyKey: attemptId });
+      if (attemptNumber === 1) startedAtByNode.set(nodeId, startedAt);
+      log.add("node.started", { attempt: attemptNumber }, { nodeId, attemptId });
 
       if (handle.cancelled) {
         await settleNode(nodeId, "cancelled", "Cancelled before it started.");
@@ -522,6 +571,7 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
               await appendNodeAttempt({ attemptId, runId: run.id, nodeId, attemptNumber, runtimeJobId: attemptId, startedAt, endedAt: Date.now(), errorClass: "transient", logRefs: [], idempotencyKey: attemptId });
               await commitNodeResult(run.id, nodeId, fencingToken, { status: "retry_wait", attempt: attemptNumber, errorMessage: `Attempt ${attemptNumber} of ${retry.maxAttempts} failed — ${reason} Trying again in ${describeLimit(waitMs)}.` });
               nodeStatusById.set(nodeId, "retry_wait");
+              log.add("node.retry_wait", { attempt: attemptNumber, waitMs, error: reason }, { nodeId, attemptId });
               if (await sleepUnlessCancelled(waitMs, handle)) continue attempts;
               await settleNode(nodeId, "cancelled", "Cancelled while waiting to try again.");
               continue nodes;
@@ -587,6 +637,8 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
     ...(committed && watermarkedNodes.size > 0 ? { watermarkNodeIds: [...watermarkedNodes] } : {}),
   });
 
+  log.add("run.ended", { status: finalStatus, ...(failureSummary ?? (finalStatus === "succeeded_with_warnings" ? firstWarning : stoppedEarly) ? { summary: failureSummary ?? (finalStatus === "succeeded_with_warnings" ? firstWarning : stoppedEarly) } : {}) });
+  await log.flush();
   emitPipelineEvent({ kind: "run", projectId: run.projectId, definitionId: run.definitionId, runId: run.id });
   return (await getRun(run.id))!;
 }

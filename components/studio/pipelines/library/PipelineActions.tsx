@@ -1,10 +1,12 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Copy, Download, FileJson, MoreHorizontal, Package, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, Copy, Download, FileJson, MoreHorizontal, Package, Trash2 } from "lucide-react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { deleteDefinition, duplicateDefinition } from "@/lib/pipelines/definitions/revisionStore";
+import { deleteDefinition, duplicateDefinition, setArchived } from "@/lib/pipelines/definitions/revisionStore";
+import { planRunPrune, type PrunePlan } from "@/lib/pipelines/runs/store";
+import { usePipelineSettings } from "@/lib/pipelines/useSettings";
 import type { PipelineDefinition } from "@/lib/pipelines/types";
 import { DefinitionDialog, PackageDialog, exportPipeline } from "./PortabilityActions";
 
@@ -24,6 +26,13 @@ export function PipelineActions({ definition, onChanged }: PipelineActionsProps)
     const copy = await duplicateDefinition(definition.id, `${definition.name} (copy)`);
     if (!copy) return void toast.error("This pipeline has nothing saved to copy yet.");
     toast.success(`Created "${copy.name}" as an unpublished copy.`);
+    onChanged();
+  };
+
+  const archive = async (archived: boolean) => {
+    const result = await setArchived(definition.id, archived);
+    if (!result) return void toast.error("This pipeline no longer exists.");
+    toast.success(archived ? `Archived "${definition.name}". It won't run on a schedule; nothing was deleted.` : `Brought back "${definition.name}".`);
     onChanged();
   };
 
@@ -54,6 +63,9 @@ export function PipelineActions({ definition, onChanged }: PipelineActionsProps)
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => setPackaging(true)}>
             <Package className="mr-2 h-3.5 w-3.5" /> Export package…
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => void archive(!definition.archived)}>
+            {definition.archived ? <ArchiveRestore className="mr-2 h-3.5 w-3.5" /> : <Archive className="mr-2 h-3.5 w-3.5" />} {definition.archived ? "Unarchive" : "Archive"}
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setConfirmDelete(true)}>
@@ -88,16 +100,29 @@ interface CleanUpHistoryProps {
   onChanged: () => void;
 }
 
-export const HISTORY_KEEP_PER_PIPELINE = 10;
-
-/** "Clean up history": keeps each pipeline's newest runs and removes the rest, after confirming. */
+/** "Clean up history": keeps each pipeline's newest runs (how many is a pipeline setting) and removes the rest, after showing what that would remove and confirming. */
 export function CleanUpHistoryButton({ projectId, onChanged }: CleanUpHistoryProps) {
   const [open, setOpen] = useState(false);
+  const keep = usePipelineSettings().cleanUpKeepsRuns;
+  const [plan, setPlan] = useState<{ keep: number; plan: PrunePlan } | null>(null);
+
+  // What cleaning up would remove, worked out when the dialog opens (and if the number kept changes meanwhile).
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    void planRunPrune(projectId, { keepPerPipeline: keep }).then((result) => {
+      if (!cancelled) setPlan({ keep, plan: result });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, projectId, keep]);
+  const preview = plan && plan.keep === keep ? plan.plan : null;
 
   const cleanUp = async () => {
     const { pruneRunHistory } = await import("@/lib/pipelines/runs/store");
-    const removed = await pruneRunHistory(projectId, { keepPerPipeline: HISTORY_KEEP_PER_PIPELINE });
-    toast.success(removed === 0 ? `Nothing to remove — every pipeline has ${HISTORY_KEEP_PER_PIPELINE} runs or fewer.` : `Removed ${removed} old run${removed === 1 ? "" : "s"}.`);
+    const removed = await pruneRunHistory(projectId, { keepPerPipeline: keep });
+    toast.success(removed === 0 ? `Nothing to remove — every pipeline has ${keep} runs or fewer.` : `Removed ${removed} old run${removed === 1 ? "" : "s"}.`);
     onChanged();
   };
 
@@ -111,13 +136,18 @@ export function CleanUpHistoryButton({ projectId, onChanged }: CleanUpHistoryPro
           <AlertDialogHeader>
             <AlertDialogTitle>Clean up run history?</AlertDialogTitle>
             <AlertDialogDescription>
-              Keeps the {HISTORY_KEEP_PER_PIPELINE} newest runs of every pipeline and removes older ones, including their step details. Runs in progress are never removed, and the datasets, models and
-              other results the removed runs produced stay in the project.
+              Keeps the {keep} newest runs of every pipeline and removes older ones, including their step details. Runs in progress are never removed, and the datasets, models and
+              other results the removed runs produced stay in the project. (How many are kept is in Settings.)
+              <span className="mt-2 block font-medium text-foreground" data-testid="cleanup-preview">
+                {preview === null ? "Counting…" : preview.runIds.length === 0 ? "There is nothing to remove." : `This removes ${preview.runIds.length} run${preview.runIds.length === 1 ? "" : "s"} from ${preview.pipelines} pipeline${preview.pipelines === 1 ? "" : "s"}.`}
+              </span>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void cleanUp()}>Clean up</AlertDialogAction>
+            <AlertDialogAction disabled={preview !== null && preview.runIds.length === 0} onClick={() => void cleanUp()}>
+              Clean up
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

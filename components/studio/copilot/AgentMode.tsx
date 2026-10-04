@@ -24,6 +24,7 @@ import {
 } from "@/lib/copilot/mcp-client";
 import { getAllCommands, parseSlashInput, findCommand } from "@/lib/copilot/slash-commands";
 import { compactSession, COMPACTION_INPUT_TOKEN_THRESHOLD } from "@/lib/copilot/compaction";
+import { providerRoute, fallbackModel } from "@/lib/copilot/providerRoute";
 import { recordApiRequest, recordTurnUsage, checkRpmLimit, checkDailyTurnLimit, checkBudget, getDailyUsage } from "@/lib/copilot/usage";
 import { imageAttachmentsToContentBlocks } from "@/lib/copilot/vision";
 import type {
@@ -211,7 +212,7 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
   const runTurn = useCallback(
     async (displayText: string, sendText: string, attachedImages: UIImageAttachment[]) => {
       const settings = getAISettings();
-      if (settings.provider !== "anthropic") {
+      if (settings.provider === "openai-compatible") {
         toast.warning("Agent mode with an OpenAI-compatible backend is experimental — reliability varies by provider.");
       }
       if (!settings.apiKey.trim()) {
@@ -348,6 +349,7 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
         model,
         apiKey: settings.apiKey,
         maxTokens: settings.maxTokens || 8192,
+        ...providerRoute(settings),
         makeChildContext,
         systemPromptParams: { projectName: workspace.projectName, files: workspace.files, activeFile },
         parentSignal: abortController.signal,
@@ -483,8 +485,7 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
           },
           callbacks,
           signal: abortController.signal,
-          provider: settings.provider === "anthropic" ? "anthropic" : "openai-compatible",
-          baseUrl: settings.provider === "anthropic" ? undefined : settings.baseUrl,
+          ...providerRoute(settings),
         });
 
         recordTurnUsage(model, result.usage);
@@ -499,6 +500,7 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
               model,
               apiKey: settings.apiKey,
               maxTokens: settings.maxTokens || 8192,
+              ...providerRoute(settings),
               signal: abortController.signal,
             });
             apiMessagesRef.current = compacted.messages;
@@ -550,7 +552,7 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
           turns: [],
           apiMessages: apiMessagesRef.current,
           todos: todosRef.current,
-          model: modelOverride ?? getAISettings().agentMode.defaultModel,
+          model: modelOverride ?? fallbackModel(getAISettings(), getAISettings().agentMode.defaultModel),
           usage: { inputTokens: daily.inputTokens, outputTokens: daily.outputTokens, cacheReadTokens: daily.cacheReadTokens, cacheWriteTokens: daily.cacheWriteTokens },
         };
 
@@ -569,9 +571,10 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
             const compacted = await compactSession({
               apiMessages: apiMessagesRef.current,
               turnStartIndices: turnStartIndicesRef.current,
-              model: modelOverride ?? settings.agentMode.defaultModel,
+              model: modelOverride ?? fallbackModel(settings, settings.agentMode.defaultModel),
               apiKey: settings.apiKey,
               maxTokens: settings.maxTokens || 8192,
+              ...providerRoute(settings),
               customInstructions: instructions,
               signal: controller.signal,
             });

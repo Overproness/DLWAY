@@ -1,10 +1,14 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useJobStore, selectJobsForProject } from "@/lib/jobs/jobStore";
 import { cancelJob, retryJob, pauseQueue, resumeQueue, getRunnerStats } from "@/lib/jobs/runner";
 import type { Job, JobState } from "@/lib/jobs/types";
+import { groupPipelineRuns, isRunRow, runRowInput } from "@/lib/jobs/pipelineRunRows";
+import { listDefinitionsByProject } from "@/lib/pipelines/definitions/revisionStore";
+import { pipelineNameOf, rememberPipelineNames } from "@/lib/pipelines/operations/pipelineNames";
+import { cancelRun } from "@/lib/pipelines/runtime/coordinator";
 import { cn } from "@/lib/utils";
 import { Dot, FieldLabel, HubButton, HubScreen, HubTopBar, Pill, ProgressBar, Spacer } from "@/components/studio/datahub/ui/hub";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -48,6 +52,7 @@ function bytesOf(job: Job): number {
 }
 
 function subtitleOf(job: Job): string {
+  if (isRunRow(job)) return `pipeline run · ${job.progress.done} step${job.progress.done === 1 ? "" : "s"} finished`;
   const { unit, done, total, bytesDone, bytesTotal } = job.progress;
   if (bytesTotal) {
     const count = total && unit !== "bytes" ? ` · ${total.toLocaleString()} ${unit}` : "";
@@ -78,7 +83,23 @@ export function JobCentre({
   onOpenDataset?: (datasetId: string) => void;
   onOpenAddData?: () => void;
 }) {
-  const jobs = useJobStore(useShallow((s) => selectJobsForProject(s, projectId)));
+  const storedJobs = useJobStore(useShallow((s) => selectJobsForProject(s, projectId)));
+  // A pipeline's steps are one row per RUN here (lib/jobs/pipelineRunRows.ts); its name comes from the project's pipelines.
+  const [pipelineNamesLoaded, setPipelineNamesLoaded] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    void listDefinitionsByProject(projectId)
+      .then((definitions) => {
+        rememberPipelineNames(definitions);
+        if (!cancelled) setPipelineNamesLoaded((n) => n + 1);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- re-grouped when the names arrive
+  const jobs = useMemo(() => groupPipelineRuns(storedJobs, pipelineNameOf), [storedJobs, pipelineNamesLoaded]);
   const removeJob = useJobStore((s) => s.removeJob);
   const updateJob = useJobStore((s) => s.updateJob);
   const [paused, setPaused] = useState(() => getRunnerStats().paused);
@@ -108,7 +129,13 @@ export function JobCentre({
   };
 
   const clearFinished = () => {
-    for (const job of jobs) if (job.state === "done" || job.state === "failed" || job.state === "cancelled") removeJob(job.id);
+    for (const job of storedJobs) if (job.state === "done" || job.state === "failed" || job.state === "cancelled") removeJob(job.id);
+  };
+  /** Dismissing a pipeline run's row dismisses the step jobs it stands for. */
+  const dismiss = (job: Job) => {
+    const run = runRowInput(job);
+    if (run) for (const id of run.childJobIds) removeJob(id);
+    else removeJob(job.id);
   };
 
   const toggleLogs = (id: string) =>
@@ -256,7 +283,7 @@ export function JobCentre({
                     <StatusMark state={job.state} />
                     <span className="flex min-w-0 flex-col gap-px">
                       <span className={cn("truncate text-[13.5px] font-semibold", job.state === "queued" && "text-foreground/85")} title={job.title}>
-                        {job.kind} · {job.title}
+                        {isRunRow(job) ? "pipeline" : job.kind} · {job.title}
                       </span>
                       <span className="truncate font-mono text-[10.5px] text-muted-foreground">{subtitleOf(job)}</span>
                     </span>
@@ -279,12 +306,17 @@ export function JobCentre({
                     </span>
                     <span className="font-mono text-[11px] text-muted-foreground">{eta}</span>
                     <span className="flex items-center justify-end gap-2 text-xs font-semibold">
-                      {job.state === "running" && (
+                      {isRunRow(job) && (job.state === "running" || job.state === "queued") && (
+                        <button type="button" onClick={() => cancelRun(runRowInput(job)!.pipelineRunId)} className="text-muted-foreground hover:text-foreground">
+                          Cancel run
+                        </button>
+                      )}
+                      {!isRunRow(job) && job.state === "running" && (
                         <button type="button" onClick={() => cancelJob(job.id)} className="text-muted-foreground hover:text-foreground">
                           Cancel
                         </button>
                       )}
-                      {job.state === "queued" && (
+                      {!isRunRow(job) && job.state === "queued" && (
                         <>
                           <button type="button" onClick={() => updateJob(job.id, { priority: maxQueuedPriority + 1 })} className="text-primary hover:opacity-80">
                             Prioritise
@@ -297,12 +329,12 @@ export function JobCentre({
                       )}
                       {job.state === "failed" && (
                         <>
-                          {job.error?.retryable !== false && (
+                          {!isRunRow(job) && job.error?.retryable !== false && (
                             <button type="button" onClick={() => retryJob(job.id)} className="text-primary hover:opacity-80">
                               Retry
                             </button>
                           )}
-                          <span className="text-muted-foreground/60">·</span>
+                          {!isRunRow(job) && <span className="text-muted-foreground/60">·</span>}
                           <button
                             type="button"
                             onClick={() => {
@@ -321,14 +353,22 @@ export function JobCentre({
                             {job.kind === "profile" ? "Open profile" : "Open dataset"}
                           </button>
                         ) : (
-                          <button type="button" onClick={() => removeJob(job.id)} className="text-muted-foreground hover:text-foreground">
+                          <button type="button" onClick={() => dismiss(job)} className="text-muted-foreground hover:text-foreground">
                             Dismiss
                           </button>
                         ))}
                       {job.state === "cancelled" && (
-                        <button type="button" onClick={() => removeJob(job.id)} className="text-muted-foreground hover:text-foreground">
+                        <button type="button" onClick={() => dismiss(job)} className="text-muted-foreground hover:text-foreground">
                           Dismiss
                         </button>
+                      )}
+                      {isRunRow(job) && job.state === "failed" && (
+                        <>
+                          <span className="text-muted-foreground/60">·</span>
+                          <button type="button" onClick={() => dismiss(job)} className="text-muted-foreground hover:text-foreground">
+                            Dismiss
+                          </button>
+                        </>
                       )}
                     </span>
                   </div>

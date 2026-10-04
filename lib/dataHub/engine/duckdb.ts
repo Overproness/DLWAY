@@ -18,9 +18,10 @@ import type { ArrowPage, ColumnVector, EngineColumn, EngineHandle, EngineQueryRe
 // workspace's top-level one — importing the wrong one here breaks assignability at the call site.
 type QueryResultTable = Awaited<ReturnType<duckdb.AsyncDuckDBConnection["query"]>>;
 
+const ASSET_ROOT = process.env.NEXT_PUBLIC_DUCKDB_BUNDLE ? `/duckdb/${process.env.NEXT_PUBLIC_DUCKDB_BUNDLE}` : "/duckdb";
 const BUNDLE: duckdb.DuckDBBundle = {
-  mainModule: "/duckdb/duckdb-eh.wasm",
-  mainWorker: "/duckdb/duckdb-browser-eh.worker.js",
+  mainModule: `${ASSET_ROOT}/duckdb-eh.wasm`,
+  mainWorker: `${ASSET_ROOT}/duckdb-browser-eh.worker.js`,
   pthreadWorker: null,
 };
 
@@ -32,8 +33,24 @@ function instantiateDb(): Promise<duckdb.AsyncDuckDB> {
       const worker = new Worker(BUNDLE.mainWorker!);
       const logger = new duckdb.ConsoleLogger(duckdb.LogLevel.WARNING);
       const db = new duckdb.AsyncDuckDB(logger, worker);
-      await db.instantiate(BUNDLE.mainModule, BUNDLE.pthreadWorker);
-      return db;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let onError: (event: ErrorEvent) => void = () => {};
+      const failed = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Data engine startup timed out. Check your connection and retry.")), 45_000);
+        onError = () => reject(new Error("The data engine could not start. Please retry."));
+        worker.addEventListener("error", onError);
+      });
+      try {
+        await Promise.race([db.instantiate(BUNDLE.mainModule, BUNDLE.pthreadWorker), failed]);
+        return db;
+      } catch (error) {
+        void db.terminate().catch(() => {});
+        worker.terminate();
+        throw error;
+      } finally {
+        clearTimeout(timer);
+        worker.removeEventListener("error", onError);
+      }
     })().catch((err: unknown) => {
       // Don't cache a permanent failure — a transient issue (e.g. offline on first load before
       // the wasm asset is cached) shouldn't wedge every future call.
@@ -65,10 +82,46 @@ export function coerceCell(value: unknown): unknown {
   return value;
 }
 
+// A DECIMAL(p, s) column arrives as the UNSCALED integer: Arrow JS gives 1.5 in a DECIMAL(10,1) as 15,
+// 12.345 in a DECIMAL(10,3) as 12345 and 100.00 in a DECIMAL(10,2) as 10000 — it never applies the type's
+// scale. coerceCell can't know the scale (it sees one value), so the column's type is read here and the
+// value is scaled back. Anything that multiplies by a decimal literal (`price * 1.1`) or sums one produces
+// such a column, and a Parquet file written by another tool may hold them.
+export function decimalScaleOf(type: unknown): number {
+  if (!String(type).startsWith("Decimal")) return 0;
+  const scale = Number((type as { scale?: unknown }).scale);
+  return Number.isInteger(scale) && scale > 0 ? scale : 0;
+}
+
+/** One value of a DECIMAL column of the given scale, as an exact number or, when a double would round it, its decimal text. */
+export function coerceDecimal(value: unknown, scale: number): unknown {
+  if (scale <= 0 || value === null || value === undefined) return coerceCell(value);
+  const raw = String(value);
+  // a value that isn't an unscaled integer (already a fraction, say) is left to coerceCell rather than scaled twice
+  if (!/^-?\d+$/.test(raw)) return coerceCell(value);
+  const negative = raw.startsWith("-");
+  const digits = (negative ? raw.slice(1) : raw).padStart(scale + 1, "0");
+  const fraction = digits.slice(digits.length - scale).replace(/0+$/, "");
+  const text = `${negative ? "-" : ""}${digits.slice(0, digits.length - scale)}${fraction ? `.${fraction}` : ""}`;
+  const number = Number(text);
+  return Number.isFinite(number) && String(number) === text ? number : text;
+}
+
+/** A query result as row-major JS cells, every column coerced by its own type (the shape of EngineQueryResult.rows). */
+export function tableRows(table: { schema: { fields: { type: unknown }[] }; [Symbol.iterator](): Iterator<{ toArray(): unknown[] }> }): unknown[][] {
+  const scales = table.schema.fields.map((field) => decimalScaleOf(field.type));
+  const rows: unknown[][] = [];
+  // row is a StructRowProxy — numeric indexing isn't defined on it, only name access and toArray()/toJSON();
+  // toArray() preserves column order, matching the schema's.
+  for (const row of table) rows.push((row.toArray() as unknown[]).map((value, i) => (scales[i] > 0 ? coerceDecimal(value, scales[i]) : coerceCell(value))));
+  return rows;
+}
+
 // Wraps one arrow.Table column as the light ColumnVector interface — apache-arrow's own Vector
 // type never crosses back out of this function.
 function wrapColumn(table: QueryResultTable, index: number): ColumnVector {
   const field = table.schema.fields[index];
+  const scale = decimalScaleOf(field.type);
   const vector = table.getChildAt(index);
   if (!vector) {
     return { name: field.name, type: String(field.type), length: table.numRows, get: () => null, isNull: () => true };
@@ -78,7 +131,7 @@ function wrapColumn(table: QueryResultTable, index: number): ColumnVector {
     type: String(field.type),
     length: table.numRows,
     get(row: number): unknown {
-      return coerceCell(vector.get(row));
+      return scale > 0 ? coerceDecimal(vector.get(row), scale) : coerceCell(vector.get(row));
     },
     isNull(row: number): boolean {
       return !vector.isValid(row);
@@ -100,13 +153,7 @@ export async function createEngine(): Promise<EngineHandle> {
         name: f.name,
         type: String(f.type),
       }));
-      const rows: unknown[][] = [];
-      for (const row of table) {
-        // row is a StructRowProxy — numeric indexing isn't defined on it, only name access and
-        // toArray()/toJSON(); toArray() preserves column order, matching `columns` above.
-        rows.push((row.toArray() as unknown[]).map(coerceCell));
-      }
-      return { columns, rowCount: table.numRows, rows };
+      return { columns, rowCount: table.numRows, rows: tableRows(table) };
     },
     async queryArrow(sql: string): Promise<ArrowPage> {
       const table = await conn.query(sql);

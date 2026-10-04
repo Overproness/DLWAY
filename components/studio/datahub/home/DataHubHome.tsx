@@ -17,6 +17,7 @@ import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { useJobStore } from "@/lib/jobs/jobStore";
 import type { ProfileJobInput } from "@/lib/jobs/handlers/profile";
 import { getCachedProfile } from "@/lib/dataHub/profile/profileStore";
+import { useProfileCacheRevision } from "../useProfileCacheRevision";
 import { getStorageEstimate, type StorageEstimate } from "@/lib/dataHub/quota";
 import { checkKaggleUpdate, type KaggleUpdateStatus } from "@/lib/dataHub/kaggleSync";
 import { useAccountStore } from "@/lib/account-store";
@@ -53,6 +54,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
+import { useToast } from "@/hooks/use-toast";
+import { PipelineUsageNotice, usePipelinesUsing } from "@/components/studio/pipelines/PipelineUsageNotice";
+import { describeDependents, findPipelinesUsing } from "@/lib/pipelines/assets/dependents";
 import { Callout, Dot, HubButton, Kbd, Pill, Tag, TypeBadge, hubSelectClass } from "../ui/hub";
 import { formatBytes, formatRelativeTime } from "../ui/format";
 import {
@@ -140,10 +144,15 @@ export function DataHubHome(props: DataHubHomeProps) {
   const [layout, setLayout] = useState<"list" | "grid">("list");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [quality, setQuality] = useState<Record<string, number | null>>({});
+  const profileCacheRevision = useProfileCacheRevision();
   const [estimate, setEstimate] = useState<StorageEstimate | null>(null);
   const [smartCollections, setSmartCollections] = useState<SmartCollectionDef[]>([]);
   const [kaggleUpdate, setKaggleUpdate] = useState<Record<string, KaggleUpdateStatus | "checking">>({});
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  // The pipelines that use what is about to be permanently deleted (its versions too: a step can be pinned to one).
+  const versionIdsByDataset = useDatasetStore((s) => s.versionIdsByDataset);
+  const idsAtRisk = useMemo(() => [...selected].flatMap((id) => [id, ...(versionIdsByDataset[id] ?? [])]), [selected, versionIdsByDataset]);
+  const pipelinesUsingSelected = usePipelinesUsing(projectId, idsAtRisk, confirmDeleteOpen);
   const [exportIds, setExportIds] = useState<string[] | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [draggedIds, setDraggedIds] = useState<string[] | null>(null);
@@ -204,7 +213,7 @@ export function DataHubHome(props: DataHubHomeProps) {
     return () => {
       cancelled = true;
     };
-  }, [datasetOrder, datasets, versions, finishedProfileJobs]);
+  }, [datasetOrder, datasets, versions, finishedProfileJobs, profileCacheRevision]);
 
   const activeIds = useMemo(() => datasetOrder.filter((id) => datasets[id] && !datasets[id].deletedAt && !datasets[id].archivedAt), [datasetOrder, datasets]);
   const archivedIds = useMemo(() => datasetOrder.filter((id) => datasets[id] && !datasets[id].deletedAt && datasets[id].archivedAt), [datasetOrder, datasets]);
@@ -361,12 +370,17 @@ export function DataHubHome(props: DataHubHomeProps) {
     [versions, getValidToken],
   );
 
+  const { toast } = useToast();
   const trashIds = useCallback(
     async (ids: string[]) => {
+      // Trashing hides a dataset from every pipeline that uses it, so say which, once, rather than ask first.
+      const versionsOf = useDatasetStore.getState().versionIdsByDataset;
+      const used = projectId ? await findPipelinesUsing(projectId, ids.flatMap((id) => [id, ...(versionsOf[id] ?? [])])).catch(() => []) : [];
       for (const id of ids) await trashDataset(id);
       setSelected((prev) => new Set([...prev].filter((id) => !ids.includes(id))));
+      if (used.length > 0) toast({ title: "Pipelines use this dataset", description: describeDependents(used, { trashed: true }) });
     },
-    [trashDataset],
+    [trashDataset, projectId, toast],
   );
 
   const [archiveError, setArchiveError] = useState<string | null>(null);
@@ -989,6 +1003,7 @@ export function DataHubHome(props: DataHubHomeProps) {
             </AlertDialogTitle>
             <AlertDialogDescription>
               Every version is removed and there is no undo. Anything still referencing {selected.size === 1 ? "it" : "them"} (PrepFlow, models) will break.
+              <PipelineUsageNotice dependents={pipelinesUsingSelected} />
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -2,6 +2,7 @@
 import { useId, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import type { UpsertRowsAdapterConfig } from "@/lib/pipelines/adapters/upsertRowsAdapter";
 import { OutputDatasetSection } from "./OutputDatasetSection";
 
@@ -39,8 +40,65 @@ export function UpsertRowsForm({ config, upstreamDatasetId, update }: { config: 
 
       <p className="rounded-md border border-border bg-card/55 p-2.5 text-[10px] leading-snug text-muted-foreground">
         Merging the same rows again gives the same table, so a retry can&rsquo;t duplicate anything, and when nothing changes no new version is added. If the new rows repeat a key, the last one is used.
-        Columns the table doesn&rsquo;t have yet are added. Rows removed from the source are not removed from the table.
+        Columns the table doesn&rsquo;t have yet are added. Unless you choose below, rows removed from the source are not removed from the table.
       </p>
+
+      <div className="space-y-2">
+        <Label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">When a row is gone at the source</Label>
+        <RadioGroup
+          value={config.deletes?.mode ?? "keep"}
+          onValueChange={(mode) => {
+            if (mode === "flag") update({ ...config, deletes: { mode: "flag", column: config.deletes?.mode === "flag" ? config.deletes.column : "", value: config.deletes?.mode === "flag" ? config.deletes.value : "" } });
+            else if (mode === "missing") update({ ...config, deletes: { mode: "missing" } });
+            else update({ ...config, deletes: undefined });
+          }}
+        >
+          <div className="flex items-start gap-2">
+            <RadioGroupItem value="keep" id={`${id}-keep`} className="mt-0.5" />
+            <Label htmlFor={`${id}-keep`} className="text-xs font-normal">
+              Keep it in the table (the default)
+            </Label>
+          </div>
+          <div className="flex items-start gap-2">
+            <RadioGroupItem value="flag" id={`${id}-flag`} className="mt-0.5" />
+            <Label htmlFor={`${id}-flag`} className="text-xs font-normal">
+              Delete rows the source marks as deleted
+            </Label>
+          </div>
+          <div className="flex items-start gap-2">
+            <RadioGroupItem value="missing" id={`${id}-missing`} className="mt-0.5" />
+            <Label htmlFor={`${id}-missing`} className="text-xs font-normal">
+              Delete rows that are missing from a copy of the whole table
+            </Label>
+          </div>
+        </RadioGroup>
+        {config.deletes?.mode === "flag" && (
+          <div className="grid grid-cols-2 gap-2 pl-6">
+            <div className="space-y-1">
+              <Label htmlFor={`${id}-flag-column`} className="text-[11px] text-muted-foreground">
+                Column
+              </Label>
+              <Input id={`${id}-flag-column`} value={config.deletes.column} placeholder="is_deleted" onChange={(e) => update({ ...config, deletes: { mode: "flag", column: e.target.value.trim(), value: config.deletes?.mode === "flag" ? config.deletes.value : "" } })} className="h-8 text-xs" />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor={`${id}-flag-value`} className="text-[11px] text-muted-foreground">
+                Marks a delete when it is
+              </Label>
+              <Input id={`${id}-flag-value`} value={config.deletes.value} placeholder="true" onChange={(e) => update({ ...config, deletes: { mode: "flag", column: config.deletes?.mode === "flag" ? config.deletes.column : "", value: e.target.value } })} className="h-8 text-xs" />
+            </div>
+            <p className="col-span-2 text-[10px] text-muted-foreground">
+              A row coming in whose column reads as this value (ignoring case and spaces) removes the row with its key from the table, and is not added. It only does something to rows that are in the table.
+              {(!config.deletes.column.trim() || !config.deletes.value.trim()) && <span className="text-destructive"> Name the column and the value.</span>}
+            </p>
+          </div>
+        )}
+        {config.deletes?.mode === "missing" && (
+          <p className="rounded-md border border-hub-warn/40 bg-hub-warn/10 p-2 text-[10px] leading-snug text-muted-foreground">
+            Only for rows that are the <strong>whole</strong> table every time: a row of the table that isn&rsquo;t among the rows coming in is removed. It refuses to run when the rows coming in may be only what changed (a database read set to
+            &ldquo;only what changed&rdquo;), and when it would delete every row. Rows with an empty key are left alone. Deleted rows stay in the table&rsquo;s earlier versions.
+          </p>
+        )}
+      </div>
 
       <OutputDatasetSection
         value={config.output}

@@ -4,16 +4,26 @@
 // it keeps a table up to date from data that arrives in pieces.
 //
 // Merging the same rows twice gives the same table, so a retried or repeated step can't duplicate anything. When there is
-// nothing to change no version is added. The rows are merged in the browser (each side is limited like other data steps);
-// rows removed from the source are not removed from the table.
+// nothing to change no version is added. A merge of ordinary size is done on JavaScript rows; one where the rows coming in number more than 200,000, or the table has
+// more than a million, is done INSIDE the engine instead (data/upsertSql.ts) — the same merge, rule for rule, whose result is written as a Parquet file and never
+// becomes JavaScript values — so a table can keep growing past what a browser tab holds as rows.
+//
+// Deletes are OFF unless the step is set to pass them on, and then in one of two ways. "Rows marked in a column": an incoming row whose
+// chosen column holds the chosen value (is_deleted = true) removes the row with its key. "Rows missing from the incoming rows": the incoming
+// rows are the whole table, and any row whose key isn't among them is removed — which would be disastrous if they were only what changed, so
+// it refuses unless the rows coming in are known to be the whole table (not an incremental read), and refuses to delete every row.
 
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
 import type { DataFrame } from "@/lib/ml/preprocessing/types";
 import { loadVersionFrame, ML_MAX_ROWS } from "../assets/loadVersionFrame";
 import { getDatasetRow, resolveOutputDataset } from "../assets/outputDataset";
 import { publishDataFrameAsVersion } from "../assets/publishDataFrameAsVersion";
+import { publishQueryAsVersion } from "../assets/publishQueryAsVersion";
+import { registerDatasetVersionTable } from "../assets/registerDatasetVersionTable";
 import { resolveDatasetVersion } from "../assets/resolveDatasetVersion";
 import { upsertRows } from "../data/upsertRows";
+import { upsertInEngine } from "../data/upsertSql";
+import type { DatasetVersion } from "@/lib/dataHub/model/types";
 import { upsertRowsAdapterConfigSchema } from "../schemas";
 import type { ArtifactReference, DatasetOutputPolicy, ExecuteContext, ExecuteResult, OperationAdapter, ValidateResult } from "../types";
 
@@ -21,12 +31,94 @@ export interface UpsertRowsAdapterConfig {
   projectId: string;
   /** Columns that identify a row (a composite key is fine). At least one. */
   keyColumns: string[];
+  /** Pass deletions on: rows marked as deleted in a column, or rows missing from a full copy. Omitted: rows are never removed. */
+  deletes?: { mode: "flag"; column: string; value: string } | { mode: "missing" };
   /** The table being kept up to date; defaults to a dedicated dataset for this step. */
   output?: DatasetOutputPolicy;
 }
 
-/** A table larger than this is refused rather than risk exhausting the tab's memory. */
+/** A table larger than this is merged in the engine rather than held as JavaScript rows. */
 const MAX_TABLE_ROWS = 1_000_000;
+
+/** The merge done inside the engine, for a side too big to hold as rows: the same result as upsertRows, written straight to Parquet. */
+async function mergeInEngine(
+  ctx: ExecuteContext<UpsertRowsAdapterConfig>,
+  engine: EngineHandle,
+  where: { destinationId: string; incomingVersion: DatasetVersion; existingVersion: DatasetVersion | null },
+): Promise<ExecuteResult> {
+  const { config } = ctx;
+  const { destinationId, incomingVersion, existingVersion } = where;
+  const fail = (reason: string): ExecuteResult => ({ ok: false, outputs: {}, diagnostics: [], reason });
+  let incomingRef: string;
+  let existingRef: string | null = null;
+  try {
+    incomingRef = await registerDatasetVersionTable(config.projectId, incomingVersion, engine, `pipe-upsert-${ctx.runId}-${ctx.nodeId}-in`);
+    if (existingVersion) existingRef = await registerDatasetVersionTable(config.projectId, existingVersion, engine, `pipe-upsert-${ctx.runId}-${ctx.nodeId}-table`);
+  } catch (err) {
+    return fail(`The rows can't be read in the engine: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const merged = await upsertInEngine({
+    engine,
+    existingRef,
+    incomingRef,
+    keyColumns: config.keyColumns,
+    deletes: { flag: config.deletes?.mode === "flag" ? { column: config.deletes.column, value: config.deletes.value } : undefined, missing: config.deletes?.mode === "missing" },
+  });
+  if (!merged.ok) return fail(merged.message);
+  try {
+    const { counts } = merged;
+    if (config.deletes?.mode === "missing" && counts.existingRows > 0 && counts.rows === 0) {
+      return fail(`Every one of the table's ${counts.existingRows.toLocaleString()} rows is missing from the rows coming in, so deleting them would empty the table. Nothing was changed — check what the step before it read.`);
+    }
+    const extras = [
+      counts.deletesNotFound > 0 ? `${counts.deletesNotFound.toLocaleString()} marked as deleted but not in the table` : "",
+      counts.duplicatesInIncoming > 0 ? `${counts.duplicatesInIncoming.toLocaleString()} repeated key${counts.duplicatesInIncoming === 1 ? "" : "s"} in the new rows (the last one was used)` : "",
+      counts.addedColumns.length > 0 ? `new column${counts.addedColumns.length === 1 ? "" : "s"}: ${counts.addedColumns.join(", ")}` : "",
+      "merged in the engine, the table being too big to hold as rows",
+    ].filter(Boolean);
+    const suffix = ` (${extras.join("; ")})`;
+
+    if (existingVersion && counts.added === 0 && counts.updated === 0 && counts.deleted === 0 && counts.addedColumns.length === 0 && counts.rows === counts.existingRows) {
+      const ref: ArtifactReference = {
+        kind: "Dataset",
+        projectId: config.projectId,
+        assetId: destinationId,
+        versionId: existingVersion.id,
+        producedByOperationId: "data.upsertRows",
+        completeness: "full",
+        label: `${counts.existingRows} rows · ${merged.columns.length} columns`,
+      };
+      const note = `Nothing to change — the table already has these rows (${counts.existingRows.toLocaleString()} rows, v${existingVersion.versionNumber}).${suffix}`;
+      return { ok: true, outputs: { output: ref }, diagnostics: [note], note };
+    }
+    if (counts.rows === 0) return fail("There are no rows to merge in and the table is empty, so there is nothing to keep.");
+
+    const published = await publishQueryAsVersion({
+      projectId: config.projectId,
+      engine,
+      datasetId: destinationId,
+      selectSql: merged.selectSql,
+      createdBy: "transform",
+      label: `Upsert: ${counts.added} added, ${counts.updated} updated${counts.deleted > 0 ? `, ${counts.deleted} deleted` : ""}`,
+      inputVersionIds: [incomingVersion.id, ...(existingVersion ? [existingVersion.id] : [])],
+      commit: { runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId },
+    });
+    if (!published.ok) return fail(published.reason === "empty" ? "There are no rows to merge in and the table is empty, so there is nothing to keep." : `The table would have ${published.rowCount.toLocaleString()} rows, more than the ${published.maxRows.toLocaleString()} the browser is asked to hold.`);
+    const output: ArtifactReference = {
+      kind: "Dataset",
+      projectId: config.projectId,
+      assetId: destinationId,
+      versionId: published.version.id,
+      producedByOperationId: "data.upsertRows",
+      completeness: "full",
+      label: `${published.rowCount} rows · ${published.columns.length} columns`,
+    };
+    const note = `${counts.added.toLocaleString()} added, ${counts.updated.toLocaleString()} updated${counts.deleted > 0 ? `, ${counts.deleted.toLocaleString()} deleted` : ""} — the table now has ${published.rowCount.toLocaleString()} rows (v${published.version.versionNumber}).${suffix}`;
+    return { ok: true, outputs: { output }, diagnostics: [note], note };
+  } finally {
+    await merged.cleanup();
+  }
+}
 
 export const upsertRowsAdapter: OperationAdapter<UpsertRowsAdapterConfig> = {
   operationId: "data.upsertRows",
@@ -65,10 +157,27 @@ export const upsertRowsAdapter: OperationAdapter<UpsertRowsAdapterConfig> = {
     if (!engine) return fail("upsertRowsAdapter requires ctx.runtimeServices.engine (an EngineHandle).");
 
     const input = ctx.inputs.data;
-    const incoming = await loadVersionFrame({ projectId: config.projectId, ref: input, engine, tableName: `pipe-upsert-${ctx.runId}-${ctx.nodeId}-in`, label: 'The "data" input' });
-    if (!incoming.ok) return fail(incoming.message);
-    if (incoming.df.rowCount > ML_MAX_ROWS) return fail(`The rows to merge in number ${incoming.df.rowCount.toLocaleString()}; merging them in the browser is limited to ${ML_MAX_ROWS.toLocaleString()}.`);
+    // How many rows are coming in, known before they are read as rows: a batch past the JS merge's ceiling is merged in the engine instead.
+    const inputVersion = input?.assetId && input.versionId ? await resolveDatasetVersion(config.projectId, input.assetId, { policy: "pinned", versionId: input.versionId }) : null;
+    const incomingRowsKnown = inputVersion?.ok ? inputVersion.version.stats.rowCount : null;
+    let inEngine = incomingRowsKnown !== null && incomingRowsKnown > ML_MAX_ROWS;
+    let incoming: Awaited<ReturnType<typeof loadVersionFrame>> | null = null;
+    if (inEngine) {
+      if (!inputVersion?.ok) return fail(inputVersion?.message ?? 'The "data" input isn\'t connected to a step that produced a dataset.');
+    } else {
+      incoming = await loadVersionFrame({ projectId: config.projectId, ref: input, engine, tableName: `pipe-upsert-${ctx.runId}-${ctx.nodeId}-in`, label: 'The "data" input' });
+      if (!incoming.ok) return fail(incoming.message);
+      if (incoming.df.rowCount > ML_MAX_ROWS) {
+        // the version's own count didn't say, the rows do
+        if (!inputVersion?.ok) return fail('The "data" input isn\'t connected to a step that produced a dataset.');
+        inEngine = true;
+      }
+    }
     const inputDatasetId = input.assetId!;
+    // Rows missing from the incoming rows are only gone from the source if the incoming rows ARE the source — all of it.
+    if (config.deletes?.mode === "missing" && input.completeness !== "full") {
+      return fail("Deleting the rows that are missing needs the rows coming in to be the whole table, and this step can't tell that they are (they may be only what changed). Read the whole table instead, or have the source mark deleted rows and choose \"Rows marked in a column\".");
+    }
 
     const inputName = (await getDatasetRow(config.projectId, inputDatasetId))?.name ?? "dataset";
     let destinationId: string;
@@ -91,6 +200,12 @@ export const upsertRowsAdapter: OperationAdapter<UpsertRowsAdapterConfig> = {
     // The table as it is now. A dataset that has only its empty first version, or none with data yet, is an empty table.
     const current = await resolveDatasetVersion(config.projectId, destinationId, { policy: "latestReady" });
     const hasData = current.ok && !!current.version.primaryAssetPath && (current.version.stats.rowCount ?? 1) > 0;
+    // A table of more than a million rows is merged in the engine too, whatever the size of what comes in.
+    if (!inEngine && current.ok && hasData && (current.version.stats.rowCount ?? 0) > MAX_TABLE_ROWS && inputVersion?.ok) inEngine = true;
+    if (inEngine && inputVersion?.ok) {
+      return mergeInEngine(ctx, engine, { destinationId, incomingVersion: inputVersion.version, existingVersion: current.ok && hasData ? current.version : null });
+    }
+    if (!incoming?.ok) return fail('The "data" input isn\'t connected to a step that produced a dataset.');
     let existing: DataFrame | null = null;
     if (current.ok && hasData) {
       const loaded = await loadVersionFrame({
@@ -105,18 +220,23 @@ export const upsertRowsAdapter: OperationAdapter<UpsertRowsAdapterConfig> = {
       existing = loaded.df;
     }
 
-    const merged = upsertRows(existing, incoming.df, config.keyColumns);
+    const merged = upsertRows(existing, incoming.df, config.keyColumns, { flag: config.deletes?.mode === "flag" ? { column: config.deletes.column, value: config.deletes.value } : undefined, missing: config.deletes?.mode === "missing" });
     if (!merged.ok) return fail(merged.message);
+    // A "missing" merge that empties a table that had rows is a mistake (an empty read, a wrong table), not a deletion anyone meant.
+    if (config.deletes?.mode === "missing" && existing && existing.rowCount > 0 && merged.df.rowCount === 0) {
+      return fail(`Every one of the table's ${existing.rowCount.toLocaleString()} rows is missing from the rows coming in, so deleting them would empty the table. Nothing was changed — check what the step before it read.`);
+    }
     if (merged.df.rowCount > MAX_TABLE_ROWS) return fail(`The table would have ${merged.df.rowCount.toLocaleString()} rows; updating it in the browser is limited to ${MAX_TABLE_ROWS.toLocaleString()}.`);
 
     const extras = [
+      merged.deletesNotFound > 0 ? `${merged.deletesNotFound.toLocaleString()} marked as deleted but not in the table` : "",
       merged.duplicatesInIncoming > 0 ? `${merged.duplicatesInIncoming.toLocaleString()} repeated key${merged.duplicatesInIncoming === 1 ? "" : "s"} in the new rows (the last one was used)` : "",
       merged.addedColumns.length > 0 ? `new column${merged.addedColumns.length === 1 ? "" : "s"}: ${merged.addedColumns.join(", ")}` : "",
     ].filter(Boolean);
     const suffix = extras.length > 0 ? ` (${extras.join("; ")})` : "";
 
     // Nothing to change: keep the table's current version rather than add an identical one.
-    if (existing && current.ok && merged.added === 0 && merged.updated === 0 && merged.addedColumns.length === 0 && merged.df.rowCount === existing.rowCount) {
+    if (existing && current.ok && merged.added === 0 && merged.updated === 0 && merged.deleted === 0 && merged.addedColumns.length === 0 && merged.df.rowCount === existing.rowCount) {
       const ref: ArtifactReference = {
         kind: "Dataset",
         projectId: config.projectId,
@@ -137,7 +257,7 @@ export const upsertRowsAdapter: OperationAdapter<UpsertRowsAdapterConfig> = {
       datasetId: destinationId,
       df: merged.df,
       createdBy: "transform",
-      label: `Upsert: ${merged.added} added, ${merged.updated} updated`,
+      label: `Upsert: ${merged.added} added, ${merged.updated} updated${merged.deleted > 0 ? `, ${merged.deleted} deleted` : ""}`,
       inputVersionIds: [input.versionId!, ...(current.ok && hasData ? [current.version.id] : [])],
     });
     const output: ArtifactReference = {
@@ -149,7 +269,7 @@ export const upsertRowsAdapter: OperationAdapter<UpsertRowsAdapterConfig> = {
       completeness: "full",
       label: `${merged.df.rowCount} rows · ${merged.df.columns.length} columns`,
     };
-    const note = `${merged.added.toLocaleString()} added, ${merged.updated.toLocaleString()} updated — the table now has ${merged.df.rowCount.toLocaleString()} rows (v${version.versionNumber}).${suffix}`;
+    const note = `${merged.added.toLocaleString()} added, ${merged.updated.toLocaleString()} updated${merged.deleted > 0 ? `, ${merged.deleted.toLocaleString()} deleted` : ""} — the table now has ${merged.df.rowCount.toLocaleString()} rows (v${version.versionNumber}).${suffix}`;
     return { ok: true, outputs: { output }, diagnostics: [note], note };
   },
 };

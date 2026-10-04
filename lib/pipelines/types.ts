@@ -144,6 +144,8 @@ export interface Watermark {
   contentHash?: string;
   /** For a step that refreshes from a service that numbers its versions (Kaggle): which upstream version it last delivered. */
   upstream?: { version: number | null; lastUpdated: string | null; /** For a service that names versions by commit (Hugging Face). */ commit?: string };
+  /** For an incremental database read: the highest value of its growing column among the rows read, where the next read starts (less its overlap window). */
+  position?: { column: string; value: string | number };
 }
 
 /** What an adapter actually supports — missing support is a capability restriction, not a silent

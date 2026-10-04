@@ -108,6 +108,8 @@ import {
   subscribeProject,
   upsertAsset,
 } from "@/lib/project-store";
+import { AddToPipelineMenu } from "@/components/studio/pipelines/AddToPipelineMenu";
+import { stepForAsset, suggestedPipelineName } from "@/lib/pipelines/operations/addToPipeline";
 import { applyFileChanges } from "@/lib/workspace-store";
 import { generatePythonModelCode } from "./pythonCodeGenerator";
 
@@ -473,6 +475,7 @@ function CanvasInner({ onGenerateCode, sharedDataset, runtimeTarget = "browser",
   const [selectedNodes, setSelectedNodes] = useState<Set<string>>(new Set());
   const [gridSnap, setGridSnap] = useState(true);
   const [locked, setLocked] = useState(false);
+  const [researchAuthority, setResearchAuthority] = useState(false);
   const [history, setHistory] = useState<
     { nodes: BuilderNodeData[]; connections: Connection[] }[]
   >([]);
@@ -830,6 +833,7 @@ function CanvasInner({ onGenerateCode, sharedDataset, runtimeTarget = "browser",
 
   const persistGraph = useCallback(() => {
     const project = getActiveProject();
+    if (project?.active.modelGraphId && project.assets[project.active.modelGraphId]?.metadata.researchAuthority === 'code') return null;
     if (!project || nodes.length === 0) return null;
     const datasetId = project.active.datasetId;
     const vp = getViewport();
@@ -880,11 +884,13 @@ function CanvasInner({ onGenerateCode, sharedDataset, runtimeTarget = "browser",
     earlyStoppingPatience,
   ]);
 
-  // Restore the active graph whenever the active Studio project changes.
+  // Restore the snapshot on first opening this lazily mounted view, then follow
+  // project changes. Publication can happen before Builder subscribes.
   useEffect(
-    () =>
-      subscribeProject((project) => {
+    () => {
+      const restore = (project: ReturnType<typeof getActiveProject>) => {
         const assetId = project?.active.modelGraphId;
+        setResearchAuthority(!!assetId && project?.assets[assetId]?.metadata.researchAuthority === 'code');
         if (!assetId) {
           if (restoredGraphIdRef.current) {
             restoredGraphIdRef.current = null;
@@ -920,7 +926,12 @@ function CanvasInner({ onGenerateCode, sharedDataset, runtimeTarget = "browser",
         setShuffle(graph.training?.shuffle ?? true);
         setEarlyStoppingEnabled(graph.training?.earlyStoppingEnabled || false);
         setEarlyStoppingPatience(graph.training?.earlyStoppingPatience || 3);
-      }),
+      };
+      const unsubscribe = subscribeProject(restore);
+      // Hydrate this view from the external project's existing snapshot.
+      restore(getActiveProject());
+      return unsubscribe;
+    },
     [setViewport],
   );
 
@@ -928,24 +939,27 @@ function CanvasInner({ onGenerateCode, sharedDataset, runtimeTarget = "browser",
   // avoids turning a node drag into hundreds of manifest writes.
   useEffect(() => {
     if (nodes.length === 0) return;
+    if (researchAuthority) return;
     const timer = window.setTimeout(() => persistGraph(), 350);
     return () => window.clearTimeout(timer);
-  }, [persistGraph]);
+  }, [persistGraph, researchAuthority]);
 
   // ─── Auto-generate code for the selected execution target ────────────────
   // Debounced: onGenerateCode bubbles up to Studio's top-level page state,
   // which re-renders the whole (always-mounted) view tree.
   useEffect(() => {
     if (nodes.length === 0) return;
+    if (researchAuthority) return;
     const timer = window.setTimeout(() => {
       const generated = generateCurrentCode();
       onGenerateCode?.(generated.code, generated.filename);
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [generateCurrentCode, nodes.length, onGenerateCode]);
+  }, [generateCurrentCode, nodes.length, onGenerateCode, researchAuthority]);
 
   // ─── Generate Code (manual trigger for toast feedback) ────────────────────
   const handleGenerateCode = useCallback(() => {
+    if (researchAuthority) { toast.info('Edit the pinned model in Research Configuration or Code.'); return; }
     const generated = generateCurrentCode();
     const graphAsset = persistGraph();
     const project = getActiveProject();
@@ -978,7 +992,7 @@ function CanvasInner({ onGenerateCode, sharedDataset, runtimeTarget = "browser",
         ? "Python training code generated with remote requirements."
         : "TF.js training code generated for the browser.",
     );
-  }, [generateCurrentCode, modelName, onGenerateCode, persistGraph, runtimeTarget]);
+  }, [generateCurrentCode, modelName, onGenerateCode, persistGraph, runtimeTarget, researchAuthority]);
 
   // ─── JSON Export ──────────────────────────────────────────
   const handleExportJSON = useCallback(() => {
@@ -1018,6 +1032,7 @@ function CanvasInner({ onGenerateCode, sharedDataset, runtimeTarget = "browser",
   // ─── Keyboard shortcuts (undo/redo/duplicate — delete is RF's own deleteKeyCode) ──
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
+      if (researchAuthority) return;
       if ((e.metaKey || e.ctrlKey) && e.key === "z" && !e.shiftKey) {
         undo();
         e.preventDefault();
@@ -1046,7 +1061,7 @@ function CanvasInner({ onGenerateCode, sharedDataset, runtimeTarget = "browser",
     };
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [selectedNodes, undo, redo, locked]);
+  }, [selectedNodes, undo, redo, locked, researchAuthority]);
 
   // Deliberately reads canonical `nodes` (not FlowCanvas's local per-frame
   // state): the Properties Panel updating live on every drag frame isn't
@@ -1059,6 +1074,7 @@ function CanvasInner({ onGenerateCode, sharedDataset, runtimeTarget = "browser",
 
   return (
     <div className="flex-1 flex overflow-hidden relative" ref={wrapperRef}>
+      {researchAuthority && <div className="absolute top-0 left-0 right-0 z-30 bg-studio-panel border-b border-studio-border p-2 text-xs">Pinned Research architecture · source code is authoritative. Edit the model in Research Configuration or Code.</div>}
       <ResizablePanelGroup direction="horizontal" className="flex-1">
         <ResizablePanel
           id="palette"
@@ -1072,7 +1088,9 @@ function CanvasInner({ onGenerateCode, sharedDataset, runtimeTarget = "browser",
           onCollapse={() => setPaletteCollapsed(true)}
           onExpand={() => setPaletteCollapsed(false)}
         >
-          <LayerPalette onAddNode={addNode} templates={TEMPLATES} onLoadTemplate={loadTemplate} />
+          <div className="h-full" inert={researchAuthority}>
+            <LayerPalette onAddNode={addNode} templates={TEMPLATES} onLoadTemplate={loadTemplate} />
+          </div>
         </ResizablePanel>
         <ResizableHandle withHandle />
 
@@ -1095,10 +1113,10 @@ function CanvasInner({ onGenerateCode, sharedDataset, runtimeTarget = "browser",
                   )}
                 </Button>
                 <div className="w-px h-5 bg-studio-border mx-1" />
-                <Button variant="ghost" size="icon" className="h-7 w-7" onClick={undo} title="Undo">
+                <Button variant="ghost" size="icon" className="h-7 w-7" onClick={undo} title="Undo" disabled={researchAuthority}>
                   <Undo2 className="h-3.5 w-3.5" />
                 </Button>
-                <Button variant="ghost" size="icon" className="h-7 w-7" onClick={redo} title="Redo">
+                <Button variant="ghost" size="icon" className="h-7 w-7" onClick={redo} title="Redo" disabled={researchAuthority}>
                   <Redo2 className="h-3.5 w-3.5" />
                 </Button>
                 <div className="w-px h-5 bg-studio-border mx-1" />
@@ -1186,6 +1204,7 @@ function CanvasInner({ onGenerateCode, sharedDataset, runtimeTarget = "browser",
                     setJsonModalMode("import");
                   }}
                   title="Import model from JSON"
+                  disabled={researchAuthority}
                 >
                   <Upload className="h-3 w-3" /> Import JSON
                 </Button>
@@ -1214,6 +1233,7 @@ function CanvasInner({ onGenerateCode, sharedDataset, runtimeTarget = "browser",
                       value={modelName}
                       onChange={(e) => setModelName(e.target.value)}
                       placeholder="model name"
+                      disabled={researchAuthority}
                       className="h-7 w-28 text-xs bg-studio-bg border-studio-border"
                     />
                   </TooltipTrigger>
@@ -1223,6 +1243,7 @@ function CanvasInner({ onGenerateCode, sharedDataset, runtimeTarget = "browser",
                 </Tooltip>
                 <Select
                   value={String(checkpointFrequency)}
+                  disabled={researchAuthority}
                   onValueChange={(v) => setCheckpointFrequency(Number(v))}
                 >
                   <SelectTrigger className="h-7 w-[124px] text-xs bg-studio-bg border-studio-border">
@@ -1242,6 +1263,7 @@ function CanvasInner({ onGenerateCode, sharedDataset, runtimeTarget = "browser",
                       size="sm"
                       className="h-7 text-xs gap-1"
                       onClick={() => setResumeEnabled((p) => !p)}
+                      disabled={researchAuthority}
                     >
                       <RotateCcw className="h-3 w-3" /> Resume
                     </Button>
@@ -1259,6 +1281,7 @@ function CanvasInner({ onGenerateCode, sharedDataset, runtimeTarget = "browser",
                       size="sm"
                       className="h-7 text-xs gap-1"
                       onClick={() => setShowTrainingSettings(true)}
+                      disabled={researchAuthority}
                     >
                       <Settings className="h-3 w-3" /> Training
                     </Button>
@@ -1285,9 +1308,25 @@ function CanvasInner({ onGenerateCode, sharedDataset, runtimeTarget = "browser",
                   size="sm"
                   className="h-7 text-xs gap-1 bg-primary text-primary-foreground"
                   onClick={handleGenerateCode}
+                  disabled={researchAuthority}
+                  title={researchAuthority ? "Edit this pinned model in Research Configuration or Code." : undefined}
                 >
                   <Code className="h-3 w-3" /> Generate Code
                 </Button>
+                {!researchAuthority && getActiveProject()?.id && nodes.length > 0 && (
+                  <AddToPipelineMenu
+                    projectId={getActiveProject()!.id!}
+                    what="this model graph"
+                    label="Add to pipeline"
+                    suggestedName={suggestedPipelineName(modelName.trim() || "Model")}
+                    unavailable="Add some layers to the graph first."
+                    step={() => {
+                      // Saved as it is right now, so the pipeline trains what is on the canvas.
+                      const asset = persistGraph();
+                      return asset ? stepForAsset(getActiveProject()!.id!, "modelGraph", asset.id) : null;
+                    }}
+                  />
+                )}
                 <Button
                   size="sm"
                   variant="outline"
@@ -1311,7 +1350,7 @@ function CanvasInner({ onGenerateCode, sharedDataset, runtimeTarget = "browser",
                         : "Training started in the browser.",
                     );
                   }}
-                  disabled={nodes.length === 0 || remoteRuntimeUnavailable}
+                  disabled={researchAuthority || nodes.length === 0 || remoteRuntimeUnavailable}
                   title={remoteRuntimeUnavailable ? `Jupyter kernel is ${remoteRuntimeStatus}. Wait until it is ready.` : undefined}
                 >
                   <Play className="h-3 w-3" /> {runtimeTarget === "remote" ? "Train on Jupyter" : "Train in browser"}
@@ -1471,7 +1510,7 @@ function CanvasInner({ onGenerateCode, sharedDataset, runtimeTarget = "browser",
               selectedNodes={selectedNodes}
               setSelectedNodes={setSelectedNodes}
               sharedDataset={sharedDataset}
-              locked={locked}
+              locked={locked || researchAuthority}
               gridSnap={gridSnap}
               showMinimap={showMinimap}
               addNode={addNode}
@@ -1635,7 +1674,7 @@ function CanvasInner({ onGenerateCode, sharedDataset, runtimeTarget = "browser",
                     : "Training started in the browser.",
                 );
               }}
-              disabled={remoteRuntimeUnavailable}
+              disabled={researchAuthority || remoteRuntimeUnavailable}
             >
               Run Anyway
             </Button>

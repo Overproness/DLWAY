@@ -1,0 +1,116 @@
+# Pipelines: tables larger than memory (5E)
+
+**Status:** A1 and A2 are built and verified against a real DuckDB — its Node build and DuckDB-WASM, the engine the browser runs — and in a real browser tab (4 October, measured below); A3, C and B are designed here and not built.
+
+**Written:** 3 October 2026; real-tab measurements and the registry fix added 4 October. Builds on [pipelines_next_phases_plan.md](pipelines_next_phases_plan.md) (decision D5: start with A, then C, then B).
+
+## The problem
+
+Pipeline steps that touch a table load it into a `DataFrame` of JavaScript values (`loadVersionFrame`). That caps them at 200,000 rows (1,000,000 for the table side of Upsert and Replace partitions), and every run rewrites the whole table as a new version. Past that, a step fails with "limited to …" — even though DuckDB, which already sits inside every step, can read and write far more than a tab can hold as JS values.
+
+The recipe step already avoided the problem when its steps fold into SQL: `copySelectToParquet` makes DuckDB write the result as Parquet and only the compressed bytes reach JavaScript. The work is to give the other data steps that same path.
+
+## A — Parquet and DuckDB
+
+### A1. The out-of-core publish path (built)
+
+`lib/pipelines/assets/publishQueryAsVersion.ts` publishes a **SELECT** as a new Parquet version: DuckDB counts the rows, refuses a result over the limit or an empty one before anything is written, writes the Parquet file itself, and the version is recorded like any other (columns, row count, bytes, lineage, a cached profile, and the once-per-run commit). **Run SQL** now uses it, so its result is no longer held as JS rows; its limit went from 100,000 (500,000 at most) to 1,000,000 (10,000,000 at most).
+
+Measured on DuckDB's Node build: a 3,000,000-row, four-column result publishes in about a second, the JS heap does not grow (it moved by -9 MB), and the file is 7.9 MB.
+
+### A2. The merge steps on the engine (built)
+
+Three steps keep a table up to date, and all three held both sides in memory. Each now has a **SQL twin** that takes over only when a side is past the old limits (rows coming in above 200,000, or a table above 1,000,000); below that nothing changes, so existing runs behave exactly as they did.
+
+| Step                                          | Engine version                 | Takes over when                                   |
+| --------------------------------------------- | ------------------------------ | ------------------------------------------------- |
+| Upsert rows (including both ways of deleting) | `data/upsertSql.ts`            | incoming > 200,000 rows, or the table > 1,000,000 |
+| New rows                                      | `data/newRowsSql.ts`           | either version > 200,000 rows                     |
+| Replace partitions                            | `data/replacePartitionsSql.ts` | incoming > 200,000 rows, or the table > 1,000,000 |
+
+The rule for each twin is "the same merge, rule for rule": same row order, same counts, same refusals and messages. That is checked, not assumed: `__tests__/live/duckdb*.live.test.ts` run each twin and the JavaScript original on 400 random inputs apiece and compare the whole result. A deliberately broken ordering made the check fail, so it can fail.
+
+Measured on DuckDB's Node build: a 1,000,000-row table with 250,000 rows merged in takes about 1.1 s; 1.1M rows compared with 1M by key takes 0.4 s; three partitions of a million-row table replaced in 0.13 s.
+
+**What it still costs:** each run reads the whole table and writes a whole new Parquet file — no longer as JS values, but still a full rewrite per version. That is A3.
+
+### Limits stated plainly
+
+- **Memory, measured on DuckDB-WASM but not in a tab.** The same module the browser runs (DuckDB-WASM 1.5.4, the single-threaded build) was driven from Node: `DLWAY_LIVE_DUCKDB=wasm`, `__tests__/live/duckdbWasmLimits.live.test.ts`, one process per size. The four SQL twins' equivalence tests also pass on it, so the statements are known to run on the browser's DuckDB version, not just the Node build. The engine stops at about **3.1 GiB**, an out-of-memory error rather than a slowdown.
+
+  | Table rows | Run SQL → Parquet (4 columns)                   | Upsert, table + 25% incoming (3 columns) |
+  | ---------- | ----------------------------------------------- | ---------------------------------------- |
+  | 1 M        | 0.6 s, 14 MB                                    | 3 s                                      |
+  | 5 M        | 2.9 s, 69 MB                                    | 16 s, about 2 GB held                    |
+  | 8 M        | 5.7 s, 110 MB                                   | 28 s, about 3 GB held                    |
+  | 10 M       | 7.6 s, 137 MB                                   | 33 s, about 3.8 GB held by the process   |
+  | 12 M       | passes                                          | **out of memory** (3.1 GiB of 3.1 GiB)   |
+  | 20 M       | 34 s, 275 MB                                    | **out of memory**                        |
+  | 40 M       | 91 s, 550 MB (about 3.1 GB held by the process) | **out of memory**                        |
+
+  What that says: a query result is bounded by the size of the Parquet file in memory, not by the row count, so Run SQL's cap is far from the engine's limit; a merge has to hold both sides at once, and for tables of three narrow columns the ceiling is between 10 and 12 million rows. A wider table reaches it sooner (the figure is set by cells, not rows). Nothing is published when it fails: the version is only recorded after the file is written, and the step now explains the failure in plain words and keeps the engine's own message after it (`stepErrors.ts`).
+  **Still not measured:** a machine with little free memory, and a phone. The defaults (1,000,000 rows for Run SQL, 1,000,000 for the table side before switching to SQL) are cautious and stay.
+
+- **Measured in a real tab (4 October, Chrome 153, a 31 GB machine, one DuckDB-WASM worker shared by the whole page).** The pipeline path is fast and light; what made the first attempt look slow was somewhere else (next section).
+
+  | What ran in the tab                                                                   | Time | Largest browser process |
+  | ------------------------------------------------------------------------------------- | ---- | ----------------------- |
+  | Run SQL, 1,000,000 rows                                                               | 2 s  | about 1.0 GB (flat)     |
+  | Run SQL, 5,000,000 rows                                                               | 6 s  | 1.5 GB                  |
+  | Run SQL, 10,000,000 rows (the step's maximum)                                         | 10 s | 1.85 GB                 |
+  | Upsert, 1,500,000 rows into an empty table (in the engine)                            | 7 s  | 1.2 GB                  |
+  | Upsert, 1,000,000 rows into that table, 500,000 of them already there (in the engine) | 16 s | 1.66 GB                 |
+
+  The second Upsert reported "500,000 added, 500,000 updated — the table now has 2,000,000 rows", which is the right answer. Profiling a 1,000,000-row Parquet file costs about 0.7 s whether the file is registered as a buffer or as a `File` read by ranges (what the app does), so the profile step that follows a publish is not a cost either. The engine's file copy (`readFile`) holds the finished file in memory, but at these sizes (14–137 MB) that did not show up.
+
+### The flat registry: what actually limited the tab
+
+The first real-tab attempt (Run SQL, 1,000,000 rows) took **87 s** and grew the page by about 1.8 GB; a 5,000,000-row table left in the project then **crashed the tab on every load**. None of that was the pipeline. Studio keeps a flat, in-memory copy of every dataset — `legacyDataRegistryFromProject`, which feeds Model Builder, Fine-Tune, the Code editor, Dashboard and the older Data Hub file pane — and for each dataset whose newest version is a real Parquet/CSV blob it ran `SELECT *` and turned **every row into a JS array and a JS object**. Three things made that fatal for large tables:
+
+- it had no ceiling: a table of millions of rows needs gigabytes of JS values;
+- it ran on **every** project change, and a pipeline run commits many assets, so a run started many overlapping syncs, each re-reading every dataset on the one engine worker (a trace showed the same ~100 reads piled up behind each other for five minutes);
+- it re-read datasets that had not changed.
+
+Now (`lib/dataHub/model/legacyDataRegistry.ts`, `toLegacyDataSource.ts`):
+
+- **One sync per project at a time.** A call that arrives during one waits and shares a single further run, built from the newest project it was given.
+- **Rows are kept by blob content** (hash, format and column list), so an unchanged dataset is not read again, no engine is started for it, and two datasets with identical content share the same arrays. What is kept is only what the latest sync used, so it never outgrows the registry.
+- **A ceiling of 1,000,000 rows** (`LEGACY_INLINE_MAX_ROWS`, the same figure as the table side of the SQL twins). A bigger table is left out of this flat registry without being read (a version that does not record its row count is counted by the engine first). It is **still** in Data Hub's library, readable by every pipeline step and by anything that uses the engine; what it can't do is appear in the pickers of the modules that need rows as JS values (Model Builder, Fine-Tune, the Code editor, Dashboard). Nothing is shown for it there — there is no "too large" message yet.
+- Reads are four at a time rather than all at once.
+
+After the fix the same project (with tables of 1M, 5M, 10M, 1.5M and 2M rows in it) loads, and a run's registry cost is the one new dataset. A table up to exactly 1,000,000 rows is still read in full into JS (about two seconds in the tab, once, then cached). Checks: 14 new unit tests cover each rule, and each rule was broken in turn to confirm a test fails.
+
+- Values compare as typed values after both sides are brought to one type (two numeric types become DOUBLE, any other disagreement becomes text). A DOUBLE flag column used as an Upsert delete marker reads `1.0`, not `1`.
+- Steps that still hold a frame: split, train, evaluate, batch predict, validate, the code step, and the refreshes that arrive as rows (database, Kaggle, URL, Hugging Face). ML steps keep the 200,000-row ceiling on purpose (see C).
+
+### A3. Partitions with a manifest (designed, not built)
+
+To append or replace a partition without rewriting the rest, a version needs to be a **set** of Parquet files rather than one:
+
+- A version's asset tree already holds many files, and blobs are content-addressed, so a new version can point at the _same_ blobs as the last one for every partition it didn't change, and add or swap only the ones that changed. No copying; the old version is untouched.
+- Add an asset role `partition` and a `manifest.json` asset (partition value → file hash → row count → column list). `primaryAssetPath` would name the manifest.
+- Readers: `registerDatasetVersionTable` returns `read_parquet([...files], union_by_name = true)`; Data Hub, the profile, export and the dashboard loader each need to handle a manifest-backed version (they assume one primary file today).
+- Replace partitions becomes: write the new partition files, build the new manifest, publish. Upsert stays a rewrite of the affected partitions only if the table is partitioned by something the key implies; otherwise it rewrites the table.
+
+Why it is not built yet: it changes what a dataset version _is_, and every module that opens one must be checked in a browser. It should be built with the browser tooling running, one reader at a time (Data Hub preview → profile → export → dashboard).
+
+## C — Training without holding the table (designed, not built)
+
+TensorFlow.js `model.fitDataset(tf.data.generator(...))` is the DataLoader equivalent: the model pulls batches, and nothing needs the whole table in memory.
+
+- **Where batches come from:** the main thread (which already has the engine) reads the train partition in order — `SELECT … FROM <parquet> WHERE split='train' ORDER BY <row number>` in pages of a few thousand rows — encodes them the way the generated code does (`resolveFeatureHeaders`, one-hot targets), and posts typed arrays to the worker on request.
+- **Worker side:** the generated script builds `tf.data.generator` over a `dlway.nextBatch()` that awaits the next message; epochs reset the page cursor. Shuffling is by shuffling page order plus an in-buffer shuffle (`dataset.shuffle(bufferSize)`), not a global shuffle — a stated difference from today's.
+- **Evaluate and batch predict** already work in batches over a payload; they would read pages from the engine the same way.
+- **What it needs to be proven:** a real browser run of the TF.js worker (the worker can't run under Vitest). The generator and the page reader can be unit-tested; "training on 2 million rows does not hold 2 million rows" needs a browser, with the JS heap measured.
+
+## B — Chunked steps (designed, not built)
+
+Row-wise steps (batch predict, filter, simple transforms) can process a table in chunks and write each chunk's output as a Parquet partition (A3), so they never hold more than a chunk. Sorts, joins and aggregations stay in DuckDB (A). B depends on A3 and is worth doing only for batch prediction, where a model has to be applied row by row anyway.
+
+## Order
+
+1. **Done:** A1, A2.
+2. **Done (4 October):** measured A1/A2 in a real tab at 1–10M rows (above); the defaults stay. It found, and the fix removed, the registry ceiling.
+3. **Then A3**, reader by reader, in a browser.
+4. **Then C**, which needs A3's reader for a partitioned table but not its writer — it can start from a single Parquet file.
+5. **Then B.**

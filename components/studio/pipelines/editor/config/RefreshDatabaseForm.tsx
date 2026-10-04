@@ -5,6 +5,7 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import type { RefreshDatabaseAdapterConfig } from "@/lib/pipelines/adapters/refreshDatabaseAdapter";
 import { DEFAULT_DATABASE_ROWS, MAX_DATABASE_ROWS, tableLabel, type DatabaseTableRef } from "@/lib/pipelines/data/databaseRef";
+import { MAX_OVERLAP } from "@/lib/pipelines/data/databaseWatermark";
 import { authorizedGet } from "./accountApi";
 import { OutputDatasetSection } from "./OutputDatasetSection";
 
@@ -145,8 +146,81 @@ export function RefreshDatabaseForm({ config, update }: { config: RefreshDatabas
         />
         <p className="text-[10px] text-muted-foreground">
           A table with more rows than this fails the step instead of publishing part of it. Up to {MAX_DATABASE_ROWS.toLocaleString()}. You have to be signed in to DLWAY; nothing is refreshed while Studio is closed. Values arrive as text and
-          numbers, so dates and decimals are text. The table is read page by page with no snapshot, so rows can be missed or read twice if it is written to while it is read — refresh a table that is quiet, or a view.
+          numbers, so dates and decimals are text.
         </p>
+      </div>
+
+      <div className="space-y-1">
+        <Label htmlFor={`${id}-keys`} className={FIELD}>
+          Read in order by
+        </Label>
+        <Input
+          id={`${id}-keys`}
+          value={(config.keyColumns ?? []).join(", ")}
+          placeholder="the primary key"
+          onChange={(e) => {
+            const columns = e.target.value
+              .split(",")
+              .map((c) => c.trim())
+              .filter(Boolean);
+            update({ ...config, keyColumns: columns.length > 0 ? columns : undefined });
+          }}
+          className="h-8 text-xs"
+        />
+        <p className="text-[10px] text-muted-foreground">
+          The table is read a page at a time, each page starting right after the last row of the one before, so rows added or deleted while it is read can&rsquo;t be missed or read twice. It uses the table&rsquo;s primary key; type
+          column names (comma-separated) for a view or a table that has none. Without a key it is read by position, and the run ends with a warning that rows may have been missed. Postgres, MySQL, SQL Server and MongoDB (always by _id) read in order.
+        </p>
+      </div>
+
+      <div className="space-y-2">
+        <label className="flex items-start gap-2 text-xs">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={!!config.incremental}
+            onChange={(e) => update({ ...config, incremental: e.target.checked ? { column: config.incremental?.column ?? "" } : undefined })}
+          />
+          <span>Read only what changed since the last run</span>
+        </label>
+        {config.incremental && (
+          <div className="space-y-2 pl-6">
+            <div className="space-y-1">
+              <Label htmlFor={`${id}-column`} className={FIELD}>
+                Column that marks new rows
+              </Label>
+              <Input
+                id={`${id}-column`}
+                value={config.incremental.column}
+                placeholder="updated_at"
+                onChange={(e) => update({ ...config, incremental: { ...config.incremental, column: e.target.value.trim() } })}
+                className="h-8 text-xs"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor={`${id}-overlap`} className={FIELD}>
+                Also read back
+              </Label>
+              <Input
+                id={`${id}-overlap`}
+                type="number"
+                min={0}
+                max={MAX_OVERLAP}
+                value={config.incremental.overlap ?? 0}
+                onChange={(e) => {
+                  const n = Number(e.target.value);
+                  update({ ...config, incremental: { ...config.incremental, column: config.incremental?.column ?? "", overlap: Number.isFinite(n) && n > 0 ? Math.min(n, MAX_OVERLAP) : undefined } });
+                }}
+                className="h-8 text-xs"
+              />
+            </div>
+            <p className="text-[10px] text-muted-foreground">
+              The first run reads the whole table. After that, each run asks the database only for rows whose column is at least the highest value the last <em>successful</em> run saw, less this much (minutes for a date or timestamp; the column&rsquo;s own units
+              for a number) — so rows that arrive late are still caught. A run that fails leaves the position where it was. Rows read again are the same rows: put <strong>Upsert rows</strong> after this step to merge them. The column must only ever grow
+              (an updated-at, an id); rows where it is empty are only read when the whole table is, and deletions are never passed on. Postgres, MySQL, SQL Server and MongoDB only.
+            </p>
+          </div>
+        )}
       </div>
 
       <div className="space-y-2">

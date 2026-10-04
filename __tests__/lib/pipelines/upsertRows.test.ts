@@ -153,14 +153,14 @@ async function addVersion(env: Env, datasetId: string, rowCount: number) {
 const node = (id: string, operationId: string, config: unknown): PipelineNode => ({ id, operationId, operationVersion: 1, config, inputs: [], outputs: [] });
 const headers = ["id", "name", "score"];
 
-async function setup(env: Env, keyColumns: string[] = ["id"]) {
+async function setup(env: Env, keyColumns: string[] = ["id"], extra: Record<string, unknown> = {}, sourceNodes?: (sourceId: string) => PipelineNode[]) {
   const source = await env.useDatasetStore.getState().addDataset({ name: "feed", kind: "tabular", origin: "data_hub" });
   await addVersion(env, source.id, 2);
   const state = { incoming: { headers, rows: [[1, "a", 10], [2, "b", 20]] } as Table, table: { headers, rows: [] } as Table };
   env.jobHandler.setPipelineStepEngineFactoryForTests(async () => tableEngine(state));
   const nodes = [
     node("read", "dataHub.readDataset", { projectId: "proj-1", datasetId: source.id, policy: { policy: "latestReady" } }),
-    node("upsert", "data.upsertRows", { projectId: "proj-1", keyColumns }),
+    node("upsert", "data.upsertRows", { projectId: "proj-1", keyColumns, ...extra }),
   ];
   const edges = [{ sourceNodeId: "read", sourcePort: "output", targetNodeId: "upsert", targetPort: "data", kind: "data" as const }];
   const revision = await env.revisionStore.publishRevision({ projectId: "proj-1", name: "table", nodes, edges, requiredCapabilities: ["manualExecution"] });

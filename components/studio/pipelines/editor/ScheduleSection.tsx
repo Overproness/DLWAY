@@ -6,6 +6,7 @@ import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { parseCron, nextCronOccurrence } from "@/lib/pipelines/cron";
 import { definitionStatus, getDefinition, getRevision, setTrigger } from "@/lib/pipelines/definitions/revisionStore";
 import { coerceParameterValue } from "@/lib/pipelines/parameters";
+import { pipelineSettings } from "@/lib/pipelines/settings";
 import { INTERVAL_CHOICES, formatClock, initialCron, initialDaily, initialInterval, parseClock } from "@/lib/pipelines/triggers";
 import type { ParameterValue, PipelineDefinition, PipelineParameter, PipelineTriggerConfig } from "@/lib/pipelines/types";
 
@@ -25,15 +26,18 @@ interface Form {
 
 const DEFAULT_FORM: Form = { mode: "off", timed: "interval:60", clock: "08:00", cron: "0 8 * * 1-5", datasetId: "", skipMissed: false, values: {} };
 
+/** A new schedule's form: what the person's pipeline settings say to do about a missed run. */
+const defaultForm = (): Form => ({ ...DEFAULT_FORM, skipMissed: pipelineSettings().catchUp === "skip" });
+
 /** A form's state from a stored trigger. */
 function formFrom(trigger: PipelineTriggerConfig | undefined): Form {
-  if (!trigger?.enabled) return DEFAULT_FORM;
+  if (!trigger?.enabled) return defaultForm();
   const values = Object.fromEntries(Object.entries(trigger.parameterValues ?? {}).map(([k, v]) => [k, String(v)]));
-  if (trigger.kind === "datasetVersion") return { ...DEFAULT_FORM, mode: "datasetVersion", datasetId: trigger.datasetId, values };
+  if (trigger.kind === "datasetVersion") return { ...defaultForm(), mode: "datasetVersion", datasetId: trigger.datasetId, values };
   const skipMissed = trigger.catchUp === "skip";
-  if (trigger.kind === "interval") return { ...DEFAULT_FORM, mode: "timed", timed: `interval:${trigger.everyMinutes}`, skipMissed, values };
-  if (trigger.kind === "daily") return { ...DEFAULT_FORM, mode: "timed", timed: "daily", clock: formatClock(trigger.atMinutes), skipMissed, values };
-  return { ...DEFAULT_FORM, mode: "timed", timed: "cron", cron: trigger.expression, skipMissed, values };
+  if (trigger.kind === "interval") return { ...defaultForm(), mode: "timed", timed: `interval:${trigger.everyMinutes}`, skipMissed, values };
+  if (trigger.kind === "daily") return { ...defaultForm(), mode: "timed", timed: "daily", clock: formatClock(trigger.atMinutes), skipMissed, values };
+  return { ...defaultForm(), mode: "timed", timed: "cron", cron: trigger.expression, skipMissed, values };
 }
 
 type CronPreview = { ok: true; text: string } | { ok: false; message: string };

@@ -50,6 +50,8 @@ export interface IDatabaseConnection extends Document {
   name: string;
   engine: DatabaseEngine;
   adminMode: boolean;
+  /** How pipelines may write to this connection (lib/database/write/policy.ts); absent on older documents, which means "off". */
+  writePolicy?: { mode: string; tables: string[]; maxRows: number } | null;
   config: Record<string, unknown>;
   encryptedSecrets: {
     alg: string;
@@ -154,6 +156,7 @@ const DatabaseConnectionSchema = new Schema<IDatabaseConnection>(
       enum: ["postgres", "mysql", "mongodb", "redshift", "snowflake", "bigquery", "mssql", "http", "vector"],
     },
     adminMode: { type: Boolean, default: false },
+    writePolicy: { type: Schema.Types.Mixed, default: null },
     config: { type: Schema.Types.Mixed, default: {} },
     encryptedSecrets: {
       alg: { type: String, required: true },
@@ -179,6 +182,53 @@ export const DatabaseConnection =
     "DatabaseConnection",
     DatabaseConnectionSchema,
   );
+
+// What pipelines did to a database: every previewed, applied and failed write (lib/database/write/log.ts). Applied writes are unique per
+// (connection, write id) so a replay finds its answer instead of writing twice; dry runs are kept for the time a preview stays good.
+export interface IDatabaseWriteLog extends Document {
+  userId: string;
+  connectionId: string;
+  writeId: string | null;
+  dryRun: boolean;
+  table: string;
+  kind: string;
+  mode: string;
+  approval: string;
+  fingerprint: string;
+  rows: number;
+  status: "started" | "applied" | "dryrun" | "failed";
+  counts?: Record<string, number> | null;
+  error?: string | null;
+  createdAt: Date;
+  finishedAt?: Date | null;
+}
+
+const DatabaseWriteLogSchema = new Schema<IDatabaseWriteLog>({
+  userId: { type: String, required: true },
+  connectionId: { type: String, required: true },
+  writeId: { type: String, default: null },
+  dryRun: { type: Boolean, required: true },
+  table: { type: String, required: true },
+  kind: { type: String, required: true },
+  mode: { type: String, required: true },
+  approval: { type: String, required: true },
+  fingerprint: { type: String, required: true },
+  rows: { type: Number, required: true },
+  status: { type: String, required: true, enum: ["started", "applied", "dryrun", "failed"] },
+  counts: { type: Schema.Types.Mixed, default: null },
+  error: { type: String, default: null },
+  createdAt: { type: Date, required: true },
+  finishedAt: { type: Date, default: null },
+});
+DatabaseWriteLogSchema.index({ connectionId: 1, writeId: 1 }, { unique: true, partialFilterExpression: { dryRun: false } });
+DatabaseWriteLogSchema.index({ userId: 1, connectionId: 1, createdAt: -1 });
+DatabaseWriteLogSchema.index({ userId: 1, connectionId: 1, fingerprint: 1, dryRun: 1 });
+// Ninety days of history is plenty to audit a pipeline; the log is not an archive.
+DatabaseWriteLogSchema.index({ createdAt: 1 }, { expireAfterSeconds: 90 * 24 * 3600 });
+
+export const DatabaseWriteLog =
+  mongoose.models.DatabaseWriteLog ??
+  mongoose.model<IDatabaseWriteLog>("DatabaseWriteLog", DatabaseWriteLogSchema);
 
 // Single-doc-per-user credential for optional third-party integrations
 // (Kaggle dataset import, Hugging Face gated-model access) — a materially

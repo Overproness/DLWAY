@@ -10,6 +10,13 @@
 // widely-used OPFS polyfill for Node, so any test that touches
 // lib/dataHub/storage(.ts|/opfs.ts) must call installOpfsShim() first.
 
+/** When set, every write to the shim fails with this error — a full disk, a revoked permission — until it is cleared. */
+let writeFailure: Error | null = null;
+
+export function setOpfsWriteFailure(error: Error | null): void {
+  writeFailure = error;
+}
+
 interface StoredFile {
   name: string;
   chunks: Uint8Array[];
@@ -33,6 +40,7 @@ class ShimFileHandle {
   }
 
   async createWritable(): Promise<WritableStream<Uint8Array>> {
+    if (writeFailure) throw writeFailure;
     const record = this.record;
     const chunks: Uint8Array[] = [];
     return new WritableStream<Uint8Array>({
@@ -99,6 +107,7 @@ function ensureNavigator(): void {
 /** Installs a fresh in-memory OPFS root at `navigator.storage`. Call once per test (or in beforeEach). */
 export function installOpfsShim(): void {
   root = new ShimDirectoryHandle("");
+  writeFailure = null;
   ensureNavigator();
   Object.defineProperty(globalThis.navigator, "storage", {
     value: {
@@ -119,6 +128,7 @@ export function resetOpfsShim(): void {
 /** Removes the shim entirely — call in afterEach/afterAll to avoid leaking state across test files. */
 export function uninstallOpfsShim(): void {
   root = null;
+  writeFailure = null;
   const nav = (globalThis as { navigator?: { storage?: unknown } }).navigator;
   if (nav && "storage" in nav) delete nav.storage;
 }

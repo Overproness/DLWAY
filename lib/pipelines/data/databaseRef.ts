@@ -11,10 +11,19 @@ export interface DatabaseTableRef {
   displayName?: string;
 }
 
+/** Read only the rows past where the last run got to, by a column that only grows. */
+export interface DatabaseIncremental {
+  /** A timestamp, date or number column that rises as rows are added or changed (an updated-at, an id). */
+  column: string;
+  /** How far back before the last position to start reading again, to catch rows that arrive late: minutes for a date or timestamp, the column's own units for a number. */
+  overlap?: number;
+}
+
 export interface DatabaseRefreshSettings {
   connectionId: string;
   table: DatabaseTableRef;
   restartToken?: number;
+  incremental?: DatabaseIncremental;
 }
 
 export const DEFAULT_DATABASE_ROWS = 100_000;
@@ -39,5 +48,6 @@ export function databaseSettingsProblem(settings: Pick<DatabaseRefreshSettings, 
  *  different limit that reads different rows is caught by their content. */
 export function databaseSignature(settings: DatabaseRefreshSettings): string {
   const { engine, kind, database, schema, name } = settings.table;
-  return JSON.stringify({ db: settings.connectionId, table: { engine, kind, database: database ?? null, schema: schema ?? null, name }, restart: settings.restartToken ?? 0 });
+  // The column that marks the position is part of what the reading is of; the overlap and the key it is read in order by are not (they change how, not what).
+  return JSON.stringify({ db: settings.connectionId, table: { engine, kind, database: database ?? null, schema: schema ?? null, name }, restart: settings.restartToken ?? 0, ...(settings.incremental ? { incremental: settings.incremental.column } : {}) });
 }

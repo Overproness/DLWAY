@@ -307,30 +307,78 @@ describe("report.refreshDashboard", () => {
     expect(pinning.diagnostics[0]).toContain("pinned to that version");
   });
 
-  it("says so when an earlier pin leaves the dashboard on an older version, instead of claiming it draws the newest", async () => {
-    const env = await freshEnv();
-    const { slot, feed, config } = await setup(env);
-
+  describe("pins left by an earlier refresh", () => {
     // each refresh is its own run, so each publishes its own version (the same run publishing twice would be one commit)
-    const run = (n: number, cfg: RefreshDashboardAdapterConfig) => env.refreshDashboardAdapter.execute({ ...ctxFor(cfg, { data: feed }, tableEngine(goodTable)), runId: `run-${n}`, attemptId: `a${n}` });
-    const first = await run(1, config);
-    expect(env.projectStore.getAsset(first.outputs.snapshot.assetId!, "proj-1")!.metadata.stillPinnedTo).toBeUndefined();
+    async function pinSetup() {
+      const env = await freshEnv();
+      const s = await setup(env);
+      const dashboardStore = await import("../../../lib/dashboard-store");
+      const run = (n: number, cfg: RefreshDashboardAdapterConfig, nodeId = "node-1") =>
+        env.refreshDashboardAdapter.execute({ ...ctxFor(cfg, { data: s.feed }, tableEngine(goodTable)), runId: `run-${n}`, attemptId: `a${n}`, nodeId });
+      const meta = (r: Awaited<ReturnType<typeof run>>) => env.projectStore.getAsset(r.outputs.snapshot.assetId!, "proj-1")!.metadata;
+      return { env, ...s, dashboardStore, run, meta };
+    }
 
-    const pinning = await run(2, { ...config, pinDashboard: true });
-    const pinnedVersion = pinning.outputs.snapshot.versionId!;
+    it("lets go of the pin its own step set once pinning is switched off, so the dashboard follows the newest again", async () => {
+      const { slot, config, dashboardStore, run, meta } = await pinSetup();
+      const first = await run(1, config);
+      expect(meta(first).stillPinnedTo).toBeUndefined();
+      expect(meta(first).releasedPin).toBeUndefined();
 
-    const plain = await run(3, config);
-    expect(plain.outputs.snapshot.versionId).not.toBe(pinnedVersion);
-    const snapshot = env.projectStore.getAsset(plain.outputs.snapshot.assetId!, "proj-1")!;
-    expect(snapshot.metadata).toMatchObject({ pinnedDashboard: false, stillPinnedTo: { versionId: pinnedVersion } });
-    expect(snapshot.metadata.note).toContain("still pinned to an earlier version");
-    expect(plain.diagnostics.join(" ")).toContain("is still pinned to");
-    expect(plain.diagnostics.join(" ")).toContain("isn't drawing this refresh");
+      const pinning = await run(2, { ...config, pinDashboard: true });
+      expect(dashboardStore.loadDatasetPins("proj-1")).toEqual({ [slot.assetId!]: pinning.outputs.snapshot.versionId });
+      expect(dashboardStore.loadPinOwner(slot.assetId!, "proj-1")).toEqual({ definitionId: "def-1", nodeId: "node-1" });
 
-    // pinning again moves the pin to the version just fed, so there is nothing to warn about
-    const repin = await run(4, { ...config, pinDashboard: true });
-    expect(env.projectStore.getAsset(repin.outputs.snapshot.assetId!, "proj-1")!.metadata.stillPinnedTo).toBeUndefined();
-    void slot;
+      const plain = await run(3, config);
+      expect(dashboardStore.loadDatasetPins("proj-1")).toEqual({});
+      expect(dashboardStore.loadPinOwner(slot.assetId!, "proj-1")).toBeUndefined();
+      expect(meta(plain)).toMatchObject({ pinnedDashboard: false, releasedPin: { versionId: pinning.outputs.snapshot.versionId } });
+      expect(meta(plain).stillPinnedTo).toBeUndefined();
+      expect(meta(plain).note).toContain("draws the dataset's newest version");
+      expect(plain.diagnostics.join(" ")).toContain("now follows the newest version");
+    });
+
+    it("moves its own pin along when it pins again, with nothing to warn about", async () => {
+      const { slot, config, dashboardStore, run, meta } = await pinSetup();
+      await run(1, { ...config, pinDashboard: true });
+      const again = await run(2, { ...config, pinDashboard: true });
+      expect(dashboardStore.loadDatasetPins("proj-1")).toEqual({ [slot.assetId!]: again.outputs.snapshot.versionId });
+      expect(meta(again).stillPinnedTo).toBeUndefined();
+      expect(meta(again).releasedPin).toBeUndefined();
+    });
+
+    it("leaves a pin another pipeline step set, and says whose it is", async () => {
+      const { slot, config, dashboardStore, run, meta } = await pinSetup();
+      const other = await run(1, { ...config, pinDashboard: true }, "node-other");
+      const plain = await run(2, config, "node-1");
+      expect(dashboardStore.loadDatasetPins("proj-1")).toEqual({ [slot.assetId!]: other.outputs.snapshot.versionId });
+      expect(meta(plain)).toMatchObject({ pinnedDashboard: false, stillPinnedTo: { versionId: other.outputs.snapshot.versionId, heldBy: "pipeline" } });
+      expect(meta(plain).releasedPin).toBeUndefined();
+      expect(meta(plain).note).toContain("still pinned to an earlier version");
+      expect(plain.diagnostics.join(" ")).toContain("set by another pipeline step");
+      expect(plain.diagnostics.join(" ")).toContain("isn't drawing this refresh");
+    });
+
+    it("leaves a pin a person set by hand, and a person's pin takes the pin over from a step", async () => {
+      const { slot, config, dashboardStore, run, meta } = await pinSetup();
+      const pinning = await run(1, { ...config, pinDashboard: true });
+      // the person picks the same version in the dashboard's version picker: it is theirs now
+      expect(dashboardStore.saveDatasetPin(slot.assetId!, pinning.outputs.snapshot.versionId!, "proj-1")).toBe(true);
+      expect(dashboardStore.loadPinOwner(slot.assetId!, "proj-1")).toBeUndefined();
+
+      const plain = await run(2, config);
+      expect(dashboardStore.loadDatasetPins("proj-1")).toEqual({ [slot.assetId!]: pinning.outputs.snapshot.versionId });
+      expect(meta(plain)).toMatchObject({ stillPinnedTo: { heldBy: "person" } });
+      expect(plain.diagnostics.join(" ")).toContain("set by hand on the dashboard");
+    });
+
+    it("a person following the newest again clears the pin and its owner", async () => {
+      const { slot, config, dashboardStore, run } = await pinSetup();
+      await run(1, { ...config, pinDashboard: true });
+      expect(dashboardStore.saveDatasetPin(slot.assetId!, null, "proj-1")).toBe(true);
+      expect(dashboardStore.loadDatasetPins("proj-1")).toEqual({});
+      expect(dashboardStore.loadPinOwner(slot.assetId!, "proj-1")).toBeUndefined();
+    });
   });
 
   it("publishes nothing when a column the dashboard reads is missing", async () => {

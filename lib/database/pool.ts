@@ -99,6 +99,12 @@ export async function getMysqlPool(ctx: AdapterContext): Promise<any> {
     multipleStatements: false,
     connectionLimit: 5,
     idleTimeout: 5 * 60_000,
+    // DATE / DATETIME / TIMESTAMP are handed over as MySQL writes them ("2026-01-02", "2026-01-02 10:30:00"). By default the driver builds a JavaScript
+    // Date in THIS server's time zone, which then goes out as a UTC instant: on a server at UTC+5 the date 2026-01-02 reaches the browser as
+    // 2026-01-01T19:00:00.000Z, a day early (checked against a real MySQL 8.4).
+    dateStrings: true,
+    // Integers past 2^53 (a BIGINT id) arrive as text instead of being rounded to the nearest number the browser can hold.
+    supportBigNumbers: true,
   });
   registry.mysql.set(cacheKey, pool);
   return pool;

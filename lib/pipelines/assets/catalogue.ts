@@ -11,6 +11,7 @@ import type { AssetCatalogueBucket, AssetCatalogueEntry } from "../types";
 /** Per-type default. Overridden per-instance by classifyAsset() for an archived/failed asset,
  *  regardless of type. */
 const TYPE_BUCKET: Record<ProjectAssetType, AssetCatalogueBucket> = {
+  researchSession: "historical-evidence-only", researchDocument: "historical-evidence-only", researchSpec: "unsupported-no-adapter-yet", researchGeneration: "historical-evidence-only", researchFigure: "historical-evidence-only",
   dataSource: "reusable-executable",
   datasetVersion: "reusable-executable",
   transformRecipe: "reusable-executable",

@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Sparkles, X } from "lucide-react";
 import type { OnMount } from "@monaco-editor/react";
 import { getAISettings } from "@/lib/account-store";
+import { speaksAnthropic } from "@/lib/copilot/providerRoute";
 import { ChatMode } from "./ChatMode";
 import { AgentMode } from "./AgentMode";
 
@@ -25,7 +26,8 @@ export function CopilotPanel({ editorRef, activeFile, fileContent, onClose }: Co
 
   useEffect(() => {
     const settings = getAISettings();
-    const available = settings.provider === "anthropic" && settings.agentMode.enabled;
+    // The tool-use loop speaks Anthropic's protocol: Anthropic itself, or a service that answers the same API at its own address.
+    const available = speaksAnthropic(settings.provider) && settings.agentMode.enabled;
     setAgentAvailable(available);
     const stored = (typeof window !== "undefined" && localStorage.getItem(MODE_KEY)) as Mode | null;
     setMode(available ? stored ?? "agent" : "chat");
