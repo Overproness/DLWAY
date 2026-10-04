@@ -30,4 +30,9 @@ describe("parseArrow", () => {
     expect(result.rows).toHaveLength(2);
     expect(result.truncated).toBe(true);
   });
+
+  it("preserves integers beyond JavaScript's safe range as decimal text", () => {
+    const ipc = tableToIPC(tableFromArrays({ id: new BigInt64Array([BigInt(42), BigInt("9007199254740993")]) }));
+    expect(parseArrow(ipc.buffer.slice(ipc.byteOffset, ipc.byteOffset + ipc.byteLength) as ArrayBuffer).rows).toEqual([[42], ["9007199254740993"]]);
+  });
 });

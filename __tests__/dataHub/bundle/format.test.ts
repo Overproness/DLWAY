@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { remapDatasetEntry, sanitizeDatasetEntry, type BundleDatasetEntry } from "../../../lib/dataHub/bundle/format";
+import { assetBlobRefs, remapDatasetEntry, sanitizeDatasetEntry, type BundleDatasetEntry } from "../../../lib/dataHub/bundle/format";
 import type { Dataset, DatasetAsset, DatasetVersion } from "../../../lib/dataHub/model/types";
 import { computeTreeId } from "../../../lib/dataHub/model/types";
 
@@ -48,6 +48,14 @@ describe("sanitizeDatasetEntry", () => {
 });
 
 describe("remapDatasetEntry", () => {
+  it("includes and remaps the exact imported table alongside its raw file", () => {
+    const original = entry();
+    original.assets[0].parsedTable = { hash: "parsed", size: 40 };
+    expect(assetBlobRefs(original.assets[0]).map(ref => ref.hash)).toEqual(["legacy-abc", "parsed"]);
+    const out = remapDatasetEntry(original, { projectId: "new", hashMap: new Map([["parsed", "new-parsed"]]), newId: (_, id) => id });
+    expect(out.assets[0].parsedTable?.hash).toBe("new-parsed");
+    expect(out.assets[0].treeId).not.toBe(computeTreeId([{ path: "a.csv", blobHash: "legacy-abc" }]));
+  });
   it("rewrites ids, cross-references, blob hashes and tree ids consistently", () => {
     let n = 0;
     const out = remapDatasetEntry(sanitizeDatasetEntry(entry()), {

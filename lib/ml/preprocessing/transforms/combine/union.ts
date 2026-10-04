@@ -1,5 +1,6 @@
 import type { Transform, DataFrame, TransformResult, Column, CellValue, ColumnType } from "../../types";
 import { registerTransform } from "../../registry";
+import { unionColumnMappings } from "../../recordParam";
 
 type ColumnAlignment = "by_name" | "by_position";
 type MismatchStrategy = "fill_null" | "error" | "coerce_type";
@@ -67,12 +68,13 @@ const union: Transform<Params, State> = {
       },
       // Edited via the bespoke Union node panel's per-input mapping table (a nested record
       // keyed by input index — doesn't map onto any existing generic field type).
-      columnMappings: { type: "string", label: "Column mappings (edit via node panel)", default: "{}" },
+      columnMappings: { type: "string", label: "Column mappings (JSON)", default: "{}" },
     },
     required: ["columnAlignment"],
   },
 
-  validateParams(): string | null {
+  validateParams(params: Params): string | null {
+    try { unionColumnMappings(params.columnMappings); } catch (error) { return (error as Error).message; }
     return null;
   },
 
@@ -92,7 +94,7 @@ const union: Transform<Params, State> = {
     return {
       columnAlignment: params.columnAlignment ?? "by_name",
       schemaMismatchStrategy: params.schemaMismatchStrategy ?? "fill_null",
-      columnMappings: params.columnMappings ?? {},
+      columnMappings: unionColumnMappings(params.columnMappings),
     };
   },
 

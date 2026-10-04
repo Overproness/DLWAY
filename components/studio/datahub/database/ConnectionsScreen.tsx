@@ -6,13 +6,14 @@
 // discovery, table preview, and live/snapshot import (tables become datasets in the library).
 //
 // Card figures are all real: health and last-check time come from the server's last test, "tables
-// found" from the cached schema snapshot, "imported" counts tables imported in this browser session.
+// found" from the cached schema snapshot, "imported" counts saved table/mode imports in this project.
 // Latency is the server-to-database round trip timed around the last successful test, labelled as such. Auth options
 // the connectors don't support (IAM, SSH tunnel) are shown disabled; "Request a connector" is text.
 
 import { useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { RefreshCw, X } from "lucide-react";
 import type { DatabaseConnectionPublic, DatabaseEngine, DatabaseRowsResult, SchemaSnapshot, TableMeta } from "@/lib/database/types";
+import { databaseTableKey } from "@/lib/dataHub/model/importedDatabaseTables";
 import type { DatabaseImportMode } from "@/lib/database/snapshotMode";
 import { cn } from "@/lib/utils";
 import { Callout, CenterMessage, Dot, FieldLabel, HubButton, HubScreen, HubTopBar, IconButton, LoadingMessage, Pill, SectionLabel, Spacer, Toggle, TypeBadge, hubInputClass } from "../ui/hub";
@@ -43,7 +44,7 @@ export interface ConnectionsScreenProps {
   schema: SchemaSnapshot | null;
   selectedTable: TableMeta | null;
   preview: DatabaseRowsResult | null;
-  isImported: (connectionId: string, table: TableMeta) => boolean;
+  isImported: (connectionId: string, table: TableMeta, mode: DatabaseImportMode) => boolean;
   importedCount: (connectionId: string) => number;
   onClose: () => void;
   onRefresh: () => void;
@@ -529,7 +530,7 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
                       <SectionLabel className="px-1.5 pb-1 pt-1.5">{schema.database ? `${schema.database}.${schema.name}` : schema.name}</SectionLabel>
                       {schema.tables.map((table) => {
                         const selected = props.selectedTable && tableDisplayName(props.selectedTable.ref) === tableDisplayName(table.ref);
-                        const done = props.isImported(browsing.id, table);
+                        const done = props.isImported(browsing.id, table, importMode);
                         return (
                           <button
                             key={tableDisplayName(table.ref)}
@@ -571,8 +572,8 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
                         <Spacer />
                         {(() => {
                           const table = props.selectedTable!;
-                          const key = `${browsing.id}::${tableDisplayName(table.ref)}`;
-                          if (props.isImported(browsing.id, table)) {
+                          const key = databaseTableKey(browsing.id, table.ref, importMode);
+                          if (props.isImported(browsing.id, table, importMode)) {
                             return imported?.key === key ? (
                               <HubButton variant="solid" size="sm" onClick={() => props.onOpenDataset(imported.datasetId)}>
                                 Open dataset →

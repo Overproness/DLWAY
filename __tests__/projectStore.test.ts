@@ -77,6 +77,40 @@ describe("project-store.ts (IndexedDB-backed)", () => {
     expect(store.getActiveProject()?.id).toBe("proj-1");
   });
 
+  it("never flushes an early blank manifest while IndexedDB hydration is delayed", async () => {
+    const seeded = await freshProjectStore();
+    await seeded.initProjectStore();
+    seeded.setActiveProjectId("slow-start");
+    seeded.upsertAsset(dataset({ id: "saved-data", name: "Saved dataset" }));
+    await seeded.flushPendingProjectWrites();
+
+    vi.resetModules();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    vi.doMock("../lib/idb/migrateProjectsFromLocalStorage", () => ({ migrateProjectsFromLocalStorage: () => gate }));
+    const reloaded = await import("../lib/project-store");
+    reloaded.ensureProject("slow-start", "Restored editor session");
+    const hydration = reloaded.initProjectStore();
+    try {
+      // Longer than the autosave debounce: the temporary blank cache must never reach disk.
+      await new Promise(resolve => setTimeout(resolve, 350));
+      const { openStudioDb } = await import("../lib/idb/schema");
+      const db = await openStudioDb();
+      const saved = await new Promise<{ assets: Record<string, unknown> }>((resolve, reject) => {
+        const request = db.transaction("projects").objectStore("projects").get("slow-start");
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      expect(saved.assets["saved-data"]).toBeDefined();
+    } finally {
+      release();
+      await hydration;
+      await reloaded.flushPendingProjectWrites();
+      vi.doUnmock("../lib/idb/migrateProjectsFromLocalStorage");
+    }
+    expect(reloaded.getAsset("saved-data", "slow-start")?.name).toBe("Saved dataset");
+  });
+
   it("upsertAsset / getAsset / getAssetsByType round-trip synchronously", async () => {
     const store = await freshProjectStore();
     await store.initProjectStore();

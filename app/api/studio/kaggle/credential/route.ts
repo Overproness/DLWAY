@@ -11,9 +11,10 @@ import {
 export const runtime = "nodejs";
 
 const credentialInputSchema = z.object({
-  username: z.string().min(1).max(120),
-  secret: z.string().min(1).max(200),
-});
+  username: z.string().trim().max(120).optional(),
+  secret: z.string().trim().min(1).max(200),
+}).refine((input) => input.secret.startsWith("KGAT_") || !!input.username,
+  { message: "A Kaggle username is required for a legacy API key.", path: ["username"] });
 
 export async function GET(req: NextRequest) {
   const auth = await requireUser(req);

@@ -6,6 +6,7 @@ import { getBlob } from "./storage";
 import { getBlobByHash } from "./storage/opfs";
 import { getActiveProject } from "@/lib/project-store";
 import type { CursorDataSource, DataHubCell, RowIndex } from "./types";
+import { dataRowIndex, delimiterForFormat } from "./lineCursorFormat";
 
 export interface DatasetCursor {
   totalRows: number;
@@ -34,10 +35,15 @@ export async function openCursor(
   const file = (projectId ? await getBlobByHash(projectId, blobKey) : null) ?? (await getBlob(blobKey));
 
   if (!file) throw new Error(`Dataset blob missing: ${blobKey}`);
+  const normalized = dataRowIndex(index, "csv");
 
   const getRows = async (start: number, end: number) => {
-    const byteStart = index.offsets[start + 1] ?? 0;
-    const byteEnd = index.offsets[end + 1] ?? file.size;
+    const from = Math.max(0, Math.floor(start));
+    const to = Math.min(normalized.totalRows, Math.floor(end));
+    if (to <= from) return [];
+    const byteStart = normalized.offsets[from + normalized.headerRows!];
+    if (byteStart === undefined) throw new Error("The row index is incomplete. Re-import this dataset.");
+    const byteEnd = normalized.offsets[to + normalized.headerRows!] ?? file.size;
     const slice = file.slice(byteStart, byteEnd);
     const text = await slice.text();
     return parseRows(text);
@@ -51,10 +57,10 @@ export async function openCursor(
   };
 
   return {
-    totalRows: index.totalRows,
+    totalRows: normalized.totalRows,
     headers,
     getRows,
-    getSampleRows: (n: number) => getRows(0, Math.min(n, index.totalRows)),
+    getSampleRows: (n: number) => getRows(0, Math.min(n, normalized.totalRows)),
   };
 }
 
@@ -62,13 +68,14 @@ export async function openCursorForSource(
   source: CursorDataSource,
 ): Promise<DatasetCursor> {
   const formatId = source.formatId ?? source.format ?? "csv";
+  const index = dataRowIndex(source.rowIndex, formatId);
   if (formatId === "jsonl") {
-    return openCursor(source.blobKey, source.headers, source.rowIndex, (text) =>
+    return openCursor(source.blobKey, source.headers, index, (text) =>
       parseJSONLRows(text, source.headers),
     );
   }
-  const delimiter = formatId === "tsv" ? "\t" : formatId === "psv" ? "|" : ",";
-  return openCursor(source.blobKey, source.headers, source.rowIndex, (text) =>
+  const delimiter = index.delimiter ?? delimiterForFormat(formatId) ?? ",";
+  return openCursor(source.blobKey, source.headers, index, (text) =>
     parseDelimitedRows(text, delimiter),
   );
 }

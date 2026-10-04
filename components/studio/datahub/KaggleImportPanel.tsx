@@ -114,7 +114,7 @@ export function KaggleImportPanel({ open, onClose, onImportFile, onImportBackgro
   if (!open) return null;
 
   const handleSaveCredential = async () => {
-    if (!username.trim() || !apiKey.trim()) return;
+    if (!apiKey.trim() || (!username.trim() && !apiKey.trim().startsWith("KGAT_"))) return;
     setSavingCredential(true);
     setCredentialError(null);
     try {
@@ -212,14 +212,14 @@ export function KaggleImportPanel({ open, onClose, onImportFile, onImportBackgro
               </p>
               <input
                 autoFocus
-                placeholder="Kaggle username"
+                placeholder="Kaggle username (legacy keys only)"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 className="h-9 w-full rounded-md border border-studio-border bg-background px-3 text-xs outline-none focus:ring-1 focus:ring-primary"
               />
               <input
                 type="password"
-                placeholder="Kaggle API key"
+                placeholder="Kaggle API token or legacy key"
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
                 onKeyDown={(e) => {
@@ -236,7 +236,7 @@ export function KaggleImportPanel({ open, onClose, onImportFile, onImportBackgro
                   size="sm"
                   className="gap-1.5 text-xs"
                   onClick={handleSaveCredential}
-                  disabled={savingCredential || !username.trim() || !apiKey.trim()}
+                  disabled={savingCredential || !apiKey.trim() || (!username.trim() && !apiKey.trim().startsWith("KGAT_"))}
                 >
                   {savingCredential ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
                   Save &amp; Verify
@@ -247,7 +247,7 @@ export function KaggleImportPanel({ open, onClose, onImportFile, onImportBackgro
             <>
               <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                 <span>
-                  Connected as <span className="font-medium text-foreground">{credential.username}</span>
+                  {credential.username ? <>Connected as <span className="font-medium text-foreground">{credential.username}</span></> : "Connected with API token"}
                 </span>
                 {credential.lastTestStatus === "failed" && (
                   <span className="text-destructive">Last check failed</span>

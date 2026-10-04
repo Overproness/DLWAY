@@ -41,6 +41,12 @@ describe("lib/dataHub/model/mergeDataRegistry.ts", () => {
     expect(merged.sources[0]).toBe(newLive);
   });
 
+  it("keeps an authenticated binding when reconstruction cannot renew its token", () => {
+    const live = inlineSource("db1", { queryBacked: true, databaseToken: "current", connectionId: "conn-1" });
+    const incomplete = inlineSource("db1", { queryBacked: true, connectionId: "conn-1" });
+    expect(mergeDataRegistry(reg([live]), reg([incomplete])).sources[0]).toBe(live);
+  });
+
   it("does not resurrect a query-backed source that the fresh registry dropped entirely (e.g. after removal)", () => {
     const live = inlineSource("db1", { queryBacked: true, databaseToken: "tok" });
     const merged = mergeDataRegistry(reg([live]), reg([]));

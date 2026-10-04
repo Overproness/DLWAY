@@ -30,7 +30,7 @@ export interface ParseBinaryOptions {
 }
 
 export type ParseRequest =
-  | { type: "index"; id: string; file: File }
+  | { type: "index"; id: string; file: File; formatId?: string }
   | { type: "parse-text"; id: string; text: string; formatId: string; options?: ParseTextOptions }
   | { type: "parse-binary"; id: string; file: File; formatId: string; options?: ParseBinaryOptions }
   | { type: "parse-media-meta"; id: string; file: File; formatId: string }

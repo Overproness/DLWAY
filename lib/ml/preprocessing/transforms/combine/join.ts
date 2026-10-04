@@ -1,5 +1,6 @@
 import type { Transform, DataFrame, TransformResult, Column, CellValue } from "../../types";
 import { registerTransform } from "../../registry";
+import { joinManualRenames } from "../../recordParam";
 import { levenshtein, jaroWinkler } from "../../stringDistance";
 
 export interface KeyPair {
@@ -139,7 +140,7 @@ const join: Transform<Params, State> = {
       // Edited via the bespoke Join node panel's manual-rename table (a {originalName_side:
       // newName} record keyed by collision, not a list — doesn't map onto any existing generic
       // field type), so this is just a schema placeholder for validation/defaults purposes.
-      manualRenames: { type: "string", label: "Manual renames (edit via node panel)", default: "{}" },
+      manualRenames: { type: "string", label: "Manual renames (JSON)", default: "{}" },
     },
     required: ["keyPairs"],
   },
@@ -147,6 +148,7 @@ const join: Transform<Params, State> = {
   validateParams(params: Params): string | null {
     if (!params.keyPairs?.length) return "Add at least one key pair.";
     if (params.keyPairs.some((kp) => !kp.left || !kp.right)) return "Every key pair needs both a left and right column.";
+    try { joinManualRenames(params.manualRenames); } catch (error) { return (error as Error).message; }
     return null;
   },
 
@@ -183,7 +185,7 @@ const join: Transform<Params, State> = {
       fuzzyThreshold: params.fuzzyThreshold ?? 2,
       fuzzyMethod: params.fuzzyMethod ?? "levenshtein",
       columnConflictResolution: params.columnConflictResolution ?? "suffix_both",
-      manualRenames: params.manualRenames ?? {},
+      manualRenames: joinManualRenames(params.manualRenames),
       fuzzyKeyCandidates,
     };
   },

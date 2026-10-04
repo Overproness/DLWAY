@@ -260,6 +260,7 @@ export function pipelineUpToPreview(session: TransformSession): PipelineStep[] {
  *  that check in here would need the fit's *own* starting version threaded through, which the
  *  caller already has for free and this function doesn't. */
 export function markClean(session: TransformSession, fittedThroughStepCount: number): TransformSession {
+  if (session.dirtyFromStep === fittedThroughStepCount) return session;
   return { ...session, dirtyFromStep: fittedThroughStepCount };
 }
 

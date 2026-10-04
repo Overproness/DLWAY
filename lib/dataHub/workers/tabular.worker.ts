@@ -11,12 +11,13 @@ function post(msg: ParseResponse): void {
   (self as unknown as { postMessage: (m: ParseResponse) => void }).postMessage(msg);
 }
 
-async function handleIndex(id: string, file: File): Promise<void> {
+async function handleIndex(id: string, file: File, formatId?: string): Promise<void> {
   try {
     const result = await buildLineIndex(
       file,
       (rowsIndexed) => post({ type: "progress", id, stage: "indexing", done: rowsIndexed, unit: "rows" }),
       () => cancelled.has(id),
+      { quoteAware: formatId !== "jsonl", ignoreEmptyLines: formatId === "jsonl" },
     );
     post({ type: "result", id, data: { kind: "index", ...result } });
   } catch (err) {
@@ -69,7 +70,7 @@ self.onmessage = (e: MessageEvent<ParseRequest>) => {
     return;
   }
   if (req.type === "index") {
-    void handleIndex(req.id, req.file);
+    void handleIndex(req.id, req.file, req.formatId);
     return;
   }
   if (req.type === "parse-text") {

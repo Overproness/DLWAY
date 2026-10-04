@@ -102,11 +102,11 @@ export function TableNode({ data }: NodeProps & { data: TableNodeData }) {
                   !selected && "hover:bg-foreground/[0.04]",
                 )}
               >
-                <Handle type="target" position={Position.Left} id={`${col.name}__target`} style={{ width: 8, height: 8, left: -7 }} className="!border-primary/70 !bg-background" />
+                <Handle type="target" position={Position.Left} id={`${col.name}__target`} style={{ width: 8, height: 8, left: 0 }} className="!border-primary/70 !bg-background" />
                 <span className={cn("w-[11px] shrink-0 text-center", isForeignKey ? "text-primary" : "text-hub-warn")}>{isForeignKey ? "⇄" : col.looksLikeKey ? "⚿" : ""}</span>
                 <span className="truncate">{col.name}</span>
                 <span className={cn("ml-auto shrink-0 truncate", format !== "none" || selected ? "text-primary" : "text-muted-foreground/70")}>{typeText}</span>
-                <Handle type="source" position={Position.Right} id={`${col.name}__source`} style={{ width: 8, height: 8, right: -7 }} className="!border-primary/70 !bg-background" />
+                <Handle type="source" position={Position.Right} id={`${col.name}__source`} style={{ width: 8, height: 8, right: 0 }} className="!border-primary/70 !bg-background" />
               </div>
             );
           })}

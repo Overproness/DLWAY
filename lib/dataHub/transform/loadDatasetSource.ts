@@ -8,8 +8,7 @@
 // mapped onto ColumnType — callers needing that do it themselves" — this is that caller.
 
 import { useDatasetStore } from "../store/datasetStore";
-import { getBlobByHash } from "../storage/opfs";
-import { getFormat } from "../formats/registry";
+import { readableTable, resolveAssetFile } from "../engine/readableTable";
 import type { EngineColumn, EngineHandle, EngineQueryResult } from "../engine/types";
 import type { DataFrame, ColumnType } from "@/lib/ml/preprocessing/types";
 import type { DatasetAsset } from "../model/types";
@@ -47,9 +46,8 @@ export interface LoadedDatasetSource {
   columns: EngineColumn[];
 }
 
-/** Returns null (never throws) when the dataset/version/asset can't be resolved, or when its
- *  format has no duckdbReader — the same "fall back gracefully" contract useDuckDbProfileSource.ts
- *  already established for the same class of lookup. */
+/** Returns null when the dataset/version/asset is missing or its format has no
+ * supported table reader. Read failures and live-table limits throw a useful error. */
 export async function loadDatasetSource(
   projectId: string,
   datasetId: string,
@@ -61,6 +59,9 @@ export async function loadDatasetSource(
   if (!dataset) return null;
   const version = store.versions[dataset.currentVersionId];
   if (!version || !version.primaryAssetPath) return null;
+  if (version.databaseRef && version.databaseRef.mode !== "snapshot") {
+    throw new Error("This is a live database table. Import a snapshot in Connections before using Transform; the saved preview is not the full table.");
+  }
   const asset = await store.getAsset(version.treeId, version.primaryAssetPath);
   if (!asset) return null;
 
@@ -91,15 +92,11 @@ export async function loadDatasetSource(
 async function registerBlobAsset(projectId: string, asset: DatasetAsset, engine: EngineHandle, name: string): Promise<string | null> {
   // The parquet sidecar reads faster and is always DuckDB-native when present ("reads prefer
   // this" — DatasetAsset's own doc comment); fall back to the raw original blob otherwise.
-  const blobRef = asset.parquet ?? asset.blob;
-  if (!blobRef) return null;
-  const file = await getBlobByHash(projectId, blobRef.hash);
-  if (!file) return null;
+  const stored = await resolveAssetFile(projectId, asset);
+  if (!stored) return null;
+  const resolved = await readableTable(stored.file, stored.formatId);
+  if (!resolved) return null;
 
-  const formatId = asset.parquet ? "parquet" : asset.formatId;
-  const duckdbReader = getFormat(formatId)?.duckdbReader;
-  if (!duckdbReader) return null;
-
-  await engine.registerFile(name, file);
-  return duckdbReader(name);
+  await engine.registerFile(name, resolved.file);
+  return resolved.reader(name);
 }

@@ -36,6 +36,7 @@ interface KaggleSummary {
 
 interface KaggleDetail extends KaggleSummary {
   files: { name: string; totalBytes: number; description: string | null }[];
+  filesTruncated?: boolean;
   description: string | null;
   currentVersionNumber: number | null;
 }
@@ -120,11 +121,12 @@ export function KaggleSource({
   }, [refreshCredential]);
 
   const saveCredential = async () => {
-    if (!username.trim() || !apiKey.trim()) return;
+    if (!apiKey.trim() || (!username.trim() && !apiKey.trim().startsWith("KGAT_"))) return;
     setSavingCredential(true);
     setCredentialError(null);
     try {
       await api("/api/studio/kaggle/credential", { method: "POST", body: JSON.stringify({ username: username.trim(), secret: apiKey.trim() }) });
+      setApiKey("");
       const test = await api<{ ok: boolean; error?: string }>("/api/studio/kaggle/credential/test", { method: "POST" });
       if (!test.ok) setCredentialError(test.error || "Saved, but Kaggle rejected the credentials.");
       setApiKey("");
@@ -227,17 +229,17 @@ export function KaggleSource({
         {header}
         <div className="flex max-w-[460px] flex-col gap-3 rounded-xl border border-border bg-card/55 p-5">
           <span className="text-[13px] font-semibold">Connect your Kaggle account</span>
-          <span className="text-xs leading-relaxed text-muted-foreground">Kaggle needs an API token for every request, search included. Create one at kaggle.com → Settings → Create New API Token.</span>
+          <span className="text-xs leading-relaxed text-muted-foreground">Create an API token in your Kaggle account settings. KGAT tokens need only the token; legacy API keys also need your username.</span>
           <label className="flex flex-col gap-1.5">
-            <FieldLabel>username</FieldLabel>
+            <FieldLabel>username (legacy keys only)</FieldLabel>
             <input autoFocus value={username} onChange={(e) => setUsername(e.target.value)} className={hubInputClass} />
           </label>
           <label className="flex flex-col gap-1.5">
-            <FieldLabel>api key</FieldLabel>
+            <FieldLabel>api token or legacy key</FieldLabel>
             <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void saveCredential()} className={hubInputClass} />
           </label>
           {credentialError && <Callout tone="danger">{credentialError}</Callout>}
-          <HubButton variant="gradient" size="lg" busy={savingCredential} disabled={savingCredential || !username.trim() || !apiKey.trim()} onClick={() => void saveCredential()}>
+          <HubButton variant="gradient" size="lg" busy={savingCredential} disabled={savingCredential || !apiKey.trim() || (!username.trim() && !apiKey.trim().startsWith("KGAT_"))} onClick={() => void saveCredential()}>
             Save &amp; verify
           </HubButton>
         </div>
@@ -250,6 +252,11 @@ export function KaggleSource({
   return (
     <div className="flex min-h-[560px] flex-1 flex-col gap-3.5">
       {header}
+      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <span>{credential.username ? `Connected as @${credential.username}` : "Connected with API token"}</span>
+        <Spacer />
+        <HubButton variant="text" size="xs" onClick={() => { setUsername(credential.username ?? ""); setCredential(null); setCredentialError(null); }}>Change connection</HubButton>
+      </div>
       <div className="flex items-center gap-2.5 rounded-[10px] border border-border bg-card/55 px-3.5 py-[9px]">
         <span className="text-[13px] text-muted-foreground">⌗</span>
         <input
@@ -356,6 +363,7 @@ export function KaggleSource({
                   </span>
                 ))}
                 {data.files.length > 40 && <span className="text-muted-foreground">+ {data.files.length - 40} more files</span>}
+                {data.filesTruncated && <span className="font-sans text-xs text-muted-foreground">Showing the first 2,000 files. The full catalogue is on Kaggle.</span>}
                 {data.files.length === 0 && <span className="font-sans text-xs text-muted-foreground">Kaggle didn&apos;t list files for this dataset.</span>}
               </div>
               <div className="mt-auto flex flex-col gap-2">

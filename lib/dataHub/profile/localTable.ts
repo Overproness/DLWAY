@@ -5,6 +5,7 @@ import type { EngineColumn } from "../engine/types";
 import type { DataHubCell } from "../types";
 import type { DataFrame } from "@/lib/ml/preprocessing/types";
 import type { JsProfileSource } from "./index";
+import { parseNonNativeTable } from "../engine/readableTable";
 
 export const LOCAL_PROFILE_MAX_BYTES = 256 * 1024;
 export const LOCAL_PROFILE_MAX_ROWS = 5000;
@@ -28,7 +29,19 @@ export interface LocalTable {
 }
 
 export async function loadLocalTable(file: Blob, formatId: string): Promise<LocalTable | null> {
-  if (!["csv", "tsv", "psv"].includes(formatId)) return null;
+  if (!["csv", "tsv", "psv"].includes(formatId)) {
+    const parsed = await parseNonNativeTable(file, formatId);
+    if (!parsed?.headers.length) return null;
+    const columns: EngineColumn[] = parsed.headers.map((name, i) => {
+      const present = parsed.rows.map(row => row[i]).filter(cell => cell !== null && cell !== "");
+      return { name, type: present.length && present.every(cell => typeof cell === "number") ? "Float64" : "Utf8" };
+    });
+    const rows = parsed.rows.map(row => row.map(cell => cell === "" ? null : cell));
+    return {
+      sampleDf: tableDataFrame(parsed.headers, rows.slice(0, PROFILE_PREVIEW_ROWS), columns),
+      source: rows.length <= LOCAL_PROFILE_MAX_ROWS && rows.length * parsed.headers.length <= LOCAL_PROFILE_MAX_CELLS ? { kind: "js", headers: parsed.headers, rows, columns } : null,
+    };
+  }
   const completeBytes = file.size <= LOCAL_PROFILE_MAX_BYTES;
   const text = await file.slice(0, LOCAL_PROFILE_MAX_BYTES).text();
   const parsed = Papa.parse<string[]>(text, {

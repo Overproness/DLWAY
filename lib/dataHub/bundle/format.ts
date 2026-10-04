@@ -10,7 +10,7 @@
 // Pure: no IndexedDB, no OPFS. Reading and writing live in exportBundle.ts / importBundle.ts.
 
 import type { ContentHash, Dataset, DatasetAsset, DatasetVersion } from "../model/types";
-import { computeTreeId } from "../model/types";
+import { assetTreeEntries, computeTreeId } from "../model/types";
 import type { TransformRecipeRecord } from "../transform/recipeStore";
 import type { CachedProfile } from "../profile/profileStore";
 
@@ -69,7 +69,7 @@ export function isVerifiableHash(hash: string): boolean {
 
 /** Every blob an asset needs: its bytes, Parquet sidecar and row index. */
 export function assetBlobRefs(asset: DatasetAsset): { hash: ContentHash; size: number; contentType?: string }[] {
-  return [asset.blob, asset.parquet, asset.rowIndex].filter((b): b is NonNullable<typeof b> => !!b);
+  return [asset.blob, asset.parquet, asset.rowIndex, asset.parsedTable].filter((b): b is NonNullable<typeof b> => !!b);
 }
 
 /** Strips what's specific to this browser: database connection ids (credentials never leave the
@@ -127,8 +127,8 @@ export function remapDatasetEntry(entry: BundleDatasetEntry, opts: RemapOptions)
   const treeIds = new Map<string, string>();
   const assets: DatasetAsset[] = [];
   for (const [oldTreeId, list] of assetsByTree) {
-    const rehashed = list.map((a) => ({ ...a, blob: blobRef(a.blob), parquet: blobRef(a.parquet), rowIndex: blobRef(a.rowIndex) }));
-    const treeId = computeTreeId(rehashed.map((a) => ({ path: a.path, blobHash: a.blob?.hash ?? a.remote?.key ?? null })));
+    const rehashed = list.map((a) => ({ ...a, blob: blobRef(a.blob), parquet: blobRef(a.parquet), rowIndex: blobRef(a.rowIndex), parsedTable: blobRef(a.parsedTable) }));
+    const treeId = computeTreeId(assetTreeEntries(rehashed));
     treeIds.set(oldTreeId, treeId);
     for (const a of rehashed) assets.push({ ...a, treeId });
   }

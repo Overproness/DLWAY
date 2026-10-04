@@ -19,7 +19,15 @@ const failures = [];
 page.on('pageerror', error => failures.push(error.message));
 const shot = async name => {
   const destination = path.join(artifactDir, name + '.png');
-  await page.screenshot({ path: destination, timeout: 10000 });
+  // CDP capture avoids a Playwright screenshot/font synchronization timeout in
+  // the attached headed browser. Callers wait for the UI state before capturing.
+  const session = await context.newCDPSession(page);
+  try {
+    const { data } = await session.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+    await fs.writeFile(destination, Buffer.from(data, 'base64'));
+  } finally {
+    await session.detach();
+  }
   console.log('Screenshot: ' + destination);
 };
 let exitCode = 0;

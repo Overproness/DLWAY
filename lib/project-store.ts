@@ -395,6 +395,15 @@ async function flushProjectWrites(batch: Map<string, StudioProject>): Promise<vo
 
 function triggerFlush() {
   flushTimer = null;
+  // Restoring the editor can create a temporary empty cache entry before boot
+  // hydration completes. Keep writes queued until hydration can discard that
+  // placeholder; a slow IDB read must never let it overwrite the saved assets.
+  if (!storeReady) {
+    void initProjectStore().then(() => {
+      if (pendingWrites.size) triggerFlush();
+    });
+    return;
+  }
   const batch = pendingWrites;
   pendingWrites = new Map();
   writeChain = writeChain
@@ -416,6 +425,7 @@ function scheduleIdbWrite(project: StudioProject) {
  * to assert against IndexedDB without a real sleep.
  */
 export async function flushPendingProjectWrites(): Promise<void> {
+  if (!storeReady) await initProjectStore();
   if (flushTimer != null) {
     clearTimeout(flushTimer);
     triggerFlush();

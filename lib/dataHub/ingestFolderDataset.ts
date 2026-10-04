@@ -94,7 +94,7 @@ export async function ingestFolderAsDataset(
     const detection = await detectFileFormat(file);
     const { parentPath, name } = splitParent(relativePath);
     assets.push({
-      treeId: "", // datasetStore.addVersion recomputes this from the full asset list, once
+      treeId: "", // datasetStore computes this from the full asset list, once
       path: relativePath,
       parentPath,
       name,
@@ -116,12 +116,12 @@ export async function ingestFolderAsDataset(
     // — the right default for a tree with no role mapping applied yet.
     kind: "manifest",
     origin: "data_hub",
-  });
-  await useDatasetStore.getState().addVersion(dataset.id, {
-    createdBy: "import",
-    assets,
-    primaryAssetPath: null, // no single primary file — a directory dataset
-    stats: { fileCount: files.length, totalBytes, rowCount: files.length, columnCount: null },
+    initialVersion: {
+      createdBy: "import",
+      assets,
+      primaryAssetPath: null, // no single primary file — a directory dataset
+      stats: { fileCount: files.length, totalBytes, rowCount: files.length, columnCount: null },
+    },
   });
 
   return { datasetId: dataset.id, fileCount: files.length, totalBytes };

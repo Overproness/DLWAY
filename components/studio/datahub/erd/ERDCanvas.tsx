@@ -25,6 +25,7 @@ import { Check, Copy, Loader2, Play, X } from "lucide-react";
 import { getActiveProject } from "@/lib/project-store";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { createEngine } from "@/lib/dataHub/engine";
+import { withScopedFiles } from "@/lib/dataHub/engine/scopedFiles";
 import { resolveTableSchema } from "@/lib/dataHub/schema/resolveTableSchema";
 import {
   loadSemanticModel,
@@ -193,7 +194,7 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
     let cancelled = false;
     void (async () => {
       setLoading(true);
-      const engine = await createEngine();
+      const engine = withScopedFiles(await createEngine());
       if (cancelled) {
         engine.close().catch(() => {});
         return;
@@ -831,6 +832,7 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
             {newMeasureValidation?.ok === true && <span className="text-[11.5px] text-hub-success">✓ valid against {measureTables.length} table{measureTables.length === 1 ? "" : "s"}</span>}
             <p className="text-[11px] leading-relaxed text-muted-foreground">
               SUM / AVG / MIN / MAX / COUNT over table.column, arithmetic, and CALCULATE(expr, table.column op value, …). A CALCULATE filter only applies to aggregates over the table it names — it doesn&apos;t propagate across relationships the way DAX filter context does.
+              {" Quote names containing spaces or dots with backticks: AVG(`iris.csv`.`sepal length`)."}
             </p>
             <div className="flex justify-end gap-2">
               <HubButton variant="outline" onClick={() => setMeasuresOpen(false)}>

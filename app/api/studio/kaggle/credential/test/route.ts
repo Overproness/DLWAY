@@ -13,7 +13,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const credential = await loadCredentialForUse(auth.user.id, "kaggle");
-    if (!credential || !credential.username) return notFound("No Kaggle credential saved");
+    if (!credential) return notFound("No Kaggle credential saved");
 
     try {
       await verifyKaggleCredential({ username: credential.username, key: credential.secret });

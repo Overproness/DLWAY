@@ -1,8 +1,16 @@
 import { describe, it, expect } from "vitest";
 import { zipSync, gzipSync } from "fflate";
 import { extractZip, extractGzip, ArchiveLimitError } from "../../lib/dataHub/parse/archive";
+import { readFileSync } from "node:fs";
 
 describe("extractZip", () => {
+  it("extracts Kaggle's actual Iris ZIP with per-entry ZIP64 sizes", async () => {
+    const archive = readFileSync("__tests__/lib/pipelines/fixtures/kaggle-iris.zip");
+    const entries = await extractZip(archive);
+    expect(entries.map(entry => entry.path)).toEqual(["Iris.csv", "database.sqlite"]);
+    expect(new TextDecoder().decode(entries[0].data).trim().split(/\r?\n/)).toHaveLength(151);
+    await expect(extractZip(archive, 50, 100)).rejects.toBeInstanceOf(ArchiveLimitError);
+  });
   it("extracts all entries from a small zip", async () => {
     const zipped = zipSync({
       "a.csv": new TextEncoder().encode("x,y\n1,2\n"),

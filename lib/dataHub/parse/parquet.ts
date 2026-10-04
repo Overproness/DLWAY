@@ -19,7 +19,7 @@ function toAsyncBuffer(buffer: ArrayBuffer): AsyncBuffer {
 
 function coerceValue(value: unknown): DataHubCell {
   if (typeof value === "number") return value;
-  if (typeof value === "bigint") return Number(value);
+  if (typeof value === "bigint") return value <= BigInt(Number.MAX_SAFE_INTEGER) && value >= BigInt(Number.MIN_SAFE_INTEGER) ? Number(value) : value.toString();
   if (typeof value === "boolean") return value ? "true" : "false";
   if (value instanceof Date) return value.toISOString();
   if (value == null) return "";

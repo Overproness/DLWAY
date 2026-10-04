@@ -140,14 +140,14 @@ describe("legacyDataRegistryFromProject — end-to-end, real ingest through to D
     expect(registry.sources.map((s) => s.id)).toEqual(["new", "old"]); // addedAt order, not updatedAt order
   });
 
-  it("reconstructs a database-format import as a non-query-backed inline source — and mergeDataRegistry keeps the live one", async () => {
+  it("marks a legacy database preview as query-backed without guessing its table — and keeps the authenticated live binding", async () => {
     const { projectStore, legacyDataRegistryFromProject, storage } = await freshStores();
     const { mergeDataRegistry } = await import("../../../lib/dataHub/model/mergeDataRegistry");
     await projectStore.initProjectStore();
     projectStore.setActiveProjectId("proj-1");
 
-    // Exactly what importDatabaseTable in DataHub.tsx persists: the 200-row preview as a JSON
-    // blob + a flat-metadata dataSource asset (format: "database"), NO ephemeral token anywhere.
+    // Older imports saved the preview and display name without the table reference
+    // needed to reconnect. Their preview must never become a full inline table.
     await storage.storeBlob("dataset-dbds_orders", new Blob([JSON.stringify({ headers: ["id"], rows: [["1"], ["2"]] })]));
     projectStore.upsertAsset({
       id: "dbds_orders",
@@ -169,10 +169,9 @@ describe("legacyDataRegistryFromProject — end-to-end, real ingest through to D
 
     const reconstructed = await legacyDataRegistryFromProject(projectStore.getActiveProject());
     expect(reconstructed.sources).toHaveLength(1);
-    // The bug premise: the model catch-up can only ever rebuild this as a plain preview — the
-    // live token / queryBacked flag are gone.
+    // No saved token or guessed table reference, but still explicitly query-backed.
     const rebuilt = reconstructed.sources[0] as typeof reconstructed.sources[number] & { queryBacked?: boolean; databaseToken?: string };
-    expect(rebuilt.queryBacked).toBeUndefined();
+    expect(rebuilt.queryBacked).toBe(true);
     expect(rebuilt.databaseToken).toBeUndefined();
 
     // The live registry importDatabaseTable's own onDataRegistryChange pushed.

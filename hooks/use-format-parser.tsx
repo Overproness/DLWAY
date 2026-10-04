@@ -273,7 +273,7 @@ export function useFormatParser() {
   }, []);
 
   const indexFile = useCallback(
-    (file: File, onProgress?: (done: number, total?: number) => void): Promise<RowIndex> => {
+    (file: File, onProgress?: (done: number, total?: number) => void, formatId?: string): Promise<RowIndex> => {
       return new Promise((resolve, reject) => {
         if (!workerRef.current) {
           reject(new Error("Format parser worker not ready"));
@@ -291,7 +291,7 @@ export function useFormatParser() {
           reject,
           onProgress,
         });
-        const req: ParseRequest = { type: "index", id, file };
+        const req: ParseRequest = { type: "index", id, file, formatId };
         workerRef.current.postMessage(req);
       });
     },

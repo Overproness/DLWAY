@@ -11,6 +11,7 @@ import { HubTopBar, Spacer } from "@/components/studio/datahub/ui/hub";
 import { isProfileable, isStructureManaged } from "@/components/studio/datahub/ui/datasetMeta";
 import { buildCocoShapesSample, buildRetailSample, fetchPublicSampleCsv, type SampleId } from "@/lib/dataHub/samples";
 import { StructureManager } from "@/components/studio/datahub/structure/StructureManager";
+import type { TemplateDetectionResult } from "@/lib/dataHub/structure/detectTemplate";
 import { SchemaEditor } from "@/components/studio/datahub/SchemaEditor";
 import { ERDCanvas } from "@/components/studio/datahub/erd/ERDCanvas";
 import { ProfileView, type ProfileTab } from "@/components/studio/datahub/ProfileView";
@@ -26,10 +27,13 @@ import {
   type DatabaseFormState,
 } from "@/components/studio/datahub/database/connectionForm";
 import { resolveImportMode, type DatabaseImportMode } from "@/lib/database/snapshotMode";
+import { readDatabaseSnapshot } from "@/lib/database/readSnapshot";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
+import { databaseTableKey, importedDatabaseTables } from "@/lib/dataHub/model/importedDatabaseTables";
 import { engineResultToDataFrame, loadDatasetSource } from "@/lib/dataHub/transform/loadDatasetSource";
 import type { StepSpec } from "@/lib/dataHub/transform/session";
 import { createEngine } from "@/lib/dataHub/engine";
+import { withScopedFiles } from "@/lib/dataHub/engine/scopedFiles";
 import type { DataFrame } from "@/lib/ml/preprocessing/types";
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
 import type { DatasetVersion, DatasetAsset } from "@/lib/dataHub/model/types";
@@ -66,7 +70,6 @@ import type {
   DatabaseRowsResult,
   SchemaSnapshot,
   TableMeta,
-  TableRef,
 } from "@/lib/database/types";
 import {
   archiveBaseName,
@@ -86,7 +89,7 @@ import {
   INLINE_SPILL_PREVIEW_ROWS,
   shouldSpillInline,
 } from "@/lib/dataHub/inlineSpill";
-import { delimiterForFormat } from "@/lib/dataHub/lineCursorFormat";
+import { dataRowIndex, delimiterForFormat } from "@/lib/dataHub/lineCursorFormat";
 import {
   buildManifestTable,
   unionExtraHeaders,
@@ -297,6 +300,11 @@ export const DataHubView = memo(function DataHubView({
   /** The legacy file preview workspace — only reached for datasets no dedicated screen can open. */
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [structureManagerDatasetId, setStructureManagerDatasetId] = useState<string | null>(null);
+  const [structureManagerDetection, setStructureManagerDetection] = useState<TemplateDetectionResult | undefined>();
+  const openStructureManager = useCallback((datasetId: string | null, detection?: TemplateDetectionResult) => {
+    setStructureManagerDatasetId(datasetId);
+    setStructureManagerDetection(detection);
+  }, []);
   const [schemaEditorDatasetId, setSchemaEditorDatasetId] = useState<string | null>(null);
   const [erdCanvasOpen, setErdCanvasOpen] = useState(false);
   const [profileViewDatasetId, setProfileViewDatasetId] = useState<string | null>(null);
@@ -325,15 +333,13 @@ export const DataHubView = memo(function DataHubView({
   const [databaseStatus, setDatabaseStatus] = useState<string>("");
   const [projectAssets, setProjectAssets] = useState<ProjectAsset[]>([]);
 
-  // Track imported tables per connection
-  const [importedTableKeys, setImportedTableKeys] = useState<Set<string>>(
-    new Set(),
+  const activeProjectId = getActiveProject()?.id ?? null;
+  const datasetsInStore = useDatasetStore((s) => s.datasets);
+  const versionsInStore = useDatasetStore((s) => s.versions);
+  const importedTableKeys = useMemo(
+    () => importedDatabaseTables(activeProjectId, datasetsInStore, versionsInStore, projectAssets),
+    [activeProjectId, datasetsInStore, versionsInStore, projectAssets],
   );
-
-  // Helper to build a unique key for a table within a connection
-  const tableKey = useCallback((connectionId: string, ref: TableRef) => {
-    return `${connectionId}::${tableDisplayName(ref)}`;
-  }, []);
 
   useEffect(() => {
     const syncAssets = () => {
@@ -366,7 +372,7 @@ export const DataHubView = memo(function DataHubView({
     [getValidToken],
   );
 
-  const loadDatabaseConnections = useCallback(async () => {
+  const loadDatabaseConnections = useCallback(async (preferredConnectionId?: string) => {
     setDatabaseBusy(true);
     try {
       const data = await databaseApi<{
@@ -375,10 +381,11 @@ export const DataHubView = memo(function DataHubView({
       setDatabaseConnections(data.connections);
       // Nothing saved yet → open straight to the "New connection" sheet (15b).
       if (data.connections.length === 0) setNewConnectionOpen(true);
+      const requestedId = preferredConnectionId ?? selectedConnectionId;
       const nextId =
-        selectedConnectionId &&
-        data.connections.some((c) => c.id === selectedConnectionId)
-          ? selectedConnectionId
+        requestedId &&
+        data.connections.some((c) => c.id === requestedId)
+          ? requestedId
           : (data.connections[0]?.id ?? null);
       setSelectedConnectionId(nextId);
       const selected = data.connections.find((c) => c.id === nextId);
@@ -508,7 +515,7 @@ export const DataHubView = memo(function DataHubView({
           title: "Connection test passed",
           description: data.message || "The database responded successfully.",
         });
-        await loadDatabaseConnections();
+        await loadDatabaseConnections(connectionId);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         setDatabaseStatus(message);
@@ -584,7 +591,7 @@ export const DataHubView = memo(function DataHubView({
   const importDatabaseTable = useCallback(
     async (connectionId: string, table: TableMeta, mode: DatabaseImportMode = "live") => {
       const { previewLimit, queryBacked } = resolveImportMode(mode);
-      const key = tableKey(connectionId, table.ref);
+      const key = databaseTableKey(connectionId, table.ref, mode);
       if (importedTableKeys.has(key)) {
         toast({
           title: "Already imported",
@@ -597,7 +604,7 @@ export const DataHubView = memo(function DataHubView({
       setDatabaseStatus(`Importing ${tableDisplayName(table.ref)}...`);
       try {
         // Fetch preview if not already cached for this table
-        const preview = await databaseApi<DatabaseRowsResult>(
+        let preview = await databaseApi<DatabaseRowsResult>(
           `/api/studio/database/connections/${connectionId}/preview`,
           {
             method: "POST",
@@ -623,8 +630,22 @@ export const DataHubView = memo(function DataHubView({
           }),
         });
 
-        const id = tokenResult.binding.serverDatasetId;
-        const name = tableDisplayName(table.ref);
+        let snapshotTruncated = false;
+        let snapshotConsistency: "key" | "offset" | undefined;
+        if (mode === "snapshot") {
+          setDatabaseStatus(`Copying ${tableDisplayName(table.ref)}...`);
+          const copy = await readDatabaseSnapshot(options => databaseApi<DatabaseRowsResult>("/api/studio/database/datasets/batch", {
+            method: "POST", body: JSON.stringify({ token: tokenResult.token, format: "json", ...options }),
+          }));
+          preview = copy;
+          snapshotTruncated = copy.truncated;
+          snapshotConsistency = copy.consistency;
+        }
+
+        // Each import owns its saved preview/snapshot. The server's binding ID
+        // identifies a table, so reusing it would overwrite an earlier version's blob.
+        const id = `${tokenResult.binding.serverDatasetId}-${mode}-${genId()}`;
+        const name = `${tableDisplayName(table.ref)}${mode === "snapshot" ? " (snapshot)" : ""}`;
         const blobKey = `dataset-${id}`;
         await persistDatasetBlob(blobKey, preview.headers, preview.rows);
         const source: DataSource = {
@@ -636,11 +657,11 @@ export const DataHubView = memo(function DataHubView({
           records: preview.records,
           parsed: { headers: preview.headers, rows: preview.rows },
           format: "database",
-          size: 0,
+          size: new Blob([JSON.stringify({ headers: preview.headers, rows: preview.rows })]).size,
           addedAt: Date.now(),
           sourceKind: "databaseQuery",
           connectionId,
-          serverDatasetId: id,
+          serverDatasetId: tokenResult.binding.serverDatasetId,
           tableRef: table.ref,
           queryBacked,
           rowCountEstimate:
@@ -657,6 +678,7 @@ export const DataHubView = memo(function DataHubView({
           module: "dataHub",
           metadata: {
             format: "database",
+            size: source.size,
             rowCount: source.rows.length,
             columnCount: source.headers.length,
             blobKey,
@@ -666,6 +688,11 @@ export const DataHubView = memo(function DataHubView({
             connectionId,
             dbEngine: table.ref.engine,
             dbTable: tableDisplayName(table.ref),
+            dbTableRef: table.ref,
+            dbImportMode: mode,
+            dbRowCountEstimate: source.rowCountEstimate,
+            dbSnapshotTruncated: snapshotTruncated,
+            dbSnapshotConsistency: snapshotConsistency,
           },
         });
         const assetId = asset?.id || id;
@@ -697,16 +724,13 @@ export const DataHubView = memo(function DataHubView({
           activeId: assetId,
         }));
 
-        // Mark as imported
-        setImportedTableKeys((prev) => new Set(prev).add(key));
-
         bumpCounter("datasetsLoaded");
         logActivity(`Imported database table ${name} (${mode})`);
         toast({
           title: mode === "snapshot" ? "Table snapshotted" : "Table imported (live)",
           description:
             mode === "snapshot"
-              ? `${name} — copied ${preview.rows.length.toLocaleString()} rows${preview.rows.length >= previewLimit ? " (truncated)" : ""}.`
+              ? `${name} — copied ${preview.rows.length.toLocaleString()} rows${snapshotTruncated ? " (truncated at 25,000 rows)" : ""}.${snapshotConsistency === "offset" ? " Read by position; changes at the source during import can affect the copy." : ""}`
               : `${name} added to your files — streams live from the source.`,
         });
         return assetId;
@@ -721,7 +745,7 @@ export const DataHubView = memo(function DataHubView({
         setDatabaseBusy(false);
       }
     },
-    [databaseApi, onDataRegistryChange, toast, importedTableKeys, tableKey],
+    [databaseApi, onDataRegistryChange, toast, importedTableKeys],
   );
 
   // ─── Pipeline writes (how pipelines may write to a connection; off by default) ───
@@ -757,14 +781,6 @@ export const DataHubView = memo(function DataHubView({
         setDatabaseConnections((prev) =>
           prev.filter((c) => c.id !== connectionId),
         );
-        // Remove imported keys for this connection
-        setImportedTableKeys((prev) => {
-          const newSet = new Set(prev);
-          for (const key of newSet) {
-            if (key.startsWith(`${connectionId}::`)) newSet.delete(key);
-          }
-          return newSet;
-        });
         if (selectedConnectionId === connectionId) {
           setSelectedConnectionId(null);
           setDatabaseSchema(null);
@@ -985,9 +1001,16 @@ export const DataHubView = memo(function DataHubView({
     baseTableSql: string;
     baseVersionId: string;
     engine: EngineHandle;
+    ownsEngine: boolean;
     /** Set only when opened from ProfileView's "Fix in Transform" — pre-seeds the fixing step. */
     initialSteps?: StepSpec[];
   } | null>(null);
+
+  useEffect(() => {
+    if (!transformWindowSource?.ownsEngine) return;
+    const engine = transformWindowSource.engine;
+    return () => { void engine.close().catch(() => {}); };
+  }, [transformWindowSource]);
 
   const handleOpenTransformWindow = useCallback(async () => {
     if (!selectedFile) return;
@@ -1005,7 +1028,7 @@ export const DataHubView = memo(function DataHubView({
       } else {
         const projectId = getActiveProject()?.id;
         if (!projectId) return;
-        engine = await createEngine();
+        engine = withScopedFiles(await createEngine());
         const source = await loadDatasetSource(projectId, selectedFile.id, engine, 10000);
         if (!source) throw new Error("This file's format cannot be opened in Transform.");
         tableSql = source.tableSql;
@@ -1022,6 +1045,7 @@ export const DataHubView = memo(function DataHubView({
       baseTableSql: tableSql,
       baseVersionId: dataset.currentVersionId,
       engine,
+      ownsEngine: engine !== duckdbProfileSource?.engine,
     });
     setTransformWindowOpen(true);
   }, [selectedFile, duckdbProfileSource, toast]);
@@ -1040,22 +1064,29 @@ export const DataHubView = memo(function DataHubView({
         toast({ title: "Dataset isn't ready yet", description: "Give it a moment and try again." });
         return;
       }
-      const engine = await createEngine();
-      const resolved = await loadDatasetSource(projectId, datasetId, engine, 10000);
-      if (!resolved) {
-        engine.close().catch(() => {});
-        toast({ title: "Can't open in Transform", description: "This file's format isn't one DuckDB can read directly." });
-        return;
+      let engine: EngineHandle | null = null;
+      try {
+        engine = withScopedFiles(await createEngine());
+        const resolved = await loadDatasetSource(projectId, datasetId, engine, 10000);
+        if (!resolved) {
+          engine.close().catch(() => {});
+          toast({ title: "Can't open in Transform", description: "This file's format isn't one DuckDB can read directly." });
+          return;
+        }
+        setTransformWindowSource({
+          datasetId,
+          baseSampleDf: resolved.sampleDf,
+          baseTableSql: resolved.tableSql,
+          baseVersionId: dataset.currentVersionId,
+          engine,
+          ownsEngine: true,
+          initialSteps: seedSteps && seedSteps.length > 0 ? seedSteps : undefined,
+        });
+        setTransformWindowOpen(true);
+      } catch (error) {
+        await engine?.close().catch(() => {});
+        toast({ title: "Can't open in Transform", description: error instanceof Error ? error.message : String(error) });
       }
-      setTransformWindowSource({
-        datasetId,
-        baseSampleDf: resolved.sampleDf,
-        baseTableSql: resolved.tableSql,
-        baseVersionId: dataset.currentVersionId,
-        engine,
-        initialSteps: seedSteps && seedSteps.length > 0 ? seedSteps : undefined,
-      });
-      setTransformWindowOpen(true);
     },
     [toast],
   );
@@ -1106,6 +1137,9 @@ export const DataHubView = memo(function DataHubView({
         if (nativeProjectId) {
           try {
             const stored = await putBlob(nativeProjectId, f.file);
+            // Preserve the actual parsed table. Re-reading raw bytes alone loses
+            // delimiter/encoding/header overrides and a selected workbook sheet.
+            const parsed = await putBlob(nativeProjectId, new Blob([JSON.stringify(f.parsed)], { type: "application/json" }));
             const primaryAsset: DatasetAsset = {
               treeId: "",
               path: f.name,
@@ -1116,6 +1150,7 @@ export const DataHubView = memo(function DataHubView({
               role: "primary",
               formatId: f.formatId ?? f.type,
               blob: { hash: stored.hash, size: stored.size, contentType: f.file.type || undefined },
+              parsedTable: { hash: parsed.hash, size: parsed.size, contentType: "application/json" },
               headers: f.parsed.headers,
               rowCount: f.parsed.rows.length,
               addedAt: Date.now(),
@@ -1126,16 +1161,16 @@ export const DataHubView = memo(function DataHubView({
               kind: "tabular",
               origin: "data_hub",
               folderPath: f.folder,
-            });
-            await useDatasetStore.getState().addVersion(dataset.id, {
-              createdBy: "import",
-              assets: [primaryAsset],
-              primaryAssetPath: f.name,
-              stats: {
-                fileCount: 1,
-                totalBytes: stored.size,
-                rowCount: f.parsed.rows.length,
-                columnCount: f.parsed.headers.length,
+              initialVersion: {
+                createdBy: "import",
+                assets: [primaryAsset],
+                primaryAssetPath: f.name,
+                stats: {
+                  fileCount: 1,
+                  totalBytes: stored.size,
+                  rowCount: f.parsed.rows.length,
+                  columnCount: f.parsed.headers.length,
+              },
               },
             });
             f.blobKey = stored.hash;
@@ -1533,7 +1568,7 @@ export const DataHubView = memo(function DataHubView({
       // Ignored entirely for any other format, and for the recursive archive-entries path (which
       // never passes this) — the wizard's panel only ever shows for a single, non-archive file.
       parseOverrides?: ParseTextOptions,
-    ): Promise<{ loaded: LoadedFile; id: string }> => {
+    ): Promise<{ loaded: LoadedFile; id: string; datasetIds?: string[] }> => {
       const jobId = genId();
       const projectId = getActiveProject()?.id ?? "";
       return new Promise((resolve) => {
@@ -1557,7 +1592,7 @@ export const DataHubView = memo(function DataHubView({
             unsubscribe();
             signal?.removeEventListener("abort", onAbort);
             resolve(
-              (job.resultRefs as { loaded: LoadedFile; id: string } | undefined) ??
+              (job.resultRefs as { loaded: LoadedFile; id: string; datasetIds?: string[] } | undefined) ??
                 { loaded: null as unknown as LoadedFile, id: "" },
             );
           } else if (job.state === "failed" || job.state === "cancelled") {
@@ -1646,40 +1681,43 @@ export const DataHubView = memo(function DataHubView({
         );
 
         ctx.report({ stage: "Importing…" });
-        const { loaded, id } = await addFile(file, undefined, 0, ctx.signal);
+        const { loaded, id, datasetIds } = await addFile(file, undefined, 0, ctx.signal);
         if (loaded && id) {
           const kaggleRef = { ownerSlug: rawInput.ownerSlug, datasetSlug: rawInput.datasetSlug, versionNumber, upstreamLastUpdated, licenseName, fileName: file.name, importedAt: Date.now() };
           // emitToRegistry has no extra-metadata hook, so the Kaggle provenance tag is applied as
           // a follow-up patch to the just-created source/asset rather than threaded through the
           // whole ingestion path.
+          const importedIds = datasetIds ?? [id];
           onDataRegistryChange((prev) => ({
             ...prev,
             sources: prev.sources.map((s) =>
-              s.id === id ? { ...s, origin: "kaggle_import" as const, kaggleRef } : s,
+              importedIds.includes(s.id) ? { ...s, origin: "kaggle_import" as const, kaggleRef } : s,
             ),
           }));
-          if (useDatasetStore.getState().datasets[id]) {
-            // emitToRegistry's native path (chunk 3/5) created this one — it has no nested
-            // metadata.dataset to patch, so the provenance patch goes through datasetStore
-            // directly instead.
-            await useDatasetStore.getState().setDatasetKaggleOrigin(id, kaggleRef);
-          } else {
-            const existingAsset = getActiveProject()?.assets[id];
-            if (existingAsset?.metadata?.dataset) {
-              upsertAsset({
-                id,
-                type: "dataSource",
-                name: existingAsset.name,
-                status: existingAsset.status,
-                module: "dataHub",
-                metadata: {
-                  dataset: { ...(existingAsset.metadata.dataset as object), origin: "kaggle_import", kaggleRef },
-                },
-              });
+          for (const importedId of importedIds) {
+            if (useDatasetStore.getState().datasets[importedId]) {
+              // emitToRegistry's native path (chunk 3/5) created this one — it has no nested
+              // metadata.dataset to patch, so the provenance patch goes through datasetStore
+              // directly instead.
+              await useDatasetStore.getState().setDatasetKaggleOrigin(importedId, kaggleRef);
+            } else {
+              const existingAsset = getActiveProject()?.assets[importedId];
+              if (existingAsset?.metadata?.dataset) {
+                upsertAsset({
+                  id: importedId,
+                  type: "dataSource",
+                  name: existingAsset.name,
+                  status: existingAsset.status,
+                  module: "dataHub",
+                  metadata: {
+                    dataset: { ...(existingAsset.metadata.dataset as object), origin: "kaggle_import", kaggleRef },
+                  },
+                });
+              }
             }
           }
         }
-        return { loaded, id };
+        return { loaded, id, datasetIds };
       }
       if ("mediaOnly" in rawInput) {
         // A folder/drop-batch media file (see runMediaImportJob) — just the raw manifest-row
@@ -1800,6 +1838,7 @@ export const DataHubView = memo(function DataHubView({
           const baseName = archiveBaseName(file.name);
           let firstLoaded: LoadedFile | null = null;
           let firstId = "";
+          const datasetIds: string[] = [];
           for (const entry of entries) {
             // Checked once per entry, the same granularity ingestFolderAsDataset's own per-file
             // signal check already uses — a cancel arriving between entries stops the remaining
@@ -1814,10 +1853,12 @@ export const DataHubView = memo(function DataHubView({
               firstLoaded = result.loaded;
               firstId = result.id;
             }
+            datasetIds.push(...(result.datasetIds ?? (result.id ? [result.id] : [])));
           }
           return {
             loaded: firstLoaded ?? (null as unknown as LoadedFile),
             id: firstId,
+            datasetIds,
           };
         } catch (err) {
           if (ctx.signal.aborted) throw err; // expected — no "failed" toast for a deliberate cancel
@@ -1875,12 +1916,12 @@ export const DataHubView = memo(function DataHubView({
                 kind: "tabular",
                 origin: "data_hub",
                 folderPath: folder,
-              });
-              await useDatasetStore.getState().addVersion(dataset.id, {
-                createdBy: "import",
-                assets: [primaryAsset],
-                primaryAssetPath: file.name,
-                stats: { fileCount: 1, totalBytes: stored.size, rowCount: null, columnCount: null },
+                initialVersion: {
+                  createdBy: "import",
+                  assets: [primaryAsset],
+                  primaryAssetPath: file.name,
+                  stats: { fileCount: 1, totalBytes: stored.size, rowCount: null, columnCount: null },
+                },
               });
               blobKey = stored.hash;
               nativeDatasetId = dataset.id;
@@ -1941,9 +1982,11 @@ export const DataHubView = memo(function DataHubView({
         try {
           // 1. Build row index via worker
           ctx.report({ stage: "Indexing…", unit: "rows", done: 0 });
-          const index = await indexFile(file, (doneRows) =>
+          const physicalIndex = await indexFile(file, (doneRows) =>
             ctx.report({ unit: "rows", done: doneRows }),
+            formatId,
           );
+          const index = dataRowIndex(physicalIndex, formatId, parseOverrides?.delimiter);
 
           // 2. Extract first 200 rows for preview
           ctx.report({ stage: "Parsing…" });
@@ -2010,16 +2053,16 @@ export const DataHubView = memo(function DataHubView({
                 kind: "tabular",
                 origin: "data_hub",
                 folderPath: folder,
-              });
-              await useDatasetStore.getState().addVersion(dataset.id, {
-                createdBy: "import",
-                assets: [primaryAsset],
-                primaryAssetPath: file.name,
-                stats: {
-                  fileCount: 1,
-                  totalBytes: storedFile.size,
-                  rowCount: index.totalRows,
-                  columnCount: previewData.headers.length,
+                initialVersion: {
+                  createdBy: "import",
+                  assets: [primaryAsset],
+                  primaryAssetPath: file.name,
+                  stats: {
+                    fileCount: 1,
+                    totalBytes: storedFile.size,
+                    rowCount: index.totalRows,
+                    columnCount: previewData.headers.length,
+                },
                 },
               });
               blobKey = storedFile.hash;
@@ -2615,13 +2658,13 @@ export const DataHubView = memo(function DataHubView({
           const { datasetName, files } = await buildCocoShapesSample();
           const result = await addFolderDataset(datasetName, files);
           if (!result) throw new Error("The import failed — see Jobs for details.");
-          setStructureManagerDatasetId(result.datasetId);
+          openStructureManager(result.datasetId);
         }
       } catch (err) {
         toast({ title: "Couldn't load the sample", description: err instanceof Error ? err.message : String(err) });
       }
     },
-    [addFile, addFolderDataset, toast],
+    [addFile, addFolderDataset, openStructureManager, toast],
   );
 
   const handleDroppedFiles = useCallback(
@@ -2726,7 +2769,7 @@ export const DataHubView = memo(function DataHubView({
     }
     const version = dataset ? versions[dataset.currentVersionId] : undefined;
     if (dataset && isStructureManaged(version)) {
-      setStructureManagerDatasetId(datasetId);
+      openStructureManager(datasetId);
       return;
     }
     if (dataset && isProfileable(dataset, version)) {
@@ -2765,7 +2808,6 @@ export const DataHubView = memo(function DataHubView({
     window.addEventListener(OPEN_VIEW_EVENT, onOpenView);
     return () => window.removeEventListener(OPEN_VIEW_EVENT, onOpenView);
   }, []);
-  const datasetsInStore = useDatasetStore((s) => s.datasets);
   useEffect(() => {
     const datasetId = openRequestRef.current;
     if (!datasetId || !datasetsInStore[datasetId]) return;
@@ -2997,7 +3039,7 @@ export const DataHubView = memo(function DataHubView({
         schema={databaseSchema}
         selectedTable={selectedTable}
         preview={databasePreview}
-        isImported={(connectionId, table) => importedTableKeys.has(tableKey(connectionId, table.ref))}
+        isImported={(connectionId, table, mode) => importedTableKeys.has(databaseTableKey(connectionId, table.ref, mode))}
         importedCount={(connectionId) => [...importedTableKeys].filter((key) => key.startsWith(`${connectionId}::`)).length}
         onClose={() => (connectionsView ? onExitConnections?.() : setDatabasePanelOpen(false))}
         onRefresh={() => void loadDatabaseConnections()}
@@ -3404,9 +3446,10 @@ export const DataHubView = memo(function DataHubView({
   const closeAllScreens = () => {
     setProfileViewDatasetId(null);
     setSchemaEditorDatasetId(null);
-    setStructureManagerDatasetId(null);
+    openStructureManager(null);
     setErdCanvasOpen(false);
     setTransformWindowOpen(false);
+    setTransformWindowSource(null);
     setJobsOpen(false);
     setWorkspaceOpen(false);
     setDatabasePanelOpen(false);
@@ -3417,7 +3460,6 @@ export const DataHubView = memo(function DataHubView({
     schemaEditorDatasetId ??
     structureManagerDatasetId ??
     (transformWindowOpen ? (transformWindowSource?.datasetId ?? null) : null);
-  const activeProjectId = getActiveProject()?.id ?? null;
   const openAddData = (source?: AddDataSource) => {
     setAddDataSource(source ?? null);
     setAddDataWizardOpen(true);
@@ -3436,7 +3478,7 @@ export const DataHubView = memo(function DataHubView({
           addHuggingFaceDataset={addHuggingFaceDataset}
           importBundleFile={importBundleFile}
           onOpenDatabasePanel={openDatabasePanel}
-          onOpenStructureManager={setStructureManagerDatasetId}
+          onOpenStructureManager={openStructureManager}
           onOpenDataset={(datasetId) => {
             setAddDataWizardOpen(false);
             handleOpenDatasetById(datasetId);
@@ -3460,7 +3502,7 @@ export const DataHubView = memo(function DataHubView({
             onOpenCommandPalette={() => onCommandPaletteOpenChange(true)}
             onOpenDataset={handleOpenDatasetById}
             onOpenProfile={openProfile}
-            onOpenStructure={setStructureManagerDatasetId}
+            onOpenStructure={openStructureManager}
             onOpenSchema={setSchemaEditorDatasetId}
             onOpenTransform={(datasetId) => void handleOpenTransformForDataset(datasetId)}
             onReimportKaggle={() => openAddData("kaggle")}
@@ -3476,7 +3518,7 @@ export const DataHubView = memo(function DataHubView({
             onClose={() => setProfileViewDatasetId(null)}
             onOpenTransform={(datasetId, seedSteps) => void handleOpenTransformForDataset(datasetId, seedSteps)}
             onOpenSchema={setSchemaEditorDatasetId}
-            onOpenStructure={setStructureManagerDatasetId}
+            onOpenStructure={openStructureManager}
           />
         )}
         {schemaEditorDatasetId && (
@@ -3487,7 +3529,7 @@ export const DataHubView = memo(function DataHubView({
           />
         )}
         {structureManagerDatasetId && (
-          <StructureManager datasetId={structureManagerDatasetId} onClose={() => setStructureManagerDatasetId(null)} />
+          <StructureManager datasetId={structureManagerDatasetId} initialDetection={structureManagerDetection} onClose={() => openStructureManager(null)} />
         )}
         {erdCanvasOpen && <ERDCanvas onClose={() => setErdCanvasOpen(false)} />}
         {transformWindowOpen && transformWindowSource && (
@@ -3504,9 +3546,10 @@ export const DataHubView = memo(function DataHubView({
               const full = await transformWindowSource.engine.query(`SELECT * FROM ${transformWindowSource.baseTableSql}`);
               return engineResultToDataFrame(full);
             }}
-            onClose={() => setTransformWindowOpen(false)}
+            onClose={() => { setTransformWindowOpen(false); setTransformWindowSource(null); }}
             onApplied={(version: DatasetVersion) => {
               setTransformWindowOpen(false);
+              setTransformWindowSource(null);
               toast({ title: "Transform applied", description: `Saved as version ${version.versionNumber}.` });
             }}
           />
@@ -3558,7 +3601,7 @@ export const DataHubView = memo(function DataHubView({
           onOpenDataset={handleOpenDatasetById}
           onOpenProfile={openProfile}
           onOpenSchema={setSchemaEditorDatasetId}
-          onOpenStructure={setStructureManagerDatasetId}
+          onOpenStructure={openStructureManager}
           onOpenTransform={(datasetId) => void handleOpenTransformForDataset(datasetId)}
           onAddData={() => openAddData()}
           onAddFiles={() => void handleOpenFiles()}
