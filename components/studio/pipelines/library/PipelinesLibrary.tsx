@@ -4,6 +4,7 @@ import { AlertTriangle, LayoutGrid, List, Search } from "lucide-react";
 import { CenterMessage, Dot, HubButton, LoadingMessage, Pill } from "@/components/studio/datahub/ui/hub";
 import { formatRelativeTime } from "@/components/studio/datahub/ui/format";
 import { definitionStatus, hasPinnedDrift, listDefinitionsByProject, type PipelineDefinitionStatus } from "@/lib/pipelines/definitions/revisionStore";
+import { assetNamesForDefinition, matchesPipelineSearch, tagsInUse } from "@/lib/pipelines/definitions/search";
 import { queryRunsByProject } from "@/lib/pipelines/runs/store";
 import { describeTrigger } from "@/lib/pipelines/triggers";
 import type { PipelineDefinition, PipelineRun, PipelineRunStatus } from "@/lib/pipelines/types";
@@ -12,6 +13,7 @@ import { CleanUpHistoryButton, PipelineActions } from "./PipelineActions";
 import { FolderMirrorButton } from "./FolderMirrorDialog";
 import { ImportPipelineButton } from "./PortabilityActions";
 import { TablesButton } from "./TablesDialog";
+import { TemplatesButton } from "./TemplatesDialog";
 
 const STATUS_TONE: Record<PipelineRunStatus, "accent" | "neutral" | "success" | "warn" | "danger"> = {
   queued: "neutral",
@@ -40,7 +42,11 @@ interface PipelinesLibraryProps {
  *  apparatus exists for pipelines, so this is a plain, self-contained list rather than an import of
  *  DataHub's own component (which statically pulls in DataHub-specific stores). */
 export function PipelinesLibrary({ projectId, onOpen }: PipelinesLibraryProps) {
-  const [definitions, setDefinitions] = useState<PipelineDefinition[]>([]);
+  // Every pipeline of the project, archived ones included; what is shown depends on the "Archived" view.
+  const [allDefinitions, setAllDefinitions] = useState<PipelineDefinition[]>([]);
+  // The names of the datasets, models and workflows each pipeline uses, for searching by them.
+  const [usedAssets, setUsedAssets] = useState<Record<string, string[]>>({});
+  const [showArchived, setShowArchived] = useState(false);
   const [latestRun, setLatestRun] = useState<Record<string, PipelineRun>>({});
   // Published pipelines whose model graph or PrepFlow workflow has changed since they were published.
   const [drifted, setDrifted] = useState<Set<string>>(new Set());
@@ -60,14 +66,16 @@ export function PipelinesLibrary({ projectId, onOpen }: PipelinesLibraryProps) {
     (async () => {
       const [defs, runs] = await Promise.all([listDefinitionsByProject(projectId), queryRunsByProject(projectId)]);
       const driftFlags = await Promise.all(defs.map((d) => hasPinnedDrift(d).catch(() => false)));
+      const assetNames = await Promise.all(defs.map((d) => assetNamesForDefinition(projectId, d).catch(() => [])));
       if (cancelled) return;
+      setUsedAssets(Object.fromEntries(defs.map((d, i) => [d.id, assetNames[i]])));
       setDrifted(new Set(defs.filter((_, i) => driftFlags[i]).map((d) => d.id)));
       const latest: Record<string, PipelineRun> = {};
       for (const run of runs) {
         const existing = latest[run.definitionId];
         if (!existing || run.createdAt > existing.createdAt) latest[run.definitionId] = run;
       }
-      setDefinitions(defs.filter((d) => !d.archived).sort((a, b) => b.updatedAt - a.updatedAt));
+      setAllDefinitions([...defs].sort((a, b) => b.updatedAt - a.updatedAt));
       setLatestRun(latest);
       setLoadedForProjectId(projectId);
     })();
@@ -76,17 +84,20 @@ export function PipelinesLibrary({ projectId, onOpen }: PipelinesLibraryProps) {
     };
   }, [projectId, reloadKey]);
 
+  const definitions = useMemo(() => allDefinitions.filter((d) => !!d.archived === showArchived), [allDefinitions, showArchived]);
+  const archivedCount = useMemo(() => allDefinitions.filter((d) => d.archived).length, [allDefinitions]);
+  const tags = useMemo(() => tagsInUse(definitions).slice(0, 10), [definitions]);
+
   const rows = useMemo(() => {
-    const q = search.trim().toLowerCase();
     return definitions.filter((d) => {
-      if (q && !d.name.toLowerCase().includes(q)) return false;
+      if (!matchesPipelineSearch(search, d, usedAssets[d.id] ?? [])) return false;
       const run = latestRun[d.id];
       if (status === "running") return run?.status === "running" || run?.status === "queued" || run?.status === "validating" || run?.status === "cancelling";
       if (status === "failed") return run?.status === "failed" || run?.status === "interrupted" || run?.status === "blocked";
       if (status === "succeeded") return run?.status === "succeeded" || run?.status === "succeeded_with_warnings";
       return true;
     });
-  }, [definitions, latestRun, search, status]);
+  }, [definitions, latestRun, search, status, usedAssets]);
 
   if (loading) {
     return (
@@ -109,10 +120,13 @@ export function PipelinesLibrary({ projectId, onOpen }: PipelinesLibraryProps) {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search pipelines…"
+            placeholder="Search name, tags, or datasets and models used…"
+            title='Words must all match. tag:sales finds a tag exactly; uses:orders finds pipelines using something with "orders" in its name.'
+            aria-label="Search pipelines"
             className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted-foreground"
           />
         </label>
+        <TemplatesButton projectId={projectId} onOpen={onOpen} />
         <ImportPipelineButton projectId={projectId} onImported={() => setReloadKey((k) => k + 1)} onOpen={onOpen} />
         <TablesButton projectId={projectId} onOpen={onOpen} />
         <FolderMirrorButton projectId={projectId} onChanged={() => setReloadKey((k) => k + 1)} />
@@ -135,6 +149,21 @@ export function PipelinesLibrary({ projectId, onOpen }: PipelinesLibraryProps) {
         <Pill active={status === "failed"} onClick={() => setStatus("failed")}>
           Failed
         </Pill>
+        {(archivedCount > 0 || showArchived) && (
+          <Pill active={showArchived} onClick={() => setShowArchived((v) => !v)} title="Pipelines you put away: they don't run on a schedule, and nothing is deleted">
+            Archived ({archivedCount})
+          </Pill>
+        )}
+        {tags.length > 0 && <span className="mx-1 h-4 w-px bg-border" aria-hidden />}
+        {tags.map(({ tag, count }) => {
+          const term = `tag:${tag.toLowerCase()}`;
+          const on = search.toLowerCase().split(/\s+/).includes(term);
+          return (
+            <Pill key={tag} active={on} onClick={() => setSearch((current) => (on ? current.split(/\s+/).filter((w) => w.toLowerCase() !== term).join(" ") : `${current.trim()} ${term}`.trim()))} title={`Pipelines tagged "${tag}"`}>
+              {tag} · {count}
+            </Pill>
+          );
+        })}
         <div className="flex-1" />
         <span className="flex items-center gap-1 font-mono text-[11px] text-muted-foreground">
           view:
@@ -151,7 +180,7 @@ export function PipelinesLibrary({ projectId, onOpen }: PipelinesLibraryProps) {
       <div className="min-h-0 flex-1 overflow-y-auto px-[18px] py-4">
         {rows.length === 0 ? (
           <CenterMessage>
-            {definitions.length === 0 ? "No pipelines yet — create one to orchestrate datasets, recipes, and PrepFlow workflows." : "No pipelines match these filters."}
+            {definitions.length === 0 ? (showArchived ? "No archived pipelines." : "No pipelines yet — create one to orchestrate datasets, recipes, and PrepFlow workflows.") : "No pipelines match these filters."}
           </CenterMessage>
         ) : layout === "grid" ? (
           <div className="grid auto-rows-min grid-cols-[repeat(auto-fill,minmax(236px,1fr))] gap-3">
@@ -219,6 +248,16 @@ function PipelineCardBody({ definition, run, drifted, onOpen }: { definition: Pi
         {PUBLISH_LABEL[definitionStatus(definition)]} · Updated {formatRelativeTime(definition.updatedAt)}
       </span>
       <ScheduleNote definition={definition} />
+      {definition.description && <span className="line-clamp-2 text-[11px] leading-snug text-muted-foreground">{definition.description}</span>}
+      {definition.tags && definition.tags.length > 0 && (
+        <span className="flex flex-wrap gap-1">
+          {definition.tags.map((tag) => (
+            <span key={tag} className="rounded bg-foreground/[0.07] px-1.5 py-px text-[10px] text-muted-foreground">
+              {tag}
+            </span>
+          ))}
+        </span>
+      )}
       {drifted && (
         <span className="flex items-center gap-1 text-[11px] text-hub-warn" title={DRIFT_NOTE}>
           <AlertTriangle className="h-3 w-3" /> Its model or workflow changed since publishing

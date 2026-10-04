@@ -1,0 +1,2 @@
+import type { ResearchRun } from '../types';
+export function trainEvaluate(tf: unknown, document: unknown, rows?: Record<string, unknown>[] | null, observation?: (row: ResearchRun['history'][number]) => void, cancelled?: () => boolean): Promise<Pick<ResearchRun, 'history' | 'metrics' | 'classes' | 'confusion' | 'predictions' | 'checks'> & { preprocessing: unknown; dataIdentity: unknown; checkpoint: { modelTopology: unknown; weightSpecs: unknown; weightData: ArrayBuffer } }>;

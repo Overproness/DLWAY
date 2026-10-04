@@ -8,7 +8,8 @@ export type JobKind =
   | "sync"
   | "gc"
   | "archive"
-  | "pipelineStep";
+  | "pipelineStep"
+  | "researchStage";
 
 export type JobState = "queued" | "running" | "done" | "failed" | "cancelled";
 

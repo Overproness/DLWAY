@@ -155,7 +155,7 @@ describe("data.refreshDatabase in runs", () => {
     const s = await setup(env);
     try {
       const first = await s.run();
-      expect(first.run.status).toBe("succeeded");
+      expect(first.run.status).toBe("succeeded_with_warnings"); // the fake server reads by position, so the run says rows could have been missed
       expect(first.step.note).toMatch(/^First refresh: 12 rows × 2 columns from Shop: shop\.public\.orders — orders is now at v\d+\.$/);
       const dataset = env.projectStore.getAsset(first.step.outputsByPort!.output.assetId!, "proj-1")!;
       expect(dataset.name).toBe("orders");
@@ -180,7 +180,7 @@ describe("data.refreshDatabase in runs", () => {
     try {
       s.remote.rows = Array.from({ length: DATABASE_PAGE_ROWS + 20 }, (_, i) => ({ id: i }));
       const first = await s.run();
-      expect(first.run.status).toBe("succeeded");
+      expect(first.run.status).toBe("succeeded_with_warnings");
       const asked = s.requests.filter((r) => r.url.endsWith("/datasets/batch")).map((r) => r.body as { limit: number; offset: number });
       expect(asked.map((a) => a.offset)).toEqual([0, DATABASE_PAGE_ROWS]);
       expect(asked[0].limit).toBe(DATABASE_PAGE_ROWS);
@@ -259,7 +259,7 @@ describe("data.refreshDatabase in runs", () => {
     try {
       s.remote.expireOnce = true;
       const first = await s.run();
-      expect(first.run.status).toBe("succeeded");
+      expect(first.run.status).toBe("succeeded_with_warnings");
       expect(s.requests.filter((r) => r.url.endsWith("/datasets/token"))).toHaveLength(2);
       const asked = s.requests.filter((r) => r.url.endsWith("/datasets/batch")).map((r) => r.body as { token: string; offset: number });
       expect(asked.map((a) => a.token)).toEqual(["key-1", "key-2"]); // the first was refused, the second read

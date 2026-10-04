@@ -22,6 +22,7 @@
 import { openStudioDb } from "@/lib/idb/schema";
 import { get as idbGet, getAll as idbGetAll, getAllByIndex, put as idbPut, del as idbDel } from "@/lib/idb/db";
 import { createChunkedHasher } from "./hash";
+import { asStorageFullError } from "./storageErrors";
 import { legacyBlobKeyFromHash } from "../model/migrate";
 import type { ContentHash } from "../model/types";
 import { getBlob as getLegacyBlob } from "../storage";
@@ -140,7 +141,13 @@ export async function putBlob(
   const opfsKey = newOpfsKey();
   const blobsDir = await getBlobsDir(projectId, true);
   const handle = await blobsDir.getFileHandle(opfsKey, { create: true });
-  const writable = await handle.createWritable();
+  let writable: FileSystemWritableFileStream;
+  try {
+    writable = await handle.createWritable();
+  } catch (err) {
+    await blobsDir.removeEntry(opfsKey).catch(() => {});
+    throw asStorageFullError(err);
+  }
 
   const hasher = createChunkedHasher();
   let bytes = 0;
@@ -157,7 +164,7 @@ export async function putBlob(
     await source.stream().pipeThrough(tap).pipeTo(writable, { signal: opts?.signal });
   } catch (err) {
     await blobsDir.removeEntry(opfsKey).catch(() => {});
-    throw err;
+    throw asStorageFullError(err);
   }
 
   const hash = await hasher.digest();

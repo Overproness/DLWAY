@@ -11,6 +11,8 @@
  */
 
 import { create } from "zustand";
+import { resolveProviderSettings, saveProviderFacade } from "./ai/settings";
+import type { ProviderId } from "./ai/providers/registry";
 import {
   signIn as authSignIn,
   signUp as authSignUp,
@@ -152,9 +154,12 @@ export function saveGitHubCredentials(c: GitHubCredentials): void {
 
 // ── AI provider settings ──────────────────────────────────────────────────────
 
-export type AIProvider = "anthropic" | "openai-compatible";
+/** Anthropic's own API, another service that answers Anthropic's Messages API at its own address ("anthropic-compatible", e.g. Kimi Code), or a chat-completions API. */
+export type AIProvider = ProviderId;
 
 export interface AISettings {
+  profileId?: string;
+  rememberKey?: boolean;
   provider: AIProvider;
   apiKey: string;
   baseUrl: string;
@@ -166,7 +171,7 @@ export interface AISettings {
   customSystemPrompt: string;
   includeFileContext: boolean;
   includeConversationHistory: boolean;
-  /** Agent-mode (Claude Code-style tool-use loop) settings — Anthropic only. */
+  /** Agent-mode (Claude Code-style tool-use loop) settings — Anthropic and Anthropic-compatible providers. */
   agentMode: AgentModeSettings;
   /** User-level agent instructions, injected across all projects (Phase 6.3). */
   userMemory: string;
@@ -188,8 +193,8 @@ const DEFAULT_COST_TRACKING_SETTINGS: CostTrackingSettings = {
   warningThreshold: 80,
 };
 
-export function getAISettings(): AISettings {
-  const settings = readJSON<AISettings>(AI_KEY, {
+export function defaultAISettings(): AISettings {
+  return {
     provider: "anthropic",
     apiKey: "",
     baseUrl: "https://api.openai.com/v1",
@@ -204,7 +209,11 @@ export function getAISettings(): AISettings {
     agentMode: DEFAULT_AGENT_MODE_SETTINGS,
     userMemory: "",
     costTracking: DEFAULT_COST_TRACKING_SETTINGS,
-  });
+  };
+}
+export function getAISettings(): AISettings {
+  const defaults = defaultAISettings();
+  const settings = resolveProviderSettings(defaults, readJSON<AISettings>(AI_KEY, defaults));
   // readJSON only shallow-merges, so a settings blob saved before these
   // nested objects existed would carry an incomplete/absent value.
   settings.agentMode = { ...DEFAULT_AGENT_MODE_SETTINGS, ...settings.agentMode };
@@ -213,8 +222,7 @@ export function getAISettings(): AISettings {
 }
 
 export function saveAISettings(s: AISettings): void {
-  writeJSON(AI_KEY, s);
-  window.dispatchEvent(new CustomEvent("studio:aiSettingsChanged"));
+  saveProviderFacade(s);
 }
 
 // ── Shared time formatting ────────────────────────────────────────────────────

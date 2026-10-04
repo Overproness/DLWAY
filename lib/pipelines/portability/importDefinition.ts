@@ -161,24 +161,10 @@ export async function readPipelineFile(text: string): Promise<{ ok: true; file: 
   return { ok: true, file };
 }
 
-/** `definitionId` keeps a pipeline's own id when it is restored from the project folder, so it goes on mirroring to the
- *  same place; it is refused when that pipeline is already in the project. `remap` points the steps' datasets, models and
- *  workflows at copies made in this project (importing a package): asset ids are replaced only where a step holds one. */
-export async function importPipelineDefinition(
-  projectId: string,
-  text: string,
-  options: { definitionId?: string; remap?: { assetIds: ReadonlyMap<string, string>; versionIds?: ReadonlyMap<string, string> } } = {},
-): Promise<ImportResult> {
-  if (options.definitionId && (await getDefinition(options.definitionId))) return refuse("This pipeline is already in the project.");
-  const read = await readPipelineFile(text);
-  if (!read.ok) return read;
-  const file = read.file;
-  const parameters = file.parameters as PipelineParameter[] | undefined;
-  const ids = new Set(file.nodes.map((n) => n.id));
-
-  const notes: string[] = [];
-  let nodes: PipelineNode[] = file.nodes.map((n) => {
-    // The file's project and any trust it claims are never carried over.
+/** The steps of a validated file as steps of THIS project: the file's own project is never trusted and any `trust` it claims is dropped, so
+ *  imported code has to be reviewed and trusted here. `notes` collects what to check (a step made for another version of an operation). */
+export function nodesFromFile(file: PipelineFile, projectId: string, notes: string[]): PipelineNode[] {
+  return file.nodes.map((n) => {
     const { projectId: _fromFile, trust: _trust, ...config } = n.config;
     void _fromFile;
     void _trust;
@@ -200,6 +186,25 @@ export async function importPipelineDefinition(
       outputs: [],
     };
   });
+}
+
+/** `definitionId` keeps a pipeline's own id when it is restored from the project folder, so it goes on mirroring to the
+ *  same place; it is refused when that pipeline is already in the project. `remap` points the steps' datasets, models and
+ *  workflows at copies made in this project (importing a package): asset ids are replaced only where a step holds one. */
+export async function importPipelineDefinition(
+  projectId: string,
+  text: string,
+  options: { definitionId?: string; remap?: { assetIds: ReadonlyMap<string, string>; versionIds?: ReadonlyMap<string, string> } } = {},
+): Promise<ImportResult> {
+  if (options.definitionId && (await getDefinition(options.definitionId))) return refuse("This pipeline is already in the project.");
+  const read = await readPipelineFile(text);
+  if (!read.ok) return read;
+  const file = read.file;
+  const parameters = file.parameters as PipelineParameter[] | undefined;
+  const ids = new Set(file.nodes.map((n) => n.id));
+
+  const notes: string[] = [];
+  let nodes: PipelineNode[] = nodesFromFile(file, projectId, notes);
   if (options.remap) nodes = remapAssetSlots(nodes, options.remap.assetIds, options.remap.versionIds);
   const edges: PipelineEdge[] = file.edges.map((e) => ({ ...e }));
   const layout = Object.fromEntries(Object.entries(file.layout ?? {}).filter(([id]) => ids.has(id)));

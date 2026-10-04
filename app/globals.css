@@ -371,6 +371,77 @@
   }
 }
 
+/* Toast motion uses the same short, eased movement as Studio panels. These
+   rules are explicit because the legacy Tailwind animation plugin is not
+   loaded by the v4 stylesheet. Radix retains the node until exit completes. */
+.dlway-toast {
+  --toast-enter-y: -8px;
+}
+
+.dlway-toast[data-state="open"] {
+  animation: dlway-toast-enter 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.dlway-toast[data-state="closed"] {
+  pointer-events: none;
+  animation: dlway-toast-exit 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.dlway-toast[data-swipe="move"] {
+  animation: none;
+}
+
+.dlway-toast[data-swipe="end"] {
+  animation: dlway-toast-swipe-exit 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes dlway-toast-enter {
+  from {
+    opacity: 0;
+    transform: translateY(var(--toast-enter-y));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes dlway-toast-exit {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+}
+
+@keyframes dlway-toast-swipe-exit {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+}
+
+@media (min-width: 640px) {
+  .dlway-toast {
+    --toast-enter-y: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dlway-toast[data-state],
+  .dlway-toast[data-swipe] {
+    animation: none;
+    transition: none;
+  }
+}
+
 /* DataHub indeterminate progress (add-data wizard uploads) */
 @keyframes hub-indeterminate {
   0% {

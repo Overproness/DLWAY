@@ -64,6 +64,16 @@ describe("interval schedules", () => {
     expect(after).toMatchObject({ kind: "interval", lastTriggeredAt: NOW, nextDueAt: NOW + 5 * MINUTE, lastMessage: "Started." });
   });
 
+  it("an every-minute schedule runs at the tick that is a minute after the last, even when that tick fires a hair early", async () => {
+    // The last run started at NOW and set the next time to NOW + 1 minute; the tick two intervals of 30 s later fires 5 ms early.
+    const trigger: PipelineTriggerConfig = { kind: "interval", everyMinutes: 1, enabled: true, nextDueAt: NOW + MINUTE };
+    const early = harness([definition("a", { trigger })], { now: () => NOW + MINUTE - 5 });
+    expect((await schedulerTick(early.deps)).started).toEqual(["a"]);
+    // but a tick that really is early — half a tick before it is due — leaves it alone
+    const tooEarly = harness([definition("a", { trigger })], { now: () => NOW + MINUTE - 30_000 });
+    expect((await schedulerTick(tooEarly.deps)).started).toEqual([]);
+  });
+
   it("does nothing before it is due", async () => {
     const h = harness([definition("a", { trigger: { kind: "interval", everyMinutes: 5, enabled: true, nextDueAt: NOW + MINUTE } })]);
     const result = await schedulerTick(h.deps);

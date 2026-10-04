@@ -6,6 +6,7 @@
 import { registerJobHandler } from "../runner";
 import { createEngine } from "@/lib/dataHub/engine";
 import { getOperationAdapter } from "@/lib/pipelines/adapters/registry";
+import { explainFailureReason, explainStepError } from "@/lib/pipelines/runtime/stepErrors";
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
 import type { ArtifactReference, ExecuteContext, ExecuteResult } from "@/lib/pipelines/types";
 import type { JobContext, JobProgress } from "../types";
@@ -35,6 +36,14 @@ let engineFactoryOverride: (() => Promise<EngineHandle>) | null = null;
  *  coordinator's own fixture-DAG tests can run at all. */
 export function setPipelineStepEngineFactoryForTests(factory: (() => Promise<EngineHandle>) | null): void {
   engineFactoryOverride = factory;
+}
+
+let extraRuntimeServices: Record<string, unknown> | null = null;
+
+/** Test-only seam, the sibling of the engine one: TensorFlow.js can't run under Vitest either, so a journey test that drives the real
+ *  training / evaluation / prediction adapters through the coordinator hands them a fake worker factory here (`tfjsWorkerFactory`). */
+export function setPipelineStepRuntimeServicesForTests(services: Record<string, unknown> | null): void {
+  extraRuntimeServices = services;
 }
 
 /** engine/duckdb.ts hands every caller a connection to ONE shared DuckDB instance, and files
@@ -94,21 +103,36 @@ export function registerPipelineStepJobHandler(): void {
         inputs: input.inputs,
         parameters: input.parameters,
         pinnedAssets: input.pinned,
-        runtimeServices: engine ? { engine } : {},
+        runtimeServices: {
+          ...extraRuntimeServices,
+          ...(engine ? { engine } : {}),
+        },
         cancellationSignal: ctx.signal,
         onProgress: (fraction, message) => {
-          const patch: Partial<JobProgress> = fraction == null
-            ? { stage: message }
-            : { unit: "steps", pct: Math.round(fraction * 100), done: Math.round(fraction * 100), total: 100, stage: message };
+          const patch: Partial<JobProgress> =
+            fraction == null
+              ? { stage: message }
+              : {
+                  unit: "steps",
+                  pct: Math.round(fraction * 100),
+                  done: Math.round(fraction * 100),
+                  total: 100,
+                  stage: message,
+                };
           ctx.report(patch);
         },
         onLog: (level, message) => ctx.log(level, message),
       };
 
-      const result: ExecuteResult = await adapter.execute(executeContext);
+      let result: ExecuteResult;
+      try {
+        result = await adapter.execute(executeContext);
+      } catch (err) {
+        throw explainStepError(err);
+      }
       if (!result.ok) {
         // Carries whether the failure can pass by itself, so the run can decide to try again.
-        throw Object.assign(new Error(result.reason ?? "Operation failed with no reason given."), { transient: result.transient === true });
+        throw Object.assign(new Error(explainFailureReason(result.reason ?? "Operation failed with no reason given.")), { transient: result.transient === true });
       }
       return { executeResult: result };
     } finally {

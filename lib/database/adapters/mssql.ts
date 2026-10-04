@@ -17,6 +17,7 @@ import {
 } from "../security";
 import { getMssqlPool } from "../pool";
 import { getCachedTableMeta } from "../schemaCache";
+import { readByKey } from "../keysetRead";
 
 function displayTable(ref: TableRef): string {
   return [ref.database, ref.schema, ref.name].filter(Boolean).join(".");
@@ -93,10 +94,29 @@ export const mssqlAdapter: DatabaseAdapter = {
            where table_schema = @schema and table_name = @name
            order by ordinal_position`,
         );
+      let primaryKey: string[] | undefined;
+      try {
+        const key = await pool
+          .request()
+          .input("schema", table.schema || "dbo")
+          .input("name", table.name)
+          .query(
+            `select c.name as column_name
+             from sys.indexes i
+             join sys.index_columns ic on ic.object_id = i.object_id and ic.index_id = i.index_id
+             join sys.columns c on c.object_id = ic.object_id and c.column_id = ic.column_id
+             join sys.tables t on t.object_id = i.object_id
+             join sys.schemas s on s.schema_id = t.schema_id
+             where i.is_primary_key = 1 and s.name = @schema and t.name = @name
+             order by ic.key_ordinal`,
+          );
+        if (key.recordset.length > 0) primaryKey = key.recordset.map((row: Record<string, unknown>) => String(row.column_name));
+      } catch {}
       return {
         ref: { ...table, displayName: table.displayName || displayTable(table) },
         columns: normalizeColumns(result.recordset),
         rowCountEstimate: null,
+        primaryKey,
       };
     });
   },
@@ -108,6 +128,19 @@ export const mssqlAdapter: DatabaseAdapter = {
       const limit = options?.limit != null ? clampBatchLimit(options.limit) : clampBatchLimit();
       const offset = normalizeOffset(options?.offset);
       const meta = await getCachedTableMeta(ctx, table, () => this.describeTable(ctx, table));
+      const keyed = await readByKey({
+        dialect: "mssql",
+        table: buildSqlTableName(table),
+        meta,
+        options,
+        limit,
+        run: async (query) => {
+          const request = pool.request();
+          query.params.forEach((value, i) => request.input(`p${i + 1}`, value));
+          return (await request.query(ensureSingleStatement(query.sql))).recordset as Record<string, unknown>[];
+        },
+      });
+      if (keyed) return keyed;
       const orderBy = meta.columns?.[0]?.name;
       if (!orderBy) {
         return rowsFromRecords([], meta.columns, meta.rowCountEstimate, offset, limit);

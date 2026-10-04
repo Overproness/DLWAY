@@ -93,11 +93,11 @@ export function NotificationSettings({ idPrefix = "notify", compact = false }: {
           onChange={(v) => void update({ onlyWhenHidden: v })}
         />
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <Row id={`${idPrefix}-done`} label="Finished jobs" checked={prefs.onDone} onChange={(v) => void update({ onDone: v })} />
-          <Row id={`${idPrefix}-failed`} label="Failed jobs" checked={prefs.onFailed} onChange={(v) => void update({ onFailed: v })} />
+          <Row id={`${idPrefix}-done`} label="Finished jobs and pipeline runs" checked={prefs.onDone} onChange={(v) => void update({ onDone: v })} />
+          <Row id={`${idPrefix}-failed`} label="Failed jobs and pipeline runs (also held at a quality gate, or finished with a warning)" checked={prefs.onFailed} onChange={(v) => void update({ onFailed: v })} />
         </div>
         <label htmlFor={`${idPrefix}-min`} className="flex items-center gap-2 text-xs">
-          <span className="font-medium">Skip jobs shorter than</span>
+          <span className="font-medium">Skip finished jobs and runs shorter than</span>
           <input
             id={`${idPrefix}-min`}
             type="number"

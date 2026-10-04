@@ -43,6 +43,44 @@ export interface SaveDraftInput {
   edges: PipelineEdge[];
   parameters?: PipelineParameter[];
   layout: Record<string, { x: number; y: number }>;
+  /** What the pipeline is for. Left as it is when omitted; an empty string clears it. */
+  description?: string;
+  /** Labels for finding it. Left as they are when omitted; an empty list clears them. */
+  tags?: string[];
+}
+
+export const MAX_DESCRIPTION_LENGTH = 500;
+export const MAX_TAGS = 12;
+export const MAX_TAG_LENGTH = 32;
+
+/** A description trimmed and cut to length; undefined when there is nothing to keep. */
+export function normalizeDescription(description: string | undefined): string | undefined {
+  const text = (description ?? "").trim().slice(0, MAX_DESCRIPTION_LENGTH);
+  return text === "" ? undefined : text;
+}
+
+/** Tags trimmed, de-duplicated without regard to case (the first spelling wins), cut to length and to MAX_TAGS; undefined when none. */
+export function normalizeTags(tags: string[] | undefined): string[] | undefined {
+  const seen = new Set<string>();
+  const kept: string[] = [];
+  for (const raw of tags ?? []) {
+    const tag = raw.trim().replace(/\s+/g, " ").slice(0, MAX_TAG_LENGTH);
+    if (tag === "" || seen.has(tag.toLowerCase())) continue;
+    seen.add(tag.toLowerCase());
+    kept.push(tag);
+    if (kept.length === MAX_TAGS) break;
+  }
+  return kept.length > 0 ? kept : undefined;
+}
+
+/** `definition` with the description and tags the input carries put on it (or taken off, when empty); untouched when it carries none. */
+function withDetails(definition: PipelineDefinition, input: Pick<SaveDraftInput, "description" | "tags">): PipelineDefinition {
+  const { description: _description, tags: _tags, ...rest } = definition;
+  void _description;
+  void _tags;
+  const description = input.description !== undefined ? normalizeDescription(input.description) : definition.description;
+  const tags = input.tags !== undefined ? normalizeTags(input.tags) : definition.tags;
+  return { ...rest, ...(description !== undefined ? { description } : {}), ...(tags !== undefined ? { tags } : {}) };
 }
 
 // Writers of one definition row read it, change it and write it back. The scheduler now updates the
@@ -83,18 +121,21 @@ async function saveDraftNow(input: SaveDraftInput): Promise<PipelineDefinition> 
     contentHash: await computeGraphHash(input.nodes, input.edges, parameters),
     savedAt: now,
   };
-  const definition: PipelineDefinition = existing
-    ? { ...existing, name: input.name, draft, updatedAt: now }
-    : {
-        id: input.definitionId ?? newId("pipelinedef"),
-        projectId: input.projectId,
-        name: input.name,
-        schemaVersion: 1,
-        draft,
-        createdAt: now,
-        updatedAt: now,
-        archived: false,
-      };
+  const definition: PipelineDefinition = withDetails(
+    existing
+      ? { ...existing, name: input.name, draft, updatedAt: now }
+      : {
+          id: input.definitionId ?? newId("pipelinedef"),
+          projectId: input.projectId,
+          name: input.name,
+          schemaVersion: 1,
+          draft,
+          createdAt: now,
+          updatedAt: now,
+          archived: false,
+        },
+    input,
+  );
   await runTransaction(db, ["pipelineDefinitions"], (tx) => {
     tx.objectStore("pipelineDefinitions").put(definition);
   });
@@ -248,6 +289,23 @@ export async function hasPinnedDrift(definition: PipelineDefinition): Promise<bo
   if (!definition.publishedRevisionId) return false;
   const revision = await getRevision(definition.publishedRevisionId);
   return revision ? pinnedContentDrifted(definition.projectId, revision.nodes, revision.dependencySnapshots) : false;
+}
+
+/** Archives a pipeline (hides it from the library, stops its schedule and its folder mirror, keeps everything) or brings it back. */
+export function setArchived(definitionId: string, archived: boolean): Promise<PipelineDefinition | undefined> {
+  return serialized(definitionId, async () => {
+    const db = await openStudioDb();
+    const existing = await idbGet<PipelineDefinition>(db, "pipelineDefinitions", definitionId);
+    if (!existing) return undefined;
+    if (existing.archived === archived) return existing;
+    const next: PipelineDefinition = { ...existing, archived };
+    await runTransaction(db, ["pipelineDefinitions"], (tx) => {
+      tx.objectStore("pipelineDefinitions").put(next);
+    });
+    // A change, not a deletion: the folder mirror removes a pipeline's copy on disk when one is deleted, and archiving keeps everything.
+    emitPipelineEvent({ kind: "draft", projectId: existing.projectId, definitionId });
+    return next;
+  });
 }
 
 /** Sets or clears a pipeline's automatic-run trigger. Returns the updated definition. */

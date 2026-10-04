@@ -117,15 +117,25 @@ interface Hub {
   fileStatus?: number;
   /** Fail the request instead of answering (no network). */
   offline?: boolean;
+  /** A private dataset: every request must carry this token, or the Hub answers 401 (the same as for a name that doesn't exist). */
+  privateToken?: string;
+  /** A gated dataset: the file is only given to this token (which has accepted the terms); others get 403. */
+  gatedFor?: string;
 }
 
 async function setup(env: Env, configPatch: Record<string, unknown> = {}) {
   const hub: Hub = { sha: "0bda0ce801be0fa2f464ff845a9d5ceae99aad7d", files: { "Iris.csv": "id,species\n1,setosa\n2,virginica\n", "README.md": "# iris" } };
   const requests: string[] = [];
-  vi.stubGlobal("fetch", async (input: string | URL) => {
+  /** The Authorization header each request carried, in order (null when it had none). */
+  const authorizations: (string | null)[] = [];
+  vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
     const url = String(input);
     requests.push(url);
+    const authorization = new Headers(init?.headers).get("authorization");
+    authorizations.push(authorization);
     if (hub.offline) throw new TypeError("Failed to fetch");
+    if (hub.privateToken && authorization !== `Bearer ${hub.privateToken}`) return new Response("Invalid credentials", { status: 401, statusText: "Unauthorized" });
+    if (url.includes("/resolve/") && hub.gatedFor && authorization !== `Bearer ${hub.gatedFor}`) return new Response("Gated", { status: 403, statusText: "Forbidden" });
     if (url.includes("/api/datasets/")) {
       if (hub.infoStatus) return new Response("nope", { status: hub.infoStatus, statusText: "Nope" });
       return new Response(JSON.stringify({ id: "scikit-learn/iris", sha: hub.sha, siblings: Object.keys(hub.files).map((rfilename) => ({ rfilename })) }), { status: 200, headers: { "content-type": "application/json" } });
@@ -162,7 +172,7 @@ async function setup(env: Env, configPatch: Record<string, unknown> = {}) {
     const nodeRuns = await env.runsStore.getNodeRuns(started.runId);
     return { run: finished, step: nodeRuns.find((n) => n.nodeId === "hf")!, afterRun: nodeRuns.find((n) => n.nodeId === "after")! };
   };
-  return { hub, requests, state, behaviour, run, stop };
+  return { hub, requests, authorizations, state, behaviour, run, stop };
 }
 
 const downloads = (requests: string[]) => requests.filter((r) => r.includes("/resolve/")).length;
@@ -344,5 +354,123 @@ describe("data.refreshHuggingFace in runs", () => {
     expect((await adapter.validate({ ...ok, dataset: "iris" })).issues[0].message).toContain("owner/name");
     expect((await adapter.validate({ ...ok, file: "../secret" })).issues[0].message).toContain("path inside the dataset");
     expect((await adapter.validate({ ...ok, revision: "a b" })).issues[0].message).toContain("branch, tag or commit");
+  });
+});
+
+describe("data.refreshHuggingFace with the saved token", () => {
+  beforeEach(() => {
+    installLocalStorageShim();
+    installOpfsShim();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.doUnmock("@/lib/huggingface/token");
+    uninstallLocalStorageShim();
+    uninstallOpfsShim();
+  });
+
+  const saved = (token: string | null) => vi.doMock("@/lib/huggingface/token", () => ({ getHfToken: async () => token }));
+
+  it("sends nothing of the sort unless the step is set to use the token, even when one is saved", async () => {
+    saved("hf_secret");
+    const env = await freshEnv();
+    const s = await setup(env);
+    try {
+      const first = await s.run();
+      expect(first.run.status).toBe("succeeded");
+      expect(s.authorizations).toEqual([null, null]);
+    } finally {
+      s.stop();
+    }
+  });
+
+  it("reads a private dataset with the saved token, on both requests, and says so nowhere in what it keeps", async () => {
+    saved("hf_secret");
+    const env = await freshEnv();
+    const s = await setup(env, { useSavedToken: true });
+    s.hub.privateToken = "hf_secret";
+    try {
+      const first = await s.run();
+      expect(first.run.status).toBe("succeeded");
+      expect(s.authorizations).toEqual(["Bearer hf_secret", "Bearer hf_secret"]);
+      // The token went to the Hub's own address and nowhere else.
+      expect(s.requests.every((r) => r.startsWith("https://huggingface.co/"))).toBe(true);
+      // And it is not in the saved pipeline, the run, its steps or what they recorded.
+      const revisions = await env.revisionStore.listRevisionsByDefinition((await env.revisionStore.listDefinitionsByProject("proj-1"))[0].id);
+      const kept = JSON.stringify({ revisions, run: first.run, step: first.step, assets: env.projectStore.getProjectAssets("proj-1") });
+      expect(kept).not.toContain("hf_secret");
+      expect(revisions[0].nodes.find((n) => n.id === "hf")?.config).toMatchObject({ useSavedToken: true });
+    } finally {
+      s.stop();
+    }
+  });
+
+  it("fails clearly, before asking the Hub anything, when the step wants a token and none is saved", async () => {
+    saved(null);
+    const env = await freshEnv();
+    const s = await setup(env, { useSavedToken: true });
+    try {
+      const failed = await s.run();
+      expect(failed.run.status).toBe("failed");
+      expect(failed.step.errorMessage).toMatch(/No Hugging Face token is saved in this browser/);
+      expect(failed.step.errorMessage).toMatch(/Data Hub/);
+      expect(s.requests).toEqual([]);
+    } finally {
+      s.stop();
+    }
+  });
+
+  it("points a private dataset read without the token at the setting that fixes it", async () => {
+    saved("hf_secret");
+    const env = await freshEnv();
+    const s = await setup(env);
+    s.hub.privateToken = "hf_secret";
+    try {
+      const failed = await s.run();
+      expect(failed.run.status).toBe("failed");
+      expect(failed.step.errorMessage).toMatch(/wasn't found, or it is private or gated/);
+      expect(failed.step.errorMessage).toMatch(/Use my Hugging Face token/);
+    } finally {
+      s.stop();
+    }
+  });
+
+  it("says the token isn't accepted when the Hub turns it down, and that it can't see the dataset when it answers not found", async () => {
+    saved("hf_wrong");
+    const env = await freshEnv();
+    const s = await setup(env, { useSavedToken: true });
+    s.hub.privateToken = "hf_secret";
+    try {
+      const rejected = await s.run();
+      expect(rejected.step.errorMessage).toMatch(/doesn't accept the token saved in this browser/);
+      expect(rejected.step.errorMessage).not.toContain("hf_wrong");
+    } finally {
+      s.stop();
+    }
+
+    const env2 = await freshEnv();
+    const t2 = await setup(env2, { useSavedToken: true });
+    t2.hub.infoStatus = 404;
+    try {
+      const missing = await t2.run();
+      expect(missing.step.errorMessage).toMatch(/wasn't found, or the saved token can't read it/);
+    } finally {
+      t2.stop();
+    }
+  });
+
+  it("tells a gated dataset's reader to accept its terms with the token's own account", async () => {
+    saved("hf_secret");
+    const env = await freshEnv();
+    const s = await setup(env, { useSavedToken: true });
+    s.hub.gatedFor = "hf_someone_else";
+    try {
+      const failed = await s.run();
+      expect(failed.run.status).toBe("failed");
+      expect(failed.step.errorMessage).toMatch(/won't give out Iris\.csv to the saved token/);
+      expect(failed.step.errorMessage).toMatch(/accept its terms/);
+    } finally {
+      s.stop();
+    }
   });
 });

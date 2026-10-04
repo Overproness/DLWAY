@@ -319,3 +319,17 @@ describe("what counts as a transient TF.js failure", () => {
     expect(isTransientTfjsFailure(error)).toBe(false);
   });
 });
+
+describe("the retry defaults come from the pipeline settings", () => {
+  it("a step with no policy of its own gets the configured attempts and wait; its own policy still wins", async () => {
+    vi.resetModules();
+    const settings = await import("../../../lib/pipelines/settings");
+    const { resolveRetryPolicy } = await import("../../../lib/pipelines/runtime/coordinator");
+    const step = (retryPolicy?: RetryPolicy): PipelineNode => ({ id: "n", operationId: "x", operationVersion: 1, config: {}, inputs: [], outputs: [], ...(retryPolicy ? { retryPolicy } : {}) });
+    expect(resolveRetryPolicy(step())).toEqual({ maxAttempts: 3, baseDelayMs: 2000 });
+    await settings.savePipelineSettings({ retryAttempts: 5, retryDelaySeconds: 10 });
+    expect(resolveRetryPolicy(step())).toEqual({ maxAttempts: 5, baseDelayMs: 10_000 });
+    expect(resolveRetryPolicy(step({ maxAttempts: 2 }))).toEqual({ maxAttempts: 2, baseDelayMs: 10_000 });
+    expect(resolveRetryPolicy(step({ maxAttempts: 2, baseDelayMs: 500 }))).toEqual({ maxAttempts: 2, baseDelayMs: 500 });
+  });
+});

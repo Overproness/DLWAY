@@ -139,3 +139,36 @@ describe("duplicateDefinition and deleteDefinition", () => {
     expect(await getRun("live")).toBeDefined();
   });
 });
+
+describe("planRunPrune — the preview of cleaning up", () => {
+  beforeEach(() => {
+    (globalThis as unknown as { indexedDB: IDBFactory }).indexedDB = new IDBFactory();
+    resetStudioDbHandle();
+  });
+
+  it("lists exactly what pruneRunHistory would remove, and how many pipelines that touches, without removing anything", async () => {
+    const { planRunPrune } = await import("../../../lib/pipelines/runs/store");
+    for (let i = 1; i <= 5; i++) await seedRun(makeRun(`a-${i}`, "def-a", i));
+    for (let i = 1; i <= 2; i++) await seedRun(makeRun(`b-${i}`, "def-b", i));
+    await seedRun(makeRun("live", "def-b", 0, "running"));
+
+    const plan = await planRunPrune("proj-1", { keepPerPipeline: 2 });
+    expect(plan.runIds.sort()).toEqual(["a-1", "a-2", "a-3"]);
+    expect(plan.pipelines).toBe(1);
+    expect(await queryRunsByProject("proj-1")).toHaveLength(8); // the preview changed nothing
+
+    const removed = await pruneRunHistory("proj-1", { keepPerPipeline: 2 });
+    expect(removed).toBe(plan.runIds.length);
+    expect((await queryRunsByProject("proj-1")).map((r) => r.id).sort()).toEqual(["a-4", "a-5", "b-1", "b-2", "live"]);
+  });
+
+  it("is empty when there is nothing to remove, and counts each affected pipeline once", async () => {
+    const { planRunPrune } = await import("../../../lib/pipelines/runs/store");
+    for (let i = 1; i <= 3; i++) await seedRun(makeRun(`a-${i}`, "def-a", i));
+    expect(await planRunPrune("proj-1", { keepPerPipeline: 10 })).toEqual({ runIds: [], pipelines: 0 });
+    for (let i = 1; i <= 3; i++) await seedRun(makeRun(`b-${i}`, "def-b", i));
+    const plan = await planRunPrune("proj-1", { keepPerPipeline: 1 });
+    expect(plan.runIds).toHaveLength(4);
+    expect(plan.pipelines).toBe(2);
+  });
+});

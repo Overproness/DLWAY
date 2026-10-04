@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import type { EditorSettings, EditorShortcut } from "@/app/studio/page";
 import {
   getAISettings,
+  defaultAISettings,
   getGitHubCredentials,
   saveAISettings,
   saveGitHubCredentials,
@@ -35,6 +36,7 @@ import { HooksCard } from "./settings/HooksCard";
 import { McpServersCard } from "./settings/McpServersCard";
 import { KeyboardShortcutsCard } from "./settings/KeyboardShortcutsCard";
 import { RemoteComputeCard } from "./settings/RemoteComputeCard";
+import { PipelinesCard } from "./settings/PipelinesCard";
 
 const DEFAULT_GITHUB_SETTINGS: GitHubCredentials = {
   username: "",
@@ -45,32 +47,7 @@ const DEFAULT_GITHUB_SETTINGS: GitHubCredentials = {
   corsProxy: "https://cors.isomorphic-git.org",
 };
 
-const DEFAULT_AI_SETTINGS: AISettings = {
-  provider: "anthropic",
-  apiKey: "",
-  baseUrl: "https://api.openai.com/v1",
-  model: "",
-  maxTokens: 8192,
-  temperature: 0.2,
-  requestsPerMinute: 12,
-  dailyMessageLimit: 200,
-  customSystemPrompt: "",
-  includeFileContext: true,
-  includeConversationHistory: true,
-  agentMode: {
-    enabled: true,
-    permissionMode: "ask",
-    maxIterationsPerTurn: 25,
-    effort: "high",
-    defaultModel: DEFAULT_MODEL,
-  },
-  userMemory: "",
-  costTracking: {
-    dailyBudget: null,
-    monthlyBudget: null,
-    warningThreshold: 80,
-  },
-};
+const DEFAULT_AI_SETTINGS: AISettings = defaultAISettings();
 
 /** Settings page shell — each section below is its own memoized card so that editing one field
  *  (e.g. typing an API key, or recording a keyboard shortcut) only re-renders that card instead
@@ -243,6 +220,7 @@ export function SettingsPanel({
           <DataAnalysisCard settings={settings} onSet={set} />
           <RemoteComputeCard />
           <NotificationsCard />
+          <PipelinesCard />
           <ThemeCard theme={theme} onSetTheme={setTheme} />
           <AIAssistantQuickSettingsCard settings={settings} onSet={set} />
           <SourceControlSettingsCard

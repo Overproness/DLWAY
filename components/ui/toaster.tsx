@@ -4,8 +4,10 @@ import { Toast, ToastClose, ToastDescription, ToastProvider, ToastTitle, ToastVi
 export function Toaster() {
   const { toasts } = useToast();
 
+  // There is one toast at a time. Give each notification its own pause state:
+  // closing a focused toast must not leave the next notification's timer paused.
   return (
-    <ToastProvider>
+    <ToastProvider key={toasts[0]?.id ?? "empty"} duration={5_000}>
       {toasts.map(function ({ id, title, description, action, ...props }) {
         return (
           <Toast key={id} {...props}>

@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { Box, Brain, Database, Gauge, FileDown, Code2, ClipboardCheck, FolderDown, GitBranch, GitMerge, OctagonX, Layers, ListPlus, TableProperties, CloudDownload, LayoutDashboard, Package as PackageIcon, Repeat2, Shuffle, ShieldCheck, SlidersHorizontal, Sparkles, Target, Workflow } from "lucide-react";
+import { Box, Brain, Database, Gauge, FileDown, Code2, ClipboardCheck, FolderDown, GitBranch, GitMerge, OctagonX, Layers, ListPlus, TableProperties, CloudDownload, LayoutDashboard, Package as PackageIcon, Plus, Repeat2, Shuffle, ShieldCheck, SlidersHorizontal, Sparkles, Target, Workflow } from "lucide-react";
 import { classifyProjectAssets } from "@/lib/pipelines/assets/catalogue";
 import { listPrepFlowSources, type PrepFlowSourceInfo } from "@/lib/pipelines/assets/prepFlowSources";
 import { getProjectAssets, subscribeProject, type ProjectAsset, type ProjectAssetType } from "@/lib/project-store";
@@ -25,6 +25,9 @@ export interface DraggedOperationPayload {
 
 interface AssetDragPanelProps {
   projectId: string;
+  /** Adds an existing asset as a step — the keyboard (and click) way to do what dragging it onto the canvas does. */
+  onAddAsset?: (payload: DraggedAssetPayload) => void;
+  onAddOperation?: (payload: DraggedOperationPayload) => void;
 }
 
 const TYPE_ICON: Partial<Record<ProjectAssetType, typeof Database>> = {
@@ -90,11 +93,20 @@ function describeRow(asset: ProjectAsset, assetsById: Map<string, ProjectAsset>,
 
 type Tab = "existing" | "steps";
 
+/** The small "+" on each item: what dragging onto the canvas does, for anyone who isn't dragging. */
+function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button type="button" aria-label={label} title={label} onClick={onClick} className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-border text-muted-foreground hover:bg-muted hover:text-foreground">
+      <Plus className="h-3 w-3" />
+    </button>
+  );
+}
+
 /** Side panel of what can be dragged onto the canvas: existing project work (datasets, recipes,
  *  PrepFlow workflows, model graphs) and, on the Steps tab, operations that need no existing asset —
  *  mirrors PrepFlowPanel/DatasetBrowserPanel.tsx's established "draggable rows onto the canvas"
  *  idiom, the current convention for "add existing work to a DAG editor" in this codebase. */
-export function AssetDragPanel({ projectId }: AssetDragPanelProps) {
+export function AssetDragPanel({ projectId, onAddAsset, onAddOperation }: AssetDragPanelProps) {
   const [tab, setTab] = useState<Tab>("existing");
   // The editor stays open while the user works in other views (a new recipe or PrepFlow save must
   // show up here without leaving and re-entering it), so recompute on every project change.
@@ -145,7 +157,7 @@ export function AssetDragPanel({ projectId }: AssetDragPanelProps) {
             {rows.map((row) => {
               const Icon = TYPE_ICON[row.type] ?? Database;
               return (
-                <label
+                <div
                   key={row.assetId}
                   draggable={row.runnable}
                   onDragStart={(e) => {
@@ -170,7 +182,8 @@ export function AssetDragPanel({ projectId }: AssetDragPanelProps) {
                       {row.detail}
                     </p>
                   </div>
-                </label>
+                  {row.runnable && onAddAsset && <AddButton label={`Add ${row.name} to the pipeline`} onClick={() => onAddAsset({ assetId: row.assetId, type: row.type, name: row.name })} />}
+                </div>
               );
             })}
             <DiskModelsSection projectId={projectId} />
@@ -181,7 +194,7 @@ export function AssetDragPanel({ projectId }: AssetDragPanelProps) {
           STEP_PALETTE.map((step) => {
             const Icon = STEP_ICON[step.icon];
             return (
-              <label
+              <div
                 key={step.operationId}
                 draggable
                 onDragStart={(e) => {
@@ -197,7 +210,8 @@ export function AssetDragPanel({ projectId }: AssetDragPanelProps) {
                   <p className="truncate text-xs">{step.label}</p>
                   <p className="text-[10px] leading-snug text-muted-foreground">{step.detail}</p>
                 </div>
-              </label>
+                {onAddOperation && <AddButton label={`Add the ${step.label} step to the pipeline`} onClick={() => onAddOperation({ operationId: step.operationId })} />}
+              </div>
             );
           })}
       </div>

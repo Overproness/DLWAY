@@ -18,7 +18,7 @@ export function RefreshHuggingFaceForm({ config, update }: { config: RefreshHugg
   return (
     <>
       <p className="text-xs text-muted-foreground">
-        Follows a public Hugging Face dataset. Each run asks the Hub for the dataset&rsquo;s latest commit; when there is a newer one, it downloads one table file at that exact commit and publishes it as the next version of a
+        Follows a Hugging Face dataset. Each run asks the Hub for the dataset&rsquo;s latest commit; when there is a newer one, it downloads one table file at that exact commit and publishes it as the next version of a
         dataset. When nothing is newer since the last successful run, nothing is downloaded.
       </p>
 
@@ -48,9 +48,18 @@ export function RefreshHuggingFaceForm({ config, update }: { config: RefreshHugg
         <p className="text-[10px] text-muted-foreground">A commit never changes, so it keeps this step on exactly that version of the data.</p>
       </div>
 
-      <p className="text-[10px] leading-snug text-muted-foreground">
-        Public datasets only — a private or gated one needs a Hugging Face login this step doesn&rsquo;t use. Tables up to 100 MB (CSV, JSON, Parquet, Excel…). It runs in your browser, so nothing is refreshed while Studio is closed.
-      </p>
+      <div className="space-y-1">
+        <label className="flex items-start gap-2 text-xs">
+          <input type="checkbox" className="mt-0.5" checked={!!config.useSavedToken} onChange={(e) => update({ ...config, useSavedToken: e.target.checked ? true : undefined })} />
+          <span>Use my Hugging Face token (private or gated dataset)</span>
+        </label>
+        <p className="text-[10px] leading-snug text-muted-foreground">
+          Reads with the token saved in this browser (Data Hub → Add data → Hugging Face). It is sent to huggingface.co and nowhere else, and is never kept in this step, the saved pipeline or an export — only this choice is. A gated dataset also needs its terms accepted on
+          huggingface.co with the account that owns the token. Leave it off for a public dataset.
+        </p>
+      </div>
+
+      <p className="text-[10px] leading-snug text-muted-foreground">Tables up to 100 MB (CSV, JSON, Parquet, Excel…). It runs in your browser, so nothing is refreshed while Studio is closed.</p>
 
       <div className="space-y-2">
         <Label className={FIELD}>When the dataset has nothing newer</Label>

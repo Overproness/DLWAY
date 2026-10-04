@@ -60,7 +60,7 @@ export async function deliverFile(
     /** Why this is a delivery: the note starts with it ("First fetch", "Settings changed", "The file changed"). */
     why: string;
     /** What the watermark records besides where the data went (the settings' signature, what identifies this content). */
-    watermark: Pick<Watermark, "signature" | "contentHash" | "upstream">;
+    watermark: Pick<Watermark, "signature" | "contentHash" | "upstream" | "position">;
   },
 ): Promise<ExecuteResult> {
   const fail = (reason: string): ExecuteResult => ({ ok: false, outputs: {}, diagnostics: [], reason });
@@ -100,7 +100,11 @@ export async function deliverFrame(
     /** What the note says about the size of what was read, in brackets after the source: "12,345 bytes". */
     detail?: string;
     why: string;
-    watermark: Pick<Watermark, "signature" | "contentHash" | "upstream">;
+    watermark: Pick<Watermark, "signature" | "contentHash" | "upstream" | "position">;
+    /** Extra lines for the run's notes, after the one that says what was published (how the rows were read, what to watch for). */
+    diagnostics?: string[];
+    /** "full" (the default) when these rows are the whole table; "unknown" for a part of it — only what changed — so nothing that needs the whole table (deleting what is missing) trusts it. */
+    completeness?: "full" | "unknown";
   },
 ): Promise<ExecuteResult> {
   const { config } = ctx;
@@ -138,9 +142,9 @@ export async function deliverFrame(
     assetId: datasetId,
     versionId: version.id,
     producedByOperationId: input.operationId,
-    completeness: "full",
+    completeness: input.completeness ?? "full",
     label: `${df.rowCount} rows · ${df.columns.length} columns`,
   };
   const note = `${input.why}: ${df.rowCount.toLocaleString()} rows × ${df.columns.length} columns from ${input.source}${input.detail ? ` (${input.detail})` : ""} — ${name} is now at v${version.versionNumber}.`;
-  return { ok: true, outputs: { output }, diagnostics: [note], note, watermark: { ...input.watermark, datasetId, versionId: version.id, versionNumber: version.versionNumber, rows: df.rowCount } };
+  return { ok: true, outputs: { output }, diagnostics: [note, ...(input.diagnostics ?? [])], note, watermark: { ...input.watermark, datasetId, versionId: version.id, versionNumber: version.versionNumber, rows: df.rowCount } };
 }

@@ -1,0 +1,50 @@
+import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
+import type { PaperPage } from "@/lib/research/types";
+import { localPdfOptions } from './pdfAssets';
+
+export interface PositionedText { str: string; transform: number[]; width: number; height: number; hasEOL?: boolean; }
+/** Keep original strings in stable blocks. Offsets never refer to normalized/dehyphenated text. */
+export function orderTextItems(items: PositionedText[], width: number): PositionedText[] {
+  const positioned = items.filter(item => item.str.trim());
+  // Detect a central gutter; wide spanning headings remain before the columns on their row.
+  const left = positioned.filter(item => item.transform[4] < width * 0.45 && item.transform[4] + item.width < width * 0.57);
+  const right = positioned.filter(item => item.transform[4] > width * 0.48);
+  const twoColumns = left.length > 8 && right.length > 8 && !positioned.some(item => item.width > width * 0.75);
+  return positioned.sort((a, b) => {
+    const ay = a.transform[5], by = b.transform[5];
+    if (twoColumns) {
+      const ac = a.transform[4] > width * 0.48 ? 1 : 0;
+      const bc = b.transform[4] > width * 0.48 ? 1 : 0;
+      if (ac !== bc) return ac - bc;
+    }
+    return Math.abs(ay - by) > 3 ? by - ay : a.transform[4] - b.transform[4];
+  });
+}
+export async function parsePdfDocument(buffer: ArrayBuffer, options: { maxPages?: number; signal?: AbortSignal; onPage?: (page: number, total: number) => void } = {}): Promise<PaperPage[]> {
+  options.signal?.throwIfAborted();
+  const task = pdfjs.getDocument({ ...localPdfOptions(), data: buffer, stopAtErrors: true });
+  const cancel = () => { void task.destroy(); }; options.signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    const pdf = await task.promise;
+    if (pdf.numPages > (options.maxPages ?? 200)) throw new Error(`PDF exceeds the ${options.maxPages ?? 200}-page limit.`);
+    const pages: PaperPage[] = [];
+    for (let index = 1; index <= pdf.numPages; index++) {
+      options.signal?.throwIfAborted(); const page = await pdf.getPage(index);
+      try {
+        const viewport = page.getViewport({ scale: 1 }); const content = await page.getTextContent();
+        const items = orderTextItems(content.items.filter((item): item is typeof item & PositionedText => "str" in item), viewport.width);
+        const blocks: PaperPage["blocks"] = [];
+        for (const item of items) {
+          const y = viewport.height - item.transform[5]; const previous = blocks[blocks.length - 1];
+          if (previous && Math.abs(previous.bbox[1] - y) < Math.max(3, item.height * 0.4) && item.transform[4] >= previous.bbox[0] && item.transform[4] - (previous.bbox[0] + previous.bbox[2]) < 30) {
+            previous.text += ` ${item.str}`; previous.bbox[2] = Math.max(previous.bbox[2], item.transform[4] + item.width - previous.bbox[0]);
+          } else blocks.push({ id: `p${index}-b${blocks.length}`, text: item.str, bbox: [item.transform[4], y - item.height, item.width, item.height] });
+        }
+        const needsOcr = blocks.reduce((n, block) => n + block.text.trim().length, 0) < 20;
+        pages.push({ page: index, width: viewport.width, height: viewport.height, rotation: page.rotate, blocks, needsOcr, warnings: needsOcr ? ["Insufficient text layer; supply relevant text locally or exclude this page."] : ["Reading order is heuristic; inspect evidence against the page."] });
+        options.onPage?.(index, pdf.numPages);
+      } finally { page.cleanup(); }
+    }
+    return pages;
+  } finally { options.signal?.removeEventListener("abort", cancel); await task.destroy(); }
+}

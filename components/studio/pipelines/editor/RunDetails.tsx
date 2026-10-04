@@ -5,6 +5,7 @@ import { useJobStore } from "@/lib/jobs/jobStore";
 import { validatePipelineGraph } from "@/lib/pipelines/graph/validate";
 import { getRevision } from "@/lib/pipelines/definitions/revisionStore";
 import { getNodeRuns } from "@/lib/pipelines/runs/store";
+import { firstUnfinishedStep } from "@/lib/pipelines/runs/retryPoint";
 import { applyParameterBindings } from "@/lib/pipelines/parameters";
 import type { NodeRun, NodeRunStatus, ParameterValue, PipelineNode, PipelineRevision, PipelineRun } from "@/lib/pipelines/types";
 import type { ClassificationMetrics, RegressionMetrics } from "@/lib/ml/metrics";
@@ -14,6 +15,8 @@ import { nestedTriggerOf } from "@/lib/pipelines/adapters/runPipelineAdapter";
 import { requestOpenView } from "@/lib/studioNavigation";
 import { buildBundleZip, describeBundle, readBundleFile, type ExportBundleFile } from "@/lib/ml/exportBundles";
 import { getAsset } from "@/lib/project-store";
+import { downloadBlob } from "@/lib/download";
+import { RunTimeline } from "./RunTimeline";
 import { StoredChartResults } from "@/components/studio/dashboard/StoredChartResults";
 import { describeOutput, formatDuration, formatNumber, formatPercent, type OutputView } from "./runOutputs";
 
@@ -32,11 +35,20 @@ const NODE_TONE: Record<NodeRunStatus, "accent" | "neutral" | "success" | "warn"
   needs_reconciliation: "warn",
 };
 
+/** Ways to run a finished run's revision again — three different things, not aliases. */
+export type RerunMode = "replay" | "current" | "retry";
+
 interface RunDetailsProps {
   run: PipelineRun;
   /** Refresh the node list while the run is in flight. */
   live: boolean;
+  /** Runs this run's revision again; `fromNodeId` is the step a retry starts from. Omit to offer no actions (a nested run, say). */
+  onRerun?: (mode: RerunMode, fromNodeId?: string) => void;
+  /** Something is already running (or being saved): the actions wait. */
+  rerunDisabled?: boolean;
 }
+
+
 
 interface LoadedRun {
   runId: string;
@@ -55,7 +67,7 @@ function executionOrder(revision: PipelineRevision | undefined, nodeRuns: NodeRu
 
 /** One run, node by node: status, timing, the reason a node failed, live progress for the step in
  *  flight, and what each finished node produced (datasets, models, evaluation metrics). */
-export function RunDetails({ run, live }: RunDetailsProps) {
+export function RunDetails({ run, live, onRerun, rerunDisabled }: RunDetailsProps) {
   const [loaded, setLoaded] = useState<LoadedRun | null>(null);
 
   useEffect(() => {
@@ -91,6 +103,9 @@ export function RunDetails({ run, live }: RunDetailsProps) {
   const sweep = (run.triggerContext as { sweep?: { parameter?: string; parameters?: string[]; index: number; of: number; backfill?: boolean } } | undefined)?.sweep;
   const swept = sweep ? (sweep.parameters ?? (sweep.parameter ? [sweep.parameter] : [])) : [];
   const names = nodeDisplayNames(steps.map((n) => ({ id: n.id, data: { operationId: n.operationId, operationVersion: n.operationVersion, config: n.config } })));
+  const replayOf = (run.triggerContext as { replayOfRunId?: string; replayOfAt?: number } | undefined)?.replayOfAt;
+  const finished = !live && run.status !== "queued" && run.status !== "validating" && run.status !== "running" && run.status !== "cancelling";
+  const retryFrom = finished ? firstUnfinishedStep(order, loaded.nodeRuns) : undefined;
 
   return (
     <div className="mt-1.5 space-y-1.5 border-t border-border/60 pt-2">
@@ -109,6 +124,11 @@ export function RunDetails({ run, live }: RunDetailsProps) {
           Started from {names.get(startedFrom) ?? startedFrom}: the steps before it reused their earlier results.
         </p>
       )}
+      {replayOf !== undefined && (
+        <p className="text-[10px] leading-snug text-muted-foreground" data-testid="run-replay">
+          A replay of the run from {new Date(replayOf).toLocaleString()}: the source steps reused the data they read then.
+        </p>
+      )}
       {parameterEntries.length > 0 && (
         <p className="text-[10px] leading-snug text-muted-foreground" data-testid="run-parameters">
           Parameters: {parameterEntries.map(([name, value]) => `${name} = ${String(value)}`).join(" · ")}
@@ -120,6 +140,22 @@ export function RunDetails({ run, live }: RunDetailsProps) {
         if (!nodeRun) return null;
         return <NodeRow key={nodeId} index={index + 1} projectId={run.projectId} node={nodeById.get(nodeId)} nodeRun={nodeRun} names={names} />;
       })}
+      {finished && onRerun && (
+        <div className="flex flex-wrap gap-1 border-t border-border/60 pt-1.5" data-testid="run-actions">
+          <button type="button" disabled={rerunDisabled} onClick={() => onRerun("replay")} title="This revision again, with the same settings, on exactly the data its source steps read in this run — however much newer data there is now." className="rounded border border-border px-1.5 py-0.5 text-[10px] text-foreground hover:bg-muted disabled:opacity-50">
+            Replay on the same data
+          </button>
+          <button type="button" disabled={rerunDisabled} onClick={() => onRerun("current")} title="This revision again, with the same settings, reading the data as it is now." className="rounded border border-border px-1.5 py-0.5 text-[10px] text-foreground hover:bg-muted disabled:opacity-50">
+            Run again on current data
+          </button>
+          {retryFrom && (
+            <button type="button" disabled={rerunDisabled} onClick={() => onRerun("retry", retryFrom)} title={`Starts from ${names.get(retryFrom) ?? retryFrom}; the steps before it reuse the results they already produced.`} className="rounded border border-border px-1.5 py-0.5 text-[10px] text-foreground hover:bg-muted disabled:opacity-50">
+              Retry from {names.get(retryFrom) ?? retryFrom}
+            </button>
+          )}
+        </div>
+      )}
+      <RunTimeline run={run} live={live} names={names} />
     </div>
   );
 }
@@ -193,17 +229,6 @@ function DecisionBlock({ view }: { view: Extract<OutputView, { type: "decision" 
       </ul>
     </div>
   );
-}
-
-function downloadBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
 }
 
 function FilesBlock({ view, projectId, assetId }: { view: Extract<OutputView, { type: "files" }>; projectId: string; assetId?: string }) {
@@ -292,6 +317,27 @@ function OutputBlock({ view, projectId, assetId }: { view: OutputView; projectId
   }
   if (view.type === "metrics") return <MetricsBlock view={view} />;
   if (view.type === "decision") return <DecisionBlock view={view} />;
+  if (view.type === "dataset" && view.datasetId) {
+    const datasetId = view.datasetId;
+    return (
+      <p className="ml-3.5 mt-1 text-[10px] text-muted-foreground">
+        <span className="text-foreground/90">{view.title}</span> · {view.detail} ·{" "}
+        <button type="button" className="text-primary underline-offset-2 hover:underline" onClick={() => requestOpenView({ view: "data", target: { datasetId } })}>
+          Open in Data Hub
+        </button>
+      </p>
+    );
+  }
+  if (view.type === "model") {
+    return (
+      <p className="ml-3.5 mt-1 text-[10px] text-muted-foreground">
+        <span className="text-foreground/90">{view.title}</span> · {view.detail} ·{" "}
+        <button type="button" className="text-primary underline-offset-2 hover:underline" onClick={() => requestOpenView({ view: "deploy", tab: "trained" })}>
+          Open in Deployment
+        </button>
+      </p>
+    );
+  }
   return (
     <p className="ml-3.5 mt-1 text-[10px] text-muted-foreground">
       <span className="text-foreground/90">{view.title}</span> · {view.detail}

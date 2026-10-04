@@ -6,12 +6,30 @@
 import { get as idbGet, put as idbPut } from "@/lib/idb/db";
 import { openStudioDb } from "@/lib/idb/schema";
 import type { ColumnProfile } from "../eda";
+import type { QualityIssue } from "./qualityIssues";
+import type { CorrelationPair } from "./correlations";
+import type { DataFrame } from "@/lib/ml/preprocessing/types";
+
+export interface ProfileAnalysis {
+  qualityIssues: QualityIssue[];
+  correlations: CorrelationPair[];
+}
+
+const listeners = new Set<() => void>();
+let revision = 0;
+export const getProfileCacheRevision = () => revision;
+export function subscribeProfileCache(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
 
 export interface CachedProfile {
   versionId: string;
   assetPath: string;
   profiles: ColumnProfile[];
   computedAt: number;
+  analysis?: ProfileAnalysis;
+  preview?: DataFrame;
 }
 
 export async function getCachedProfile(versionId: string, assetPath: string): Promise<CachedProfile | null> {
@@ -20,8 +38,10 @@ export async function getCachedProfile(versionId: string, assetPath: string): Pr
   return row ?? null;
 }
 
-export async function putCachedProfile(versionId: string, assetPath: string, profiles: ColumnProfile[]): Promise<void> {
+export async function putCachedProfile(versionId: string, assetPath: string, profiles: ColumnProfile[], extras: { analysis?: ProfileAnalysis; preview?: DataFrame } = {}): Promise<void> {
   const db = await openStudioDb();
-  const record: CachedProfile = { versionId, assetPath, profiles, computedAt: Date.now() };
+  const record: CachedProfile = { versionId, assetPath, profiles, computedAt: Date.now(), ...extras };
   await idbPut(db, "profiles", record);
+  revision++;
+  for (const listener of listeners) listener();
 }

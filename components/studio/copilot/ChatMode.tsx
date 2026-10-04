@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import type { OnMount } from "@monaco-editor/react";
 import { getAISettings } from "@/lib/account-store";
 import { DEFAULT_MODEL } from "@/lib/copilot/models";
+import { copilotAuthHeaders, SIGN_IN_MESSAGE } from "@/lib/copilot/authHeaders";
 import { MarkdownMessage, extractCodeBlocks } from "./MarkdownMessage";
 
 interface Message {
@@ -218,7 +219,7 @@ Help the user understand, improve, or extend their code. Format code in markdown
       ];
 
       try {
-        const model = settings.model.trim() || (settings.provider === "anthropic" ? DEFAULT_MODEL : DEFAULT_OPENAI_COMPAT_MODEL);
+        const model = settings.model.trim() || (settings.provider === "anthropic" ? DEFAULT_MODEL : settings.provider === "openai-compatible" ? DEFAULT_OPENAI_COMPAT_MODEL : "");
         if (!settings.apiKey.trim()) {
           throw new Error("Copilot is not configured. Add an API key in Settings > Copilot Provider.");
         }
@@ -226,11 +227,12 @@ Help the user understand, improve, or extend their code. Format code in markdown
 
         const response = await fetch("/api/studio/copilot", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", ...(await copilotAuthHeaders()) },
           body: JSON.stringify({ settings: { ...settings, model }, messages: apiMessages }),
         });
 
         if (!response.ok) {
+          if (response.status === 401) throw new Error(SIGN_IN_MESSAGE);
           if (response.status === 429) throw new Error("Rate limit exceeded. Please wait a moment.");
           if (response.status === 402) throw new Error("Usage limit reached. Add credits in workspace settings.");
           throw new Error(`API error: ${response.status}`);

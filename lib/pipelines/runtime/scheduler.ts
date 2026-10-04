@@ -18,6 +18,11 @@ import type { PipelineDefinition, PipelineRunStatus, PipelineTriggerConfig } fro
 import { hasActiveRuns, startRun, type StartRunInput, type StartRunResult } from "./coordinator";
 
 export const SCHEDULER_TICK_MS = 30_000;
+/**
+ * A schedule counts as due this close before its time. A timer fires when it fires: a tick that lands a few milliseconds before a schedule's time is not "late" — it is the tick that
+ * was meant for it, and without this the schedule waits a whole extra tick (an "every minute" schedule was running every 90 seconds, seen in a real browser).
+ */
+export const DUE_SLACK_MS = 2_000;
 
 /** How late a scheduled time can be picked up and still count as on time. Later than this, the time was MISSED
  *  (the tab was closed or the machine asleep), and a schedule set to skip missed runs doesn't run it. */
@@ -63,7 +68,7 @@ export async function schedulerTick(deps: SchedulerDeps): Promise<TickResult> {
 
     if (trigger.kind !== "datasetVersion") {
       const dueAt = trigger.nextDueAt ?? now;
-      due = now >= dueAt;
+      due = now >= dueAt - DUE_SLACK_MS;
       if (due && trigger.catchUp === "skip" && now - dueAt > MISSED_GRACE_MS) {
         // Passed while nothing was running, and this schedule doesn't make those up: move on to the next one.
         await deps.saveTrigger(definition.id, skipMissed(trigger, now));
@@ -190,6 +195,8 @@ let stopScheduler: (() => void) | null = null;
 
 export function startPipelineScheduler(): () => void {
   if (stopScheduler) return stopScheduler;
+  // The settings the engine reads (how many runs to keep, retry defaults) come from this browser's storage.
+  void import("../settings").then((m) => m.loadPipelineSettings()).catch(() => {});
   const deps = realDeps();
   let running = false;
   let debounce: ReturnType<typeof setTimeout> | null = null;

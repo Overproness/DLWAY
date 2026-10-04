@@ -64,7 +64,10 @@ import {
 import { validateDeployment, type ValidationResult } from "@/lib/ml/deploymentValidation";
 import { buildTrainedStandaloneHtml, safeFileName } from "@/lib/ml/standaloneExport";
 import { PipelinePackages } from "@/components/studio/deployment/PipelinePackages";
-import { browserModelPath } from "@/lib/ml/browserModels";
+import { browserModelAssetId, browserModelPath, isBrowserModelPath } from "@/lib/ml/browserModels";
+import { getActiveProjectId } from "@/lib/project-store";
+import { AddToPipelineMenu } from "@/components/studio/pipelines/AddToPipelineMenu";
+import { stepForAsset, suggestedPipelineName } from "@/lib/pipelines/operations/addToPipeline";
 import { OPEN_VIEW_EVENT, consumeOpenViewRequest } from "@/lib/studioNavigation";
 import { bumpCounter, logActivity } from "@/lib/account-store";
 
@@ -564,6 +567,17 @@ export const DeploymentView = memo(function DeploymentView() {
                           <span className="text-sm font-semibold truncate">{entry.name}</span>
                           {selectedEntry?.path === entry.path && deployed?.kind === "dlway-tfjs" && (
                             <CheckCircle className="h-3.5 w-3.5 text-success shrink-0" />
+                          )}
+                          {/* A model kept in the browser is a step a pipeline can read; one saved only on disk has to be imported first. */}
+                          {isBrowserModelPath(entry.path) && getActiveProjectId() && (
+                            <span className="shrink-0" onClick={(e) => e.stopPropagation()}>
+                              <AddToPipelineMenu
+                                projectId={getActiveProjectId()!}
+                                what={`the model ${entry.name}`}
+                                suggestedName={suggestedPipelineName(entry.name)}
+                                step={() => stepForAsset(getActiveProjectId()!, "modelArtifact", browserModelAssetId(entry.path))}
+                              />
+                            </span>
                           )}
                         </div>
                         <ModalityBadge input={entry.modality.input} output={entry.modality.output} />

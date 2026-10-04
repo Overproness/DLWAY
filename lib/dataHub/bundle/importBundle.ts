@@ -122,7 +122,7 @@ export async function importBundle(projectId: string, file: Blob, opts: ImportBu
     for (const recipe of entry.recipes) await putImportedRecipe(recipe);
     await store.importDatasetRecords(entry);
     for (const recipe of entry.recipes) recordLineage([recipe.baseVersionId], recipe.id, projectId);
-    for (const profile of entry.profiles) await putCachedProfile(profile.versionId, profile.assetPath, profile.profiles).catch(() => {});
+    for (const profile of entry.profiles) await putCachedProfile(profile.versionId, profile.assetPath, profile.profiles, { analysis: profile.analysis, preview: profile.preview }).catch(() => {});
 
     datasetIds.push(entry.dataset.id);
     names.push(entry.dataset.name);

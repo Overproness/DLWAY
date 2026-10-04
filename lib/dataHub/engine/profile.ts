@@ -1,8 +1,8 @@
 // Heavy-import-free — takes an already-instantiated EngineHandle. Produces exactly
 // lib/dataHub/eda.ts's ColumnProfile[] shape (deliberately unchanged, per the plan: that's what
 // makes this a swap and lets EDAPanel.tsx stay untouched), computed via SQL instead of scanning
-// an in-memory JS array. One aggregate query covers count/non-null/distinct for every column at
-// once; a second, per-column query fills in the numeric histogram or categorical top-K, since
+// an in-memory JS array. One aggregate query covers counts and numeric summaries for all columns
+// at once; a per-column query fills in the numeric histogram or categorical top-K, since
 // those don't fit in one flat aggregate row.
 
 import type { ColumnProfile, NumericSummary } from "../eda";
@@ -38,16 +38,10 @@ async function profileNumericColumn(
   total: number,
   nonNull: number,
   distinct: number,
+  stats: unknown[],
 ): Promise<ColumnProfile> {
   const ident = quoteIdent(column.name);
-  const statsResult = await engine.query(
-    // stddev_pop, not stddev_samp: eda.ts's JS implementation divides by N (population variance),
-    // not N-1 — matching it exactly is the point of this being a swap, not a different metric.
-    `SELECT min(${ident}) AS lo, max(${ident}) AS hi, avg(${ident}) AS mean, ` +
-      `stddev_pop(${ident}) AS std, quantile_cont(${ident}, 0.5) AS median ` +
-      `FROM ${tableSql} WHERE ${ident} IS NOT NULL`,
-  );
-  const [lo, hi, mean, std, median] = (statsResult.rows[0] ?? []).map(toNumberOrZero);
+  const [lo, hi, mean, std, median] = stats.map(toNumberOrZero);
 
   // Bucketing formula is deliberately identical to eda.ts's buildHistogram (not DuckDB's
   // width_bucket, whose boundary-inclusion semantics differ) so JS and SQL profiles of the same
@@ -131,9 +125,15 @@ export async function profileTableSql(
   // collapses all but the last occurrence when read back (found live — every column read back as
   // 0 non-null except the effect of the last one). Index-qualified aliases sidestep that; the
   // text itself is never parsed back, only positionally indexed below.
+  let nextOffset = 1;
+  const offsets: number[] = [];
   const perColumnExprs = columns.map((c, i) => {
     const ident = quoteIdent(c.name);
-    return `count(${ident}) AS "n${i}", approx_count_distinct(${ident}) AS "d${i}"`;
+    offsets.push(nextOffset);
+    const numeric = isNumericType(c.type);
+    nextOffset += numeric ? 7 : 2;
+    const stats = numeric ? `, min(${ident}) AS "lo${i}", max(${ident}) AS "hi${i}", avg(${ident}) AS "mean${i}", stddev_pop(${ident}) AS "std${i}", quantile_cont(${ident}, 0.5) AS "median${i}"` : "";
+    return `count(${ident}) AS "n${i}", approx_count_distinct(${ident}) AS "d${i}"${stats}`;
   });
   const aggResult = await engine.query(`SELECT count(*) AS "total", ${perColumnExprs.join(", ")} FROM ${tableSql}`);
   const row = aggResult.rows[0] ?? [];
@@ -142,13 +142,14 @@ export async function profileTableSql(
   const profiles: ColumnProfile[] = [];
   for (let i = 0; i < columns.length; i++) {
     const column = columns[i];
-    const nonNull = toNumberOrZero(row[1 + i * 2]);
-    const distinct = toNumberOrZero(row[2 + i * 2]);
+    const offset = offsets[i];
+    const nonNull = toNumberOrZero(row[offset]);
+    const distinct = toNumberOrZero(row[offset + 1]);
 
     if (nonNull === 0) {
       profiles.push({ header: column.name, kind: "empty", count: total, missing: total, distinct: 0 });
     } else if (isNumericType(column.type)) {
-      profiles.push(await profileNumericColumn(engine, tableSql, column, total, nonNull, distinct));
+      profiles.push(await profileNumericColumn(engine, tableSql, column, total, nonNull, distinct, row.slice(offset + 2, offset + 7)));
     } else {
       profiles.push(await profileCategoricalColumn(engine, tableSql, column, total, nonNull, distinct));
     }

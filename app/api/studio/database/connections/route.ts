@@ -26,6 +26,13 @@ const connectionInputSchema = z.object({
   name: z.string().min(1).max(120),
   engine: engineSchema,
   adminMode: z.boolean().optional(),
+  writePolicy: z
+    .object({
+      mode: z.enum(["off", "ask", "typed", "dryrun", "auto"]),
+      tables: z.array(z.string().max(300)).max(50).default([]),
+      maxRows: z.number().int().min(1).max(200_000).default(20_000),
+    })
+    .optional(),
   config: z.record(z.string(), z.unknown()).default({}),
   secrets: z.record(z.string(), z.unknown()).default({}),
 });

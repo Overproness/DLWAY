@@ -3,6 +3,8 @@ import type { AISettings } from "@/lib/account-store";
 import { requireUser } from "@/lib/api-auth";
 import { rateLimit } from "@/lib/rate-limit";
 import { assertSafeExternalUrl, allowPrivateHostsFor } from "@/lib/net/ssrf-guard";
+import { generateStructured } from "@/lib/ai/providers/transport";
+import { errorEnvelope } from "@/lib/ai/errors";
 
 export const runtime = "nodejs";
 const RATE_LIMIT_PER_MINUTE = 20;
@@ -74,7 +76,7 @@ async function openAICompatible(settings: AISettings, messages: ChatMessage[]) {
   });
 }
 
-async function anthropic(settings: AISettings, messages: ChatMessage[]) {
+async function anthropic(settings: AISettings, messages: ChatMessage[], endpoint = "https://api.anthropic.com/v1/messages") {
   const system = messages
     .filter((message) => message.role === "system")
     .map((message) => message.content)
@@ -86,7 +88,7 @@ async function anthropic(settings: AISettings, messages: ChatMessage[]) {
       content: message.content,
     }));
 
-  const upstream = await fetch("https://api.anthropic.com/v1/messages", {
+  const upstream = await fetch(endpoint, {
     method: "POST",
     headers: {
       "x-api-key": settings.apiKey,
@@ -201,6 +203,25 @@ export async function POST(request: NextRequest) {
 
   if (settings.provider === "anthropic") {
     return anthropic(settings, messages);
+  }
+  if (settings.provider === "gemini") {
+    try {
+      const result = await generateStructured({ provider: "gemini", baseUrl: settings.baseUrl, apiKey: settings.apiKey, model: settings.model, maxTokens: settings.maxTokens }, "Answer the chat in the answer field.", JSON.stringify(messages), { type: "object", properties: { answer: { type: "string" } }, required: ["answer"], additionalProperties: false }, request.signal);
+      const answer = (result.data as { answer?: string }).answer; if (typeof answer !== "string") return Response.json({ error: "Gemini returned an invalid chat response." }, { status: 502 });
+      return new Response(streamChunk(answer) + streamDone(), { headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" } });
+    } catch (error) { return Response.json({ error: errorEnvelope(error).message }, { status: 502 }); }
+  }
+  if (settings.provider === "anthropic-compatible") {
+    // Anthropic's Messages API at the address the person typed (Kimi Code, a gateway): the SDK adds /v1/messages to the base URL, and so does this.
+    const base = (settings.baseUrl || "").replace(/\/+$/, "");
+    const validated = await assertSafeExternalUrl(base, {
+      allowedProtocols: ["https:", "http:"],
+      allowPrivateAddress: allowPrivateHostsFor("AI_PROVIDER_ALLOW_PRIVATE_HOST"),
+    });
+    if (!validated.ok) {
+      return Response.json({ error: `Invalid AI provider base URL: ${validated.error}` }, { status: 400 });
+    }
+    return anthropic(settings, messages, `${base}/v1/messages`);
   }
   return openAICompatible(settings, messages);
 }

@@ -1,0 +1,7 @@
+# Research module implementation
+
+Implements the contracts and milestones in [Research_Plan.md](Research_Plan.md). Existing uncommitted work is preserved. The original plan remains the acceptance specification.
+
+Implemented: versioned contracts/storage; shared provider profiles and native adapters; multi-source ingestion and evidence/page review; deterministic compilation with verified target families; editable configuration and provenance; real browser/native execution; automatic ordinary Dashboard figures; guarded publication/recovery; ZIP/spec/run portability; licensed fixtures and acceptance/regression tests.
+
+Verification evidence, supported matrix, usage, recovery and explicit extensions are recorded in [docs/research.md](docs/research.md). The [4 October browser QA report](docs/research-qa-2026-10-04.md) records real Kimi extraction through the shared Copilot profile, Chromium CPU training, attached Jupyter/PyTorch/scikit-learn execution, recovery, portability and chart checks, plus the failures corrected. Static generation, real smoke/full fixture execution and paper-equivalent reproduction remain separate statuses. GPU and broad real-paper corpus checks still require additional environments; mocked protocol tests do not establish live conformance for other providers. The original plan's epic closure checklist is not marked complete beyond the documented evidence and limits.

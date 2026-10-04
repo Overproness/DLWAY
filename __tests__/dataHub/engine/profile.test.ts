@@ -31,14 +31,10 @@ describe("profileTableSql", () => {
     expect(engine.query).not.toHaveBeenCalled();
   });
 
-  it("profiles a numeric column: aggregate row -> stats query -> histogram query", async () => {
+  it("profiles a numeric column with summaries in the aggregate scan and a histogram query", async () => {
     const columns: EngineColumn[] = [{ name: "amount", type: "Float64" }];
     const engine = makeEngine([
-      { match: "SELECT count(*) AS \"total\"", result: { columns: [], rowCount: 1, rows: [[3, 3, 3]] } },
-      {
-        match: "min(\"amount\")",
-        result: { columns: [], rowCount: 1, rows: [[9.99, 29.99, 19.99, 8.16, 19.99]] },
-      },
+      { match: "SELECT count(*) AS \"total\"", result: { columns: [], rowCount: 1, rows: [[3, 3, 3, 9.99, 29.99, 19.99, 8.16, 19.99]] } },
       {
         match: /FLOOR/,
         result: { columns: [], rowCount: 3, rows: [[0, 1], [3, 1], [7, 1]] },
@@ -56,6 +52,7 @@ describe("profileTableSql", () => {
     expect(profile.numeric!.max).toBe(29.99);
     expect(profile.numeric!.mean).toBe(19.99);
     expect(profile.numeric!.histogram.reduce((sum, b) => sum + b.count, 0)).toBe(3);
+    expect(engine.query).toHaveBeenCalledTimes(2);
   });
 
   it("profiles a categorical column: top values + otherCount", async () => {
@@ -123,10 +120,9 @@ describe("profileTableSql", () => {
     const engine = makeEngine([
       {
         match: "SELECT count(*) AS \"total\"",
-        // total, id__nonnull, id__distinct, label__nonnull, label__distinct
-        result: { columns: [], rowCount: 1, rows: [[2, 2, 2, 2, 2]] },
+        // total, id count/distinct/summaries, label count/distinct
+        result: { columns: [], rowCount: 1, rows: [[2, 2, 2, 1, 2, 1.5, 0.5, 1.5, 2, 2]] },
       },
-      { match: "min(\"id\")", result: { columns: [], rowCount: 1, rows: [[1, 2, 1.5, 0.5, 1.5]] } },
       { match: /FLOOR/, result: { columns: [], rowCount: 2, rows: [[0, 1], [7, 1]] } },
       { match: "GROUP BY v", result: { columns: [], rowCount: 2, rows: [["a", 1], ["b", 1]] } },
     ]);

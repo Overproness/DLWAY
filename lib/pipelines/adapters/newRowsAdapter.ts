@@ -4,16 +4,21 @@
 // step's settings changed or the earlier version was removed, reads everything. With nothing new the step finishes without
 // an output and what depends on it is skipped, not failed.
 //
-// Honest limits: rows are compared in the browser (the same 200,000-row ceiling as the other ML/data steps); deletions are
-// not passed on; and because a run that succeeds moves the position forward, running the same pipeline again straight away
-// finds nothing new — including a parameter sweep.
+// Honest limits: deletions are not passed on; and because a run that succeeds moves the position forward, running the same pipeline
+// again straight away finds nothing new — including a parameter sweep. Up to 200,000 rows on a side the comparison is done on JavaScript
+// rows; past that it is done INSIDE the engine (data/newRowsSql.ts — the same rules, rule for rule) and the new rows are written straight
+// to a Parquet file, so a version can be far bigger than a browser tab holds as rows.
 
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
 import { loadVersionFrame, ML_MAX_ROWS } from "../assets/loadVersionFrame";
 import { getDatasetRow, resolveOutputDataset } from "../assets/outputDataset";
 import { publishDataFrameAsVersion } from "../assets/publishDataFrameAsVersion";
+import { countQueryRows, publishQueryAsVersion } from "../assets/publishQueryAsVersion";
+import { registerDatasetVersionTable } from "../assets/registerDatasetVersionTable";
 import { resolveDatasetVersion } from "../assets/resolveDatasetVersion";
 import { findNewRows, selectRows } from "../data/newRows";
+import { findNewRowsInEngine } from "../data/newRowsSql";
+import type { DatasetVersion } from "@/lib/dataHub/model/types";
 import { lastCommittedWatermark } from "../runs/watermark";
 import { newRowsAdapterConfigSchema } from "../schemas";
 import type { ArtifactReference, DatasetOutputPolicy, ExecuteContext, ExecuteResult, OperationAdapter, ValidateResult, Watermark } from "../types";
@@ -32,6 +37,104 @@ export interface NewRowsAdapterConfig {
 
 export const newRowsSignature = (datasetId: string, config: Pick<NewRowsAdapterConfig, "keyColumns" | "includeChanged" | "restartToken">): string =>
   JSON.stringify({ datasetId, keys: config.keyColumns, changed: config.keyColumns.length > 0 && config.includeChanged, restart: config.restartToken ?? 0 });
+
+/** The comparison done inside the engine, for a version too big to hold as JavaScript rows: the same result as findNewRows, written straight to Parquet. */
+async function newRowsInEngine(
+  ctx: ExecuteContext<NewRowsAdapterConfig>,
+  engine: EngineHandle,
+  where: { datasetId: string; current: DatasetVersion; before: { ok: true; version: DatasetVersion } | { ok: false; message: string } | null; mark: Watermark | undefined; signature: string; watermark: Watermark },
+): Promise<ExecuteResult> {
+  const { config } = ctx;
+  const { datasetId, current, before, mark, signature, watermark } = where;
+  const number = current.versionNumber;
+  const fail = (reason: string): ExecuteResult => ({ ok: false, outputs: {}, diagnostics: [], reason });
+
+  let currentRef: string;
+  try {
+    currentRef = await registerDatasetVersionTable(config.projectId, current, engine, `pipe-newrows-${ctx.runId}-${ctx.nodeId}-now`);
+  } catch (err) {
+    return fail(`The data can't be read in the engine: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  let why: string | null = null; // set when every row is treated as new
+  let selectSql = `SELECT * FROM ${currentRef}`;
+  let counts = { newCount: 0, changedCount: 0 };
+  let columnNote = "";
+  let cleanup: () => Promise<void> = async () => {};
+  if (!mark) why = "First read";
+  else if (mark.signature !== signature) why = "This step's settings changed since it last read";
+  else if (!before || !before.ok) why = `The version read last time is no longer available (${before?.ok === false ? before.message : "not found"})`;
+  else {
+    let previousRef: string;
+    try {
+      previousRef = await registerDatasetVersionTable(config.projectId, before.version, engine, `pipe-newrows-${ctx.runId}-${ctx.nodeId}-before`);
+    } catch (err) {
+      why = `The version read last time is no longer available (${err instanceof Error ? err.message : String(err)})`;
+      previousRef = "";
+    }
+    if (!why) {
+      const found = await findNewRowsInEngine({ engine, currentRef, previousRef, keyColumns: config.keyColumns, includeChanged: config.includeChanged });
+      if (!found.ok) return fail(found.message);
+      selectSql = found.selectSql;
+      counts = found;
+      cleanup = found.cleanup;
+      if (found.added.length > 0) columnNote += ` New column${found.added.length === 1 ? "" : "s"}: ${found.added.join(", ")}.`;
+      if (found.removed.length > 0) columnNote += ` No longer there: ${found.removed.join(", ")}.`;
+    }
+  }
+
+  try {
+    const rowCount = await countQueryRows(engine, selectSql);
+    if (rowCount === 0) {
+      return { ok: true, outputs: {}, diagnostics: [], note: `No new rows since v${mark?.versionNumber ?? "?"} — the data is now at v${number}.${columnNote}`, watermark };
+    }
+    const inputName = (await getDatasetRow(config.projectId, datasetId))?.name ?? "dataset";
+    let outputDatasetId: string;
+    try {
+      const resolved = await resolveOutputDataset({
+        projectId: config.projectId,
+        definitionId: ctx.definitionId,
+        nodeId: ctx.nodeId,
+        policy: config.output,
+        origin: "transform",
+        defaultName: `${inputName} (new rows)`,
+        inputDatasetIds: [datasetId],
+        inheritMlSchemaFrom: datasetId,
+      });
+      outputDatasetId = resolved.datasetId;
+    } catch (err) {
+      return fail(err instanceof Error ? err.message : String(err));
+    }
+    const published = await publishQueryAsVersion({
+      projectId: config.projectId,
+      engine,
+      datasetId: outputDatasetId,
+      selectSql,
+      createdBy: "transform",
+      label: mark && !why ? `New rows v${mark.versionNumber ?? "?"} → v${number}` : `All rows of v${number}`,
+      inputVersionIds: [current.id],
+      commit: { runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId },
+      maxRows: Number.MAX_SAFE_INTEGER,
+    });
+    if (!published.ok) return fail("The new rows could not be published.");
+    const output: ArtifactReference = {
+      kind: "Dataset",
+      projectId: config.projectId,
+      assetId: outputDatasetId,
+      versionId: published.version.id,
+      producedByOperationId: "data.newRows",
+      completeness: "full",
+      label: `${published.rowCount} rows · ${published.columns.length} columns`,
+    };
+    const rows = published.rowCount.toLocaleString();
+    const note = why
+      ? `${why} — every row (${rows}) is new. The data is at v${number}.${columnNote}`
+      : `${rows} new row${published.rowCount === 1 ? "" : "s"}${counts.changedCount > 0 ? ` (${counts.newCount} added, ${counts.changedCount} changed)` : ""} since v${mark?.versionNumber ?? "?"} — the data is now at v${number}.${columnNote}`;
+    return { ok: true, outputs: { output }, diagnostics: [note], note, watermark };
+  } finally {
+    await cleanup();
+  }
+}
 
 export const newRowsAdapter: OperationAdapter<NewRowsAdapterConfig> = {
   operationId: "data.newRows",
@@ -87,9 +190,15 @@ export const newRowsAdapter: OperationAdapter<NewRowsAdapterConfig> = {
       return { ok: true, outputs: {}, diagnostics: [], note: `No new rows — the data is still at v${number}.`, watermark };
     }
 
+    // How big the two versions are, known before either is read as rows: past the JS comparison's ceiling the engine does it instead.
+    const beforeResolved = mark && mark.signature === signature ? await resolveDatasetVersion(config.projectId, datasetId, { policy: "pinned", versionId: mark.versionId }) : null;
+    const tooBigForRows = (current.version.stats.rowCount ?? 0) > ML_MAX_ROWS || (beforeResolved?.ok && (beforeResolved.version.stats.rowCount ?? 0) > ML_MAX_ROWS);
+    if (tooBigForRows) return newRowsInEngine(ctx, engine, { datasetId, current: current.version, before: beforeResolved, mark, signature, watermark });
+
     const loaded = await loadVersionFrame({ projectId: config.projectId, ref: input, engine, tableName: `pipe-newrows-${ctx.runId}-${ctx.nodeId}-now`, label: 'The "data" input' });
     if (!loaded.ok) return fail(loaded.message);
-    if (loaded.df.rowCount > ML_MAX_ROWS) return fail(`The data has ${loaded.df.rowCount.toLocaleString()} rows; finding the new ones in the browser is limited to ${ML_MAX_ROWS.toLocaleString()}.`);
+    // The version's own count didn't say how big it is, the rows do.
+    if (loaded.df.rowCount > ML_MAX_ROWS) return newRowsInEngine(ctx, engine, { datasetId, current: current.version, before: beforeResolved, mark, signature, watermark });
 
     let why: string | null = null; // set when every row is treated as new
     let indexes: number[] | null = null;
@@ -107,7 +216,8 @@ export const newRowsAdapter: OperationAdapter<NewRowsAdapterConfig> = {
       });
       if (!before.ok) why = `The version read last time is no longer available (${before.message})`;
       else {
-        if (before.df.rowCount > ML_MAX_ROWS) return fail(`The version read last time has ${before.df.rowCount.toLocaleString()} rows; comparing is limited to ${ML_MAX_ROWS.toLocaleString()}.`);
+        // Its own count didn't say how big it is, the rows do: too big for this comparison, so the engine does it.
+        if (before.df.rowCount > ML_MAX_ROWS) return newRowsInEngine(ctx, engine, { datasetId, current: current.version, before: beforeResolved, mark, signature, watermark });
         const found = findNewRows(loaded.df, before.df, { keyColumns: config.keyColumns, includeChanged: config.includeChanged });
         if (!found.ok) return fail(found.message);
         indexes = found.indexes;

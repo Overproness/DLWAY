@@ -194,9 +194,15 @@ export interface PruneRunHistoryOptions {
   definitionId?: string;
 }
 
-/** Keeps each pipeline's newest runs and deletes the rest. A run that is still active is never
- *  deleted, and does not count against the limit. Returns how many runs were removed. */
-export async function pruneRunHistory(projectId: string, options: PruneRunHistoryOptions): Promise<number> {
+export interface PrunePlan {
+  /** The runs that would be removed. */
+  runIds: string[];
+  /** How many pipelines they belong to. */
+  pipelines: number;
+}
+
+/** What pruning would remove, without removing it — the preview a person confirms. */
+export async function planRunPrune(projectId: string, options: PruneRunHistoryOptions): Promise<PrunePlan> {
   const runs = (await queryRunsByProject(projectId)).filter((r) => !options.definitionId || r.definitionId === options.definitionId);
   const byPipeline = new Map<string, PipelineRun[]>();
   for (const run of runs) {
@@ -204,13 +210,25 @@ export async function pruneRunHistory(projectId: string, options: PruneRunHistor
     byPipeline.set(run.definitionId, [...(byPipeline.get(run.definitionId) ?? []), run]);
   }
   const doomed: string[] = [];
-  for (const list of byPipeline.values()) {
+  const affected = new Set<string>();
+  for (const [definitionId, list] of byPipeline) {
     list.sort((a, b) => b.createdAt - a.createdAt);
     // The run that holds where an incremental step got to is never removed, however old: without it the step would
     // read everything again and hand the rows it already passed on to the steps after it a second time.
     const holders = watermarkHolders(list);
-    for (const run of list.slice(Math.max(0, options.keepPerPipeline))) if (!holders.has(run.id)) doomed.push(run.id);
+    for (const run of list.slice(Math.max(0, options.keepPerPipeline))) {
+      if (holders.has(run.id)) continue;
+      doomed.push(run.id);
+      affected.add(definitionId);
+    }
   }
-  await deleteRuns(doomed);
-  return doomed.length;
+  return { runIds: doomed, pipelines: affected.size };
+}
+
+/** Keeps each pipeline's newest runs and deletes the rest. A run that is still active is never
+ *  deleted, and does not count against the limit. Returns how many runs were removed. */
+export async function pruneRunHistory(projectId: string, options: PruneRunHistoryOptions): Promise<number> {
+  const { runIds } = await planRunPrune(projectId, options);
+  await deleteRuns(runIds);
+  return runIds.length;
 }

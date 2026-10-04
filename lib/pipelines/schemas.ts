@@ -3,6 +3,7 @@
 // route.ts's z.record(z.string(), z.unknown()) two-arg form).
 
 import { z } from "zod";
+import { canWriteTo } from "@/lib/database/write/policy";
 import { parseFolderPath } from "./portability/folderPath";
 import { LOCK_HASH, LOCK_PATH, MAX_MODULES_PER_PACKAGE } from "./code/lockedPackages";
 import { MAX_PYTHON_LOCK_FILES, PYTHON_LOCK_HASH, PYTHON_LOCK_KEY } from "./code/pythonLock";
@@ -279,10 +280,26 @@ export type NewRowsAdapterConfigInput = z.infer<typeof newRowsAdapterConfigSchem
 export const upsertRowsAdapterConfigSchema = z.object({
   projectId: z.string().min(1),
   keyColumns: z.array(z.string().trim().min(1)).min(1, "Pick at least one key column — it says which rows are the same row.").max(10, "Use at most 10 key columns."),
+  /** What happens to a row that has been deleted at the source. Omitted: nothing — rows are never removed from the table. */
+  deletes: z
+    .discriminatedUnion("mode", [
+      z.object({ mode: z.literal("flag"), column: z.string().trim().min(1, "Name the column that marks a delete."), value: z.string().trim().min(1, "Say what value in that column marks a delete.").max(100) }),
+      z.object({ mode: z.literal("missing") }),
+    ])
+    .optional(),
   output: datasetOutputPolicySchema.optional(),
 });
 
 export type UpsertRowsAdapterConfigInput = z.infer<typeof upsertRowsAdapterConfigSchema>;
+
+export const runSqlAdapterConfigSchema = z.object({
+  projectId: z.string().min(1),
+  sql: z.string().min(1, "Write the query to run.").max(20_000, "A query is limited to 20,000 characters."),
+  maxRows: z.number().int().min(1).max(10_000_000).optional(),
+  output: datasetOutputPolicySchema.optional(),
+});
+
+export type RunSqlAdapterConfigInput = z.infer<typeof runSqlAdapterConfigSchema>;
 
 export const replacePartitionsAdapterConfigSchema = z.object({
   projectId: z.string().min(1),
@@ -318,6 +335,8 @@ export const refreshHuggingFaceAdapterConfigSchema = z.object({
   dataset: z.string().trim().min(1, "Enter the Hugging Face dataset as owner/name.").max(200),
   file: z.string().trim().max(300).optional(),
   revision: z.string().trim().max(120).optional(),
+  /** Read with the Hugging Face token saved in this browser (Data Hub → Hugging Face), for a private or gated dataset. Only the choice is kept here — never the token. */
+  useSavedToken: z.boolean().optional(),
   whenUnchanged: z.enum(["skip", "pass"]).optional(),
   restartToken: z.number().int().min(0).optional(),
   output: datasetOutputPolicySchema.optional(),
@@ -342,10 +361,41 @@ export const refreshDatabaseAdapterConfigSchema = z.object({
   maxRows: z.number().int().min(1).max(500_000).optional(),
   whenUnchanged: z.enum(["skip", "pass"]).optional(),
   restartToken: z.number().int().min(0).optional(),
+  /** Columns that identify a row, to read in order by. Omitted: the table's primary key. */
+  keyColumns: z.array(z.string().trim().min(1).max(200)).max(8).optional(),
+  /** Read only what is past where the last run got to. */
+  incremental: z
+    .object({
+      column: z.string().trim().min(1, "Choose the column that marks new rows.").max(200),
+      overlap: z.number().min(0).max(10_000_000).optional(),
+    })
+    .optional(),
   output: datasetOutputPolicySchema.optional(),
 });
 
 export type RefreshDatabaseAdapterConfigInput = z.infer<typeof refreshDatabaseAdapterConfigSchema>;
+
+export const writeDatabaseAdapterConfigSchema = z
+  .object({
+    projectId: z.string().min(1),
+    connectionId: z.string().trim().min(1, "Choose a database connection.").max(200),
+    connectionName: z.string().max(200).optional(),
+    table: z.object({
+      engine: z.string().trim().min(1, "Choose the table to write to.").max(40),
+      schema: z.string().max(300).optional(),
+      name: z.string().trim().min(1, "Choose the table to write to.").max(300),
+      displayName: z.string().max(400).optional(),
+    }),
+    kind: z.enum(["append", "upsert", "replace"]),
+    /** For an upsert: the columns that say which rows are the same row. */
+    keyColumns: z.array(z.string().trim().min(1).max(300)).max(16).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.table.engine && !canWriteTo(value.table.engine)) ctx.addIssue({ code: "custom", path: ["table", "engine"], message: "A pipeline can write to Postgres, MySQL and SQL Server tables." });
+    if (value.kind === "upsert" && (value.keyColumns ?? []).length === 0) ctx.addIssue({ code: "custom", path: ["keyColumns"], message: "Name the key columns that say which rows are the same row." });
+  });
+
+export type WriteDatabaseAdapterConfigInput = z.infer<typeof writeDatabaseAdapterConfigSchema>;
 
 export const CODE_MAX_CHARS = 200_000;
 

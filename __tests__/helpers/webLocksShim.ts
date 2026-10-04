@@ -1,5 +1,5 @@
-// A minimal in-memory shim for the Web Locks API (navigator.locks), which Node doesn't
-// implement at all. Only supports what lib/tabLock.ts actually uses: exclusive-mode
+// A deterministic in-memory shim for the Web Locks API (navigator.locks), independent of
+// the test environment's native implementation. Supports what lib/tabLock.ts uses: exclusive-mode
 // requests, `ifAvailable`, `signal`-based cancellation of a queued (not-yet-granted) request,
 // and FIFO queueing behind the current holder. Shared mode is not modeled (unused here).
 // Multiple LockManager instances are NOT modeled either (real browsers share one per origin
@@ -80,17 +80,12 @@ class ShimLockManager {
   }
 }
 
-let installed = false;
-
 export function installWebLocksShim(): void {
-  const nav = navigator as unknown as { locks?: unknown };
-  nav.locks = new ShimLockManager();
-  installed = true;
+  // Newer test environments expose locks through a read-only getter.
+  Object.defineProperty(navigator, "locks", { value: new ShimLockManager(), writable: true, configurable: true });
 }
 
 export function uninstallWebLocksShim(): void {
-  if (!installed) return;
-  const nav = navigator as unknown as { locks?: unknown };
-  delete nav.locks;
-  installed = false;
+  // Mask the inherited native implementation for unsupported-browser coverage.
+  Object.defineProperty(navigator, "locks", { value: undefined, writable: true, configurable: true });
 }

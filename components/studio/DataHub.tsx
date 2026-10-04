@@ -17,6 +17,8 @@ import { ProfileView, type ProfileTab } from "@/components/studio/datahub/Profil
 import { AddDataWizard, type AddDataSource } from "@/components/studio/datahub/AddDataWizard";
 import { DataHubCommandPalette } from "@/components/studio/datahub/DataHubCommandPalette";
 import { ConnectionsScreen } from "@/components/studio/datahub/database/ConnectionsScreen";
+import type { WriteLogRow } from "@/components/studio/datahub/database/WritePolicyDialog";
+import type { WritePolicy } from "@/lib/database/write/policy";
 import {
   DATABASE_ENGINE_LABEL,
   initialDatabaseForm,
@@ -38,6 +40,11 @@ import { useJobStore } from "@/lib/jobs/jobStore";
 import { registerJobHandler, cancelJob } from "@/lib/jobs/runner";
 import { createByteReporter } from "@/lib/jobs/throughput";
 import { OPEN_JOBS_EVENT, consumeOpenJobsRequest } from "@/lib/jobs/notify";
+import { OPEN_VIEW_EVENT, consumeOpenViewRequest } from "@/lib/studioNavigation";
+import { findPipelinesUsing, type PipelineDependent } from "@/lib/pipelines/assets/dependents";
+import { PipelineUsageNotice } from "@/components/studio/pipelines/PipelineUsageNotice";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { buttonVariants } from "@/components/ui/button";
 import { downloadKaggleDataset } from "@/lib/kaggle/downloadDataset";
 import type { JobContext } from "@/lib/jobs/types";
 import { StorageManager } from "@/components/studio/datahub/StorageManager";
@@ -293,7 +300,7 @@ export const DataHubView = memo(function DataHubView({
   const [schemaEditorDatasetId, setSchemaEditorDatasetId] = useState<string | null>(null);
   const [erdCanvasOpen, setErdCanvasOpen] = useState(false);
   const [profileViewDatasetId, setProfileViewDatasetId] = useState<string | null>(null);
-  const [profileViewTab, setProfileViewTab] = useState<ProfileTab>("columns");
+  const [profileViewTab, setProfileViewTab] = useState<ProfileTab>("preview");
   const [addDataWizardOpen, setAddDataWizardOpen] = useState(false);
   /** Which source the Add-data wizard opens on — set by the library's Kaggle / From URL entry points. */
   const [addDataSource, setAddDataSource] = useState<AddDataSource | null>(null);
@@ -717,6 +724,26 @@ export const DataHubView = memo(function DataHubView({
     [databaseApi, onDataRegistryChange, toast, importedTableKeys, tableKey],
   );
 
+  // ─── Pipeline writes (how pipelines may write to a connection; off by default) ───
+  const saveWritePolicy = useCallback(
+    async (connectionId: string, policy: WritePolicy) => {
+      const data = await databaseApi<{ connection: DatabaseConnectionPublic }>(`/api/studio/database/connections/${connectionId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ writePolicy: policy }),
+      });
+      setDatabaseConnections((prev) => prev.map((c) => (c.id === connectionId ? { ...data.connection, schemaCache: c.schemaCache ?? data.connection.schemaCache } : c)));
+      toast({ title: "Pipeline writes updated", description: policy.mode === "off" ? "Pipelines can read from this connection but not write to it." : `Pipelines may write to it: ${policy.mode}.` });
+    },
+    [databaseApi, toast],
+  );
+  const loadConnectionWrites = useCallback(
+    async (connectionId: string): Promise<WriteLogRow[]> => {
+      const data = await databaseApi<{ writes: WriteLogRow[] }>(`/api/studio/database/connections/${connectionId}/writes`);
+      return data.writes;
+    },
+    [databaseApi],
+  );
+
   // ─── Delete connection ─────────────────────────────────────────────────────
   const deleteConnection = useCallback(
     async (connectionId: string) => {
@@ -944,7 +971,7 @@ export const DataHubView = memo(function DataHubView({
   // needed) and upgrades EDAPanel from the loaded preview sample to a real full-dataset profile
   // for the ~7 formats DuckDB can read (csv/tsv/psv/json/jsonl/parquet/arrow). Null for every
   // other format — EDAPanel's existing preview-sample profiling stays the permanent fallback.
-  const duckdbProfileSource = useDuckDbProfileSource(selectedFile?.file ?? null, selectedFile?.formatId ?? selectedFile?.type);
+  const duckdbProfileSource = useDuckDbProfileSource(workspaceOpen && previewTab === "overview" && edaMode === "complete" ? selectedFile?.file ?? null : null, selectedFile?.formatId ?? selectedFile?.type);
 
   // Real "Open Transform Window" entry point — the whole feature (folding, session, dual-path
   // execution, join/union) existed but had no way for a user to actually reach it; nothing
@@ -963,19 +990,38 @@ export const DataHubView = memo(function DataHubView({
   } | null>(null);
 
   const handleOpenTransformWindow = useCallback(async () => {
-    if (!selectedFile || !duckdbProfileSource) return;
+    if (!selectedFile) return;
     const dataset = useDatasetStore.getState().datasets[selectedFile.id];
     if (!dataset) {
       toast({ title: "Dataset isn't ready yet", description: "Give it a moment and try again." });
       return;
     }
-    const sampleResult = await duckdbProfileSource.engine.query(`SELECT * FROM ${duckdbProfileSource.tableSql} LIMIT 10000`);
+    let engine = duckdbProfileSource?.engine;
+    let tableSql = duckdbProfileSource?.tableSql;
+    let sampleDf: DataFrame;
+    try {
+      if (engine && tableSql) {
+        sampleDf = engineResultToDataFrame(await engine.query(`SELECT * FROM ${tableSql} LIMIT 10000`));
+      } else {
+        const projectId = getActiveProject()?.id;
+        if (!projectId) return;
+        engine = await createEngine();
+        const source = await loadDatasetSource(projectId, selectedFile.id, engine, 10000);
+        if (!source) throw new Error("This file's format cannot be opened in Transform.");
+        tableSql = source.tableSql;
+        sampleDf = source.sampleDf;
+      }
+    } catch (error) {
+      if (!duckdbProfileSource) void engine?.close().catch(() => {});
+      toast({ title: "Can't open in Transform", description: error instanceof Error ? error.message : String(error) });
+      return;
+    }
     setTransformWindowSource({
       datasetId: selectedFile.id,
-      baseSampleDf: engineResultToDataFrame(sampleResult),
-      baseTableSql: duckdbProfileSource.tableSql,
+      baseSampleDf: sampleDf,
+      baseTableSql: tableSql,
       baseVersionId: dataset.currentVersionId,
-      engine: duckdbProfileSource.engine,
+      engine,
     });
     setTransformWindowOpen(true);
   }, [selectedFile, duckdbProfileSource, toast]);
@@ -2557,7 +2603,7 @@ export const DataHubView = memo(function DataHubView({
         if (sampleId === "iris" || sampleId === "titanic") {
           const { id } = await addFile(await fetchPublicSampleCsv(sampleId));
           if (!id) throw new Error("The import failed — see Jobs for details.");
-          setProfileViewTab("columns");
+          setProfileViewTab("preview");
           setProfileViewDatasetId(id);
         } else if (sampleId === "retail") {
           for (const file of buildRetailSample()) {
@@ -2684,7 +2730,7 @@ export const DataHubView = memo(function DataHubView({
       return;
     }
     if (dataset && isProfileable(dataset, version)) {
-      setProfileViewTab("columns");
+      setProfileViewTab("preview");
       setProfileViewDatasetId(datasetId);
       return;
     }
@@ -2700,6 +2746,33 @@ export const DataHubView = memo(function DataHubView({
     }
   };
 
+  // Another view can ask for one dataset to be shown (a pipeline's output, from its run details). The request is kept until the
+  // library has that dataset, then opened the way a click in the library would.
+  const [initialOpenRequest] = useState(() => (typeof window === "undefined" ? null : (consumeOpenViewRequest("data")?.target?.datasetId ?? null)));
+  const openRequestRef = useRef<string | null>(initialOpenRequest);
+  const [openRequestTick, setOpenRequestTick] = useState(0);
+  const openByIdRef = useRef(handleOpenDatasetById);
+  useEffect(() => {
+    openByIdRef.current = handleOpenDatasetById;
+  });
+  useEffect(() => {
+    const onOpenView = () => {
+      const datasetId = consumeOpenViewRequest("data")?.target?.datasetId;
+      if (!datasetId) return;
+      openRequestRef.current = datasetId;
+      setOpenRequestTick((tick) => tick + 1);
+    };
+    window.addEventListener(OPEN_VIEW_EVENT, onOpenView);
+    return () => window.removeEventListener(OPEN_VIEW_EVENT, onOpenView);
+  }, []);
+  const datasetsInStore = useDatasetStore((s) => s.datasets);
+  useEffect(() => {
+    const datasetId = openRequestRef.current;
+    if (!datasetId || !datasetsInStore[datasetId]) return;
+    openRequestRef.current = null;
+    openByIdRef.current(datasetId);
+  }, [datasetsInStore, openRequestTick]);
+
   useEffect(() => {
     if (selectedInternalFile) {
       const h = selectedInternalFile.parsed?.headers ?? [];
@@ -2708,6 +2781,15 @@ export const DataHubView = memo(function DataHubView({
       setRows(r);
     }
   }, [selectedInternalFile]);
+
+  // The × on a file removes it at once — unless a pipeline uses it, in which case that is said first and asked about.
+  const [fileRemovalWarning, setFileRemovalWarning] = useState<{ name: string; folder?: string; dependents: PipelineDependent[] } | null>(null);
+  const requestRemoveFile = async (file: { id: string; name: string; folder?: string }) => {
+    const versionIds = useDatasetStore.getState().versionIdsByDataset[file.id] ?? [];
+    const used = activeProjectId ? await findPipelinesUsing(activeProjectId, [file.id, ...versionIds]).catch(() => []) : [];
+    if (used.length === 0) removeFile(file.name, file.folder);
+    else setFileRemovalWarning({ name: file.name, folder: file.folder, dependents: used });
+  };
 
   const removeFile = (name: string, folder?: string) => {
     const fileToRemove = internalFiles.find(
@@ -2922,6 +3004,8 @@ export const DataHubView = memo(function DataHubView({
         onSave={saveDatabaseConnection}
         onTest={testDatabaseConnection}
         onDelete={(connectionId) => void deleteConnection(connectionId)}
+        onSaveWritePolicy={saveWritePolicy}
+        onLoadWrites={loadConnectionWrites}
         onSelectConnection={(connection) => {
           setSelectedConnectionId(connection.id);
           setDatabaseSchema(connection.schemaCache ?? null);
@@ -3071,7 +3155,7 @@ export const DataHubView = memo(function DataHubView({
                     : formatBytes(f.size ?? f.file.size)}
                 </span>
                 <button
-                  onClick={() => removeFile(f.name, f.folder)}
+                  onClick={() => void requestRemoveFile(f)}
                   className="h-4 w-4 flex items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:text-destructive"
                 >
                   <X className="h-3 w-3" />
@@ -3165,8 +3249,8 @@ export const DataHubView = memo(function DataHubView({
               variant="outline"
               size="sm"
               className="h-7 text-xs gap-1.5"
-              disabled={!duckdbProfileSource}
-              title={duckdbProfileSource ? "Open the Transform Window" : "Not available for this format yet"}
+              disabled={!selectedFile || !getFormat(selectedFile.formatId ?? selectedFile.type)?.duckdbReader}
+              title="Open the Transform Window"
               onClick={() => void handleOpenTransformWindow()}
             >
               <Wand2 className="h-3 w-3" /> Transform
@@ -3313,7 +3397,7 @@ export const DataHubView = memo(function DataHubView({
   // profile, schema, structure, ERD, transform, connections, jobs — is a full-bleed layer over it,
   // stacked in the order rendered below, so e.g. "Fix in Transform" from a profile lands back on
   // that profile when the Transform window closes.
-  const openProfile = (datasetId: string, tab: ProfileTab = "columns") => {
+  const openProfile = (datasetId: string, tab: ProfileTab = "preview") => {
     setProfileViewTab(tab);
     setProfileViewDatasetId(datasetId);
   };
@@ -3428,6 +3512,29 @@ export const DataHubView = memo(function DataHubView({
           />
         )}
         {renderDatabasePanel()}
+        <AlertDialog open={!!fileRemovalWarning} onOpenChange={(open) => !open && setFileRemovalWarning(null)}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Remove {fileRemovalWarning?.name}?</AlertDialogTitle>
+              <AlertDialogDescription>
+                This removes the dataset and all of its versions.
+                <PipelineUsageNotice dependents={fileRemovalWarning?.dependents ?? []} />
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Keep it</AlertDialogCancel>
+              <AlertDialogAction
+                className={buttonVariants({ variant: "destructive" })}
+                onClick={() => {
+                  if (fileRemovalWarning) removeFile(fileRemovalWarning.name, fileRemovalWarning.folder);
+                  setFileRemovalWarning(null);
+                }}
+              >
+                Remove anyway
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
         {jobsOpen && activeProjectId && (
           <JobCentre
             projectId={activeProjectId}

@@ -1,4 +1,5 @@
 import type { ToolContext } from "./types";
+import type { CopilotProvider } from "./providerRoute";
 import { runAgentTurn, NOOP_LOOP_CALLBACKS } from "./agent-loop";
 
 export const DEFAULT_MAX_CONCURRENT_SUBAGENTS = 3;
@@ -11,6 +12,9 @@ export interface SubagentRunnerOptions {
   model: string;
   apiKey: string;
   maxTokens: number;
+  /** Which service answers (and where): a sub-agent must ask the same one its parent does. */
+  provider?: CopilotProvider;
+  baseUrl?: string;
   /** Builds a fresh child ToolContext, optionally restricted to a persona's tool subset. spawnSubagent is always null on it (no nesting). */
   makeChildContext: (toolNames: string[] | undefined, signal: AbortSignal) => ToolContext;
   systemPromptParams: { projectName: string; files: Record<string, string>; activeFile?: string };
@@ -98,6 +102,8 @@ export function createSubagentRunner(options: SubagentRunnerOptions) {
         model: spawnOptions?.model ?? options.model,
         apiKey: options.apiKey,
         maxTokens: options.maxTokens,
+        provider: options.provider,
+        baseUrl: options.baseUrl,
         maxIterations,
         planMode: false,
         ctx: childCtx,

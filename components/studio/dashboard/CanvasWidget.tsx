@@ -28,6 +28,8 @@ interface CanvasWidgetProps {
   detailField?: string | null;
   tooltipFields?: string[];
   playAxisField?: string | null;
+  researchFiltersActive?: boolean;
+  researchDataSampled?: boolean;
   bookmarks?: DashboardBookmark[];
   onApplyBookmark?: (bookmark: DashboardBookmark) => void;
   parameters?: DashboardParameter[];
@@ -59,6 +61,8 @@ export const CanvasWidget = memo(function CanvasWidget({
   detailField,
   tooltipFields,
   playAxisField,
+  researchFiltersActive,
+  researchDataSampled,
   bookmarks,
   onApplyBookmark,
   parameters,
@@ -89,9 +93,9 @@ export const CanvasWidget = memo(function CanvasWidget({
       className={`group ${selected ? "ring-2 ring-primary" : ""}`}
       style={{ zIndex: selected ? 10 : 1 }}
     >
-      {/* Floating controls — sit above the Rnd box, outside chart flow */}
+      {/* Keep controls within the canvas so its clipped top row remains clickable. */}
       <div
-        className="absolute -top-3 -right-3 z-20 flex items-center gap-1
+        className="absolute top-1 right-1 z-20 flex items-center gap-1
                 opacity-0 group-hover:opacity-100 transition-opacity duration-150"
       >
         {/* Drag pill */}
@@ -109,6 +113,7 @@ export const CanvasWidget = memo(function CanvasWidget({
 
         {/* Edit/select button */}
         <button
+          aria-label="Edit chart"
           className="flex items-center justify-center w-5 h-5 rounded-full
                bg-studio-panel border border-studio-border shadow-lg
                text-muted-foreground hover:text-primary
@@ -123,6 +128,7 @@ export const CanvasWidget = memo(function CanvasWidget({
 
         {/* Delete button */}
         <button
+          aria-label="Delete chart"
           className="flex items-center justify-center w-5 h-5 rounded-full
                bg-studio-panel border border-studio-border shadow-lg
                text-muted-foreground hover:text-destructive
@@ -236,6 +242,7 @@ export const CanvasWidget = memo(function CanvasWidget({
             />
           )}
         </div>
+        {widget.research && <details className="shrink-0 border-t border-studio-border px-2 py-1 text-[10px]"><summary className="cursor-pointer">Run {widget.research.runId.slice(-8)} · {researchDataSampled ? 'sampled display' : 'complete source'}{researchFiltersActive ? ' · filtered display' : ''}{widget.research.overrides?.some(key => key === 'datasetId' || key === 'shelves') ? ' · edited binding' : ''}</summary><p className="break-all">Source spec: {widget.research.specHash} · data: {widget.research.dataHash}. Filters and formatting affect this display; stored run measurements retain their original values.</p><button className="text-primary underline" onClick={event => { event.stopPropagation(); const blob = new Blob([JSON.stringify({ schemaVersion: 1, provenance: widget.research, widget, displayed: chartData, source: rawRecords, filtersActive: !!researchFiltersActive, sampled: !!researchDataSampled }, null, 2)], { type: 'application/json' }); const url = URL.createObjectURL(blob), anchor = document.createElement('a'); anchor.href = url; anchor.download = widget.id + '-source.json'; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }}>Export data and chart settings</button></details>}
       </div>
     </Rnd>
   );

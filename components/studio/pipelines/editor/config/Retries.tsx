@@ -1,13 +1,14 @@
 "use client";
 import { Label } from "@/components/ui/label";
 import { hubSelectClass } from "@/components/studio/datahub/ui/hub";
-import { DEFAULT_MAX_ATTEMPTS } from "@/lib/pipelines/runtime/coordinator";
+import { usePipelineSettings } from "@/lib/pipelines/useSettings";
 import { MAX_ATTEMPTS_LIMIT } from "@/lib/pipelines/graph/validateNodes";
 import type { RetryPolicy } from "@/lib/pipelines/types";
 
 /** How many times a step is tried when it fails in a way that can pass by itself — a TF.js worker that
  *  couldn't start (it loads from the internet). Failures with a real cause are never retried. */
 export function Retries({ retryPolicy, onChange }: { retryPolicy: RetryPolicy | undefined; onChange: (retryPolicy: RetryPolicy | undefined) => void }) {
+  const defaults = usePipelineSettings();
   return (
     <div className="space-y-1 border-t border-border pt-3">
       <Label htmlFor="pipeline-step-retries" className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -23,7 +24,7 @@ export function Retries({ retryPolicy, onChange }: { retryPolicy: RetryPolicy | 
           onChange(value === "" ? undefined : { ...retryPolicy, maxAttempts: Number(value) });
         }}
       >
-        <option value="">Try up to {DEFAULT_MAX_ATTEMPTS} times (default)</option>
+        <option value="">Try up to {defaults.retryAttempts} times (default)</option>
         <option value="1">Don&rsquo;t try again</option>
         {Array.from({ length: MAX_ATTEMPTS_LIMIT - 1 }, (_, i) => i + 2).map((n) => (
           <option key={n} value={n}>

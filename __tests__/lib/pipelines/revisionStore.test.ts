@@ -151,3 +151,70 @@ describe("lib/pipelines/definitions/revisionStore.ts", () => {
     expect(revision.dependencySnapshots[0].originalAssetId).toBe(assetId);
   });
 });
+
+describe("description, tags and archiving", () => {
+  beforeEach(() => installLocalStorageShim());
+  afterEach(() => uninstallLocalStorageShim());
+
+  const draft = (extra: Record<string, unknown> = {}) => ({ projectId: "proj-1", name: "p", nodes: [node("n1")], edges: [], layout: {}, ...extra });
+
+  it("keeps a description and tags with the draft, and leaves them alone when a later save doesn't mention them", async () => {
+    const { revisionStore } = await freshStores();
+    const created = await revisionStore.saveDraft(draft({ description: "  Nightly sales load  ", tags: ["sales", " Nightly "] }));
+    expect(created).toMatchObject({ description: "Nightly sales load", tags: ["sales", "Nightly"] });
+
+    const resaved = await revisionStore.saveDraft(draft({ definitionId: created.id, name: "renamed" }));
+    expect(resaved).toMatchObject({ name: "renamed", description: "Nightly sales load", tags: ["sales", "Nightly"] });
+    expect((await revisionStore.getDefinition(created.id))!.description).toBe("Nightly sales load");
+  });
+
+  it("clears them with an empty value, and changes them with a new one", async () => {
+    const { revisionStore } = await freshStores();
+    const created = await revisionStore.saveDraft(draft({ description: "a", tags: ["x"] }));
+    const changed = await revisionStore.saveDraft(draft({ definitionId: created.id, description: "b", tags: ["y", "z"] }));
+    expect(changed).toMatchObject({ description: "b", tags: ["y", "z"] });
+    const cleared = await revisionStore.saveDraft(draft({ definitionId: created.id, description: "   ", tags: [] }));
+    expect(cleared.description).toBeUndefined();
+    expect(cleared.tags).toBeUndefined();
+    expect("description" in cleared).toBe(false);
+  });
+
+  it("normalizes tags: trimmed, de-duplicated without regard to case, bounded in number and length", async () => {
+    const { revisionStore } = await freshStores();
+    expect(revisionStore.normalizeTags(["  a  b ", "A B", "", "  ", "c"])).toEqual(["a b", "c"]);
+    expect(revisionStore.normalizeTags(undefined)).toBeUndefined();
+    expect(revisionStore.normalizeTags([])).toBeUndefined();
+    const many = Array.from({ length: 30 }, (_, i) => `tag${i}`);
+    expect(revisionStore.normalizeTags(many)).toHaveLength(revisionStore.MAX_TAGS);
+    expect(revisionStore.normalizeTags(["x".repeat(100)])![0]).toHaveLength(revisionStore.MAX_TAG_LENGTH);
+    expect(revisionStore.normalizeDescription("y".repeat(900))).toHaveLength(revisionStore.MAX_DESCRIPTION_LENGTH);
+    expect(revisionStore.normalizeDescription("   ")).toBeUndefined();
+  });
+
+  it("archives and unarchives without touching anything else — the draft, the schedule and the details stay", async () => {
+    const { revisionStore } = await freshStores();
+    const created = await revisionStore.saveDraft(draft({ description: "keep me", tags: ["t"] }));
+    await revisionStore.setTrigger(created.id, { kind: "interval", everyMinutes: 30, enabled: true });
+    const archived = await revisionStore.setArchived(created.id, true);
+    expect(archived).toMatchObject({ archived: true, description: "keep me", tags: ["t"], trigger: { kind: "interval", everyMinutes: 30 } });
+    expect(archived!.draft!.nodes).toHaveLength(1);
+    expect((await revisionStore.listDefinitionsByProject("proj-1")).find((d) => d.id === created.id)!.archived).toBe(true);
+    const back = await revisionStore.setArchived(created.id, false);
+    expect(back!.archived).toBe(false);
+    expect(back!.trigger).toBeDefined();
+    expect(await revisionStore.setArchived("no-such-pipeline", true)).toBeUndefined();
+  });
+
+  it("announces archiving as a change, never as a deletion (the folder mirror deletes a pipeline's copy on disk for those)", async () => {
+    const { revisionStore } = await freshStores();
+    const events = await import("../../../lib/pipelines/events");
+    const seen: string[] = [];
+    const stop = events.subscribePipelineEvents((e) => seen.push(e.kind));
+    const created = await revisionStore.saveDraft(draft());
+    seen.length = 0;
+    await revisionStore.setArchived(created.id, true);
+    await revisionStore.setArchived(created.id, false);
+    stop();
+    expect(seen).toEqual(["draft", "draft"]);
+  });
+});

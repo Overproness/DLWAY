@@ -1,4 +1,6 @@
 import type { AgentCallbacks, ToolContext, UsageTotals, CostEstimate } from "./types";
+import { copilotAuthHeaders, SIGN_IN_MESSAGE } from "./authHeaders";
+import type { CopilotProvider } from "./providerRoute";
 import { estimateCostUsd } from "./models";
 import { parseSSEStream } from "./sse";
 import { buildSystemPrompt, type SystemPromptParams } from "./system-prompt";
@@ -50,8 +52,8 @@ export async function streamRequest(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     tools: any[];
     maxTokens: number;
-    /** Phase 14 (optional): route to an OpenAI-compatible backend instead of Anthropic. */
-    provider?: "anthropic" | "openai-compatible";
+    /** Route to another service than Anthropic's own: an Anthropic-compatible endpoint, or (Phase 14, optional) an OpenAI-compatible backend. */
+    provider?: CopilotProvider;
     baseUrl?: string;
   },
   callbacks: AgentLoopCallbacks,
@@ -59,7 +61,7 @@ export async function streamRequest(
 ): Promise<StreamResult> {
   const response = await fetch("/api/studio/copilot/agent", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...(await copilotAuthHeaders()) },
     body: JSON.stringify({
       apiKey: req.apiKey,
       model: req.model,
@@ -73,6 +75,7 @@ export async function streamRequest(
     signal,
   });
 
+  if (response.status === 401) throw new Error(SIGN_IN_MESSAGE);
   if (!response.ok || !response.body) {
     const data = await response.json().catch(() => null);
     throw new Error(data?.error ?? `Agent request failed with status ${response.status}`);
@@ -259,7 +262,7 @@ export interface RunAgentTurnParams {
   callbacks: AgentLoopCallbacks;
   signal: AbortSignal;
   /** Phase 14 (optional): route to an OpenAI-compatible backend instead of Anthropic. */
-  provider?: "anthropic" | "openai-compatible";
+  provider?: CopilotProvider;
   baseUrl?: string;
 }
 

@@ -8,6 +8,7 @@ import type { DisplayUnit, NumberFormatKind } from "./shared/format";
 import type { ConditionalFormatConfig } from "./shared/conditionalFormat";
 
 export interface VisualChartConfig {
+  scientific?: import('../types').MarksConfig['scientific'];
   measureKeys: string[];       // selected measure field names
   groupByKey: string | null;   // primary dimension (x-axis / category)
   colorKey?: string | null;    // optional secondary dimension (or measure, for diverging) for color

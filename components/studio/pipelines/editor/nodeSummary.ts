@@ -29,6 +29,13 @@ interface SummarizableConfig {
   // data.refreshDatabase
   connectionName?: string;
   table?: DatabaseTableRef;
+  incremental?: { column?: string };
+  // data.writeDatabase
+  kind?: string;
+  // data.upsertRows
+  deletes?: { mode?: string; column?: string; value?: string };
+  // data.runSql
+  sql?: string;
   // ml.readModel
   modelAssetId?: string;
   // ml.readFitted
@@ -196,10 +203,26 @@ export function summarizeNode(data: OperationNodeData, connectedPorts: string[] 
     }
     case "data.refreshDatabase": {
       const table = config.table?.name ? tableLabel(config.table) : "";
-      return [table ? `${config.connectionName ?? "Database"}: ${table}` : "no table yet", config.whenUnchanged === "pass" ? "hands on the last copy when unchanged" : "skips what follows when unchanged", outputLine()];
+      const incremental = config.incremental?.column ? `only rows newer by ${config.incremental.column}` : null;
+      return [table ? `${config.connectionName ?? "Database"}: ${table}` : "no table yet", incremental ?? (config.whenUnchanged === "pass" ? "hands on the last copy when unchanged" : "skips what follows when unchanged"), outputLine()];
+    }
+    case "data.writeDatabase": {
+      const table = config.table as { schema?: string; name?: string } | undefined;
+      const label = table?.name ? `${table.schema ? `${table.schema}.` : ""}${table.name}` : "";
+      const how = config.kind === "upsert" ? `update by ${config.keyColumns?.length ? config.keyColumns.join(", ") : "a key (not chosen yet)"}` : config.kind === "replace" ? "replace the whole table" : "add the rows";
+      return [label ? `${config.connectionName ?? "Database"}: ${label}` : "no table yet", how, "asks the connection's write mode first"];
+    }
+    case "data.runSql": {
+      const first = String(config.sql ?? "").trim().split("\n")[0].slice(0, 60);
+      return [first ? `SQL: ${first}` : "no query yet", outputLine()];
     }
     case "data.upsertRows":
-      return ["Merge rows into a table by key", config.keyColumns?.length ? `keyed on ${config.keyColumns.join(", ")}` : "no key column yet", outputLine()];
+      return [
+        "Merge rows into a table by key",
+        config.keyColumns?.length ? `keyed on ${config.keyColumns.join(", ")}` : "no key column yet",
+        ...(config.deletes?.mode === "flag" ? [`deletes rows where ${config.deletes.column || "?"} is ${config.deletes.value || "?"}`] : config.deletes?.mode === "missing" ? ["deletes rows missing from the whole table"] : []),
+        outputLine(),
+      ];
     case "control.branch": {
       const c = config.condition;
       if (c?.kind === "rowCount") return [`then if rows ${c.op} ${(c.value ?? 0).toLocaleString()}`, "otherwise the else path"];

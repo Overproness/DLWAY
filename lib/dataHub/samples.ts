@@ -1,5 +1,5 @@
 // First-run samples for DataHub's empty state (design artboard 16b — "samples showcase one
-// feature each"). Iris and Titanic are the real public datasets, downloaded from the seaborn-data
+// feature each"). Iris is bundled locally; Titanic is downloaded from the seaborn-data
 // repository when clicked (proxy.ts's CSP already allows https: in connect-src). The COCO and
 // retail samples are generated locally and named as synthetic: small canvas-drawn shape images
 // with a genuine COCO annotations.json, and a deterministic customers/products/orders CSV trio.
@@ -17,7 +17,7 @@ export interface SampleDefinition {
 }
 
 export const SAMPLES: SampleDefinition[] = [
-  { id: "iris", tag: "tabular · 150 rows", tone: "accent", name: "Iris", description: "the tiny classic — see profiling instantly" },
+  { id: "iris", tag: "tabular · 150 rows", tone: "accent", name: "Iris", description: "the tiny classic — preview instantly, profile when ready" },
   { id: "titanic", tag: "tabular · messy", tone: "accent", name: "Titanic", description: "missing values to fix in Transform" },
   {
     id: "coco-shapes",
@@ -38,7 +38,7 @@ export const SAMPLES: SampleDefinition[] = [
 const SEABORN_DATA = "https://raw.githubusercontent.com/mwaskom/seaborn-data/master";
 
 export async function fetchPublicSampleCsv(id: "iris" | "titanic"): Promise<File> {
-  const res = await fetch(`${SEABORN_DATA}/${id}.csv`);
+  const res = await fetch(id === "iris" ? "/samples/iris.csv" : `${SEABORN_DATA}/${id}.csv`);
   if (!res.ok) throw new Error(`Couldn't download the ${id} sample (HTTP ${res.status}).`);
   return new File([await res.blob()], `${id}.csv`, { type: "text/csv" });
 }

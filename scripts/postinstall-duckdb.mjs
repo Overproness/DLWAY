@@ -5,20 +5,19 @@
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { DUCKDB_FILES, duckdbBundleVersion } from "./duckdb-bundle.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.join(here, "..", "node_modules", "@duckdb", "duckdb-wasm", "dist");
-const outDir = path.join(here, "..", "public", "duckdb");
-
-const FILES = ["duckdb-eh.wasm", "duckdb-browser-eh.worker.js"];
 
 if (!existsSync(distDir)) {
   console.warn("[duckdb] node_modules/@duckdb/duckdb-wasm/dist not found, skipping asset copy");
   process.exit(0);
 }
 
+const outDir = path.join(here, "..", "public", "duckdb", duckdbBundleVersion(path.join(here, "..")));
 mkdirSync(outDir, { recursive: true });
-for (const file of FILES) {
+for (const file of DUCKDB_FILES) {
   const src = path.join(distDir, file);
   const dest = path.join(outDir, file);
   if (!existsSync(src)) {

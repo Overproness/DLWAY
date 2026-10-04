@@ -1,4 +1,5 @@
 import { streamRequest, NOOP_LOOP_CALLBACKS } from "./agent-loop";
+import type { CopilotProvider } from "./providerRoute";
 
 export const COMPACTION_INPUT_TOKEN_THRESHOLD = 150_000;
 const KEEP_LAST_N_TURNS = 2;
@@ -41,6 +42,9 @@ export async function compactSession(params: {
   model: string;
   apiKey: string;
   maxTokens: number;
+  /** Which service answers (and where): the summary is asked of the one the session is using. */
+  provider?: CopilotProvider;
+  baseUrl?: string;
   customInstructions?: string;
   signal: AbortSignal;
   keepLastNTurns?: number;
@@ -68,6 +72,8 @@ export async function compactSession(params: {
       messages: [...toSummarize, { role: "user", content: [{ type: "text", text: instruction }] }],
       tools: [],
       maxTokens: Math.min(params.maxTokens, 4096),
+      provider: params.provider,
+      baseUrl: params.baseUrl,
     },
     NOOP_LOOP_CALLBACKS,
     params.signal,

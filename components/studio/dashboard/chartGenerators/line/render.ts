@@ -5,8 +5,10 @@ import { computeTrendLine, computeMovingAverage, computeForecast, overlayLineSni
 import { applySortOrder } from "../shared/dataOps";
 import type { ChartDataRow } from "../types";
 import type { LineChartConfig } from "./types";
+import { scientificCode } from '../shared/scientific';
 
 export function buildLineCode(data: ChartDataRow[], cfg: LineChartConfig): string {
+  if (cfg.scientific) return scientificCode('line', data, cfg);
   const keys = cfg.measureKeys.slice(0, 4);
   // "none" (the default) preserves incoming row order — important for a
   // trend/moving-average/forecast overlay, which assumes chronological

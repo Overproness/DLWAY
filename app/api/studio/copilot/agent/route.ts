@@ -4,6 +4,7 @@ import { toOpenAIMessages, toOpenAITools, createOpenAIToAnthropicAdapter } from 
 import { requireUser } from "@/lib/api-auth";
 import { rateLimit } from "@/lib/rate-limit";
 import { assertSafeExternalUrl, allowPrivateHostsFor } from "@/lib/net/ssrf-guard";
+import { validateAgentProxyRequest, type AgentProxyRequest } from "@/lib/copilot/agentProxyRequest";
 
 // Agent-mode route: a thin streaming proxy. The agent loop lives in the
 // browser (lib/copilot/agent-loop.ts) — this route just relays one raw
@@ -13,28 +14,12 @@ import { assertSafeExternalUrl, allowPrivateHostsFor } from "@/lib/net/ssrf-guar
 // Phase 14 (optional): an `openai-compatible` provider branch translates to
 // OpenAI's chat-completions wire format and re-emits Anthropic-shaped events,
 // so the browser-side agent loop never needs to know which provider answered.
+// An `anthropic-compatible` provider (Kimi Code's documented endpoint, a gateway in
+// front of Claude) needs no translation at all: the same Anthropic SDK, pointed at the
+// base URL the person typed, with the key and model name that service issued.
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
-
-const MODEL_ID_RE = /^claude-[a-zA-Z0-9.\-]+$/;
-const MAX_MESSAGES_BYTES = 2 * 1024 * 1024;
-const MAX_TOOLS = 64;
-const MAX_TOKENS_MIN = 1024;
-const MAX_TOKENS_MAX = 64000;
-
-interface AgentProxyRequest {
-  apiKey: string;
-  model: string;
-  system: Anthropic.Messages.TextBlockParam[];
-  messages: Anthropic.Messages.MessageParam[];
-  tools: Anthropic.Messages.ToolUnion[];
-  maxTokens: number;
-  effort?: "low" | "medium" | "high";
-  thinkingBudgetTokens?: number;
-  provider?: "anthropic" | "openai-compatible";
-  baseUrl?: string;
-}
 
 const SSE_HEADERS = {
   "Content-Type": "text/event-stream; charset=utf-8",
@@ -60,57 +45,6 @@ function describeApiError(err: unknown): { status: number; type: string; message
     return { status: 500, type: err.name, message: err.message };
   }
   return { status: 500, type: "UnknownError", message: String(err) };
-}
-
-function validate(body: unknown): { ok: true; value: AgentProxyRequest } | { ok: false; error: string } {
-  if (!body || typeof body !== "object") return { ok: false, error: "Invalid request body" };
-  const b = body as Partial<AgentProxyRequest>;
-  const isOpenAICompatible = b.provider === "openai-compatible";
-
-  if (typeof b.apiKey !== "string" || !b.apiKey.trim()) {
-    return { ok: false, error: "Missing API key" };
-  }
-  if (!isOpenAICompatible && !b.apiKey.startsWith("sk-ant-")) {
-    return { ok: false, error: "Missing or malformed Anthropic API key" };
-  }
-  if (isOpenAICompatible && (typeof b.baseUrl !== "string" || !/^https?:\/\//.test(b.baseUrl))) {
-    return { ok: false, error: "Missing or invalid baseUrl for the OpenAI-compatible provider" };
-  }
-  if (typeof b.model !== "string" || !b.model.trim()) {
-    return { ok: false, error: "Missing model id" };
-  }
-  if (!isOpenAICompatible && !MODEL_ID_RE.test(b.model)) {
-    return { ok: false, error: "Invalid model id" };
-  }
-  if (!Array.isArray(b.messages)) {
-    return { ok: false, error: "messages must be an array" };
-  }
-  if (JSON.stringify(b.messages).length > MAX_MESSAGES_BYTES) {
-    return { ok: false, error: "messages payload too large" };
-  }
-  if (!Array.isArray(b.tools) || b.tools.length > MAX_TOOLS) {
-    return { ok: false, error: `tools must be an array of at most ${MAX_TOOLS} entries` };
-  }
-  if (!Array.isArray(b.system)) {
-    return { ok: false, error: "system must be an array of text blocks" };
-  }
-  const maxTokens = Math.min(MAX_TOKENS_MAX, Math.max(MAX_TOKENS_MIN, Number(b.maxTokens) || MAX_TOKENS_MIN));
-
-  return {
-    ok: true,
-    value: {
-      apiKey: b.apiKey,
-      model: b.model,
-      system: b.system,
-      messages: b.messages,
-      tools: b.tools,
-      maxTokens,
-      effort: b.effort,
-      thinkingBudgetTokens: typeof b.thinkingBudgetTokens === "number" ? b.thinkingBudgetTokens : undefined,
-      provider: isOpenAICompatible ? "openai-compatible" : "anthropic",
-      baseUrl: b.baseUrl,
-    },
-  };
 }
 
 function cleanBaseUrl(url: string): string {
@@ -140,9 +74,9 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: "Request body too large" }, { status: 413 });
   }
 
-  let parsed: ReturnType<typeof validate>;
+  let parsed: ReturnType<typeof validateAgentProxyRequest>;
   try {
-    parsed = validate(await request.json());
+    parsed = validateAgentProxyRequest(await request.json());
   } catch {
     return Response.json({ error: "Malformed JSON body" }, { status: 400 });
   }
@@ -165,7 +99,19 @@ export async function POST(request: NextRequest) {
     return handleOpenAICompatible(request, body, encoder);
   }
 
-  const client = new Anthropic({ apiKey: body.apiKey });
+  let baseURL: string | undefined;
+  if (body.provider === "anthropic-compatible") {
+    // The address is whatever the person typed, and this server will call it: the same guard as the OpenAI-compatible provider.
+    const validatedBaseUrl = await assertSafeExternalUrl(cleanBaseUrl(body.baseUrl!), {
+      allowedProtocols: ["https:", "http:"],
+      allowPrivateAddress: allowPrivateHostsFor("AI_PROVIDER_ALLOW_PRIVATE_HOST"),
+    });
+    if (!validatedBaseUrl.ok) {
+      return Response.json({ error: `Invalid baseUrl: ${validatedBaseUrl.error}` }, { status: 400 });
+    }
+    baseURL = cleanBaseUrl(body.baseUrl!);
+  }
+  const client = new Anthropic({ apiKey: body.apiKey, ...(baseURL ? { baseURL } : {}) });
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {

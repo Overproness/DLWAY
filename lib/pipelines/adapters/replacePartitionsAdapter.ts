@@ -5,15 +5,21 @@
 // lets a row that disappeared from the source disappear from its partition too, which Upsert Rows can't do.
 //
 // Replacing the same rows again gives the same table, so a retried or repeated step can't duplicate anything; when nothing
-// changes no version is added. The rows are merged in the browser (each side is limited like other data steps).
+// changes no version is added. A merge of ordinary size is done on JavaScript rows; one where the rows coming in number more than 200,000, or the table has more than a million,
+// is done INSIDE the engine instead (data/replacePartitionsSql.ts — the same rules, rule for rule) and written straight to a Parquet file, so a table can keep growing past
+// what a browser tab holds as rows.
 
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
 import type { DataFrame } from "@/lib/ml/preprocessing/types";
 import { loadVersionFrame, ML_MAX_ROWS } from "../assets/loadVersionFrame";
 import { getDatasetRow, resolveOutputDataset } from "../assets/outputDataset";
 import { publishDataFrameAsVersion } from "../assets/publishDataFrameAsVersion";
+import { publishQueryAsVersion } from "../assets/publishQueryAsVersion";
+import { registerDatasetVersionTable } from "../assets/registerDatasetVersionTable";
 import { resolveDatasetVersion } from "../assets/resolveDatasetVersion";
 import { replacePartitions } from "../data/replacePartitions";
+import { replacePartitionsInEngine } from "../data/replacePartitionsSql";
+import type { DatasetVersion } from "@/lib/dataHub/model/types";
 import { replacePartitionsAdapterConfigSchema } from "../schemas";
 import type { ArtifactReference, DatasetOutputPolicy, ExecuteContext, ExecuteResult, OperationAdapter, ValidateResult } from "../types";
 
@@ -25,8 +31,71 @@ export interface ReplacePartitionsAdapterConfig {
   output?: DatasetOutputPolicy;
 }
 
-/** A table larger than this is refused rather than risk exhausting the tab's memory. */
+/** A table larger than this is merged in the engine rather than held as JavaScript rows. */
 const MAX_TABLE_ROWS = 1_000_000;
+
+/** The replacement done inside the engine: the same result as replacePartitions, written straight to Parquet. */
+async function replaceInEngine(
+  ctx: ExecuteContext<ReplacePartitionsAdapterConfig>,
+  engine: EngineHandle,
+  where: { destinationId: string; incomingVersion: DatasetVersion; existingVersion: DatasetVersion | null },
+): Promise<ExecuteResult> {
+  const { config } = ctx;
+  const { destinationId, incomingVersion, existingVersion } = where;
+  const fail = (reason: string): ExecuteResult => ({ ok: false, outputs: {}, diagnostics: [], reason });
+  let incomingRef: string;
+  let existingRef: string | null = null;
+  try {
+    incomingRef = await registerDatasetVersionTable(config.projectId, incomingVersion, engine, `pipe-partitions-${ctx.runId}-${ctx.nodeId}-in`);
+    if (existingVersion) existingRef = await registerDatasetVersionTable(config.projectId, existingVersion, engine, `pipe-partitions-${ctx.runId}-${ctx.nodeId}-table`);
+  } catch (err) {
+    return fail(`The rows can't be read in the engine: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const merged = await replacePartitionsInEngine({ engine, existingRef, incomingRef, partitionColumn: config.partitionColumn });
+  if (!merged.ok) return fail(merged.message);
+  try {
+    const { counts } = merged;
+    const extras = [merged.addedColumns.length > 0 ? `new column${merged.addedColumns.length === 1 ? "" : "s"}: ${merged.addedColumns.join(", ")}` : "", "merged in the engine, the table being too big to hold as rows"].filter(Boolean);
+    const suffix = ` (${extras.join("; ")})`;
+    if (existingVersion && merged.unchanged) {
+      const ref: ArtifactReference = {
+        kind: "Dataset",
+        projectId: config.projectId,
+        assetId: destinationId,
+        versionId: existingVersion.id,
+        producedByOperationId: "data.replacePartitions",
+        completeness: "full",
+        label: `${counts.existingRows} rows · ${merged.columns.length} columns`,
+      };
+      const note = `Nothing to change — ${counts.replaced.toLocaleString()} partition${counts.replaced === 1 ? "" : "s"} already held exactly these rows (${counts.existingRows.toLocaleString()} rows, v${existingVersion.versionNumber}).`;
+      return { ok: true, outputs: { output: ref }, diagnostics: [note], note };
+    }
+    const published = await publishQueryAsVersion({
+      projectId: config.projectId,
+      engine,
+      datasetId: destinationId,
+      selectSql: merged.selectSql,
+      createdBy: "transform",
+      label: `Partitions: ${counts.replaced} replaced, ${counts.added} added`,
+      inputVersionIds: [incomingVersion.id, ...(existingVersion ? [existingVersion.id] : [])],
+      commit: { runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId },
+    });
+    if (!published.ok) return fail(published.reason === "empty" ? "There are no incoming rows, so no partition to replace." : `The table would have ${published.rowCount.toLocaleString()} rows, more than the ${published.maxRows.toLocaleString()} the browser is asked to hold.`);
+    const output: ArtifactReference = {
+      kind: "Dataset",
+      projectId: config.projectId,
+      assetId: destinationId,
+      versionId: published.version.id,
+      producedByOperationId: "data.replacePartitions",
+      completeness: "full",
+      label: `${published.rowCount} rows · ${published.columns.length} columns`,
+    };
+    const note = `${counts.replaced.toLocaleString()} partition${counts.replaced === 1 ? "" : "s"} replaced (${counts.rowsRemoved.toLocaleString()} rows out), ${counts.added.toLocaleString()} added — ${counts.rowsAdded.toLocaleString()} rows in; the table now has ${published.rowCount.toLocaleString()} rows (v${published.version.versionNumber}).${suffix}`;
+    return { ok: true, outputs: { output }, diagnostics: [note], note };
+  } finally {
+    await merged.cleanup();
+  }
+}
 
 export const replacePartitionsAdapter: OperationAdapter<ReplacePartitionsAdapterConfig> = {
   operationId: "data.replacePartitions",
@@ -62,9 +131,22 @@ export const replacePartitionsAdapter: OperationAdapter<ReplacePartitionsAdapter
     if (!engine) return fail("replacePartitionsAdapter requires ctx.runtimeServices.engine (an EngineHandle).");
 
     const input = ctx.inputs.data;
-    const incoming = await loadVersionFrame({ projectId: config.projectId, ref: input, engine, tableName: `pipe-partitions-${ctx.runId}-${ctx.nodeId}-in`, label: 'The "data" input' });
-    if (!incoming.ok) return fail(incoming.message);
-    if (incoming.df.rowCount > ML_MAX_ROWS) return fail(`The incoming rows number ${incoming.df.rowCount.toLocaleString()}; replacing partitions with them in the browser is limited to ${ML_MAX_ROWS.toLocaleString()}.`);
+    // How many rows are coming in, known before they are read as rows: a batch past the JS merge's ceiling is merged in the engine instead.
+    const inputVersion = input?.assetId && input.versionId ? await resolveDatasetVersion(config.projectId, input.assetId, { policy: "pinned", versionId: input.versionId }) : null;
+    const incomingRowsKnown = inputVersion?.ok ? inputVersion.version.stats.rowCount : null;
+    let inEngine = incomingRowsKnown !== null && incomingRowsKnown > ML_MAX_ROWS;
+    let incoming: Awaited<ReturnType<typeof loadVersionFrame>> | null = null;
+    if (inEngine) {
+      if (!inputVersion?.ok) return fail(inputVersion?.message ?? 'The "data" input isn\'t connected to a step that produced a dataset.');
+    } else {
+      incoming = await loadVersionFrame({ projectId: config.projectId, ref: input, engine, tableName: `pipe-partitions-${ctx.runId}-${ctx.nodeId}-in`, label: 'The "data" input' });
+      if (!incoming.ok) return fail(incoming.message);
+      if (incoming.df.rowCount > ML_MAX_ROWS) {
+        // the version's own count didn't say, the rows do
+        if (!inputVersion?.ok) return fail('The "data" input isn\'t connected to a step that produced a dataset.');
+        inEngine = true;
+      }
+    }
     const inputDatasetId = input.assetId!;
 
     const inputName = (await getDatasetRow(config.projectId, inputDatasetId))?.name ?? "dataset";
@@ -88,6 +170,12 @@ export const replacePartitionsAdapter: OperationAdapter<ReplacePartitionsAdapter
     // The table as it is now. A dataset that has only its empty first version, or none with data yet, is an empty table.
     const current = await resolveDatasetVersion(config.projectId, destinationId, { policy: "latestReady" });
     const hasData = current.ok && !!current.version.primaryAssetPath && (current.version.stats.rowCount ?? 1) > 0;
+    // A table of more than a million rows is merged in the engine too, whatever the size of what comes in.
+    if (!inEngine && current.ok && hasData && (current.version.stats.rowCount ?? 0) > MAX_TABLE_ROWS && inputVersion?.ok) inEngine = true;
+    if (inEngine && inputVersion?.ok) {
+      return replaceInEngine(ctx, engine, { destinationId, incomingVersion: inputVersion.version, existingVersion: current.ok && hasData ? current.version : null });
+    }
+    if (!incoming?.ok) return fail('The "data" input isn\'t connected to a step that produced a dataset.');
     let existing: DataFrame | null = null;
     if (current.ok && hasData) {
       const loaded = await loadVersionFrame({

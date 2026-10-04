@@ -1,7 +1,7 @@
 import { openDatabase, type IdbStoreDef } from "./db";
 
 export const DB_NAME = "dlway-studio";
-export const DB_VERSION = 2;
+export const DB_VERSION = 3;
 
 // Full v1 schema up front, even though only `projects`, `assets`, and `kv` have
 // a writer yet (project-store.ts, chunk 1). `datasets`/`versions`/`trees` land
@@ -95,13 +95,26 @@ export const STORES: IdbStoreDef[] = [
   { name: "nodeAttempts", keyPath: "attemptId", indexes: [{ name: "by_run_node", keyPath: ["runId", "nodeId"] }] },
   // [runId, sequence] — sequence is an app-assigned monotonic counter per run, not IDB autoIncrement.
   { name: "runEvents", keyPath: ["runId", "sequence"] },
+  // Research v3: additive stores; existing dataset and pipeline records are untouched.
+  { name: "researchSessions", keyPath: "id", indexes: [{ name: "by_project", keyPath: "projectId" }, { name: "by_project_updated", keyPath: ["projectId", "updatedAt"] }] },
+  { name: "researchDocuments", keyPath: "id", indexes: [{ name: "by_project", keyPath: "projectId" }, { name: "by_project_hash", keyPath: ["projectId", "hash"] }] },
+  { name: "researchExtractions", keyPath: "id", indexes: [{ name: "by_project", keyPath: "projectId" }, { name: "by_document", keyPath: "documentId" }, { name: "by_session", keyPath: "sessionId" }] },
+  { name: "researchSpecRevisions", keyPath: "id", indexes: [{ name: "by_project", keyPath: "projectId" }, { name: "by_session_revision", keyPath: ["sessionId", "revision"] }] },
+  { name: "researchTasks", keyPath: "id", indexes: [{ name: "by_project", keyPath: "projectId" }, { name: "by_session_state", keyPath: ["sessionId", "state"] }] },
+  { name: "researchGenerations", keyPath: "id", indexes: [{ name: "by_project", keyPath: "projectId" }, { name: "by_spec", keyPath: "specId" }] },
 ];
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
 /** Opens (or returns the already-open) shared Studio database. Cached per module instance. */
 export function openStudioDb(): Promise<IDBDatabase> {
-  if (!dbPromise) dbPromise = openDatabase(DB_NAME, DB_VERSION, STORES);
+  if (!dbPromise) dbPromise = openDatabase(DB_NAME, DB_VERSION, STORES).then(db => {
+    db.onversionchange = () => {
+      db.close(); dbPromise = null;
+      if (typeof window !== "undefined") window.dispatchEvent(new Event("studio:storageVersionChanged"));
+    };
+    return db;
+  }).catch(error => { dbPromise = null; throw error; });
   return dbPromise;
 }
 

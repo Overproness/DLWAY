@@ -18,7 +18,8 @@ import { CompareRunsDialog } from "./CompareRunsDialog";
 import { MissingAssetsSection } from "./MissingAssetsSection";
 import { ParametersDialog } from "./ParametersDialog";
 import { ParametersSection } from "./ParametersSection";
-import { RunDetails } from "./RunDetails";
+import { RunDetails, type RerunMode } from "./RunDetails";
+import { RunEstimateSection } from "./RunEstimateSection";
 import { ScheduleSection } from "./ScheduleSection";
 import { SweepDialog } from "./SweepDialog";
 
@@ -41,6 +42,8 @@ const ACTIVE_STATUSES = new Set<PipelineRunStatus>(["queued", "validating", "run
 interface RunPanelProps {
   projectId: string;
   definitionId?: string;
+  /** A run to open in the history as soon as it is listed. */
+  focusRunId?: string;
   name: string;
   nodes: Node<OperationNodeData>[];
   edges: Edge[];
@@ -67,7 +70,7 @@ async function loadRunHistory(projectId: string, definitionId: string): Promise<
  *  right-side result/status panel role but for a whole graph instead of one node. "Publish & Run"
  *  saves the draft, publishes it (reusing the published revision when nothing executable changed)
  *  and starts a run of that revision; while it runs, the panel follows each step and can cancel it. */
-export function RunPanel({ projectId, definitionId, name, nodes, edges, parameters, onParametersChange, onReplaceAsset, busy, onSaveDraft }: RunPanelProps) {
+export function RunPanel({ projectId, definitionId, focusRunId, name, nodes, edges, parameters, onParametersChange, onReplaceAsset, busy, onSaveDraft }: RunPanelProps) {
   const [runs, setRuns] = useState<PipelineRun[]>([]);
   const [starting, setStarting] = useState(false);
   // Reuse the result of a step whose inputs and settings haven't changed. Off re-runs every step.
@@ -75,7 +78,7 @@ export function RunPanel({ projectId, definitionId, name, nodes, edges, paramete
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   // The run Cancel was pressed for — per run, so a later (scheduled) run starts with Cancel enabled.
   const [cancelRequestedFor, setCancelRequestedFor] = useState<string | null>(null);
-  const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
+  const [expandedRunId, setExpandedRunId] = useState<string | null>(focusRunId ?? null);
   const [runIssues, setRunIssues] = useState<ValidateIssue[]>([]);
   // What was typed for the coming run's parameters (blank = the default), and whether the definitions dialog is open.
   const [paramValues, setParamValues] = useState<Record<string, string>>({});
@@ -109,6 +112,9 @@ export function RunPanel({ projectId, definitionId, name, nodes, edges, paramete
       createdAt: 0,
     });
   }, [nodes, edges, projectId, definitionId]);
+
+  // The steps and wires as the engine sees them, for the heads-up above the Run button.
+  const graphForEstimate = useMemo(() => toPipelineGraph(nodes, edges), [nodes, edges]);
 
   // The values this run would use, and anything about them (or the bindings) that would stop it.
   const runOverrides = useMemo(() => {
@@ -177,6 +183,41 @@ export function RunPanel({ projectId, definitionId, name, nodes, edges, paramete
     }
   };
 
+  /** Runs a finished run's revision again: replay (same source data), current (read the data now), or retry (from the step that didn't finish). */
+  const handleRerun = async (from: PipelineRun, mode: RerunMode, fromNodeId?: string) => {
+    if (running || busy) return;
+    setStarting(true);
+    setRunIssues([]);
+    setCancelRequestedFor(null);
+    let runId: string | null = null;
+    try {
+      const result = await startRun({
+        projectId,
+        revisionId: from.revisionId,
+        reuseResults,
+        parameterValues: from.parameterValues,
+        ...(mode === "replay" ? { replayOfRunId: from.id } : {}),
+        ...(mode === "retry" && fromNodeId ? { fromNodeId } : {}),
+      });
+      if (!result.ok) {
+        setRunIssues(result.issues);
+        setRuns(await loadRunHistory(projectId, from.definitionId));
+        return;
+      }
+      runId = result.runId;
+      setActiveRunId(runId);
+      setExpandedRunId(runId);
+      setStarting(false);
+      await awaitRunTerminal(runId);
+      setRuns(await loadRunHistory(projectId, from.definitionId));
+    } catch (err) {
+      setRunIssues([{ severity: "error", message: err instanceof Error ? err.message : String(err) }]);
+    } finally {
+      setStarting(false);
+      if (runId) setActiveRunId(null);
+    }
+  };
+
   /** Publishes the pipeline as it is, then runs it once per combination of the axes' values (the other parameters as typed). */
   const startSweep = async (
     axes: SweepAxis[],
@@ -223,6 +264,7 @@ export function RunPanel({ projectId, definitionId, name, nodes, edges, paramete
         >
           <Play className="h-3.5 w-3.5" /> {running ? "Running…" : startFrom ? "Publish & Run from here" : "Publish & Run"}
         </HubButton>
+        <RunEstimateSection projectId={projectId} nodes={graphForEstimate.nodes} edges={graphForEstimate.edges} />
         <label className="mt-2 flex items-start gap-1.5 text-[11px] text-muted-foreground">
           <input type="checkbox" className="mt-0.5" checked={reuseResults} disabled={running} onChange={(e) => setReuseResults(e.target.checked)} />
           <span>Reuse results of steps whose inputs and settings haven&rsquo;t changed (split, fit and apply preprocessing).</span>
@@ -327,7 +369,7 @@ export function RunPanel({ projectId, definitionId, name, nodes, edges, paramete
                   </div>
                   {expanded ? <ChevronDown className="h-3 w-3 text-muted-foreground" /> : <ChevronRight className="h-3 w-3 text-muted-foreground" />}
                 </button>
-                {expanded && <RunDetails run={run} live={live} />}
+                {expanded && <RunDetails run={run} live={live} onRerun={(mode, fromNodeId) => void handleRerun(run, mode, fromNodeId)} rerunDisabled={running || busy} />}
               </Panel>
             );
           })}

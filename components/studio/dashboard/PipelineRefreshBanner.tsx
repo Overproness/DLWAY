@@ -59,7 +59,8 @@ export function PipelineRefreshBanner({ liveResults }: { /** The tables the dash
   const fields = (snapshot.metadata.fieldCheck as { checked?: number } | undefined)?.checked;
   const stored = snapshot.metadata.computedResults as StoredResultsSummary | undefined;
   const slotDatasetId = binding?.slotDatasetId;
-  const stillPinned = snapshot.metadata.stillPinnedTo as { versionNumber?: number } | undefined;
+  const stillPinned = snapshot.metadata.stillPinnedTo as { versionNumber?: number; heldBy?: "person" | "pipeline" } | undefined;
+  const released = snapshot.metadata.releasedPin as { versionNumber?: number } | undefined;
 
   return (
     <div className="flex flex-shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-studio-border bg-studio-panel px-3 py-1 text-[11px] text-muted-foreground" data-testid="pipeline-refresh-banner">
@@ -71,7 +72,8 @@ export function PipelineRefreshBanner({ liveResults }: { /** The tables the dash
         {typeof fields === "number" ? ` · ${fields} field${fields === 1 ? "" : "s"} checked` : ""}
       </span>
       {snapshot.metadata.pinnedDashboard === true && <span>· pinned to that version</span>}
-      {stillPinned && <span className="font-medium text-hub-warn">The dashboard is still pinned to {stillPinned.versionNumber ? `v${stillPinned.versionNumber}` : "an earlier version"}, so it isn&rsquo;t drawing this refresh.</span>}
+      {stillPinned && <span className="font-medium text-hub-warn">The dashboard is still pinned to {stillPinned.versionNumber ? `v${stillPinned.versionNumber}` : "an earlier version"}{stillPinned.heldBy === "person" ? " (set by hand)" : stillPinned.heldBy === "pipeline" ? " (set by another pipeline step)" : ""}, so it isn&rsquo;t drawing this refresh.</span>}
+      {released && <span>· was pinned to {released.versionNumber ? `v${released.versionNumber}` : "an earlier version"} by this step; now follows the newest version</span>}
       {layoutMoved && <span className="font-medium text-hub-warn">The layout has been edited since this refresh.</span>}
       {stored && typeof stored === "object" && (
         <div className="basis-full">

@@ -12,7 +12,7 @@ import { getRevision } from "../definitions/revisionStore";
 import { pinnedAssetIds, pinnedContentMap } from "../assets/pinnedContent";
 import { resolveRunParameters } from "../parameters";
 import { getNodeRuns, queryRunsByProject } from "../runs/store";
-import type { ArtifactReference, AssetSnapshot, PipelineEdge, PipelineNode, PipelineRevision } from "../types";
+import type { ArtifactReference, AssetSnapshot, PipelineEdge, PipelineNode, PipelineRevision, PipelineRun } from "../types";
 import { outputsStillExist } from "./resultCache";
 
 export interface ReusedResult {
@@ -27,6 +27,8 @@ export interface PartialPlan {
   inScope: Set<string>;
   /** Steps outside that set that feed into it, with the results they hand over. */
   reused: Map<string, ReusedResult>;
+  /** "replay": the source steps hand over what they read in an earlier run, so everything else runs on exactly that data. */
+  kind?: "replay";
 }
 
 export type PartialPlanResult = { ok: true; plan: PartialPlan } | { ok: false; issues: string[] };
@@ -146,4 +148,40 @@ export async function planPartialRun(input: { projectId: string; definitionId: s
     };
   }
   return { ok: true, plan: { inScope, reused } };
+}
+
+/**
+ * Replaying a finished run on the data it read: every SOURCE step (one nothing feeds into — reading a dataset, fetching a URL,
+ * reading a model) hands over exactly what it produced in that run, and every other step runs again. Run on its own the replay
+ * therefore does the same work on the same inputs, however much newer data exists by now — and it never re-fetches a URL or
+ * re-reads a database. Refused, with the reason, when a source's data from that run is gone.
+ *
+ * What a replay does NOT freeze: a step that reads more data by its own settings while also taking an input (a recipe that joins
+ * another dataset, say) still reads that other data as it is now. `revision` holds the steps as the run executed them.
+ */
+export async function planReplay(input: { projectId: string; run: PipelineRun; revision: PipelineRevision }): Promise<PartialPlanResult> {
+  const { run, revision } = input;
+  const fed = new Set(dataEdges(revision.edges).map((e) => e.targetNodeId));
+  const sources = revision.nodes.filter((n) => !fed.has(n.id)).map((n) => n.id);
+  const inScope = new Set(revision.nodes.map((n) => n.id).filter((id) => !sources.includes(id)));
+  if (inScope.size === 0) {
+    return { ok: false, issues: ["Every step of this pipeline is a source — nothing reads from another step — so there is no processing to replay. Run it again to read the data as it is now."] };
+  }
+  const nodeRuns = await getNodeRuns(run.id);
+  const reused = new Map<string, ReusedResult>();
+  const issues: string[] = [];
+  for (const id of sources) {
+    const nodeRun = nodeRuns.find((n) => n.nodeId === id);
+    if (!nodeRun || (nodeRun.status !== "succeeded" && nodeRun.status !== "cached") || !nodeRun.outputsByPort || Object.keys(nodeRun.outputsByPort).length === 0) {
+      issues.push(`Step "${id}" didn't produce anything in that run, so what it read can't be replayed.`);
+      continue;
+    }
+    if (!(await outputsStillExist(input.projectId, nodeRun.outputsByPort))) {
+      issues.push(`What step "${id}" read in that run no longer exists (a dataset or version was removed), so the run can't be replayed on it.`);
+      continue;
+    }
+    reused.set(id, { outputs: nodeRun.outputsByPort, runId: run.id, at: run.createdAt });
+  }
+  if (issues.length > 0) return { ok: false, issues };
+  return { ok: true, plan: { inScope, reused, kind: "replay" } };
 }

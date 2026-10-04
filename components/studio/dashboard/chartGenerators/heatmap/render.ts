@@ -2,8 +2,10 @@ import { paletteSnippet, fmtSnippet, tooltipDiv, titleSnippet, TEXT_DIM, TEXT_BR
 import { applySortOrder, applyColumnSortOrder } from "../shared/dataOps";
 import type { ChartDataRow } from "../types";
 import type { HeatmapChartConfig } from "./types";
+import { scientificCode } from '../shared/scientific';
 
 export function buildHeatmapCode(data: ChartDataRow[], cfg: HeatmapChartConfig): string {
+  if (cfg.scientific) return scientificCode('heatmap', data, cfg);
   let keys = cfg.measureKeys.slice(0, 8);
   if (keys.length === 0) return `// Heatmap needs at least one measure`;
 

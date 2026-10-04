@@ -12,6 +12,9 @@
 
 # testing
 /coverage
+/.research-venv/
+/.research-tmp/
+/.research-validation/
 
 # next.js
 /.next/
@@ -61,3 +64,5 @@ tests/datasets/flights.csv
 DASHBOARD.md
 
 plan.md
+
+/public/pdfjs/

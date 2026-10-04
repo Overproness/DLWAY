@@ -29,6 +29,8 @@ import { sqlAggregate, sqlEstimatedCount, type SqlClient } from "./sql-shared";
 import { mongoAggregate, mongoEstimatedCount } from "./mongodb";
 import { getPostgresPool, getMysqlPool, getMongoClient, getSnowflakeConnection, getBigQueryClient } from "../pool";
 import { getCachedTableMeta } from "../schemaCache";
+import { readByKey } from "../keysetRead";
+import { readMongoByKey } from "./mongoKeyset";
 
 function displayTable(ref: TableRef): string {
   return [ref.database, ref.schema, ref.name].filter(Boolean).join(".");
@@ -121,6 +123,20 @@ function makePostgresAdapter(engine: "postgres" | "redshift"): DatabaseAdapter {
            order by ordinal_position`,
           [table.schema || "public", table.name],
         );
+        let primaryKey: string[] | undefined;
+        try {
+          const key = await client.query(
+            `select a.attname as column_name
+             from pg_index i
+             join pg_class c on c.oid = i.indrelid
+             join pg_namespace n on n.oid = c.relnamespace
+             join pg_attribute a on a.attrelid = c.oid and a.attnum = any(i.indkey)
+             where i.indisprimary and n.nspname = $1 and c.relname = $2
+             order by array_position(i.indkey::int2[], a.attnum)`,
+            [table.schema || "public", table.name],
+          );
+          if (key.rows.length > 0) primaryKey = key.rows.map((row: Record<string, unknown>) => String(row.column_name));
+        } catch {}
         let rowCountEstimate: number | null = null;
         try {
           const estimate = await client.query(
@@ -136,6 +152,7 @@ function makePostgresAdapter(engine: "postgres" | "redshift"): DatabaseAdapter {
           ref: { ...table, displayName: table.displayName || displayTable(table) },
           columns: normalizeSqlColumns(cols.rows),
           rowCountEstimate,
+          primaryKey,
         };
       });
     },
@@ -148,6 +165,15 @@ function makePostgresAdapter(engine: "postgres" | "redshift"): DatabaseAdapter {
         const offset = normalizeOffset(options?.offset);
         const meta = await getCachedTableMeta(ctx, table, () => this.describeTable(ctx, table));
         const tableName = buildSqlTableName(table);
+        const keyed = await readByKey({
+          dialect: "postgres",
+          table: tableName,
+          meta,
+          options,
+          limit,
+          run: async (query) => (await client.query(ensureSingleStatement(query.sql), query.params)).rows,
+        });
+        if (keyed) return keyed;
         const sql = ensureSingleStatement(`select * from ${tableName} limit $1 offset $2`);
         const result = await client.query(sql, [limit, offset]);
         return rowsFromRecords(result.rows, meta.columns, meta.rowCountEstimate, offset, limit);
@@ -217,10 +243,22 @@ const mysqlAdapter: DatabaseAdapter = {
          order by ordinal_position`,
         [table.schema || table.database || ctx.connection.config.database, table.name],
       );
+      let primaryKey: string[] | undefined;
+      try {
+        const [keyRows] = await connection.execute(
+          `select column_name
+           from information_schema.key_column_usage
+           where table_schema = ? and table_name = ? and constraint_name = 'PRIMARY'
+           order by ordinal_position`,
+          [table.schema || table.database || ctx.connection.config.database, table.name],
+        );
+        if ((keyRows as unknown[]).length > 0) primaryKey = (keyRows as Record<string, unknown>[]).map((row) => String(row.COLUMN_NAME ?? row.column_name));
+      } catch {}
       return {
         ref: { ...table, displayName: table.displayName || displayTable(table) },
         columns: normalizeSqlColumns(rows as Record<string, unknown>[]),
         rowCountEstimate: null,
+        primaryKey,
       };
     });
   },
@@ -232,6 +270,18 @@ const mysqlAdapter: DatabaseAdapter = {
       const limit = rowLimit(options, "batch");
       const offset = normalizeOffset(options?.offset);
       const meta = await getCachedTableMeta(ctx, table, () => this.describeTable(ctx, table));
+      const keyed = await readByKey({
+        dialect: "mysql",
+        table: buildMysqlTableName(table),
+        meta,
+        options,
+        limit,
+        run: async (query) => {
+          const [rows] = await connection.execute(ensureSingleStatement(query.sql), query.params);
+          return rows as Record<string, unknown>[];
+        },
+      });
+      if (keyed) return keyed;
       const sql = ensureSingleStatement(`select * from ${buildMysqlTableName(table)} limit ? offset ?`);
       const [rows] = await connection.execute(sql, [limit, offset]);
       return rowsFromRecords(rows as Record<string, unknown>[], meta.columns, meta.rowCountEstimate, offset, limit);
@@ -331,9 +381,13 @@ const mongoAdapter: DatabaseAdapter = {
       const limit = rowLimit(options, "batch");
       const offset = normalizeOffset(options?.offset);
       const db = client.db(table.database || ctx.connection.config.database);
-      const records = await db.collection(table.name).find({}).skip(offset).limit(limit).toArray();
-      const cleaned = records.map((record: Record<string, unknown>) => ({ ...record, _id: String(record._id) }));
+      const cleanRecord = (record: Record<string, unknown>) => ({ ...record, _id: String(record._id) });
       const meta = await getCachedTableMeta(ctx, table, () => this.describeTable(ctx, table));
+      // In _id order, past a position, when the request asks for it (the old skip/limit has no order at all).
+      const keyed = await readMongoByKey({ collection: db.collection(table.name), meta, options, limit, clean: cleanRecord });
+      if (keyed) return keyed;
+      const records = await db.collection(table.name).find({}).skip(offset).limit(limit).toArray();
+      const cleaned = records.map(cleanRecord);
       return rowsFromRecords(cleaned, meta.columns, meta.rowCountEstimate, offset, limit);
     });
   },

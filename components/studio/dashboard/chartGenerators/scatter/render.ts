@@ -4,8 +4,10 @@ import { kmeans } from "../shared/kmeans";
 import { resolveReferenceMarks, referenceMarksSnippet } from "../shared/referenceLines";
 import type { ChartDataRow } from "../types";
 import type { ScatterChartConfig } from "./types";
+import { scientificCode } from '../shared/scientific';
 
 export function buildScatterCode(data: ChartDataRow[], cfg: ScatterChartConfig): string {
+  if (cfg.scientific) return scientificCode('scatter', data, cfg);
   const keyX = cfg.measureKeys[0];
   if (!keyX) return `// Scatter needs at least one measure`;
   const keyY = cfg.measureKeys[1] ?? null;

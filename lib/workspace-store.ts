@@ -11,6 +11,7 @@
 //   studio:applyFileChanges  detail: { files: Record<string,string>, deletions?: string[] }
 
 export interface WorkspaceSnapshot {
+  projectId?: string | null;
   projectName: string;
   projectOpened: boolean;
   /** path -> current content (editor buffer) */

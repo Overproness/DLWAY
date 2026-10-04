@@ -105,6 +105,7 @@ import {
   importProjectManifest,
   saveProject,
 } from "@/lib/project-store";
+import { confirmLeaveProject } from "@/lib/pipelines/runtime/projectSwitchGuard";
 import { putDiskHandle, getDiskHandle, type PermissionedDirectoryHandle } from "@/lib/idb/diskHandles";
 import { logActivity, bumpCounter } from "@/lib/account-store";
 import {
@@ -1993,7 +1994,7 @@ export function CodeEditorView({
     onEditorStatusChange?.({ ...diagnosticCounts, formatterAvailable });
   }, [diagnosticCounts, formatterAvailable, onEditorStatusChange]);
 
-  const closeProject = useCallback(() => {
+  const performCloseProject = useCallback(() => {
     const latestContents = syncEditorBuffers();
     // Save current session before closing so recent tab is up-to-date
     persistSession({
@@ -2038,6 +2039,12 @@ export function CodeEditorView({
     setOriginalContents,
     syncEditorBuffers,
   ]);
+  // Closing the project stops a pipeline running in it, so that is asked about first.
+  const closeProject = useCallback(() => {
+    void confirmLeaveProject(currentProjectId).then((proceed) => {
+      if (proceed) performCloseProject();
+    });
+  }, [currentProjectId, performCloseProject]);
 
   // ── Studio custom events ──────────────────────────────────────────────────
   useEffect(() => {
@@ -2125,7 +2132,7 @@ export function CodeEditorView({
       const project = (e as CustomEvent).detail?.project as
         | { id?: string }
         | undefined;
-      if (!project?.id || !rootDirHandleRef.current) {
+      if (!project?.id || project.id !== getActiveProjectId() || !rootDirHandleRef.current) {
         return;
       }
       try {
@@ -2152,7 +2159,7 @@ export function CodeEditorView({
         | { projectId?: string; fileName?: string; content?: string }
         | undefined;
       const fileName = detail?.fileName?.replace(/[^a-zA-Z0-9._-]/g, "_");
-      if (!detail?.projectId || !fileName || detail.content == null || !rootDirHandleRef.current) {
+      if (!detail?.projectId || detail.projectId !== getActiveProjectId() || !fileName || detail.content == null || !rootDirHandleRef.current) {
         return;
       }
       try {
@@ -2239,10 +2246,13 @@ export function CodeEditorView({
     };
     // Source control applies file changes (checkout / discard / pull)
     const onApplyChanges = async (e: Event) => {
-      const { files, deletions } = (e as CustomEvent).detail as {
+      const { files, deletions, projectId, skipDisk, acknowledge } = (e as CustomEvent).detail as {
         files: Record<string, string>;
         deletions?: string[];
+        projectId?: string; skipDisk?: boolean; acknowledge?: (error?: string) => void;
       };
+      if (projectId && projectId !== getActiveProjectId()) { acknowledge?.("Destination project changed."); return; }
+      try {
       let tree = fileTree;
       const nextContents = { ...fileContents };
       const nextOriginals = { ...originalContents };
@@ -2250,14 +2260,15 @@ export function CodeEditorView({
         nextContents[path] = content;
         nextOriginals[path] = content;
         tree = addPathToTree(tree, path);
-        await writeFileToDisk(path, content);
+        if (!skipDisk && rootDirHandleRef.current && !await writeFileToDisk(path, content)) throw new Error(`Failed to save ${path} to disk.`);
       }
       for (const path of deletions || []) {
         delete nextContents[path];
         delete nextOriginals[path];
         tree = removePathFromTree(tree, path);
-        await deleteFromDisk(path);
+        if (!skipDisk && rootDirHandleRef.current && !await deleteFromDisk(path)) throw new Error(`Failed to delete ${path} from disk.`);
       }
+      if (projectId && projectId !== getActiveProjectId()) throw new Error("Destination project changed while saving.");
       setFileTree(tree);
       setFileContents(nextContents);
       setOriginalContents(nextOriginals);
@@ -2270,6 +2281,8 @@ export function CodeEditorView({
           remaining[remaining.length - 1] || Object.keys(nextContents)[0] || "",
         );
       }
+      acknowledge?.();
+      } catch (error) { acknowledge?.(error instanceof Error ? error.message : "File application failed."); }
     };
 
     window.addEventListener("studio:saveFile", onSave);
@@ -2437,6 +2450,7 @@ export function CodeEditorView({
   // ─── Mirror file state into the shared workspace store ───────────────────
   useEffect(() => {
     publishWorkspace({
+      projectId: getActiveProjectId(),
       projectName,
       projectOpened,
       files: fileContents,
@@ -2653,6 +2667,7 @@ export function CodeEditorView({
     }, [handleDiskAccessLost]);
 
   const openFolder = async () => {
+    if (!(await confirmLeaveProject(currentProjectId))) return;
     if ("showDirectoryPicker" in window) {
       try {
         const dir = await (window as any).showDirectoryPicker({
@@ -2740,6 +2755,7 @@ export function CodeEditorView({
   ) => {
     const fileList = e.target.files;
     if (!fileList || fileList.length === 0) return;
+    if (!(await confirmLeaveProject(currentProjectId))) return;
     rootDirHandleRef.current = null;
     setHasDiskAccess(false);
     const contents: Record<string, string> = {};
@@ -2824,6 +2840,7 @@ export function CodeEditorView({
   ) => {
     const fileList = e.target.files;
     if (!fileList || fileList.length === 0) return;
+    if (!(await confirmLeaveProject(currentProjectId))) return;
     const projectId = createProjectId("selected-files");
     rootDirHandleRef.current = null;
     setHasDiskAccess(false);
@@ -5394,6 +5411,9 @@ except SyntaxError:
           {file ? (
             <Editor
               height="100%"
+              // Both panes and layout transitions can share this URI. Disposing its
+              // model while the replacement pane mounts crashes Monaco's widget view.
+              keepCurrentModel
               path={file}
               language={monacoLang}
               value={paneCode}

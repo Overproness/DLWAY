@@ -63,6 +63,7 @@ The entry point for data.
 
 - **Ingestion** — upload CSV/JSON/TSV, Excel, Parquet, HDF5, NetCDF, GeoTIFF, PDF, DOCX and more; import from a URL; paste raw data; or load a whole folder with automatic format detection. Parsing runs in Web Workers so the UI stays responsive.
 - **Source registry** — every loaded dataset is tracked; switch the *active* dataset and it flows into PrepFlow, the Dashboard, and the Code Editor.
+- **Preview first** — importing data opens its preview. Full profiling is optional via *Profile dataset*; small CSV/TSV/PSV tables use a bounded JavaScript path, and saved statistics, quality checks, correlations and previews are reused per dataset version. The Iris sample is bundled locally.
 - **Live databases** — real adapters for **PostgreSQL, MySQL, MongoDB, Redshift, Snowflake, BigQuery, and SQL Server**. Connection secrets are AES-256-GCM encrypted at rest and redacted from errors; rows travel as Apache Arrow.
 - **Kaggle** — credentialed dataset search, preview, and download straight into the project.
 - **Hugging Face** — model and dataset browsing. Parquet splits can be **imported** (streamed into OPFS, never fully buffered in memory) or attached **live** as a remote reference that reads over HTTP on demand. Gated/private repos are supported via token.
@@ -91,6 +92,9 @@ Repeatable ETL/ELT and ML jobs built on a graph editor, with adapters for readin
 
 ### BI Dashboard
 A Tableau/Power BI–style drag-and-drop builder with a Rows/Columns/Marks shelf, calculated fields, parameters, and story points. Charts are dynamically generated, sandboxed D3.js from a growing chart registry (line, column, bar, donut, scatter, KPI, table, …). Doubles as a live view of training metrics and a resource monitor.
+
+### Research
+Multi-PDF/arXiv sources, source-linked review, editable configuration and concrete PyTorch, TensorFlow.js or logistic-regression projects. Real training/evaluation produces automatic editable Dashboard figures with frozen run provenance. See the [Research guide](docs/research.md) for supported models, licensed tutorial fixtures, execution, recovery and validation limits.
 
 ### Deployment
 Package trained models for a target: browser bundle, standalone export, or a serving wrapper — with validation and a smoke check before you ship.
