@@ -2,7 +2,7 @@ import { getAISettings, useAccountStore } from "@/lib/account-store";
 import { readProviderSettings } from "./settings";
 import { recordApiRequest } from "@/lib/copilot/usage";
 import { openStudioDb } from "@/lib/idb/schema";
-import { txDone } from "@/lib/idb/db";
+import { get, txDone } from "@/lib/idb/db";
 import { AIError } from "./errors";
 import type { AIUsage } from "./types";
 import { getSession } from '@/lib/research/repository';
@@ -14,6 +14,14 @@ export async function authenticatedPost(path: string, body: unknown, signal?: Ab
   return fetch(path, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify(body), signal });
 }
 interface Reservation { id: string; reservedTokens: number; requests: number; usage: AIUsage | null; provider: string; model: string; stage: string; at: number; }
+// A settled request is charged what the provider reported; an unsettled or unreported one keeps its reservation.
+const chargedTokens = (row: Reservation): number => row.usage?.inputTokens !== null && row.usage?.outputTokens !== null && row.usage ? row.usage.inputTokens! + row.usage.outputTokens! : row.reservedTokens;
+/** What a session has charged against its request/token caps so far. Read-only. */
+export async function researchUsage(sessionId: string): Promise<{ requests: number; tokens: number; maxRequests: number; maxTokens: number }> {
+  const limits = readProviderSettings()?.research ?? { maxRequests: 60, maxTokens: 250000 };
+  const rows = (await get<{ value: Reservation[] }>(await openStudioDb(), "kv", `research:usage:${sessionId}`))?.value ?? [];
+  return { requests: rows.reduce((sum, row) => sum + (row.requests ?? 1), 0), tokens: rows.reduce((sum, row) => sum + chargedTokens(row), 0), maxRequests: limits.maxRequests, maxTokens: limits.maxTokens };
+}
 export async function usageReservation(sessionId: string, reservation: Reservation, settle?: AIUsage, actualRequests = 2): Promise<void> {
   const limits = readProviderSettings()?.research ?? { maxRequests: 60, maxTokens: 250000 };
   const session = await getSession(sessionId);
@@ -23,7 +31,7 @@ export async function usageReservation(sessionId: string, reservation: Reservati
   req.onsuccess = () => {
     const rows: Reservation[] = req.result?.value ?? [];
     if (settle) { store.put({ key, projectId: session.projectId, value: rows.map(row => row.id === reservation.id ? { ...row, usage: settle, requests: actualRequests } : row) }); return; }
-    const tokens = rows.reduce((sum, row) => sum + (row.usage?.inputTokens !== null && row.usage?.outputTokens !== null && row.usage ? row.usage.inputTokens! + row.usage.outputTokens! : row.reservedTokens), 0);
+    const tokens = rows.reduce((sum, row) => sum + chargedTokens(row), 0);
     if (rows.reduce((sum, row) => sum + (row.requests ?? 1), 0) + reservation.requests > limits.maxRequests || tokens + reservation.reservedTokens > limits.maxTokens) { reason = "Research token/request budget reached. Increase the cap in Settings to continue."; tx.abort(); return; }
     store.put({ key, projectId: session.projectId, value: [...rows, reservation] });
   };

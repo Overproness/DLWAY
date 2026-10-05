@@ -8,9 +8,13 @@ import { useDatasetStore } from '@/lib/dataHub/store/datasetStore';
 import { computeTreeId } from '@/lib/dataHub/model/types';
 import { putBlob } from '@/lib/dataHub/storage/opfs';
 import { openStudioDb } from '@/lib/idb/schema';
-import { put } from '@/lib/idb/db';
+import { get, put } from '@/lib/idb/db';
 import { commitProjectBatch, loadProject, flushPendingProjectWrites, getAsset } from '@/lib/project-store';
 import { widgetBaseline, mergeResearchWidget } from './widgetMerge';
+
+export interface FigurePublication { status: 'pending' | 'completed'; statuses?: { figureId: string; status: string; reason?: string; datasetId?: string }[] }
+/** The recorded Dashboard publication of a run's figures; absent until publication has started. */
+export async function figurePublication(projectId: string, runId: string): Promise<FigurePublication | undefined> { return get<FigurePublication>(await openStudioDb(), 'kv', 'research:figures:' + projectId + ':' + runId); }
 
 /** Retry-safe publication: deterministic datasets/widgets; immutable run pages are never restyled. */
 export async function publishRunFigures(spec: ResearchSpec, run: ResearchRun, signal?: AbortSignal) {

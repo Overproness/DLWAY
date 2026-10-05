@@ -66,6 +66,12 @@
   --hub-success: oklch(0.62 0.15 165);
   --hub-warn: oklch(0.66 0.15 70);
   --hub-danger: oklch(0.55 0.2 25);
+
+  /* Series colours for Research's run charts (train / validation / test). Fixed per split and
+     checked per theme for colour-vision separation; change them only as a validated set. */
+  --viz-1: #2a78d6;
+  --viz-2: #eb6834;
+  --viz-3: #1baf7a;
 }
 
 .dark {
@@ -127,6 +133,10 @@
   --hub-success: oklch(0.78 0.14 165);
   --hub-warn: oklch(0.8 0.14 80);
   --hub-danger: oklch(0.72 0.19 25);
+
+  --viz-1: #3987e5;
+  --viz-2: #d95926;
+  --viz-3: #199e70;
 }
 
 /* ------------------------------------------------------------------
