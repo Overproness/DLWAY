@@ -1,168 +1,105 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { BookOpen, FilePlus2, Loader2, Upload, Download, Play, Square, CheckCircle2, AlertCircle } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { ParameterControls } from './research/ParameterControls';
-import { FigureEditor } from './research/FigureEditor';
-import { DatasetBinding } from './research/DatasetBinding';
-import { applyParameter, resolveConfig, acceptExternalConfig } from '@/lib/research/config/resolve';
-import { EvidencePanel } from './research/EvidencePanel';
-import { RESEARCH_CHANGED, createSession, getSession, getSpec, listSessions, listDocuments, listGenerations, listRuns, listSpecs, recoverInterruptedRuns, saveSpec, saveRun, updateSession } from '@/lib/research/repository';
-import { ingestFiles } from '@/lib/research/ingestion/files';
-import { downloadArxiv } from '@/lib/research/ingestion/arxiv';
-import { enqueueAnalysis, enqueueFigures, registerResearchJobs } from '@/lib/research/workflow';
-import { compileProject } from '@/lib/research/generation/compile';
-import { publishGeneration, currentProjectFiles, recoverPublication } from '@/lib/research/generation/publish';
-import { selectSourceCandidate } from '@/lib/research/reconciliation/merge';
-import { mergeGeneratedFiles, type FileConflict } from '@/lib/research/generation/regenerate';
-import { runBrowser } from '@/lib/research/execution/browser';
-import { publishRunFigures } from '@/lib/research/figures/coordinator';
-import { figureMeasurements } from '@/lib/research/figures/measurements';
-import { exportResearchArchive } from '@/lib/research/portability/archive';
-import { importSpec } from '@/lib/research/portability/spec';
-import { newId } from '@/lib/research/hash';
-import { runSchema } from '@/lib/research/schemas';
-import { requestOpenView } from '@/lib/studioNavigation';
-import { useJobStore } from '@/lib/jobs/jobStore';
-import { cancelJob } from '@/lib/jobs/runner';
-import { useRemoteRuntimeStore } from '@/lib/runtime/remoteRuntimeStore';
-import { RemoteRuntimeDialog } from './runtime/RemoteRuntimeDialog';
-import type { EvidenceRef, Experiment, GenerationManifest, GenerationTarget, PaperDocument, ResearchRun, ResearchSession, ResearchSpec } from '@/lib/research/types';
 
-// Immutable specifications and measured runs remain available between stages.
-const stages = ['Sources', 'Review', 'Configuration', 'Generate & run', 'Results'] as const;
-function download(bytes: Uint8Array | string, name: string) {
-  const blob = new Blob([typeof bytes === 'string' ? bytes : new Uint8Array(bytes).buffer]);
-  const url = URL.createObjectURL(blob), anchor = document.createElement('a'); anchor.href = url; anchor.download = name; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
+// Research — papers to an evidence-backed specification, an editable project and measured results.
+//
+// The view is one workspace per research session: a header, a rail of the five stages, the current
+// stage, and an evidence reader that docks beside whichever stage asked for a source. State and
+// every action live in research/useResearch.ts; each stage is its own file under research/.
+
+import { useRef } from "react";
+import { cn } from "@/lib/utils";
+import { requestOpenView } from "@/lib/studioNavigation";
+import { LoadingMessage } from "./datahub/ui/hub";
+import { ConfigurationStage } from "./research/ConfigurationStage";
+import { EvidenceReader } from "./research/EvidenceReader";
+import { GenerateStage } from "./research/GenerateStage";
+import { ResultsStage } from "./research/ResultsStage";
+import { ReviewStage } from "./research/ReviewStage";
+import { ActivityBar, Header, NoProject, Notices, StageRail, StartScreen } from "./research/shell";
+import { SourcesStage } from "./research/SourcesStage";
+import { useResearch, type ReaderRequest } from "./research/useResearch";
+import { RemoteRuntimeDialog } from "./runtime/RemoteRuntimeDialog";
+
 export function ResearchView({ projectId }: { projectId: string | null }) {
-  const [sessions, setSessions] = useState<ResearchSession[]>([]), [session, setSession] = useState<ResearchSession | null>(null);
-  const [documents, setDocuments] = useState<PaperDocument[]>([]), [spec, setSpec] = useState<ResearchSpec | null>(null);
-  const [pendingPublications, setPendingPublications] = useState<GenerationManifest[]>([]);
-  const [generation, setGeneration] = useState<GenerationManifest | null>(null), [runs, setRuns] = useState<ResearchRun[]>([]);
-  const [stage, setStage] = useState<(typeof stages)[number]>('Sources'), [target, setTarget] = useState<GenerationTarget>('pytorch');
-  const [manualText, setManualText] = useState(''), [manualTitle, setManualTitle] = useState('');
-  const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [error, setError] = useState(''), [arxiv, setArxiv] = useState('');
-  const [evidence, setEvidence] = useState<EvidenceRef[]>([]), [conflicts, setConflicts] = useState<FileConflict[]>([]);
-  const [decisions, setDecisions] = useState<Record<string, 'keep' | 'replace'>>({}), [stagedGeneration, setStagedGeneration] = useState<GenerationManifest | null>(null);
-  const [includeSources, setIncludeSources] = useState(false);
-  const [runtimeOpen, setRuntimeOpen] = useState(false);
-  const controller = useRef<AbortController | null>(null), selectedId = useRef<string | null>(null);
-  const restoredTargetGeneration = useRef<string | null>(null);
-  const jobs = useJobStore(state => state.jobs);
-  const remoteStatus = useRemoteRuntimeStore(state => state.status);
-  const activeJob = Object.values(jobs).find(job => job.projectId === projectId && ['queued', 'running'].includes(job.state) && (job.input as { sessionId?: string })?.sessionId === session?.id);
-  const refresh = useCallback(async () => {
-    if (!projectId) return;
-    const available = await listSessions(projectId); setSessions(available);
-    const selected = available.find(s => s.id === selectedId.current) ?? available[0] ?? null;
-    selectedId.current = selected?.id ?? null; setSession(selected);
-    setDocuments(await listDocuments(projectId));
-    setSpec(selected?.latestSpecId ? await getSpec(selected.latestSpecId) : null);
-    const generations = (await listGenerations(projectId)).filter(g => g.sessionId === selected?.id).sort((a, b) => b.createdAt - a.createdAt);
-    const committed = generations.find(g => g.status === 'committed') ?? null;
-    setGeneration(committed);
-    setPendingPublications(generations.filter(g => g.status !== 'committed' && g.createdAt > (committed?.createdAt ?? 0)));
-    if (committed && restoredTargetGeneration.current !== committed.id) { restoredTargetGeneration.current = committed.id; setTarget(committed.target); }
-    setRuns((await listRuns(projectId)).filter(run => run.sessionId === selected?.id).sort((a, b) => b.startedAt - a.startedAt));
-  }, [projectId]);
-  useEffect(() => {
-    registerResearchJobs();
-    // Persisted browser-only state is restored asynchronously after mounting.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void (projectId ? recoverInterruptedRuns(projectId).then(refresh) : refresh()).catch(e => setError(e.message));
-    const changed = (event: Event) => { if ((event as CustomEvent).detail?.projectId === projectId) void refresh().catch(e => setError(e.message)); };
-    window.addEventListener(RESEARCH_CHANGED, changed);
-    return () => { window.removeEventListener(RESEARCH_CHANGED, changed); controller.current?.abort(); };
-  }, [projectId, refresh]);
-  const action = async (work: (signal: AbortSignal) => Promise<void>) => {
-    if (busy) return; setBusy(true); setError(''); const abort = new AbortController(); controller.current = abort;
-    try { await work(abort.signal); await refresh(); } catch (e) { setError(e instanceof Error ? e.message : 'Research action failed.'); await refresh().catch(() => {}); } finally { controller.current = null; setBusy(false); }
-  };
-  const chosenExperiment = spec?.experiments.find(e => e.id === session?.selectedExperimentId) ?? spec?.experiments[0];
-  const publish = async (next: GenerationManifest, accepted: ResearchSpec) => {
-    const merged = mergeGeneratedFiles(generation?.baseline ?? {}, currentProjectFiles(next.projectId), next.files);
-    if (merged.conflicts.length) { setStagedGeneration(next); setConflicts(merged.conflicts); setDecisions({}); setMessage('Review each edited file before publication.'); setStage('Generate & run'); return; }
-    await publishGeneration(next, accepted, generation ?? undefined); setMessage('Project files saved. Static validation passed; execution has not run.'); setStage('Generate & run');
-  };
-  const commitConfiguration = async (experiment: Experiment, extraFiles: Record<string, string> = {}) => {
-      if (!spec || !session) return;
-      const accepted = await saveSpec({ ...spec, id: newId('spec'), revision: spec.revision + 1, hash: '', createdAt: Date.now(), experiments: spec.experiments.map(e => e.id === experiment.id ? experiment : e), conflicts: spec.conflicts.map(c => c.experimentId === experiment.id && experiment.parameters[c.path]?.origin === 'user-override' ? { ...c, userValue: experiment.parameters[c.path].effectiveValue, resolvedAt: Date.now(), reason: 'Explicit configuration override' } : c.experimentId === experiment.id && experiment.parameters[c.path]?.status === 'conflict' ? { ...c, selectedCandidateId: null, resolvedAt: null, reason: 'Reset restored competing reported values. Select a source or override explicitly.' } : c) });
-      await updateSession(await getSession(session.id), { latestSpecId: accepted.id, state: 'spec_ready' }); setSpec(accepted);
-      const compiled = await compileProject(accepted, experiment.id, target, currentProjectFiles(accepted.projectId));
-      if (Object.keys(extraFiles).length) {
-        const { sha256 } = await import('@/lib/research/hash');
-        compiled.files = { ...compiled.files, ...extraFiles }; compiled.baseline = { ...compiled.files };
-        compiled.hashes = Object.fromEntries(await Promise.all(Object.entries(compiled.files).map(async ([path, content]) => [path, await sha256(content)])));
-      }
-      await publish(compiled, accepted);
-  };
-  const continueNative = async (run: ResearchRun, signal: AbortSignal, reconcileOnly = false) => {
-    const frozenGeneration = (await listGenerations(run.projectId)).find(item => item.id === run.generationId);
-    const frozenSpec = (await listSpecs(run.projectId)).find(item => item.hash === run.specHash);
-    if (!frozenGeneration || !frozenSpec) throw new Error('The original run snapshot is unavailable. Restore its Research archive before continuing.');
-    const { runNative } = await import('@/lib/research/execution/native');
-    const next = await runNative(frozenGeneration, frozenSpec, run.mode, signal, setMessage, run, reconcileOnly);
-    if (next.status === 'completed') enqueueFigures(run.projectId, run.sessionId, next.id);
-  };
-  const apply = async (experiment: Experiment) => { await action(async () => commitConfiguration(experiment)); };
-  if (!projectId) return <div className="h-full flex items-center justify-center bg-studio-bg p-8"><div className="max-w-lg text-center space-y-4"><BookOpen className="h-10 w-10 mx-auto text-primary" /><h1 className="text-xl font-semibold">Research</h1><p className="text-sm text-muted-foreground">Turn papers into evidence-backed specifications, editable model projects and measured results. Create or open a project to begin.</p><Button onClick={() => requestOpenView({ view: 'projects' })}>Open Projects</Button></div></div>;
-  return <div className="h-full flex flex-col bg-studio-bg overflow-hidden">
-    <header className="px-5 py-4 border-b border-studio-border flex flex-wrap gap-3 items-center">
-      <BookOpen className="h-5 w-5 text-primary" /><h1 className="font-semibold">Research</h1>
-      <select aria-label="Research session" value={session?.id ?? ''} className="bg-studio-panel border border-studio-border rounded px-2 py-1 text-xs max-w-72" onChange={e => { selectedId.current = e.target.value; setStage('Sources'); void refresh(); }}>{!session && <option value="">No session</option>}{sessions.map(s => <option key={s.id} value={s.id}>{s.title}</option>)}</select>
-      <Button variant="outline" size="sm" disabled={busy} onClick={() => action(async () => { const created = await createSession(projectId); selectedId.current = created.id; setStage('Sources'); })}><FilePlus2 className="h-3.5 w-3.5 mr-1" />New research</Button>
-      {session && <span className="text-xs text-muted-foreground ml-auto">{session.state.replaceAll('_', ' ')} · r{session.revision}</span>}
-    </header>
-    <nav className="px-5 py-3 flex flex-wrap gap-2 border-b border-studio-border" aria-label="Research stages">{stages.map(name => <Button key={name} variant={stage === name ? 'default' : 'ghost'} size="sm" onClick={() => setStage(name)} disabled={name !== 'Sources' && !spec}>{name}</Button>)}</nav>
-    <main className="flex-1 overflow-auto p-5 space-y-5">
-      {(error || session?.diagnostic) && <div role="alert" className="text-sm text-destructive rounded border border-destructive/30 p-3 flex gap-2"><AlertCircle className="h-4 w-4 shrink-0" />{error || session?.diagnostic}</div>}
-      {(busy || activeJob || message) && <div role="status" className="text-xs flex items-center gap-2">{(busy || activeJob) && <Loader2 className="h-4 w-4 animate-spin" />}{activeJob?.progress.stage ?? message}{(busy || activeJob) && <Button variant="ghost" size="sm" onClick={() => { controller.current?.abort(); if (activeJob) cancelJob(activeJob.id); }}><Square className="h-3 w-3 mr-1" />Cancel</Button>}</div>}
-      {pendingPublications.map(pending => <div key={pending.id} className="rounded border border-amber-500/40 p-3 text-xs space-y-2"><p>Publication needs recovery: {pending.diagnostic ?? pending.status}</p><Button size="sm" variant="outline" disabled={busy} onClick={() => action(async () => { await recoverPublication(pending); setMessage('Folder recovery checked. Review and regenerate to publish again.'); })}>Recover folder publication</Button></div>)}
-      {!session && <div className="rounded-lg border border-dashed border-studio-border p-10 text-center text-sm text-muted-foreground">Create a research session or import a specification to start.</div>}
-      {stage === 'Sources' && <section className="space-y-4">
-        <div className="rounded-lg border border-studio-border bg-studio-panel p-5 space-y-3">
-          <h2 className="text-sm font-semibold">Add source papers</h2>{session && <Input aria-label="Research title" defaultValue={session.title} key={session.id} onBlur={event => { const title = event.target.value.trim(); if (title && title !== session.title) void action(async () => { await updateSession(await getSession(session.id), { title }); }); }} className="max-w-xl" />}<p className="text-xs text-muted-foreground">Up to 10 PDFs, 25 MiB each, 100 MiB and 500 pages total. Choose exactly one primary paper; supplements fill gaps, references provide context. Scanned pages require supplied text.</p>
-          <label className="inline-flex items-center gap-2 rounded border border-studio-border px-3 py-2 text-xs cursor-pointer"><Upload className="h-4 w-4" />Choose PDFs<input type="file" accept=".pdf,application/pdf" multiple className="sr-only" disabled={!session || busy || !!activeJob} onChange={e => { const files = Array.from(e.target.files ?? []); e.target.value = ''; if (session) void action(async signal => { const result = await ingestFiles(session, files, { signal, onProgress: (filename, page, total) => setMessage(filename + ' · page ' + page + '/' + total) }); setMessage(result.outcomes.map(o => o.filename + ': ' + (o.error ?? (o.duplicate ? 'duplicate reused' : 'ready'))).join('; ')); }); }} /></label>
-          <div className="flex gap-2 max-w-xl"><Input aria-label="arXiv identifier or URL" placeholder="arXiv ID or abstract/PDF URL" value={arxiv} onChange={e => setArxiv(e.target.value)} /><Button size="sm" variant="outline" disabled={!session || !arxiv || busy || !!activeJob} onClick={() => action(async signal => { if (!session) return; const result = await downloadArxiv(arxiv, signal); await ingestFiles(session, [result.file], { signal, arxivId: result.id, sourceInput: arxiv, metadata: result.metadata }); setArxiv(''); })}>Fetch arXiv</Button></div>
-          <details className="text-xs"><summary className="cursor-pointer text-primary">Supply text for scanned pages</summary><div className="space-y-2 mt-2"><Input aria-label="Manual source title" value={manualTitle} onChange={e => setManualTitle(e.target.value)} placeholder="Paper and page reference" /><textarea aria-label="Supplied source text" className="w-full min-h-32 rounded border border-studio-border bg-studio-bg p-3" value={manualText} onChange={e => setManualText(e.target.value)} placeholder="Paste source text. Quotes will be marked as manually supplied evidence." /><Button size="sm" disabled={!session || busy || !manualText.trim()} onClick={() => action(async () => { if (!session) return; const { addManualText } = await import('@/lib/research/ingestion/manual'); await addManualText(await getSession(session.id), manualTitle, manualText); setManualText(''); setManualTitle(''); })}>Add supplied text</Button></div></details><p className="text-[11px] text-muted-foreground">Analysis sends selected source text to the provider configured in Settings. Keys are excluded from project files and exports.</p>
-        </div>
-        {session?.assignments.map(assignment => { const document = documents.find(d => d.id === assignment.documentId); return <article key={assignment.documentId} className="p-4 rounded-lg border border-studio-border flex flex-wrap items-start gap-3">
-          <input aria-label={'Include ' + document?.filename} type="checkbox" checked={assignment.included} disabled={busy || !!activeJob} onChange={e => { const checked = e.target.checked; const assignments = session.assignments.map(a => a.documentId === assignment.documentId ? { ...a, included: checked } : a); setSession({ ...session, assignments }); void action(async () => { await updateSession(await getSession(session.id), { assignments, latestSpecId: null, state: 'draft' }); }); }} />
-          <div className="flex-1 min-w-48"><h3 className="text-sm font-medium">{document?.title ?? assignment.documentId}</h3><p className="text-xs text-muted-foreground">{document?.filename} · {document?.pageCount} pages · {document?.status}</p>{document?.diagnostics.map(d => <p key={d} className="text-xs text-amber-500 mt-1">{d}</p>)}</div>
-          <select aria-label={'Role of ' + document?.filename} value={assignment.role} disabled={busy || !!activeJob} className="rounded border border-studio-border bg-studio-panel text-xs p-2" onChange={e => { const role = e.target.value as typeof assignment.role; const assignments = session.assignments.map(a => a.documentId === assignment.documentId ? { ...a, role, parentId: role === 'supplement' ? session.assignments.find(a => a.role === 'primary')?.documentId ?? null : null } : a); setSession({ ...session, assignments }); void action(async () => { await updateSession(await getSession(session.id), { assignments, latestSpecId: null, state: 'draft' }); }); }}>{['primary', 'supplement', 'reference'].map(role => <option key={role}>{role}</option>)}</select>
-          {document && <Button variant="ghost" size="sm" onClick={() => action(async () => { const { loadPages } = await import('@/lib/research/storage'); const pages = await loadPages(document); const block = pages[0]?.blocks[0]; if (block) setEvidence([{ documentId: document.id, documentHash: document.hash, page: pages[0].page, blockId: block.id, start: 0, quote: block.text.slice(0,500), end: Math.min(500,block.text.length), method: document.source === 'manual' ? 'manual' : 'text' }]); })}>Inspect text</Button>}
-        </article>; })}
-        <div className="flex flex-wrap gap-3 items-center"><Button disabled={!session || busy || !!activeJob || session.assignments.filter(a => a.included && a.role === 'primary').length !== 1} onClick={() => { if (session) { setError(''); enqueueAnalysis(projectId, session.id, target); } }}>Analyze sources</Button><Button variant="outline" size="sm" onClick={() => requestOpenView({ view: 'settings' })}>Provider settings</Button>
-          <label className="text-xs text-primary cursor-pointer underline">Import Research ZIP<input className="sr-only" type="file" accept=".zip" onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void action(async () => { const { importResearchArchive } = await import('@/lib/research/portability/import'); const imported = await importResearchArchive(projectId, new Uint8Array(await file.arrayBuffer())); selectedId.current = imported.session.id; setSpec(imported.spec); setTarget(imported.generation.target); await publish(imported.generation, imported.spec); }); }} /></label><Button variant="outline" size="sm" disabled={busy} onClick={() => action(async () => { const imported = await importSpec(projectId, await (await fetch('/samples/research/tutorial-spec.json')).json()); selectedId.current = imported.session.id; setTarget('tfjs'); setStage('Review'); })}>Load original tutorial</Button><label className="text-xs text-primary cursor-pointer underline">Import specification JSON<input className="sr-only" type="file" accept=".json" onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void action(async () => { if (file.size > 8 * 1024 * 1024) throw new Error('Specification exceeds 8 MiB.'); const imported = await importSpec(projectId, JSON.parse(await file.text())); selectedId.current = imported.session.id; setStage('Review'); }); }} /></label>
-        </div>
-      </section>}
-      {stage === 'Review' && spec && <section className="space-y-4">
-        <h2 className="text-lg font-semibold">{spec.title}</h2><p className="text-xs text-muted-foreground">Specification r{spec.revision} · {spec.experiments.length} experiments · {spec.figures.length} figure intents · {spec.conflicts.filter(c => !c.resolvedAt).length} unresolved conflicts</p>
-        {spec.experiments.map(exp => <article key={exp.id} className="rounded-lg border border-studio-border p-4 space-y-2"><h3 className="font-semibold text-sm">{exp.title}</h3><p className="text-xs">{exp.task} · input [{exp.architecture.inputShape.join(', ')}] · {exp.architecture.layout} · {exp.architecture.output}</p><p className="text-xs text-muted-foreground">{exp.dataset.name} {exp.dataset.version} · {exp.dataset.protocol}</p><div className="flex flex-wrap gap-2">{exp.architecture.operations.map(op => <button key={op.id} className="text-xs rounded bg-studio-panel border border-studio-border px-2 py-1" onClick={() => setEvidence(op.evidence)}>{op.id}: {op.kind}</button>)}</div></article>)}
-        {spec.conflicts.map(conflict => <article key={conflict.id} className="border border-amber-500/40 rounded p-4 text-xs space-y-2"><strong>{conflict.path} · {conflict.resolvedAt ? 'resolved' : conflict.severity}</strong>{conflict.candidates.map(candidate => <div key={candidate.id} className="flex flex-wrap gap-2 items-center"><code>{JSON.stringify(candidate.value)}</code><button className="underline text-primary" onClick={() => setEvidence(candidate.evidence)}>Evidence</button><Button size="sm" variant="outline" disabled={busy} onClick={() => action(async () => { const experiment = spec.experiments.find(e => e.id === conflict.experimentId); if (!experiment || !session) return; const next = await saveSpec({ ...spec, id: newId('spec'), hash: '', revision: spec.revision + 1, createdAt: Date.now(), experiments: spec.experiments.map(e => e.id === experiment.id ? selectSourceCandidate(e, candidate) : e), conflicts: spec.conflicts.map(c => c.id === conflict.id ? { ...c, selectedCandidateId: candidate.id, resolvedAt: Date.now(), reason: 'Selected reported candidate' } : c) }); await updateSession(await getSession(session.id), { latestSpecId: next.id }); })}>Use value</Button></div>)}</article>)}
-        {spec.assumptions.map((assumption, i) => <p key={i} className="text-xs text-amber-500">{assumption}</p>)}
-        <Button variant="outline" size="sm" onClick={() => download(JSON.stringify(spec, null, 2), 'research-spec.json')}>Export specification</Button>
-      </section>}
-      {stage === 'Configuration' && chosenExperiment && <ParameterControls key={spec!.id + target + chosenExperiment.id} experiment={chosenExperiment} target={target} busy={busy} onApply={apply} onEvidence={setEvidence} />}
-      {stage === 'Generate & run' && spec && chosenExperiment && <section className="space-y-4">
-        <div className="flex flex-wrap gap-3"><label className="text-xs">Experiment<select aria-label="Experiment" className="block mt-1 bg-studio-panel border border-studio-border rounded p-2" value={chosenExperiment.id} onChange={e => { const selectedExperimentId = e.target.value; if (session) setSession({ ...session, selectedExperimentId }); void action(async () => { if (session) await updateSession(await getSession(session.id), { selectedExperimentId }); }); }}>{spec.experiments.map(exp => <option key={exp.id} value={exp.id}>{exp.title}</option>)}</select></label><label className="text-xs">Target<select aria-label="Target" className="block mt-1 bg-studio-panel border border-studio-border rounded p-2" value={target} onChange={e => setTarget(e.target.value as GenerationTarget)}><option value="pytorch" disabled={chosenExperiment.task === "classical_classification"}>Native Python / PyTorch</option><option value="tfjs" disabled={chosenExperiment.task === "classical_classification"}>Browser / TensorFlow.js</option><option value="sklearn" disabled={chosenExperiment.task !== "classical_classification"}>Native scikit-learn baseline</option></select></label></div>
-        <Button disabled={busy} onClick={() => action(async () => { await publish(await compileProject(spec, chosenExperiment.id, target, currentProjectFiles(spec.projectId)), spec); })}>Generate editable project</Button>
-        <Button variant="outline" disabled={busy || !generation} onClick={() => action(async () => { const doc = JSON.parse(currentProjectFiles(projectId)['configs/effective.json']); if(doc.specHash !== spec.hash) throw new Error('Edited config belongs to a different specification.'); await commitConfiguration(acceptExternalConfig(chosenExperiment, target, doc.values)); })}>Review and apply edited config</Button>
-        <DatasetBinding busy={busy} onBind={(datasetId, versionId) => { void action(async () => { const { bindDataset } = await import('@/lib/research/execution/dataset'); const bound = await bindDataset(projectId, datasetId, versionId, target); const draft = { ...chosenExperiment, parameters: resolveConfig(chosenExperiment, target).provenance }; await commitConfiguration(applyParameter(draft, 'dataPath', bound.path, 'Pinned complete Data Hub version ' + versionId), bound.files); setMessage('Pinned complete data copied. Set feature, target and class order in Configuration before a full run.'); }); }} />
-        {conflicts.length > 0 && <div className="space-y-3 border rounded border-amber-500/40 p-4"><h3 className="text-sm font-semibold">Edited file conflicts</h3>{conflicts.map(conflict => <details key={conflict.path}><summary className="text-xs">{conflict.path}</summary><div className="grid md:grid-cols-2 gap-2"><pre className="text-xs whitespace-pre-wrap max-h-48 overflow-auto">{conflict.current}</pre><pre className="text-xs whitespace-pre-wrap max-h-48 overflow-auto">{conflict.generated}</pre></div><select aria-label={'Decision for ' + conflict.path} value={decisions[conflict.path] ?? ''} onChange={e => setDecisions(d => ({ ...d, [conflict.path]: e.target.value as 'keep' | 'replace' }))} className="text-xs bg-studio-panel p-2"><option value="">Choose…</option><option value="keep">Keep edited file</option><option value="replace">Replace with generated file</option></select></details>)}<Button size="sm" disabled={busy || conflicts.some(c => !decisions[c.path])} onClick={() => action(async () => { if (stagedGeneration) await publishGeneration(stagedGeneration, spec, generation ?? undefined, decisions); setConflicts([]); setStagedGeneration(null); })}>Save reviewed files</Button></div>}
-        {generation && <div className="rounded-lg border border-studio-border p-4 space-y-3"><p className="text-sm flex gap-2 items-center"><CheckCircle2 className="h-4 w-4 text-primary" />{generation.target} project · {generation.validation.replaceAll('_', ' ')} · {Object.keys(generation.files).length} files</p>{generation.diagnostic && <p role="alert" className="text-xs text-amber-500">{generation.diagnostic}</p>}<p className="text-xs text-muted-foreground">Smoke tests use synthetic data and preserve the architecture. Paper results require a full run with the paper dataset and protocol.</p>
-          <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => requestOpenView({ view: 'code' })}>Open Code</Button><Button size="sm" variant="outline" disabled={busy} onClick={() => action(async () => download(await exportResearchArchive(spec, generation, includeSources), 'research-project.zip'))}><Download className="h-3 w-3 mr-1" />Export ZIP</Button><label className="text-xs flex items-center gap-1"><input type="checkbox" checked={includeSources} onChange={e => setIncludeSources(e.target.checked)} />Include PDFs</label></div>
-          {generation.target === 'tfjs' ? <div className="space-y-3"><label className="text-xs block">Bind full dataset (JSON array of rows)<input type="file" accept=".json" disabled={busy} className="block text-xs mt-1" onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void action(async () => { if (file.size > 16 * 1024 * 1024) throw new Error('Dataset exceeds 16 MiB.'); const rows = JSON.parse(await file.text()); if (!Array.isArray(rows) || rows.some(row => !row || typeof row !== 'object' || Array.isArray(row))) throw new Error('Expected an array of row objects.'); if (!rows.length || rows.length > 100000) throw new Error('Bind between 1 and 100,000 complete rows.'); const content = JSON.stringify(rows); if (new TextEncoder().encode(content).length > 16 * 1024 * 1024) throw new Error('Portable rows exceed 16 MiB.'); const { sha256 } = await import('@/lib/research/hash'); const path = 'data/bound-' + (await sha256(content)).slice(0, 16) + '.json'; const draft = { ...chosenExperiment, parameters: resolveConfig(chosenExperiment, target).provenance }; await commitConfiguration(applyParameter(draft, 'dataPath', path, 'Bound complete uploaded JSON dataset'), { [path]: content }); setMessage('Full dataset saved: ' + rows.length + ' rows; configure features, target and class order before running.'); }); }} /></label><div className="flex gap-2">{(['smoke', 'full'] as const).map(mode => <Button key={mode} size="sm" disabled={busy} onClick={() => action(async signal => { const run = await runBrowser(generation, spec, mode, signal, row => setMessage(row.split + ' loss ' + row.value.toPrecision(5) + ' · epoch ' + row.epoch)); enqueueFigures(projectId, spec.sessionId, run.id); setStage('Results'); setMessage('Training and evaluation completed. Measured figure publication is queued.'); })}><Play className="h-3 w-3 mr-1" />Run {mode}</Button>)}</div></div> : <div className="text-xs space-y-2"><p>Use the connected Python runtime or export and run the commands below in an isolated environment.</p><pre className="bg-studio-panel p-3 rounded overflow-auto">python -m pip install -r requirements.txt{'\n'}python train.py --config configs/smoke.json --run-id smoke{'\n'}python evaluate.py --run-id smoke --split test{'\n'}python plot_results.py --run-id smoke</pre><Button variant="outline" size="sm" onClick={() => setRuntimeOpen(true)}>Open runtime controls</Button><p>Runtime: {remoteStatus}. Running sends this frozen project to the connected Python kernel and executes its code in an isolated run folder.</p><div className="flex flex-wrap gap-2">{(['smoke', 'full'] as const).map(mode => <Button key={mode} size="sm" disabled={busy || remoteStatus !== 'ready'} onClick={() => action(async signal => { const { runNative } = await import('@/lib/research/execution/native'); const run = await runNative(generation, spec, mode, signal, setMessage); if (run.status === 'completed') enqueueFigures(projectId, spec.sessionId, run.id); setStage('Results'); })}><Play className="h-3 w-3 mr-1" />Run native {mode}</Button>)}</div></div>}
-          </div>}
-        <label className="text-xs text-primary cursor-pointer underline">Import completed run.json<input type="file" accept=".json" className="sr-only" onChange={e => { const file = e.target.files?.[0]; if (file) void action(async () => { if (file.size > 16 * 1024 * 1024) throw new Error('Run exceeds 16 MiB.'); const data = JSON.parse(await file.text()); const imported = runSchema.parse({ ...data, projectId, sessionId: spec.sessionId, generationId: generation?.id ?? data.generationId }); if (imported.specHash !== spec.hash) throw new Error('Run was produced from a different specification.'); await saveRun(imported); enqueueFigures(projectId, spec.sessionId, imported.id); setStage('Results'); }); }} /></label>
-      </section>}
-      {stage === 'Results' && spec && <section className="space-y-4"><div className="flex justify-between items-center"><h2 className="font-semibold">Measured results</h2><Button size="sm" onClick={() => requestOpenView({ view: 'dashboard' })}>Open Dashboard</Button></div>{runs.length === 0 && <p className="text-sm text-muted-foreground">Run or import an evaluated experiment to populate its figure intents.</p>}{runs.map(run => <article key={run.id} className="rounded-lg border border-studio-border p-4 space-y-3"><p className="text-sm font-medium">{run.id} · {run.mode} · {run.status}</p><p className="text-xs text-muted-foreground">{run.runtime} · {new Date(run.startedAt).toLocaleString()}</p>{run.metrics.map(measurement => <p key={measurement.metric.name} className="text-xs">{measurement.metric.name}: <strong>{measurement.value.toPrecision(5)}</strong> {measurement.metric.unit} · {measurement.metric.split} · {measurement.metric.averaging}</p>)}{run.diagnostic && <p className="text-xs text-destructive">{run.diagnostic}</p>}<details className="text-xs"><summary>Validation and frozen configuration</summary>{run.checks.map(check => <p key={check.name}>{check.passed ? '✓' : '✕'} {check.name}: {check.detail}</p>)}<pre className="whitespace-pre-wrap">{JSON.stringify(run.config, null, 2)}</pre><p className="break-all">spec {run.specHash} · config {run.configHash} · code {run.codeHash} · data {run.dataHash}</p></details>{spec.figures.filter(f => f.included).map(figure => { const data = figureMeasurements(figure, run); return <p key={figure.id} className="text-xs">{figure.label} {figure.title} · {data.status}{data.status !== 'ready' ? ': ' + data.reason : ''}</p>; })}<div className="flex gap-2"><Button size="sm" variant="outline" onClick={() => download(JSON.stringify(run, null, 2), run.id + '.json')}>Export run</Button>{run.runtime === 'native-pytorch' && run.status === 'running' && generation && <Button size="sm" disabled={busy || remoteStatus !== 'ready'} onClick={() => action(async signal => { await continueNative(run, signal); })}>Resume next segment</Button>}{run.runtime.startsWith('native-') && run.status === 'execution_unknown' && generation && <Button size="sm" disabled={busy || remoteStatus !== 'ready'} onClick={() => action(async signal => { await continueNative(run, signal, true); setMessage('Verified existing remote artifacts. No training was started.'); })}>Reconcile remote run</Button>}<Button size="sm" variant="outline" disabled={busy || run.status !== 'completed'} onClick={() => action(async () => { await publishRunFigures(spec, run); setMessage('Result publication reconciled. Existing widgets retain their edits.'); })}>Reconcile figures</Button><Button size="sm" variant="outline" disabled={busy || run.status !== 'completed'} onClick={() => action(async () => { const { restoreRunFigures } = await import('@/lib/research/figures/coordinator'); await restoreRunFigures(spec, run); setMessage('Deleted generated figures restored. Existing edits retained.'); })}>Restore deleted figures</Button></div></article>)}
-        <h3 className="text-sm font-semibold">Paper figure intents</h3><p className="text-xs text-muted-foreground">Excluding a figure affects future publication. Existing run pages retain their recorded history.</p>{spec.figures.map(figure => <article key={figure.id} className="p-3 border border-studio-border rounded text-xs flex flex-wrap gap-2"><input aria-label={'Include ' + figure.title} type="checkbox" checked={figure.included} disabled={busy} onChange={e => { const included = e.target.checked; void action(async () => { if (!session) return; const accepted = await saveSpec({ ...spec, id: newId('spec'), hash: '', revision: spec.revision + 1, createdAt: Date.now(), figures: spec.figures.map(f => f.id === figure.id ? { ...f, included } : f) }); await updateSession(await getSession(session.id), { latestSpecId: accepted.id }); }); }} /><div className="flex-1"><strong>{figure.label} {figure.title}</strong><p>{figure.kind} · {figure.supported ? 'supported intent' : 'unsupported'} · {figure.metric.split}, {figure.metric.unit}, {figure.metric.averaging}</p><p className="text-muted-foreground">{figure.caption}</p>{figure.diagnostic && <p>{figure.diagnostic}</p>}</div><button className="text-primary underline" onClick={() => setEvidence(figure.evidence)}>Evidence</button><FigureEditor key={spec.id + figure.id} figure={figure} experiments={spec.experiments} busy={busy} onSave={corrected => { void action(async () => { if (!session) return; const accepted = await saveSpec({ ...spec, id: newId('spec'), hash: '', revision: spec.revision + 1, createdAt: Date.now(), figures: spec.figures.map(f => f.id === corrected.id ? corrected : f) }); await updateSession(await getSession(session.id), { latestSpecId: accepted.id }); }); }} />{figure.reported.map((reported, index) => <p key={index} className="w-full text-muted-foreground">Paper reported: {reported.method} = {reported.value} {figure.metric.unit}. Protocol comparability with this run has not been established. <button className="underline text-primary" onClick={() => setEvidence(reported.evidence)}>Source</button></p>)}</article>)}
-      </section>}
-      {evidence.length > 0 && <EvidencePanel documents={documents} evidence={evidence} onClose={() => setEvidence([])} />}
-      <RemoteRuntimeDialog open={runtimeOpen} onOpenChange={setRuntimeOpen} />
-    </main>
-  </div>;
+  if (!projectId) return <NoProject onOpenProjects={() => requestOpenView({ view: "projects" })} />;
+  return <ResearchWorkspace projectId={projectId} />;
+}
+
+/** A new request remounts the reader, so it opens on that request's first cited span. */
+function readerKey(request: ReaderRequest): string {
+  return request.kind === "document"
+    ? `document:${request.documentId}`
+    : `evidence:${request.label}:${request.refs.map((ref) => `${ref.documentId}/${ref.blockId}/${ref.start}`).join(",")}`;
+}
+
+function ResearchWorkspace({ projectId }: { projectId: string }) {
+  const r = useResearch(projectId);
+  const specInput = useRef<HTMLInputElement>(null);
+  const archiveInput = useRef<HTMLInputElement>(null);
+  const importSpec = () => specInput.current?.click();
+  const importArchive = () => archiveInput.current?.click();
+  const { stage, session, spec } = r;
+  // Without a specification only Sources has anything to show.
+  const shown = spec ? stage : "Sources";
+
+  return (
+    <div className="hub-surface relative flex h-full min-h-0 flex-col overflow-hidden text-foreground">
+      {/* One picker each, shared by the header menu and the start screen. */}
+      <input
+        ref={specInput}
+        type="file"
+        accept=".json"
+        aria-label="Import specification JSON"
+        tabIndex={-1}
+        className="sr-only"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (file) void r.importSpecFile(file);
+        }}
+      />
+      <input
+        ref={archiveInput}
+        type="file"
+        accept=".zip"
+        aria-label="Import Research ZIP"
+        tabIndex={-1}
+        className="sr-only"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (file) void r.importArchive(file);
+        }}
+      />
+
+      <Header r={r} onImportSpec={importSpec} onImportArchive={importArchive} />
+      {session && <StageRail r={r} />}
+      <Notices r={r} />
+
+      <div className="relative flex min-h-0 flex-1">
+        {/* A container, so the stages lay out by the width they have — narrower while the reader is docked. */}
+        <main aria-label="Research" className={cn("@container min-w-0 flex-1 overflow-y-auto", !session && "flex flex-col")}>
+          {!r.loaded ? (
+            <LoadingMessage>Loading research…</LoadingMessage>
+          ) : !session ? (
+            <StartScreen r={r} onImportSpec={importSpec} onImportArchive={importArchive} />
+          ) : shown === "Sources" ? (
+            <SourcesStage r={r} />
+          ) : shown === "Review" ? (
+            <ReviewStage r={r} />
+          ) : shown === "Configuration" ? (
+            <ConfigurationStage r={r} />
+          ) : shown === "Generate & run" ? (
+            <GenerateStage r={r} />
+          ) : (
+            <ResultsStage r={r} />
+          )}
+        </main>
+        {r.reader && <EvidenceReader key={readerKey(r.reader)} request={r.reader} documents={r.documents} onClose={r.closeReader} />}
+      </div>
+
+      <ActivityBar r={r} />
+      <RemoteRuntimeDialog open={r.runtimeOpen} onOpenChange={r.setRuntimeOpen} />
+    </div>
+  );
 }

@@ -11,40 +11,39 @@ const failures = [];
 page.on('pageerror', error => failures.push(error.message));
 page.on('console', message => { if(message.type() === 'error') console.log('Browser console: '+message.text()); });
 page.on('requestfailed', request => console.log('Request failed: '+request.url()+' '+request.failure()?.errorText));
+// The Research view's own region and its stage rail; other Studio views stay mounted beside it.
+const research = page.locator('main[aria-label="Research"]');
+const stage = name => page.getByRole('navigation', { name: 'Research stages' }).getByRole('button', { name, exact: true });
 try {
   await page.goto(process.env.RESEARCH_TEST_URL ?? 'http://localhost:3000/studio');
   await page.getByRole('button', { name: 'New Project', exact: true }).click();
   await page.getByRole('button', { name: 'From research papers', exact: true }).click();
   await page.getByRole('heading', { name: 'Research', exact: true }).waitFor({ timeout: 30000 });
-  await page.locator('input[type=file][accept=".json"]').first().setInputFiles('public/samples/research/tutorial-spec.json');
+  await page.getByLabel('Import specification JSON', { exact: true }).setInputFiles('public/samples/research/tutorial-spec.json');
   await page.getByRole('heading', { name: 'Research tutorial (CC0)', exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Generate & run', exact: true }).click();
   await page.getByLabel('Target', { exact: true }).selectOption('tfjs');
-  await page.getByRole('button', { name: 'Configuration', exact: true }).click();
+  await stage('Configuration').click();
   await page.getByLabel('Learning rate', { exact: true }).fill('0.007');
   await page.getByLabel('Optimizer', { exact: true }).selectOption('sgd');
   await page.getByRole('button', { name: 'Apply configuration and regenerate', exact: true }).click();
   await page.getByRole('heading', { name: 'Edited file conflicts', exact: true }).waitFor({ timeout: 30000 });
   // Empty-project README has an explicit conflict; review replacement instead of silently overwriting.
-  for (const detail of await page.locator('details').filter({ has: page.locator('select[aria-label^="Decision for"]') }).all()) {
-    await detail.locator('summary').click();
-    await detail.locator('select').selectOption('replace');
-  }
-  if (await page.getByRole('button', { name: 'Save reviewed files' }).count()) await page.getByRole('button', { name: 'Save reviewed files' }).click();
+  for (const decision of await page.getByRole('radiogroup', { name: /^Decision for / }).all()) await decision.getByRole('radio', { name: 'Replace with generated file', exact: true }).click();
+  await page.getByRole('button', { name: 'Save reviewed files', exact: true }).click();
   await page.getByRole('button', { name: 'Run smoke', exact: true }).waitFor({ timeout: 30000 });
   await page.reload();
   await page.getByRole('button', { name: 'Research', exact: true }).click();
-  await page.getByRole('button', { name: 'Configuration', exact: true }).click();
+  await stage('Configuration').click();
   await page.getByLabel('Learning rate', { exact: true }).waitFor();
   if (await page.getByLabel('Learning rate', { exact: true }).inputValue() !== '0.007') throw new Error('Applied learning rate was not restored.');
   if (await page.getByLabel('Optimizer', { exact: true }).inputValue() !== 'sgd') throw new Error('Applied optimizer was not restored.');
-  await page.getByRole('button', { name: 'Generate & run', exact: true }).click();
+  await stage('Generate & run').click();
   await page.getByRole('button', { name: 'Run smoke', exact: true }).click();
   await page.getByRole('heading', { name: 'Measured results', exact: true }).waitFor({ timeout: 60000 });
-  const resultText = await page.locator('main').innerText();
-  if (!resultText.includes('completed') || !resultText.includes('accuracy')) throw new Error('Real smoke run results were not displayed.');
+  await page.getByRole('article', { name: /^Run run-/ }).getByText('Completed', { exact: true }).waitFor();
+  if (!(await research.innerText()).includes('accuracy')) throw new Error('Real smoke run results were not displayed.');
   await page.getByText('Validation and frozen configuration', { exact: true }).click();
-  if(!(await page.locator('main').innerText()).includes('"learningRate": 0.007')) throw new Error('The runner did not record the applied configuration.');
+  if(!(await research.innerText()).includes('"learningRate": 0.007')) throw new Error('The runner did not record the applied configuration.');
   await page.screenshot({ path: '.research-validation/research-results.png' });
   await page.getByRole('button', { name: 'Open Dashboard', exact: true }).click();
   await page.locator('iframe[title="D3 Visualization"]').first().waitFor();

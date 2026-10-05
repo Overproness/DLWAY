@@ -1,0 +1,768 @@
+"use client";
+
+// State and actions of the Research workspace. The screens render what this returns and call its
+// actions; the work itself stays in lib/research. One action runs at a time — each is wrapped by
+// `action`, which owns the busy flag, the abort signal behind Cancel, the error line and the
+// refresh that follows. Saved state (sessions, sources, specification revisions, generations,
+// runs) is re-read from IndexedDB on every "research changed" event, so the screens also follow
+// work finished by a background job or another view.
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getAISettings } from "@/lib/account-store";
+import { researchUsage } from "@/lib/ai/client";
+import { PROVIDERS } from "@/lib/ai/providers/registry";
+import { useJobStore } from "@/lib/jobs/jobStore";
+import { cancelJob, retryJob } from "@/lib/jobs/runner";
+import type { Job } from "@/lib/jobs/types";
+import { acceptExternalConfig, applyParameter, resolveConfig } from "@/lib/research/config/resolve";
+import { runBrowser } from "@/lib/research/execution/browser";
+import { figurePublication, publishRunFigures, type FigurePublication } from "@/lib/research/figures/coordinator";
+import { compileProject } from "@/lib/research/generation/compile";
+import { currentProjectFiles, publishGeneration, recoverPublication } from "@/lib/research/generation/publish";
+import { mergeGeneratedFiles, type FileConflict } from "@/lib/research/generation/regenerate";
+import { newId } from "@/lib/research/hash";
+import { downloadArxiv } from "@/lib/research/ingestion/arxiv";
+import { ingestFiles, type IngestOutcome } from "@/lib/research/ingestion/files";
+import { exportResearchArchive } from "@/lib/research/portability/archive";
+import { importSpec } from "@/lib/research/portability/spec";
+import { selectSourceCandidate } from "@/lib/research/reconciliation/merge";
+import {
+  RESEARCH_CHANGED,
+  createSession,
+  getSession,
+  getSpec,
+  listDocuments,
+  listGenerations,
+  listRuns,
+  listSessions,
+  listSpecs,
+  recoverInterruptedRuns,
+  saveRun,
+  saveSpec,
+  updateSession,
+} from "@/lib/research/repository";
+import { runSchema } from "@/lib/research/schemas";
+import type {
+  CandidateFact,
+  EvidenceRef,
+  Experiment,
+  FigureSpec,
+  GenerationManifest,
+  GenerationTarget,
+  PaperAssignment,
+  PaperDocument,
+  ResearchRun,
+  ResearchSession,
+  ResearchSpec,
+} from "@/lib/research/types";
+import { enqueueAnalysis, enqueueFigures, registerResearchJobs } from "@/lib/research/workflow";
+import { useRemoteRuntimeStore } from "@/lib/runtime/remoteRuntimeStore";
+import { requestOpenView } from "@/lib/studioNavigation";
+import { targetSupports, type Stage } from "./labels";
+
+export type Observation = ResearchRun["history"][number];
+export type RunMode = ResearchRun["mode"];
+export type Conflict = ResearchSpec["conflicts"][number];
+export type AssignableRole = "primary" | "supplement" | "reference";
+
+/** What the evidence reader shows: the source spans behind one claim, or a whole source's text. */
+export type ReaderRequest =
+  | { kind: "evidence"; refs: EvidenceRef[]; label: string }
+  | { kind: "document"; documentId: string; label: string };
+
+/** A generation that touches files edited since the last one; published once each has a decision. */
+export interface StagedGeneration {
+  generation: GenerationManifest;
+  spec: ResearchSpec;
+  conflicts: FileConflict[];
+}
+
+/** Metric observations of the run in progress, for the live curve. */
+export interface LiveRun {
+  mode: RunMode;
+  where: "browser" | "native";
+  rows: Observation[];
+}
+
+export interface ProviderSummary {
+  label: string;
+  model: string;
+  /** A model and a credential are both present. */
+  ready: boolean;
+  /** A currency ceiling is set; Research cannot price requests and refuses to send them. */
+  currencyBudget: boolean;
+}
+
+export interface UsageSummary {
+  requests: number;
+  tokens: number;
+  maxRequests: number;
+  maxTokens: number;
+}
+
+function readProvider(): ProviderSummary {
+  const settings = getAISettings();
+  return {
+    label: PROVIDERS[settings.provider]?.label ?? settings.provider,
+    model: settings.model,
+    ready: Boolean(settings.apiKey && settings.model),
+    currencyBudget: settings.costTracking.dailyBudget !== null || settings.costTracking.monthlyBudget !== null,
+  };
+}
+
+function download(bytes: Uint8Array | string, name: string) {
+  const blob = new Blob([typeof bytes === "string" ? bytes : new Uint8Array(bytes).buffer]);
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = name;
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Supplements belong to the one included primary paper. Linking them here, on every change,
+ *  keeps the association independent of the order in which roles were assigned. */
+function linkSupplements(assignments: PaperAssignment[]): PaperAssignment[] {
+  const primaries = assignments.filter((a) => a.included && a.role === "primary");
+  const primaryId = primaries.length === 1 ? primaries[0].documentId : null;
+  return assignments.map((a) => {
+    if (a.role !== "supplement") return { ...a, parentId: null };
+    const stillPrimary = assignments.some((p) => p.role === "primary" && p.documentId === a.parentId);
+    return { ...a, parentId: primaryId ?? (stillPrimary ? a.parentId : null) };
+  });
+}
+
+/** Where to land when a session is opened: the furthest stage that has something to show. */
+function resumeStage(spec: ResearchSpec | null, generation: GenerationManifest | null, runs: ResearchRun[]): Stage {
+  if (!spec) return "Sources";
+  if (spec.conflicts.some((conflict) => !conflict.resolvedAt)) return "Review";
+  if (runs.length) return "Results";
+  return generation ? "Generate & run" : "Review";
+}
+
+function isObservation(value: unknown): value is Observation {
+  if (!value || typeof value !== "object") return false;
+  const row = value as Record<string, unknown>;
+  return typeof row.epoch === "number" && typeof row.value === "number" && typeof row.split === "string" && typeof row.metric === "string";
+}
+
+function describeObservation(row: Observation): string {
+  return `${row.split} ${row.metric} ${row.value.toPrecision(5)} · epoch ${row.epoch}`;
+}
+
+export function useResearch(projectId: string) {
+  const [loaded, setLoaded] = useState(false);
+  const [sessions, setSessions] = useState<ResearchSession[]>([]);
+  const [session, setSession] = useState<ResearchSession | null>(null);
+  const [documents, setDocuments] = useState<PaperDocument[]>([]);
+  const [spec, setSpec] = useState<ResearchSpec | null>(null);
+  const [generation, setGeneration] = useState<GenerationManifest | null>(null);
+  const [pendingPublications, setPendingPublications] = useState<GenerationManifest[]>([]);
+  const [runs, setRuns] = useState<ResearchRun[]>([]);
+  const [publications, setPublications] = useState<Record<string, FigurePublication>>({});
+  const [usage, setUsage] = useState<UsageSummary | null>(null);
+  const [provider, setProvider] = useState<ProviderSummary>(readProvider);
+
+  const [stage, setStage] = useState<Stage>("Sources");
+  const [preferredTarget, setPreferredTarget] = useState<GenerationTarget>("pytorch");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [reader, setReader] = useState<ReaderRequest | null>(null);
+  const [staged, setStaged] = useState<StagedGeneration | null>(null);
+  const [decisions, setDecisions] = useState<Record<string, "keep" | "replace">>({});
+  const [includeSources, setIncludeSources] = useState(false);
+  const [runtimeOpen, setRuntimeOpen] = useState(false);
+  const [outcomes, setOutcomes] = useState<IngestOutcome[]>([]);
+  const [live, setLive] = useState<LiveRun | null>(null);
+  const [runFocus, setRunFocus] = useState<string | null>(null);
+
+  const controller = useRef<AbortController | null>(null);
+  const selectedId = useRef<string | null>(null);
+  const restoredTargetGeneration = useRef<string | null>(null);
+  const refreshSeq = useRef(0);
+  const resume = useRef(true);
+  const running = useRef(false);
+  const liveRows = useRef<Observation[]>([]);
+  const liveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const readerTrigger = useRef<HTMLElement | null>(null);
+
+  const jobs = useJobStore((state) => state.jobs);
+  const remoteStatus = useRemoteRuntimeStore((state) => state.status);
+  const activeJob: Job | undefined = Object.values(jobs).find(
+    (job) =>
+      job.projectId === projectId &&
+      ["queued", "running"].includes(job.state) &&
+      (job.input as { sessionId?: string })?.sessionId === session?.id,
+  );
+
+  const refresh = useCallback(async () => {
+    const sequence = ++refreshSeq.current;
+    const available = await listSessions(projectId);
+    const selected = available.find((s) => s.id === selectedId.current) ?? available[0] ?? null;
+    selectedId.current = selected?.id ?? null;
+    const allDocuments = await listDocuments(projectId);
+    const latestSpec = selected?.latestSpecId ? await getSpec(selected.latestSpecId) : null;
+    const generations = (await listGenerations(projectId))
+      .filter((g) => g.sessionId === selected?.id)
+      .sort((a, b) => b.createdAt - a.createdAt);
+    const committed = generations.find((g) => g.status === "committed") ?? null;
+    const sessionRuns = (await listRuns(projectId))
+      .filter((run) => run.sessionId === selected?.id)
+      .sort((a, b) => b.startedAt - a.startedAt);
+    const published = await Promise.all(sessionRuns.map(async (run) => [run.id, await figurePublication(projectId, run.id)] as const));
+    const used = selected ? await researchUsage(selected.id) : null;
+    // A newer refresh is already reading; let it be the one that lands.
+    if (sequence !== refreshSeq.current) return;
+
+    setSessions(available);
+    setSession(selected);
+    setDocuments(allDocuments);
+    setSpec(latestSpec);
+    setGeneration(committed);
+    setPendingPublications(generations.filter((g) => g.status !== "committed" && g.createdAt > (committed?.createdAt ?? 0)));
+    if (committed && restoredTargetGeneration.current !== committed.id) {
+      restoredTargetGeneration.current = committed.id;
+      setPreferredTarget(committed.target);
+    }
+    setRuns(sessionRuns);
+    setPublications(Object.fromEntries(published.filter((entry): entry is readonly [string, FigurePublication] => !!entry[1])));
+    setUsage(used);
+    if (resume.current) {
+      resume.current = false;
+      setStage(resumeStage(latestSpec, committed, sessionRuns));
+    }
+    setLoaded(true);
+  }, [projectId]);
+
+  useEffect(() => {
+    registerResearchJobs();
+    const fail = (e: unknown) => setError(e instanceof Error ? e.message : "Research could not be loaded.");
+    // Saved state is restored after mounting; a run left "running" by a closed tab is settled first.
+    void recoverInterruptedRuns(projectId).catch(fail).then(refresh).catch(fail);
+    const changed = (event: Event) => {
+      if ((event as CustomEvent).detail?.projectId === projectId) void refresh().catch(fail);
+    };
+    const providerChanged = () => setProvider(readProvider());
+    window.addEventListener(RESEARCH_CHANGED, changed);
+    window.addEventListener("studio:aiSettingsChanged", providerChanged);
+    return () => {
+      window.removeEventListener(RESEARCH_CHANGED, changed);
+      window.removeEventListener("studio:aiSettingsChanged", providerChanged);
+      controller.current?.abort();
+      if (liveTimer.current) clearTimeout(liveTimer.current);
+    };
+  }, [projectId, refresh]);
+
+  /** Runs one piece of work at a time. Resolves true when it finished without an error. */
+  const action = async (work: (signal: AbortSignal) => Promise<void>): Promise<boolean> => {
+    if (running.current) return false;
+    running.current = true;
+    // An explicit action decides where the workspace goes next; do not also resume a stage.
+    resume.current = false;
+    setBusy(true);
+    setError("");
+    // The bar reports this action from here on, not the outcome of the previous one.
+    setMessage("");
+    const abort = new AbortController();
+    controller.current = abort;
+    try {
+      await work(abort.signal);
+      await refresh();
+      return true;
+    } catch (e) {
+      if (abort.signal.aborted) setMessage("Cancelled.");
+      else setError(e instanceof Error ? e.message : "Research action failed.");
+      await refresh().catch(() => {});
+      return false;
+    } finally {
+      controller.current = null;
+      running.current = false;
+      setBusy(false);
+    }
+  };
+
+  const chosenExperiment = spec?.experiments.find((e) => e.id === session?.selectedExperimentId) ?? spec?.experiments[0];
+  // The selected target can only compile experiments of its own family; after switching to an
+  // experiment of the other family, the one target that can is used instead.
+  const target: GenerationTarget =
+    chosenExperiment && !targetSupports(preferredTarget, chosenExperiment.task)
+      ? chosenExperiment.task === "classical_classification"
+        ? "sklearn"
+        : "pytorch"
+      : preferredTarget;
+
+  /** Opens the evidence reader and remembers what opened it, so closing returns focus there. */
+  const openReader = (request: ReaderRequest) => {
+    readerTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setReader(request);
+  };
+
+  // ── Live metric observations ──────────────────────────────────────────────
+
+  const startLive = (mode: RunMode, where: LiveRun["where"], seed: Observation[] = []) => {
+    liveRows.current = [...seed];
+    setLive({ mode, where, rows: liveRows.current.slice() });
+  };
+  const observe = (row: Observation) => {
+    liveRows.current.push(row);
+    // Coalesced: a fast run reports many observations between two paints.
+    if (liveTimer.current) return;
+    liveTimer.current = setTimeout(() => {
+      liveTimer.current = null;
+      const rows = liveRows.current.slice();
+      setLive((current) => (current ? { ...current, rows } : current));
+      const last = rows.at(-1);
+      if (last) setMessage(describeObservation(last));
+    }, 120);
+  };
+  const stopLive = () => {
+    if (liveTimer.current) clearTimeout(liveTimer.current);
+    liveTimer.current = null;
+    setLive(null);
+  };
+  /** The native runner reports either a metric observation as JSON or an event name. */
+  const reportNative = (text: string) => {
+    try {
+      const value: unknown = JSON.parse(text);
+      if (isObservation(value)) return observe(value);
+    } catch {
+      // An event name, not an observation.
+    }
+    setMessage(text);
+  };
+
+  // ── Generation ────────────────────────────────────────────────────────────
+
+  const publish = async (next: GenerationManifest, accepted: ResearchSpec) => {
+    const merged = mergeGeneratedFiles(generation?.baseline ?? {}, currentProjectFiles(next.projectId), next.files);
+    if (merged.conflicts.length) {
+      setStaged({ generation: next, spec: accepted, conflicts: merged.conflicts });
+      setDecisions({});
+      setMessage("Review each edited file before publication.");
+      setStage("Generate & run");
+      return;
+    }
+    await publishGeneration(next, accepted, generation ?? undefined);
+    setStaged(null);
+    setMessage("Project files saved. Static validation passed; execution has not run.");
+    setStage("Generate & run");
+  };
+
+  const commitConfiguration = async (experiment: Experiment, extraFiles: Record<string, string> = {}) => {
+    if (!spec || !session) return;
+    const accepted = await saveSpec({
+      ...spec,
+      id: newId("spec"),
+      revision: spec.revision + 1,
+      hash: "",
+      createdAt: Date.now(),
+      experiments: spec.experiments.map((e) => (e.id === experiment.id ? experiment : e)),
+      conflicts: spec.conflicts.map((c) =>
+        c.experimentId === experiment.id && experiment.parameters[c.path]?.origin === "user-override"
+          ? { ...c, userValue: experiment.parameters[c.path].effectiveValue, resolvedAt: Date.now(), reason: "Explicit configuration override" }
+          : c.experimentId === experiment.id && experiment.parameters[c.path]?.status === "conflict"
+            ? { ...c, selectedCandidateId: null, resolvedAt: null, reason: "Reset restored competing reported values. Select a source or override explicitly." }
+            : c,
+      ),
+    });
+    await updateSession(await getSession(session.id), { latestSpecId: accepted.id, state: "spec_ready" });
+    setSpec(accepted);
+    const compiled = await compileProject(accepted, experiment.id, target, currentProjectFiles(accepted.projectId));
+    if (Object.keys(extraFiles).length) {
+      const { sha256 } = await import("@/lib/research/hash");
+      compiled.files = { ...compiled.files, ...extraFiles };
+      compiled.baseline = { ...compiled.files };
+      compiled.hashes = Object.fromEntries(
+        await Promise.all(Object.entries(compiled.files).map(async ([path, content]) => [path, await sha256(content)])),
+      );
+    }
+    await publish(compiled, accepted);
+  };
+
+  /** Saves a new specification revision that differs only in its figure intents. */
+  const reviseFigures = async (figures: FigureSpec[]) => {
+    if (!spec || !session) return;
+    const accepted = await saveSpec({ ...spec, id: newId("spec"), hash: "", revision: spec.revision + 1, createdAt: Date.now(), figures });
+    await updateSession(await getSession(session.id), { latestSpecId: accepted.id });
+  };
+
+  const continueNative = async (run: ResearchRun, signal: AbortSignal, reconcileOnly = false) => {
+    const frozenGeneration = (await listGenerations(run.projectId)).find((item) => item.id === run.generationId);
+    const frozenSpec = (await listSpecs(run.projectId)).find((item) => item.hash === run.specHash);
+    if (!frozenGeneration || !frozenSpec) throw new Error("The original run snapshot is unavailable. Restore its Research archive before continuing.");
+    const { runNative } = await import("@/lib/research/execution/native");
+    const next = await runNative(frozenGeneration, frozenSpec, run.mode, signal, reportNative, run, reconcileOnly);
+    if (next.status === "completed") enqueueFigures(run.projectId, run.sessionId, next.id);
+  };
+
+  const changeAssignments = (change: (assignments: PaperAssignment[]) => PaperAssignment[]) => {
+    if (!session) return;
+    const assignments = linkSupplements(change(session.assignments));
+    setSession({ ...session, assignments });
+    void action(async () => {
+      await updateSession(await getSession(session.id), { assignments, latestSpecId: null, state: "draft" });
+    });
+  };
+
+  return {
+    projectId,
+    loaded,
+    sessions,
+    session,
+    documents,
+    spec,
+    generation,
+    pendingPublications,
+    runs,
+    publications,
+    usage,
+    provider,
+    jobs,
+    activeJob,
+    remoteStatus,
+    chosenExperiment,
+    target,
+
+    stage,
+    setStage,
+    busy,
+    message,
+    error,
+    reader,
+    staged,
+    decisions,
+    includeSources,
+    setIncludeSources,
+    runtimeOpen,
+    setRuntimeOpen,
+    outcomes,
+    live,
+    runFocus,
+    setRunFocus,
+
+    dismissError: () => setError(""),
+    dismissMessage: () => setMessage(""),
+    dismissOutcomes: () => setOutcomes([]),
+    closeReader: () => {
+      setReader(null);
+      readerTrigger.current?.focus();
+      readerTrigger.current = null;
+    },
+    showEvidence: (refs: EvidenceRef[], label: string) => {
+      if (refs.length) openReader({ kind: "evidence", refs, label });
+    },
+    inspectDocument: (source: PaperDocument) => openReader({ kind: "document", documentId: source.id, label: source.title }),
+    openProviderSettings: () => requestOpenView({ view: "settings" }),
+    openCode: () => requestOpenView({ view: "code" }),
+    openDashboard: () => requestOpenView({ view: "dashboard" }),
+    openProjects: () => requestOpenView({ view: "projects" }),
+
+    cancel: () => {
+      controller.current?.abort();
+      if (activeJob) cancelJob(activeJob.id);
+    },
+
+    // ── Sessions ────────────────────────────────────────────────────────────
+
+    selectSession: (id: string) => {
+      if (id === session?.id) return;
+      selectedId.current = id;
+      resume.current = true;
+      setReader(null);
+      setStaged(null);
+      setDecisions({});
+      setOutcomes([]);
+      setRunFocus(null);
+      setMessage("");
+      setError("");
+      void refresh().catch((e) => setError(e instanceof Error ? e.message : "Research session could not be opened."));
+    },
+    newSession: () =>
+      action(async () => {
+        const created = await createSession(projectId);
+        selectedId.current = created.id;
+        setReader(null);
+        setStaged(null);
+        setOutcomes([]);
+        setRunFocus(null);
+        setMessage("");
+        setStage("Sources");
+      }),
+    renameSession: (value: string) => {
+      const title = value.trim();
+      if (!session || !title || title === session.title) return;
+      void action(async () => {
+        await updateSession(await getSession(session.id), { title });
+      });
+    },
+
+    // ── Sources ─────────────────────────────────────────────────────────────
+
+    addFiles: (files: File[]) => {
+      if (!session || !files.length) return;
+      void action(async (signal) => {
+        const result = await ingestFiles(session, files, {
+          signal,
+          onProgress: (filename, page, total) => setMessage(`${filename} · page ${page}/${total}`),
+        });
+        setOutcomes(result.outcomes);
+        setMessage(result.outcomes.map((o) => `${o.filename}: ${o.error ?? (o.duplicate ? "duplicate reused" : "ready")}`).join("; "));
+      });
+    },
+    fetchArxiv: (input: string) =>
+      action(async (signal) => {
+        if (!session) return;
+        setMessage("Fetching the exact arXiv version…");
+        const result = await downloadArxiv(input, signal);
+        const ingested = await ingestFiles(session, [result.file], {
+          signal,
+          arxivId: result.id,
+          sourceInput: input,
+          metadata: result.metadata,
+          onProgress: (filename, page, total) => setMessage(`${filename} · page ${page}/${total}`),
+        });
+        setOutcomes(ingested.outcomes);
+        const failed = ingested.outcomes.find((o) => o.error);
+        if (failed) throw new Error(`${failed.filename}: ${failed.error}`);
+        setMessage(`arXiv ${result.id} added.`);
+      }),
+    addManualText: (title: string, text: string) =>
+      action(async () => {
+        if (!session) return;
+        const { addManualText } = await import("@/lib/research/ingestion/manual");
+        await addManualText(await getSession(session.id), title, text);
+        setMessage("Supplied text added as a source.");
+      }),
+    setIncluded: (documentId: string, included: boolean) =>
+      changeAssignments((assignments) => assignments.map((a) => (a.documentId === documentId ? { ...a, included } : a))),
+    setRole: (documentId: string, role: AssignableRole) =>
+      changeAssignments((assignments) => assignments.map((a) => (a.documentId === documentId ? { ...a, role } : a))),
+    removeSource: (documentId: string) => changeAssignments((assignments) => assignments.filter((a) => a.documentId !== documentId)),
+    analyze: () => {
+      if (!session) return;
+      setError("");
+      setMessage("");
+      // Classical experiments are always resolved against scikit-learn; the target passed here
+      // only reaches the neural families, which scikit-learn cannot compile.
+      enqueueAnalysis(projectId, session.id, preferredTarget === "sklearn" ? "pytorch" : preferredTarget);
+    },
+
+    // ── Imports ─────────────────────────────────────────────────────────────
+
+    importArchive: (file: File) =>
+      action(async () => {
+        const { importResearchArchive } = await import("@/lib/research/portability/import");
+        const imported = await importResearchArchive(projectId, new Uint8Array(await file.arrayBuffer()));
+        selectedId.current = imported.session.id;
+        setSpec(imported.spec);
+        setPreferredTarget(imported.generation.target);
+        setReader(null);
+        setRunFocus(null);
+        await publish(imported.generation, imported.spec);
+      }),
+    importSpecFile: (file: File) =>
+      action(async () => {
+        if (file.size > 8 * 1024 * 1024) throw new Error("Specification exceeds 8 MiB.");
+        const imported = await importSpec(projectId, JSON.parse(await file.text()));
+        selectedId.current = imported.session.id;
+        setReader(null);
+        setRunFocus(null);
+        setStage("Review");
+      }),
+    loadTutorial: () =>
+      action(async () => {
+        const imported = await importSpec(projectId, await (await fetch("/samples/research/tutorial-spec.json")).json());
+        selectedId.current = imported.session.id;
+        setPreferredTarget("tfjs");
+        setReader(null);
+        setRunFocus(null);
+        setStage("Review");
+      }),
+
+    // ── Review ──────────────────────────────────────────────────────────────
+
+    resolveConflict: (conflict: Conflict, candidate: CandidateFact) =>
+      action(async () => {
+        const experiment = spec?.experiments.find((e) => e.id === conflict.experimentId);
+        if (!spec || !experiment || !session) return;
+        const next = await saveSpec({
+          ...spec,
+          id: newId("spec"),
+          hash: "",
+          revision: spec.revision + 1,
+          createdAt: Date.now(),
+          experiments: spec.experiments.map((e) => (e.id === experiment.id ? selectSourceCandidate(e, candidate) : e)),
+          conflicts: spec.conflicts.map((c) =>
+            c.id === conflict.id ? { ...c, selectedCandidateId: candidate.id, resolvedAt: Date.now(), reason: "Selected reported candidate" } : c,
+          ),
+        });
+        await updateSession(await getSession(session.id), { latestSpecId: next.id });
+      }),
+    exportSpec: () => {
+      if (spec) download(JSON.stringify(spec, null, 2), "research-spec.json");
+    },
+    selectExperiment: (selectedExperimentId: string) => {
+      if (!session) return;
+      setSession({ ...session, selectedExperimentId });
+      void action(async () => {
+        await updateSession(await getSession(session.id), { selectedExperimentId });
+      });
+    },
+    setTarget: setPreferredTarget,
+
+    // ── Configuration and generation ────────────────────────────────────────
+
+    applyConfiguration: (experiment: Experiment) => action(async () => commitConfiguration(experiment)),
+    generate: () =>
+      action(async () => {
+        if (!spec || !chosenExperiment) return;
+        await publish(await compileProject(spec, chosenExperiment.id, target, currentProjectFiles(spec.projectId)), spec);
+      }),
+    applyEditedConfig: () =>
+      action(async () => {
+        if (!spec || !chosenExperiment) return;
+        const doc = JSON.parse(currentProjectFiles(projectId)["configs/effective.json"]);
+        if (doc.specHash !== spec.hash) throw new Error("Edited config belongs to a different specification.");
+        await commitConfiguration(acceptExternalConfig(chosenExperiment, target, doc.values));
+      }),
+    setDecision: (path: string, decision: "keep" | "replace") => setDecisions((current) => ({ ...current, [path]: decision })),
+    saveReviewedFiles: () =>
+      action(async () => {
+        if (!staged) return;
+        await publishGeneration(staged.generation, staged.spec, generation ?? undefined, decisions);
+        setStaged(null);
+        setDecisions({});
+        setMessage("Reviewed files saved. Static validation passed; execution has not run.");
+      }),
+    dismissStaged: () => {
+      setStaged(null);
+      setDecisions({});
+      setMessage("");
+    },
+    recoverPending: (pending: GenerationManifest) =>
+      action(async () => {
+        await recoverPublication(pending);
+        setMessage("Folder recovery checked. Review and regenerate to publish again.");
+      }),
+    exportArchive: () =>
+      action(async () => {
+        if (!spec || !generation) return;
+        download(await exportResearchArchive(spec, generation, includeSources), "research-project.zip");
+      }),
+
+    // ── Data binding ────────────────────────────────────────────────────────
+
+    bindDataset: (datasetId: string, versionId: string) =>
+      action(async () => {
+        if (!chosenExperiment) return;
+        const { bindDataset } = await import("@/lib/research/execution/dataset");
+        const bound = await bindDataset(projectId, datasetId, versionId, target);
+        const draft = { ...chosenExperiment, parameters: resolveConfig(chosenExperiment, target).provenance };
+        await commitConfiguration(applyParameter(draft, "dataPath", bound.path, "Pinned complete Data Hub version " + versionId), bound.files);
+        setMessage("Pinned complete data copied. Set feature, target and class order in Configuration before a full run.");
+      }),
+    bindJsonRows: (file: File) =>
+      action(async () => {
+        if (!chosenExperiment) return;
+        if (file.size > 16 * 1024 * 1024) throw new Error("Dataset exceeds 16 MiB.");
+        const rows = JSON.parse(await file.text());
+        if (!Array.isArray(rows) || rows.some((row) => !row || typeof row !== "object" || Array.isArray(row))) throw new Error("Expected an array of row objects.");
+        if (!rows.length || rows.length > 100000) throw new Error("Bind between 1 and 100,000 complete rows.");
+        const content = JSON.stringify(rows);
+        if (new TextEncoder().encode(content).length > 16 * 1024 * 1024) throw new Error("Portable rows exceed 16 MiB.");
+        const { sha256 } = await import("@/lib/research/hash");
+        const path = "data/bound-" + (await sha256(content)).slice(0, 16) + ".json";
+        const draft = { ...chosenExperiment, parameters: resolveConfig(chosenExperiment, target).provenance };
+        await commitConfiguration(applyParameter(draft, "dataPath", path, "Bound complete uploaded JSON dataset"), { [path]: content });
+        setMessage("Full dataset saved: " + rows.length + " rows; configure features, target and class order before running.");
+      }),
+
+    // ── Runs ────────────────────────────────────────────────────────────────
+
+    runInBrowser: (mode: RunMode) =>
+      action(async (signal) => {
+        if (!generation || !spec) return;
+        startLive(mode, "browser");
+        try {
+          const run = await runBrowser(generation, spec, mode, signal, observe);
+          enqueueFigures(projectId, spec.sessionId, run.id);
+          setRunFocus(run.id);
+          setStage("Results");
+          setMessage("Training and evaluation completed. Measured figure publication is queued.");
+        } finally {
+          stopLive();
+        }
+      }),
+    runNatively: (mode: RunMode) =>
+      action(async (signal) => {
+        if (!generation || !spec) return;
+        const { runNative } = await import("@/lib/research/execution/native");
+        startLive(mode, "native");
+        try {
+          const run = await runNative(generation, spec, mode, signal, reportNative);
+          if (run.status === "completed") enqueueFigures(projectId, spec.sessionId, run.id);
+          setRunFocus(run.id);
+          setStage("Results");
+        } finally {
+          stopLive();
+        }
+      }),
+    resumeNative: (run: ResearchRun) =>
+      action(async (signal) => {
+        startLive(run.mode, "native", run.history);
+        try {
+          await continueNative(run, signal);
+        } finally {
+          stopLive();
+        }
+      }),
+    reconcileNative: (run: ResearchRun) =>
+      action(async (signal) => {
+        await continueNative(run, signal, true);
+        setMessage("Verified existing remote artifacts. No training was started.");
+      }),
+    importRun: (file: File) =>
+      action(async () => {
+        if (!spec) return;
+        if (file.size > 16 * 1024 * 1024) throw new Error("Run exceeds 16 MiB.");
+        const data = JSON.parse(await file.text());
+        const imported = runSchema.parse({ ...data, projectId, sessionId: spec.sessionId, generationId: generation?.id ?? data.generationId });
+        if (imported.specHash !== spec.hash) throw new Error("Run was produced from a different specification.");
+        await saveRun(imported);
+        enqueueFigures(projectId, spec.sessionId, imported.id);
+        setRunFocus(imported.id);
+        setStage("Results");
+      }),
+    exportRun: (run: ResearchRun) => download(JSON.stringify(run, null, 2), run.id + ".json"),
+
+    // ── Figures ─────────────────────────────────────────────────────────────
+
+    reconcileFigures: (run: ResearchRun) =>
+      action(async () => {
+        if (!spec) return;
+        await publishRunFigures(spec, run);
+        setMessage("Result publication reconciled. Existing widgets retain their edits.");
+      }),
+    restoreFigures: (run: ResearchRun) =>
+      action(async () => {
+        if (!spec) return;
+        const { restoreRunFigures } = await import("@/lib/research/figures/coordinator");
+        await restoreRunFigures(spec, run);
+        setMessage("Deleted generated figures restored. Existing edits retained.");
+      }),
+    retryFigureJob: (run: ResearchRun) => retryJob("research-figures-" + run.id),
+    setFigureIncluded: (figure: FigureSpec, included: boolean) =>
+      action(async () => {
+        if (!spec) return;
+        await reviseFigures(spec.figures.map((f) => (f.id === figure.id ? { ...f, included } : f)));
+      }),
+    saveFigure: (corrected: FigureSpec) =>
+      action(async () => {
+        if (!spec) return;
+        await reviseFigures(spec.figures.map((f) => (f.id === corrected.id ? corrected : f)));
+      }),
+  };
+}
+
+export type ResearchController = ReturnType<typeof useResearch>;
