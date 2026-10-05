@@ -201,16 +201,16 @@ interface DataHubViewProps {
   onDataRegistryChange: React.Dispatch<React.SetStateAction<DataRegistry>>;
   /** From Settings > Data Analysis. "off" disables the Overview tab entirely. */
   edaMode?: "off" | "quick" | "complete";
-  /** Owned by app/studio/page.tsx, not local state — the global ⌘K shortcut has exactly one
+  /** Owned by components/studio/StudioShell.tsx, not local state — the global ⌘K shortcut has exactly one
    *  handler that branches on the active view, so this and the editor's own CommandPalette never
    *  both try to open on the same keypress. See that file's "palette.open" case. */
   commandPaletteOpen: boolean;
   onCommandPaletteOpenChange: (open: boolean) => void;
-  /** True when app/studio/page.tsx's "Connections" sidebar view is active — the Database panel
+  /** True when components/studio/StudioShell.tsx's "Connections" sidebar view is active — the Database panel
    *  renders as the whole view (15b), and its close button navigates back via onExitConnections. */
   connectionsView?: boolean;
   onExitConnections?: () => void;
-  /** Switches app/studio/page.tsx's own top-level view — used by the Add Data wizard's Confirm
+  /** Switches components/studio/StudioShell.tsx's own top-level view — used by the Add Data wizard's Confirm
    *  step to answer "where do I use this dataset now" with real, working links instead of leaving
    *  a newly-added dataset with no signposted next step. */
   onNavigateToView?: (view: "dashboard" | "prepflow" | "model") => void;
@@ -3020,7 +3020,7 @@ export const DataHubView = memo(function DataHubView({
     [activeHeaders, activeRows],
   );
 
-  // Connections (design artboard 15b) — both DataHub's own entry point and app/studio/page.tsx's
+  // Connections (design artboard 15b) — both DataHub's own entry point and components/studio/StudioShell.tsx's
   // top-level "Connections" view render this screen; the state and handlers above stay here.
   const renderDatabasePanel = () => {
     if (!databasePanelOpen && !connectionsView) return null;

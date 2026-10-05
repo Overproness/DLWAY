@@ -16,7 +16,7 @@ import {
   estimateFromCode,
   type ModelEstimate,
 } from "@/components/studio/builder/resourceEstimator";
-import type { EditorSettings } from "@/app/studio/page";
+import type { EditorSettings } from "@/components/studio/StudioShell";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import {
   ResizablePanelGroup,

@@ -1,6 +1,6 @@
 // One-time, per-asset conversion from the old flat/unversioned DataSource shape (nested at
 // ProjectAsset.metadata.dataset, or flattened directly onto ProjectAsset.metadata — the two
-// branches app/studio/page.tsx's dataSourceFromAsset has always handled) into the new
+// branches components/studio/StudioShell.tsx's dataSourceFromAsset has always handled) into the new
 // Dataset -> DatasetVersion -> DatasetAsset model (./types.ts).
 //
 // Pure and O(1) per asset — reads only metadata, never dataset bytes, so migrating a whole
@@ -69,7 +69,7 @@ export function migrateLegacyAsset(projectId: string, asset: ProjectAsset): Migr
   // Every normal DataHub ingest nests the full legacy DataSource at metadata.dataset; a
   // narrower flat-metadata shape (blobKey/rowIndexKey/schema.headers directly on metadata,
   // no nested `dataset`) exists for some cursor/database-backed sources — dataSourceFromAsset
-  // in app/studio/page.tsx has always handled both, and this checks both the same way.
+  // in components/studio/StudioShell.tsx has always handled both, and this checks both the same way.
   const legacy = asset.metadata.dataset as Partial<DataSource> | undefined;
   const flatMeta = asset.metadata as Record<string, unknown>;
 

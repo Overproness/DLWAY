@@ -20,7 +20,7 @@ import {
 /**
  * Blocks the Studio UI when the active project is already open (leader) in another tab —
  * see lib/tabLock.ts for why: two tabs each holding a stale in-memory project snapshot can
- * silently clobber each other's writes. Mounted once, unconditionally, in app/studio/page.tsx
+ * silently clobber each other's writes. Mounted once, unconditionally, in components/studio/StudioShell.tsx
  * so it applies no matter which view the user is on.
  */
 export function ProjectLockOverlay() {

@@ -1,7 +1,7 @@
 // Guards the live query-backed DataSource representation against the model-catch-up overwrite.
 //
 // The problem: a database-imported table (importDatabaseTable in DataHub.tsx) pushes a live,
-// query-backed DataSource into app/studio/page.tsx's dataRegistry via onDataRegistryChange — it
+// query-backed DataSource into components/studio/StudioShell.tsx's dataRegistry via onDataRegistryChange — it
 // carries an ephemeral 15-minute HMAC `databaseToken`, `connectionId`, `sourceKind:
 // "databaseQuery"`, `queryBacked: true` that Dashboard / CodeEditor / the training worker stream
 // the *full* live table through. But that same import's upsertAsset() call fires

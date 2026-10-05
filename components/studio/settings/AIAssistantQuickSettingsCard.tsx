@@ -2,7 +2,7 @@ import { memo } from "react";
 import { Card } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { Slider } from "@/components/ui/slider";
-import type { EditorSettings } from "@/app/studio/page";
+import type { EditorSettings } from "@/components/studio/StudioShell";
 
 interface AIAssistantQuickSettingsCardProps {
   settings: EditorSettings;

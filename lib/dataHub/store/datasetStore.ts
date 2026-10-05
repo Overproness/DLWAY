@@ -7,7 +7,7 @@
 //
 // On load(), any legacy dataSource/dataset/predictionDataset ProjectAsset not yet represented
 // here is migrated in place (lib/dataHub/model/migrate.ts) — additively: the original
-// ProjectAsset is never mutated, so app/studio/page.tsx's dataSourceFromAsset keeps reading it
+// ProjectAsset is never mutated, so components/studio/StudioShell.tsx's dataSourceFromAsset keeps reading it
 // unchanged until that read path is switched over to this store in a later pass.
 
 import { create } from "zustand";
@@ -869,7 +869,7 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
     await idbDel(db, "datasets", id);
 
     // Also removes the underlying ProjectAsset(s) — keeps the old dataRegistry view in sync
-    // (a dataset removed here also disappears from app/studio/page.tsx's reconstruction).
+    // (a dataset removed here also disappears from components/studio/StudioShell.tsx's reconstruction).
     // Blob bytes themselves aren't touched here; the existing sweepOrphanedBlobs (chunk 1)
     // reconciles those independently.
     removeProjectAsset(id);

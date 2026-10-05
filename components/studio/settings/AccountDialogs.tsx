@@ -1,11 +1,10 @@
 "use client";
 
+// Dialogs opened from the account sections of Settings: turning two-factor sign-in on and off,
+// and adding a password to an account created through GitHub or Google.
+
 import { useState } from "react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Progress } from "@/components/ui/progress";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Dialog,
   DialogContent,
@@ -16,30 +15,13 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Loader2, CheckCircle2, Copy } from "lucide-react";
-import {
-  Mail,
-  Crown,
-  Activity,
-  HardDrive,
-  Boxes,
-  Github,
-  Chrome,
-  LogOut,
-  Shield,
-  Smartphone,
-  KeyRound,
-  User,
-} from "lucide-react";
+import { CheckCircle2, Copy, Loader2, Mail, Smartphone } from "lucide-react";
 import { useAccountStore } from "@/lib/account-store";
-import { PLANS } from "@/lib/plans";
-import { signInWithGoogle } from "@/lib/firebase";
 import { toast } from "sonner";
-import { useRouter } from "next/navigation";
 
 /* ─── Helper: authenticated fetch ──────────────────────────────────────────── */
 
-async function authFetch(url: string, init?: RequestInit) {
+export async function authFetch(url: string, init?: RequestInit) {
   const token = await useAccountStore.getState().getValidToken();
   if (!token) throw new Error("Not authenticated");
   return fetch(url, {
@@ -54,7 +36,7 @@ async function authFetch(url: string, init?: RequestInit) {
 
 /* ─── 2FA Enable Dialog ──────────────────────────────────────────────────────── */
 
-function TwoFactorSetupDialog({
+export function TwoFactorSetupDialog({
   open,
   onOpenChange,
 }: {
@@ -375,7 +357,7 @@ function TwoFactorSetupDialog({
 
 /* ─── Disable 2FA Confirmation Dialog ──────────────────────────────────────── */
 
-function TwoFactorDisableDialog({
+export function TwoFactorDisableDialog({
   open,
   onOpenChange,
 }: {
@@ -432,7 +414,7 @@ function TwoFactorDisableDialog({
 
 /* ─── Set Password Dialog ──────────────────────────────────────────────────── */
 
-function SetPasswordDialog({
+export function SetPasswordDialog({
   open,
   onOpenChange,
 }: {
@@ -562,345 +544,5 @@ function SetPasswordDialog({
         )}
       </DialogContent>
     </Dialog>
-  );
-}
-
-/* ─── Main AccountPanel ────────────────────────────────────────────────────── */
-
-export function AccountPanel() {
-  const router = useRouter();
-  const authUser = useAccountStore((s) => s.user);
-  const profile = useAccountStore((s) => s.profile);
-  const signOut = useAccountStore((s) => s.signOut);
-  const rehydrated = useAccountStore((s) => s.rehydrated);
-
-  const [twoFactorSetupOpen, setTwoFactorSetupOpen] = useState(false);
-  const [twoFactorDisableOpen, setTwoFactorDisableOpen] = useState(false);
-  const [setPasswordOpen, setSetPasswordOpen] = useState(false);
-  const [connectingGoogle, setConnectingGoogle] = useState(false);
-
-  const planKey = (profile?.plan ?? "free") as keyof typeof PLANS;
-  const limits = PLANS[planKey] ?? PLANS.free;
-  const user =
-    authUser && profile
-      ? {
-          name: authUser.name ?? "",
-          email: authUser.email ?? "",
-          plan: profile.plan,
-          provider: profile.provider,
-          hasPassword: profile.hasPassword,
-          twoFactorEnabled: profile.twoFactorEnabled,
-          twoFactorMethod: profile.twoFactorMethod,
-          usage: profile.usage,
-          limits,
-          connectedServices: profile.connectedServices,
-        }
-      : null;
-
-  if (!user) {
-    return (
-      <div className="flex-1 flex flex-col overflow-hidden">
-        <div className="h-10 border-b border-studio-border bg-studio-panel flex items-center px-4">
-          <span className="text-xs font-semibold">Account</span>
-        </div>
-        {rehydrated ? (
-          <div className="flex-1 flex flex-col items-center justify-center gap-4 text-sm text-muted-foreground">
-            <User className="h-10 w-10 text-muted-foreground/40" />
-            <div className="text-center">
-              <p className="font-medium text-foreground">Not signed in</p>
-              <p className="text-xs mt-1">Sign in to access your account and profile.</p>
-            </div>
-            <a
-              href="/login"
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
-            >
-              <LogOut className="h-3.5 w-3.5" /> Sign in
-            </a>
-          </div>
-        ) : (
-          <div className="flex-1 flex flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
-            <Loader2 className="h-6 w-6 animate-spin" />
-            <span>Loading account...</span>
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  const initials =
-    user.name
-      ?.split(/\s+/)
-      .map((w) => w[0])
-      .join("")
-      .slice(0, 2)
-      .toUpperCase() || "U";
-
-  const usageStats = [
-    {
-      label: "API Calls",
-      used: user.usage.apiCalls ?? 0,
-      total: user.limits.apiCallsLimit,
-      icon: Activity,
-    },
-    {
-      label: "Storage Used",
-      used: user.usage.storageGb ?? 0,
-      total: user.limits.storageGb,
-      unit: "GB",
-      icon: HardDrive,
-    },
-    {
-      label: "Models Deployed",
-      used: user.usage.modelsDeployed ?? 0,
-      total: user.limits.modelsLimit,
-      icon: Boxes,
-    },
-  ];
-
-  const connectedServices = [
-    {
-      name: "GitHub",
-      icon: Github,
-      connected: !!user.connectedServices?.github?.username,
-      username: user.connectedServices?.github?.username
-        ? `@${user.connectedServices.github.username}`
-        : "Not connected",
-      provider: "github" as const,
-    },
-    {
-      name: "Google",
-      icon: Chrome,
-      connected: !!user.connectedServices?.google?.email,
-      username: user.connectedServices?.google?.email || "Not connected",
-      provider: "google" as const,
-    },
-  ];
-
-  const handleConnectGoogle = async () => {
-    setConnectingGoogle(true);
-    try {
-      const { idToken } = await signInWithGoogle();
-      const token = await useAccountStore.getState().getValidToken();
-      const res = await fetch("/api/auth/connect-service", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ provider: "google", idToken }),
-      });
-      if (!res.ok) throw new Error("Failed to connect");
-      toast.success("Google account connected");
-      useAccountStore.getState().fetchProfile();
-    } catch {
-      toast.error("Failed to connect Google account");
-    } finally {
-      setConnectingGoogle(false);
-    }
-  };
-
-  const handleConnectGithub = () => {
-    window.location.href = "/api/auth/oauth/github?connect=true";
-  };
-
-  return (
-    <div className="flex-1 flex flex-col overflow-hidden">
-      <div className="h-10 border-b border-studio-border bg-studio-panel flex items-center px-4">
-        <span className="text-xs font-semibold">Account</span>
-      </div>
-
-      <ScrollArea className="flex-1 bg-studio-bg">
-        <div className="max-w-2xl mx-auto p-8 space-y-6">
-          {/* Profile Card */}
-          <Card className="p-6">
-            <div className="flex items-center gap-4">
-              <div className="h-16 w-16 rounded-full bg-primary/10 flex items-center justify-center">
-                <span className="text-primary text-xl font-bold">
-                  {initials}
-                </span>
-              </div>
-              <div className="flex-1">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-lg font-semibold">{user.name}</h2>
-                  <Badge className="bg-primary/10 text-primary border-primary/20 text-[10px] gap-1">
-                    <Crown className="h-3 w-3" />{" "}
-                    {user.plan.charAt(0).toUpperCase() + user.plan.slice(1)}{" "}
-                    Plan
-                  </Badge>
-                </div>
-                <div className="flex items-center gap-1.5 text-sm text-muted-foreground mt-1">
-                  <Mail className="h-3.5 w-3.5" /> {user.email}
-                </div>
-              </div>
-            </div>
-          </Card>
-
-          {/* Security Card */}
-          <Card className="p-6">
-            <h3 className="text-sm font-semibold mb-4">Security</h3>
-            <div className="space-y-4">
-              {/* Two-Factor Auth */}
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="h-9 w-9 rounded-lg bg-primary/10 flex items-center justify-center">
-                    <Shield className="h-4 w-4 text-primary" />
-                  </div>
-                  <div>
-                    <div className="text-sm font-medium">
-                      Two-Factor Authentication
-                    </div>
-                    <div className="text-xs text-muted-foreground">
-                      {user.twoFactorEnabled
-                        ? `Enabled via ${user.twoFactorMethod === "authenticator" ? "authenticator app" : "email"}`
-                        : "Not enabled"}
-                    </div>
-                  </div>
-                </div>
-                {user.twoFactorEnabled ? (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="text-xs h-8"
-                    onClick={() => setTwoFactorDisableOpen(true)}
-                  >
-                    Disable
-                  </Button>
-                ) : (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="text-xs h-8"
-                    onClick={() => setTwoFactorSetupOpen(true)}
-                  >
-                    Enable
-                  </Button>
-                )}
-              </div>
-
-              {/* Password (OAuth-only users) */}
-              {user.provider !== "email" && !user.hasPassword && (
-                <div className="flex items-center justify-between pt-4 border-t border-border">
-                  <div className="flex items-center gap-3">
-                    <div className="h-9 w-9 rounded-lg bg-primary/10 flex items-center justify-center">
-                      <KeyRound className="h-4 w-4 text-primary" />
-                    </div>
-                    <div>
-                      <div className="text-sm font-medium">Set Password</div>
-                      <div className="text-xs text-muted-foreground">
-                        Add email+password login to your account
-                      </div>
-                    </div>
-                  </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="text-xs h-8"
-                    onClick={() => setSetPasswordOpen(true)}
-                  >
-                    Set Password
-                  </Button>
-                </div>
-              )}
-            </div>
-          </Card>
-
-          {/* Usage Stats */}
-          <Card className="p-6">
-            <h3 className="text-sm font-semibold mb-4">Usage</h3>
-            <div className="space-y-5">
-              {usageStats.map((stat) => {
-                const pct = Math.min((stat.used / stat.total) * 100, 100);
-                return (
-                  <div key={stat.label}>
-                    <div className="flex items-center justify-between text-xs mb-2">
-                      <span className="flex items-center gap-1.5 text-muted-foreground">
-                        <stat.icon className="h-3.5 w-3.5" /> {stat.label}
-                      </span>
-                      <span className="font-mono">
-                        {stat.unit
-                          ? `${stat.used} ${stat.unit}`
-                          : stat.used.toLocaleString()}{" "}
-                        /{" "}
-                        {stat.unit
-                          ? `${stat.total} ${stat.unit}`
-                          : stat.total.toLocaleString()}
-                      </span>
-                    </div>
-                    <Progress value={pct} className="h-2" />
-                  </div>
-                );
-              })}
-            </div>
-          </Card>
-
-          {/* Connected Services */}
-          <Card className="p-6">
-            <h3 className="text-sm font-semibold mb-4">Connected Services</h3>
-            <div className="space-y-3">
-              {connectedServices.map((svc) => (
-                <div
-                  key={svc.name}
-                  className="flex items-center justify-between"
-                >
-                  <div className="flex items-center gap-3">
-                    <svc.icon className="h-4 w-4 text-muted-foreground" />
-                    <div>
-                      <div className="text-xs font-medium">{svc.name}</div>
-                      <div className="text-[10px] text-muted-foreground">
-                        {svc.username}
-                      </div>
-                    </div>
-                  </div>
-                  {svc.connected ? (
-                    <Badge
-                      variant="outline"
-                      className="text-[10px] text-success border-success/30"
-                    >
-                      Connected
-                    </Badge>
-                  ) : (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="text-[10px] h-7"
-                      disabled={
-                        svc.provider === "google" && connectingGoogle
-                      }
-                      onClick={
-                        svc.provider === "google"
-                          ? handleConnectGoogle
-                          : handleConnectGithub
-                      }
-                    >
-                      {svc.provider === "google" && connectingGoogle ? (
-                        <Loader2 className="h-3 w-3 animate-spin mr-1" />
-                      ) : null}
-                      Connect
-                    </Button>
-                  )}
-                </div>
-              ))}
-            </div>
-          </Card>
-
-          {/* Sign Out */}
-          <Button
-            variant="outline"
-            className="w-full gap-2 text-destructive border-destructive/30 hover:bg-destructive/10"
-            onClick={async () => {
-              await signOut();
-              router.push("/login");
-            }}
-          >
-            <LogOut className="h-4 w-4" /> Sign Out
-          </Button>
-        </div>
-      </ScrollArea>
-
-      {/* 2FA Dialogs */}
-      <TwoFactorSetupDialog open={twoFactorSetupOpen} onOpenChange={setTwoFactorSetupOpen} />
-      <TwoFactorDisableDialog open={twoFactorDisableOpen} onOpenChange={setTwoFactorDisableOpen} />
-      <SetPasswordDialog open={setPasswordOpen} onOpenChange={setSetPasswordOpen} />
-    </div>
   );
 }

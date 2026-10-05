@@ -1,0 +1,68 @@
+// What the public site says about itself. Page metadata, the sitemap, robots.txt, the social
+// card and the structured data all read from here, so they cannot drift apart.
+
+/** The name as it is drawn, with a Greek lambda. */
+export const SITE_NAME = "DLWΛY";
+/**
+ * The name as people type it. Search engines do not treat Λ as A, so titles, descriptions and
+ * structured data lead with this spelling and give the drawn one as an alternate.
+ */
+export const SITE_NAME_PLAIN = "DLWAY";
+export const SITE_TAGLINE = "Deep Learning, Your Way";
+
+export const SITE_TITLE = `${SITE_NAME_PLAIN}: ${SITE_TAGLINE} | ML Workspace in Your Browser`;
+export const SITE_DESCRIPTION =
+  "DLWAY is a zero-install ML workspace in your browser: prepare data, design neural networks visually, train on your own GPU, and keep your data on your device.";
+
+export const SITE_KEYWORDS = [
+  "DLWAY",
+  "DLWΛY",
+  "machine learning in the browser",
+  "browser-based ML IDE",
+  "visual neural network builder",
+  "no-code deep learning",
+  "TensorFlow.js training",
+  "WebGPU machine learning",
+  "Python in the browser",
+  "Pyodide",
+  "DuckDB-WASM",
+  "data preparation tool",
+  "ML pipelines",
+  "local-first data science",
+  "private machine learning",
+];
+
+/** The card shown when a link to the site is shared (app/opengraph-image.tsx draws it). */
+export const SOCIAL_IMAGE = {
+  url: "/opengraph-image",
+  width: 1200,
+  height: 630,
+  alt: `${SITE_NAME_PLAIN}: ${SITE_TAGLINE}. A machine learning workspace that runs in your browser.`,
+};
+
+export const CONTACT_EMAIL = "hello@dlway.dev";
+
+/** The site's origin without a trailing slash. Set NEXT_PUBLIC_APP_URL (already used for sign-in redirects) in each environment. */
+export function siteUrl(): string {
+  const configured =
+    process.env.NEXT_PUBLIC_APP_URL ||
+    (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "") ||
+    "http://localhost:3000";
+  return configured.replace(/\/+$/, "");
+}
+
+export function absoluteUrl(path = "/"): string {
+  return `${siteUrl()}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
+/** The public pages, for the sitemap and the footer. Studio and the sign-in pages are private and left out. */
+export const PUBLIC_PAGES: { path: string; label: string; priority: number; changeFrequency: "daily" | "weekly" | "monthly" | "yearly" }[] = [
+  { path: "/", label: "Home", priority: 1, changeFrequency: "weekly" },
+  { path: "/docs", label: "Documentation", priority: 0.9, changeFrequency: "weekly" },
+  { path: "/tutorials", label: "Tutorials", priority: 0.8, changeFrequency: "weekly" },
+  { path: "/pricing", label: "Pricing", priority: 0.8, changeFrequency: "monthly" },
+  { path: "/about", label: "About", priority: 0.6, changeFrequency: "monthly" },
+  { path: "/blog", label: "Blog", priority: 0.5, changeFrequency: "weekly" },
+  { path: "/contact", label: "Contact", priority: 0.4, changeFrequency: "yearly" },
+  { path: "/privacy", label: "Privacy", priority: 0.3, changeFrequency: "yearly" },
+];

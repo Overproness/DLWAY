@@ -1,4 +1,4 @@
-// Drop-in replacement for app/studio/page.tsx's old dataSourceFromAsset/dataRegistryFromProject
+// Drop-in replacement for components/studio/StudioShell.tsx's old dataSourceFromAsset/dataRegistryFromProject
 // pair — same signature, same call site (the subscribeProject-driven async catch-up effect),
 // same "sources sorted, activeId falls back to the first source" behavior. The only thing that
 // changes is what it reads from: the properly-typed Dataset/DatasetVersion/DatasetAsset model

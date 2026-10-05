@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, type ReactNode } from "react";
 import { useReducedMotion } from "framer-motion";
-import { ArrowRight } from "lucide-react";
+import { ArrowDown, ArrowRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SnapScroller } from "./snapScroll";
 import type { ForwardPassScene } from "./forwardPassScene";
@@ -162,7 +162,7 @@ const CHAPTERS: Chapter[] = [
           learn, live.
         </h2>
         <p className={COPY}>
-          Launch onto a real GPU in one click. Loss, accuracy and gradients stream back in real time, next to the
+          Training runs on your own GPU, right in the tab. Loss and accuracy stream back in real time, next to the
           architecture that is producing them.
         </p>
         <MetricsCard />
@@ -182,11 +182,11 @@ const CHAPTERS: Chapter[] = [
           into the world.
         </h2>
         <p className={COPY}>
-          One trained model, many destinations. Publish a versioned endpoint, export to the edge, or run it as a batch
-          job &mdash; from the same artifact.
+          One trained model, many destinations. Try it in the playground, then export a quantized artifact, a browser
+          bundle or a server wrapper &mdash; from the same run.
         </p>
         <EndpointCard />
-        <Chips items={["REST endpoint", "ONNX", "TensorFlow.js", "Batch job"]} />
+        <Chips items={["Playground", "Quantized model", "Browser bundle", "Server wrapper"]} />
       </>
     ),
   },
@@ -195,7 +195,7 @@ const CHAPTERS: Chapter[] = [
 export function ForwardPassLanding() {
   const reduceMotion = useReducedMotion();
   const sceneHostRef = useRef<HTMLDivElement>(null);
-  const mainRef = useRef<HTMLElement>(null);
+  const mainRef = useRef<HTMLDivElement>(null);
   const outroRef = useRef<HTMLElement>(null);
   const railRef = useRef<HTMLElement>(null);
   const progressRef = useRef<HTMLSpanElement>(null);
@@ -256,11 +256,21 @@ export function ForwardPassLanding() {
     });
     themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
 
+    // Page height for the progress bar, measured when it can change instead of on every frame:
+    // asking for it right after the frame's style writes makes the browser lay out again.
+    let scrollable = 0;
+    const measurePage = () => {
+      scrollable = document.documentElement.scrollHeight - window.innerHeight;
+    };
     const resizeObserver = new ResizeObserver(() => {
       scene?.resize(host.clientWidth, host.clientHeight);
+      measurePage();
       drawStill();
     });
     resizeObserver.observe(host);
+    const pageObserver = new ResizeObserver(measurePage);
+    pageObserver.observe(document.body);
+    measurePage();
 
     const pointer = { x: 0, y: 0, tx: 0, ty: 0 };
     const onPointerMove = (e: PointerEvent) => {
@@ -331,8 +341,6 @@ export function ForwardPassLanding() {
         const dt = Math.min(0.05, (now - last) / 1000);
         last = now;
 
-        // Read layout before writing any style this frame.
-        const scrollable = document.documentElement.scrollHeight - window.innerHeight;
         const pageProgress = `${(scrollable > 0 ? (window.scrollY / scrollable) * 100 : 0).toFixed(2)}%`;
         const target = scroller!.progress();
 
@@ -358,6 +366,7 @@ export function ForwardPassLanding() {
       scrollerRef.current = null;
       themeObserver.disconnect();
       resizeObserver.disconnect();
+      pageObserver.disconnect();
       window.removeEventListener("pointermove", onPointerMove);
       scene?.dispose();
       // Hand styling back to CSS, which matters if the motion preference flips while the page is open.
@@ -371,7 +380,7 @@ export function ForwardPassLanding() {
   }, [reduceMotion]);
 
   return (
-    <div className="relative">
+    <div className="landing-root relative">
       <div className="landing-backdrop fixed inset-0" aria-hidden="true" />
       <div ref={sceneHostRef} className="fixed inset-0" aria-hidden="true" />
       <div className="landing-atmosphere pointer-events-none fixed inset-0 z-[1]" aria-hidden="true" />
@@ -405,7 +414,7 @@ export function ForwardPassLanding() {
         ))}
       </nav>
 
-      <main ref={mainRef} className="relative z-[2]">
+      <div ref={mainRef} className="relative z-[2]">
         {CHAPTERS.map((chapter, i) => (
           <section
             key={chapter.id}
@@ -446,7 +455,7 @@ export function ForwardPassLanding() {
             </div>
           </section>
         ))}
-      </main>
+      </div>
 
       <section
         ref={outroRef}
@@ -471,6 +480,16 @@ export function ForwardPassLanding() {
               Talk to us
             </Link>
           </div>
+          {/* The journey ends here; the plain-language tour of the product starts below. */}
+          <a
+            href="#overview"
+            className={cn(
+              "mt-12 inline-flex items-center gap-2 rounded-md text-[13px] font-medium uppercase tracking-[0.12em] text-muted-foreground transition-colors hover:text-foreground",
+              FOCUS,
+            )}
+          >
+            See everything inside <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+          </a>
         </div>
       </section>
     </div>
