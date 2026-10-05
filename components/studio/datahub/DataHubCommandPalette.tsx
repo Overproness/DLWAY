@@ -7,7 +7,7 @@
 // omitted — this app ships no documentation pages to link to.
 //
 // ↑↓ navigate · ↵ run · ⇥ scopes the list to the current screen (its dataset's actions and, in
-// Transform, its steps) and back. Kept separate from the editor's CommandPalette; app/studio/page.tsx
+// Transform, its steps) and back. Kept separate from the editor's CommandPalette; components/studio/StudioShell.tsx
 // routes the one ⌘K shortcut to whichever palette belongs to the active view.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";

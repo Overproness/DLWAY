@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { Card } from "@/components/ui/card";
-import type { EditorSettings } from "@/app/studio/page";
+import type { EditorSettings } from "@/components/studio/StudioShell";
 
 const MODES: { value: EditorSettings["edaMode"]; label: string; desc: string }[] = [
   { value: "off", label: "Off", desc: "Just the raw table, no analysis." },

@@ -453,7 +453,7 @@ export function useResearch(projectId: string) {
       if (refs.length) openReader({ kind: "evidence", refs, label });
     },
     inspectDocument: (source: PaperDocument) => openReader({ kind: "document", documentId: source.id, label: source.title }),
-    openProviderSettings: () => requestOpenView({ view: "settings" }),
+    openProviderSettings: () => requestOpenView({ view: "settings", tab: "copilot" }),
     openCode: () => requestOpenView({ view: "code" }),
     openDashboard: () => requestOpenView({ view: "dashboard" }),
     openProjects: () => requestOpenView({ view: "projects" }),

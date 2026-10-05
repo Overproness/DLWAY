@@ -10,7 +10,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import type { EditorSettings } from "@/app/studio/page";
+import type { EditorSettings } from "@/components/studio/StudioShell";
 
 const FONT_FAMILIES = [
   { label: "Fira Code", value: "'Fira Code', monospace" },

@@ -11,7 +11,14 @@
    The hard part is wheel input: a trackpad fling keeps emitting wheel
    events for a second or more after the finger lifts, so "one event
    stream" ≠ "one intent". WheelGesture groups events into gestures and
-   lets each gesture commit at most one step.
+   lets each gesture commit at most one step, however long the fingers
+   stay down.
+
+   The other half is owning the gesture at all: browsers decide on the
+   FIRST wheel event of a trackpad gesture whether the page may cancel
+   it. Leave that one event alone and the rest of the gesture, momentum
+   included, arrives non-cancelable and scrolls the page natively by
+   finger distance. See SnapScroller.onWheel.
    ------------------------------------------------------------------ */
 
 /** Quiet time between wheel events that ends a gesture. */
@@ -24,6 +31,10 @@ export const FLUSH_MIN_PX = 3;
 const SURGE_MIN_AGE_MS = 250;
 const SURGE_MIN_PX = 6;
 const RECENT = 4;
+/** Spacing of wheel events on an idle page; one that took longer to arrive covers several of them. */
+const NOMINAL_EVENT_MS = 16;
+/** A gesture whose first event is this lopsided is a sideways swipe (history navigation), not trackpad noise. */
+const SIDEWAYS_MIN_PX = 4;
 
 export class WheelGesture {
   private lastTime = -Infinity;
@@ -47,7 +58,10 @@ export class WheelGesture {
 
     const recentMax = this.recent.length ? Math.max(...this.recent) : 0;
     const decaying = this.fired && time - this.firedAt >= SURGE_MIN_AGE_MS && recentMax < this.peak * 0.5;
-    const surge = decaying && mag >= SURGE_MIN_PX && mag > recentMax * 2;
+    // A busy page gets several wheel events merged into one large one. Spread over the time it
+    // covers, that is the same tail as before, not a fresh push.
+    const paced = mag / Math.max(1, (time - this.lastTime) / NOMINAL_EVENT_MS);
+    const surge = decaying && paced >= SURGE_MIN_PX && paced > recentMax * 2;
 
     if (time - this.lastTime > GESTURE_GAP_MS || sign !== this.dir || surge) {
       this.dir = sign;
@@ -120,6 +134,16 @@ function normalizeWheelDelta(e: WheelEvent): number {
   return e.deltaY;
 }
 
+/**
+ * When the input happened rather than when a busy main thread got round to it, so a dropped
+ * frame cannot split one gesture into two.
+ */
+function eventTime(e: Event): number {
+  const now = performance.now();
+  // Falls back for engines that stamp events on another clock.
+  return e.timeStamp > 0 && e.timeStamp <= now && now - e.timeStamp < 5000 ? e.timeStamp : now;
+}
+
 function isEditable(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   return target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName);
@@ -167,6 +191,8 @@ export class SnapScroller {
   private queued: -1 | 0 | 1 = 0;
   private raf = 0;
   private wheel = new WheelGesture();
+  /** The run of wheel events in progress: whether we cancelled it from its first event on. */
+  private wheelRun = { at: -Infinity, claimed: false, sideways: false };
   private flushTimer = 0;
   private settleTimer = 0;
   private touch: TouchTrack | null = null;
@@ -300,22 +326,54 @@ export class SnapScroller {
     return y < last - TOLERANCE || (dir < 0 && y <= last + TOLERANCE);
   }
 
+  /**
+   * Whether a wheel event at `y` has to be cancelled before its direction can be trusted.
+   * Wider than `owns`: it takes zero and sideways deltas and upward input at the very top too.
+   */
+  private claims(y: number, dir: -1 | 0 | 1): boolean {
+    if (this.anim) return true;
+    if (!this.points.length) return false;
+    const last = this.points[this.points.length - 1];
+    if (y < last - TOLERANCE) return true;
+    // Parked on the last snap point: downward input scrolls on freely, anything else may be a step back up.
+    return y <= last + TOLERANCE && dir <= 0;
+  }
+
   /* ---------------- input ---------------- */
 
   private onWheel = (e: WheelEvent) => {
-    if (e.defaultPrevented || e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
-    const delta = normalizeWheelDelta(e);
+    // ctrl+wheel is pinch-zoom.
+    if (e.defaultPrevented || e.ctrlKey) return;
+    const now = eventTime(e);
+    const run = this.wheelRun;
+    if (now - run.at > GESTURE_GAP_MS) {
+      run.claimed = false;
+      run.sideways = Math.abs(e.deltaX) >= SIDEWAYS_MIN_PX && Math.abs(e.deltaX) > Math.abs(e.deltaY) * 2;
+    }
+    run.at = now;
+    // Not cancelable means the browser is already scrolling this gesture natively; settle() tidies up after it.
+    if (!e.cancelable || run.sideways) return;
+
+    const y = window.scrollY;
+    const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? 0 : normalizeWheelDelta(e);
     const dir = Math.sign(delta) as -1 | 0 | 1;
+
+    // Cancelled before anything else is decided, and for the whole run once it has started:
+    // trackpads routinely open a gesture with a zero or slightly sideways delta, and a first
+    // event left alone hands the entire gesture to native scrolling.
+    if (!run.claimed && !this.claims(y, dir)) return;
+    run.claimed = true;
+    e.preventDefault();
     if (!dir) return;
 
-    const now = performance.now();
-    if (this.wheel.track(delta, now)) {
-      // The tail of a gesture that already moved a section.
-      e.preventDefault();
+    // The tail of a gesture that already moved a section.
+    if (this.wheel.track(delta, now)) return;
+    if (!this.owns(y, dir)) {
+      // Ours to cancel but headed into the free-scrolling part of the page; the browser will
+      // not scroll a cancelled gesture, so move the page by hand. A no-op at the very top.
+      window.scrollBy({ top: delta, behavior: "instant" });
       return;
     }
-    if (!this.owns(window.scrollY, dir)) return;
-    e.preventDefault();
 
     const step = this.wheel.commit(delta, now);
     if (step) {

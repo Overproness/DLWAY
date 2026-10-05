@@ -165,7 +165,7 @@ export interface SharedDataset {
   databaseToken?: string;
   serverDatasetId?: string;
   /** Target column(s)/image shape carried through from PrepFlow (see lib/dataHub/materialize.ts).
-   *  DataSource (app/studio/page.tsx's activeDataset) structurally satisfies this — sharedDataset
+   *  DataSource (components/studio/StudioShell.tsx's activeDataset) structurally satisfies this — sharedDataset
    *  is always really a DataSource under the hood. */
   modelMeta?: {
     targetColumns?: string[];

@@ -2,7 +2,7 @@ import { memo, useRef, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Pencil, X, RotateCcw } from "lucide-react";
-import type { EditorShortcut } from "@/app/studio/page";
+import type { EditorShortcut } from "@/components/studio/StudioShell";
 
 interface KeyboardShortcutsCardProps {
   shortcuts: EditorShortcut[];

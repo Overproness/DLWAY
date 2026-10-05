@@ -146,7 +146,7 @@ export function EndpointCard() {
   return (
     <div className="landing-card mb-5 max-w-[30rem] rounded-2xl border border-border px-4 py-[15px]">
       <code className="break-all font-mono text-[12.5px] text-muted-foreground">
-        <b className="font-medium text-accent">POST</b> https://api.dlway.dev/v1/resnet-cifar-42/predict
+        <b className="font-medium text-accent">POST</b> http://localhost:8080/v1/resnet-cifar-42/predict
       </code>
     </div>
   );

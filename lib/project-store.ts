@@ -445,7 +445,7 @@ async function deleteProjectFromIdb(id: string): Promise<void> {
  * Hydrates the in-memory project cache from IndexedDB (migrating from the old
  * localStorage manifest scheme on first run). Idempotent — safe to call more
  * than once; every call after the first returns the same in-flight/resolved
- * promise. `app/studio/page.tsx` calls this once at boot and folds readiness
+ * promise. `components/studio/StudioShell.tsx` calls this once at boot and folds readiness
  * into its existing `mounted` state. Any consumer that read the cache before
  * this resolves gets a follow-up `studio:projectsChanged` notification once
  * hydration completes, so an early empty read self-corrects the same way a
@@ -612,7 +612,7 @@ export function loadProject(projectId: string): StudioProject | null {
 /**
  * Reads the currently active project *without* creating one. Intentionally
  * does not fall back to `loadProject`'s get-or-create behavior: the Studio
- * shell's project-gating (see UNGATED_VIEWS in app/studio/page.tsx) relies on
+ * shell's project-gating (see UNGATED_VIEWS in components/studio/StudioShell.tsx) relies on
  * this returning null when the active project id points at a manifest that
  * no longer exists (deleted project, corrupted/cleared storage, or a
  * disk-backed project whose folder was never actually opened this session) —
@@ -1017,7 +1017,7 @@ export interface OrphanedBlobsResult {
  *  by construction they can only clean up blob keys the app itself still correctly remembers at
  *  that moment. A key that was ever silently dropped from a reconstructed asset's metadata (the
  *  exact class of bug this project has hit more than once — see DataSource.inlineSpillKey's
- *  history in app/studio/page.tsx's dataSourceFromAsset) leaks *permanently*, and no future,
+ *  history in components/studio/StudioShell.tsx's dataSourceFromAsset) leaks *permanently*, and no future,
  *  correctly-written deletion path can retroactively find a reference that was already lost. This
  *  sweep works from the other direction: read every blob that actually exists, read every blob
  *  key every saved project's assets actually reference (across ALL projects, not just the active

@@ -93,6 +93,25 @@ const HUB_Z = -212;
 const ENDPOINT_Z = -226;
 const SEED = 20260819;
 
+/* Render cost here is almost all pixels: a full-viewport canvas of translucent sprites. On a
+   high-density screen that is four times the work of a standard one, and where the browser
+   composites in software (Firefox does on a fair share of laptops) every frame's canvas is
+   copied back off the GPU as well. So the drawing buffer shrinks, a step at a time, whenever
+   frames stop arriving on time. It never grows back: a scene that flickers between two sizes
+   looks worse than one that stays slightly soft. */
+const MAX_PIXEL_RATIO = 2;
+const MIN_PIXEL_RATIO = 0.75;
+const QUALITY_STEPS = [1, 0.82, 0.67, 0.55, 0.45];
+/** A frame slower than this missed the beat on any display of 50Hz or more. */
+const SLOW_FRAME_MS = 21;
+const GOVERNOR_WINDOW_MS = 700;
+const GOVERNOR_MIN_FRAMES = 12;
+/** Shader compilation and hydration make the first frames slow on every machine. */
+const GOVERNOR_WARMUP_MS = 1500;
+/** A gap this long is a hidden tab or a stalled page, not a slow renderer. */
+const GOVERNOR_STALL_MS = 250;
+const GOVERNOR_SETTLE_MS = 300;
+
 interface Tint {
   /** Position along the primary → accent ramp. */
   t: number;
@@ -176,10 +195,14 @@ function makeGlowTexture() {
 
 /** Mounts the scene's canvas into `container`; returns null when WebGL is unavailable. */
 export function createForwardPassScene(container: HTMLElement, dark: boolean): ForwardPassScene | null {
+  // Firefox always resolves a real 4x multisample buffer, which on a dense screen costs more
+  // than everything else in the frame put together (61 → 98 fps at 4K on an integrated GPU).
+  // At that density the extra pixels already do the smoothing.
+  const gecko = /\bGecko\/\d/.test(navigator.userAgent);
   let renderer: THREE.WebGLRenderer;
   try {
     renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: !(gecko && window.devicePixelRatio >= 1.5),
       alpha: true,
       // Straight alpha so translucent glow composites over the real page background in both themes.
       premultipliedAlpha: false,
@@ -659,8 +682,49 @@ export function createForwardPassScene(container: HTMLElement, dark: boolean): F
     camera.rotation.z += pointer.x * 0.025;
   }
 
+  let quality = 0;
+  let viewWidth = 1;
+  let viewHeight = 1;
+  /** `since` is when the window being measured opened; frames before it are not counted. */
+  const governor = { started: false, since: 0, last: -Infinity, frames: 0, slow: 0 };
+
+  function applySize() {
+    const ratio = Math.max(MIN_PIXEL_RATIO, Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO) * QUALITY_STEPS[quality]);
+    renderer.setPixelRatio(ratio);
+    renderer.setSize(viewWidth, viewHeight, false);
+  }
+
+  /** Steps the drawing buffer down once most frames in a window have come in late. */
+  function govern(now: number) {
+    const interval = now - governor.last;
+    governor.last = now;
+    if (interval > GOVERNOR_STALL_MS) {
+      governor.since = governor.started ? Math.max(governor.since, now) : now + GOVERNOR_WARMUP_MS;
+      governor.started = true;
+      governor.frames = governor.slow = 0;
+      return;
+    }
+    if (now < governor.since) return;
+    governor.frames++;
+    if (interval > SLOW_FRAME_MS) governor.slow++;
+    if (now - governor.since < GOVERNOR_WINDOW_MS || governor.frames < GOVERNOR_MIN_FRAMES) return;
+
+    const late = governor.slow > governor.frames / 2;
+    governor.since = now;
+    governor.frames = governor.slow = 0;
+    if (!late || quality >= QUALITY_STEPS.length - 1) return;
+    const before = renderer.getPixelRatio();
+    quality++;
+    applySize();
+    // At the floor already, so further steps would change nothing.
+    if (renderer.getPixelRatio() === before) quality = QUALITY_STEPS.length - 1;
+    // Reallocating the buffer costs a frame or two of its own.
+    governor.since = now + GOVERNOR_SETTLE_MS;
+  }
+
   function frame(stage: number, dt: number, pointer: { x: number; y: number }, animate: boolean) {
     if (animate) {
+      govern(performance.now());
       clock += dt;
       for (const ring of coreRings) {
         ring.mesh.rotation.z += dt * ring.spin;
@@ -698,9 +762,10 @@ export function createForwardPassScene(container: HTMLElement, dark: boolean): F
   }
 
   function resize(width: number, height: number) {
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.setSize(Math.max(1, width), Math.max(1, height), false);
-    camera.aspect = Math.max(1, width) / Math.max(1, height);
+    viewWidth = Math.max(1, width);
+    viewHeight = Math.max(1, height);
+    applySize();
+    camera.aspect = viewWidth / viewHeight;
     camera.updateProjectionMatrix();
   }
 

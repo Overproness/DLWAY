@@ -7,9 +7,13 @@ import version from "@/public/version.json";
 const footerLinks = {
   Product: [
     { label: "Studio", href: "/studio" },
+    { label: "Features", href: "/#modules" },
+    { label: "Pricing", href: "/pricing" },
+    { label: "FAQ", href: "/#faq" },
   ],
   Resources: [
     { label: "Documentation", href: "/docs" },
+    { label: "Quick start", href: "/docs/quick-start" },
     { label: "Tutorials", href: "/tutorials" },
     { label: "Blog", href: "/blog" },
   ],
@@ -55,7 +59,7 @@ export function Footer() {
                   key={s.label}
                   href={s.href}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   aria-label={`DLWΛY on ${s.label}`}
                   className="h-9 w-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
                 >
@@ -66,8 +70,8 @@ export function Footer() {
           </div>
 
           {Object.entries(footerLinks).map(([category, links]) => (
-            <div key={category}>
-              <h4 className="font-semibold text-sm mb-4">{category}</h4>
+            <nav key={category} aria-label={category}>
+              <h2 className="font-semibold text-sm mb-4">{category}</h2>
               <ul className="space-y-2.5">
                 {links.map((link) => (
                   <li key={link.label}>
@@ -80,7 +84,7 @@ export function Footer() {
                   </li>
                 ))}
               </ul>
-            </div>
+            </nav>
           ))}
         </div>
 

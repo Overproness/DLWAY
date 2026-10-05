@@ -1,9 +1,9 @@
 // The read-side counterpart to migrate.ts — reconstructs the old flat DataSource shape (still
-// what app/studio/page.tsx's DataRegistry and every downstream consumer — DataHub, PrepFlow,
+// what components/studio/StudioShell.tsx's DataRegistry and every downstream consumer — DataHub, PrepFlow,
 // Dashboard, ModelBuilder, FineTune — expects) from a Dataset + its current DatasetVersion +
 // primary DatasetAsset.
 //
-// This replaces app/studio/page.tsx's old dataSourceFromAsset for the async-catch-up path.
+// This replaces components/studio/StudioShell.tsx's old dataSourceFromAsset for the async-catch-up path.
 // The key improvement over that function isn't performance — it's correctness: every field here
 // is read off a properly-typed struct field that migrate.ts populated, not a hand-maintained
 // allowlist that could silently drift out of sync with DataSource's own fields as they evolved

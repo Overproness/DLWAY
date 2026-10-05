@@ -79,6 +79,27 @@ describe("landing snap scrolling — WheelGesture", () => {
     expect(g.flush(GESTURE_GAP_MS + 50)).toBe(0); // and only once
   });
 
+  it("a long finger-down drag is one step, however far the fingers travel", () => {
+    // Three seconds of steady movement whose speed wobbles, then a lift into a momentum tail.
+    const events: WheelEventLike[] = [];
+    let t = 0;
+    for (let i = 0; i < 190; i++, t += 16) events.push([Math.round(14 + 8 * Math.sin(i / 7)), t]);
+    for (let v = events[events.length - 1][0]; v >= 0.8; v *= 0.93, t += 16) events.push([Math.max(1, Math.round(v)), t]);
+    expect(run(new WheelGesture(), events)).toEqual([1]);
+  });
+
+  it("tail events merged by a busy page do not read as a fresh push", () => {
+    const events = fling(0);
+    // From 400ms on the page stalls: every four events arrive as one, carrying their summed delta.
+    const head = events.filter(([, time]) => time < 400);
+    const rest = events.filter(([, time]) => time >= 400);
+    const merged: WheelEventLike[] = [];
+    for (let i = 0; i + 3 < rest.length; i += 4) {
+      merged.push([rest[i][0] + rest[i + 1][0] + rest[i + 2][0] + rest[i + 3][0], rest[i + 3][1]]);
+    }
+    expect(run(new WheelGesture(), [...head, ...merged])).toEqual([1]);
+  });
+
   it("a sub-pixel brush never commits", () => {
     const g = new WheelGesture();
     expect(run(g, [[1, 0], [1, 16]])).toEqual([]);

@@ -1,8 +1,11 @@
 import "./globals.css";
 import Providers from "./providers";
-import { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Inter, Space_Grotesk, JetBrains_Mono } from 'next/font/google';
 import { headers } from 'next/headers';
+import { JsonLd } from "@/components/marketing/JsonLd";
+import { siteGraph } from "@/lib/seo";
+import { SITE_DESCRIPTION, SITE_KEYWORDS, SITE_NAME_PLAIN, SITE_TITLE, siteUrl } from "@/lib/site";
 
 // Self-hosted at build time (next/font downloads once during `next build`/`next dev`
 // and serves the files from /_next/static). Avoids the runtime CSS @import from
@@ -28,10 +31,42 @@ const jetbrainsMono = JetBrains_Mono({
   display: 'swap',
 });
 
+// Site-wide defaults. Each public page adds its own title, description and canonical URL through
+// pageMetadata (lib/seo.ts); no canonical is set here, because a page would inherit it and
+// declare itself a copy of the home page.
 export const metadata: Metadata = {
-  title: 'DLWΛY - Deep Learning, Your Way',
+  metadataBase: new URL(siteUrl()),
+  title: { default: SITE_TITLE, template: `%s | ${SITE_NAME_PLAIN}` },
+  description: SITE_DESCRIPTION,
+  applicationName: SITE_NAME_PLAIN,
+  keywords: SITE_KEYWORDS,
+  authors: [{ name: SITE_NAME_PLAIN, url: "/about" }],
+  creator: SITE_NAME_PLAIN,
+  publisher: SITE_NAME_PLAIN,
+  category: "technology",
+  openGraph: {
+    type: "website",
+    siteName: SITE_NAME_PLAIN,
+    locale: "en_US",
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+  },
+  twitter: { card: "summary_large_image", title: SITE_TITLE, description: SITE_DESCRIPTION },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: { index: true, follow: true, "max-image-preview": "large", "max-snippet": -1, "max-video-preview": -1 },
+  },
+  formatDetection: { telephone: false, email: false, address: false },
 };
 
+export const viewport: Viewport = {
+  colorScheme: "light dark",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: dark)", color: "#09090b" },
+  ],
+};
 
 export default async function RootLayout({
   children,
@@ -57,6 +92,7 @@ export default async function RootLayout({
         {nonce && <meta name="csp-nonce" content={nonce} />}
       </head>
       <body>
+        <JsonLd data={siteGraph()} />
         <Providers>{children}</Providers>
       </body>
     </html>

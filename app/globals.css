@@ -381,6 +381,63 @@
   }
 }
 
+/* Firefox blurs a backdrop again every time what is behind it changes, and behind the landing
+   page's glass is a canvas that changes on every frame. There the glass is a flat tint instead.
+   Unlayered so it wins over the backdrop-blur utilities. */
+@supports (-moz-appearance: none) {
+  .landing-root :is(.landing-card, .landing-chip, [class*="backdrop-blur"]),
+  :root:has(.landing-root) .glass-strong {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .landing-root .landing-card {
+    background: hsl(0 0% 100% / 0.9);
+  }
+
+  .dark .landing-root .landing-card {
+    background: hsl(240 8% 8% / 0.88);
+  }
+
+  :root:has(.landing-root) .glass-strong {
+    background-color: hsl(var(--background) / 0.94);
+  }
+}
+
+/* Studio's icon sidebar scrolls when the window is too short for it. A scrollbar would eat a
+   quarter of a 64px rail, so icons fade at the edge they continue past instead. */
+.studio-rail {
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
+}
+
+.studio-rail::-webkit-scrollbar {
+  display: none;
+}
+
+/* A module's own tools slide in under it when the module opens, and are simply gone when it closes. */
+.studio-rail-tools {
+  animation: studio-rail-tools-in 160ms ease-out both;
+}
+
+@keyframes studio-rail-tools-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-rail-tools {
+    animation: none;
+  }
+}
+
 /* Toast motion uses the same short, eased movement as Studio panels. These
    rules are explicit because the legacy Tailwind animation plugin is not
    loaded by the v4 stylesheet. Radix retains the node until exit completes. */

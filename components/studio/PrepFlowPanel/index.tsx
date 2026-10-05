@@ -336,13 +336,13 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
       // deleted; without this, upsertAsset mints an unrelated random id and the asset (plus its
       // lineage links) is orphaned in the project store forever on delete.
       //
-      // blobKey + schema.headers MUST be present in metadata — app/studio/page.tsx's
+      // blobKey + schema.headers MUST be present in metadata — components/studio/StudioShell.tsx's
       // dataSourceFromAsset() (the function that rebuilds dataRegistry.sources from
       // project.assets on every page load) requires both to reconstruct a DataSource; without
       // them it returns null and this asset is silently skipped, which is why materialized
       // datasets were disappearing on refresh even though their row data was already sitting in
       // OPFS under newSource.blobKey the whole time. Mirrors the metadata shape the normal Data
-      // Hub ingest path writes (app/studio/page.tsx's upsertAsset call for uploaded files).
+      // Hub ingest path writes (components/studio/StudioShell.tsx's upsertAsset call for uploaded files).
       const asset = upsertAsset({
         id: newSource.id,
         type: "dataset",
