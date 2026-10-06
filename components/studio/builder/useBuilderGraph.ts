@@ -15,7 +15,7 @@ import { toast } from "sonner";
 import { createAssetId, getActiveProject, setActiveAsset, subscribeProject, upsertAsset, type ProjectAsset, type StudioProject } from "@/lib/project-store";
 import { applyFileChanges } from "@/lib/workspace-store";
 import { EMPTY_GRAPH, editorReducer, initialEditorState, type AddItem } from "./editorState";
-import { autoLayout, nextConnectionId, nextNodeId, parseGraphJson, reachableFromInputs, serializeGraph } from "./graph";
+import { autoLayout, nextConnectionId, nextNodeId, parseGraphJson, reachableFromInputs, serializeGraph, subgraph, type Area, type ParsedGraph } from "./graph";
 import { FIT_VIEW, GRID, NODE_WIDTH } from "./nodeMeta";
 import { generatePythonModelCode } from "./pythonCodeGenerator";
 import { estimateModelResources, type ModelEstimate } from "./resourceEstimator";
@@ -85,6 +85,16 @@ function readStored(project: StudioProject | null): Stored {
     savedAt: valid ? (asset?.updatedAt ?? null) : null,
   };
 }
+
+/** What a model read from JSON left out or could not place, for the message that says it loaded. */
+function loadNotes(parsed: Extract<ParsedGraph, { ok: true }>): string[] {
+  return [
+    parsed.droppedConnections > 0 ? `${parsed.droppedConnections} connection${parsed.droppedConnections === 1 ? "" : "s"} pointing at missing layers left out` : "",
+    parsed.unknownTypes.length > 0 ? `unknown layer type${parsed.unknownTypes.length === 1 ? "" : "s"}: ${parsed.unknownTypes.join(", ")}` : "",
+  ].filter(Boolean);
+}
+
+const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
 // ─── The session ────────────────────────────────────────────────────────────
 
@@ -286,14 +296,29 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
 
   // ── Editing ───────────────────────────────────────────────────────────────
 
+  /** The middle of what the canvas shows, as a point on the canvas. */
+  const viewMiddle = useCallback(() => {
+    const rect = canvas?.getBoundingClientRect();
+    return screenToFlowPosition(rect ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : { x: 400, y: 300 });
+  }, [canvas, screenToFlowPosition]);
+
+  /** The part of the canvas on screen that is clear of what floats over its edges — the title,
+   *  the toolbar — as a rectangle of the canvas. Null while the canvas is not shown. */
+  const viewArea = useCallback((): Area | null => {
+    const rect = canvas?.getBoundingClientRect();
+    if (!rect || rect.width === 0 || rect.height === 0) return null;
+    const from = screenToFlowPosition({ x: rect.left + 24, y: rect.top + 84 }, { snapToGrid: false });
+    const to = screenToFlowPosition({ x: rect.right - 24, y: rect.bottom - 76 }, { snapToGrid: false });
+    return { left: from.x, top: from.y, right: to.x, bottom: to.y };
+  }, [canvas, screenToFlowPosition]);
+
   /** The canvas point new layers land on when they attach to nothing: the middle of what is shown,
    *  on the grid when layers snap to it. */
   const viewCenter = useCallback(() => {
-    const rect = canvas?.getBoundingClientRect();
-    const point = screenToFlowPosition(rect ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : { x: 400, y: 300 });
+    const point = viewMiddle();
     const place = (value: number) => (gridSnap ? Math.round(value / GRID) * GRID : Math.round(value));
     return { x: place(point.x - NODE_WIDTH / 2), y: place(point.y - 28) };
-  }, [canvas, gridSnap, screenToFlowPosition]);
+  }, [gridSnap, viewMiddle]);
 
   const addLayers = useCallback(
     (layers: { layer: string; config?: BuilderNodeData["config"]; position?: { x: number; y: number } }[]) => {
@@ -350,6 +375,9 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
   );
 
   const select = useCallback((ids: string[]) => dispatch({ type: "select", ids }), []);
+  /** The canvas saying what was picked on it; `select` is for everything else. */
+  const selectOnCanvas = useCallback((ids: string[]) => dispatch({ type: "select", ids, fromCanvas: true }), []);
+  const selectAll = useCallback(() => dispatch({ type: "select", ids: graph.nodes.map((node) => node.id) }), [graph]);
   const undo = useCallback(() => {
     if (!readOnly) dispatch({ type: "undo" });
   }, [readOnly]);
@@ -378,10 +406,7 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
       const parsed = parseGraphJson(text);
       if (!parsed.ok) return parsed.error;
       dispatch({ type: "replace", graph: parsed.graph });
-      const notes = [
-        parsed.droppedConnections > 0 ? `${parsed.droppedConnections} connection${parsed.droppedConnections === 1 ? "" : "s"} pointing at missing layers left out` : "",
-        parsed.unknownTypes.length > 0 ? `unknown layer type${parsed.unknownTypes.length === 1 ? "" : "s"}: ${parsed.unknownTypes.join(", ")}` : "",
-      ].filter(Boolean);
+      const notes = loadNotes(parsed);
       const summary = `Loaded ${parsed.graph.nodes.length} layers and ${parsed.graph.connections.length} connections`;
       if (notes.length > 0) toast.warning(`${summary} — ${notes.join("; ")}.`);
       else toast.success(`${summary}.`);
@@ -391,6 +416,33 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
   );
 
   const exportJson = useCallback(() => serializeGraph(graph), [graph]);
+
+  /** The selected layers and the connections between them, as the JSON an export writes — what a
+   *  copy puts on the clipboard. Null with nothing selected. */
+  const copySelection = useCallback((): { json: string; layers: number } | null => {
+    const part = subgraph(graph, new Set(selected));
+    return part.nodes.length === 0 ? null : { json: serializeGraph(part), layers: part.nodes.length };
+  }, [graph, selected]);
+
+  /** Adds the layers in `text` — a copy, or a whole exported model — to what is on the canvas:
+   *  around `at` (a point on the screen) when there is one, else in the middle of what is shown.
+   *  Returns what stopped it, or null once they are there, selected. */
+  const pasteJson = useCallback(
+    (text: string, at?: { x: number; y: number } | null): string | null => {
+      if (readOnly) return "This canvas is read-only right now.";
+      const parsed = parseGraphJson(text);
+      if (!parsed.ok) return parsed.error;
+      if (parsed.graph.nodes.length === 0) return "That model has no layers in it.";
+      dispatch({ type: "paste", graph: parsed.graph, center: at ? screenToFlowPosition(at, { snapToGrid: false }) : viewMiddle(), seed: nextNodeId(), grid: gridSnap ? GRID : null, within: viewArea() });
+      const notes = loadNotes(parsed);
+      const links = parsed.graph.connections.length;
+      const summary = `Pasted ${count(parsed.graph.nodes.length, "layer")}${links > 0 ? ` and ${count(links, "connection")}` : ""}`;
+      if (notes.length > 0) toast.warning(`${summary} — ${notes.join("; ")}.`);
+      else toast.success(`${summary}.`);
+      return null;
+    },
+    [gridSnap, readOnly, screenToFlowPosition, viewArea, viewMiddle],
+  );
 
   const setTraining = useCallback(
     (patch: Partial<TrainingSettings>) => {
@@ -438,6 +490,7 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
     nodes: graph.nodes,
     connections: graph.connections,
     selected,
+    selectionRevision: state.selectionRevision,
     canUndo: state.past.length > 0,
     canRedo: state.future.length > 0,
     estimate,
@@ -462,12 +515,16 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
     connect,
     moveNodes,
     select,
+    selectOnCanvas,
+    selectAll,
     undo,
     redo,
     layout,
     loadTemplate,
     importJson,
     exportJson,
+    copySelection,
+    pasteJson,
     generate,
     publishCode,
     persist,

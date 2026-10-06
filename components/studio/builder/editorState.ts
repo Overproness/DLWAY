@@ -4,8 +4,9 @@
 // is decided by the caller and travels in the action.
 
 import { getDefaultConfig, getLayerDef } from "./layerRegistry";
-import { autoLayout, canConnect, duplicateNodes, findTail, freeSpot, insertOnConnection, placeBelow, removeNodes } from "./graph";
+import { autoLayout, canConnect, duplicateNodes, findTail, freeSpot, insertOnConnection, pasteNodes, placeBelow, removeNodes } from "./graph";
 import { COLUMN_GAP, ROW_GAP } from "./nodeMeta";
+import type { Area } from "./graph";
 import type { BuilderNodeData, Connection, ModelGraph } from "./types";
 
 const HISTORY_LIMIT = 100;
@@ -23,6 +24,11 @@ export interface EditorState {
   /** Advances when the whole picture changes (template, import, layout, restore), so the canvas
    *  knows to bring the model back into view. */
   revision: number;
+  /** Advances when the selection is decided here — a layer added, a paste, "show this layer" —
+   *  and not when the canvas reports what was picked on it. The canvas keeps the selection it
+   *  shows and takes this one only when the number moves, so a report still on its way back cannot
+   *  undo a pick made after it. */
+  selectionRevision: number;
 }
 
 /** A layer to add. With no `position` it attaches after the selected layer, or the model's last. */
@@ -45,21 +51,29 @@ export type EditorAction =
   /** Deletes layers (with their connections) and any connections named besides — one undo step. */
   | { type: "remove"; ids: string[]; connections?: string[] }
   | { type: "duplicate"; seed: string }
+  /** Copied layers set down around `center`, inside `within` (graph.ts: pasteNodes) — one undo step. */
+  | { type: "paste"; graph: ModelGraph; center: { x: number; y: number }; seed: string; grid: number | null; within?: Area | null }
   | { type: "config"; id: string; patch: BuilderNodeData["config"]; at: number }
   | { type: "connect"; id: string; from: string; fromPort: number; to: string; toPort: number }
   | { type: "move"; positions: Record<string, { x: number; y: number }> }
   | { type: "layout" }
-  | { type: "select"; ids: string[] }
+  /** `fromCanvas`: the canvas is saying what the person picked on it, and shows it already. */
+  | { type: "select"; ids: string[]; fromCanvas?: boolean }
   | { type: "undo" }
   | { type: "redo" };
 
 export function initialEditorState(graph: ModelGraph): EditorState {
-  return { graph, past: [], future: [], selected: [], lastEdit: null, revision: 0 };
+  return { graph, past: [], future: [], selected: [], lastEdit: null, revision: 0, selectionRevision: 0 };
 }
 
 /** `graph` becomes the present; what was there becomes one undo step. */
 function record(state: EditorState, graph: ModelGraph): EditorState {
   return { ...state, graph, past: [...state.past.slice(-(HISTORY_LIMIT - 1)), state.graph], future: [], lastEdit: null };
+}
+
+/** The selection becomes `ids`, by the editor's own decision. */
+function choose(state: EditorState, ids: string[]): EditorState {
+  return { ...state, selected: ids, selectionRevision: state.selectionRevision + 1 };
 }
 
 function keepExisting(ids: string[], graph: ModelGraph): string[] {
@@ -129,16 +143,16 @@ function addItems(state: EditorState, items: AddItem[], center: { x: number; y: 
       }
     }
   }
-  return { ...record(state, { nodes, connections }), selected: added };
+  return choose(record(state, { nodes, connections }), added);
 }
 
 export function editorReducer(state: EditorState, action: EditorAction): EditorState {
   switch (action.type) {
     case "reset":
-      return { ...initialEditorState(action.graph), revision: state.revision + (action.fit ? 1 : 0) };
+      return { ...initialEditorState(action.graph), revision: state.revision + (action.fit ? 1 : 0), selectionRevision: state.selectionRevision + 1 };
 
     case "replace":
-      return { ...record(state, action.graph), selected: [], revision: state.revision + 1 };
+      return { ...choose(record(state, action.graph), []), revision: state.revision + 1 };
 
     case "add":
       return addItems(state, action.items, action.center);
@@ -147,7 +161,7 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
       const { item } = action;
       const node: BuilderNodeData = { id: item.id, type: item.layer, x: 0, y: 0, config: { ...getDefaultConfig(item.layer), ...item.config } };
       const graph = insertOnConnection(state.graph, action.connectionId, node, item.connectionId);
-      return graph ? { ...record(state, graph), selected: [item.id] } : state;
+      return graph ? choose(record(state, graph), [item.id]) : state;
     }
 
     case "remove": {
@@ -163,7 +177,15 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
       const ids = new Set(keepExisting(state.selected, state.graph));
       if (ids.size === 0) return state;
       const { graph, copies } = duplicateNodes(state.graph, ids, action.seed);
-      return { ...record(state, graph), selected: copies };
+      return choose(record(state, graph), copies);
+    }
+
+    case "paste": {
+      const { graph, copies } = pasteNodes(state.graph, action.graph, action.center, action.seed, action.grid, action.within);
+      if (copies.length === 0) return state;
+      const pasted = choose(record(state, graph), copies);
+      // Pasted onto an empty canvas, a model is the whole picture: bring it into view.
+      return state.graph.nodes.length === 0 ? { ...pasted, revision: state.revision + 1 } : pasted;
     }
 
     case "config": {
@@ -203,8 +225,10 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
 
     case "select": {
       const ids = keepExisting(action.ids, state.graph);
-      if (ids.length === state.selected.length && ids.every((id, index) => id === state.selected[index])) return state;
-      return { ...state, selected: ids };
+      const same = ids.length === state.selected.length && ids.every((id, index) => id === state.selected[index]);
+      if (action.fromCanvas) return same ? state : { ...state, selected: ids };
+      // Asked for from outside the canvas: it is told even when the editor thinks nothing changed.
+      return choose(state, same ? state.selected : ids);
     }
 
     case "undo": {

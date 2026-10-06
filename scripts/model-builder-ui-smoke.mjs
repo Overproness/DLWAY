@@ -1,7 +1,8 @@
 // Local browser smoke test for Model Builder. Login responses are mocked; no real credentials are used.
 //
-// It builds a model the way a person would — template, inspector, quick add, undo, JSON — reloads,
-// trains it in the browser's TF.js runtime from a page on which the Code editor was never mounted,
+// It builds a model the way a person would — template, a box selection copied and pasted, inspector,
+// quick add, undo, JSON — reloads, trains it in the browser's TF.js runtime from a page on which the
+// Code editor was never mounted,
 // stops a run, binds an uploaded dataset, repairs what validation finds, trains on the data, and
 // reloads again to see the graph, its name and its settings come back.
 //
@@ -14,6 +15,8 @@ import { chromium } from '../.research-validation/browser/node_modules/playwrigh
 const browser = await chromium.launch({ executablePath: process.env.RESEARCH_BROWSER_PATH ?? 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true });
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
 await context.addCookies([{ name: 'dlway_refresh', value: 'local-ui-test', domain: 'localhost', path: '/' }]);
+// The test reads back what a copy put on the clipboard.
+await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(process.env.RESEARCH_TEST_URL ?? 'http://localhost:3000').origin });
 const page = await context.newPage();
 await page.addInitScript(() => { window.showDirectoryPicker = async () => { throw new DOMException('Test uses browser storage', 'AbortError'); }; });
 await page.route('**/api/auth/**', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ user: { id: 'local-ui-test', email: 'test@example.invalid', name: 'Local Test' }, authenticated: true, accessToken: 'test.' + Buffer.from(JSON.stringify({ sub: 'local-ui-test', email: 'test@example.invalid', name: 'Local Test', plan: 'free', exp: Math.floor(Date.now() / 1000) + 900 })).toString('base64url') + '.mock', expiresAt: Date.now() + 900000 }) }));
@@ -61,6 +64,31 @@ const flatModel = JSON.stringify({
   ],
 });
 
+/** Drags across the canvas from its top right to its bottom left, clear of what floats over it and
+ *  of its edges (where a selection box starts moving the canvas). */
+async function dragAcrossCanvas() {
+  const box = await page.locator('.react-flow__pane').boundingBox();
+  await page.mouse.move(box.x + box.width - 60, box.y + 46);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width - 160, box.y + 120, { steps: 4 });
+  await page.mouse.move(box.x + 60, box.y + box.height - 60, { steps: 14 });
+  await page.mouse.up();
+}
+const viewportTransform = () => page.locator('.react-flow__viewport').evaluate(element => element.style.transform);
+const toolIsOn = async name => (await page.getByRole('button', { name, exact: true }).getAttribute('aria-pressed')) === 'true';
+
+/** Makes an empty project. The Code editor creates projects, and it loads in the background after
+ *  the Studio opens; on a dev server that is still compiling it, a request can go unheard. So the
+ *  project is asked for until it is open, which is when the sidebar's views unlock. */
+async function newEmptyProject() {
+  for (let attempt = 1; ; attempt++) {
+    await page.getByRole('button', { name: 'New Project', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button').filter({ hasText: /empty|blank/i }).first().click();
+    if (await page.getByRole('button', { name: 'Model Builder', exact: true }).waitFor({ timeout: 6000 }).then(() => true, () => false)) return;
+    expectThat(attempt < 6, 'A new project should open.');
+  }
+}
+
 async function trainAnyway() {
   await page.getByRole('button', { name: 'Train', exact: true }).first().click();
   await dialog().getByRole('button', { name: 'Train anyway', exact: true }).click();
@@ -68,8 +96,7 @@ async function trainAnyway() {
 
 try {
   await page.goto(process.env.RESEARCH_TEST_URL ?? 'http://localhost:3000/studio');
-  await page.getByRole('button', { name: 'New Project', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button').filter({ hasText: /empty|blank/i }).first().click();
+  await newEmptyProject();
   await page.getByRole('button', { name: 'Model Builder', exact: true }).click();
   await page.getByRole('heading', { name: 'Model Builder', exact: true }).waitFor({ timeout: 30000 });
 
@@ -87,6 +114,43 @@ try {
   await count('.react-flow__node', 0, 'Layers after undo');
   await page.getByRole('button', { name: 'Redo', exact: true }).click();
   await count('.react-flow__node', 10, 'Layers after redo');
+
+  // ── The select tool: a box drawn on empty canvas selects; copy and paste carry the layers as JSON ──
+  expectThat(await toolIsOn('Select tool'), 'The select tool should be the one a new browser starts with.');
+  const restingView = await viewportTransform();
+  await dragAcrossCanvas();
+  await count('.react-flow__node.selected', 10, 'Layers the selection box touched');
+  expectThat((await viewportTransform()) === restingView, 'Drawing a selection box should not move the canvas.');
+  await page.getByRole('complementary', { name: 'Selection' }).getByText('10 selected', { exact: true }).waitFor();
+  await shot('selection');
+  await page.keyboard.press('Control+c');
+  await page.getByText(/^Copied 10 layers as JSON/).first().waitFor();
+  const copied = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()));
+  expectThat(copied.nodes.length === 10 && copied.connections.length === 9, 'A copy should be the selected layers and the connections between them, as model JSON.');
+  await page.keyboard.press('Control+v');
+  await count('.react-flow__node', 20, 'Layers after a paste');
+  await count('.react-flow__edge', 18, 'Connections after a paste');
+  await count('.react-flow__node.selected', 10, 'Pasted layers, selected');
+  await page.keyboard.press('Control+z');
+  await count('.react-flow__node', 10, 'Layers after undoing the paste');
+  await count('.react-flow__edge', 9, 'Connections after undoing the paste');
+  // A click on one layer of a box selection picks that layer out of it.
+  await dragAcrossCanvas();
+  await count('.react-flow__node.selected', 10, 'Layers selected again');
+  await layer('Flatten').click();
+  await count('.react-flow__node.selected', 1, 'Layers selected after a click on one of them');
+  await page.getByRole('complementary', { name: 'Flatten properties' }).waitFor();
+  await page.getByRole('button', { name: 'Close the inspector', exact: true }).click();
+  // The hand moves the canvas instead, and V brings the select tool back.
+  await page.keyboard.press('h');
+  expectThat(await toolIsOn('Hand tool'), 'H should pick the hand tool.');
+  await dragAcrossCanvas();
+  expectThat((await viewportTransform()) !== restingView, 'Dragging with the hand should move the canvas.');
+  await count('.react-flow__node.selected', 0, 'Layers selected by a drag with the hand');
+  await page.keyboard.press('v');
+  expectThat(await toolIsOn('Select tool'), 'V should pick the select tool.');
+  await page.getByRole('button', { name: 'Fit', exact: true }).click();
+  await page.waitForTimeout(400);
 
   // ── The inspector edits the selected layer; the canvas and the estimate follow ──
   await layer('Conv2D').first().click();
@@ -242,7 +306,7 @@ try {
   await page.getByRole('button', { name: /^Explorer/ }).click();
   await page.getByText('generated_model.js').first().waitFor({ timeout: 30000 });
 
-  console.log('Model Builder template → edit → quick add → undo → JSON → generate → reload → train with the editor never mounted → stop → dataset choice → validation repair → train on data → durable reload passed.');
+  console.log('Model Builder template → box selection → copy and paste → hand tool → edit → quick add → undo → JSON → generate → reload → train with the editor never mounted → stop → dataset choice → validation repair → train on data → durable reload passed.');
   console.log('Page errors: ' + JSON.stringify(failures));
   if (failures.length) throw new Error(failures.join('\n'));
 } catch (error) {

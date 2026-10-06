@@ -282,11 +282,13 @@ interface JsonDialogProps {
   canImport: boolean;
   /** Loads a model; returns what is wrong with the text, or null once it is on the canvas. */
   onImport: (text: string) => string | null;
+  /** Adds a model's layers to what is on the canvas, as a paste does; same return. */
+  onAdd: (text: string) => string | null;
 }
 
 const TEXTAREA = "h-[320px] w-full resize-none rounded-[10px] border border-border bg-background px-3 py-2.5 font-mono text-[11.5px] leading-relaxed text-foreground outline-none focus:border-primary/60 focus:ring-2 focus:ring-primary/15";
 
-export function JsonDialog({ mode, onModeChange, exportJson, fileName, canImport, onImport }: JsonDialogProps) {
+export function JsonDialog({ mode, onModeChange, exportJson, fileName, canImport, onImport, onAdd }: JsonDialogProps) {
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
@@ -301,8 +303,8 @@ export function JsonDialog({ mode, onModeChange, exportJson, fileName, canImport
     URL.revokeObjectURL(url);
   };
 
-  const load = () => {
-    const problem = onImport(text);
+  const load = (how: (text: string) => string | null) => {
+    const problem = how(text);
     setError(problem);
     if (!problem) {
       setText("");
@@ -347,7 +349,7 @@ export function JsonDialog({ mode, onModeChange, exportJson, fileName, canImport
                   {error}
                 </p>
               ) : (
-                <p className="mt-2 text-[11.5px] text-muted-foreground">Loading replaces what is on the canvas. Undo brings it back.</p>
+                <p className="mt-2 text-[11.5px] text-muted-foreground">Load model replaces what is on the canvas; Add to canvas keeps it and sets these layers down beside it. Undo takes either back.</p>
               )}
             </>
           ) : (
@@ -383,7 +385,10 @@ export function JsonDialog({ mode, onModeChange, exportJson, fileName, canImport
               </HubButton>
               <span className="flex-1" />
               <HubButton onClick={() => onModeChange(null)}>Cancel</HubButton>
-              <HubButton variant="solid" disabled={!text.trim()} onClick={load}>
+              <HubButton disabled={!text.trim()} onClick={() => load(onAdd)} title="Keep what is on the canvas and add these layers to it">
+                Add to canvas
+              </HubButton>
+              <HubButton variant="solid" disabled={!text.trim()} onClick={() => load(onImport)}>
                 Load model
               </HubButton>
             </>

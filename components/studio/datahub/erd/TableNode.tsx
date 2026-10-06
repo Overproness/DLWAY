@@ -50,7 +50,7 @@ const SHORT_TYPE: Record<string, string> = {
   boolean: "bool",
 };
 
-export function TableNode({ data }: NodeProps & { data: TableNodeData }) {
+export function TableNode({ data, selected: tableSelected }: NodeProps & { data: TableNodeData }) {
   const { datasetName, columns, loading, error, role, foreignKeyColumns, suggestedOnly, selectedColumn, onSelectField, onRemove } = data;
   const fact = role === "fact";
   return (
@@ -63,6 +63,7 @@ export function TableNode({ data }: NodeProps & { data: TableNodeData }) {
           : suggestedOnly
             ? "border-dashed border-muted-foreground/40 bg-card/70"
             : "border-border bg-card",
+        tableSelected && "ring-2 ring-primary/60",
       )}
     >
       <div className={cn("flex items-center gap-[7px] border-b px-3 py-2", fact ? "border-primary/35" : "border-border")}>

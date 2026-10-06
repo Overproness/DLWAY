@@ -18,6 +18,8 @@ import {
   type Edge,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
+import { canvasToolProps, useCanvasTool, useNarrowSelectionOnClick } from "@/components/studio/canvas/canvasTool";
+import { CanvasToolPanel } from "@/components/studio/canvas/CanvasToolSwitch";
 import { portsOf } from "@/lib/pipelines/adapters/registry";
 import { createKindResolver, portKindsCompatible } from "@/lib/pipelines/graph/portKinds";
 import { OperationNode } from "./OperationNode";
@@ -45,6 +47,9 @@ interface PipelineCanvasProps {
 
 function PipelineCanvasInner({ nodes, edges, onNodesUpdate, onEdgesUpdate, fitSignal, onOpenNodeConfig, onDropAsset, onDropOperation }: PipelineCanvasProps) {
   const { screenToFlowPosition, fitView } = useReactFlow();
+  // Select or hand (components/studio/canvas): what dragging on empty canvas does.
+  const tool = useCanvasTool();
+  const narrowSelection = useNarrowSelectionOnClick();
 
   // Fit the graph in view when asked, once the node that prompted it has been drawn.
   useEffect(() => {
@@ -155,15 +160,18 @@ function PipelineCanvasInner({ nodes, edges, onNodesUpdate, onEdgesUpdate, fitSi
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
         isValidConnection={isValidConnection}
+        onNodeClick={narrowSelection}
         onNodeDoubleClick={(_, node) => onOpenNodeConfig(node.id)}
         onDragOver={onDragOver}
         onDrop={onDrop}
         deleteKeyCode={["Backspace", "Delete"]}
         elevateNodesOnSelect={false}
+        {...canvasToolProps(tool)}
         fitView
         className="bg-studio-bg"
       >
         <Background gap={16} />
+        <CanvasToolPanel />
         <Controls />
         <MiniMap pannable zoomable className="!bg-studio-panel" />
       </ReactFlow>

@@ -29,7 +29,7 @@ export function EmptyCanvas({ disabled, onQuickAdd, onImport, onLoadTemplate }: 
         </span>
         <h2 className="mt-5 text-center font-display text-[26px] font-semibold tracking-tight text-foreground">Design your first model</h2>
         <p className="mt-2 max-w-[56ch] text-center text-[13px] leading-relaxed text-muted-foreground">
-          Start from a template, add layers one at a time, or load a model you exported. Drag a layer from the rail to place it; double-click the canvas to add one where you point.
+          Start from a template, add layers one at a time, or load a model you exported — copied JSON pastes straight onto the canvas with {MOD_KEY} V. Drag a layer from the rail to place it; double-click the canvas to add one where you point.
         </p>
 
         <div className="pointer-events-auto mt-5 flex flex-wrap items-center justify-center gap-2">

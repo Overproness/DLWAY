@@ -9,7 +9,7 @@
 // columns, and choosing it sets the task and the loss that column calls for.
 
 import { useState, type ReactNode } from "react";
-import { AlertTriangle, Copy, Trash2, X } from "lucide-react";
+import { AlertTriangle, Copy, CopyPlus, Trash2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatBytes } from "../datahub/ui/format";
 import { HubButton, Pill, Toggle } from "../datahub/ui/hub";
@@ -255,20 +255,25 @@ interface InspectorProps {
   onUpdate: (id: string, patch: Config) => void;
   onRemove: (ids: string[]) => void;
   onDuplicate: () => void;
+  /** Puts the selected layers on the clipboard, as JSON. */
+  onCopy: () => void;
   onClose: () => void;
   onApplyFix: (problem: GraphProblem) => void;
 }
 
 const ICON_BUTTON = "grid h-7 w-7 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/[0.07] hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40";
 
-export function Inspector({ nodes, selected, inputShape, estimate, reached, problems, dataset, disabled, disabledReason, onUpdate, onRemove, onDuplicate, onClose, onApplyFix }: InspectorProps) {
+export function Inspector({ nodes, selected, inputShape, estimate, reached, problems, dataset, disabled, disabledReason, onUpdate, onRemove, onDuplicate, onCopy, onClose, onApplyFix }: InspectorProps) {
   const chosen = nodes.filter((node) => selected.includes(node.id));
   if (chosen.length === 0) return null;
 
   const actions = (
     <span className="flex shrink-0 items-center gap-0.5">
-      <button type="button" className={ICON_BUTTON} disabled={disabled} onClick={onDuplicate} title={`Duplicate (${MOD_KEY} D)`} aria-label="Duplicate">
+      <button type="button" className={ICON_BUTTON} onClick={onCopy} title={`Copy as JSON (${MOD_KEY} C) — paste it here or in another project with ${MOD_KEY} V`} aria-label="Copy as JSON">
         <Copy className="h-3.5 w-3.5" />
+      </button>
+      <button type="button" className={ICON_BUTTON} disabled={disabled} onClick={onDuplicate} title={`Duplicate (${MOD_KEY} D)`} aria-label="Duplicate">
+        <CopyPlus className="h-3.5 w-3.5" />
       </button>
       <button type="button" className={cn(ICON_BUTTON, "hover:!text-hub-danger")} disabled={disabled} onClick={() => onRemove(selected)} title="Delete (Delete)" aria-label="Delete">
         <Trash2 className="h-3.5 w-3.5" />
@@ -294,7 +299,9 @@ export function Inspector({ nodes, selected, inputShape, estimate, reached, prob
             </li>
           ))}
         </ul>
-        <p className="border-t border-border/70 px-4 py-3 text-[11.5px] leading-snug text-muted-foreground">Duplicating copies these layers together with the connections between them.</p>
+        <p className="border-t border-border/70 px-4 py-3 text-[11.5px] leading-snug text-muted-foreground">
+          A copy takes these layers and the connections between them, as JSON. Paste it here or in another project with {MOD_KEY} V.
+        </p>
       </aside>
     );
   }

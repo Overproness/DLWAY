@@ -15,6 +15,8 @@ import { OutputNode } from "./OutputNode";
 import { DeletableEdge } from "./DeletableEdge";
 import { PALETTE_DRAG_MIME } from "./NodePalette";
 import { DATASET_DRAG_MIME } from "../DatasetBrowserPanel";
+import { canvasToolProps, useCanvasTool, useNarrowSelectionOnClick } from "../../canvas/canvasTool";
+import { CanvasToolPanel } from "../../canvas/CanvasToolSwitch";
 
 const nodeTypes: NodeTypes = { source: SourceNode, step: StepNode, output: OutputNode };
 // Registered under "default" — every edge PrepFlowCanvas creates (onConnect above) omits `type`,
@@ -62,6 +64,9 @@ function CanvasInner({ onOpenNodeConfig }: PrepFlowCanvasProps) {
   const attachDataset = usePrepFlowStore((s) => s.attachDataset);
   const attachedDatasetIds = usePrepFlowStore((s) => s.attachedDatasetIds);
   const { fitView, screenToFlowPosition } = useReactFlow();
+  // Select or hand (components/studio/canvas): what dragging on empty canvas does.
+  const tool = useCanvasTool();
+  const narrowSelection = useNarrowSelectionOnClick();
   const lastCenteredRef = useRef<string | null>(null);
   const isDraggingRef = useRef(false);
 
@@ -76,10 +81,21 @@ function CanvasInner({ onOpenNodeConfig }: PrepFlowCanvasProps) {
   // === false) is committed to the store. Skips re-syncing from the store while a drag is in
   // flight so an unrelated external update (e.g. a background Run finishing) can't clobber the
   // in-progress drag.
+  //
+  // The store holds the graph; which nodes are selected, and how large each was measured to be,
+  // is the canvas's own (React Flow writes both onto the local nodes). Both carry over a re-sync,
+  // so a store update — the nodes of a box selection moved together, a run finishing — neither
+  // drops the selection nor makes React Flow measure every node again.
   const [localNodes, setLocalNodes] = useState<PrepFlowNode[]>(storeNodes);
   useEffect(() => {
     if (isDraggingRef.current) return;
-    setLocalNodes(storeNodes);
+    setLocalNodes((prev) => {
+      const kept = new Map(prev.map((n) => [n.id, n]));
+      return storeNodes.map((node) => {
+        const before = kept.get(node.id);
+        return before && (before.selected || before.measured) ? ({ ...node, selected: before.selected, measured: before.measured } as PrepFlowNode) : node;
+      });
+    });
   }, [storeNodes]);
 
   // Ctrl/Cmd+A selects every node so a bulk Delete/Backspace (deleteKeyCode below) can clear the
@@ -227,17 +243,22 @@ function CanvasInner({ onOpenNodeConfig }: PrepFlowCanvasProps) {
       onNodesChange={onNodesChange}
       onEdgesChange={onEdgesChange}
       onConnect={onConnect}
-      onNodeClick={(_, node) => setSelectedNode(node.id)}
+      onNodeClick={(event, node) => {
+        narrowSelection(event, node);
+        setSelectedNode(node.id);
+      }}
       onNodeDoubleClick={(_, node) => { if (node.data.kind === "step") onOpenNodeConfig(node.id); }}
       onPaneClick={() => setSelectedNode(null)}
       onDragOver={onDragOver}
       onDrop={onDrop}
       deleteKeyCode={["Backspace", "Delete"]}
       elevateNodesOnSelect={false}
+      {...canvasToolProps(tool)}
       fitView
       className="bg-studio-bg"
     >
       <Background gap={16} />
+      <CanvasToolPanel />
       <Controls />
       <MiniMap pannable zoomable className="!bg-studio-panel" />
     </ReactFlow>

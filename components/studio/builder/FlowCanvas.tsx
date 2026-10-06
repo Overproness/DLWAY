@@ -4,10 +4,16 @@
 // the person did — selected, moved, connected, deleted, dropped — and holds nothing of the graph
 // itself.
 //
-// What it does hold is React Flow's own working state: each node's measured size, and positions
-// mid-drag. A drag reports a new position on every pointer move; keeping those frames here (and
-// committing only where the drag ends) is what stops a drag from re-rendering the whole builder.
-// Memoized, so the builder re-rendering for its own reasons does not touch the canvas either.
+// What it does hold is React Flow's own working state: each node's measured size, positions
+// mid-drag, and which nodes are selected. A drag reports a new position on every pointer move;
+// keeping those frames here (and committing only where the drag ends) is what stops a drag from
+// re-rendering the whole builder. Memoized, so the builder re-rendering for its own reasons does
+// not touch the canvas either.
+//
+// The selection is the canvas's while the person is picking: a box drawn across the layers changes
+// it on every pointer move, and each change is reported to the editor. What the editor sends back
+// is an echo that can be a step behind, so it is not applied. The editor's selection is taken only
+// when the editor decided it — `selectionRevision` moved.
 
 import { memo, useCallback, useMemo, useState, type DragEvent, type MouseEvent } from "react";
 import {
@@ -28,6 +34,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useTheme } from "next-themes";
+import { canvasToolProps, useCanvasTool, useNarrowSelectionOnClick } from "../canvas/canvasTool";
 import { BuilderEdge, type BuilderEdgeData } from "./BuilderEdge";
 import { FrameNode, LayerNode, NoteNode, type BuilderNodeFlowData } from "./BuilderNode";
 import { canConnect } from "./graph";
@@ -56,10 +63,12 @@ function sameData(a: BuilderNodeFlowData, b: BuilderNodeFlowData): boolean {
 }
 
 /** The React Flow node for a view. The previous node object is kept when nothing it shows has
- *  changed, and its measured size is carried over when something has. */
-function toFlowNode(view: NodeView, previous: FlowNode | undefined): FlowNode {
+ *  changed, and its measured size is carried over when something has. A node already on the canvas
+ *  stays selected or not as it is there, unless the editor's selection is being adopted. */
+function toFlowNode(view: NodeView, previous: FlowNode | undefined, adoptSelection: boolean): FlowNode {
   const data = previous && sameData(previous.data, view.data) ? previous.data : view.data;
-  if (previous && previous.data === data && previous.type === view.kind && previous.position.x === view.x && previous.position.y === view.y && !!previous.selected === view.selected) {
+  const selected = adoptSelection || !previous ? view.selected : !!previous.selected;
+  if (previous && previous.data === data && previous.type === view.kind && previous.position.x === view.x && previous.position.y === view.y && !!previous.selected === selected) {
     return previous;
   }
   return {
@@ -67,7 +76,7 @@ function toFlowNode(view: NodeView, previous: FlowNode | undefined): FlowNode {
     id: view.id,
     type: view.kind,
     position: { x: view.x, y: view.y },
-    selected: view.selected,
+    selected,
     data,
     // A group box sits behind the layers and lets the pointer through, except on its label.
     ...(view.kind === "frame" ? { zIndex: -1, style: { pointerEvents: "none" as const } } : null),
@@ -81,6 +90,9 @@ interface FlowCanvasProps {
   editable: boolean;
   gridSnap: boolean;
   showMinimap: boolean;
+  /** Moves when the editor, not the canvas, decided what is selected (editorState.ts). */
+  selectionRevision: number;
+  /** What the person picked on the canvas. */
   onSelect: (ids: string[]) => void;
   onMove: (positions: Record<string, { x: number; y: number }>) => void;
   onRemove: (nodeIds: string[], connectionIds: string[]) => void;
@@ -98,6 +110,7 @@ export const FlowCanvas = memo(function FlowCanvas({
   editable,
   gridSnap,
   showMinimap,
+  selectionRevision,
   onSelect,
   onMove,
   onRemove,
@@ -108,16 +121,24 @@ export const FlowCanvas = memo(function FlowCanvas({
 }: FlowCanvasProps) {
   const { screenToFlowPosition } = useReactFlow();
   const { resolvedTheme } = useTheme();
+  const tool = useCanvasTool();
+  const narrowSelection = useNarrowSelectionOnClick();
 
-  const [flow, setFlow] = useState<{ of: NodeView[] | null; nodes: FlowNode[] }>({ of: null, nodes: [] });
+  const [flow, setFlow] = useState<{ of: NodeView[] | null; selection: number | null; nodes: FlowNode[] }>({ of: null, selection: null, nodes: [] });
   const [dragging, setDragging] = useState(false);
   const [selectedEdges, setSelectedEdges] = useState<ReadonlySet<string>>(new Set());
 
   // Take the graph's latest picture — but not in the middle of a drag, whose positions are newer
   // than anything the graph has.
-  if (flow.of !== view && !dragging) {
+  if ((flow.of !== view || flow.selection !== selectionRevision) && !dragging) {
+    const adoptSelection = flow.selection !== selectionRevision;
     const previous = new Map(flow.nodes.map((node) => [node.id, node]));
-    setFlow({ of: view, nodes: view.map((entry) => toFlowNode(entry, previous.get(entry.id))) });
+    const nodes = view.map((entry) => toFlowNode(entry, previous.get(entry.id), adoptSelection));
+    const unchanged = nodes.length === flow.nodes.length && nodes.every((node, index) => node === flow.nodes[index]);
+    setFlow({ of: view, selection: selectionRevision, nodes: unchanged ? flow.nodes : nodes });
+    // A selection the editor made is of layers; connections picked before it are let go, so that
+    // Delete removes what is shown as selected and nothing else.
+    if (adoptSelection && selectedEdges.size > 0) setSelectedEdges(new Set());
   }
 
   const toCanvasPoint = useCallback(
@@ -133,7 +154,7 @@ export const FlowCanvas = memo(function FlowCanvas({
     (changes: NodeChange<FlowNode>[]) => {
       // Removal is the graph's to do; it arrives through onDelete as one step.
       const applied = changes.filter((change) => change.type !== "remove");
-      if (applied.length > 0) setFlow((current) => ({ of: current.of, nodes: applyNodeChanges(applied, current.nodes) }));
+      if (applied.length > 0) setFlow((current) => ({ ...current, nodes: applyNodeChanges(applied, current.nodes) }));
 
       let nowDragging: boolean | null = null;
       const settled: Record<string, { x: number; y: number }> = {};
@@ -233,6 +254,7 @@ export const FlowCanvas = memo(function FlowCanvas({
       onNodesChange={handleNodesChange}
       onEdgesChange={handleEdgesChange}
       onSelectionChange={handleSelectionChange}
+      onNodeClick={narrowSelection}
       onDelete={handleDelete}
       onConnect={handleConnect}
       isValidConnection={isValidConnection}
@@ -244,6 +266,7 @@ export const FlowCanvas = memo(function FlowCanvas({
       nodesConnectable={editable}
       snapToGrid={gridSnap}
       snapGrid={[GRID, GRID]}
+      {...canvasToolProps(tool)}
       panOnScroll
       zoomOnDoubleClick={false}
       minZoom={0.2}
