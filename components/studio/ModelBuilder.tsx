@@ -1,19 +1,21 @@
-import { useCallback, useState } from "react";
+"use client";
+
+// Model Builder — draw a model as a graph of layers, train it, and take its code.
+//
+// This file is the view's edge with the rest of the Studio: which Data Hub dataset is bound, which
+// runtime trains, and turning a paged dataset into a sample small enough to train on. The
+// workspace itself is builder/BuilderCanvas.tsx.
+
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { BuilderCanvas, type SharedDataset as BuilderSharedDataset } from "./builder/BuilderCanvas";
+import { BuilderCanvas, type CursorSource, type SharedDataset as BuilderSharedDataset } from "./builder/BuilderCanvas";
+import { DatasetMenu, RuntimeMenu } from "./builder/DatasetMenu";
+import { RemoteRuntimeDialog } from "./runtime/RemoteRuntimeDialog";
 import { openCursorForSource } from "@/lib/dataHub/cursor";
 import type { DataHubCell, DataSource, DataRegistry } from "@/lib/dataHub/types";
-import { upsertAsset, setActiveAsset } from "@/lib/project-store";
+import { getActiveProjectId, getAsset, setActiveAsset, subscribeProject, upsertAsset } from "@/lib/project-store";
 import { useRemoteRuntimeStore } from "@/lib/runtime/remoteRuntimeStore";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-
-const NO_DATASET = "__none__";
+import { requestOpenView } from "@/lib/studioNavigation";
 
 // Cap on how many rows a cursor dataset materializes into — enough for real
 // training without pulling an arbitrarily large file fully into memory.
@@ -40,6 +42,23 @@ function toBuilderDataset(source: Extract<DataSource, { access: "inline" }>): Bu
   };
 }
 
+/** The canvas dataset for a source, or null for one that cannot be trained on as it is.
+ *
+ *  The Studio rebuilds its source objects on every project change — a graph autosave is one — but a
+ *  dataset that has not changed keeps its row array. So the rows, not the source object, decide
+ *  whether the conversion (a walk over every cell) is redone, and the canvas, which regenerates
+ *  code whenever its dataset changes, is handed a new one only when there is one. */
+function useBuilderDataset(source: DataSource | null | undefined): BuilderSharedDataset | null {
+  const inline = source?.access === "inline" ? source : null;
+  const shape = JSON.stringify([inline?.headers ?? null, inline?.modelMeta ?? null, inline?.mlSchema ?? null]);
+  return useMemo(
+    () => (inline ? toBuilderDataset(inline) : null),
+    // `inline` itself is a new object on every project change; what it holds is listed instead.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [inline?.id, inline?.name, inline?.rows, inline?.queryBacked, inline?.databaseToken, inline?.serverDatasetId, shape],
+  );
+}
+
 interface ModelBuilderViewProps {
   onGenerateCode?: (code: string, filename?: string) => void;
   dataRegistry: DataRegistry;
@@ -54,6 +73,7 @@ export function ModelBuilderView({
   sharedDataset,
 }: ModelBuilderViewProps) {
   const [materializing, setMaterializing] = useState(false);
+  const [runtimeDialogOpen, setRuntimeDialogOpen] = useState(false);
   const remoteAttached = useRemoteRuntimeStore((state) => Boolean(state.config));
   const remoteStatus = useRemoteRuntimeStore((state) => state.status);
   const [runtimePreference, setRuntimePreference] = useState<"browser" | "remote" | null>(null);
@@ -62,36 +82,40 @@ export function ModelBuilderView({
   const runtimeTarget: "browser" | "remote" =
     runtimePreference === "browser" || !remoteAttached ? "browser" : "remote";
 
+  // A project with datasets always has an active one, so "no dataset" is this view's own choice:
+  // it sets the active dataset aside for the builder without unsetting it for the Studio. The
+  // choice is remembered for the project it was made in.
+  const projectId = useSyncExternalStore(subscribeProject, getActiveProjectId, () => null);
+  const [unboundIn, setUnboundIn] = useState<string | null>(null);
+  const unbound = unboundIn !== null && unboundIn === projectId;
+
   // Active source from registry, falling back to prop if needed
-  const activeSource =
-    dataRegistry.sources.find((s) => s.id === dataRegistry.activeId) ?? null;
+  const activeSource = unbound ? null : (dataRegistry.sources.find((s) => s.id === dataRegistry.activeId) ?? null);
 
-  // BuilderCanvas expects inline dataset shape (with rows/records). This allowlist previously
-  // dropped modelMeta/mlSchema entirely — meaning BuilderCanvas's own "PrepFlow marked a target
-  // column" hint banner (and, before this fix, the equivalent Schema Editor suggestion) could
-  // never fire for a dataset picked via this view's own Select, since canvasDataset (not the
-  // fuller sharedDataset prop) is what gets passed down whenever an inline source is active — a
-  // real, pre-existing gap, not something this pass introduced.
-  const canvasDataset =
-    activeSource?.access === "inline"
-      ? toBuilderDataset(activeSource)
-      : null;
-  const fallbackDataset = sharedDataset?.access === "inline"
-    ? toBuilderDataset(sharedDataset)
-    : null;
+  // The canvas takes a dataset whose rows are resolved up front.
+  const canvasDataset = useBuilderDataset(activeSource);
+  const fallbackDataset = useBuilderDataset(unbound ? null : sharedDataset);
 
-  const handleDatasetChange = (value: string) => {
-    const newId = value === NO_DATASET ? null : value;
-    onDataRegistryChange((prev) => ({ ...prev, activeId: newId }));
-  };
+  const handleDatasetChange = useCallback(
+    (id: string | null) => {
+      if (id === null) {
+        setUnboundIn(getActiveProjectId());
+        return;
+      }
+      setUnboundIn(null);
+      onDataRegistryChange((prev) => ({ ...prev, activeId: id }));
+      // The registry is rebuilt from the project on every project change, with the project's
+      // active dataset as its own. A choice made only in the registry would not outlive the next
+      // save — so it is made in the project as well.
+      if (getAsset(id)) setActiveAsset("datasetId", id);
+    },
+    [onDataRegistryChange],
+  );
 
   // Pulls up to MATERIALIZE_SAMPLE_ROWS rows of a cursor-backed dataset fully
   // into memory as a new inline dataset, so it becomes trainable — cursor
-  // datasets themselves stay unsupported (BuilderCanvas needs rows/records
+  // datasets themselves stay unsupported (the canvas needs rows/records
   // resolved up front, not paged on demand).
-  // This event callback intentionally captures the selected source as one snapshot. The source
-  // object comes from an external registry and React Compiler cannot prove it is immutable.
-  /* eslint-disable react-hooks/preserve-manual-memoization */
   const handleMaterializeSample = useCallback(async () => {
     if (!activeSource || activeSource.access !== "cursor") return;
     setMaterializing(true);
@@ -141,6 +165,7 @@ export function ModelBuilderView({
         activeId: id,
       }));
       setActiveAsset("datasetId", id);
+      toast.success(`${name} is ready to train on — ${sampleRows.length.toLocaleString()} rows.`);
     } catch (err) {
       toast.error(
         `Could not materialize sample: ${err instanceof Error ? err.message : String(err)}`,
@@ -149,95 +174,49 @@ export function ModelBuilderView({
       setMaterializing(false);
     }
   }, [activeSource, onDataRegistryChange]);
-  /* eslint-enable react-hooks/preserve-manual-memoization */
+
+  const cursorSource = useMemo<CursorSource | null>(
+    () =>
+      activeSource?.access === "cursor"
+        ? {
+            name: activeSource.name,
+            totalRows: activeSource.totalRows,
+            sampleRows: MATERIALIZE_SAMPLE_ROWS,
+            materializing,
+            onMaterialize: () => void handleMaterializeSample(),
+          }
+        : null,
+    [activeSource, handleMaterializeSample, materializing],
+  );
 
   return (
-    <div className="flex-1 flex flex-col overflow-hidden">
-      {/* Dataset selector bar */}
-      <div className="flex-shrink-0 flex items-center gap-2 border-b border-studio-border bg-studio-panel px-3 py-1.5">
-        <span className="hidden text-[11px] font-semibold uppercase tracking-wider text-muted-foreground sm:inline">
-          Dataset
-        </span>
-        <Select
-          value={activeSource?.id ?? NO_DATASET}
-          onValueChange={handleDatasetChange}
-        >
-          <SelectTrigger className="h-7 w-[122px] text-xs sm:min-w-[160px]">
-            <SelectValue placeholder="No dataset" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={NO_DATASET}>No dataset</SelectItem>
-            {dataRegistry.sources.map((s) => (
-              <SelectItem key={s.id} value={s.id}>
-                {s.name}
-                {s.access === "cursor"
-                  ? ` (${s.totalRows.toLocaleString()} rows, sampled)`
-                  : ""}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {activeSource && activeSource.access === "cursor" && (
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] text-warning">
-              Large datasets can&apos;t be trained on directly —
-            </span>
-            <button
-              onClick={() => void handleMaterializeSample()}
-              disabled={materializing}
-              className="h-6 rounded border border-studio-border px-2 text-[10px] font-medium hover:bg-muted disabled:opacity-50"
-            >
-              {materializing
-                ? "Materializing…"
-                : `Materialize sample (up to ${MATERIALIZE_SAMPLE_ROWS.toLocaleString()} rows)`}
-            </button>
-          </div>
-        )}
-        <div className="ml-auto flex items-center gap-2">
-          <span className="hidden text-[10px] font-semibold uppercase tracking-wider text-muted-foreground sm:inline">
-            Training runtime
-          </span>
-          <Select
-            value={runtimeTarget}
-            onValueChange={(value) => setRuntimePreference(value as "browser" | "remote")}
-          >
-            <SelectTrigger className="h-7 w-[145px] text-xs sm:w-[174px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="browser">Browser · TF.js</SelectItem>
-              <SelectItem value="remote" disabled={!remoteAttached}>
-                {remoteAttached ? "Jupyter · Python" : "Jupyter · connect first"}
-              </SelectItem>
-            </SelectContent>
-          </Select>
-          <span
-            className={`hidden h-2 w-2 rounded-full sm:block ${
-              runtimeTarget === "remote" && remoteStatus === "ready" ? "bg-success" : "bg-muted-foreground/50"
-            }`}
-            title={runtimeTarget === "remote" ? `Remote kernel: ${remoteStatus}` : "Runs locally in this browser"}
-          />
-        </div>
-      </div>
-
-      {/* tfCodeGenerator.ts/classicalCodeGenerator.ts both already honor a real "split" column
-          (train/val/test — the same values a Structure Manager manifest export or a PrepFlow
-          Dataset Split step produces) when generating code, silently, with no UI ever saying so —
-          real work with no discoverability. This makes it visible at the exact point a user picks
-          the dataset it applies to. */}
-      {canvasDataset?.headers.includes("split") && (
-        <div className="flex-shrink-0 border-b border-studio-border bg-success/5 px-3 py-1.5 text-[11px] text-success">
-          This dataset has a &quot;split&quot; column (from the Structure Manager&apos;s Splits tab, or a PrepFlow Dataset Split step) — a generated neural-net model trains on &quot;train&quot; rows, validates on &quot;val&quot; rows during training, and evaluates once on held-out &quot;test&quot; rows afterward; a classical model (regression/tree/etc.) trains on &quot;train&quot; rows and evaluates on everything else.
-        </div>
-      )}
-
-      {/* Pass only inline-resolved dataset */}
+    <>
       <BuilderCanvas
         onGenerateCode={onGenerateCode}
+        // Only a dataset whose rows are in memory can be trained on.
         sharedDataset={canvasDataset ?? fallbackDataset}
         runtimeTarget={runtimeTarget}
         remoteRuntimeStatus={remoteStatus}
+        cursorSource={cursorSource}
+        datasetControl={
+          <DatasetMenu
+            sources={dataRegistry.sources}
+            activeId={activeSource?.id ?? null}
+            onChange={handleDatasetChange}
+            onOpenDataHub={() => requestOpenView({ view: "data" })}
+          />
+        }
+        runtimeControl={
+          <RuntimeMenu
+            target={runtimeTarget}
+            remoteAttached={remoteAttached}
+            remoteStatus={remoteStatus}
+            onChange={setRuntimePreference}
+            onConnect={() => setRuntimeDialogOpen(true)}
+          />
+        }
       />
-    </div>
+      <RemoteRuntimeDialog open={runtimeDialogOpen} onOpenChange={setRuntimeDialogOpen} />
+    </>
   );
 }

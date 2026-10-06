@@ -2229,7 +2229,7 @@ function buildDensityEstimationCode(node: BuilderNodeData, dataset: DatasetLike)
 /** Generates a full training script for whichever classical-ML node is on the canvas. Only one
  *  is expected at a time — see isClassicalGraph()'s call site in generateTFJSCode for the switch
  *  between this and the NN layer-stacking codegen path. */
-/** Target column(s) configured on any "output" node — see PropertiesPanel.tsx's dataset-aware
+/** Target column(s) configured on any "output" node — see Inspector.tsx's dataset-aware
  *  dropdown. Classical ML algorithms here are all single-output (sklearn-style), so only the
  *  first configured target is ever used; generateClassicalCode() warns in a header comment when
  *  more than one is configured (that's the signal to use 2+ Output nodes for a neural-net

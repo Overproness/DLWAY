@@ -454,7 +454,7 @@ function parseConfigObject(configStr: string): Record<string, string | number> {
   let m;
   while ((m = pairRegex.exec(configStr)) !== null) {
     const key = m[1];
-    let val = m[2];
+    const val = m[2];
     // Strip quotes
     if ((val.startsWith("'") && val.endsWith("'")) || (val.startsWith('"') && val.endsWith('"'))) {
       cfg[key] = val.slice(1, -1);
