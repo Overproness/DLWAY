@@ -140,6 +140,11 @@ Start from a template, or add layers one at a time (Dense, Conv2D, Embedding, At
 ## The selected layer
 Select a layer to open its inspector: every setting it has, and what follows from them, which is the shape coming in and going out, the parameter count and the memory those parameters take. An Output layer picks its target from the bound dataset's columns, and choosing one sets the task type and loss that column calls for.
 
+## Selecting, copying and pasting
+The canvas toolbar has two pointer tools. With **Select** (**V**), dragging on empty canvas draws a box and selects every layer it touches; hold **Space**, or use the middle mouse button, to move the canvas. With the **Hand** (**H**), dragging moves the canvas, and **Shift**-drag still draws a selection box. **Shift**-click adds a layer to the selection or takes it out, and **Ctrl A** selects everything. The tool you pick is remembered, and PrepFlow, Pipelines and the Data Hub's data model use the same one.
+
+**Ctrl C** copies the selected layers, with the connections between them, as JSON, in the format **JSON** exports. **Ctrl V** pastes them where the pointer is, **Ctrl X** cuts, and **Ctrl D** duplicates in place. A copy is plain text, so it can be pasted into another project, kept in a file or sent to someone, and pasting an exported model onto an empty canvas builds that model.
+
 ## Live feedback
 As you edit, DLWΛY infers tensor shapes, counts parameters and checks the graph. The status line at the bottom of the canvas says how many problems there are. The **Problems** tab lists them (a layer with no input, a final layer that does not match the target column, an Input that does not match the dataset's feature columns) and offers a one-click fix where there is one. **Resources** shows every layer's output shape, its parameters and its share of the total, so architecture mistakes surface before you train.
 
@@ -197,6 +202,8 @@ Once a dataset is loaded, it becomes available to [PrepFlow](/docs/prepflow), to
         content: `## What PrepFlow is
 PrepFlow turns data cleaning into a graph you can read from left to right: a source, a chain of steps, and an output. It opens from the Data Hub's tools once a dataset is loaded.
 
+On the canvas, the **Select** tool (**V**) draws a selection box when you drag on empty space, so several steps can be moved or deleted together. The **Hand** (**H**) moves the canvas instead, as does holding **Space**.
+
 ## What the steps cover
 - **Cleaning:** dropping duplicates, imputing missing values, handling and winsorizing outliers
 - **Encoding:** one-hot, ordinal, target, weight-of-evidence and hashing encoders
@@ -216,7 +223,7 @@ Materialize a flow's output as a new dataset in the [Data Hub](/docs/data-hub), 
         description: "Chain reading data, preparation, training, code and reporting into a pipeline you can rerun, schedule, or trigger when a dataset changes.",
         readTime: "4 min read",
         content: `## Repeatable work
-A pipeline is a set of steps that run in order: read a dataset, apply a PrepFlow graph, train or evaluate a model, run code, write a report. Build it on the canvas or in the outline view, then run all of it or just a part.
+A pipeline is a set of steps that run in order: read a dataset, apply a PrepFlow graph, train or evaluate a model, run code, write a report. Build it on the canvas or in the outline view, then run all of it or just a part. On the canvas, drag on empty space to select several steps at once (**V**), or switch to the hand (**H**) to move around.
 
 ## Schedules and triggers
 A pipeline can run on a schedule or whenever one of its input datasets changes. Runs happen in your browser, so a scheduled pipeline runs while the Studio is open in a tab.

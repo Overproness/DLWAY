@@ -9,6 +9,8 @@
 //  - Dragging field → field creates a relationship; cardinality is editable; a live referential
 //    integrity query runs for the selected relationship (skipped for many-to-many, which has no
 //    single FK direction; one-to-one checks both directions).
+//  - Tables are arranged by dragging their headers. With the select tool (components/studio/canvas)
+//    a box drawn on empty canvas selects several, which then move together.
 //  - "Auto-detect relations" is a disclosed heuristic (name pattern + real value containment,
 //    lib/dataHub/erd/detectRelations.ts) — suggestions are dashed until accepted.
 //  - Field display formats (fieldFormat.ts) are set per column from the side panel.
@@ -19,8 +21,10 @@
 //  - The Data tab previews up to DATA_TAB_ROW_LIMIT raw rows of one table on the canvas.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ReactFlow, ReactFlowProvider, type NodeTypes, type Node as RFNode, type Edge as RFEdge, type Connection } from "@xyflow/react";
+import { ReactFlow, ReactFlowProvider, applyNodeChanges, type NodeChange, type NodeTypes, type Node as RFNode, type Edge as RFEdge, type Connection } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
+import { canvasToolProps, useCanvasTool, useNarrowSelectionOnClick } from "@/components/studio/canvas/canvasTool";
+import { CanvasToolPanel } from "@/components/studio/canvas/CanvasToolSwitch";
 import { Check, Copy, Loader2, Play, X } from "lucide-react";
 import { getActiveProject } from "@/lib/project-store";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
@@ -278,9 +282,36 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
     setSaved(false);
   }, []);
 
-  const onNodeDragStop = useCallback((_event: unknown, node: RFNode) => {
-    setModel((prev) => (prev ? updateTablePosition(prev, node.id, { x: node.position.x, y: node.position.y }) : prev));
-    setSaved(false);
+  // What React Flow is shown. The model says which tables there are and where; which of them are
+  // selected, how large each was measured to be, and where one is in the middle of a drag is the
+  // canvas's own working state (see `flow` below).
+  const [flow, setFlow] = useState<{ of: RFNode[] | null; nodes: RFNode[] }>({ of: null, nodes: [] });
+  const [dragging, setDragging] = useState(false);
+  // Select or hand: what dragging on empty canvas does.
+  const tool = useCanvasTool();
+  const narrowSelection = useNarrowSelectionOnClick();
+
+  const onNodesChange = useCallback((changes: NodeChange[]) => {
+    // A table leaves the model by its own × button, never by a key press.
+    const applied = changes.filter((change) => change.type !== "remove");
+    if (applied.length > 0) setFlow((current) => ({ ...current, nodes: applyNodeChanges(applied, current.nodes) }));
+
+    // A drag reports a position on every pointer move; the model takes only where it ends.
+    let nowDragging: boolean | null = null;
+    const settled: [string, { x: number; y: number }][] = [];
+    for (const change of changes) {
+      if (change.type !== "position" || !change.position) continue;
+      if (change.dragging) nowDragging = true;
+      else {
+        settled.push([change.id, { x: change.position.x, y: change.position.y }]);
+        nowDragging ??= false;
+      }
+    }
+    if (nowDragging !== null) setDragging(nowDragging);
+    if (settled.length > 0) {
+      setModel((prev) => (prev ? settled.reduce((next, [id, position]) => updateTablePosition(next, id, position), prev) : prev));
+      setSaved(false);
+    }
   }, []);
 
   const setCardinality = useCallback((id: string, cardinality: RelationshipCardinality) => {
@@ -545,6 +576,19 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
     return { nodes: rfNodes, edges: rfEdges };
   }, [model, datasets, tables, selectedRelationshipId, selectedField, removeTable]);
 
+  // Take the model's latest picture of the tables — but not in the middle of a drag, whose
+  // positions are newer than the model's. Selection and measured sizes carry over.
+  if (flow.of !== nodes && !dragging) {
+    const previous = new Map(flow.nodes.map((node) => [node.id, node]));
+    setFlow({
+      of: nodes,
+      nodes: nodes.map((node) => {
+        const before = previous.get(node.id);
+        return before && (before.selected || before.measured) ? { ...node, selected: before.selected, measured: before.measured } : node;
+      }),
+    });
+  }
+
   const availableDatasets = datasetOrder
     .map((id) => datasets[id])
     .filter((d): d is NonNullable<typeof d> => !!d && !d.deletedAt && d.kind === "tabular" && !model?.datasetIds.includes(d.id));
@@ -661,21 +705,26 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
               </div>
             ) : (
               <ReactFlow
-                nodes={nodes}
+                nodes={flow.nodes}
                 edges={edges}
                 nodeTypes={nodeTypes}
+                onNodesChange={onNodesChange}
                 onConnect={onConnect}
-                onNodeDragStop={onNodeDragStop}
+                onNodeClick={narrowSelection}
                 onEdgeClick={(_e, edge) => setSelectedRelationshipId(edge.id)}
                 onPaneClick={() => {
                   setSelectedRelationshipId(null);
                   setSelectedField(null);
                 }}
+                deleteKeyCode={null}
+                {...canvasToolProps(tool)}
                 fitView
                 fitViewOptions={{ padding: 0.3, maxZoom: 1 }}
                 proOptions={{ hideAttribution: true }}
                 className="!bg-transparent"
-              />
+              >
+                <CanvasToolPanel />
+              </ReactFlow>
             )}
             <span className="pointer-events-none absolute bottom-3.5 left-5 font-mono text-[10.5px] text-muted-foreground/70">drag field → field to create a relationship</span>
           </div>

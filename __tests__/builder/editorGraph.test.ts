@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { editorReducer, initialEditorState, EMPTY_GRAPH, type EditorState } from "../../components/studio/builder/editorState";
-import { autoLayout, canConnect, duplicateNodes, findTail, insertOnConnection, parseGraphJson, placeBelow, reachableFromInputs, serializeGraph } from "../../components/studio/builder/graph";
+import { autoLayout, canConnect, duplicateNodes, findTail, insertOnConnection, parseGraphJson, pasteNodes, placeBelow, reachableFromInputs, serializeGraph, subgraph } from "../../components/studio/builder/graph";
 import { needsTarget, suggestInput, suggestTargets } from "../../components/studio/builder/datasetHints";
-import { COLUMN_GAP, ROW_GAP, layerCode, nodeSummary, nodeTitle } from "../../components/studio/builder/nodeMeta";
+import { COLUMN_GAP, NODE_WIDTH, ROW_GAP, layerCode, nodeSummary, nodeTitle } from "../../components/studio/builder/nodeMeta";
 import { LAYER_REGISTRY } from "../../components/studio/builder/layerRegistry";
 import { matchScore, ranked } from "../../components/studio/builder/search";
 import { TEMPLATES, instantiateTemplate } from "../../components/studio/builder/templates";
@@ -118,6 +118,49 @@ describe("graph.ts — editing", () => {
     expect(graph.connections.filter((c) => c.fromNode === "seed_0" && c.toNode === "seed_1")).toHaveLength(1);
     // The connection from the Input, which was not copied, is not copied either.
     expect(graph.connections.some((c) => c.fromNode === "in" && c.toNode === "seed_0")).toBe(false);
+  });
+
+  it("takes layers with the connections that run between them", () => {
+    const part = subgraph(chain, new Set(["d1", "d2"]));
+    expect(part.nodes.map((n) => n.id)).toEqual(["d1", "d2"]);
+    expect(part.connections.map((c) => c.id)).toEqual(["d1->d2"]);
+  });
+
+  it("pastes a copy around a point, under new ids, wired as it was", () => {
+    const { graph, copies } = pasteNodes(chain, subgraph(chain, new Set(["d1", "d2"])), { x: 1000, y: 500 }, "p");
+    expect(copies).toEqual(["p_0", "p_1"]);
+    // The pair keeps its arrangement, with its middle on the point: a card is NODE_WIDTH wide.
+    const [first, second] = graph.nodes.slice(-2);
+    expect(first.x + NODE_WIDTH / 2).toBe(1000);
+    expect([second.x - first.x, second.y - first.y]).toEqual([0, ROW_GAP]);
+    expect(first.y).toBeLessThan(500);
+    expect(second.y).toBeGreaterThan(500 - ROW_GAP);
+    expect(graph.connections.at(-1)).toMatchObject({ id: "conn_p_0", fromNode: "p_0", toNode: "p_1" });
+    // What was there is as it was, and a copy's settings are its own.
+    expect(graph.nodes.slice(0, 3)).toEqual(chain.nodes);
+    expect(first.config).toEqual(chain.nodes[1].config);
+    expect(first.config).not.toBe(chain.nodes[1].config);
+  });
+
+  it("puts a paste on the grid, and steps aside from a copy already in that place", () => {
+    const copy = subgraph(chain, new Set(["d1"]));
+    const once = pasteNodes(chain, copy, { x: 1003, y: 507 }, "a", 20);
+    const first = once.graph.nodes.at(-1)!;
+    expect([first.x % 20, first.y % 20]).toEqual([0, 0]);
+    const second = pasteNodes(once.graph, copy, { x: 1003, y: 507 }, "b", 20).graph.nodes.at(-1)!;
+    expect([second.x - first.x, second.y - first.y]).toEqual([40, 40]);
+  });
+
+  it("keeps a paste inside the part of the canvas that is on screen", () => {
+    const area = { left: 0, top: 0, right: 1000, bottom: 600 };
+    // Asked for in the bottom right corner: moved in until the pair fits.
+    const pair = pasteNodes(EMPTY_GRAPH, subgraph(chain, new Set(["d1", "d2"])), { x: 990, y: 590 }, "p", null, area).graph.nodes;
+    expect(pair[0].x + NODE_WIDTH).toBe(1000);
+    expect(pair[1].y).toBeLessThan(600);
+    expect(pair[1].y - pair[0].y).toBe(ROW_GAP);
+    // A model taller than the area starts at its top.
+    const tall = pasteNodes(EMPTY_GRAPH, chain, { x: 500, y: 300 }, "q", null, { ...area, bottom: 100 }).graph.nodes;
+    expect(Math.min(...tall.map((n) => n.y))).toBe(0);
   });
 
   it("inserts on a connection and moves what is downstream one row down", () => {
@@ -254,6 +297,45 @@ describe("editorState.ts — the reducer", () => {
     expect(next.graph.connections).toEqual([]);
     expect(next.selected).toEqual([]);
     expect(editorReducer(next, { type: "undo" }).graph).toBe(chain);
+  });
+
+  it("pastes copied layers as one step, and selects them", () => {
+    const copy = subgraph(chain, new Set(["d1", "d2"]));
+    const pasted = editorReducer(start, { type: "paste", graph: copy, center: { x: 1000, y: 500 }, seed: "p", grid: null });
+    expect(pasted.graph.nodes).toHaveLength(5);
+    expect(pasted.selected).toEqual(["p_0", "p_1"]);
+    // Added to a model that is already in view: the view stays where it is.
+    expect(pasted.revision).toBe(start.revision);
+    expect(editorReducer(pasted, { type: "undo" }).graph).toBe(chain);
+    expect(editorReducer(start, { type: "paste", graph: EMPTY_GRAPH, center: { x: 0, y: 0 }, seed: "p", grid: null })).toBe(start);
+  });
+
+  it("creates a model from copied JSON on an empty canvas, and brings it into view", () => {
+    const parsed = parseGraphJson(serializeGraph(chain));
+    if (!parsed.ok) throw new Error(parsed.error);
+    const empty = initialEditorState(EMPTY_GRAPH);
+    const pasted = editorReducer(empty, { type: "paste", graph: parsed.graph, center: { x: 0, y: 0 }, seed: "p", grid: null });
+    expect(pasted.graph.nodes.map((n) => [n.type, n.config])).toEqual(chain.nodes.map((n) => [n.type, n.config]));
+    expect(pasted.graph.connections.map((c) => `${c.fromNode}>${c.toNode}`)).toEqual(["p_0>p_1", "p_1>p_2"]);
+    expect(pasted.revision).toBe(empty.revision + 1);
+  });
+
+  it("tells a selection it decided from one the canvas reported", () => {
+    const reported = editorReducer(start, { type: "select", ids: ["d1"], fromCanvas: true });
+    expect(reported.selected).toEqual(["d1"]);
+    // The canvas already shows what it reported; it is not told to take it.
+    expect(reported.selectionRevision).toBe(start.selectionRevision);
+    expect(editorReducer(reported, { type: "select", ids: ["d1"], fromCanvas: true })).toBe(reported);
+    // Asked for from anywhere else, the canvas is told — even when the editor already has it.
+    const asked = editorReducer(reported, { type: "select", ids: ["d1"] });
+    expect(asked.selectionRevision).toBe(reported.selectionRevision + 1);
+    expect(asked.selected).toBe(reported.selected);
+    // So is it by every edit that moves the selection.
+    expect(add(reported, "new").selectionRevision).toBeGreaterThan(reported.selectionRevision);
+    expect(editorReducer(reported, { type: "duplicate", seed: "s" }).selectionRevision).toBeGreaterThan(reported.selectionRevision);
+    expect(editorReducer(reported, { type: "replace", graph: chain }).selectionRevision).toBeGreaterThan(reported.selectionRevision);
+    // Undo only drops what is gone from the selection, which the canvas sees for itself.
+    expect(editorReducer(add(reported, "new"), { type: "undo" }).selectionRevision).toBe(add(reported, "new").selectionRevision);
   });
 
   it("starts history again when another graph takes over", () => {

@@ -425,6 +425,35 @@
   }
 }
 
+/* Graph canvases (components/studio/canvas). Unlayered, as React Flow's own stylesheet is, so
+   these win over it.
+
+   The select tool is an arrow, as on a desktop; React Flow's own cursor for it is a pointing
+   hand. A drag that starts on empty canvas draws a selection box and must not also start
+   selecting the page's text. */
+.react-flow .react-flow__pane {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.react-flow .react-flow__pane.selection {
+  cursor: default;
+}
+
+/* The selection box, in the theme's accent. */
+.react-flow {
+  --xy-selection-background-color: hsl(var(--primary) / 0.08);
+  --xy-selection-border: 1px solid hsl(var(--primary) / 0.55);
+}
+
+/* The outline a box selection leaves around what it caught is only a picture: the nodes inside it
+   stay clickable, and dragging any one of them moves them all. */
+.react-flow .react-flow__nodesselection-rect {
+  pointer-events: none;
+  border-style: dashed;
+  background: transparent;
+}
+
 /* Studio's icon sidebar scrolls when the window is too short for it. A scrollbar would eat a
    quarter of a 64px rail, so icons fade at the edge they continue past instead. */
 .studio-rail {

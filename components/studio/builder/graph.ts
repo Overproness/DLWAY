@@ -1,5 +1,5 @@
 // Operations on a model graph that need no React: creating and placing nodes, the connection
-// rules, auto-layout, duplication, and reading a graph back from JSON. The canvas hook
+// rules, auto-layout, duplicating and pasting, and reading a graph back from JSON. The canvas hook
 // (useBuilderGraph.ts) applies their results; nothing here holds state.
 
 import { getDefaultConfig, getLayerDef } from "./layerRegistry";
@@ -64,6 +64,11 @@ export function freeInputPort(connections: Connection[], node: BuilderNodeData):
 
 // ─── Placement ──────────────────────────────────────────────────────────────
 
+/** A layer card's height, near enough: it grows by a line when the layer has a summary. */
+const CARD_HEIGHT = 56;
+/** How far a paste steps aside from what is already in its place, when layers do not snap to a grid. */
+const PASTE_STEP = 40;
+
 /** Whether a layer card placed at (x, y) would cover one that is already there. */
 function occupied(nodes: BuilderNodeData[], x: number, y: number): boolean {
   return nodes.some((node) => !isAnnotation(node.type) && Math.abs(node.x - x) < NODE_WIDTH && Math.abs(node.y - y) < 64);
@@ -112,23 +117,88 @@ export function removeNodes(graph: ModelGraph, ids: ReadonlySet<string>): ModelG
   };
 }
 
-/** Copies of the given nodes with the connections that run between them, set down beside the
- *  originals: the same arrangement, in the first column to the right that is clear of other layers.
- *  The copies' ids derive from `seed`, so the same call always yields the same graph. */
-export function duplicateNodes(graph: ModelGraph, ids: ReadonlySet<string>, seed: string): { graph: ModelGraph; copies: string[] } {
-  const originals = graph.nodes.filter((node) => ids.has(node.id));
-  let shift = COLUMN_GAP;
-  while (shift < COLUMN_GAP * 24 && originals.some((node) => occupied(graph.nodes, node.x + shift, node.y))) shift += COLUMN_GAP;
+/** The given nodes with the connections that run between them: what a copy carries. */
+export function subgraph(graph: ModelGraph, ids: ReadonlySet<string>): ModelGraph {
+  return {
+    nodes: graph.nodes.filter((node) => ids.has(node.id)),
+    connections: graph.connections.filter((c) => ids.has(c.fromNode) && ids.has(c.toNode)),
+  };
+}
+
+/** `incoming` added to `graph`, moved by (dx, dy), under ids derived from `seed` — so the same call
+ *  always yields the same graph. A connection is kept when both its ends came along. */
+function addCopies(graph: ModelGraph, incoming: ModelGraph, dx: number, dy: number, seed: string): { graph: ModelGraph; copies: string[] } {
   const idMap = new Map<string, string>();
-  const copies = originals.map((node, index) => {
+  const copies = incoming.nodes.map((node, index) => {
     const id = `${seed}_${index}`;
     idMap.set(node.id, id);
-    return { ...node, id, x: node.x + shift, config: { ...node.config } };
+    return { ...node, id, x: node.x + dx, y: node.y + dy, config: { ...node.config } };
   });
-  const links = graph.connections
+  const links = incoming.connections
     .filter((c) => idMap.has(c.fromNode) && idMap.has(c.toNode))
     .map((c, index) => ({ ...c, id: `conn_${seed}_${index}`, fromNode: idMap.get(c.fromNode)!, toNode: idMap.get(c.toNode)! }));
   return { graph: { nodes: [...graph.nodes, ...copies], connections: [...graph.connections, ...links] }, copies: copies.map((node) => node.id) };
+}
+
+/** Copies of the given nodes with the connections that run between them, set down beside the
+ *  originals: the same arrangement, in the first column to the right that is clear of other layers. */
+export function duplicateNodes(graph: ModelGraph, ids: ReadonlySet<string>, seed: string): { graph: ModelGraph; copies: string[] } {
+  const originals = subgraph(graph, ids);
+  let shift = COLUMN_GAP;
+  while (shift < COLUMN_GAP * 24 && originals.nodes.some((node) => occupied(graph.nodes, node.x + shift, node.y))) shift += COLUMN_GAP;
+  return addCopies(graph, originals, shift, 0, seed);
+}
+
+/** The room a node takes on the canvas: a card, or a group box at the size it was given. */
+function footprint(node: BuilderNodeData): { width: number; height: number } {
+  if (node.type === "group_box") return { width: Number(node.config.width) || 400, height: Number(node.config.height) || 300 };
+  return { width: NODE_WIDTH, height: CARD_HEIGHT };
+}
+
+/** A rectangle of the canvas, in its own coordinates. */
+export interface Area {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** Where a span of `size` centred on `middle` starts once it is kept between `from` and `to`; one too
+ *  long to fit starts at `from`. */
+function startWithin(middle: number, size: number, from: number, to: number): number {
+  return size > to - from ? from : Math.min(Math.max(middle - size / 2, from), to - size);
+}
+
+/** Sets a copied graph down in `graph` — a paste. `incoming` keeps its arrangement and is moved so
+ *  that its middle lies on `center`, on the grid when `grid` is given. With `within` — the part of
+ *  the canvas on screen — it is kept inside that, and a model too large for it starts at its top
+ *  left. Where the layers would land exactly on ones already there, as pasting twice in one place
+ *  does, they go a step further down and to the right until they do not. */
+export function pasteNodes(
+  graph: ModelGraph,
+  incoming: ModelGraph,
+  center: { x: number; y: number },
+  seed: string,
+  grid: number | null = null,
+  within: Area | null = null,
+): { graph: ModelGraph; copies: string[] } {
+  if (incoming.nodes.length === 0) return { graph, copies: [] };
+  const left = Math.min(...incoming.nodes.map((node) => node.x));
+  const top = Math.min(...incoming.nodes.map((node) => node.y));
+  const right = Math.max(...incoming.nodes.map((node) => node.x + footprint(node).width));
+  const bottom = Math.max(...incoming.nodes.map((node) => node.y + footprint(node).height));
+  const place = (value: number) => (grid ? Math.round(value / grid) * grid : Math.round(value));
+  const step = grid ? grid * 2 : PASTE_STEP;
+  const x = within ? startWithin(center.x, right - left, within.left, within.right) : center.x - (right - left) / 2;
+  const y = within ? startWithin(center.y, bottom - top, within.top, within.bottom) : center.y - (bottom - top) / 2;
+  let dx = place(x - left);
+  let dy = place(y - top);
+  const covers = () => incoming.nodes.some((node) => graph.nodes.some((other) => Math.abs(other.x - (node.x + dx)) < step / 2 && Math.abs(other.y - (node.y + dy)) < step / 2));
+  for (let tries = 0; tries < 50 && covers(); tries++) {
+    dx += step;
+    dy += step;
+  }
+  return addCopies(graph, incoming, dx, dy, seed);
 }
 
 /** Puts `node` on the connection `connectionId`: source → node → target. The node takes the

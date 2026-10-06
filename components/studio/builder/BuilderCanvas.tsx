@@ -11,7 +11,7 @@
 // generated code) and useTrainingRun (the run on the Studio's one runner). This file lays the
 // pieces out and wires what a person does to those hooks; each piece is its own file beside it.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { ReactFlowProvider, useReactFlow, useViewport } from "@xyflow/react";
 import { Boxes, Braces, Code2, Lock, Map as MapIcon, Maximize, Minus, PanelLeftOpen, Play, Plus, Redo2, SlidersHorizontal, Square, Undo2, Unlock } from "lucide-react";
 import { toast } from "sonner";
@@ -21,6 +21,8 @@ import { getActiveProject } from "@/lib/project-store";
 import { requestOpenView } from "@/lib/studioNavigation";
 import { cn } from "@/lib/utils";
 import { applyFileChanges } from "@/lib/workspace-store";
+import { isTypingTarget, useCanvasToolShortcuts } from "../canvas/canvasTool";
+import { CanvasToolSwitch } from "../canvas/CanvasToolSwitch";
 import { formatBytes, formatCompact, plural } from "../datahub/ui/format";
 import { Callout, HubButton } from "../datahub/ui/hub";
 import { CLASSICAL_ALGORITHM_TYPES } from "./classicalCodeGenerator";
@@ -98,6 +100,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
   const [canvas, setCanvas] = useState<HTMLDivElement | null>(null);
   const b = useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLocked: training.active, canvas });
   const root = useRef<HTMLDivElement>(null);
+  useCanvasToolShortcuts(canvas);
 
   const [railOpen, setRailOpen] = useState(() => readStored(RAIL_KEY, true, isBoolean));
   const [showMinimap, setShowMinimap] = useState(() => readStored(MINIMAP_KEY, false, isBoolean));
@@ -256,7 +259,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
   const trainNow = useCallback(() => void train(false), [train]);
 
   // ── Keyboard ──────────────────────────────────────────────────────────────
-  const { undo, redo, duplicateSelected } = b;
+  const { undo, redo, duplicateSelected, selectAll } = b;
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       // This view stays mounted while another is shown; its shortcuts are its own.
@@ -282,11 +285,76 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
       } else if (key === "d") {
         event.preventDefault();
         duplicateSelected();
+      } else if (key === "a") {
+        event.preventDefault();
+        selectAll();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [duplicateSelected, openQuickAdd, redo, undo]);
+  }, [duplicateSelected, openQuickAdd, redo, selectAll, undo]);
+
+  // ── Clipboard ─────────────────────────────────────────────────────────────
+  // Copying puts the selected layers on the clipboard as the JSON an export writes, and pasting
+  // reads such JSON back — copied here, in another project, or sent by someone. These are the
+  // browser's own copy, cut and paste events, so no clipboard permission is asked for.
+  const { copySelection, pasteJson, remove } = b;
+  // Where the pointer is while it is over the canvas: a paste lands there.
+  const pointer = useRef<{ x: number; y: number } | null>(null);
+  const trackPointer = useCallback((event: PointerEvent) => {
+    pointer.current = { x: event.clientX, y: event.clientY };
+  }, []);
+  const forgetPointer = useCallback(() => {
+    pointer.current = null;
+  }, []);
+
+  useEffect(() => {
+    // This view stays mounted while another is shown, and a text field or a dialog has a clipboard of its own.
+    const forCanvas = (event: ClipboardEvent) =>
+      !!event.clipboardData && !!root.current && root.current.offsetParent !== null && !isTypingTarget(event.target) && !document.querySelector('[role="dialog"][data-state="open"]');
+    const onCopy = (event: ClipboardEvent) => {
+      if (!forCanvas(event)) return;
+      // Text selected on the page is what the person means to copy.
+      const text = window.getSelection();
+      if (text && !text.isCollapsed) return;
+      const copied = copySelection();
+      if (!copied) return;
+      // On a canvas that cannot be edited, a cut is still a copy.
+      const cut = event.type === "cut" && !readOnly;
+      event.clipboardData!.setData("text/plain", copied.json);
+      event.preventDefault();
+      if (cut) remove(selected);
+      toast.success(`${cut ? "Cut" : "Copied"} ${plural(copied.layers, "layer")} as JSON — paste with ${MOD_KEY} V.`);
+    };
+    const onPaste = (event: ClipboardEvent) => {
+      if (!forCanvas(event)) return;
+      const text = event.clipboardData!.getData("text/plain");
+      if (!text.trim()) return;
+      event.preventDefault();
+      const problem = pasteJson(text, pointer.current);
+      if (problem) toast.error(`Nothing was pasted. ${problem}`);
+    };
+    document.addEventListener("copy", onCopy);
+    document.addEventListener("cut", onCopy);
+    document.addEventListener("paste", onPaste);
+    return () => {
+      document.removeEventListener("copy", onCopy);
+      document.removeEventListener("cut", onCopy);
+      document.removeEventListener("paste", onPaste);
+    };
+  }, [copySelection, pasteJson, readOnly, remove, selected]);
+
+  /** The inspector's copy button: the same JSON, written through the clipboard API. */
+  const copyLayers = useCallback(async () => {
+    const copied = copySelection();
+    if (!copied) return;
+    try {
+      await navigator.clipboard.writeText(copied.json);
+      toast.success(`Copied ${plural(copied.layers, "layer")} as JSON — paste with ${MOD_KEY} V.`);
+    } catch {
+      toast.error(`The browser did not let the page write to the clipboard. Click the canvas and press ${MOD_KEY} C instead.`);
+    }
+  }, [copySelection]);
 
   // ── Status ────────────────────────────────────────────────────────────────
   const errors = problems.filter((problem) => problem.severity === "error").length;
@@ -396,14 +464,15 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
       <div className="flex min-h-0 flex-1">
         {railOpen && <LayerRail disabled={readOnly} onAdd={addFromRail} onLoadTemplate={loadTemplate} onCollapse={foldRail} onQuickAdd={openQuickAdd} />}
 
-        <div ref={setCanvas} className="@container relative min-w-0 flex-1 bg-studio-bg/60">
+        <div ref={setCanvas} onPointerMove={trackPointer} onPointerLeave={forgetPointer} className="@container relative min-w-0 flex-1 bg-studio-bg/60">
           <FlowCanvas
             view={view}
             connections={connections}
             editable={!readOnly}
             gridSnap={b.gridSnap}
             showMinimap={showMinimap}
-            onSelect={select}
+            selectionRevision={b.selectionRevision}
+            onSelect={b.selectOnCanvas}
             onMove={b.moveNodes}
             onRemove={b.remove}
             onConnect={b.connect}
@@ -462,7 +531,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
 
           {/* Status, bottom left. */}
           {!empty && (
-            <div className="pointer-events-none absolute bottom-[62px] left-4 right-5 z-10 flex @3xl:bottom-5 @3xl:right-[25rem]">
+            <div className="pointer-events-none absolute bottom-[98px] left-4 right-5 z-10 flex @xl:bottom-[62px] @4xl:bottom-5 @4xl:right-[30rem]">
               {/* A backing of its own: layers pass underneath it as the canvas pans. */}
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg bg-background/75 px-1 py-0.5 font-mono text-[11px] text-muted-foreground backdrop-blur-sm">
                 <button
@@ -494,7 +563,9 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
           )}
 
           {/* Toolbar, bottom right. */}
-          <Floating className="absolute bottom-5 right-4 z-10 flex items-center gap-0.5 p-1">
+          <Floating className="absolute bottom-5 right-4 z-10 flex max-w-[calc(100%-2rem)] flex-wrap items-center justify-end gap-0.5 p-1">
+            <CanvasToolSwitch />
+            <ToolDivider />
             <ToolButton onClick={undo} disabled={!b.canUndo || readOnly} title={`Undo (${MOD_KEY} Z)`} aria-label="Undo">
               <Undo2 className="h-3.5 w-3.5" />
             </ToolButton>
@@ -551,6 +622,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
           onUpdate={updateConfig}
           onRemove={b.remove}
           onDuplicate={duplicateSelected}
+          onCopy={() => void copyLayers()}
           onClose={() => select([])}
           onApplyFix={applyFix}
         />
@@ -596,6 +668,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         fileName={`${b.training.modelName.trim().replace(/[^\w.-]+/g, "-") || "model"}.model.json`}
         canImport={!readOnly}
         onImport={b.importJson}
+        onAdd={b.pasteJson}
       />
       <PreTrainDialog
         open={preTrainOpen}
