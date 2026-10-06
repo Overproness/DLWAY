@@ -43,7 +43,7 @@ export interface BoundDataset {
   mlSchema?: DatasetMLSchema;
 }
 
-// One entry per "output" node with a real target column configured (PropertiesPanel.tsx renders
+// One entry per "output" node with a real target column configured (Inspector.tsx renders
 // a dataset-aware dropdown for this field once a dataset is bound). A graph with zero configured
 // Output nodes falls back to the historical "last column is the target" convention below, so
 // existing graphs/templates built before this field existed keep generating identical code.
@@ -371,7 +371,7 @@ function lossReference(lossFn: string): string {
   return name === "huberLoss" ? "huberLoss" : `'${name}'`;
 }
 
-/** Collects every "output" node with a real target column configured — see PropertiesPanel.tsx's
+/** Collects every "output" node with a real target column configured — see Inspector.tsx's
  *  dataset-aware dropdown for that field. Zero heads means "no Output node has been configured
  *  yet"; callers fall back to the historical last-column convention in that case so existing
  *  graphs built before this field existed keep generating identical code. */

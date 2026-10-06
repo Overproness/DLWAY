@@ -1,0 +1,510 @@
+"use client";
+
+// The dock under the canvas. Closed, it is one line: what the runner is doing, and four tabs.
+// Open, a tab shows what the canvas has no room for —
+//   Run        the training run: loss and accuracy by epoch beside its output
+//   Resources  every layer's output shape and parameters, and each one's share of the total
+//   Problems   what is wrong with the graph, each with the layer it is about
+//   Code       the training code generated from the graph
+//
+// The run shown is the Studio runner's (lib/studio/runConsole.ts) — the same output the Code
+// editor's terminal has — so it is here whether training was started from this view or not.
+
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { AlertTriangle, Check, ChevronDown, ChevronUp, ExternalLink, Loader2, Play, Square } from "lucide-react";
+import { epochsFromLog, type RunEpoch } from "@/lib/studio/runConsole";
+import { requestOpenView } from "@/lib/studioNavigation";
+import { cn } from "@/lib/utils";
+import { formatBytes, formatCompact, formatDuration, plural } from "../datahub/ui/format";
+import { HubButton, ProgressBar, StatBox, Tag } from "../datahub/ui/hub";
+import { CopyButton } from "../research/kit";
+import { formatShape, isAnnotation, nodeTitle } from "./nodeMeta";
+import type { ModelEstimate } from "./resourceEstimator";
+import { RunChart, formatMetric, type ChartSeries } from "./RunChart";
+import type { BuilderNodeData } from "./types";
+import { LayerBadge, MicroLabel } from "./ui";
+import type { Generated } from "./useBuilderGraph";
+import type { TrainingRun } from "./useTrainingRun";
+import type { GraphProblem } from "./validation";
+
+export type DockTab = "run" | "resources" | "problems" | "code";
+
+export interface DockState {
+  open: boolean;
+  tab: DockTab;
+  height: number;
+}
+
+export const DOCK_MIN_HEIGHT = 170;
+export const DOCK_MAX_HEIGHT = 560;
+
+interface DockProps {
+  state: DockState;
+  onChange: (next: DockState) => void;
+  training: TrainingRun;
+  nodes: BuilderNodeData[];
+  estimate: ModelEstimate | null;
+  reachable: ReadonlySet<string>;
+  problems: GraphProblem[];
+  code: Generated | null;
+  /** The file Train writes and runs — generated_model.js, or .py for a remote kernel. */
+  codeFilename: string;
+  pinned: boolean;
+  selected: string[];
+  canTrain: boolean;
+  onTrain: () => void;
+  onSelectNode: (id: string) => void;
+  onApplyFix: (problem: GraphProblem) => void;
+  canEdit: boolean;
+}
+
+// ─── Run ────────────────────────────────────────────────────────────────────
+
+function seriesOf(epochs: RunEpoch[], train: "loss" | "accuracy", validation: "valLoss" | "valAccuracy"): ChartSeries[] {
+  const points = (key: "loss" | "accuracy" | "valLoss" | "valAccuracy") =>
+    epochs.flatMap((epoch) => (epoch[key] === undefined ? [] : [{ epoch: epoch.epoch, value: epoch[key] }])).sort((a, b) => a.epoch - b.epoch);
+  return [
+    { key: "train", points: points(train) },
+    { key: "validation", points: points(validation) },
+  ];
+}
+
+function ChartPane({ title, series, height }: { title: string; series: ChartSeries[]; height: number }) {
+  const lead = series.find((entry) => entry.points.length > 0)?.points ?? [];
+  return (
+    <section aria-label={title} className="min-w-[250px] flex-1 px-4 py-3">
+      <div className="mb-1.5 flex items-baseline justify-between gap-3">
+        <MicroLabel>{title}</MicroLabel>
+        {lead.length > 0 && (
+          <span className="font-mono text-[11px] tabular-nums text-foreground/85" title="First and latest training value">
+            {formatMetric(lead[0].value)} <span className="text-muted-foreground">→</span> {formatMetric(lead[lead.length - 1].value)}
+          </span>
+        )}
+      </div>
+      <RunChart metric={title.toLowerCase()} series={series} height={height} />
+    </section>
+  );
+}
+
+/** The run's flat numeric results, when it reported some that are not per-epoch (a classical model). */
+function resultFigures(result: Record<string, unknown> | null): [string, number][] {
+  const metrics = result?.metrics;
+  if (!metrics || typeof metrics !== "object") return [];
+  return Object.entries(metrics as Record<string, unknown>).filter((entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1]));
+}
+
+/** A line a runtime prints for an uncaught failure: the worker's "[error] …", a JavaScript
+ *  "TypeError: …", a Python traceback. A stop asked for by the person is not one. */
+function isErrorLine(line: string): boolean {
+  if (line.includes("Stopped by user")) return false;
+  return /^\[error\]|^(?:Uncaught\s+)?[A-Za-z]*(?:Error|Exception): |^Traceback \(most recent call last\)/.test(line);
+}
+
+function lineTone(line: string): string {
+  if (line.startsWith("$ ")) return "text-foreground";
+  if (isErrorLine(line) || line.includes("Stopped by user")) return "text-hub-danger";
+  if (/^\[warn\]/i.test(line)) return "text-hub-warn";
+  if (/^─── |^--- |^■ /.test(line)) return "text-muted-foreground";
+  return "text-foreground/80";
+}
+
+function RunPane({ training, epochs, height, canTrain, onTrain, codeFilename }: { training: TrainingRun; epochs: RunEpoch[]; height: number; canTrain: boolean; onTrain: () => void; codeFilename: string }) {
+  const { run } = training;
+  const log = useRef<HTMLDivElement>(null);
+  const pinnedToEnd = useRef(true);
+  // Follow new output, unless the person scrolled up to read something.
+  useEffect(() => {
+    const element = log.current;
+    if (element && pinnedToEnd.current) element.scrollTop = element.scrollHeight;
+  }, [run.lines]);
+
+  if (run.runId === 0) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+        <p className="max-w-[60ch] text-[12.5px] leading-relaxed text-muted-foreground">
+          Train writes <span className="font-mono text-foreground/85">{codeFilename}</span> from the graph and runs it. Its output appears here as it arrives, with loss and accuracy charted epoch by epoch.
+        </p>
+        <HubButton variant="outline" disabled={!canTrain || training.starting} busy={training.starting} onClick={onTrain}>
+          {!training.starting && <Play aria-hidden className="h-3 w-3" />}
+          Train
+        </HubButton>
+      </div>
+    );
+  }
+
+  const loss = seriesOf(epochs, "loss", "valLoss");
+  const accuracy = seriesOf(epochs, "accuracy", "valAccuracy");
+  const hasAccuracy = accuracy.some((entry) => entry.points.length > 0);
+  const latest = epochs[epochs.length - 1];
+  const figures = resultFigures(run.result);
+  const chartHeight = Math.max(96, height - 92);
+
+  // Time left, as of the last epoch reported: the pace so far, times the epochs to go.
+  let remaining: string | null = null;
+  if (run.running && latest?.at && latest.totalEpochs && run.startedAt && epochs.length > 0 && latest.epoch < latest.totalEpochs) {
+    remaining = formatDuration(((latest.at - run.startedAt) / epochs.length) * (latest.totalEpochs - latest.epoch));
+  }
+
+  return (
+    <div className="flex h-full min-h-0">
+      {epochs.length > 0 && (
+        <div className="flex min-w-0 flex-[1.8] divide-x divide-border/70 overflow-x-auto">
+          <ChartPane title="Loss" series={loss} height={chartHeight} />
+          {hasAccuracy && <ChartPane title="Accuracy" series={accuracy} height={chartHeight} />}
+        </div>
+      )}
+      <section aria-label="Output" className={cn("flex min-w-0 flex-1 flex-col px-4 py-3", epochs.length > 0 && "border-l border-border/70")}>
+        <div className="mb-1.5 flex items-baseline justify-between gap-3">
+          <MicroLabel>Output</MicroLabel>
+          <span className="font-mono text-[10.5px] text-muted-foreground">{run.runner === "python" ? "Python" : "TF.js"}</span>
+        </div>
+        {figures.length > 0 && (
+          <div className="mb-2 flex flex-wrap gap-1.5">
+            {figures.map(([name, value]) => (
+              <StatBox key={name} label={name} value={formatMetric(value)} className="px-2.5 py-1.5" />
+            ))}
+          </div>
+        )}
+        <div
+          ref={log}
+          role="log"
+          aria-label="Run output"
+          tabIndex={0}
+          onScroll={(event) => {
+            const element = event.currentTarget;
+            pinnedToEnd.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24;
+          }}
+          className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words font-mono text-[11.5px] leading-[1.55] outline-none"
+        >
+          {run.lines.map((line, index) => (
+            <div key={index} className={lineTone(line)}>
+              {line}
+            </div>
+          ))}
+        </div>
+        {latest?.totalEpochs ? (
+          <div className="mt-2 shrink-0">
+            <ProgressBar pct={(latest.epoch / latest.totalEpochs) * 100} />
+            <div className="mt-1 flex items-center justify-between gap-3 font-mono text-[10.5px] text-muted-foreground">
+              <span>
+                epoch {latest.epoch} / {latest.totalEpochs}
+              </span>
+              {remaining && <span>about {remaining} left</span>}
+            </div>
+          </div>
+        ) : null}
+      </section>
+    </div>
+  );
+}
+
+// ─── Resources ──────────────────────────────────────────────────────────────
+
+function ResourcesPane({ nodes, estimate, reachable, selected, onSelectNode }: Pick<DockProps, "nodes" | "estimate" | "reachable" | "selected" | "onSelectNode">) {
+  const byId = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
+  if (!estimate) return <p className="grid h-full place-items-center px-6 text-center text-[12.5px] text-muted-foreground">Add layers to see what the model weighs.</p>;
+
+  // The estimator lists layers in the order they run.
+  const rows = [...estimate.perLayerParams.entries()].flatMap(([id, layer]) => {
+    const node = byId.get(id);
+    return node && !isAnnotation(node.type) ? [{ node, layer, reached: reachable.has(id) }] : [];
+  });
+  const total = estimate.totalParams;
+  const heaviest = rows.reduce<(typeof rows)[number] | null>((best, row) => (row.layer.params > (best?.layer.params ?? 0) ? row : best), null);
+
+  return (
+    <div className="flex h-full min-h-0">
+      <div className="flex w-[232px] shrink-0 flex-col gap-2 overflow-y-auto border-r border-border/70 p-3">
+        <StatBox label="Parameters" value={total.toLocaleString()} />
+        <StatBox label="Training memory" value={`~${formatBytes(estimate.estimatedVRAMBytes)}`} />
+        <StatBox label="Largest layer" value={heaviest ? `${nodeTitle(heaviest.node)} · ${formatCompact(heaviest.layer.params)}` : "—"} />
+        <p className="px-0.5 text-[11px] leading-snug text-muted-foreground">
+          Memory is parameters × 12 bytes: weights, gradients and optimizer state. Activations are not counted, so real use grows with batch size.
+        </p>
+      </div>
+      <div className="min-w-0 flex-1 overflow-auto">
+        <table className="w-full border-collapse text-[12px]">
+          <thead className="sticky top-0 z-10 bg-background">
+            <tr className="text-left">
+              {["#", "Layer", "Output", "Params", "Share"].map((heading, index) => (
+                <th key={heading} scope="col" className={cn("border-b border-border/70 px-3 py-2 font-normal", index === 3 && "text-right")}>
+                  <MicroLabel>{heading}</MicroLabel>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ node, layer, reached }, index) => {
+              const share = total > 0 && reached ? layer.params / total : 0;
+              return (
+                <tr
+                  key={node.id}
+                  onClick={() => onSelectNode(node.id)}
+                  aria-selected={selected.includes(node.id)}
+                  className={cn("cursor-pointer border-b border-border/40 transition-colors hover:bg-foreground/[0.04] aria-selected:bg-primary/[0.08]", (!reached || layer.params === 0) && "text-muted-foreground")}
+                >
+                  <td className="w-10 px-3 py-[5px] font-mono text-[10.5px] tabular-nums text-muted-foreground">{String(index + 1).padStart(2, "0")}</td>
+                  <td className="px-3 py-[5px]">
+                    <button
+                      type="button"
+                      className="flex min-w-0 items-center gap-2 text-left"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onSelectNode(node.id);
+                      }}
+                    >
+                      <LayerBadge type={node.type} size={20} />
+                      <span className={cn("truncate", reached && layer.params > 0 && "text-foreground/90")}>{nodeTitle(node)}</span>
+                    </button>
+                  </td>
+                  <td className="px-3 py-[5px] font-mono text-[11px]">{reached ? formatShape(layer.outputShape) : "—"}</td>
+                  <td className={cn("px-3 py-[5px] text-right font-mono text-[11px] tabular-nums", share >= 0.5 && "font-semibold text-hub-warn")}>{reached ? layer.params.toLocaleString() : "—"}</td>
+                  <td className="w-[26%] min-w-[110px] px-3 py-[5px]">
+                    {share > 0 && (
+                      <span className="flex items-center gap-2">
+                        <ProgressBar pct={Math.max(1.5, share * 100)} tone={share >= 0.5 ? "warn" : "gradient"} className="flex-1" />
+                        <span className="w-9 shrink-0 text-right font-mono text-[10px] tabular-nums text-muted-foreground">{share >= 0.1 ? Math.round(share * 100) : (share * 100).toFixed(1)}%</span>
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+// ─── Problems ───────────────────────────────────────────────────────────────
+
+function ProblemsPane({ problems, nodes, canEdit, onSelectNode, onApplyFix }: Pick<DockProps, "problems" | "nodes" | "canEdit" | "onSelectNode" | "onApplyFix">) {
+  if (nodes.length === 0) return <p className="grid h-full place-items-center px-6 text-center text-[12.5px] text-muted-foreground">Nothing to check yet.</p>;
+  if (problems.length === 0) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
+        <span className="grid h-8 w-8 place-items-center rounded-full border border-hub-success/45 bg-hub-success/[0.1] text-hub-success">
+          <Check aria-hidden className="h-4 w-4" strokeWidth={2.5} />
+        </span>
+        <p className="text-[12.5px] font-medium text-foreground">No problems found</p>
+        <p className="max-w-[64ch] text-[11.5px] leading-relaxed text-muted-foreground">
+          Checked as you edit: an Input layer exists, every layer has its inputs, the connections form no loop, and code can be generated. With a dataset bound, the Input shape, the target columns and the
+          final layer are checked against it too.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <ul className="h-full overflow-y-auto py-1">
+      {problems.map((problem) => (
+        <li key={problem.id} className="flex items-start gap-2.5 px-4 py-2 hover:bg-foreground/[0.03]">
+          <AlertTriangle aria-hidden className={cn("mt-[2px] h-3.5 w-3.5 shrink-0", problem.severity === "error" ? "text-hub-danger" : "text-hub-warn")} />
+          <p className="min-w-0 flex-1 text-[12.5px] leading-snug text-foreground/90">
+            <span className="sr-only">{problem.severity === "error" ? "Error: " : "Warning: "}</span>
+            {problem.message}
+          </p>
+          <span className="flex shrink-0 items-center gap-1.5">
+            {problem.fix && canEdit && (
+              <HubButton size="xs" variant="outline" onClick={() => onApplyFix(problem)}>
+                {problem.fix.label}
+              </HubButton>
+            )}
+            {problem.nodeId && (
+              <HubButton size="xs" variant="ghost" onClick={() => onSelectNode(problem.nodeId!)}>
+                Show layer
+              </HubButton>
+            )}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// ─── Code ───────────────────────────────────────────────────────────────────
+
+function CodePane({ code, pinned, empty }: { code: Generated | null; pinned: boolean; empty: boolean }) {
+  const message = (children: ReactNode) => <p className="grid h-full place-items-center px-6 text-center text-[12.5px] leading-relaxed text-muted-foreground">{children}</p>;
+  if (pinned) return message("This architecture is pinned by Research, where its source code lives. The builder generates no code for it.");
+  if (empty) return message("Add layers and the training code appears here.");
+  if (!code) return message("Generating…");
+  if (!code.ok) {
+    return (
+      <div className="flex h-full items-center justify-center px-6">
+        <p className="flex max-w-[70ch] items-start gap-2 text-[12.5px] leading-snug text-foreground/90">
+          <AlertTriangle aria-hidden className="mt-[2px] h-3.5 w-3.5 shrink-0 text-hub-danger" />
+          Training code cannot be generated: {code.error}
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex shrink-0 items-center gap-2 border-b border-border/70 px-4 py-1.5">
+        <Tag tone="neutral">{code.filename}</Tag>
+        <span className="font-mono text-[10.5px] text-muted-foreground">{plural(code.code.split("\n").length, "line")}</span>
+        {code.requirementsFilename && <Tag tone="neutral">+ {code.requirementsFilename}</Tag>}
+        <span className="min-w-0 flex-1 truncate text-[11.5px] text-muted-foreground">Regenerated from the graph as you edit — change the graph, not this file.</span>
+        <CopyButton text={code.code} label="Copy code" />
+        <HubButton size="xs" variant="outline" onClick={() => requestOpenView({ view: "code" })}>
+          <ExternalLink aria-hidden className="h-3 w-3" />
+          Open in Explorer
+        </HubButton>
+      </div>
+      <pre tabIndex={0} aria-label={`Generated ${code.filename}`} className="min-h-0 flex-1 overflow-auto px-4 py-3 font-mono text-[11.5px] leading-[1.6] text-foreground/85 outline-none">
+        {code.code}
+      </pre>
+    </div>
+  );
+}
+
+// ─── The dock ───────────────────────────────────────────────────────────────
+
+function statusLine(training: TrainingRun, epochs: RunEpoch[], codeFilename: string, pinned: boolean): { text: string; tone: "idle" | "busy" | "bad" } {
+  const { run } = training;
+  if (training.starting) return { text: "starting the runtime…", tone: "busy" };
+  if (run.running) {
+    const latest = epochs[epochs.length - 1];
+    if (latest) {
+      const parts = [`epoch ${latest.epoch}${latest.totalEpochs ? ` / ${latest.totalEpochs}` : ""}`];
+      if (latest.loss !== undefined) parts.push(`loss ${formatMetric(latest.loss)}`);
+      if (latest.valLoss !== undefined) parts.push(`val_loss ${formatMetric(latest.valLoss)}`);
+      if (latest.accuracy !== undefined) parts.push(`acc ${formatMetric(latest.accuracy)}`);
+      return { text: parts.join(" · "), tone: "busy" };
+    }
+    return { text: run.lines[run.lines.length - 1] ?? "running…", tone: "busy" };
+  }
+  if (run.runId > 0) {
+    const took = run.startedAt && run.finishedAt ? ` · ${formatDuration(run.finishedAt - run.startedAt)}` : "";
+    if (run.lines.some((line) => line.includes("Stopped by user"))) return { text: `stopped${took}`, tone: "idle" };
+    if (run.lines.some(isErrorLine)) return { text: `ended with an error${took}`, tone: "bad" };
+    return { text: `run complete${took}`, tone: "idle" };
+  }
+  if (pinned) return { text: "pinned architecture — run it from Research", tone: "idle" };
+  return { text: `ready — Train generates ${codeFilename} and runs it here`, tone: "idle" };
+}
+
+export function Dock(props: DockProps) {
+  const { state, onChange, training, problems, pinned, codeFilename } = props;
+  const { run } = training;
+  // Most TF.js runs report each epoch as data; the rest, and every Python run, only print them.
+  const epochs = useMemo(() => (run.epochs.length > 0 ? run.epochs : epochsFromLog(run.lines)), [run.epochs, run.lines]);
+  const status = statusLine(training, epochs, codeFilename, pinned);
+
+  const errors = problems.filter((problem) => problem.severity === "error").length;
+  const warnings = problems.length - errors;
+  const tabs: { id: DockTab; label: string; badge?: ReactNode }[] = [
+    { id: "run", label: "Run" },
+    { id: "resources", label: "Resources" },
+    {
+      id: "problems",
+      label: "Problems",
+      badge: (
+        <span className={cn("font-mono text-[10.5px] tabular-nums", errors > 0 ? "text-hub-danger" : warnings > 0 ? "text-hub-warn" : "text-muted-foreground/70")}>{problems.length}</span>
+      ),
+    },
+    { id: "code", label: "Code" },
+  ];
+
+  const pick = (tab: DockTab) => onChange(state.open && state.tab === tab ? { ...state, open: false } : { ...state, open: true, tab });
+
+  // Drag the top edge to resize.
+  const [dragHeight, setDragHeight] = useState<number | null>(null);
+  const drag = useRef<{ startY: number; startHeight: number } | null>(null);
+  const height = dragHeight ?? state.height;
+  const onResizeStart = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag.current = { startY: event.clientY, startHeight: state.height };
+  };
+  const onResizeMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!drag.current) return;
+    setDragHeight(Math.max(DOCK_MIN_HEIGHT, Math.min(DOCK_MAX_HEIGHT, drag.current.startHeight + drag.current.startY - event.clientY)));
+  };
+  const onResizeEnd = () => {
+    if (!drag.current) return;
+    drag.current = null;
+    if (dragHeight !== null) onChange({ ...state, height: dragHeight });
+    setDragHeight(null);
+  };
+
+  return (
+    <div className="shrink-0 border-t border-border/70 bg-background/60">
+      {state.open && (
+        <div className="relative" style={{ height }}>
+          <div
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="Resize the dock"
+            onPointerDown={onResizeStart}
+            onPointerMove={onResizeMove}
+            onPointerUp={onResizeEnd}
+            onPointerCancel={onResizeEnd}
+            className="absolute inset-x-0 -top-[3px] z-20 h-[6px] cursor-row-resize transition-colors hover:bg-primary/30"
+          />
+          <div role="tabpanel" aria-label={tabs.find((tab) => tab.id === state.tab)?.label} className="h-full min-h-0 overflow-hidden border-b border-border/70">
+            {state.tab === "run" && <RunPane training={training} epochs={epochs} height={height} canTrain={props.canTrain} onTrain={props.onTrain} codeFilename={codeFilename} />}
+            {state.tab === "resources" && <ResourcesPane nodes={props.nodes} estimate={props.estimate} reachable={props.reachable} selected={props.selected} onSelectNode={props.onSelectNode} />}
+            {state.tab === "problems" && <ProblemsPane problems={problems} nodes={props.nodes} canEdit={props.canEdit} onSelectNode={props.onSelectNode} onApplyFix={props.onApplyFix} />}
+            {state.tab === "code" && <CodePane code={props.code} pinned={pinned} empty={props.nodes.length === 0} />}
+          </div>
+        </div>
+      )}
+
+      <div className="flex h-[38px] items-center gap-3 px-4">
+        <span aria-hidden className="font-mono text-[12px] font-semibold text-primary">
+          $
+        </span>
+        <button
+          type="button"
+          onClick={() => pick("run")}
+          title="Show the run"
+          className="flex min-w-0 flex-1 items-center gap-2 text-left font-mono text-[11.5px] text-muted-foreground transition-colors hover:text-foreground"
+        >
+          {status.tone === "busy" && <Loader2 aria-hidden className="h-3 w-3 shrink-0 animate-spin text-primary" />}
+          <span className={cn("truncate", status.tone === "bad" && "text-hub-danger")} aria-live="polite">
+            {status.text}
+          </span>
+        </button>
+        {run.running && (
+          <HubButton size="xs" variant="danger" onClick={training.stop}>
+            <Square aria-hidden className="h-2.5 w-2.5 fill-current" />
+            Stop
+          </HubButton>
+        )}
+        <div role="tablist" aria-label="Dock" className="flex shrink-0 items-center gap-0.5">
+          {tabs.map((tab) => {
+            const active = state.open && state.tab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => pick(tab.id)}
+                className={cn(
+                  "flex h-7 items-center gap-1.5 rounded-[7px] px-2.5 font-mono text-[11.5px] transition-colors",
+                  active ? "bg-foreground/[0.07] font-semibold text-foreground" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {tab.label}
+                {tab.badge}
+                {active && <ChevronDown aria-hidden className="h-3 w-3 text-muted-foreground" />}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => onChange({ ...state, open: !state.open })}
+            title={state.open ? "Close the dock" : "Open the dock"}
+            aria-label={state.open ? "Close the dock" : "Open the dock"}
+            aria-expanded={state.open}
+            className="ml-1 grid h-7 w-7 place-items-center rounded-[7px] text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+          >
+            {state.open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

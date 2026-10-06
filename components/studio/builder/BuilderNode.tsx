@@ -1,170 +1,175 @@
-// React Flow node type for the model builder — one generic card component for
-// every layer type, driven entirely by layerRegistry.ts's LayerDef metadata
-// (same design as the previous hand-rolled version; only the drag/port
-// plumbing moved to React Flow's Handle/NodeProps).
+// The canvas's node types. A layer is one card — badge, name, a mono line of its configuration,
+// and on the right what it produces: output shape over parameter count. Comments and group boxes
+// are annotations: drawn on the canvas, never part of the model.
+//
+// Everything a card shows arrives in `data`, already worked out by the canvas (BuilderCanvas.tsx),
+// so a card re-renders only when what it shows changes.
 
-import { memo, useState } from "react";
+import { memo } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
+import { AlertTriangle, Database } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { formatCompact } from "../datahub/ui/format";
 import { getLayerDef } from "./layerRegistry";
-import { getLayerIcon } from "./layerIcons";
-import { Database } from "lucide-react";
-import type { SharedDataset } from "./BuilderCanvas";
+import { NODE_WIDTH } from "./nodeMeta";
+import type { SharedDataset } from "./types";
+import { LayerBadge } from "./ui";
 
 export interface BuilderNodeFlowData extends Record<string, unknown> {
   nodeType: string;
-  config: Record<string, string | number>;
-  // Only populated for "input"-type nodes, to back the dataset-preview
-  // hover tooltip below — keeps the reference out of every other node's
-  // data so a dataset change only invalidates the Input node(s).
-  sharedDataset?: SharedDataset | null;
+  title: string;
+  summary: string;
+  /** Output shape and parameter count — null for a layer no Input reaches, where neither means anything. */
+  shape: string | null;
+  params: number | null;
+  problem: "error" | "warning" | null;
+  /** Only set on Input layers, for the dataset preview. */
+  dataset?: SharedDataset | null;
+  /** Group boxes only. */
+  width?: number;
+  height?: number;
 }
 
-interface BuilderNodeProps extends NodeProps {
-  data: BuilderNodeFlowData;
+type BuilderNodeProps = NodeProps & { data: BuilderNodeFlowData };
+
+const HANDLE_CLASS =
+  "!h-[11px] !w-[11px] !min-h-0 !min-w-0 !rounded-full !border-[1.5px] !border-muted-foreground/45 !bg-card transition-colors group-hover:!border-primary/80 hover:!bg-primary";
+
+function Ports({ type, count }: { type: "target" | "source"; count: number }) {
+  return (
+    <>
+      {Array.from({ length: count }, (_, index) => (
+        <Handle
+          key={index}
+          type={type}
+          id={String(index)}
+          position={type === "target" ? Position.Top : Position.Bottom}
+          style={{ left: `${((index + 1) / (count + 1)) * 100}%` }}
+          className={HANDLE_CLASS}
+        />
+      ))}
+    </>
+  );
 }
 
-const NODE_W = 180;
-
-export const BuilderNode = memo(function BuilderNode({
-  data,
-  selected,
-}: BuilderNodeProps) {
-  const [hovered, setHovered] = useState(false);
+export const LayerNode = memo(function LayerNode({ data, selected }: BuilderNodeProps) {
   const def = getLayerDef(data.nodeType);
-  if (!def) return null;
-
-  const inputCount = def.inputs;
-  const outputCount = def.outputs;
-
-  const configSummary = def.fields
-    .slice(0, 2)
-    .map((f) => `${f.label}: ${data.config[f.key] ?? f.default}`)
-    .join(" · ");
-  const Icon = getLayerIcon(def.type);
-
   return (
     <div
-      className="group relative"
-      style={{ width: NODE_W }}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
+      style={{ width: NODE_WIDTH }}
+      className={cn(
+        "group relative rounded-[10px] border bg-card text-foreground transition-[border-color,box-shadow]",
+        selected
+          ? "border-primary shadow-[0_0_0_4px_hsl(var(--primary)/0.14)]"
+          : data.problem === "error"
+            ? "border-hub-danger/60"
+            : "border-border shadow-[0_1px_2px_hsl(240_20%_4%/0.06)] hover:border-foreground/25",
+      )}
     >
-      {Array.from({ length: inputCount }).map((_, i) => (
-        <Handle
-          key={`in-${i}`}
-          type="target"
-          position={Position.Top}
-          id={String(i)}
-          style={{
-            left: `${((i + 1) / (inputCount + 1)) * 100}%`,
-            width: 14,
-            height: 14,
-            borderWidth: 2,
-          }}
-          className="!border-primary/70 !bg-studio-panel transition-transform hover:!scale-125"
-        />
-      ))}
-
-      <div
-        className={`rounded-xl border-2 cursor-grab active:cursor-grabbing transition-all duration-150 ${def.color} ${
-          selected
-            ? "ring-2 ring-primary ring-offset-2 ring-offset-studio-bg shadow-[0_0_20px_hsl(var(--primary)/0.3)] scale-[1.02]"
-            : "shadow-md hover:shadow-[0_4px_20px_hsl(var(--foreground)/0.15)]"
-        }`}
-        style={{ minHeight: 64 }}
-      >
-        <div className="px-3 py-2 flex flex-col justify-center">
+      {/* A layer this build does not know still keeps one port each way, so its edges stay drawn. */}
+      <Ports type="target" count={def ? def.inputs : 1} />
+      <div className="flex items-center gap-2.5 px-2.5 py-2">
+        <LayerBadge type={data.nodeType} />
+        <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
-            <Icon className="h-3.5 w-3.5 opacity-70 shrink-0" />
-            <span className="text-xs font-semibold truncate">{def.label}</span>
-          </div>
-          {configSummary && (
-            <div className="text-[9px] opacity-50 mt-0.5 truncate leading-tight">
-              {configSummary}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {Array.from({ length: outputCount }).map((_, i) => (
-        <Handle
-          key={`out-${i}`}
-          type="source"
-          position={Position.Bottom}
-          id={String(i)}
-          style={{
-            left: `${((i + 1) / (outputCount + 1)) * 100}%`,
-            width: 14,
-            height: 14,
-            borderWidth: 2,
-          }}
-          className="!border-primary !bg-primary/20 transition-transform hover:!scale-125"
-        />
-      ))}
-
-      {/* Data preview tooltip on Input node hover */}
-      {hovered && data.sharedDataset && (
-        <div
-          className="nodrag absolute z-50 bg-popover border border-studio-border rounded-lg shadow-xl p-3 pointer-events-none"
-          style={{ left: NODE_W + 10, top: -10, width: 320, maxHeight: 220 }}
-        >
-          <div className="flex items-center gap-1.5 mb-2">
-            <Database className="h-3 w-3 text-primary" />
-            <span className="text-xs font-semibold text-foreground">
-              {data.sharedDataset.name}
-            </span>
-            {data.sharedDataset.records && (
-              <span className="text-[10px] text-muted-foreground ml-auto">
-                {data.sharedDataset.records.length} rows ×{" "}
-                {data.sharedDataset.headers.length} cols
-              </span>
+            <span className="truncate text-[12.5px] font-semibold leading-[1.25]">{data.title}</span>
+            {data.problem && (
+              <AlertTriangle aria-label={data.problem === "error" ? "Has an error" : "Has a warning"} className={cn("h-3 w-3 shrink-0", data.problem === "error" ? "text-hub-danger" : "text-hub-warn")} />
             )}
           </div>
-          <div
-            className="overflow-x-auto rounded border border-studio-border/50"
-            style={{ maxHeight: 140 }}
-          >
-            <table className="w-full text-[9px] font-mono" style={{ minWidth: "max-content" }}>
-              <thead>
-                <tr className="bg-muted/30">
-                  {data.sharedDataset.headers.slice(0, 6).map((h) => (
-                    <th
-                      key={h}
-                      className="px-1.5 py-0.5 text-left text-muted-foreground whitespace-nowrap border-r border-studio-border/30 last:border-r-0"
-                    >
-                      {h}
-                    </th>
-                  ))}
-                  {data.sharedDataset.headers.length > 6 && (
-                    <th className="px-1.5 py-0.5 text-muted-foreground/50">
-                      +{data.sharedDataset.headers.length - 6}
-                    </th>
-                  )}
-                </tr>
-              </thead>
-              {data.sharedDataset.records && (
-                <tbody>
-                  {data.sharedDataset.records.slice(0, 3).map((row, i) => (
-                    <tr key={i} className="border-t border-studio-border/20">
-                      {data.sharedDataset!.headers.slice(0, 6).map((h) => (
-                        <td
-                          key={h}
-                          className="px-1.5 py-0.5 text-muted-foreground/70 whitespace-nowrap max-w-[60px] truncate border-r border-studio-border/20 last:border-r-0"
-                        >
-                          {String(row[h] ?? "")}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              )}
-            </table>
-          </div>
-          <div className="mt-1.5 text-[9px] text-muted-foreground/60">
-            Input shape: [{data.sharedDataset.headers.length}]
-          </div>
+          <div className="mt-[3px] truncate font-mono text-[10.5px] leading-[1.25] text-muted-foreground">{data.summary}</div>
         </div>
+        {data.shape && (
+          <div className="shrink-0 text-right font-mono leading-[1.25]">
+            <div className={cn("text-[10.5px]", selected ? "text-primary" : "text-foreground/75")}>{data.shape}</div>
+            {!!data.params && <div className="mt-[3px] text-[10px] text-muted-foreground/90">{formatCompact(data.params)}</div>}
+          </div>
+        )}
+      </div>
+      <Ports type="source" count={def ? def.outputs : 1} />
+      {data.dataset && <DatasetPreview dataset={data.dataset} />}
+    </div>
+  );
+});
+
+/** What the bound dataset holds, shown beside an Input layer while it is hovered. */
+function DatasetPreview({ dataset }: { dataset: SharedDataset }) {
+  const headers = dataset.headers.slice(0, 6);
+  return (
+    <div
+      className="nodrag pointer-events-none absolute left-full top-[-6px] z-50 ml-3 hidden w-[320px] rounded-[10px] border border-border bg-popover p-3 shadow-xl group-hover:block"
+      role="tooltip"
+    >
+      <div className="mb-2 flex items-center gap-1.5">
+        <Database aria-hidden className="h-3 w-3 shrink-0 text-primary" />
+        <span className="truncate text-xs font-semibold text-foreground">{dataset.name}</span>
+        <span className="ml-auto shrink-0 font-mono text-[10px] text-muted-foreground">
+          {dataset.records.length.toLocaleString()} × {dataset.headers.length}
+        </span>
+      </div>
+      <div className="overflow-hidden rounded-md border border-border/70">
+        <table className="w-full table-fixed font-mono text-[9.5px]">
+          <thead>
+            <tr className="bg-foreground/[0.04] text-left text-muted-foreground">
+              {headers.map((header) => (
+                <th key={header} className="truncate px-1.5 py-1 font-medium">
+                  {header}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {dataset.records.slice(0, 3).map((record, index) => (
+              <tr key={index} className="border-t border-border/50 text-foreground/75">
+                {headers.map((header) => (
+                  <td key={header} className="truncate px-1.5 py-[3px]">
+                    {String(record[header] ?? "")}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {dataset.headers.length > headers.length && (
+        <p className="mt-1.5 font-mono text-[9.5px] text-muted-foreground">+{dataset.headers.length - headers.length} more columns</p>
       )}
+    </div>
+  );
+}
+
+/** A comment: text on the canvas. */
+export const NoteNode = memo(function NoteNode({ data, selected }: BuilderNodeProps) {
+  return (
+    <div
+      style={{ width: NODE_WIDTH }}
+      className={cn(
+        "rounded-[10px] border border-dashed px-3 py-2 transition-colors",
+        selected ? "border-primary bg-primary/[0.07]" : "border-foreground/25 bg-foreground/[0.03] hover:border-foreground/40",
+      )}
+    >
+      <span className="block font-mono text-[9.5px] uppercase tracking-[0.12em] text-muted-foreground">note</span>
+      <p className="mt-1 line-clamp-6 whitespace-pre-wrap break-words text-[12px] leading-snug text-foreground/85">{data.summary}</p>
+    </div>
+  );
+});
+
+/** A group box: a labelled frame behind the layers it gathers. Only its label takes the pointer,
+ *  so the canvas inside it still pans and the layers on it still select. */
+export const FrameNode = memo(function FrameNode({ data, selected }: BuilderNodeProps) {
+  return (
+    <div
+      style={{ width: data.width, height: data.height }}
+      className={cn("rounded-[14px] border border-dashed transition-colors", selected ? "border-primary/80 bg-primary/[0.05]" : "border-foreground/20 bg-foreground/[0.02]")}
+    >
+      <span
+        className={cn(
+          "pointer-events-auto inline-block max-w-full cursor-grab truncate rounded-br-[10px] rounded-tl-[13px] px-2.5 py-1 font-mono text-[10.5px] uppercase tracking-[0.1em] active:cursor-grabbing",
+          selected ? "bg-primary/[0.16] text-primary" : "bg-foreground/[0.06] text-muted-foreground",
+        )}
+      >
+        {data.title}
+      </span>
     </div>
   );
 });

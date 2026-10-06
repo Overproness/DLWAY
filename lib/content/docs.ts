@@ -33,7 +33,7 @@ DLWΛY (typed DLWAY, short for "Deep Learning, Your Way") is a browser-based dev
 
 ## Key features
 - **Code Editor:** Monaco-powered editor with Python and JavaScript runtimes, multi-file workspaces, and an integrated terminal
-- **Visual Model Builder:** drag-and-drop neural network design that exports real TensorFlow.js, Keras, or PyTorch code
+- **Visual Model Builder:** drag-and-drop neural network design that exports real TensorFlow.js or Keras code
 - **Data Hub:** ingest CSV, Parquet, images, or entire folders, connect live databases, and pull datasets from Kaggle and Hugging Face
 - **PrepFlow:** a visual data-preparation graph with more than seventy transforms
 - **Pipelines:** repeatable, schedulable runs that chain data, preparation, training and reporting steps
@@ -132,16 +132,22 @@ While the Explorer is open, the sidebar shows its own tools: search across files
       {
         slug: "model-builder",
         title: "Visual Model Builder",
-        description: "Design neural networks by dragging and connecting layers, with live shape inference, and export TensorFlow.js, Keras or PyTorch code.",
+        description: "Design neural networks by dragging and connecting layers, with live shape inference and validation, train them in the browser, and export TensorFlow.js or Keras code.",
         readTime: "5 min read",
         content: `## Designing visually
-Drag layers from the palette (Dense, Conv2D, Embedding, Attention, and dozens more) onto the canvas and connect them to define a forward pass.
+Start from a template, or add layers one at a time (Dense, Conv2D, Embedding, Attention, and dozens more). Drag a layer from the layer rail onto the canvas, double-click it to attach it after the selected layer, or press **Ctrl K** (**⌘K** on a Mac) and type its name. The **+** on a connection puts a layer between two others. To connect layers yourself, drag from the port under one to the port above the next.
+
+## The selected layer
+Select a layer to open its inspector: every setting it has, and what follows from them, which is the shape coming in and going out, the parameter count and the memory those parameters take. An Output layer picks its target from the bound dataset's columns, and choosing one sets the task type and loss that column calls for.
 
 ## Live feedback
-As you connect layers, DLWΛY infers tensor shapes and estimates parameter count and memory footprint in real time, so architecture mistakes surface before you train.
+As you edit, DLWΛY infers tensor shapes, counts parameters and checks the graph. The status line at the bottom of the canvas says how many problems there are. The **Problems** tab lists them (a layer with no input, a final layer that does not match the target column, an Input that does not match the dataset's feature columns) and offers a one-click fix where there is one. **Resources** shows every layer's output shape, its parameters and its share of the total, so architecture mistakes surface before you train.
+
+## Training
+Choose a dataset and a runtime in the header and press **Train**. If the graph has a problem a run would trip over, the builder says so first and offers the repair. The run's output appears in the dock under the canvas, with loss and accuracy charted epoch by epoch, and **Stop** ends it. **Training** sets epochs, batch size, early stopping and checkpoints, and says in plain words what the generated code will do with them.
 
 ## Exporting code
-Click **Generate Code** to export a clean, readable TensorFlow.js, Keras, or PyTorch model, including training boilerplate, that you can keep editing by hand in the Code Editor.`,
+The **Code** tab shows the training code as it is regenerated from the graph: TensorFlow.js for the browser runtime, Keras for an attached Jupyter kernel. Click **Generate Code** to record it as a project file you can open in the Code Editor. That file is rewritten whenever the graph changes, so save a copy before editing it by hand. **JSON** exports the graph itself, to keep, share or load back.`,
       },
       {
         slug: "source-control",

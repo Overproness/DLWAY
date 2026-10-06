@@ -90,6 +90,7 @@ import {
   publishDiskHandles,
 } from "@/lib/workspace-store";
 import { listSavedModels, readModelArtifact } from "@/lib/ml/modelRegistry";
+import { STOP_RUN_EVENT, beginRun, publishRunConsole, reportRunMetrics, type RunDataset } from "@/lib/studio/runConsole";
 import {
   type SavedSession,
   type RecentProject,
@@ -1931,8 +1932,9 @@ export function CodeEditorView({
     if (generatedCode) {
       const { filename, code } = generatedCode;
       setFileContents((prev) => ({ ...prev, [filename]: code }));
-      if (!openTabs.includes(filename))
-        setOpenTabs((prev) => [...prev, filename]);
+      // Checked against the tabs as they are when this applies: a session restored in the
+      // meantime may already have the file open.
+      setOpenTabs((prev) => (prev.includes(filename) ? prev : [...prev, filename]));
       setActiveFile(filename);
       setProjectOpened(true);
     }
@@ -2058,16 +2060,16 @@ export function CodeEditorView({
         toast.info("A run is already in progress.");
         return;
       }
-      const detail = (event as CustomEvent).detail as { code?: unknown; filename?: unknown } | undefined;
+      const detail = (event as CustomEvent).detail as { code?: unknown; filename?: unknown; dataset?: RunDataset | null } | undefined;
       if (typeof detail?.code !== "string" || typeof detail.filename !== "string") return;
       const extension = detail.filename.split(".").pop()?.toLowerCase();
       if (extension === "py") {
         setReplMode(false);
-        runPythonCode(detail.code, `python ${detail.filename}`, detail.filename);
+        runPythonCode(detail.code, `python ${detail.filename}`, detail.filename, detail.dataset);
         return;
       }
       if (extension === "js" || extension === "jsx" || extension === "ts" || extension === "tsx") {
-        runTFJSCode(detail.code, `node ${detail.filename}`, extension === "ts" || extension === "tsx", detail.filename);
+        runTFJSCode(detail.code, `node ${detail.filename}`, extension === "ts" || extension === "tsx", detail.filename, detail.dataset);
       }
     };
     const onToggleTerm = () => setTerminalOpen((p) => !p);
@@ -3360,7 +3362,7 @@ export function CodeEditorView({
 
   // ─── TF.js code runner ────────────────────────────────────────────────────
   const runTFJSCode = useCallback(
-    async (code: string, cmd: string, isTS = false, filename = "script.js") => {
+    async (code: string, cmd: string, isTS = false, filename = "script.js", runDataset?: RunDataset | null) => {
       if (tfjsStatus === "loading") {
         setTerminalLines((prev) => [
           ...prev.slice(0, -1),
@@ -3390,6 +3392,7 @@ export function CodeEditorView({
       setShowTrainingChart(false);
       // Reset output tab
       setOutputLines([`$ ${cmd}`]);
+      beginRun("tfjs", cmd);
 
       // Bundle local requires before sending to worker
       const bundledCode = bundleForWorker(code, filename);
@@ -3397,22 +3400,37 @@ export function CodeEditorView({
       // Inject hubData preamble so user code can reference it globally. For
       // query-backed database datasets, the token is session-scoped and only
       // rides along with this in-memory run request; generated files never store it.
-      const dataSourceToken = activeSource?.databaseToken || "";
+      // A run started for a particular dataset (Model Builder's Train) brings it along; any other
+      // run reads the dataset selected in this editor.
+      const data: RunDataset | null =
+        runDataset !== undefined
+          ? runDataset
+          : sharedDataset
+            ? {
+                name: sharedDataset.name,
+                headers: sharedDataset.headers,
+                records: sharedDataset.records,
+                queryBacked: activeSource?.access === "cursor" || !!activeSource?.queryBacked,
+                databaseToken: activeSource?.databaseToken,
+                serverDatasetId: activeSource?.serverDatasetId,
+              }
+            : null;
+      const dataSourceToken = data?.databaseToken || "";
 
       // globalThis.__dlwayProjectId rides along the same way __dlwayDataSourceToken already
       // does — tfjs-worker.js's dlwayResolveMediaBlob (Stage 4 of the ingest rewire) needs the
       // active project id to resolve a real per-project content hash, and the worker has no
       // other way to learn it (it can't import project-store.ts).
       const activeProjectId = getActiveProjectId() ?? "";
-      const preamble = sharedDataset
+      const preamble = data
         ? [
-            `// === hubData preamble — Data Hub: ${sharedDataset.name} ===`,
-            `const hubData = ${JSON.stringify(sharedDataset.records)};`,
-            `const dataHeaders = ${JSON.stringify(sharedDataset.headers)};`,
-            `const dataName = ${JSON.stringify(sharedDataset.name)};`,
-            `const dataQueryBacked = ${activeSource?.access === "cursor" || activeSource?.queryBacked ? "true" : "false"};`,
+            `// === hubData preamble — Data Hub: ${data.name} ===`,
+            `const hubData = ${JSON.stringify(data.records)};`,
+            `const dataHeaders = ${JSON.stringify(data.headers)};`,
+            `const dataName = ${JSON.stringify(data.name)};`,
+            `const dataQueryBacked = ${data.queryBacked ? "true" : "false"};`,
             `const dataSourceToken = ${JSON.stringify(dataSourceToken)};`,
-            `const dataServerDatasetId = ${JSON.stringify(activeSource?.serverDatasetId || "")};`,
+            `const dataServerDatasetId = ${JSON.stringify(data.serverDatasetId || "")};`,
             `globalThis.__dlwayDataSourceToken = dataSourceToken;`,
             `globalThis.__dlwayProjectId = ${JSON.stringify(activeProjectId)};`,
             "",
@@ -3420,13 +3438,13 @@ export function CodeEditorView({
         : `const hubData = [];\nconst dataHeaders = [];\nconst dataName = "";\nconst dataQueryBacked = false;\nconst dataSourceToken = "";\nconst dataServerDatasetId = "";\nglobalThis.__dlwayDataSourceToken = "";\nglobalThis.__dlwayProjectId = ${JSON.stringify(activeProjectId)};\n\n`;
       const fullCode = preamble + bundledCode;
 
-      if (sharedDataset) {
+      if (data) {
         setTerminalLines((prev) => {
           const last = prev[prev.length - 1];
           const withoutPrompt = last === "$ _" ? prev.slice(0, -1) : prev;
           return [
             ...withoutPrompt,
-            `[info] hubData loaded: ${sharedDataset.records.length} rows · ${sharedDataset.headers.length} columns from "${sharedDataset.name}"`,
+            `[info] hubData loaded: ${data.records.length} rows · ${data.headers.length} columns from "${data.name}"`,
           ];
         });
       }
@@ -3491,6 +3509,8 @@ export function CodeEditorView({
               return [...withoutPrompt, `[error] ${text}`];
             });
           },
+          // Structured per-epoch and result metrics, for views that watch this run (lib/studio/runConsole.ts).
+          onMetrics: reportRunMetrics,
           onModelSaved: ({ path, kind, name }) => {
             logActivity(
               kind === "model"
@@ -3543,7 +3563,7 @@ export function CodeEditorView({
 
   // ─── Python runner (Pyodide in a Web Worker) ──────────────────────────────
   const runPythonCode = useCallback(
-    (code: string, cmd: string, filename = "script.py") => {
+    (code: string, cmd: string, filename = "script.py", runDataset?: RunDataset | null) => {
       if (pyodideStatus === "running") {
         setTerminalLines((prev) => [
           ...prev.slice(0, -1),
@@ -3582,6 +3602,22 @@ export function CodeEditorView({
       setIsRunning(true);
       activeRunnerRef.current = "pyodide";
       setOutputLines([`$ ${cmd}`]);
+      beginRun("python", cmd);
+
+      // As for a TF.js run: a run started for a particular dataset brings it along.
+      const data: RunDataset | null =
+        runDataset !== undefined
+          ? runDataset
+          : sharedDataset
+            ? {
+                name: sharedDataset.name,
+                headers: sharedDataset.headers,
+                records: sharedDataset.records,
+                queryBacked: activeSource?.access === "cursor" || !!activeSource?.queryBacked,
+                databaseToken: activeSource?.databaseToken,
+                serverDatasetId: activeSource?.serverDatasetId,
+              }
+            : null;
 
       // Browser database credentials must never be copied into source sent to an external
       // kernel. Remote runs receive only the in-memory dataset snapshot; Pyodide can keep using
@@ -3598,8 +3634,8 @@ export function CodeEditorView({
             "    return (await dlway_dataset_batch(limit, offset)).get('records', [])",
           ]
         : [
-            `dataSourceToken = ${JSON.stringify(activeSource?.databaseToken || "")}`,
-            `dataServerDatasetId = ${JSON.stringify(activeSource?.serverDatasetId || "")}`,
+            `dataSourceToken = ${JSON.stringify(data?.databaseToken || "")}`,
+            `dataServerDatasetId = ${JSON.stringify(data?.serverDatasetId || "")}`,
             "async def dlway_dataset_batch(limit=1000, offset=0):",
             "    if not dataSourceToken:",
             "        return {'headers': dataHeaders, 'records': hubData, 'rows': [], 'nextOffset': None}",
@@ -3613,17 +3649,17 @@ export function CodeEditorView({
             "    batch = await dlway_dataset_batch(limit, offset)",
             "    return batch.get('records', [])",
           ];
-      const dataPreamble = sharedDataset
+      const dataPreamble = data
         ? [
             "import json as __dlway_json",
             `hubData = __dlway_json.loads(${JSON.stringify(
-              JSON.stringify(sharedDataset.records),
+              JSON.stringify(data.records),
             )})`,
             `dataHeaders = __dlway_json.loads(${JSON.stringify(
-              JSON.stringify(sharedDataset.headers),
+              JSON.stringify(data.headers),
             )})`,
-            `dataName = ${JSON.stringify(sharedDataset.name)}`,
-            `dataQueryBacked = ${activeSource?.access === "cursor" || activeSource?.queryBacked ? "True" : "False"}`,
+            `dataName = ${JSON.stringify(data.name)}`,
+            `dataQueryBacked = ${data.queryBacked ? "True" : "False"}`,
             ...datasetAccessPreamble,
             "",
           ].join("\n")
@@ -3641,10 +3677,10 @@ export function CodeEditorView({
             "",
           ].join("\n");
 
-      if (sharedDataset) {
+      if (data) {
         setTerminalLines((prev) => [
           ...prev,
-          `[info] hubData loaded: ${sharedDataset.records.length} rows from "${sharedDataset.name}"`,
+          `[info] hubData loaded: ${data.records.length} rows from "${data.name}"`,
         ]);
       }
 
@@ -3780,6 +3816,27 @@ export function CodeEditorView({
       "$ _",
     ]);
   }, [stopTFJS, stopPyodide, stopJSSandbox]);
+
+  // ─── Run console mirror ───────────────────────────────────────────────────
+  // This editor owns the runtimes; Model Builder starts runs on them and shows the output in its
+  // own dock. It watches through lib/studio/runConsole.ts, which is kept in step from here.
+  useEffect(() => {
+    publishRunConsole({ mounted: true });
+    return () => publishRunConsole({ mounted: false, tfjs: "absent", python: "absent", running: false });
+  }, []);
+  useEffect(() => {
+    publishRunConsole({ tfjs: tfjsStatus, python: pyodideStatus });
+  }, [tfjsStatus, pyodideStatus]);
+  useEffect(() => {
+    publishRunConsole({ lines: outputLines });
+  }, [outputLines]);
+  useEffect(() => {
+    publishRunConsole({ running: isRunning });
+  }, [isRunning]);
+  useEffect(() => {
+    window.addEventListener(STOP_RUN_EVENT, stopActiveRun);
+    return () => window.removeEventListener(STOP_RUN_EVENT, stopActiveRun);
+  }, [stopActiveRun]);
 
   // ─── Run active file ──────────────────────────────────────────────────────
   const runActiveFile = useCallback(() => {

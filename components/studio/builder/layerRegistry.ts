@@ -118,7 +118,7 @@ export const LAYER_REGISTRY: LayerDef[] = [
     { key: "shape", label: "Shape", type: "string", default: "28,28,1", description: "Comma-separated dims" },
   ], "Network input tensor with configurable shape"),
 
-  // targetColumn's real UI is a dataset-aware dropdown (PropertiesPanel.tsx special-cases
+  // targetColumn's real UI is a dataset-aware dropdown (Inspector.tsx special-cases
   // node.type === "output" to render one instead of this generic free-text field) — the string
   // default here is only the fallback shown before a dataset is bound. Each Output node is one
   // "head": with 2+ Output nodes on the canvas, tfCodeGenerator.ts builds a multi-output

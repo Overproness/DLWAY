@@ -1,0 +1,477 @@
+"use client";
+
+// One editing session over a model graph: the graph with its history and selection
+// (editorState.ts), the training settings, what the project has stored, and the code generated
+// from it all. The canvas and its panels are views of this; nothing else writes the graph.
+//
+// The graph is a project asset. It is saved shortly after every change, and replaced when the
+// project makes a different graph the active one — another project opened, or Research pinning
+// the architecture it generated. A pinned architecture is shown, never edited or saved from here:
+// its source code is the authority.
+
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { useReactFlow } from "@xyflow/react";
+import { toast } from "sonner";
+import { createAssetId, getActiveProject, setActiveAsset, subscribeProject, upsertAsset, type ProjectAsset, type StudioProject } from "@/lib/project-store";
+import { applyFileChanges } from "@/lib/workspace-store";
+import { EMPTY_GRAPH, editorReducer, initialEditorState, type AddItem } from "./editorState";
+import { autoLayout, nextConnectionId, nextNodeId, parseGraphJson, reachableFromInputs, serializeGraph } from "./graph";
+import { FIT_VIEW, GRID, NODE_WIDTH } from "./nodeMeta";
+import { generatePythonModelCode } from "./pythonCodeGenerator";
+import { estimateModelResources, type ModelEstimate } from "./resourceEstimator";
+import { TEMPLATES, instantiateTemplate } from "./templates";
+import { generateTFJSCode, type GenerateTFJSCodeOptions } from "./tfCodeGenerator";
+import { DEFAULT_TRAINING, type BuilderNodeData, type ModelGraph, type PersistedModelGraph, type RuntimeTarget, type SharedDataset, type TrainingSettings } from "./types";
+import { validateGraph, type GraphProblem } from "./validation";
+
+const SAVE_DELAY_MS = 350;
+
+export type Generated =
+  | { ok: true; code: string; filename: string; requirements: string | null; requirementsFilename: string | null }
+  | { ok: false; error: string };
+
+// ─── What the project has stored ────────────────────────────────────────────
+
+function isPinned(project: StudioProject | null): boolean {
+  const id = project?.active.modelGraphId;
+  return !!id && project?.assets[id]?.metadata.researchAuthority === "code";
+}
+
+const readPinned = () => isPinned(getActiveProject());
+
+function keyOf(project: StudioProject | null): string {
+  return `${project?.id ?? ""}|${project?.active.modelGraphId ?? ""}`;
+}
+
+interface Stored {
+  key: string;
+  assetId: string | null;
+  /** False when the active asset holds nothing that reads as a graph. */
+  valid: boolean;
+  graph: ModelGraph;
+  training: TrainingSettings;
+  gridSnap: boolean;
+  viewport: { x: number; y: number; zoom: number } | null;
+  savedAt: number | null;
+}
+
+function readStored(project: StudioProject | null): Stored {
+  const assetId = project?.active.modelGraphId ?? null;
+  const asset = assetId ? project?.assets[assetId] : undefined;
+  const raw = asset?.metadata.graph as Partial<PersistedModelGraph> | undefined;
+  const valid = !!raw && Array.isArray(raw.nodes) && Array.isArray(raw.connections);
+  let graph: ModelGraph = valid ? { nodes: raw.nodes!, connections: raw.connections! } : EMPTY_GRAPH;
+  // Research writes its architecture as a left-to-right strip; here every model reads top to
+  // bottom. Positions of a pinned graph are display only — it is never saved back.
+  if (valid && isPinned(project)) graph = autoLayout(graph);
+  const saved = raw?.training;
+  return {
+    key: keyOf(project),
+    assetId,
+    valid,
+    graph,
+    training: {
+      modelName: saved?.modelName || DEFAULT_TRAINING.modelName,
+      checkpointFrequency: typeof saved?.checkpointFrequency === "number" ? saved.checkpointFrequency : DEFAULT_TRAINING.checkpointFrequency,
+      resume: saved?.resume ?? DEFAULT_TRAINING.resume,
+      epochs: saved?.epochs || DEFAULT_TRAINING.epochs,
+      batchSize: saved?.batchSize || DEFAULT_TRAINING.batchSize,
+      shuffle: saved?.shuffle ?? DEFAULT_TRAINING.shuffle,
+      earlyStoppingEnabled: saved?.earlyStoppingEnabled ?? DEFAULT_TRAINING.earlyStoppingEnabled,
+      earlyStoppingPatience: saved?.earlyStoppingPatience || DEFAULT_TRAINING.earlyStoppingPatience,
+    },
+    gridSnap: raw?.viewport?.gridSnap ?? true,
+    viewport: valid && raw.viewport && !isPinned(project) ? { x: raw.viewport.pan?.x ?? 0, y: raw.viewport.pan?.y ?? 0, zoom: raw.viewport.zoom ?? 1 } : null,
+    savedAt: valid ? (asset?.updatedAt ?? null) : null,
+  };
+}
+
+// ─── The session ────────────────────────────────────────────────────────────
+
+interface Options {
+  dataset: SharedDataset | null;
+  runtimeTarget: RuntimeTarget;
+  onGenerateCode?: (code: string, filename?: string) => void;
+  /** A training run started from here is in flight; the graph it was generated from stays as it is. */
+  runLocked: boolean;
+  /** The canvas element: where an unplaced layer lands, and what a fit waits on to be visible. */
+  canvas: HTMLElement | null;
+}
+
+export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLocked, canvas }: Options) {
+  const { getViewport, setViewport, fitView, screenToFlowPosition } = useReactFlow();
+
+  const [boot] = useState(() => readStored(getActiveProject()));
+  const [state, dispatch] = useReducer(editorReducer, boot.graph, initialEditorState);
+  const [training, setTrainingState] = useState(boot.training);
+  const [gridSnap, setGridSnap] = useState(boot.gridSnap);
+  const [userLocked, setUserLocked] = useState(false);
+  const [savedAt, setSavedAt] = useState<number | null>(boot.savedAt);
+  const pinned = useSyncExternalStore(subscribeProject, readPinned, () => false);
+
+  const { graph, selected } = state;
+  const readOnly = pinned || userLocked || runLocked;
+
+  // What the project last stored or handed over; a save is due when any of these is a new object.
+  const savedRef = useRef({ graph: boot.graph, training: boot.training, gridSnap: boot.gridSnap });
+  const adoptedKey = useRef(boot.key);
+  const assetIdRef = useRef(boot.assetId);
+  const saving = useRef(false);
+
+  // ── Follow the project ────────────────────────────────────────────────────
+  useEffect(() => {
+    if (boot.viewport) void setViewport(boot.viewport, { duration: 0 });
+    else if (boot.graph.nodes.length > 0) void fitView({ ...FIT_VIEW, duration: 0 });
+  }, [boot, setViewport, fitView]);
+
+  // Bring the model into view whenever the whole picture changes. This view stays mounted while
+  // another one is shown; a fit asked for then waits until the canvas has a size again.
+  const revision = state.revision;
+  const fitPending = useRef(false);
+  useEffect(() => {
+    if (revision === 0) return;
+    if (canvas && canvas.clientWidth > 0 && canvas.clientHeight > 0) void fitView({ ...FIT_VIEW, duration: 220 });
+    else fitPending.current = true;
+    // The canvas element is set once, at mount; a fit is asked for by `revision` alone.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revision, fitView]);
+  useEffect(() => {
+    if (!canvas) return;
+    const observer = new ResizeObserver(() => {
+      if (!fitPending.current || canvas.clientWidth === 0 || canvas.clientHeight === 0) return;
+      fitPending.current = false;
+      void fitView({ ...FIT_VIEW, duration: 0 });
+    });
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, [canvas, fitView]);
+
+  useEffect(
+    () =>
+      subscribeProject((project) => {
+        // Every change to the project arrives here; only a different active graph matters.
+        if (saving.current || keyOf(project) === adoptedKey.current) return;
+        const stored = readStored(project);
+        // An active asset with no graph in it yet is left alone until it has one.
+        if (stored.assetId && !stored.valid) return;
+        adoptedKey.current = stored.key;
+        assetIdRef.current = stored.assetId;
+        savedRef.current = { graph: stored.graph, training: stored.training, gridSnap: stored.gridSnap };
+        dispatch({ type: "reset", graph: stored.graph, fit: !stored.viewport });
+        setTrainingState(stored.training);
+        setGridSnap(stored.gridSnap);
+        setSavedAt(stored.savedAt);
+        if (stored.viewport) void setViewport(stored.viewport, { duration: 0 });
+      }),
+    [setViewport],
+  );
+
+  /** Writes the graph to the project as its active model graph. Null when there is no project, or
+   *  the active graph is a pinned Research architecture. */
+  const persist = useCallback((): ProjectAsset | null => {
+    const project = getActiveProject();
+    if (!project || isPinned(project)) return null;
+    const datasetId = project.active.datasetId;
+    const viewport = getViewport();
+    const id = assetIdRef.current ?? project.active.modelGraphId ?? createAssetId("modelGraph");
+    saving.current = true;
+    try {
+      const asset = upsertAsset({
+        id,
+        type: "modelGraph",
+        name: training.modelName.trim() || "Untitled model graph",
+        status: "ready",
+        module: "modelBuilder",
+        inputs: datasetId ? [datasetId] : [],
+        metadata: {
+          graph: {
+            nodes: graph.nodes,
+            connections: graph.connections,
+            viewport: { pan: { x: viewport.x, y: viewport.y }, zoom: viewport.zoom, gridSnap },
+            training,
+            datasetId,
+          } satisfies PersistedModelGraph,
+        },
+      });
+      if (!asset) return null;
+      if (project.active.modelGraphId !== asset.id) setActiveAsset("modelGraphId", asset.id);
+      adoptedKey.current = `${project.id}|${asset.id}`;
+      assetIdRef.current = asset.id;
+      savedRef.current = { graph, training, gridSnap };
+      setSavedAt(asset.updatedAt);
+      return asset;
+    } finally {
+      saving.current = false;
+    }
+  }, [getViewport, graph, gridSnap, training]);
+
+  // Autosave. An emptied canvas is saved too once the graph has an asset, so clearing it sticks.
+  useEffect(() => {
+    if (pinned) return;
+    // The graph this save is for belongs to the project graph adopted now. If another one has
+    // taken over by the time the timer fires — a project switched in between — this graph must
+    // not be written into it.
+    const scheduledFor = adoptedKey.current;
+    const timer = window.setTimeout(() => {
+      if (adoptedKey.current !== scheduledFor) return;
+      const saved = savedRef.current;
+      if (saved.graph === graph && saved.training === training && saved.gridSnap === gridSnap) return;
+      if (graph.nodes.length === 0 && !assetIdRef.current) return;
+      persist();
+    }, SAVE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [graph, gridSnap, persist, pinned, training]);
+
+  // ── Derived ───────────────────────────────────────────────────────────────
+  const estimate = useMemo<ModelEstimate | null>(() => (graph.nodes.length === 0 ? null : estimateModelResources(graph.nodes, graph.connections)), [graph]);
+  const reachable = useMemo(() => reachableFromInputs(graph), [graph]);
+
+  const codegenOptions = useMemo<GenerateTFJSCodeOptions>(
+    () => ({
+      modelName: training.modelName,
+      checkpointFrequency: training.checkpointFrequency,
+      resume: training.resume,
+      epochs: training.epochs,
+      batchSize: training.batchSize,
+      shuffle: training.shuffle,
+      earlyStopping: { enabled: training.earlyStoppingEnabled, patience: training.earlyStoppingPatience },
+    }),
+    [training],
+  );
+
+  /** The training code for the graph as it is now, for the chosen runtime. The generators refuse
+   *  some graphs (a branch with no single input, a layer with no faithful mapping); that refusal
+   *  is returned, not thrown. */
+  const generate = useCallback((): Generated => {
+    try {
+      if (runtimeTarget === "remote") {
+        const python = generatePythonModelCode(graph.nodes, graph.connections, dataset, codegenOptions);
+        return { ok: true, code: python.code, filename: python.filename, requirements: python.requirements, requirementsFilename: python.requirementsFilename };
+      }
+      return { ok: true, code: generateTFJSCode(graph.nodes, graph.connections, dataset, codegenOptions), filename: "generated_model.js", requirements: null, requirementsFilename: null };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  }, [codegenOptions, dataset, graph, runtimeTarget]);
+
+  // Regenerated a moment after the graph settles, and handed to the Code editor's
+  // generated_model file. Debounced: it reaches the Studio's top-level state, which re-renders
+  // every mounted view.
+  const [generated, setGenerated] = useState<Generated | null>(null);
+  // What the editor was last handed. The same code is not handed over twice: the editor saves its
+  // session when a file is set, and a save is a project change.
+  const pushed = useRef<{ code: string; filename: string } | null>(null);
+  const push = useCallback(
+    (result: Generated) => {
+      setGenerated((current) => (current && current.ok && result.ok && current.code === result.code && current.filename === result.filename ? current : result));
+      if (!result.ok || (pushed.current?.code === result.code && pushed.current.filename === result.filename)) return;
+      pushed.current = { code: result.code, filename: result.filename };
+      onGenerateCode?.(result.code, result.filename);
+    },
+    [onGenerateCode],
+  );
+  useEffect(() => {
+    if (pinned || graph.nodes.length === 0) return;
+    const timer = window.setTimeout(() => push(generate()), SAVE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [generate, graph.nodes.length, pinned, push]);
+  const code = !pinned && graph.nodes.length > 0 ? generated : null;
+
+  const problems = useMemo<GraphProblem[]>(() => {
+    const found = validateGraph(graph, dataset);
+    if (code && !code.ok) found.unshift({ id: "codegen", severity: "error", message: `Training code cannot be generated: ${code.error}` });
+    for (const [index, warning] of (estimate?.warnings ?? []).entries()) found.push({ id: `resource:${index}`, severity: "warning", message: warning });
+    return found;
+  }, [code, dataset, estimate, graph]);
+
+  // ── Editing ───────────────────────────────────────────────────────────────
+
+  /** The canvas point new layers land on when they attach to nothing: the middle of what is shown,
+   *  on the grid when layers snap to it. */
+  const viewCenter = useCallback(() => {
+    const rect = canvas?.getBoundingClientRect();
+    const point = screenToFlowPosition(rect ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : { x: 400, y: 300 });
+    const place = (value: number) => (gridSnap ? Math.round(value / GRID) * GRID : Math.round(value));
+    return { x: place(point.x - NODE_WIDTH / 2), y: place(point.y - 28) };
+  }, [canvas, gridSnap, screenToFlowPosition]);
+
+  const addLayers = useCallback(
+    (layers: { layer: string; config?: BuilderNodeData["config"]; position?: { x: number; y: number } }[]) => {
+      if (readOnly || layers.length === 0) return;
+      const items: AddItem[] = layers.map((entry) => ({ ...entry, id: nextNodeId(), connectionId: nextConnectionId() }));
+      dispatch({ type: "add", items, center: viewCenter() });
+    },
+    [readOnly, viewCenter],
+  );
+
+  const addLayer = useCallback(
+    (layer: string, options?: { config?: BuilderNodeData["config"]; position?: { x: number; y: number } }) => addLayers([{ layer, ...options }]),
+    [addLayers],
+  );
+
+  const insertLayer = useCallback(
+    (connectionId: string, layer: string) => {
+      if (readOnly) return;
+      dispatch({ type: "insert", connectionId, item: { layer, id: nextNodeId(), connectionId: nextConnectionId() } });
+    },
+    [readOnly],
+  );
+
+  const remove = useCallback(
+    (ids: string[], connections: string[] = []) => {
+      if (!readOnly) dispatch({ type: "remove", ids, connections });
+    },
+    [readOnly],
+  );
+
+  const duplicateSelected = useCallback(() => {
+    if (!readOnly) dispatch({ type: "duplicate", seed: nextNodeId() });
+  }, [readOnly]);
+
+  const updateConfig = useCallback(
+    (id: string, patch: BuilderNodeData["config"]) => {
+      if (!readOnly) dispatch({ type: "config", id, patch, at: Date.now() });
+    },
+    [readOnly],
+  );
+
+  const connect = useCallback(
+    (from: string, fromPort: number, to: string, toPort: number) => {
+      if (!readOnly) dispatch({ type: "connect", id: nextConnectionId(), from, fromPort, to, toPort });
+    },
+    [readOnly],
+  );
+
+  const moveNodes = useCallback(
+    (positions: Record<string, { x: number; y: number }>) => {
+      if (!readOnly) dispatch({ type: "move", positions });
+    },
+    [readOnly],
+  );
+
+  const select = useCallback((ids: string[]) => dispatch({ type: "select", ids }), []);
+  const undo = useCallback(() => {
+    if (!readOnly) dispatch({ type: "undo" });
+  }, [readOnly]);
+  const redo = useCallback(() => {
+    if (!readOnly) dispatch({ type: "redo" });
+  }, [readOnly]);
+  const layout = useCallback(() => {
+    if (!readOnly) dispatch({ type: "layout" });
+  }, [readOnly]);
+
+  const loadTemplate = useCallback(
+    (index: number) => {
+      const template = TEMPLATES[index];
+      if (!template || readOnly) return;
+      // Templates carry their own, wider-spaced coordinates; they go on the canvas in the builder's grid.
+      dispatch({ type: "replace", graph: autoLayout(instantiateTemplate(template)) });
+      toast.success(`Loaded the ${template.name} template`);
+    },
+    [readOnly],
+  );
+
+  /** Replaces the canvas with an exported model. Returns what stopped it, or null once loaded. */
+  const importJson = useCallback(
+    (text: string): string | null => {
+      if (readOnly) return "This canvas is read-only right now.";
+      const parsed = parseGraphJson(text);
+      if (!parsed.ok) return parsed.error;
+      dispatch({ type: "replace", graph: parsed.graph });
+      const notes = [
+        parsed.droppedConnections > 0 ? `${parsed.droppedConnections} connection${parsed.droppedConnections === 1 ? "" : "s"} pointing at missing layers left out` : "",
+        parsed.unknownTypes.length > 0 ? `unknown layer type${parsed.unknownTypes.length === 1 ? "" : "s"}: ${parsed.unknownTypes.join(", ")}` : "",
+      ].filter(Boolean);
+      const summary = `Loaded ${parsed.graph.nodes.length} layers and ${parsed.graph.connections.length} connections`;
+      if (notes.length > 0) toast.warning(`${summary} — ${notes.join("; ")}.`);
+      else toast.success(`${summary}.`);
+      return null;
+    },
+    [readOnly],
+  );
+
+  const exportJson = useCallback(() => serializeGraph(graph), [graph]);
+
+  const setTraining = useCallback(
+    (patch: Partial<TrainingSettings>) => {
+      if (!pinned) setTrainingState((current) => ({ ...current, ...patch }));
+    },
+    [pinned],
+  );
+
+  /** "Generate Code": saves the graph, records the generated file as a project asset derived from
+   *  it, and writes the Python requirements next to a remote target's script. */
+  const publishCode = useCallback((): Generated | null => {
+    if (pinned) {
+      toast.info("Edit the pinned model in Research Configuration or Code.");
+      return null;
+    }
+    const result = generate();
+    if (!result.ok) {
+      toast.error(`Training code cannot be generated: ${result.error}`);
+      return result;
+    }
+    const graphAsset = persist();
+    const project = getActiveProject();
+    if (graphAsset && project) {
+      const existing = Object.values(project.assets).find((asset) => asset.type === "generatedCode" && asset.metadata.modelGraphId === graphAsset.id);
+      upsertAsset({
+        id: existing?.id,
+        type: "generatedCode",
+        name: `${training.modelName.trim() || "Model"} training code`,
+        status: "ready",
+        module: "code",
+        inputs: [graphAsset.id, ...(project.active.datasetId ? [project.active.datasetId] : [])],
+        metadata: { path: result.filename, modelGraphId: graphAsset.id, datasetId: project.active.datasetId, generatedAt: Date.now() },
+      });
+    }
+    if (result.requirements && result.requirementsFilename) applyFileChanges({ [result.requirementsFilename]: result.requirements });
+    // Asked for by name, so the editor gets the file even if it already has this code.
+    pushed.current = null;
+    push(result);
+    toast.success(runtimeTarget === "remote" ? "Python training code generated with remote requirements." : "TF.js training code generated for the browser.");
+    return result;
+  }, [generate, persist, pinned, push, runtimeTarget, training.modelName]);
+
+  return {
+    graph,
+    nodes: graph.nodes,
+    connections: graph.connections,
+    selected,
+    canUndo: state.past.length > 0,
+    canRedo: state.future.length > 0,
+    estimate,
+    reachable,
+    problems,
+    code,
+    training,
+    setTraining,
+    gridSnap,
+    setGridSnap,
+    userLocked,
+    setUserLocked,
+    pinned,
+    readOnly,
+    savedAt,
+    addLayer,
+    addLayers,
+    insertLayer,
+    remove,
+    duplicateSelected,
+    updateConfig,
+    connect,
+    moveNodes,
+    select,
+    undo,
+    redo,
+    layout,
+    loadTemplate,
+    importJson,
+    exportJson,
+    generate,
+    publishCode,
+    persist,
+  };
+}
+
+export type BuilderController = ReturnType<typeof useBuilderGraph>;

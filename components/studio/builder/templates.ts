@@ -2,16 +2,13 @@
 
 import type { BuilderNodeData, Connection } from "./BuilderCanvas";
 
-interface Template {
+export interface Template {
   name: string;
   description: string;
   category: string;
   nodes: Omit<BuilderNodeData, "id">[];
   connections: [number, number][]; // [fromIndex, toIndex]
 }
-
-let _tid = 0;
-function tid() { return `t${_tid++}`; }
 
 function n(type: string, x: number, y: number, config?: Record<string, string | number>): Omit<BuilderNodeData, "id"> {
   return { type, x, y, config: config || {} };
@@ -134,19 +131,19 @@ export const TEMPLATES: Template[] = [
 ];
 
 export function instantiateTemplate(template: Template): { nodes: BuilderNodeData[]; connections: Connection[] } {
-  _tid = 0;
   const nodes: BuilderNodeData[] = template.nodes.map((n, i) => ({
     ...n,
     id: `template_${i}_${Date.now()}`,
   }));
 
-  const connections: Connection[] = template.connections.map(([from, to], i) => ({
-    id: `conn_${i}_${Date.now()}`,
-    fromNode: nodes[from].id,
-    fromPort: 0,
-    toNode: nodes[to].id,
-    toPort: 0,
-  }));
+  // A layer's inputs arrive on its ports in the order the template lists them, so the two inputs
+  // of a merge take two ports rather than sharing the first.
+  const portsTaken = new Map<number, number>();
+  const connections: Connection[] = template.connections.map(([from, to], i) => {
+    const toPort = portsTaken.get(to) ?? 0;
+    portsTaken.set(to, toPort + 1);
+    return { id: `conn_${i}_${Date.now()}`, fromNode: nodes[from].id, fromPort: 0, toNode: nodes[to].id, toPort };
+  });
 
   return { nodes, connections };
 }

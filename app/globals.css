@@ -318,6 +318,27 @@
     background-position: 10px 10px;
   }
 
+  /* Model Builder (design/ModelBuilder.dc.html): a layer's badge, tinted by its category.
+     The hue comes from the element (--mb-hue); the tint and ink are set per theme here. */
+  .mb-badge {
+    background: hsl(var(--mb-hue) 70% 50% / 0.12);
+    color: hsl(var(--mb-hue) 64% 36%);
+  }
+
+  .dark .mb-badge {
+    background: hsl(var(--mb-hue) 85% 68% / 0.15);
+    color: hsl(var(--mb-hue) 88% 79%);
+  }
+
+  /* The same hue as a solid block, for a template's layer-by-layer sketch. */
+  .mb-block {
+    background: hsl(var(--mb-hue) 62% 52%);
+  }
+
+  .dark .mb-block {
+    background: hsl(var(--mb-hue) 72% 66%);
+  }
+
   /* Landing page (design/3d-scroll-prototype). Theme variants use `.dark`
      selectors because Tailwind's `dark:` follows the OS here, not the toggle. */
   .landing-backdrop {

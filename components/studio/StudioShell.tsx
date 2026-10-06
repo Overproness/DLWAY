@@ -59,6 +59,7 @@ import { startScheduler } from "@/lib/jobs/runner";
 import { registerJobHandler } from "@/lib/jobs/runner";
 import { OPEN_JOBS_EVENT, startJobNotifier } from "@/lib/jobs/notify";
 import { OPEN_VIEW_EVENT, type OpenViewRequest } from "@/lib/studioNavigation";
+import { REQUEST_RUNNER_EVENT } from "@/lib/studio/runConsole";
 import {
   VIEW_TITLES,
   isStudioView,
@@ -714,6 +715,15 @@ export function Studio() {
   useEffect(() => {
     setVisitedViews((prev) => (prev.has(activeView) ? prev : new Set(prev).add(activeView)));
   }, [activeView]);
+  // The Code editor owns the only code runner. A view that starts a run before the editor was
+  // ever opened (Model Builder's Train) asks for it here; it then mounts hidden, like any other
+  // visited view.
+  const [runnerRequested, setRunnerRequested] = useState(false);
+  useEffect(() => {
+    const onRequestRunner = () => setRunnerRequested(true);
+    window.addEventListener(REQUEST_RUNNER_EVENT, onRequestRunner);
+    return () => window.removeEventListener(REQUEST_RUNNER_EVENT, onRequestRunner);
+  }, []);
   // Bounces off a gated view the moment there's no open project to back it — covers closing the
   // active project (CodeEditor's closeProject) or deleting it (Projects.tsx) while sitting on,
   // say, Data Hub. Waits for `mounted` so this doesn't fire on projectOpen's default-false SSR
@@ -1391,7 +1401,8 @@ export function Studio() {
             {(visitedViews.has("code") ||
               visitedViews.has("search") ||
               visitedViews.has("copilot") ||
-              visitedViews.has("git")) && (
+              visitedViews.has("git") ||
+              runnerRequested) && (
               <CodeEditorView
                 showSearch={activeView === "search"}
                 showSourceControl={activeView === "git"}
