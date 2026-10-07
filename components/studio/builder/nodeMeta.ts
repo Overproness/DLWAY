@@ -38,6 +38,7 @@ const CATEGORY_HUE: Record<string, number | null> = {
   "Loss": 2,
   "Optimizer": 146,
   "Classical ML": 174,
+  "Hugging Face": 48,
   "Utility": null,
 };
 
@@ -128,6 +129,10 @@ const CODES: Record<string, string> = {
   naive_bayes: "NB",
   svm: "SVM",
   density_estimation: "DEN",
+  hf_text: "TX",
+  hf_pretrained: "HF",
+  hf_lora: "LR",
+  hf_head: "HD",
   comment: "//",
   group_box: "GRP",
 };
@@ -278,6 +283,10 @@ const SUMMARY: Record<string, (type: string, config: Config) => string> = {
   adamw: (type, config) => joined(learningRate(type, config), `decay ${read(type, config, "weight_decay")}`),
   sgd: (type, config) => joined(learningRate(type, config), `momentum ${read(type, config, "momentum")}`),
   rmsprop: learningRate,
+  hf_text: (type, config) => joined(String(config.column ?? "").trim() || "no column chosen", Number(read(type, config, "maxTokens")) > 0 && `${read(type, config, "maxTokens")} tokens`),
+  hf_pretrained: (type, config) => String(config.modelId ?? "").trim() || "no model chosen",
+  hf_lora: (type, config) => joined(`r ${read(type, config, "r")}`, `α ${read(type, config, "alpha")}`, String(config.targetModules ?? "").trim().replace(/\s*,\s*/g, ",")),
+  hf_head: (type, config) => joined(String(read(type, config, "task")), `lr ${read(type, config, "learningRate")}`),
   comment: (type, config) => String(read(type, config, "text")),
   group_box: (type, config) => `${read(type, config, "width")} × ${read(type, config, "height")}`,
 };

@@ -7,6 +7,7 @@ import {
   Controls,
   MiniMap,
   useReactFlow,
+  useStore,
   applyNodeChanges,
   applyEdgeChanges,
   type Connection,
@@ -20,6 +21,8 @@ import {
 import "@xyflow/react/dist/style.css";
 import { canvasToolProps, useCanvasTool, useNarrowSelectionOnClick } from "@/components/studio/canvas/canvasTool";
 import { CanvasToolPanel } from "@/components/studio/canvas/CanvasToolSwitch";
+import { useCanvasClipboard } from "@/components/studio/canvas/useCanvasClipboard";
+import type { Area } from "@/lib/studio/canvasPlacement";
 import { portsOf } from "@/lib/pipelines/adapters/registry";
 import { createKindResolver, portKindsCompatible } from "@/lib/pipelines/graph/portKinds";
 import { OperationNode } from "./OperationNode";
@@ -43,10 +46,33 @@ interface PipelineCanvasProps {
   onOpenNodeConfig: (nodeId: string) => void;
   onDropAsset: (payload: DraggedAssetPayload, position: { x: number; y: number }) => void;
   onDropOperation: (payload: DraggedOperationPayload, position: { x: number; y: number }) => void;
+  /** The steps with these ids as clipboard text (and, for a cut, removed); null when there are none. */
+  onCopySteps: (ids: string[], cut: boolean) => string | null;
+  /** Clipboard text to add as steps around `center`, kept inside `within` — the part of the canvas on screen. */
+  onPasteSteps: (text: string, place: { center: { x: number; y: number }; within: Area }) => void;
 }
 
-function PipelineCanvasInner({ nodes, edges, onNodesUpdate, onEdgesUpdate, fitSignal, onOpenNodeConfig, onDropAsset, onDropOperation }: PipelineCanvasProps) {
+function PipelineCanvasInner({ nodes, edges, onNodesUpdate, onEdgesUpdate, fitSignal, onOpenNodeConfig, onDropAsset, onDropOperation, onCopySteps, onPasteSteps }: PipelineCanvasProps) {
   const { screenToFlowPosition, fitView } = useReactFlow();
+  const canvasElement = useStore((state) => state.domNode);
+
+  // Copy, cut and paste of the selected steps. A paste lands where the pointer is over the canvas,
+  // else in the middle of what is shown.
+  const selectedIds = () => nodes.filter((node) => node.selected).map((node) => node.id);
+  useCanvasClipboard(canvasElement, {
+    copy: () => onCopySteps(selectedIds(), false),
+    cut: () => onCopySteps(selectedIds(), true),
+    paste: (text, at) => {
+      const rect = canvasElement?.getBoundingClientRect();
+      if (!rect) return;
+      const from = screenToFlowPosition({ x: rect.left + 24, y: rect.top + 56 });
+      const to = screenToFlowPosition({ x: rect.right - 24, y: rect.bottom - 24 });
+      onPasteSteps(text, {
+        center: screenToFlowPosition(at ?? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }),
+        within: { left: from.x, top: from.y, right: to.x, bottom: to.y },
+      });
+    },
+  });
   // Select or hand (components/studio/canvas): what dragging on empty canvas does.
   const tool = useCanvasTool();
   const narrowSelection = useNarrowSelectionOnClick();

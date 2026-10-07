@@ -3,6 +3,7 @@
 // cannot overwrite a newer one. Whatever is impure — new ids, the clock, where the viewport is —
 // is decided by the caller and travels in the action.
 
+import { connectionRefusal } from "./hubGraph";
 import { getDefaultConfig, getLayerDef } from "./layerRegistry";
 import { autoLayout, canConnect, duplicateNodes, findTail, freeSpot, insertOnConnection, pasteNodes, placeBelow, removeNodes } from "./graph";
 import { COLUMN_GAP, ROW_GAP } from "./nodeMeta";
@@ -56,6 +57,8 @@ export type EditorAction =
   | { type: "config"; id: string; patch: BuilderNodeData["config"]; at: number }
   | { type: "connect"; id: string; from: string; fromPort: number; to: string; toPort: number }
   | { type: "move"; positions: Record<string, { x: number; y: number }> }
+  /** The graph after several edits made together (memory fixes) — one undo step; the selection and the view stay. */
+  | { type: "edit"; graph: ModelGraph }
   | { type: "layout" }
   /** `fromCanvas`: the canvas is saying what the person picked on it, and shows it already. */
   | { type: "select"; ids: string[]; fromCanvas?: boolean }
@@ -122,7 +125,8 @@ function addItems(state: EditorState, items: AddItem[], center: { x: number; y: 
     const position = item.position ?? (attach ? placeBelow(nodes, attach) : freeSpot(nodes, { x: center.x + loose++ * COLUMN_GAP, y: center.y }));
     const node: BuilderNodeData = { id: item.id, type: item.layer, x: position.x, y: position.y, config: { ...getDefaultConfig(item.layer), ...item.config } };
     nodes = [...nodes, node];
-    if (attach && canConnect(connections, attach.id, node.id, 0)) {
+    // A layer that may not follow the one it was added after is still added, just not connected to it.
+    if (attach && canConnect(connections, attach.id, node.id, 0) && !connectionRefusal(nodes, attach.id, node.id)) {
       connections = [...connections, { id: item.connectionId, fromNode: attach.id, fromPort: openOutputPort(connections, attach), toNode: node.id, toPort: 0 }];
     }
     added.push(node.id);
@@ -161,6 +165,9 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
       const { item } = action;
       const node: BuilderNodeData = { id: item.id, type: item.layer, x: 0, y: 0, config: { ...getDefaultConfig(item.layer), ...item.config } };
       const graph = insertOnConnection(state.graph, action.connectionId, node, item.connectionId);
+      // Put between two layers, the new one is connected to both: it must be allowed to be.
+      const through = state.graph.connections.find((connection) => connection.id === action.connectionId);
+      if (graph && through && (connectionRefusal(graph.nodes, through.fromNode, node.id) || connectionRefusal(graph.nodes, node.id, through.toNode))) return state;
       return graph ? choose(record(state, graph), [item.id]) : state;
     }
 
@@ -202,7 +209,7 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
     }
 
     case "connect": {
-      if (!canConnect(state.graph.connections, action.from, action.to, action.toPort)) return state;
+      if (!canConnect(state.graph.connections, action.from, action.to, action.toPort) || connectionRefusal(state.graph.nodes, action.from, action.to)) return state;
       const connection: Connection = { id: action.id, fromNode: action.from, fromPort: action.fromPort, toNode: action.to, toPort: action.toPort };
       return record(state, { nodes: state.graph.nodes, connections: [...state.graph.connections, connection] });
     }
@@ -217,6 +224,9 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
       });
       return moved ? record(state, { nodes, connections: state.graph.connections }) : state;
     }
+
+    case "edit":
+      return action.graph === state.graph ? state : { ...record(state, action.graph), selected: keepExisting(state.selected, action.graph) };
 
     case "layout": {
       const graph = autoLayout(state.graph);

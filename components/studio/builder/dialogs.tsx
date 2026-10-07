@@ -1,7 +1,8 @@
 "use client";
 
 // The builder's three dialogs: how training runs, a model in and out as JSON, and the check before
-// a run that is likely to struggle.
+// a run that is likely to struggle — with, for a run that needs more memory than it may use, the
+// changes that would bring it down.
 
 import { useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, Download, FileUp } from "lucide-react";
@@ -9,10 +10,15 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { cn } from "@/lib/utils";
 import { formatBytes, formatCompact } from "../datahub/ui/format";
 import { HubButton, Pill, Segmented } from "../datahub/ui/hub";
-import { CopyButton, Switch, TextInput } from "../research/kit";
+import type { ModelRegistryEntry } from "@/lib/ml/modelRegistry";
+import { CopyButton, SelectField, Switch, TextInput } from "../research/kit";
 import { isImageManifest } from "./datasetHints";
+import { MemoryBars, MemoryBudgetControl, MemoryFixes, budgetText } from "./MemoryCheck";
+import type { MemoryBudget } from "./memoryBudget";
+import type { MemoryEstimate, MemoryFix } from "./memoryEstimate";
 import { nodeTitle } from "./nodeMeta";
 import type { ModelEstimate } from "./resourceEstimator";
+import type { StartingModel } from "./useStartingModel";
 import type { BuilderNodeData, RuntimeTarget, SharedDataset, TrainingSettings } from "./types";
 import { LayerBadge, MicroLabel } from "./ui";
 import type { GraphProblem } from "./validation";
@@ -84,7 +90,7 @@ function SwitchRow({ id, label, hint, checked, onChange, disabled }: { id: strin
 /** What the generated code does with these settings, in the order it does it. Each sentence
  *  follows a branch of the generators (tfCodeGenerator.ts, pythonCodeGenerator.ts), which differ by
  *  runtime and by the kind of dataset bound. */
-function trainingPlan(training: TrainingSettings, dataset: SharedDataset | null, runtimeTarget: RuntimeTarget, classical: string | null): string[] {
+function trainingPlan(training: TrainingSettings, dataset: SharedDataset | null, runtimeTarget: RuntimeTarget, classical: string | null, start: StartingModel): string[] {
   const name = training.modelName.trim() || "my-model";
   const remote = runtimeTarget === "remote";
   const split = !!dataset?.headers.includes("split");
@@ -97,7 +103,16 @@ function trainingPlan(training: TrainingSettings, dataset: SharedDataset | null,
     return plan;
   }
 
-  const plan = [`Trains for ${training.epochs} ${training.epochs === 1 ? "epoch" : "epochs"} in batches of ${training.batchSize}${training.shuffle ? ", shuffling the training rows every epoch" : ", taking the rows in order"}.`];
+  const plan: string[] = [];
+  if (training.startFrom && !remote) {
+    const from = start.name ?? "the saved model";
+    plan.push(
+      start.plan
+        ? `Begins from the weights of “${from}”: ${start.plan.warm} ${start.plan.warm === 1 ? "layer takes" : "layers take"} them and ${start.plan.cold} ${start.plan.cold === 1 ? "starts" : "start"} fresh.`
+        : `Begins from the weights of “${from}”, matched to layers by name.`,
+    );
+  }
+  plan.push(`Trains for ${training.epochs} ${training.epochs === 1 ? "epoch" : "epochs"} in batches of ${training.batchSize}${training.shuffle ? ", shuffling the training rows every epoch" : ", taking the rows in order"}.`);
   // Whether a validation loss exists decides what early stopping watches.
   let validates = false;
   if (!dataset) {
@@ -132,7 +147,7 @@ function trainingPlan(training: TrainingSettings, dataset: SharedDataset | null,
   plan.push(
     remote
       ? `Saves the trained model to ${name}.keras on the kernel.`
-      : `Saves the trained model as “${name}”. ${training.checkpointFrequency > 0 ? "Checkpoints and the model go" : "It goes"} to the project folder on disk; with no folder open, the run skips the save and says so.`,
+      : `Saves the trained model as “${name}”. ${training.checkpointFrequency > 0 ? "Checkpoints go to the project folder, which they need; the model goes" : "It goes"} to the project folder when one is open, and is kept in this browser when none is.`,
   );
   return plan;
 }
@@ -146,10 +161,65 @@ interface TrainingDialogProps {
   runtimeTarget: RuntimeTarget;
   /** The classical algorithm on the canvas, when the graph is one: these settings do not reach it. */
   classical: string | null;
+  /** The models a run can start from, and what is known about the one chosen. */
+  models: ModelRegistryEntry[];
+  start: StartingModel;
+  nodes: BuilderNodeData[];
   onShowCode: () => void;
 }
 
-export function TrainingDialog({ open, onOpenChange, training, setTraining, dataset, runtimeTarget, classical, onShowCode }: TrainingDialogProps) {
+/** "Start from": the weights training begins with, and which layers would take them. */
+function StartFrom({ training, setTraining, models, start, nodes, runtimeTarget, disabled }: Pick<TrainingDialogProps, "training" | "setTraining" | "models" | "start" | "nodes" | "runtimeTarget"> & { disabled: boolean }) {
+  const titles = new Map(nodes.map((node) => [node.id, nodeTitle(node)]));
+  const chosen = training.startFrom;
+  return (
+    <div className={cn("space-y-2", disabled && "opacity-50")}>
+      <label className="flex flex-col gap-1.5">
+        <MicroLabel>Start from</MicroLabel>
+        <SelectField aria-label="Start from" value={chosen ?? ""} disabled={disabled} onChange={(event) => setTraining({ startFrom: event.target.value || null })}>
+          <option value="">Random weights</option>
+          {chosen && !models.some((model) => model.path === chosen) && <option value={chosen}>{start.name ?? chosen}</option>}
+          {models.map((model) => (
+            <option key={model.path} value={model.path}>
+              {model.name} · {model.storage === "browser" ? "this browser" : "project folder"}
+            </option>
+          ))}
+        </SelectField>
+        <span className="text-[11.5px] leading-snug text-muted-foreground">
+          Begin from a trained model’s weights, as transfer learning does. Weights go to layers by name; a layer that is new, or whose shape changed, starts fresh. Freeze layers on the canvas to keep their weights as they are.
+        </span>
+      </label>
+      {chosen && runtimeTarget !== "browser" && <p className="text-[11.5px] leading-snug text-hub-warn">Starting weights work in the browser runtime only; a run on the kernel starts from random weights.</p>}
+      {chosen && start.status === "loading" && <p className="text-[11.5px] text-muted-foreground">Reading the model…</p>}
+      {chosen && start.status === "missing" && (
+        <p role="alert" className="text-[11.5px] leading-snug text-hub-danger">
+          {start.name ?? "The model"} could not be read. If it is in the project folder, the folder may need reconnecting.
+        </p>
+      )}
+      {chosen && start.plan && (
+        <div role="group" aria-label="Which layers take the weights" className="rounded-[9px] border border-border">
+          <p className="border-b border-border/70 px-3 py-1.5 font-mono text-[11px] text-muted-foreground">
+            {start.plan.warm} take its weights · {start.plan.cold} start fresh
+            {start.plan.leftBehind.length > 0 ? ` · ${start.plan.leftBehind.length} of its layers left behind` : ""}
+          </p>
+          <ul className="max-h-[132px] overflow-y-auto py-1">
+            {start.plan.rows.map((row) => (
+              <li key={row.nodeId} className="flex items-baseline gap-2 px-3 py-[3px] text-[11.5px]">
+                <span className={cn("w-[74px] shrink-0 font-mono text-[10.5px]", row.status === "warm" ? "text-hub-success" : "text-hub-warn")}>{row.status === "warm" ? "weights" : "fresh"}</span>
+                <span className="min-w-0 flex-1 truncate" title={row.reason ?? undefined}>
+                  <span className="text-foreground/90">{titles.get(row.nodeId) ?? row.layer}</span>
+                  {row.reason && <span className="text-muted-foreground"> — {row.reason}</span>}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function TrainingDialog({ open, onOpenChange, training, setTraining, dataset, runtimeTarget, classical, models, start, nodes, onShowCode }: TrainingDialogProps) {
   const customBatch = !BATCH_SIZES.includes(training.batchSize);
   const off = classical !== null;
   return (
@@ -169,6 +239,8 @@ export function TrainingDialog({ open, onOpenChange, training, setTraining, data
                 The settings below shape a neural network’s training loop. {classical} has none, so they are off.
               </p>
             )}
+
+            <StartFrom training={training} setTraining={setTraining} models={models} start={start} nodes={nodes} runtimeTarget={runtimeTarget} disabled={off} />
 
             <div className={cn("grid grid-cols-[110px_minmax(0,1fr)] gap-4", off && "opacity-50")}>
               <label className="flex flex-col gap-1.5">
@@ -245,7 +317,7 @@ export function TrainingDialog({ open, onOpenChange, training, setTraining, data
           <div className="border-t border-border/70 bg-foreground/[0.02] px-5 py-4 md:border-l md:border-t-0">
             <MicroLabel>What the code will do</MicroLabel>
             <ol className="mt-3 space-y-2.5">
-              {trainingPlan(training, dataset, runtimeTarget, classical).map((step, index) => (
+              {trainingPlan(training, dataset, runtimeTarget, classical, start).map((step, index) => (
                 <li key={index} className="flex gap-2.5 text-[12.5px] leading-snug text-foreground/85">
                   <span aria-hidden className="mt-[1px] grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full bg-primary/[0.12] font-mono text-[10px] font-semibold text-primary">
                     {index + 1}
@@ -412,11 +484,26 @@ export function JsonDialog({ mode, onModeChange, exportJson, fileName, canImport
 
 // ─── Before training ────────────────────────────────────────────────────────
 
+/** A run that needs more memory than it may use: the estimate, the budget, and what would help. */
+export interface MemoryCheckInfo {
+  memory: MemoryEstimate;
+  budget: MemoryBudget;
+  fixes: MemoryFix[];
+  /** The fixes ticked to begin with: enough of them, from the largest saving down, to fit. */
+  chosen: string[];
+  /** What the run would need with these fixes applied together. */
+  after: (fixes: MemoryFix[]) => MemoryEstimate;
+}
+
 interface PreTrainDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   nodes: BuilderNodeData[];
   estimate: ModelEstimate | null;
+  /** What the run needs at the current batch size. */
+  memory: MemoryEstimate | null;
+  /** Set when that is more than the budget. */
+  memoryCheck: MemoryCheckInfo | null;
   problems: GraphProblem[];
   runtimeTarget: RuntimeTarget;
   /** Nothing is bound, so the run would not train on real data. */
@@ -426,16 +513,31 @@ interface PreTrainDialogProps {
   onShowLayer: (id: string) => void;
   onShowProblems: () => void;
   onTrain: () => void;
+  /** Makes the chosen memory fixes, as one edit, and trains. */
+  onApplyAndTrain: (fixes: MemoryFix[]) => void;
 }
 
 /** Asked before a run with something against it: a problem in the graph that a run would trip
- *  over, no dataset, or a model heavy enough that the runtime may not manage. A problem with a
- *  one-step repair can be repaired here; otherwise it shows where to look and leaves the choice. */
-export function PreTrainDialog({ open, onOpenChange, nodes, estimate, problems, runtimeTarget, noDataset, canEdit, onApplyFix, onShowLayer, onShowProblems, onTrain }: PreTrainDialogProps) {
+ *  over, no dataset, more memory than the budget allows, or a model heavy enough that the runtime
+ *  may not manage. A problem with a one-step repair can be repaired here, and memory fixes can be
+ *  applied and the run started in one go; otherwise it shows where to look and leaves the choice. */
+export function PreTrainDialog(props: PreTrainDialogProps) {
+  return (
+    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
+      <DialogContent className={cn(SHELL, "max-w-[580px]")}>
+        {/* Mounted while the dialog is open, so what is ticked starts afresh each time. */}
+        <PreTrainBody {...props} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function PreTrainBody({ onOpenChange, nodes, estimate, memory, memoryCheck, problems, runtimeTarget, noDataset, canEdit, onApplyFix, onShowLayer, onShowProblems, onTrain, onApplyAndTrain }: PreTrainDialogProps) {
   const errors = problems.filter((problem) => problem.severity === "error" || problem.fails);
   const cannotGenerate = errors.some((problem) => problem.id === "codegen");
   const heavy = (estimate?.warnings.length ?? 0) > 0;
-  const clear = errors.length === 0 && !heavy && !noDataset;
+  const over = memoryCheck !== null;
+  const clear = errors.length === 0 && !heavy && !noDataset && !over;
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const heaviest = estimate
     ? [...estimate.perLayerParams.entries()]
@@ -444,143 +546,208 @@ export function PreTrainDialog({ open, onOpenChange, nodes, estimate, problems, 
         .slice(0, 3)
     : [];
 
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set(memoryCheck?.chosen ?? []));
+  const picked = memoryCheck ? memoryCheck.fixes.filter((fix) => chosen.has(fix.id)) : [];
+  const after = memoryCheck && picked.length > 0 ? memoryCheck.after(picked) : null;
+  const fits = !!after && memoryCheck?.budget.bytes != null && after.totalBytes <= memoryCheck.budget.bytes;
+  const where = runtimeTarget === "remote" ? "on the attached kernel" : "in this browser";
+  const needed = memoryCheck ? `${formatBytes(memoryCheck.memory.totalBytes)} needed at batch ${memoryCheck.memory.batchSize} · ${budgetText(memoryCheck.budget)}` : "";
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={cn(SHELL, "max-w-[560px]")}>
-        <Header title={errors.length > 0 ? "This graph has problems" : noDataset ? "No dataset is bound" : heavy ? "This is a heavy model" : "Ready to train"}>
-          {errors.length > 0
-            ? "Training may fail or build something other than what the canvas shows."
-            : noDataset
-              ? "There is nothing real to train on yet."
+    <>
+      <Header title={errors.length > 0 ? "This graph has problems" : noDataset ? "No dataset is bound" : over ? "Estimated memory exceeds the budget" : heavy ? "This is a heavy model" : "Ready to train"}>
+        {errors.length > 0
+          ? "Training may fail or build something other than what the canvas shows."
+          : noDataset
+            ? "There is nothing real to train on yet."
+            : over
+              ? needed
               : heavy
-                ? `It may be slow, or run out of memory, ${runtimeTarget === "remote" ? "on the attached kernel" : "in this browser"}.`
+                ? `It may be slow, or run out of memory, ${where}.`
                 : "What was in the way has been repaired."}
-        </Header>
-        <div className={cn("max-h-[min(60vh,460px)] space-y-4 overflow-y-auto px-5 py-4", clear && "hidden")}>
-          {noDataset && (
-            <p className="flex items-start gap-2 text-[12.5px] leading-snug text-foreground/90">
-              <AlertTriangle aria-hidden className="mt-[2px] h-3.5 w-3.5 shrink-0 text-hub-warn" />
-              <span>
-                {runtimeTarget === "remote"
-                  ? "Without a dataset the generated script stops with an error."
-                  : "Without a dataset the generated code trains on 500 random samples in two classes — a smoke test that only fits a model with a flat Input and a 2-unit output."}{" "}
-                Choose a dataset in the header to train on real data.
-              </span>
+      </Header>
+      <div className={cn("max-h-[min(64vh,520px)] space-y-4 overflow-y-auto px-5 py-4", clear && "hidden")}>
+        {noDataset && (
+          <p className="flex items-start gap-2 text-[12.5px] leading-snug text-foreground/90">
+            <AlertTriangle aria-hidden className="mt-[2px] h-3.5 w-3.5 shrink-0 text-hub-warn" />
+            <span>
+              {runtimeTarget === "remote"
+                ? "Without a dataset the generated script stops with an error."
+                : "Without a dataset the generated code trains on 500 random samples in two classes — a smoke test that only fits a model with a flat Input and a 2-unit output."}{" "}
+              Choose a dataset in the header to train on real data.
+            </span>
+          </p>
+        )}
+        {errors.length > 0 && (
+          <ul className="space-y-1.5">
+            {errors.slice(0, 5).map((problem) => (
+              <li key={problem.id} className="flex items-start gap-2 text-[12.5px] leading-snug text-foreground/90">
+                <AlertTriangle aria-hidden className={cn("mt-[2px] h-3.5 w-3.5 shrink-0", problem.severity === "error" ? "text-hub-danger" : "text-hub-warn")} />
+                <span className="min-w-0 flex-1">{problem.message}</span>
+                {problem.fix && canEdit && (
+                  <HubButton size="xs" variant="outline" onClick={() => onApplyFix(problem)}>
+                    {problem.fix.label}
+                  </HubButton>
+                )}
+                {problem.nodeId && (
+                  <HubButton
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => {
+                      onShowLayer(problem.nodeId!);
+                      onOpenChange(false);
+                    }}
+                  >
+                    Show layer
+                  </HubButton>
+                )}
+              </li>
+            ))}
+            {errors.length > 5 && <li className="pl-[22px] text-[12px] text-muted-foreground">and {errors.length - 5} more</li>}
+          </ul>
+        )}
+
+        {memoryCheck && (
+          <section aria-label="Memory" className="space-y-3">
+            {/* Under another headline, the memory finding still needs saying. */}
+            {(errors.length > 0 || noDataset) && (
+              <p className="flex items-start gap-2 text-[12.5px] leading-snug text-foreground/90">
+                <AlertTriangle aria-hidden className="mt-[2px] h-3.5 w-3.5 shrink-0 text-hub-warn" />
+                <span>Estimated memory exceeds the budget: {needed}.</span>
+              </p>
+            )}
+            <MemoryBars memory={memoryCheck.memory} nodes={nodes} />
+            <p className="text-[11.5px] leading-snug text-muted-foreground">
+              {formatBytes(memoryCheck.memory.parameterBytes)} for parameters (weights, gradients, optimizer state) and {formatBytes(memoryCheck.memory.activationBytes)} for the activations kept for the backward pass, which
+              grow with the batch. An estimate from the layers&apos; shapes. <MemoryBudgetControl runtime={runtimeTarget} budget={memoryCheck.budget} />
             </p>
-          )}
-          {errors.length > 0 && (
+            {memoryCheck.fixes.length > 0 ? (
+              <div>
+                <MicroLabel>Suggestions</MicroLabel>
+                <div className="mt-1.5">
+                  <MemoryFixes
+                    fixes={memoryCheck.fixes}
+                    nodes={nodes}
+                    chosen={chosen}
+                    disabled={!canEdit}
+                    onToggle={(id) =>
+                      setChosen((current) => {
+                        const next = new Set(current);
+                        if (next.has(id)) next.delete(id);
+                        else next.add(id);
+                        return next;
+                      })
+                    }
+                  />
+                </div>
+                {after && (
+                  <p className={cn("mt-2.5 font-mono text-[11.5px]", fits ? "text-hub-success" : "text-hub-warn")} aria-live="polite">
+                    after fixes ~{formatBytes(after.totalBytes)} {fits ? "✓" : "· still over the budget"}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="text-[12px] leading-snug text-muted-foreground">No single change brings this far enough down. Fewer or narrower layers, or a smaller input, lower what a run needs.</p>
+            )}
+          </section>
+        )}
+
+        {heavy && estimate && (
+          <>
             <ul className="space-y-1.5">
-              {errors.slice(0, 5).map((problem) => (
-                <li key={problem.id} className="flex items-start gap-2 text-[12.5px] leading-snug text-foreground/90">
-                  <AlertTriangle aria-hidden className={cn("mt-[2px] h-3.5 w-3.5 shrink-0", problem.severity === "error" ? "text-hub-danger" : "text-hub-warn")} />
-                  <span className="min-w-0 flex-1">{problem.message}</span>
-                  {problem.fix && canEdit && (
-                    <HubButton size="xs" variant="outline" onClick={() => onApplyFix(problem)}>
-                      {problem.fix.label}
-                    </HubButton>
-                  )}
-                  {problem.nodeId && (
-                    <HubButton
-                      size="xs"
-                      variant="ghost"
-                      onClick={() => {
-                        onShowLayer(problem.nodeId!);
-                        onOpenChange(false);
-                      }}
-                    >
-                      Show layer
-                    </HubButton>
-                  )}
+              {estimate.warnings.map((warning, index) => (
+                <li key={index} className="flex items-start gap-2 text-[12.5px] leading-snug text-foreground/90">
+                  <AlertTriangle aria-hidden className="mt-[2px] h-3.5 w-3.5 shrink-0 text-hub-warn" />
+                  {warning}
                 </li>
               ))}
-              {errors.length > 5 && <li className="pl-[22px] text-[12px] text-muted-foreground">and {errors.length - 5} more</li>}
             </ul>
-          )}
-
-          {heavy && estimate && (
-            <>
-              <ul className="space-y-1.5">
-                {estimate.warnings.map((warning, index) => (
-                  <li key={index} className="flex items-start gap-2 text-[12.5px] leading-snug text-foreground/90">
-                    <AlertTriangle aria-hidden className="mt-[2px] h-3.5 w-3.5 shrink-0 text-hub-warn" />
-                    {warning}
-                  </li>
-                ))}
-              </ul>
-              <dl className="grid grid-cols-2 gap-2">
-                <div className="rounded-[9px] border border-border px-3 py-2">
-                  <dt>
-                    <MicroLabel>Parameters</MicroLabel>
-                  </dt>
-                  <dd className="mt-0.5 font-mono text-sm text-foreground">{estimate.totalParams.toLocaleString()}</dd>
-                </div>
-                <div className="rounded-[9px] border border-border px-3 py-2">
-                  <dt>
-                    <MicroLabel>Training memory</MicroLabel>
-                  </dt>
-                  <dd className="mt-0.5 font-mono text-sm text-foreground">~{formatBytes(estimate.estimatedVRAMBytes)}</dd>
-                </div>
-              </dl>
-              {heaviest.length > 0 && (
-                <div>
-                  <MicroLabel>Where the weight is</MicroLabel>
-                  <ul className="mt-2 space-y-1">
-                    {heaviest.map(([id, layer]) => {
-                      const node = byId.get(id)!;
-                      return (
-                        <li key={id} className="flex items-center gap-2.5 rounded-lg border border-border px-2.5 py-1.5">
-                          <LayerBadge type={node.type} size={22} />
-                          <span className="min-w-0 flex-1 truncate text-[12.5px] text-foreground/90">{nodeTitle(node)}</span>
-                          <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                            {formatCompact(layer.params)} · {Math.round((layer.params / Math.max(1, estimate.totalParams)) * 100)}%
-                          </span>
-                          <HubButton
-                            size="xs"
-                            variant="ghost"
-                            onClick={() => {
-                              onShowLayer(id);
-                              onOpenChange(false);
-                            }}
-                          >
-                            Show layer
-                          </HubButton>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                  <p className="mt-2 text-[11.5px] leading-snug text-muted-foreground">Fewer units or filters in these layers, or a smaller batch size, lowers what a run needs.</p>
-                </div>
-              )}
-            </>
-          )}
-        </div>
-        <Footer>
-          {errors.length > 0 && (
-            <HubButton
-              onClick={() => {
-                onShowProblems();
-                onOpenChange(false);
-              }}
-            >
-              Review problems
-            </HubButton>
-          )}
-          <span className="flex-1" />
-          <HubButton onClick={() => onOpenChange(false)}>Cancel</HubButton>
-          {/* Once everything raised here has been repaired, this is simply Train. */}
+            <dl className="grid grid-cols-2 gap-2">
+              <div className="rounded-[9px] border border-border px-3 py-2">
+                <dt>
+                  <MicroLabel>Parameters</MicroLabel>
+                </dt>
+                <dd className="mt-0.5 font-mono text-sm text-foreground">{estimate.totalParams.toLocaleString()}</dd>
+              </div>
+              <div className="rounded-[9px] border border-border px-3 py-2">
+                <dt>
+                  <MicroLabel>Training memory</MicroLabel>
+                </dt>
+                <dd className="mt-0.5 font-mono text-sm text-foreground">~{formatBytes(memory ? memory.totalBytes : estimate.estimatedVRAMBytes)}</dd>
+              </div>
+            </dl>
+            {heaviest.length > 0 && !memoryCheck && (
+              <div>
+                <MicroLabel>Where the weight is</MicroLabel>
+                <ul className="mt-2 space-y-1">
+                  {heaviest.map(([id, layer]) => {
+                    const node = byId.get(id)!;
+                    return (
+                      <li key={id} className="flex items-center gap-2.5 rounded-lg border border-border px-2.5 py-1.5">
+                        <LayerBadge type={node.type} size={22} />
+                        <span className="min-w-0 flex-1 truncate text-[12.5px] text-foreground/90">{nodeTitle(node)}</span>
+                        <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                          {formatCompact(layer.params)} · {Math.round((layer.params / Math.max(1, estimate.totalParams)) * 100)}%
+                        </span>
+                        <HubButton
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => {
+                            onShowLayer(id);
+                            onOpenChange(false);
+                          }}
+                        >
+                          Show layer
+                        </HubButton>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <p className="mt-2 text-[11.5px] leading-snug text-muted-foreground">Fewer units or filters in these layers, or a smaller batch size, lowers what a run needs.</p>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+      <Footer>
+        {errors.length > 0 && (
           <HubButton
-            variant={clear ? "gradient" : "outline"}
-            disabled={cannotGenerate}
-            title={cannotGenerate ? "No training code can be generated from this graph" : undefined}
             onClick={() => {
+              onShowProblems();
               onOpenChange(false);
-              onTrain();
             }}
           >
-            {clear ? "Train" : "Train anyway"}
+            Review problems
           </HubButton>
-        </Footer>
-      </DialogContent>
-    </Dialog>
+        )}
+        <span className="flex-1" />
+        <HubButton onClick={() => onOpenChange(false)}>Cancel</HubButton>
+        {/* Once everything raised here has been repaired, this is simply Train. */}
+        <HubButton
+          variant={clear ? "gradient" : "outline"}
+          disabled={cannotGenerate}
+          title={cannotGenerate ? "No training code can be generated from this graph" : undefined}
+          onClick={() => {
+            onOpenChange(false);
+            onTrain();
+          }}
+        >
+          {clear ? "Train" : "Train anyway"}
+        </HubButton>
+        {memoryCheck && picked.length > 0 && canEdit && (
+          <HubButton
+            variant="gradient"
+            disabled={cannotGenerate}
+            title="Make the ticked changes, as one edit you can undo, and start training"
+            onClick={() => {
+              onOpenChange(false);
+              onApplyAndTrain(picked);
+            }}
+          >
+            Apply &amp; train
+          </HubButton>
+        )}
+      </Footer>
+    </>
   );
 }

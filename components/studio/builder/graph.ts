@@ -2,7 +2,8 @@
 // rules, auto-layout, duplicating and pasting, and reading a graph back from JSON. The canvas hook
 // (useBuilderGraph.ts) applies their results; nothing here holds state.
 
-import { getDefaultConfig, getLayerDef } from "./layerRegistry";
+import { offsetForPaste, type Area } from "@/lib/studio/canvasPlacement";
+import { WEIGHTED_LAYER_TYPES, getDefaultConfig, getLayerDef, isFrozen } from "./layerRegistry";
 import { COLUMN_GAP, NODE_WIDTH, ROW_GAP, isAnnotation } from "./nodeMeta";
 import type { BuilderNodeData, Connection, ModelGraph } from "./types";
 
@@ -66,8 +67,6 @@ export function freeInputPort(connections: Connection[], node: BuilderNodeData):
 
 /** A layer card's height, near enough: it grows by a line when the layer has a summary. */
 const CARD_HEIGHT = 56;
-/** How far a paste steps aside from what is already in its place, when layers do not snap to a grid. */
-const PASTE_STEP = 40;
 
 /** Whether a layer card placed at (x, y) would cover one that is already there. */
 function occupied(nodes: BuilderNodeData[], x: number, y: number): boolean {
@@ -155,25 +154,14 @@ function footprint(node: BuilderNodeData): { width: number; height: number } {
   return { width: NODE_WIDTH, height: CARD_HEIGHT };
 }
 
-/** A rectangle of the canvas, in its own coordinates. */
-export interface Area {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-}
-
-/** Where a span of `size` centred on `middle` starts once it is kept between `from` and `to`; one too
- *  long to fit starts at `from`. */
-function startWithin(middle: number, size: number, from: number, to: number): number {
-  return size > to - from ? from : Math.min(Math.max(middle - size / 2, from), to - size);
-}
+export type { Area };
 
 /** Sets a copied graph down in `graph` — a paste. `incoming` keeps its arrangement and is moved so
  *  that its middle lies on `center`, on the grid when `grid` is given. With `within` — the part of
  *  the canvas on screen — it is kept inside that, and a model too large for it starts at its top
  *  left. Where the layers would land exactly on ones already there, as pasting twice in one place
- *  does, they go a step further down and to the right until they do not. */
+ *  does, they go a step further down and to the right until they do not
+ *  (lib/studio/canvasPlacement.ts). */
 export function pasteNodes(
   graph: ModelGraph,
   incoming: ModelGraph,
@@ -183,21 +171,8 @@ export function pasteNodes(
   within: Area | null = null,
 ): { graph: ModelGraph; copies: string[] } {
   if (incoming.nodes.length === 0) return { graph, copies: [] };
-  const left = Math.min(...incoming.nodes.map((node) => node.x));
-  const top = Math.min(...incoming.nodes.map((node) => node.y));
-  const right = Math.max(...incoming.nodes.map((node) => node.x + footprint(node).width));
-  const bottom = Math.max(...incoming.nodes.map((node) => node.y + footprint(node).height));
-  const place = (value: number) => (grid ? Math.round(value / grid) * grid : Math.round(value));
-  const step = grid ? grid * 2 : PASTE_STEP;
-  const x = within ? startWithin(center.x, right - left, within.left, within.right) : center.x - (right - left) / 2;
-  const y = within ? startWithin(center.y, bottom - top, within.top, within.bottom) : center.y - (bottom - top) / 2;
-  let dx = place(x - left);
-  let dy = place(y - top);
-  const covers = () => incoming.nodes.some((node) => graph.nodes.some((other) => Math.abs(other.x - (node.x + dx)) < step / 2 && Math.abs(other.y - (node.y + dy)) < step / 2));
-  for (let tries = 0; tries < 50 && covers(); tries++) {
-    dx += step;
-    dy += step;
-  }
+  const boxes = incoming.nodes.map((node) => ({ x: node.x, y: node.y, ...footprint(node) }));
+  const { dx, dy } = offsetForPaste(boxes, center, { grid, within, taken: graph.nodes });
   return addCopies(graph, incoming, dx, dy, seed);
 }
 
@@ -393,4 +368,52 @@ export function parseGraphJson(text: string): ParsedGraph {
 
   const unknownTypes = [...new Set(nodes.filter((node) => !getLayerDef(node.type)).map((node) => node.type))];
   return { ok: true, graph: { nodes, connections }, droppedConnections, unknownTypes };
+}
+
+// ─── Frozen layers ──────────────────────────────────────────────────────────
+
+/** Every layer that feeds `id`, directly or through others — what lies "above" it in the model. */
+export function upstreamOf({ connections }: ModelGraph, id: string): Set<string> {
+  const parents = new Map<string, string[]>();
+  for (const connection of connections) {
+    const list = parents.get(connection.toNode);
+    if (list) list.push(connection.fromNode);
+    else parents.set(connection.toNode, [connection.fromNode]);
+  }
+  const found = new Set<string>();
+  const stack = [id];
+  while (stack.length) {
+    for (const parent of parents.get(stack.pop()!) ?? []) {
+      if (!found.has(parent)) {
+        found.add(parent);
+        stack.push(parent);
+      }
+    }
+  }
+  return found;
+}
+
+function withTrainable(graph: ModelGraph, ids: ReadonlySet<string>, trainable: boolean): ModelGraph {
+  const value = trainable ? "true" : "false";
+  let changed = false;
+  const nodes = graph.nodes.map((node) => {
+    if (!ids.has(node.id) || !WEIGHTED_LAYER_TYPES.has(node.type) || String(node.config.trainable ?? "true") === value) return node;
+    changed = true;
+    return { ...node, config: { ...node.config, trainable: value } };
+  });
+  return changed ? { nodes, connections: graph.connections } : graph;
+}
+
+/** Freezes `id` and every weighted layer above it. The same graph comes back when nothing would change. */
+export function freezeThrough(graph: ModelGraph, id: string): ModelGraph {
+  return withTrainable(graph, new Set([id, ...upstreamOf(graph, id)]), false);
+}
+
+/** Every weighted layer trains again. */
+export function unfreezeAll(graph: ModelGraph): ModelGraph {
+  return withTrainable(graph, new Set(graph.nodes.map((node) => node.id)), true);
+}
+
+export function frozenLayers(graph: ModelGraph): BuilderNodeData[] {
+  return graph.nodes.filter(isFrozen);
 }

@@ -3,21 +3,28 @@
 // (if any) are the validation data, and the fine-tuned result is stored as a NEW model — the base
 // model is never overwritten. The training run records both the base model and the data it saw.
 //
+// The rows, the script, the run and the records are the Fine-Tune screen's own (lib/fineTune/), so the
+// same model, data and settings give the same result from here as from there. What this step adds is
+// where the rows come from — a split dataset version — and the provenance a pipeline keeps.
+//
 // Scope: tabular models with recorded feature names (the in-browser path of the Fine-Tune view —
-// see lib/ml/fineTuneEligibility.ts). Other models fall back to a script export, not a pipeline run. A model with several
+// see lib/fineTune/plan.ts). Other models fall back to a script export, not a pipeline run. A model with several
 // outputs is tuned on all of them at once, each against its own target column.
 
 import { getAsset } from "@/lib/project-store";
 import { commitAssetId, stepStamp, upsertStepAsset } from "../assets/commitProvenance";
 import { hashBlob } from "@/lib/dataHub/storage/hash";
-import { isValidModelArtifactFile, type ModelArtifactFile } from "@/lib/ml/modelArtifact";
+import { FINE_TUNE_DEFAULTS } from "@/lib/fineTune/defaults";
+import type { ProjectModelFacts } from "@/lib/fineTune/model";
+import { fineTuneRunMetadata, tunedModelMetadata, type FineTuneRecordInput } from "@/lib/fineTune/records";
+import { prepareFineTuneRows } from "@/lib/fineTune/rows";
+import { buildContinueScript, runFineTune, type EpochPoint, type FineTuneSettings } from "@/lib/fineTune/run";
 import { loadModelArtifact } from "@/lib/ml/modelArtifactStore";
 import { registerBrowserModel } from "@/lib/ml/browserModels";
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
 import type { TfjsWorkerLike } from "@/lib/runtime/tfjsClient";
-import { columnOf, frameToRecords, isMissing, loadVersionFrame, ML_MAX_ROWS } from "../assets/loadVersionFrame";
+import { columnOf, frameToRecords, loadVersionFrame, ML_MAX_ROWS } from "../assets/loadVersionFrame";
 import { checkNumericFeatures } from "../ml/trainingPlan";
-import { isTransientTfjsFailure, runInTfjsWorker, TfjsRunCancelled } from "../ml/tfjsRun";
 import { createThrottle } from "../ml/throttle";
 import { fineTuneModelAdapterConfigSchema } from "../schemas";
 import type { ArtifactReference, ExecuteContext, ExecuteResult, OperationAdapter, ValidateResult } from "../types";
@@ -29,29 +36,22 @@ export interface FineTuneModelAdapterConfig {
   batchSize: number;
   learningRate: number;
   trainableLayers: number;
+  /** Stop when the validation loss has not improved for this many epochs (0: never); the default is the Fine-Tune screen's. */
+  earlyStopPatience?: number;
   targetColumn?: string;
   modelName?: string;
   recipeAssetId?: string;
 }
 
-export const DEFAULT_FINE_TUNE_CONFIG = { epochs: 20, batchSize: 32, learningRate: 0.001, trainableLayers: 0 } as const;
+/** The settings a new Fine-tune step starts with — the same as the Fine-Tune screen's. */
+export const DEFAULT_FINE_TUNE_CONFIG = {
+  epochs: FINE_TUNE_DEFAULTS.epochs,
+  batchSize: FINE_TUNE_DEFAULTS.batchSize,
+  learningRate: FINE_TUNE_DEFAULTS.learningRate,
+  trainableLayers: FINE_TUNE_DEFAULTS.trainableLayers,
+} as const;
 
-interface FineTuneEpoch {
-  kind: "fineTune";
-  epoch: number;
-  totalEpochs: number;
-  loss?: number;
-  accuracy?: number;
-  valLoss?: number;
-  valAccuracy?: number;
-}
-
-function isFineTuneEpoch(value: unknown): value is FineTuneEpoch {
-  const m = value as Partial<FineTuneEpoch> | null;
-  return !!m && m.kind === "fineTune" && typeof m.epoch === "number" && typeof m.totalEpochs === "number";
-}
-
-function progressMessage(m: FineTuneEpoch): string {
+function progressMessage(m: EpochPoint): string {
   const parts = [`Epoch ${m.epoch}/${m.totalEpochs}`];
   if (typeof m.loss === "number") parts.push(`loss ${m.loss.toFixed(4)}`);
   if (typeof m.accuracy === "number") parts.push(`acc ${(m.accuracy * 100).toFixed(1)}%`);
@@ -112,7 +112,7 @@ export const fineTuneModelAdapter: OperationAdapter<FineTuneModelAdapterConfig> 
     if (multi && config.targetColumn?.trim()) return fail(`Model "${baseAsset.name}" has ${baseHeads.length} outputs, each with its own target column, so the target column setting doesn't apply — leave it blank.`);
     const singleTarget = config.targetColumn?.trim() || (baseAsset.metadata?.targetColumn as string | undefined);
     if (!multi && !singleTarget) return fail(`Model "${baseAsset.name}" doesn't record what it predicts — set the target column in this step's settings.`);
-    const fitHeads: { name: string | null; targetColumn: string; regression: boolean; classNames: string[] }[] = multi
+    const fitHeads: ProjectModelFacts["heads"] = multi
       ? baseHeads.map((h) => ({ name: h.name, targetColumn: h.targetColumn, regression: h.taskType === "regression", classNames: h.classNames ?? [] }))
       : [{ name: null, targetColumn: singleTarget!, regression: base.modality.output === "regression", classNames: base.classNames ?? (baseAsset.metadata?.classNames as string[] | undefined) ?? [] }];
     for (const h of fitHeads) {
@@ -120,7 +120,6 @@ export const fineTuneModelAdapter: OperationAdapter<FineTuneModelAdapterConfig> 
     }
     const targetName = fitHeads[0].targetColumn;
     const isRegression = fitHeads[0].regression;
-    const classNames = fitHeads[0].classNames;
 
     // ── The rows ─────────────────────────────────────────────────────────────
     const loaded = await loadVersionFrame({
@@ -142,97 +141,67 @@ export const fineTuneModelAdapter: OperationAdapter<FineTuneModelAdapterConfig> 
     const missingFeatures = featureNames.filter((name) => !columnOf(df, name));
     if (missingFeatures.length > 0) return fail(`The data is missing the model's feature column(s): ${missingFeatures.join(", ")}.`);
 
-    let droppedMissingTarget = 0;
-    let droppedUnseenLabel = 0;
-    const trainIndexes: number[] = [];
-    const valIndexes: number[] = [];
-    for (let i = 0; i < df.rowCount; i++) {
-      const partition = splitColumn.values[i];
-      if (partition !== "train" && partition !== "val") continue;
-      // A row is used only when every output has a target for it that the model can learn from.
-      const values = targets.map((t) => t!.values[i]);
-      if (values.some((value) => isMissing(value))) {
-        droppedMissingTarget++;
-        continue;
-      }
-      if (values.some((value, h) => (fitHeads[h].regression ? Number.isNaN(Number(value)) : !fitHeads[h].classNames.includes(String(value))))) {
-        droppedUnseenLabel++;
-        continue;
-      }
-      (partition === "train" ? trainIndexes : valIndexes).push(i);
-    }
-    if (trainIndexes.length === 0) {
-      return fail(`The data has no usable "train" rows to fine-tune on${droppedMissingTarget + droppedUnseenLabel > 0 ? ` (${droppedMissingTarget + droppedUnseenLabel} were left out for a missing or unseen target)` : ""}.`);
-    }
-    if (droppedMissingTarget > 0) ctx.onLog?.("warn", `${droppedMissingTarget} row(s) have no ${multi ? "value for one of the targets" : `"${targetName}" value`} and were left out.`);
-    if (droppedUnseenLabel > 0) ctx.onLog?.("warn", `${droppedUnseenLabel} row(s) have ${multi ? "a value for one of the targets" : `a "${targetName}" value`} the model has no class for and were left out.`);
-
+    // The rows of the "train" and "val" partitions that have a target the model can learn from.
     const columns = [...featureNames, ...fitHeads.map((h) => h.targetColumn)];
-    const trainRecords = frameToRecords(df, trainIndexes, columns);
-    const valRecords = frameToRecords(df, valIndexes, columns);
-    const numeric = checkNumericFeatures(trainRecords, featureNames);
+    const rows = prepareFineTuneRows({
+      records: frameToRecords(df, undefined, columns),
+      heads: fitHeads,
+      partitions: splitColumn.values.map((value) => (value === null || value === undefined ? null : String(value))),
+    });
+    if (rows.train.length === 0) {
+      return fail(`The data has no usable "train" rows to fine-tune on${rows.droppedMissingTarget + rows.droppedUnseenLabel > 0 ? ` (${rows.droppedMissingTarget + rows.droppedUnseenLabel} were left out for a missing or unseen target)` : ""}.`);
+    }
+    if (rows.droppedMissingTarget > 0) ctx.onLog?.("warn", `${rows.droppedMissingTarget} row(s) have no ${multi ? "value for one of the targets" : `"${targetName}" value`} and were left out.`);
+    if (rows.droppedUnseenLabel > 0) ctx.onLog?.("warn", `${rows.droppedUnseenLabel} row(s) have ${multi ? "a value for one of the targets" : `a "${targetName}" value`} the model has no class for and were left out.`);
+
+    const numeric = checkNumericFeatures(rows.train, featureNames);
     if (!numeric.ok) return fail(numeric.message);
     for (const warning of numeric.warnings) ctx.onLog?.("warn", warning);
 
-    // ── The script ───────────────────────────────────────────────────────────
+    // ── The run ──────────────────────────────────────────────────────────────
     const outputName = config.modelName?.trim() || `${base.modelName} (fine-tuned)`;
-    const { generateTFJSFineTuneCode } = await import("@/components/studio/builder/tfFineTuneCodeGenerator");
-    const code = generateTFJSFineTuneCode(
-      base,
-      { headers: [], rows: [] },
-      {
-        featureNames,
-        targetColumn: targetName,
-        classNames: isRegression ? undefined : classNames,
-        heads: multi ? baseHeads : undefined,
-        epochs: config.epochs,
-        batchSize: config.batchSize,
-        learningRate: config.learningRate,
-        trainableLayers: config.trainableLayers,
-        validationSplit: 0,
-        outputModelName: outputName,
-        fromPayload: true,
-      },
-    );
-    const codeHash = await hashBlob(new Blob([code], { type: "text/javascript" }));
+    const facts: ProjectModelFacts = { modelName: base.modelName, input: base.modality.input, output: base.modality.output, featureNames, multi, heads: fitHeads, classNames: base.classNames ?? [] };
+    const settings: FineTuneSettings = {
+      epochs: config.epochs,
+      batchSize: config.batchSize,
+      learningRate: config.learningRate,
+      trainableLayers: config.trainableLayers,
+      earlyStopPatience: config.earlyStopPatience ?? FINE_TUNE_DEFAULTS.earlyStopPatience,
+    };
+    const codeHash = await hashBlob(new Blob([buildContinueScript(base, facts, settings, outputName)], { type: "text/javascript" }));
     ctx.onProgress?.(0, "Starting the TF.js worker…");
 
-    const result: { artifact: ModelArtifactFile | null; lastEpoch: FineTuneEpoch | null } = { artifact: null, lastEpoch: null };
     const progressGate = createThrottle(250);
     const logGate = createThrottle(1000);
-    try {
-      await runInTfjsWorker({
-        code,
-        payload: { artifact: base, rows: trainRecords, valRows: valRecords },
-        captureModelArtifacts: true,
-        signal: ctx.cancellationSignal,
-        workerFactory: ctx.runtimeServices?.tfjsWorkerFactory as (() => TfjsWorkerLike) | undefined,
-        label: operationLabel("ml.fineTuneModel"),
-        onWaiting: (message) => ctx.onProgress?.(null, message),
-        onMetrics: (metrics) => {
-          if (!isFineTuneEpoch(metrics)) return;
-          result.lastEpoch = metrics;
-          if (progressGate(metrics.epoch === metrics.totalEpochs)) ctx.onProgress?.(metrics.epoch / metrics.totalEpochs, progressMessage(metrics));
-        },
-        onOutput: (text, level) => {
-          if (level === "error" || level === "warn") ctx.onLog?.(level, text);
-          else if (logGate()) ctx.onLog?.("info", text);
-        },
-        onModelArtifact: (captured) => {
-          if (isValidModelArtifactFile(captured.artifact)) result.artifact = captured.artifact;
-        },
-      });
-    } catch (err) {
-      if (err instanceof TfjsRunCancelled) return fail("Cancelled.");
-      return fail(`Fine-tuning failed: ${err instanceof Error ? err.message : String(err)}`, isTransientTfjsFailure(err));
-    }
-    if (!result.artifact) return fail("Fine-tuning finished without producing a model — the script never saved one.");
-    if (multi && (result.artifact.heads?.length ?? 0) !== baseHeads.length) return fail("The fine-tuned model didn't record its outputs, so it can't be scored or applied later — fine-tune it again.");
+    const outcome = await runFineTune({
+      artifact: base,
+      facts,
+      rows,
+      settings,
+      outputName,
+      signal: ctx.cancellationSignal,
+      workerFactory: ctx.runtimeServices?.tfjsWorkerFactory as (() => TfjsWorkerLike) | undefined,
+      label: operationLabel("ml.fineTuneModel"),
+      onWaiting: (message) => ctx.onProgress?.(null, message),
+      onEpoch: (point) => {
+        if (progressGate(point.epoch === point.totalEpochs)) ctx.onProgress?.(point.epoch / point.totalEpochs, progressMessage(point));
+      },
+      onOutput: (text, level) => {
+        if (level === "error" || level === "warn") ctx.onLog?.(level, text);
+        else if (logGate()) ctx.onLog?.("info", text);
+      },
+    });
+    if (outcome.stopped) return fail("Cancelled.");
+    if (outcome.error) return fail(`Fine-tuning failed: ${outcome.error}`, outcome.transient);
+    const tunedArtifact = outcome.artifact;
+    if (!tunedArtifact) return fail("Fine-tuning finished without producing a model — the script never saved one.");
+    if (multi && (tunedArtifact.heads?.length ?? 0) !== baseHeads.length) return fail("The fine-tuned model didn't record its outputs, so it can't be scored or applied later — fine-tune it again.");
 
     // ── The records ──────────────────────────────────────────────────────────
-    const finalMetrics = result.lastEpoch;
-    const epochsCompleted = finalMetrics?.epoch ?? config.epochs;
+    const last = outcome.epochs[outcome.epochs.length - 1];
+    const epochsCompleted = last?.epoch ?? config.epochs;
     const inputAssetIds = [baseAsset.id, dataVersion.id, config.recipeAssetId].filter((id): id is string => !!id && !!getAsset(id, config.projectId));
+    const record: FineTuneRecordInput = { base: { assetId: baseAsset.id, name: baseAsset.name }, datasetAssetId: dataVersion.id, recipeAssetId: config.recipeAssetId, facts, rows, settings, outputName, outcome };
     const trainingRun = upsertStepAsset(
       {
         type: "trainingRun",
@@ -241,37 +210,29 @@ export const fineTuneModelAdapter: OperationAdapter<FineTuneModelAdapterConfig> 
         module: "fineTune",
         inputs: inputAssetIds,
         metadata: {
-          engine: "tfjs",
-          kind: "fineTune",
+          ...fineTuneRunMetadata(record),
           source: "pipeline",
           pipelineRunId: ctx.runId,
           nodeId: ctx.nodeId,
-          baseModelAssetId: baseAsset.id,
-          baseModelName: baseAsset.name,
-          recipeAssetId: config.recipeAssetId,
           dataVersionId: dataVersion.id,
-          hyperparams: { epochs: config.epochs, batchSize: config.batchSize, learningRate: config.learningRate, trainableLayers: config.trainableLayers },
           ...(multi ? { heads: baseHeads.map((h) => ({ name: h.name, targetColumn: h.targetColumn, taskType: h.taskType })) } : {}),
-          epochsCompleted,
-          metrics: finalMetrics ?? undefined,
-          rows: { train: trainRecords.length, val: valRecords.length, droppedMissingTarget, droppedUnseenLabel },
           codeHash,
         },
       },
       config.projectId,
       { runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId },
     );
-    const registered = await registerBrowserModel(config.projectId, result.artifact, {
+    const registered = await registerBrowserModel(config.projectId, tunedArtifact, {
       assetId: commitAssetId("modelArtifact", ctx),
       module: "fineTune",
       inputs: trainingRun ? [trainingRun.id, baseAsset.id] : [baseAsset.id],
       metadata: {
+        ...tunedModelMetadata(record),
         ...stepStamp({ runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId }),
         targetColumn: targetName,
         taskType: multi ? baseHeads[0].taskType : isRegression ? "regression" : (baseAsset.metadata?.taskType ?? "classification"),
-        ...(multi ? { heads: result.artifact.heads!.map((h) => ({ name: h.name, targetColumn: h.targetColumn, taskType: h.taskType })) } : {}),
+        ...(multi ? { heads: tunedArtifact.heads!.map((h) => ({ name: h.name, targetColumn: h.targetColumn, taskType: h.taskType })) } : {}),
         epochs: epochsCompleted,
-        metrics: finalMetrics ?? undefined,
         fineTunedFrom: baseAsset.id,
         baseModel: baseAsset.name,
       },
@@ -287,10 +248,11 @@ export const fineTuneModelAdapter: OperationAdapter<FineTuneModelAdapterConfig> 
       completeness: "full",
       label: `fine-tuned from ${baseAsset.name}`,
     };
+    const better = outcome.result?.base && outcome.result.tuned ? ` On the validation rows its loss went from ${outcome.result.base.loss.toFixed(4)} to ${outcome.result.tuned.loss.toFixed(4)}${outcome.result.bestEpoch ? ` (best epoch ${outcome.result.bestEpoch})` : ""}.` : "";
     return {
       ok: true,
       outputs: { model },
-      diagnostics: [`Fine-tuned "${baseAsset.name}"${multi ? ` (${baseHeads.length} outputs)` : ""} into "${outputName}" for ${epochsCompleted} epoch(s) on ${trainRecords.length} train row(s)${valRecords.length ? ` (validated on ${valRecords.length})` : ""}.`],
+      diagnostics: [`Fine-tuned "${baseAsset.name}"${multi ? ` (${baseHeads.length} outputs)` : ""} into "${outputName}" for ${epochsCompleted} epoch(s) on ${rows.train.length} train row(s)${rows.val.length ? ` (validated on ${rows.val.length})` : ""}.${better}`],
     };
   },
 };

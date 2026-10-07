@@ -7,7 +7,7 @@
 
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
-import { ensureRunner, getRunConsole, requestStopRun, runGeneratedCode, useRunConsole, type RunDataset } from "@/lib/studio/runConsole";
+import { ensureRunner, getRunConsole, requestStopRun, runGeneratedCode, useRunConsole, type RunDataset, type RunExtras } from "@/lib/studio/runConsole";
 
 const RUNNER_NAME = { tfjs: "TF.js", python: "Python" } as const;
 
@@ -20,7 +20,7 @@ export function useTrainingRun() {
   /** Runs generated source on the runtime its file type names, reading `dataset` — the one the
    *  source was generated for — as its data. Resolves false, having said why, when the run could
    *  not start. */
-  const start = useCallback(async (code: string, filename: string, dataset: RunDataset | null): Promise<boolean> => {
+  const start = useCallback(async (code: string, filename: string, dataset: RunDataset | null, extras?: RunExtras): Promise<boolean> => {
     const runner = filename.toLowerCase().endsWith(".py") ? "python" : "tfjs";
     setStarting(true);
     try {
@@ -33,7 +33,7 @@ export function useTrainingRun() {
         return false;
       }
       const before = getRunConsole().runId;
-      runGeneratedCode(code, filename, dataset);
+      runGeneratedCode(code, filename, dataset, extras);
       const after = getRunConsole().runId;
       // The editor starts the run in the same tick, or says why it did not (a run already in flight).
       if (after === before) return false;

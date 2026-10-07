@@ -5,6 +5,8 @@ import { inferModality } from "@/lib/ml/modalityHeuristics";
 import { isClassicalGraph, generateClassicalCode } from "./classicalCodeGenerator";
 import type { DatasetMLSchema } from "@/lib/dataHub/schema/mlSchema";
 import { nonFeatureColumnNames } from "@/lib/dataHub/schema/mlSchema";
+import { WEIGHTED_LAYER_TYPES, isFrozen } from "./layerRegistry";
+import { layerName, startingWeightsLines } from "./startingWeights";
 
 export interface GenerateTFJSCodeOptions {
   modelName?: string;
@@ -24,6 +26,10 @@ export interface GenerateTFJSCodeOptions {
     /** Epochs with no improvement before stopping. Default 3. */
     patience?: number;
   };
+  /** Begin from the weights of this saved model: every layer that has a layer of the same name and
+   *  weight shapes in it starts from those weights, the rest from their initializers. The run reads the
+   *  saved model as dlwayStartModel, which the Run button supplies (startingWeights.ts). */
+  startFrom?: { name: string };
 }
 
 export interface BoundDataset {
@@ -98,7 +104,7 @@ function initArgs(c: Record<string, string | number>, pairs: [string, string, st
   return pairs.map(([key, prop, fallback]) => `, ${prop}: '${initField(c[key], fallback)}'`).join("");
 }
 
-function tfLayer(node: BuilderNodeData, isFirst: boolean, inputShape?: number[]): string {
+function tfLayerCore(node: BuilderNodeData, isFirst: boolean, inputShape?: number[]): string {
   const c = node.config;
   const shapeStr = isFirst && inputShape ? `, inputShape: [${inputShape.join(", ")}]` : "";
   const kernelBias = initArgs(c, [["kernelInitializer", "kernelInitializer", "glorotUniform"], ["biasInitializer", "biasInitializer", "zeros"]]);
@@ -199,6 +205,16 @@ function tfLayer(node: BuilderNodeData, isFirst: boolean, inputShape?: number[])
     default:
       return `/* ${node.type} — no TF.js mapping */`;
   }
+}
+
+/** A layer as written in the code. A layer with weights is given its node's name — what a later run
+ *  matches saved weights by — and `trainable: false` when it is frozen. */
+function tfLayer(node: BuilderNodeData, isFirst: boolean, inputShape?: number[]): string {
+  const layer = tfLayerCore(node, isFirst, inputShape);
+  if (!WEIGHTED_LAYER_TYPES.has(node.type)) return layer;
+  const extra = `name: ${JSON.stringify(layerName(node))}${isFrozen(node) ? ", trainable: false" : ""}`;
+  if (layer.endsWith("({})")) return `${layer.slice(0, -3)}{ ${extra} })`;
+  return layer.endsWith(" })") ? `${layer.slice(0, -3)}, ${extra} })` : layer;
 }
 
 // TF.js has no native AdamW — its `adamax` isn't AdamW (different second-moment formula, no
@@ -635,6 +651,7 @@ export function generateTFJSCode(
   }
 
   lines.push("");
+  if (options?.startFrom) lines.push(...startingWeightsLines(options.startFrom.name));
   lines.push("// dlway.saveModel/saveCheckpoint/loadCheckpoint are available to any TF.js");
   lines.push("// run, not just Model Builder — they no-op with a warning if no project");
   lines.push("// folder is open (saving requires real disk access, not browser storage).");

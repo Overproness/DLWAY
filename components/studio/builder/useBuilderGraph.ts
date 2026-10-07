@@ -13,12 +13,20 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncE
 import { useReactFlow } from "@xyflow/react";
 import { toast } from "sonner";
 import { createAssetId, getActiveProject, setActiveAsset, subscribeProject, upsertAsset, type ProjectAsset, type StudioProject } from "@/lib/project-store";
+import { OPEN_VIEW_EVENT, consumeOpenViewRequest, peekOpenViewRequest } from "@/lib/studioNavigation";
 import { applyFileChanges } from "@/lib/workspace-store";
 import { EMPTY_GRAPH, editorReducer, initialEditorState, type AddItem } from "./editorState";
-import { autoLayout, nextConnectionId, nextNodeId, parseGraphJson, reachableFromInputs, serializeGraph, subgraph, type Area, type ParsedGraph } from "./graph";
+import { connectionRefusal, hubClassNames, hubColumns, hubParts, hubScriptFromGraph, hubTask, hubTaskIsLabelled, isHubGraph, type HubScript } from "./hubGraph";
+import { hubFigures, type HubFigures } from "./hubParams";
+import { useHubInfo, type HubInfo } from "./useHubInfo";
+import { autoLayout, freezeThrough, frozenLayers, nextConnectionId, nextNodeId, parseGraphJson, reachableFromInputs, serializeGraph, subgraph, unfreezeAll, type Area, type ParsedGraph } from "./graph";
+import { formatBytes } from "../datahub/ui/format";
+import { useMemoryBudget } from "./memoryBudget";
+import { applyMemoryFixes as applyFixes, estimateTrainingMemory, type MemoryEstimate, type MemoryFix } from "./memoryEstimate";
 import { FIT_VIEW, GRID, NODE_WIDTH } from "./nodeMeta";
 import { generatePythonModelCode } from "./pythonCodeGenerator";
 import { estimateModelResources, type ModelEstimate } from "./resourceEstimator";
+import { useStartingModel } from "./useStartingModel";
 import { TEMPLATES, instantiateTemplate } from "./templates";
 import { generateTFJSCode, type GenerateTFJSCodeOptions } from "./tfCodeGenerator";
 import { DEFAULT_TRAINING, type BuilderNodeData, type ModelGraph, type PersistedModelGraph, type RuntimeTarget, type SharedDataset, type TrainingSettings } from "./types";
@@ -79,6 +87,7 @@ function readStored(project: StudioProject | null): Stored {
       shuffle: saved?.shuffle ?? DEFAULT_TRAINING.shuffle,
       earlyStoppingEnabled: saved?.earlyStoppingEnabled ?? DEFAULT_TRAINING.earlyStoppingEnabled,
       earlyStoppingPatience: saved?.earlyStoppingPatience || DEFAULT_TRAINING.earlyStoppingPatience,
+      startFrom: typeof saved?.startFrom === "string" && saved.startFrom ? saved.startFrom : null,
     },
     gridSnap: raw?.viewport?.gridSnap ?? true,
     viewport: valid && raw.viewport && !isPinned(project) ? { x: raw.viewport.pan?.x ?? 0, y: raw.viewport.pan?.y ?? 0, zoom: raw.viewport.zoom ?? 1 } : null,
@@ -111,7 +120,13 @@ interface Options {
 export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLocked, canvas }: Options) {
   const { getViewport, setViewport, fitView, screenToFlowPosition } = useReactFlow();
 
-  const [boot] = useState(() => readStored(getActiveProject()));
+  // A model another view asked the builder to begin from (Fine-Tune's "Tune it as a graph") is the starting
+  // weights from the first render. What the project stored stays as it is until the change is saved.
+  const [boot] = useState(() => {
+    const stored = readStored(getActiveProject());
+    const asked = typeof window === "undefined" ? undefined : peekOpenViewRequest("model")?.target?.startFrom;
+    return asked && stored.valid ? { ...stored, training: { ...stored.training, startFrom: asked }, savedTraining: stored.training } : { ...stored, savedTraining: stored.training };
+  });
   const [state, dispatch] = useReducer(editorReducer, boot.graph, initialEditorState);
   const [training, setTrainingState] = useState(boot.training);
   const [gridSnap, setGridSnap] = useState(boot.gridSnap);
@@ -123,7 +138,7 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
   const readOnly = pinned || userLocked || runLocked;
 
   // What the project last stored or handed over; a save is due when any of these is a new object.
-  const savedRef = useRef({ graph: boot.graph, training: boot.training, gridSnap: boot.gridSnap });
+  const savedRef = useRef({ graph: boot.graph, training: boot.savedTraining, gridSnap: boot.gridSnap });
   const adoptedKey = useRef(boot.key);
   const assetIdRef = useRef(boot.assetId);
   const saving = useRef(false);
@@ -175,6 +190,17 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
       }),
     [setViewport],
   );
+
+  // The request is cleared once this view has mounted, and answered as it arrives while it is open.
+  useEffect(() => {
+    consumeOpenViewRequest("model");
+    const onOpenView = () => {
+      const startFrom = consumeOpenViewRequest("model")?.target?.startFrom;
+      if (startFrom && !isPinned(getActiveProject())) setTrainingState((current) => ({ ...current, startFrom }));
+    };
+    window.addEventListener(OPEN_VIEW_EVENT, onOpenView);
+    return () => window.removeEventListener(OPEN_VIEW_EVENT, onOpenView);
+  }, []);
 
   /** Writes the graph to the project as its active model graph. Null when there is no project, or
    *  the active graph is a pinned Research architecture. */
@@ -235,6 +261,41 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
   // ── Derived ───────────────────────────────────────────────────────────────
   const estimate = useMemo<ModelEstimate | null>(() => (graph.nodes.length === 0 ? null : estimateModelResources(graph.nodes, graph.connections)), [graph]);
   const reachable = useMemo(() => reachableFromInputs(graph), [graph]);
+  // What a run needs at the chosen batch size, against what it may use (memoryEstimate.ts, memoryBudget.ts).
+  const memory = useMemo<MemoryEstimate | null>(() => (estimate ? estimateTrainingMemory(graph, estimate, training.batchSize) : null), [estimate, graph, training.batchSize]);
+  const memoryBudget = useMemoryBudget(runtimeTarget);
+  const overBudget = !!memory && memoryBudget.bytes !== null && memory.totalBytes > memoryBudget.bytes;
+
+  // The saved model a run starts from, and which layers would take its weights. The Python target
+  // is not handed weights yet, so it never starts from one.
+  const start = useStartingModel(training.startFrom, graph, estimate);
+  const startName = runtimeTarget === "browser" ? start.name : null;
+
+  // A graph of Hugging Face blocks is not trained here: it is written as a Python script, with the model's
+  // own architecture read from the Hub, and what an adapter on it trains worked out from its config.
+  const hubGraph = useMemo(() => isHubGraph(graph.nodes), [graph.nodes]);
+  const hubParameters = useMemo(() => (hubGraph ? hubParts(graph) : null), [graph, hubGraph]);
+  const hubModelId = String(hubParameters?.model[0]?.config.modelId ?? "").trim();
+  const hubInfo = useHubInfo(hubGraph ? hubModelId : "");
+  const hubScript = useMemo<HubScript | null>(
+    () => (hubGraph ? hubScriptFromGraph(graph, { epochs: training.epochs, batchSize: training.batchSize, outputDir: training.modelName.trim() || "finetuned-model" }, dataset, hubInfo?.detail ?? null) : null),
+    [dataset, graph, hubGraph, hubInfo, training.batchSize, training.epochs, training.modelName],
+  );
+  const hub = useMemo<HubSummary | null>(() => {
+    if (!hubGraph || !hubParameters) return null;
+    const adapter = hubParameters.adapter[0];
+    const { labelColumn } = hubColumns(graph);
+    const task = hubTask(graph);
+    const classes = labelColumn && dataset?.headers.includes(labelColumn) ? hubClassNames(dataset, labelColumn).length : null;
+    const targets = String(adapter?.config.targetModules ?? "")
+      .split(",")
+      .map((name) => name.trim())
+      .filter(Boolean);
+    const figures = adapter
+      ? hubFigures({ modelType: hubInfo?.detail?.modelType, config: hubInfo?.config, r: Number(adapter.config.r) || 8, targets, task, classes, labelled: hubTaskIsLabelled(task) })
+      : null;
+    return { modelId: hubModelId, info: hubInfo, script: hubScript, figures, parameters: hubInfo?.detail?.parameters ?? null, hasAdapter: !!adapter };
+  }, [dataset, graph, hubGraph, hubInfo, hubModelId, hubParameters, hubScript]);
 
   const codegenOptions = useMemo<GenerateTFJSCodeOptions>(
     () => ({
@@ -245,8 +306,9 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
       batchSize: training.batchSize,
       shuffle: training.shuffle,
       earlyStopping: { enabled: training.earlyStoppingEnabled, patience: training.earlyStoppingPatience },
+      ...(startName ? { startFrom: { name: startName } } : null),
     }),
-    [training],
+    [startName, training],
   );
 
   /** The training code for the graph as it is now, for the chosen runtime. The generators refuse
@@ -254,6 +316,11 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
    *  is returned, not thrown. */
   const generate = useCallback((): Generated => {
     try {
+      if (hubScript) {
+        return hubScript.ok
+          ? { ok: true, code: hubScript.bundle.script, filename: "finetune.py", requirements: hubScript.bundle.requirementsTxt, requirementsFilename: "requirements-finetune.txt" }
+          : { ok: false, error: hubScript.error };
+      }
       if (runtimeTarget === "remote") {
         const python = generatePythonModelCode(graph.nodes, graph.connections, dataset, codegenOptions);
         return { ok: true, code: python.code, filename: python.filename, requirements: python.requirements, requirementsFilename: python.requirementsFilename };
@@ -262,7 +329,7 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
-  }, [codegenOptions, dataset, graph, runtimeTarget]);
+  }, [codegenOptions, dataset, graph, hubScript, runtimeTarget]);
 
   // Regenerated a moment after the graph settles, and handed to the Code editor's
   // generated_model file. Debounced: it reaches the Studio's top-level state, which re-renders
@@ -274,7 +341,8 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
   const push = useCallback(
     (result: Generated) => {
       setGenerated((current) => (current && current.ok && result.ok && current.code === result.code && current.filename === result.filename ? current : result));
-      if (!result.ok || (pushed.current?.code === result.code && pushed.current.filename === result.filename)) return;
+      // A Hugging Face script is offered from the Code tab, with its rows and requirements; it is not written into the project on every edit.
+      if (!result.ok || result.filename === "finetune.py" || (pushed.current?.code === result.code && pushed.current.filename === result.filename)) return;
       pushed.current = { code: result.code, filename: result.filename };
       onGenerateCode?.(result.code, result.filename);
     },
@@ -289,10 +357,28 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
 
   const problems = useMemo<GraphProblem[]>(() => {
     const found = validateGraph(graph, dataset);
-    if (code && !code.ok) found.unshift({ id: "codegen", severity: "error", message: `Training code cannot be generated: ${code.error}` });
+    // A Hugging Face graph says what is wrong itself, in the list below.
+    if (code && !code.ok && !hubGraph) found.unshift({ id: "codegen", severity: "error", message: `Training code cannot be generated: ${code.error}` });
     for (const [index, warning] of (estimate?.warnings ?? []).entries()) found.push({ id: `resource:${index}`, severity: "warning", message: warning });
+    if (overBudget && memory && memoryBudget.bytes !== null) {
+      found.push({
+        id: "memory",
+        severity: "warning",
+        message: `Training needs about ${formatBytes(memory.totalBytes)} at batch ${memory.batchSize}, more than the ${formatBytes(memoryBudget.bytes)} budget${memoryBudget.assumed ? " assumed for this device" : ""}. Train shows what would lower it.`,
+      });
+    }
+    if (training.startFrom) {
+      const from = start.name ?? "the saved model";
+      if (runtimeTarget !== "browser") {
+        found.push({ id: "start:runtime", severity: "warning", message: `Starting from ${from} works in the browser runtime only; this run starts from random weights.` });
+      } else if (start.status === "missing") {
+        found.push({ id: "start:missing", severity: "warning", message: `${from} could not be read, so training would start from random weights. Choose another model in Training, or start from random weights.` });
+      } else if (start.plan && start.plan.warm === 0) {
+        found.push({ id: "start:none", severity: "warning", message: `None of ${from}'s layers match this graph by name, so training would start from random weights. Open its design from Fine-Tune or Deployment to keep the names.` });
+      }
+    }
     return found;
-  }, [code, dataset, estimate, graph]);
+  }, [code, dataset, estimate, graph, hubGraph, memory, memoryBudget, overBudget, runtimeTarget, start, training.startFrom]);
 
   // ── Editing ───────────────────────────────────────────────────────────────
 
@@ -362,9 +448,16 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
 
   const connect = useCallback(
     (from: string, fromPort: number, to: string, toPort: number) => {
-      if (!readOnly) dispatch({ type: "connect", id: nextConnectionId(), from, fromPort, to, toPort });
+      if (readOnly) return;
+      // The Hugging Face blocks and the ordinary layers are separate families; say why a link between them is not made.
+      const reason = connectionRefusal(graph.nodes, from, to);
+      if (reason) {
+        toast.error(`Not connected. ${reason}`);
+        return;
+      }
+      dispatch({ type: "connect", id: nextConnectionId(), from, fromPort, to, toPort });
     },
-    [readOnly],
+    [graph.nodes, readOnly],
   );
 
   const moveNodes = useCallback(
@@ -373,6 +466,19 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
     },
     [readOnly],
   );
+
+  /** Freezes a layer and everything above it: a model's earlier layers kept as a base to build on. One undo step. */
+  const freezeAbove = useCallback(
+    (id: string) => {
+      if (!readOnly) dispatch({ type: "edit", graph: freezeThrough(graph, id) });
+    },
+    [graph, readOnly],
+  );
+  /** Every layer trains again. */
+  const unfreeze = useCallback(() => {
+    if (!readOnly) dispatch({ type: "edit", graph: unfreezeAll(graph) });
+  }, [graph, readOnly]);
+  const frozenCount = useMemo(() => frozenLayers(graph).length, [graph]);
 
   const select = useCallback((ids: string[]) => dispatch({ type: "select", ids }), []);
   /** The canvas saying what was picked on it; `select` is for everything else. */
@@ -394,6 +500,8 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
       if (!template || readOnly) return;
       // Templates carry their own, wider-spaced coordinates; they go on the canvas in the builder's grid.
       dispatch({ type: "replace", graph: autoLayout(instantiateTemplate(template)) });
+      // A template that is meant to be run with particular settings brings them.
+      if (template.training) setTrainingState((current) => ({ ...current, ...template.training }));
       toast.success(`Loaded the ${template.name} template`);
     },
     [readOnly],
@@ -416,6 +524,19 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
   );
 
   const exportJson = useCallback(() => serializeGraph(graph), [graph]);
+
+  /** Makes memory fixes: the graph edits as one undo step, and the batch size. False when nothing changed. */
+  const applyMemoryFixes = useCallback(
+    (fixes: readonly MemoryFix[]): boolean => {
+      if (readOnly || fixes.length === 0) return false;
+      const next = applyFixes(graph, training.batchSize, fixes, () => ({ node: nextNodeId(), connection: nextConnectionId() }));
+      const changed = next.graph !== graph || next.batchSize !== training.batchSize;
+      if (next.graph !== graph) dispatch({ type: "edit", graph: next.graph });
+      if (next.batchSize !== training.batchSize) setTrainingState((current) => ({ ...current, batchSize: next.batchSize }));
+      return changed;
+    },
+    [graph, readOnly, training.batchSize],
+  );
 
   /** The selected layers and the connections between them, as the JSON an export writes — what a
    *  copy puts on the clipboard. Null with nothing selected. */
@@ -463,6 +584,12 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
       toast.error(`Training code cannot be generated: ${result.error}`);
       return result;
     }
+    // A Hugging Face fine-tune leaves as a bundle — script, requirements, rows — from the Code tab.
+    if (hubGraph) {
+      persist();
+      toast.info("The script is in the Code tab: add it to the project with its rows, or download it as a script or a notebook.");
+      return result;
+    }
     const graphAsset = persist();
     const project = getActiveProject();
     if (graphAsset && project) {
@@ -483,7 +610,7 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
     push(result);
     toast.success(runtimeTarget === "remote" ? "Python training code generated with remote requirements." : "TF.js training code generated for the browser.");
     return result;
-  }, [generate, persist, pinned, push, runtimeTarget, training.modelName]);
+  }, [generate, hubGraph, persist, pinned, push, runtimeTarget, training.modelName]);
 
   return {
     graph,
@@ -494,6 +621,12 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
     canUndo: state.past.length > 0,
     canRedo: state.future.length > 0,
     estimate,
+    start,
+    hub,
+    memory,
+    memoryBudget,
+    overBudget,
+    applyMemoryFixes,
     reachable,
     problems,
     code,
@@ -511,6 +644,9 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
     insertLayer,
     remove,
     duplicateSelected,
+    freezeAbove,
+    unfreeze,
+    frozenCount,
     updateConfig,
     connect,
     moveNodes,
@@ -529,6 +665,19 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
     publishCode,
     persist,
   };
+}
+
+/** What the canvas shows of a Hugging Face graph: the model, the script it is written as, and the sizes. */
+export interface HubSummary {
+  modelId: string;
+  /** What the Hub says about the model: undefined while it is being read, null when it has nothing. */
+  info: HubInfo | null | undefined;
+  script: HubScript | null;
+  /** What the adapter trains, worked out from the model's config; null where that cannot be said exactly. */
+  figures: HubFigures | null;
+  /** The model's own total, as the Hub reports it. */
+  parameters: number | null;
+  hasAdapter: boolean;
 }
 
 export type BuilderController = ReturnType<typeof useBuilderGraph>;

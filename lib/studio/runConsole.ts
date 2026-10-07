@@ -178,11 +178,18 @@ export interface RunDataset {
   serverDatasetId?: string;
 }
 
+/** What else a run's code reads besides its dataset. */
+export interface RunExtras {
+  /** The saved model a run starts from, handed to the code as `dlwayStartModel` (the way the rows are
+   *  handed as `hubData`), so the model is not written into the generated source. */
+  startModel?: unknown;
+}
+
 /** Hand the editor freshly generated source to run. `dataset` is what the code was generated for
  *  (null for none): the run reads exactly that as hubData, whatever dataset the editor itself has
  *  selected. Left out, the run reads the editor's own selection. */
-export function runGeneratedCode(code: string, filename: string, dataset?: RunDataset | null): void {
-  window.dispatchEvent(new CustomEvent(RUN_GENERATED_EVENT, { detail: { code, filename, dataset } }));
+export function runGeneratedCode(code: string, filename: string, dataset?: RunDataset | null, extras?: RunExtras): void {
+  window.dispatchEvent(new CustomEvent(RUN_GENERATED_EVENT, { detail: { code, filename, dataset, extras } }));
 }
 
 /** Epochs read back out of a run's printed output, for runs that report none as data: a Python

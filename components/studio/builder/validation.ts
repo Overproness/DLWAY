@@ -6,6 +6,7 @@
 
 import { isClassicalGraph } from "./classicalCodeGenerator";
 import { fedFeatureColumns, isImageManifest, needsTarget } from "./datasetHints";
+import { hubGraphProblems, isHubGraph } from "./hubGraph";
 import { getLayerDef } from "./layerRegistry";
 import { nodeTitle } from "./nodeMeta";
 import { collectOutputHeads, computeLabelValues, topoSort } from "./tfCodeGenerator";
@@ -48,8 +49,10 @@ export function validateGraph(graph: ModelGraph, dataset?: SharedDataset | null)
   if (nodes.length === 0) return [];
   const problems: GraphProblem[] = [];
 
+  // A graph of Hugging Face blocks starts at its Text input and is checked by hubGraph.ts's own rules.
+  const hub = isHubGraph(nodes);
   const inputs = nodes.filter((node) => node.type === "input");
-  if (inputs.length === 0) problems.push({ id: "no-input", severity: "error", message: "The model has no Input layer." });
+  if (inputs.length === 0 && !hub) problems.push({ id: "no-input", severity: "error", message: "The model has no Input layer." });
 
   for (const node of nodes) {
     const def = getLayerDef(node.type);
@@ -70,6 +73,7 @@ export function validateGraph(graph: ModelGraph, dataset?: SharedDataset | null)
     problems.push({ id: "cycle", severity: "error", message: "The connections form a loop, so the layers have no order to run in." });
   }
 
+  if (hub) return [...problems, ...hubGraphProblems(graph, dataset)];
   if (!dataset) return problems;
 
   for (const node of nodes) {

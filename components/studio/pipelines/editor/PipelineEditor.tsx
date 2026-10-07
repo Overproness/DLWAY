@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Edge, Node } from "@xyflow/react";
 import { ArrowLeft, FileJson, History, ListTree, Network, Redo2, Save, Undo2 } from "lucide-react";
+import { toast } from "sonner";
 import { HubButton, IconButton } from "@/components/studio/datahub/ui/hub";
 import { Input } from "@/components/ui/input";
 import {
@@ -40,6 +41,8 @@ import { OutlineView } from "./OutlineView";
 import { nodeDisplayNames } from "./nodeSummary";
 import { withWire } from "@/lib/pipelines/graph/connections";
 import type { AppliedText } from "@/lib/pipelines/portability/workingCopy";
+import { copyStepsText, pasteStepsText } from "@/lib/pipelines/portability/clipboard";
+import type { Area } from "@/lib/studio/canvasPlacement";
 import { toFlowGraph, toLayout, toPipelineGraph, type OperationNodeData } from "./graphMapping";
 
 const DEFAULT_NAME = "Untitled pipeline";
@@ -327,6 +330,39 @@ export function PipelineEditor({ projectId, definitionId, focusRunId, addStep, o
   };
   const stepNames = useMemo(() => nodeDisplayNames(nodes), [nodes]);
 
+  // ── Copy, cut and paste of steps, as the text Export writes (lib/pipelines/portability/clipboard.ts) ──
+  const workingCopy = () => {
+    const graph = toPipelineGraph(nodes, edges);
+    return { name, nodes: graph.nodes, edges: graph.edges, parameters, layout: toLayout(nodes) };
+  };
+  const copySteps = (ids: string[], cut: boolean): string | null => {
+    const text = copyStepsText(projectId, workingCopy(), new Set(ids));
+    if (text === null) return null;
+    if (cut) {
+      const gone = new Set(ids);
+      setNodes((prev) => prev.filter((n) => !gone.has(n.id)));
+      setEdges((prev) => prev.filter((e) => !gone.has(e.source) && !gone.has(e.target)));
+      setConfigNodeId((current) => (current && gone.has(current) ? null : current));
+    }
+    toast.success(`${cut ? "Cut" : "Copied"} ${ids.length} step${ids.length === 1 ? "" : "s"} — paste here, in another pipeline or in another project.`);
+    return text;
+  };
+  const pasteSteps = async (text: string, place: { center: { x: number; y: number }; within: Area }) => {
+    const pasted = await pasteStepsText(projectId, text, workingCopy(), { ...place, newId: newNodeId });
+    if (!pasted.ok) {
+      toast.error(`Nothing was pasted. ${pasted.message}`);
+      return;
+    }
+    const flow = toFlowGraph(pasted.nodes, pasted.edges, pasted.layout);
+    // The pasted steps become the selection, so they can be moved or deleted as one.
+    setNodes((prev) => [...prev.map((n) => (n.selected ? { ...n, selected: false } : n)), ...flow.nodes.map((n) => ({ ...n, selected: true }))]);
+    setEdges((prev) => [...prev.map((e) => (e.selected ? { ...e, selected: false } : e)), ...flow.edges]);
+    setParameters(pasted.parameters);
+    const summary = `Pasted ${pasted.nodes.length} step${pasted.nodes.length === 1 ? "" : "s"}`;
+    if (pasted.notes.length > 0) toast.warning(`${summary}. Worth a look: ${pasted.notes.slice(0, 3).join(" ")}`);
+    else toast.success(`${summary}.`);
+  };
+
   const handleDropAsset = async (payload: DraggedAssetPayload, position: { x: number; y: number }) => {
     // Null when the asset was removed between drag start and drop, or can't be used (AssetDragPanel
     // already greys those out); nothing is added then.
@@ -408,6 +444,8 @@ export function PipelineEditor({ projectId, definitionId, focusRunId, addStep, o
             onOpenNodeConfig={setConfigNodeId}
             onDropAsset={(payload, position) => void handleDropAsset(payload, position)}
             onDropOperation={handleDropOperation}
+            onCopySteps={copySteps}
+            onPasteSteps={(text, place) => void pasteSteps(text, place)}
           />
           )}
             </div>

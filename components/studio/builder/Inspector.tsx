@@ -9,17 +9,21 @@
 // columns, and choosing it sets the task and the loss that column calls for.
 
 import { useState, type ReactNode } from "react";
-import { AlertTriangle, Copy, CopyPlus, Trash2, X } from "lucide-react";
+import { AlertTriangle, Copy, CopyPlus, Lock, Trash2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { formatBytes } from "../datahub/ui/format";
+import { HFModelBrowser } from "../deployment/HFModelBrowser";
+import { formatBytes, formatCompact } from "../datahub/ui/format";
 import { HubButton, Pill, Toggle } from "../datahub/ui/hub";
 import { SelectField, inputClass } from "../research/kit";
+import { loraTargetModules } from "./hfFineTuneCodeGenerator";
+import { isHubType } from "./hubGraph";
 import { DEFAULT_LOSS_BY_TASK_TYPE, LOSS_OPTIONS_BY_TASK_TYPE, fedFeatureColumns, inferTaskType, isImageManifest } from "./datasetHints";
-import { getLayerDef, type FieldDef } from "./layerRegistry";
+import { WEIGHTED_LAYER_TYPES, getLayerDef, type FieldDef } from "./layerRegistry";
 import { formatShape, isAnnotation, nodeTitle } from "./nodeMeta";
 import type { LayerEstimate } from "./resourceEstimator";
 import type { BuilderNodeData, SharedDataset } from "./types";
 import { LayerBadge, MOD_KEY, MicroLabel } from "./ui";
+import type { HubSummary } from "./useBuilderGraph";
 import type { GraphProblem } from "./validation";
 
 type Config = BuilderNodeData["config"];
@@ -113,17 +117,33 @@ function ChoiceField({ field, value, options, disabled, onChange }: { field: Fie
   );
 }
 
+/** What the Hub says about the chosen model, under its id: size, licence, architecture, and whether it is gated. */
+function HubFacts({ hub }: { hub: HubSummary }) {
+  const detail = hub.info?.detail;
+  if (hub.info === undefined) return <p className="text-[11px] text-muted-foreground">Reading what the Hub says about it…</p>;
+  if (!detail) return <p className="text-[11px] leading-snug text-muted-foreground">The Hub did not answer for this model — check its id. The script is written without its architecture&apos;s attention layers.</p>;
+  const facts = [detail.parameters ? formatCompact(detail.parameters) + " parameters" : null, detail.license, detail.modelType].filter(Boolean);
+  return (
+    <div className="space-y-1">
+      <p className="font-mono text-[10.5px] text-muted-foreground">{facts.join(" · ") || "no details listed"}</p>
+      {detail.gated ? <p className="text-[11px] leading-snug text-hub-warn">Gated: accept its terms on its Hugging Face page, and log in there on the machine that runs the script.</p> : null}
+    </div>
+  );
+}
+
 interface FieldsProps {
   node: BuilderNodeData;
   dataset: SharedDataset | null;
+  hub: HubSummary | null;
   /** Target columns other Output heads already use. */
   claimedTargets: string[];
   disabled: boolean;
   onUpdate: (id: string, patch: Config) => void;
 }
 
-function Fields({ node, dataset, claimedTargets, disabled, onUpdate }: FieldsProps) {
+function Fields({ node, dataset, hub, claimedTargets, disabled, onUpdate }: FieldsProps) {
   const def = getLayerDef(node.type);
+  const [searching, setSearching] = useState(false);
   if (!def || def.fields.length === 0) return null;
   const set = (patch: Config) => onUpdate(node.id, patch);
   const isOutput = node.type === "output";
@@ -132,6 +152,62 @@ function Fields({ node, dataset, claimedTargets, disabled, onUpdate }: FieldsPro
     <div className="grid grid-cols-2 gap-x-3 gap-y-4">
       {def.fields.map((field) => {
         const value = node.config[field.key] ?? field.default;
+
+        // In a Hugging Face graph the Output only names the labels; the task and the loss are the script's.
+        if (hub && isOutput && field.key !== "targetColumn") return null;
+
+        if (node.type === "hf_text" && field.key === "column") {
+          const headers = dataset?.headers ?? [];
+          return (
+            <Field key={field.key} label={field.label} wide hint={headers.length ? field.description : "Bind a dataset to choose from its columns."}>
+              {headers.length ? (
+                <SelectField aria-label={field.label} value={String(value)} disabled={disabled} onChange={(event) => set({ column: event.target.value })}>
+                  {!headers.includes(String(value)) && <option value={String(value)}>{String(value) || "Choose a column"}</option>}
+                  {headers.map((header) => (
+                    <option key={header} value={header}>
+                      {header}
+                    </option>
+                  ))}
+                </SelectField>
+              ) : (
+                <input type="text" value={String(value)} disabled={disabled} placeholder="Column name" onChange={(event) => set({ column: event.target.value })} className={fieldClass} />
+              )}
+            </Field>
+          );
+        }
+
+        if (node.type === "hf_pretrained" && field.key === "modelId") {
+          return (
+            <div key={field.key} className="col-span-2 space-y-2">
+              <Field label={field.label} wide hint={field.description}>
+                <input type="text" aria-label={field.label} value={String(value)} disabled={disabled} spellCheck={false} placeholder="e.g. distilbert/distilbert-base-uncased" onChange={(event) => set({ modelId: event.target.value })} className={fieldClass} />
+              </Field>
+              {hub && String(value).trim() && <HubFacts hub={hub} />}
+              <HubButton size="xs" variant="outline" disabled={disabled} onClick={() => setSearching((open) => !open)} aria-expanded={searching}>
+                {searching ? "Close the search" : "Search the Hub"}
+              </HubButton>
+              {searching && (
+                <div className="rounded-lg border border-border p-2">
+                  <HFModelBrowser
+                    onSelect={(selection) => {
+                      set({ modelId: selection.modelId });
+                      setSearching(false);
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+          );
+        }
+
+        if (node.type === "hf_lora" && field.key === "targetModules") {
+          const fallback = loraTargetModules(hub?.info?.detail?.modelType);
+          return (
+            <Field key={field.key} label={field.label} wide hint={fallback ? "Left empty: " + fallback.join(", ") + " (this architecture's attention layers)." : field.description}>
+              <input type="text" aria-label={field.label} value={String(value)} disabled={disabled} spellCheck={false} placeholder={fallback ? fallback.join(", ") : "q_proj, v_proj"} onChange={(event) => set({ targetModules: event.target.value })} className={fieldClass} />
+            </Field>
+          );
+        }
 
         if (isOutput && field.key === "targetColumn") {
           const headers = dataset?.headers ?? [];
@@ -249,6 +325,8 @@ interface InspectorProps {
   reached: boolean;
   problems: GraphProblem[];
   dataset: SharedDataset | null;
+  /** The Hugging Face graph's summary, when the graph is one. */
+  hub: HubSummary | null;
   disabled: boolean;
   /** Why editing is off, said under the header. */
   disabledReason: string | null;
@@ -257,13 +335,19 @@ interface InspectorProps {
   onDuplicate: () => void;
   /** Puts the selected layers on the clipboard, as JSON. */
   onCopy: () => void;
+  /** Freezes this layer and every one above it. */
+  onFreezeAbove: (id: string) => void;
+  /** Every layer trains again. */
+  onUnfreeze: () => void;
+  /** How many layers are frozen in the whole model. */
+  frozenCount: number;
   onClose: () => void;
   onApplyFix: (problem: GraphProblem) => void;
 }
 
 const ICON_BUTTON = "grid h-7 w-7 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/[0.07] hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40";
 
-export function Inspector({ nodes, selected, inputShape, estimate, reached, problems, dataset, disabled, disabledReason, onUpdate, onRemove, onDuplicate, onCopy, onClose, onApplyFix }: InspectorProps) {
+export function Inspector({ nodes, selected, inputShape, estimate, reached, problems, dataset, hub, disabled, disabledReason, onUpdate, onRemove, onDuplicate, onCopy, onFreezeAbove, onUnfreeze, frozenCount, onClose, onApplyFix }: InspectorProps) {
   const chosen = nodes.filter((node) => selected.includes(node.id));
   if (chosen.length === 0) return null;
 
@@ -345,11 +429,31 @@ export function Inspector({ nodes, selected, inputShape, estimate, reached, prob
           </div>
         ))}
 
-        <Fields node={node} dataset={dataset} claimedTargets={claimedTargets} disabled={disabled} onUpdate={onUpdate} />
+        <Fields node={node} dataset={dataset} hub={hub} claimedTargets={claimedTargets} disabled={disabled} onUpdate={onUpdate} />
 
         {def && def.fields.length === 0 && <p className="text-[12px] text-muted-foreground">Nothing to configure.</p>}
 
-        {def && !annotation && (
+        {WEIGHTED_LAYER_TYPES.has(node.type) && (
+          <section aria-label="Frozen layers" className="space-y-2 border-t border-border/70 pt-4">
+            <MicroLabel>Frozen layers</MicroLabel>
+            <p className="text-[11.5px] leading-snug text-muted-foreground">
+              A frozen layer keeps its weights while the model trains. Freeze the layers a model was already trained on, and train only what comes after.
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              <HubButton size="xs" variant="outline" disabled={disabled} onClick={() => onFreezeAbove(node.id)} title="Freeze this layer and every layer above it">
+                <Lock aria-hidden className="h-3 w-3" />
+                Freeze everything above here
+              </HubButton>
+              {frozenCount > 0 && (
+                <HubButton size="xs" variant="ghost" disabled={disabled} onClick={onUnfreeze}>
+                  Train everything again ({frozenCount} frozen)
+                </HubButton>
+              )}
+            </div>
+          </section>
+        )}
+
+        {def && !annotation && !isHubType(node.type) && (
           <section aria-label="Inferred" className="border-t border-border/70 pt-4">
             <MicroLabel>Inferred</MicroLabel>
             {reached && estimate ? (

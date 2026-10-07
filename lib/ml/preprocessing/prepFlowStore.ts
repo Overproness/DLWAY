@@ -45,7 +45,11 @@ interface PrepFlowState {
   reconcileSourceNodes: () => void;
   detachDataset: (datasetId: string) => void;
   addNode: (node: PrepFlowNode) => void;
+  /** Adds copied nodes and the wires between them — one undo step (graph/clipboard.ts). */
+  pasteNodes: (nodes: PrepFlowNode[], edges: Edge[]) => void;
   removeNode: (nodeId: string) => void;
+  /** Removes several nodes and wires at once — one undo step. Source nodes stay: a dataset is detached, not deleted. */
+  removeElements: (nodeIds: string[], edgeIds: string[]) => void;
   updateNodeData: (nodeId: string, patch: Partial<PrepFlowNodeData>) => void;
   setTargetColumns: (columns: string[]) => void;
   setNodePosition: (nodeId: string, position: { x: number; y: number }) => void;
@@ -182,6 +186,49 @@ export const usePrepFlowStore = create<PrepFlowState>()((set, get) => ({
     const graphPast = [...get().graphPast, graph].slice(-GRAPH_HISTORY_LIMIT);
     set({
       graph: { ...graph, nodes: [...graph.nodes, node], updatedAt: Date.now() },
+      graphPast, graphFuture: [],
+    });
+  },
+
+  pasteNodes: (pasted, wires) => {
+    if (pasted.length === 0 && wires.length === 0) return;
+    get().ensureGraph();
+    const graph = get().graph!;
+    const graphPast = [...get().graphPast, graph].slice(-GRAPH_HISTORY_LIMIT);
+    // What was selected before is let go, so the paste is what Delete would act on next.
+    const edges = [...graph.edges.map((e) => (e.selected ? { ...e, selected: false } : e)), ...wires];
+    set({
+      graph: { ...graph, nodes: [...graph.nodes, ...pasted], edges, updatedAt: Date.now() },
+      graphPast, graphFuture: [],
+    });
+  },
+
+  removeElements: (nodeIds, edgeIds) => {
+    const graph = get().graph;
+    if (!graph) return;
+    const gone = new Set(graph.nodes.filter((n) => nodeIds.includes(n.id) && n.data.kind !== "source").map((n) => n.id));
+    const cut = new Set(graph.edges.filter((e) => edgeIds.includes(e.id) || gone.has(e.source) || gone.has(e.target)).map((e) => e.id));
+    if (gone.size === 0 && cut.size === 0) return;
+    // Whatever is downstream of something removed has lost its input: it has to be set up again.
+    const stale = new Set<string>();
+    for (const id of gone) getDescendantIds(graph.edges, id).forEach((d) => stale.add(d));
+    for (const edge of graph.edges) {
+      if (!cut.has(edge.id) || gone.has(edge.target)) continue;
+      stale.add(edge.target);
+      getDescendantIds(graph.edges, edge.target).forEach((d) => stale.add(d));
+    }
+    const nodes = graph.nodes
+      .filter((n) => !gone.has(n.id))
+      .map((n) => (stale.has(n.id) && n.data.kind === "step" ? { ...n, data: { ...n.data, status: "not_configured" as const } } : n));
+    const edges = graph.edges.filter((e) => !cut.has(e.id));
+    const nodeResults = { ...get().nodeResults };
+    for (const id of [...gone, ...stale]) delete nodeResults[id];
+    const selectedNodeId = get().selectedNodeId;
+    const graphPast = [...get().graphPast, graph].slice(-GRAPH_HISTORY_LIMIT);
+    set({
+      graph: { ...graph, nodes, edges, updatedAt: Date.now() },
+      nodeResults,
+      selectedNodeId: selectedNodeId && gone.has(selectedNodeId) ? null : selectedNodeId,
       graphPast, graphFuture: [],
     });
   },

@@ -11,18 +11,20 @@
 // generated code) and useTrainingRun (the run on the Studio's one runner). This file lays the
 // pieces out and wires what a person does to those hooks; each piece is its own file beside it.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ReactFlowProvider, useReactFlow, useViewport } from "@xyflow/react";
 import { Boxes, Braces, Code2, Lock, Map as MapIcon, Maximize, Minus, PanelLeftOpen, Play, Plus, Redo2, SlidersHorizontal, Square, Undo2, Unlock } from "lucide-react";
 import { toast } from "sonner";
 import { AddToPipelineMenu } from "@/components/studio/pipelines/AddToPipelineMenu";
 import { stepForAsset, suggestedPipelineName } from "@/lib/pipelines/operations/addToPipeline";
+import { readSavedModel } from "@/lib/ml/readSavedModel";
 import { getActiveProject } from "@/lib/project-store";
 import { requestOpenView } from "@/lib/studioNavigation";
 import { cn } from "@/lib/utils";
-import { applyFileChanges } from "@/lib/workspace-store";
-import { isTypingTarget, useCanvasToolShortcuts } from "../canvas/canvasTool";
+import { applyFileChanges, requestSavedModels } from "@/lib/workspace-store";
+import { useCanvasToolShortcuts } from "../canvas/canvasTool";
 import { CanvasToolSwitch } from "../canvas/CanvasToolSwitch";
+import { useCanvasClipboard, writeClipboardText } from "../canvas/useCanvasClipboard";
 import { formatBytes, formatCompact, plural } from "../datahub/ui/format";
 import { Callout, HubButton } from "../datahub/ui/hub";
 import { CLASSICAL_ALGORITHM_TYPES } from "./classicalCodeGenerator";
@@ -33,14 +35,17 @@ import { FlowCanvas, type NodeView } from "./FlowCanvas";
 import { findTail } from "./graph";
 import { Inspector } from "./Inspector";
 import { LayerRail } from "./LayerRail";
-import { getLayerDef } from "./layerRegistry";
+import { getLayerDef, isFrozen } from "./layerRegistry";
 import { FIT_VIEW, formatShape, isAnnotation, nodeSummary, nodeTitle } from "./nodeMeta";
 import { QuickAdd, type QuickAddTarget } from "./QuickAdd";
 import { Suggestions, type CursorSource } from "./Suggestions";
-import { JsonDialog, PreTrainDialog, TrainingDialog, type JsonMode } from "./dialogs";
+import { JsonDialog, PreTrainDialog, TrainingDialog, type JsonMode, type MemoryCheckInfo } from "./dialogs";
+import { fixesToFit, memoryWithFixes, suggestMemoryFixes, type MemoryFix } from "./memoryEstimate";
 import type { RemoteRuntimeStatus, RuntimeTarget, SharedDataset } from "./types";
 import { Floating, MOD_KEY, ToolButton, ToolDivider, readStored, writeStored } from "./ui";
-import { useBuilderGraph } from "./useBuilderGraph";
+import { isHubType } from "./hubGraph";
+import { useBuilderGraph, type HubSummary } from "./useBuilderGraph";
+import { useSavedModels } from "./useStartingModel";
 import { useTrainingRun } from "./useTrainingRun";
 import type { GraphProblem } from "./validation";
 
@@ -79,6 +84,18 @@ export function BuilderCanvas(props: BuilderCanvasProps) {
   );
 }
 
+/** How a Hugging Face block's card reads: the model's size, what its adapter trains, and the band over a frozen backbone. */
+function hubCard(type: string, hub: HubSummary | null): { shape: string | null; note?: string; band?: string } | null {
+  if (!hub || !isHubType(type)) return null;
+  if (type === "hf_pretrained") return { shape: hub.parameters ? formatCompact(hub.parameters) : null, ...(hub.parameters ? { note: "parameters" } : null), ...(hub.hasAdapter ? { band: "Frozen backbone" } : null) };
+  if (type === "hf_lora" && hub.figures) {
+    const trainable = hub.figures.trainable ?? hub.figures.lora;
+    const share = hub.parameters ? (trainable / hub.parameters) * 100 : null;
+    return { shape: `${hub.figures.trainable === null ? "≥" : ""}${formatCompact(trainable)}`, note: share !== null ? `${share < 10 ? share.toFixed(1) : Math.round(share)}% trainable` : "trainable" };
+  }
+  return { shape: null };
+}
+
 function BuilderMark() {
   return (
     <span aria-hidden className="hub-gradient grid h-6 w-6 shrink-0 place-items-center rounded-[7px] text-primary-foreground">
@@ -108,7 +125,14 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
     const stored = readStored<DockState>(DOCK_KEY, { open: false, tab: "run", height: 264 }, isDockState);
     return { ...stored, open: false, height: Math.max(DOCK_MIN_HEIGHT, Math.min(DOCK_MAX_HEIGHT, stored.height)) };
   });
-  const [trainingOpen, setTrainingOpen] = useState(false);
+  const [trainingOpen, setTrainingOpenState] = useState(false);
+  const savedModels = useSavedModels();
+  // The project folder's models are only known once the editor has been asked, so it is asked when the
+  // person opens the settings in which they can choose one.
+  const setTrainingOpen = useCallback((open: boolean) => {
+    setTrainingOpenState(open);
+    if (open) requestSavedModels();
+  }, []);
   const [jsonMode, setJsonMode] = useState<JsonMode | null>(null);
   const [preTrainOpen, setPreTrainOpen] = useState(false);
   const [quickAdd, setQuickAdd] = useState<QuickAddTarget | null>(null);
@@ -136,7 +160,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
 
   const remoteUnavailable = runtimeTarget === "remote" && remoteRuntimeStatus !== "ready";
   const empty = b.nodes.length === 0;
-  const { nodes, connections, selected, estimate, reachable, problems } = b;
+  const { nodes, connections, selected, estimate, reachable, problems, overBudget } = b;
   const codeFilename = runtimeTarget === "remote" ? "generated_model.py" : "generated_model.js";
   const classical = useMemo(() => {
     const node = nodes.find((candidate) => CLASSICAL_ALGORITHM_TYPES.has(candidate.type));
@@ -156,6 +180,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
       // A shape means something for a layer an Input reaches that passes a tensor on (or is an Output head).
       const measured = !!def && !!layer && reachable.has(node.id) && def.category !== "Utility" && def.category !== "Loss" && def.category !== "Optimizer";
       const kind = node.type === "comment" ? "note" : node.type === "group_box" ? "frame" : "layer";
+      const hubData = hubCard(node.type, b.hub);
       return {
         id: node.id,
         kind,
@@ -166,9 +191,12 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
           nodeType: node.type,
           title: nodeTitle(node),
           summary: nodeSummary(node.type, node.config),
-          shape: measured ? formatShape(layer.outputShape) : null,
-          params: measured ? layer.params : null,
+          shape: hubData ? hubData.shape : measured ? formatShape(layer.outputShape) : null,
+          params: !hubData && measured ? layer.params : null,
+          ...(hubData?.note ? { note: hubData.note } : null),
+          ...(hubData?.band ? { band: hubData.band } : null),
           problem: worst.get(node.id) ?? null,
+          ...(isFrozen(node) ? { frozen: true } : null),
           ...(node.type === "input" ? { dataset } : null),
           ...(kind === "frame"
             ? { width: Math.max(100, Math.min(2000, Number(node.config.width) || 400)), height: Math.max(100, Math.min(2000, Number(node.config.height) || 300)) }
@@ -176,7 +204,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         },
       };
     });
-  }, [dataset, estimate, nodes, problems, reachable, selected]);
+  }, [b.hub, dataset, estimate, nodes, problems, reachable, selected]);
 
   // ── Selection ─────────────────────────────────────────────────────────────
   const { select, updateConfig } = b;
@@ -231,12 +259,14 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
   const { generate, pinned } = b;
   const { start, starting } = training;
   const running = training.run.running;
-  const canTrain = !pinned && !empty && !remoteUnavailable && !running && !starting;
+  // A Hugging Face graph is written as a script and run elsewhere: there is nothing here to train.
+  const hubGraph = !!b.hub;
+  const canTrain = !pinned && !empty && !remoteUnavailable && !running && !starting && !hubGraph;
 
   const train = useCallback(
     async (confirmed: boolean) => {
       if (!canTrain) return;
-      const blocked = problems.some((problem) => problem.severity === "error" || problem.fails) || (estimate?.warnings.length ?? 0) > 0 || !dataset;
+      const blocked = problems.some((problem) => problem.severity === "error" || problem.fails) || (estimate?.warnings.length ?? 0) > 0 || !dataset || overBudget;
       if (blocked && !confirmed) {
         setPreTrainOpen(true);
         return;
@@ -247,16 +277,59 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         openDock("problems");
         return;
       }
+      // A run that starts from a saved model is handed its weights; without them it would quietly start from nothing.
+      let startModel: unknown = null;
+      if (b.training.startFrom && runtimeTarget === "browser") {
+        startModel = b.start.artifact ?? (await readSavedModel(b.training.startFrom));
+        if (!startModel) {
+          toast.error(`${b.start.name ?? "The saved model"} could not be read, so the run did not start. Choose another model in Training, or start from random weights.`);
+          openDock("problems");
+          return;
+        }
+      }
       if (generated.requirements && generated.requirementsFilename) applyFileChanges({ [generated.requirementsFilename]: generated.requirements });
       onGenerateCode?.(generated.code, generated.filename);
       openDock("run");
-      if (await start(generated.code, generated.filename, dataset)) {
+      if (await start(generated.code, generated.filename, dataset, startModel ? { startModel } : undefined)) {
         toast.success(runtimeTarget === "remote" ? "Training sent to the attached Python kernel." : "Training started in the browser.");
       }
     },
-    [canTrain, dataset, estimate, generate, onGenerateCode, openDock, problems, runtimeTarget, start],
+    [b.start.artifact, b.start.name, b.training.startFrom, canTrain, dataset, estimate, generate, onGenerateCode, openDock, overBudget, problems, runtimeTarget, start],
   );
   const trainNow = useCallback(() => void train(false), [train]);
+
+  // ── Memory ────────────────────────────────────────────────────────────────
+  // When a run needs more than its budget, the check before training shows where the memory goes
+  // and what would lower it. The fixes are worked out only then: each one is tried on a copy of
+  // the graph, so its saving is the one this model would get.
+  const { graph, applyMemoryFixes, memoryBudget } = b;
+  const batchSize = b.training.batchSize;
+  const memoryCheck = useMemo<MemoryCheckInfo | null>(() => {
+    if (!overBudget || !b.memory) return null;
+    const fixes = suggestMemoryFixes(graph, batchSize, memoryBudget.bytes);
+    return {
+      memory: b.memory,
+      budget: memoryBudget,
+      fixes,
+      chosen: fixesToFit(graph, batchSize, fixes, memoryBudget.bytes),
+      after: (chosen) => memoryWithFixes(graph, batchSize, chosen),
+    };
+  }, [b.memory, batchSize, graph, memoryBudget, overBudget]);
+
+  // "Apply & train": the run starts from the graph the fixes leave, which is there on the next render.
+  const trainWhenApplied = useRef(false);
+  const applyAndTrain = useCallback(
+    (fixes: MemoryFix[]) => {
+      if (applyMemoryFixes(fixes)) trainWhenApplied.current = true;
+      else void train(true);
+    },
+    [applyMemoryFixes, train],
+  );
+  useEffect(() => {
+    if (!trainWhenApplied.current) return;
+    trainWhenApplied.current = false;
+    void train(true);
+  }, [graph, batchSize, train]);
 
   // ── Keyboard ──────────────────────────────────────────────────────────────
   const { undo, redo, duplicateSelected, selectAll } = b;
@@ -296,64 +369,33 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
 
   // ── Clipboard ─────────────────────────────────────────────────────────────
   // Copying puts the selected layers on the clipboard as the JSON an export writes, and pasting
-  // reads such JSON back — copied here, in another project, or sent by someone. These are the
-  // browser's own copy, cut and paste events, so no clipboard permission is asked for.
+  // reads such JSON back — copied here, in another project, or sent by someone
+  // (../canvas/useCanvasClipboard.ts). A paste lands where the pointer is over the canvas.
   const { copySelection, pasteJson, remove } = b;
-  // Where the pointer is while it is over the canvas: a paste lands there.
-  const pointer = useRef<{ x: number; y: number } | null>(null);
-  const trackPointer = useCallback((event: PointerEvent) => {
-    pointer.current = { x: event.clientX, y: event.clientY };
-  }, []);
-  const forgetPointer = useCallback(() => {
-    pointer.current = null;
-  }, []);
-
-  useEffect(() => {
-    // This view stays mounted while another is shown, and a text field or a dialog has a clipboard of its own.
-    const forCanvas = (event: ClipboardEvent) =>
-      !!event.clipboardData && !!root.current && root.current.offsetParent !== null && !isTypingTarget(event.target) && !document.querySelector('[role="dialog"][data-state="open"]');
-    const onCopy = (event: ClipboardEvent) => {
-      if (!forCanvas(event)) return;
-      // Text selected on the page is what the person means to copy.
-      const text = window.getSelection();
-      if (text && !text.isCollapsed) return;
-      const copied = copySelection();
-      if (!copied) return;
-      // On a canvas that cannot be edited, a cut is still a copy.
-      const cut = event.type === "cut" && !readOnly;
-      event.clipboardData!.setData("text/plain", copied.json);
-      event.preventDefault();
-      if (cut) remove(selected);
-      toast.success(`${cut ? "Cut" : "Copied"} ${plural(copied.layers, "layer")} as JSON — paste with ${MOD_KEY} V.`);
-    };
-    const onPaste = (event: ClipboardEvent) => {
-      if (!forCanvas(event)) return;
-      const text = event.clipboardData!.getData("text/plain");
-      if (!text.trim()) return;
-      event.preventDefault();
-      const problem = pasteJson(text, pointer.current);
+  const copyAsJson = (cut: boolean): string | null => {
+    const copied = copySelection();
+    if (!copied) return null;
+    // On a canvas that cannot be edited, a cut is still a copy.
+    const removing = cut && !readOnly;
+    if (removing) remove(selected);
+    toast.success(`${removing ? "Cut" : "Copied"} ${plural(copied.layers, "layer")} as JSON — paste with ${MOD_KEY} V.`);
+    return copied.json;
+  };
+  useCanvasClipboard(canvas, {
+    copy: () => copyAsJson(false),
+    cut: () => copyAsJson(true),
+    paste: (text, at) => {
+      const problem = pasteJson(text, at);
       if (problem) toast.error(`Nothing was pasted. ${problem}`);
-    };
-    document.addEventListener("copy", onCopy);
-    document.addEventListener("cut", onCopy);
-    document.addEventListener("paste", onPaste);
-    return () => {
-      document.removeEventListener("copy", onCopy);
-      document.removeEventListener("cut", onCopy);
-      document.removeEventListener("paste", onPaste);
-    };
-  }, [copySelection, pasteJson, readOnly, remove, selected]);
+    },
+  });
 
   /** The inspector's copy button: the same JSON, written through the clipboard API. */
   const copyLayers = useCallback(async () => {
     const copied = copySelection();
     if (!copied) return;
-    try {
-      await navigator.clipboard.writeText(copied.json);
-      toast.success(`Copied ${plural(copied.layers, "layer")} as JSON — paste with ${MOD_KEY} V.`);
-    } catch {
-      toast.error(`The browser did not let the page write to the clipboard. Click the canvas and press ${MOD_KEY} C instead.`);
-    }
+    if (await writeClipboardText(copied.json)) toast.success(`Copied ${plural(copied.layers, "layer")} as JSON — paste with ${MOD_KEY} V.`);
+    else toast.error(`The browser did not let the page write to the clipboard. Click the canvas and press ${MOD_KEY} C instead.`);
   }, [copySelection]);
 
   // ── Status ────────────────────────────────────────────────────────────────
@@ -411,8 +453,23 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
             }}
           />
         )}
-        {runtimeControl}
-        {running ? (
+        {hubGraph ? (
+          <span
+            title="A Hugging Face model is fine-tuned by a Python script, on a GPU machine or in Colab. It cannot run in the browser, so the browser runtime is not available for this graph."
+            className="flex h-[28px] shrink-0 items-center gap-1.5 rounded-lg border border-border bg-foreground/[0.04] px-2.5 text-xs text-muted-foreground"
+          >
+            <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-hub-warn" />
+            Browser unavailable · script
+          </span>
+        ) : (
+          runtimeControl
+        )}
+        {hubGraph ? (
+          <HubButton variant="gradient" onClick={() => openDock("code")} title="The script that fine-tunes this model, with its requirements, rows and a notebook for Colab">
+            <Code2 aria-hidden className="h-3 w-3" />
+            Get the script
+          </HubButton>
+        ) : running ? (
           <HubButton variant="danger" onClick={training.stop} title="Stop the run">
             <Square aria-hidden className="h-2.5 w-2.5 fill-current" />
             Stop
@@ -464,7 +521,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
       <div className="flex min-h-0 flex-1">
         {railOpen && <LayerRail disabled={readOnly} onAdd={addFromRail} onLoadTemplate={loadTemplate} onCollapse={foldRail} onQuickAdd={openQuickAdd} />}
 
-        <div ref={setCanvas} onPointerMove={trackPointer} onPointerLeave={forgetPointer} className="@container relative min-w-0 flex-1 bg-studio-bg/60">
+        <div ref={setCanvas} className="@container relative min-w-0 flex-1 bg-studio-bg/60">
           <FlowCanvas
             view={view}
             connections={connections}
@@ -506,17 +563,35 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
                     </span>
                   )}
                   <span>{plural(layerCount, "layer")}</span>
+                  {b.hub && b.hub.parameters && (
+                    <>
+                      <span aria-hidden>·</span>
+                      <span>
+                        {formatCompact(b.hub.parameters)} params
+                        {b.hub.figures?.trainable ? ` · ${b.hub.figures.trainable === null ? "" : "≈ "}${formatCompact(b.hub.figures.trainable)} trainable` : ""}
+                      </span>
+                    </>
+                  )}
                   {estimate && estimate.totalParams > 0 && (
                     <>
                       <span aria-hidden>·</span>
-                      <span>{formatCompact(estimate.totalParams)} params</span>
+                      <span>
+                        {formatCompact(estimate.totalParams)} params
+                        {estimate.frozenParams > 0 && ` · ${formatCompact(estimate.trainableParams)} trainable`}
+                      </span>
                       <span aria-hidden>·</span>
-                      <span title="Parameters × 12 bytes: weights, gradients and optimizer state. Activations are not counted.">~{formatBytes(estimate.estimatedVRAMBytes)}</span>
+                      <span
+                        className={cn(overBudget && "text-hub-warn")}
+                        title={`Estimated training memory at batch ${b.training.batchSize}: parameters (weights, gradients, optimizer state) and the activations kept for the backward pass.${overBudget ? " More than the memory budget." : ""}`}
+                      >
+                        ~{formatBytes(b.memory ? b.memory.totalBytes : estimate.estimatedVRAMBytes)}
+                      </span>
                     </>
                   )}
                 </p>
               </div>
             )}
+            {!b.hub && (
             <Suggestions
               dataset={dataset}
               cursor={cursorSource ?? null}
@@ -527,6 +602,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
               onAddOutput={() => addLayer("output")}
               onShowNode={showNode}
             />
+            )}
           </div>
 
           {/* Status, bottom left. */}
@@ -617,12 +693,16 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
           reached={!!single && reachable.has(single.id)}
           problems={single ? problems.filter((problem) => problem.nodeId === single.id) : []}
           dataset={dataset}
+          hub={b.hub}
           disabled={readOnly}
           disabledReason={whyReadOnly}
           onUpdate={updateConfig}
           onRemove={b.remove}
           onDuplicate={duplicateSelected}
           onCopy={() => void copyLayers()}
+          onFreezeAbove={b.freezeAbove}
+          onUnfreeze={b.unfreeze}
+          frozenCount={b.frozenCount}
           onClose={() => select([])}
           onApplyFix={applyFix}
         />
@@ -634,9 +714,15 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         training={training}
         nodes={nodes}
         estimate={estimate}
+        warmStart={b.start.plan}
+        memory={b.memory}
+        memoryBudget={b.memoryBudget}
+        runtimeTarget={runtimeTarget}
         reachable={reachable}
         problems={problems}
         code={b.code}
+        hub={b.hub}
+        modelName={b.training.modelName}
         codeFilename={codeFilename}
         pinned={pinned}
         selected={selected}
@@ -656,6 +742,9 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         dataset={dataset}
         runtimeTarget={runtimeTarget}
         classical={classical}
+        models={savedModels}
+        start={b.start}
+        nodes={nodes}
         onShowCode={() => {
           setTrainingOpen(false);
           openDock("code");
@@ -675,6 +764,8 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         onOpenChange={setPreTrainOpen}
         nodes={nodes}
         estimate={estimate}
+        memory={b.memory}
+        memoryCheck={memoryCheck}
         problems={problems}
         runtimeTarget={runtimeTarget}
         noDataset={!dataset}
@@ -683,6 +774,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         onShowLayer={showNode}
         onShowProblems={() => openDock("problems")}
         onTrain={() => void train(true)}
+        onApplyAndTrain={applyAndTrain}
       />
     </div>
   );

@@ -7,6 +7,7 @@
 
 import type { BuilderNodeData, Connection, SharedDataset } from "./BuilderCanvas";
 import { CLASSICAL_ALGORITHM_TYPES, isClassicalGraph } from "./classicalCodeGenerator";
+import { isFrozen } from "./layerRegistry";
 import {
   collectOutputHeads,
   computeLabelValues,
@@ -87,7 +88,7 @@ function incoming(connections: Connection[], nodeId: string): Connection[] {
     .sort((a, b) => a.toPort - b.toPort);
 }
 
-function kerasLayer(node: BuilderNodeData, inputs: string[]): string {
+function kerasLayerCore(node: BuilderNodeData, inputs: string[]): string {
   const c = node.config;
   const x = inputs[0] ?? "model_input";
   const y = inputs[1] ?? x;
@@ -164,6 +165,15 @@ function kerasLayer(node: BuilderNodeData, inputs: string[]): string {
     case "lambda": return `layers.Lambda(lambda x: ${String(c.expression ?? "x")})(${x})`;
     default: return `layers.Lambda(lambda x: x, name=${pyString(`unsupported_${node.type}`)})(${x})`;
   }
+}
+
+
+/** A layer as written in the script; a frozen one is told not to train. */
+function kerasLayer(node: BuilderNodeData, inputs: string[]): string {
+  const layer = kerasLayerCore(node, inputs);
+  if (!isFrozen(node)) return layer;
+  const tail = `)(${inputs[0] ?? "model_input"})`;
+  return layer.endsWith(tail) ? `${layer.slice(0, -tail.length)}, trainable=False${tail}` : layer;
 }
 
 function dependencyBootstrap(packages: string[]): string[] {

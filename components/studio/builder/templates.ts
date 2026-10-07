@@ -1,6 +1,7 @@
 // Preset model templates for the Model Builder canvas
 
 import type { BuilderNodeData, Connection } from "./BuilderCanvas";
+import type { TrainingSettings } from "./types";
 
 export interface Template {
   name: string;
@@ -8,6 +9,8 @@ export interface Template {
   category: string;
   nodes: Omit<BuilderNodeData, "id">[];
   connections: [number, number][]; // [fromIndex, toIndex]
+  /** Training settings the template is meant to be run with, set when it is loaded. */
+  training?: Partial<TrainingSettings>;
 }
 
 function n(type: string, x: number, y: number, config?: Record<string, string | number>): Omit<BuilderNodeData, "id"> {
@@ -20,7 +23,7 @@ export const TEMPLATES: Template[] = [
     description: "Classic CNN for digit classification",
     category: "Vision",
     nodes: [
-      n("input", 400, 40, { shape: "1,28,28" }),
+      n("input", 400, 40, { shape: "28,28,1" }),
       n("conv2d", 400, 160, { out_channels: 32, kernel_size: 3, stride: 1, padding: "same", activation: "relu" }),
       n("max_pool2d", 400, 280, { kernel_size: 2, stride: 2 }),
       n("conv2d", 400, 400, { out_channels: 64, kernel_size: 3, stride: 1, padding: "same", activation: "relu" }),
@@ -38,7 +41,7 @@ export const TEMPLATES: Template[] = [
     description: "Residual block with skip connection",
     category: "Vision",
     nodes: [
-      n("input", 400, 40, { shape: "64,32,32" }),
+      n("input", 400, 40, { shape: "32,32,64" }),
       n("conv2d", 400, 180, { out_channels: 64, kernel_size: 3, stride: 1, padding: "same", activation: "relu" }),
       n("batch_norm", 400, 300, { num_features: 64, momentum: 0.1 }),
       n("conv2d", 400, 420, { out_channels: 64, kernel_size: 3, stride: 1, padding: "same", activation: "none" }),
@@ -76,6 +79,20 @@ export const TEMPLATES: Template[] = [
       n("dense", 400, 720, { units: 10, activation: "softmax", use_bias: "true" }),
     ],
     connections: [[0,1],[1,2],[2,3],[3,4],[4,5]],
+  },
+  {
+    name: "Hugging Face text classifier",
+    description: "Fine-tune a pretrained text model with a LoRA adapter — written as a script to run on a GPU machine or in Colab",
+    category: "NLP",
+    nodes: [
+      n("hf_text", 400, 40),
+      n("hf_pretrained", 400, 160, { modelId: "distilbert/distilbert-base-uncased" }),
+      n("hf_lora", 400, 280),
+      n("hf_head", 400, 400, { task: "text-classification" }),
+      n("output", 400, 520),
+    ],
+    connections: [[0,1],[1,2],[2,3],[3,4]],
+    training: { epochs: 3, batchSize: 8 },
   },
   {
     name: "Autoencoder",
