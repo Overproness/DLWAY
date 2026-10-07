@@ -1,16 +1,21 @@
 // Resource estimation: parameter counting and VRAM estimation for model builder graphs
 
 import type { BuilderNodeData, Connection } from "./BuilderCanvas";
-import { getLayerDef } from "./layerRegistry";
+import { getLayerDef, isFrozen } from "./layerRegistry";
 
 export interface LayerEstimate {
   params: number;
   outputShape: number[];
+  /** The layer is frozen: its weights are kept as they are while the model trains. */
+  frozen?: boolean;
 }
 
 export interface ModelEstimate {
   totalParams: number;
+  /** What training changes: every parameter but those of frozen layers. */
   trainableParams: number;
+  /** The parameters of frozen layers. */
+  frozenParams: number;
   estimatedVRAMBytes: number;
   perLayerParams: Map<string, LayerEstimate>;
   warnings: string[];
@@ -82,9 +87,10 @@ export function estimateModelResources(
   const perLayerParams = new Map<string, LayerEstimate>();
   const warnings: string[] = [];
   let totalParams = 0;
+  let frozenParams = 0;
 
   if (nodes.length === 0) {
-    return { totalParams: 0, trainableParams: 0, estimatedVRAMBytes: 0, perLayerParams, warnings };
+    return { totalParams: 0, trainableParams: 0, frozenParams: 0, estimatedVRAMBytes: 0, perLayerParams, warnings };
   }
 
   // Build parent map: nodeId → list of parent node ids
@@ -416,7 +422,9 @@ export function estimateModelResources(
     }
 
     totalParams += params;
-    perLayerParams.set(nodeId, { params, outputShape: outShape });
+    const frozen = isFrozen(node);
+    if (frozen) frozenParams += params;
+    perLayerParams.set(nodeId, { params, outputShape: outShape, ...(frozen ? { frozen } : null) });
     outputShapes.set(nodeId, outShape);
   }
 
@@ -429,7 +437,8 @@ export function estimateModelResources(
 
   return {
     totalParams,
-    trainableParams: totalParams, // Assume all trainable for now
+    trainableParams: totalParams - frozenParams,
+    frozenParams,
     estimatedVRAMBytes,
     perLayerParams,
     warnings,
@@ -565,7 +574,7 @@ export function estimateFromCode(code: string): ModelEstimate {
   const parsedLayers = parseLayersFromCode(code);
 
   if (parsedLayers.length === 0) {
-    return { totalParams: 0, trainableParams: 0, estimatedVRAMBytes: 0, perLayerParams: new Map(), warnings: [] };
+    return { totalParams: 0, trainableParams: 0, frozenParams: 0, estimatedVRAMBytes: 0, perLayerParams: new Map(), warnings: [] };
   }
 
   // Build synthetic nodes and connections for a sequential model

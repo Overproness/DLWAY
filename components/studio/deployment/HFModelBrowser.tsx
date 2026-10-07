@@ -4,20 +4,16 @@ import { useCallback, useState } from "react";
 import { Loader2, Search, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAccountStore } from "@/lib/account-store";
+import { searchHubModels, type HubModelSummary } from "@/lib/fineTune/hubSearch";
 import { HF_TASK_OPTIONS, type HFModelSelection } from "@/lib/ml/huggingFacePipeline";
 
-interface HFModelSummary {
-  modelId: string;
-  pipelineTag: string | null;
-  downloads: number;
-  likes: number;
-  tags: string[];
-  gated: boolean | string;
-}
+type HFModelSummary = HubModelSummary;
 
 interface HFModelBrowserProps {
-  /** Reused unmodified by both Deployment (inference) and the Fine-Tune view (base-model picker). */
-  onSelect: (selection: HFModelSelection) => void;
+  /** Reused by both Deployment (inference) and the Fine-Tune view (base-model picker). The second
+   *  argument is the task the Hub itself lists for the model, which may be none DLWAY knows —
+   *  `selection.task` is then only a default. */
+  onSelect: (selection: HFModelSelection, pipelineTag?: string | null) => void;
 }
 
 function formatCount(n: number): string {
@@ -44,14 +40,11 @@ export function HFModelBrowser({ onSelect }: HFModelBrowserProps) {
     setSearching(true);
     setError(null);
     try {
-      const token = await getValidToken();
-      if (!token) throw new Error("Sign in is required to search Hugging Face models.");
-      const res = await fetch(`/api/studio/huggingface/models/search?q=${encodeURIComponent(trimmed)}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body?.error || `Search failed with ${res.status}`);
-      setResults(body.models as HFModelSummary[]);
+      // The Hub's search is public: a lapsed DLWAY session only means it is asked directly.
+      const token = await getValidToken().catch(() => null);
+      const models = await searchHubModels(trimmed, { token });
+      setResults(models);
+      if (models.length === 0) setError("No models found for that search.");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setResults([]);
@@ -83,7 +76,7 @@ export function HFModelBrowser({ onSelect }: HFModelBrowserProps) {
           {results.map((model) => (
             <button
               key={model.modelId}
-              onClick={() => onSelect({ modelId: model.modelId, task: resolveTask(model.pipelineTag) })}
+              onClick={() => onSelect({ modelId: model.modelId, task: resolveTask(model.pipelineTag) }, model.pipelineTag)}
               className="flex items-center justify-between gap-2 rounded-md border border-studio-border p-2 text-left hover:bg-muted/40"
             >
               <div className="min-w-0 flex-1">

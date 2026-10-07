@@ -77,16 +77,14 @@ async function dragAcrossCanvas() {
 const viewportTransform = () => page.locator('.react-flow__viewport').evaluate(element => element.style.transform);
 const toolIsOn = async name => (await page.getByRole('button', { name, exact: true }).getAttribute('aria-pressed')) === 'true';
 
-/** Makes an empty project. The Code editor creates projects, and it loads in the background after
- *  the Studio opens; on a dev server that is still compiling it, a request can go unheard. So the
- *  project is asked for until it is open, which is when the sidebar's views unlock. */
+/** Makes an empty project, asking once. The page starts on the Projects view, where the Code editor
+ *  (which creates projects) has not been loaded: the request has to reach it all the same, and the
+ *  Studio has to land in the new project. The sidebar's views unlock when a project is open. */
 async function newEmptyProject() {
-  for (let attempt = 1; ; attempt++) {
-    await page.getByRole('button', { name: 'New Project', exact: true }).click();
-    await page.getByRole('dialog').getByRole('button').filter({ hasText: /empty|blank/i }).first().click();
-    if (await page.getByRole('button', { name: 'Model Builder', exact: true }).waitFor({ timeout: 6000 }).then(() => true, () => false)) return;
-    expectThat(attempt < 6, 'A new project should open.');
-  }
+  await page.getByRole('button', { name: 'New Project', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button').filter({ hasText: /empty|blank/i }).first().click();
+  await page.getByRole('button', { name: 'Model Builder', exact: true }).waitFor({ timeout: 60000 });
+  await page.waitForURL(/\/studio\/explorer/, { timeout: 15000 });
 }
 
 async function trainAnyway() {
@@ -95,7 +93,7 @@ async function trainAnyway() {
 }
 
 try {
-  await page.goto(process.env.RESEARCH_TEST_URL ?? 'http://localhost:3000/studio');
+  await page.goto(process.env.RESEARCH_TEST_URL ?? 'http://localhost:3000/studio/projects');
   await newEmptyProject();
   await page.getByRole('button', { name: 'Model Builder', exact: true }).click();
   await page.getByRole('heading', { name: 'Model Builder', exact: true }).waitFor({ timeout: 30000 });

@@ -57,6 +57,8 @@ export interface TrainingSettings {
   shuffle: boolean;
   earlyStoppingEnabled: boolean;
   earlyStoppingPatience: number;
+  /** A saved model whose weights training begins from (its path in the model list); null starts from random weights. */
+  startFrom: string | null;
 }
 
 export const DEFAULT_TRAINING: TrainingSettings = {
@@ -68,6 +70,7 @@ export const DEFAULT_TRAINING: TrainingSettings = {
   shuffle: true,
   earlyStoppingEnabled: false,
   earlyStoppingPatience: 3,
+  startFrom: null,
 };
 
 /** What a modelGraph project asset keeps in metadata.graph. */

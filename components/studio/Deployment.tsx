@@ -65,10 +65,11 @@ import { validateDeployment, type ValidationResult } from "@/lib/ml/deploymentVa
 import { buildTrainedStandaloneHtml, safeFileName } from "@/lib/ml/standaloneExport";
 import { PipelinePackages } from "@/components/studio/deployment/PipelinePackages";
 import { browserModelAssetId, browserModelPath, isBrowserModelPath } from "@/lib/ml/browserModels";
+import { designOfModel, openModelDesign } from "@/lib/ml/modelSaving";
 import { getActiveProjectId } from "@/lib/project-store";
 import { AddToPipelineMenu } from "@/components/studio/pipelines/AddToPipelineMenu";
 import { stepForAsset, suggestedPipelineName } from "@/lib/pipelines/operations/addToPipeline";
-import { OPEN_VIEW_EVENT, consumeOpenViewRequest } from "@/lib/studioNavigation";
+import { OPEN_VIEW_EVENT, consumeOpenViewRequest, peekOpenViewRequest } from "@/lib/studioNavigation";
 import { bumpCounter, logActivity } from "@/lib/account-store";
 
 // ── Modality display metadata ────────────────────────────────────────────────
@@ -288,14 +289,26 @@ export const DeploymentView = memo(function DeploymentView() {
     }
   }, [savedModels, scanningModels]);
 
-  const [selectedEntry, setSelectedEntry] = useState<ModelRegistryEntry | null>(null);
-  // Which tab is showing. A pipeline's "Open in Deployment" asks for "packages" (see lib/studioNavigation.ts),
-  // either before this view has mounted (read once here) or while it is mounted (the event below).
-  const [tab, setTab] = useState<string>(() => (typeof window === "undefined" ? undefined : consumeOpenViewRequest("deploy")?.tab) ?? "trained");
+  // The models that were trained from a graph in this project can be opened as that design.
+  const designs = useMemo(() => new Map(savedModels.map((entry) => [entry.path, designOfModel(entry.path)] as const)), [savedModels]);
+  const [pickedEntry, setSelectedEntry] = useState<ModelRegistryEntry | null>(null);
+  // Which tab is showing, and which model to open. A pipeline's "Open in Deployment" asks for "packages"
+  // and a finished run's "Deploy" names a model (see lib/studioNavigation.ts) — either before this view has
+  // mounted (read once here) or while it is mounted (the event below).
+  const [initialRequest] = useState(() => (typeof window === "undefined" ? null : peekOpenViewRequest("deploy")));
+  const [tab, setTab] = useState<string>(initialRequest?.tab ?? "trained");
+  // A model asked for by path is chosen as soon as the list has it; picking another one takes over.
+  const [wantedPath, setWantedPath] = useState<string | null>(initialRequest?.target?.modelPath ?? null);
+  const selectedEntry = pickedEntry ?? (wantedPath ? (savedModels.find((entry) => entry.path === wantedPath) ?? null) : null);
   useEffect(() => {
+    consumeOpenViewRequest("deploy");
     const onOpenView = () => {
       const request = consumeOpenViewRequest("deploy");
       if (request?.tab) setTab(request.tab);
+      if (request?.target?.modelPath) {
+        setSelectedEntry(null);
+        setWantedPath(request.target.modelPath);
+      }
     };
     window.addEventListener(OPEN_VIEW_EVENT, onOpenView);
     return () => window.removeEventListener(OPEN_VIEW_EVENT, onOpenView);
@@ -303,22 +316,27 @@ export const DeploymentView = memo(function DeploymentView() {
   const [artifact, setArtifact] = useState<ModelArtifactFile | null>(null);
   const [loadingArtifact, setLoadingArtifact] = useState(false);
 
+  // Keyed on what identifies the model, not the entry object: the list is rebuilt whenever any model
+  // is added, and the same model must not be read again for that.
+  const selectedPath = selectedEntry?.path ?? null;
+  const selectedName = selectedEntry?.name ?? "";
+  const selectedInBrowser = selectedEntry?.storage === "browser";
   useEffect(() => {
-    if (!selectedEntry) return;
+    if (!selectedPath) return;
     setLoadingArtifact(true);
     setArtifact(null);
-    requestModelArtifact(selectedEntry.path);
+    requestModelArtifact(selectedPath);
     const unsub = subscribeModelArtifact((snap) => {
-      if (snap?.path !== selectedEntry.path) return;
+      if (snap?.path !== selectedPath) return;
       setLoadingArtifact(false);
       if (!snap.file) {
-        toast.error(selectedEntry.storage === "browser" ? `Couldn't read "${selectedEntry.name}" from browser storage` : `Couldn't read ${selectedEntry.path} from disk`);
+        toast.error(selectedInBrowser ? `Couldn't read "${selectedName}" from browser storage` : `Couldn't read ${selectedPath} from disk`);
         return;
       }
       setArtifact(snap.file);
     });
     return unsub;
-  }, [selectedEntry]);
+  }, [selectedPath, selectedName, selectedInBrowser]);
 
   // ── Hugging Face pretrained path ───────────────────────────────────────────
   const [hfModelId, setHfModelId] = useState("");
@@ -581,6 +599,19 @@ export const DeploymentView = memo(function DeploymentView() {
                           )}
                         </div>
                         <ModalityBadge input={entry.modality.input} output={entry.modality.output} />
+                        {designs.get(entry.path) && (
+                          <button
+                            type="button"
+                            className="mt-2 block text-[10.5px] text-primary hover:underline"
+                            title={designs.get(entry.path)!.changedSince ? "The design has been edited since this model was trained" : "Open the model graph this model was trained from"}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              openModelDesign(entry.path);
+                            }}
+                          >
+                            Open its design{designs.get(entry.path)!.changedSince ? " (edited since)" : ""}
+                          </button>
+                        )}
                         <div className="text-[10px] text-muted-foreground mt-2">
                           {formatBytes(entry.sizeBytes)} · saved {new Date(entry.savedAt).toLocaleString()}
                         </div>

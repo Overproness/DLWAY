@@ -88,9 +88,13 @@ import {
   publishSavedModels,
   publishModelArtifact,
   publishDiskHandles,
+  savedModelsWatched,
+  takePendingEditorRequests,
 } from "@/lib/workspace-store";
+import { keepTrainedModel, recordFolderModel } from "@/lib/ml/modelSaving";
 import { listSavedModels, readModelArtifact } from "@/lib/ml/modelRegistry";
-import { STOP_RUN_EVENT, beginRun, publishRunConsole, reportRunMetrics, type RunDataset } from "@/lib/studio/runConsole";
+import { STOP_RUN_EVENT, beginRun, publishRunConsole, reportRunMetrics, type RunDataset, type RunExtras } from "@/lib/studio/runConsole";
+import { PROJECT_REQUEST_EVENT, takeProjectRequest } from "@/lib/studio/projectRequests";
 import {
   type SavedSession,
   type RecentProject,
@@ -2060,7 +2064,7 @@ export function CodeEditorView({
         toast.info("A run is already in progress.");
         return;
       }
-      const detail = (event as CustomEvent).detail as { code?: unknown; filename?: unknown; dataset?: RunDataset | null } | undefined;
+      const detail = (event as CustomEvent).detail as { code?: unknown; filename?: unknown; dataset?: RunDataset | null; extras?: RunExtras } | undefined;
       if (typeof detail?.code !== "string" || typeof detail.filename !== "string") return;
       const extension = detail.filename.split(".").pop()?.toLowerCase();
       if (extension === "py") {
@@ -2069,7 +2073,7 @@ export function CodeEditorView({
         return;
       }
       if (extension === "js" || extension === "jsx" || extension === "ts" || extension === "tsx") {
-        runTFJSCode(detail.code, `node ${detail.filename}`, extension === "ts" || extension === "tsx", detail.filename, detail.dataset);
+        runTFJSCode(detail.code, `node ${detail.filename}`, extension === "ts" || extension === "tsx", detail.filename, detail.dataset, detail.extras);
       }
     };
     const onToggleTerm = () => setTerminalOpen((p) => !p);
@@ -2106,6 +2110,7 @@ export function CodeEditorView({
     // checkpoints — this editor is the sole owner of rootDirHandleRef, so it
     // answers by rescanning disk and publishing the result into the shared store.
     const onRequestSavedModels = async () => {
+      takePendingEditorRequests();
       if (!rootDirHandleRef.current) {
         publishSavedModels([]);
         return;
@@ -2115,6 +2120,7 @@ export function CodeEditorView({
     };
     // Deployment asks for one specific model's full artifact (incl. weights) to load it
     const onRequestModelArtifact = async (e: Event) => {
+      takePendingEditorRequests();
       const path = (e as CustomEvent).detail?.path as string | undefined;
       if (!path) return;
       const file = rootDirHandleRef.current
@@ -2126,6 +2132,7 @@ export function CodeEditorView({
     // onMetrics/chart), but still needs the real models/checkpoints dir
     // handles from here to persist a result the same way any other run does.
     const onRequestDiskHandles = async () => {
+      takePendingEditorRequests();
       publishDiskHandles(await getOrCreateModelDirs());
     };
     // Project assets are serializable; mirror the browser manifest to the
@@ -2313,6 +2320,11 @@ export function CodeEditorView({
     window.addEventListener("studio:writeVisualization", onWriteVisualization);
     window.addEventListener("studio:writeDataset", onWriteDataset);
     window.addEventListener("studio:deleteDataset", onDeleteDataset);
+    // What was asked for while this editor was not listening (it mounts on first need).
+    const pending = takePendingEditorRequests();
+    if (pending.models) void onRequestSavedModels();
+    if (pending.handles) void onRequestDiskHandles();
+    for (const path of pending.artifacts) void onRequestModelArtifact(new CustomEvent("studio:requestModelArtifact", { detail: { path } }));
     return () => {
       window.removeEventListener("studio:saveFile", onSave);
       window.removeEventListener("studio:saveAll", onSaveAll);
@@ -2358,6 +2370,16 @@ export function CodeEditorView({
     activeSource,
     isRunning,
   ]);
+
+  // A list of the project's models that was asked for before the folder was connected (a reload
+  // reconnects it a moment after the editor mounts, and a folder can be opened at any time) is
+  // answered again once it is.
+  useEffect(() => {
+    if (!hasDiskAccess || !savedModelsWatched()) return;
+    void (async () => {
+      if (rootDirHandleRef.current) publishSavedModels(await listSavedModels(rootDirHandleRef.current));
+    })();
+  }, [hasDiskAccess]);
 
   // ─── Global keyboard shortcuts ────────────────────────────────────────────
   useEffect(() => {
@@ -2922,7 +2944,14 @@ export function CodeEditorView({
     // Ask where to save the project on disk, mirroring openFolder()'s use of
     // the File System Access API. Cancelling (AbortError) is fine — the
     // project still gets created, just browser-storage-only like before.
-    if ("showDirectoryPicker" in window) {
+    // The prompt needs the click that asked for the project. A request that
+    // waited for this editor to load has outlived it; the project is then
+    // made in the browser without asking.
+    const mayAskForFolder = navigator.userActivation?.isActive ?? true;
+    if ("showDirectoryPicker" in window && !mayAskForFolder) {
+      toast.info(`"${pName}" is kept in this browser — the folder prompt could not be shown.`);
+    }
+    if ("showDirectoryPicker" in window && mayAskForFolder) {
       try {
         const parentDir = await (window as any).showDirectoryPicker({
           mode: "readwrite",
@@ -2975,13 +3004,19 @@ export function CodeEditorView({
 
   // ─── Commands from the Projects panel (separate activity-bar view) ────────
   useEffect(() => {
-    const onOpenProjectEvt = (e: Event) => {
-      const { projectId } = (e as CustomEvent).detail || {};
-      if (projectId) openSavedProject(projectId);
-    };
-    const onNewProjectEvt = (e: Event) => {
-      const { key, projectName: name } = (e as CustomEvent).detail || {};
-      if (key) loadTemplate(key, name);
+    // A project asked for in the Projects panel (lib/studio/projectRequests.ts).
+    const onProjectRequest = () => {
+      const taken = takeProjectRequest();
+      if (!taken) return;
+      const { request, done } = taken;
+      if (request.kind === "open") {
+        openSavedProject(request.projectId);
+        done();
+      } else if (request.template in TEMPLATES) {
+        void loadTemplate(request.template as keyof typeof TEMPLATES, request.projectName).finally(done);
+      } else {
+        done();
+      }
     };
     const onProjectDeleted = (e: Event) => {
       const { projectId } = (e as CustomEvent).detail || {};
@@ -3005,16 +3040,13 @@ export function CodeEditorView({
       if (projectId === currentProjectId && name) setProjectName(name);
     };
 
-    window.addEventListener("studio:openProject", onOpenProjectEvt);
-    window.addEventListener("studio:newProjectFromTemplate", onNewProjectEvt);
+    window.addEventListener(PROJECT_REQUEST_EVENT, onProjectRequest);
     window.addEventListener("studio:projectDeleted", onProjectDeleted);
     window.addEventListener("studio:projectRenamed", onProjectRenamed);
+    // One made before this editor was mounted is waiting for it.
+    onProjectRequest();
     return () => {
-      window.removeEventListener("studio:openProject", onOpenProjectEvt);
-      window.removeEventListener(
-        "studio:newProjectFromTemplate",
-        onNewProjectEvt,
-      );
+      window.removeEventListener(PROJECT_REQUEST_EVENT, onProjectRequest);
       window.removeEventListener("studio:projectDeleted", onProjectDeleted);
       window.removeEventListener("studio:projectRenamed", onProjectRenamed);
     };
@@ -3362,7 +3394,7 @@ export function CodeEditorView({
 
   // ─── TF.js code runner ────────────────────────────────────────────────────
   const runTFJSCode = useCallback(
-    async (code: string, cmd: string, isTS = false, filename = "script.js", runDataset?: RunDataset | null) => {
+    async (code: string, cmd: string, isTS = false, filename = "script.js", runDataset?: RunDataset | null, runExtras?: RunExtras) => {
       if (tfjsStatus === "loading") {
         setTerminalLines((prev) => [
           ...prev.slice(0, -1),
@@ -3436,7 +3468,9 @@ export function CodeEditorView({
             "",
           ].join("\n")
         : `const hubData = [];\nconst dataHeaders = [];\nconst dataName = "";\nconst dataQueryBacked = false;\nconst dataSourceToken = "";\nconst dataServerDatasetId = "";\nglobalThis.__dlwayDataSourceToken = "";\nglobalThis.__dlwayProjectId = ${JSON.stringify(activeProjectId)};\n\n`;
-      const fullCode = preamble + bundledCode;
+      // A saved model to start from rides along as a global, the way the rows do.
+      const startPreamble = runExtras?.startModel ? `const dlwayStartModel = ${JSON.stringify(runExtras.startModel)};\n` : "";
+      const fullCode = preamble + startPreamble + bundledCode;
 
       if (data) {
         setTerminalLines((prev) => {
@@ -3458,16 +3492,20 @@ export function CodeEditorView({
       const wantsModelPersistence = /dlway\.(saveModel|saveCheckpoint)\(/.test(
         code,
       );
-      if (!diskHandles && wantsModelPersistence) {
+      // With no folder, a model the code saves is handed back and kept in browser storage instead
+      // (lib/ml/modelSaving.ts); only checkpoints need the folder.
+      const keepInBrowser = !diskHandles;
+      if (keepInBrowser && wantsModelPersistence) {
         setTerminalLines((prev) => {
           const last = prev[prev.length - 1];
           const withoutPrompt = last === "$ _" ? prev.slice(0, -1) : prev;
           return [
             ...withoutPrompt,
-            "[warn] No project folder open — saveModel/saveCheckpoint calls will be skipped. Open a folder to persist trained models.",
+            "[info] No project folder open — a trained model is kept in this browser. Checkpoints need a project folder.",
           ];
         });
       }
+      const datasetName = data?.name ?? null;
 
       let sawTraining = false;
       tfjsRunCode(
@@ -3511,7 +3549,20 @@ export function CodeEditorView({
           },
           // Structured per-epoch and result metrics, for views that watch this run (lib/studio/runConsole.ts).
           onMetrics: reportRunMetrics,
+          captureModelArtifacts: keepInBrowser,
+          onModelArtifact: ({ name, artifact }) => {
+            void keepTrainedModel(artifact, { filename, datasetName, module: /^generated_model\./.test(filename) ? "modelBuilder" : "code" }).then((kept) => {
+              if (kept) {
+                logActivity(`Kept model "${name}" in this browser`);
+                toast.success(`Model "${name}" kept in this browser`, { description: "It is in Fine-Tune and Deployment. Open a project folder to keep a copy on disk too." });
+              } else {
+                toast.error(`Model "${name}" could not be kept — no project is open.`);
+              }
+            });
+          },
           onModelSaved: ({ path, kind, name }) => {
+            // A builder run's folder model is linked to the graph it came from, as a browser one is.
+            if (kind === "model") recordFolderModel({ name, path }, { filename, datasetName });
             logActivity(
               kind === "model"
                 ? `Saved model "${name}" to disk (${path})`

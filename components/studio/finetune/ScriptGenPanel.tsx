@@ -14,6 +14,10 @@ interface ScriptGenPanelProps {
   datasetCsv: string;
   datasetFileName: string;
   outputBaseName: string;
+  /** A Jupyter notebook of the same script, which Colab opens. */
+  notebook?: string;
+  /** Called when the bundle leaves the screen — added to the project, or downloaded. Not for a preview. */
+  onExported?: (how: "project" | "zip" | "notebook") => void;
 }
 
 function downloadBlob(blob: Blob, filename: string) {
@@ -25,7 +29,7 @@ function downloadBlob(blob: Blob, filename: string) {
   URL.revokeObjectURL(url);
 }
 
-export function ScriptGenPanel({ script, requirementsTxt, datasetCsv, datasetFileName, outputBaseName }: ScriptGenPanelProps) {
+export function ScriptGenPanel({ script, requirementsTxt, datasetCsv, datasetFileName, outputBaseName, notebook, onExported }: ScriptGenPanelProps) {
   const lineCount = useMemo(() => script.split("\n").length, [script]);
   const remoteConfig = useRemoteRuntimeStore((state) => state.config);
   const remoteStatus = useRemoteRuntimeStore((state) => state.status);
@@ -37,6 +41,13 @@ export function ScriptGenPanel({ script, requirementsTxt, datasetCsv, datasetFil
       [datasetFileName]: strToU8(datasetCsv),
     });
     downloadBlob(new Blob([zipped as BlobPart], { type: "application/zip" }), `${outputBaseName}.zip`);
+    onExported?.("zip");
+  };
+
+  const handleNotebook = () => {
+    if (!notebook) return;
+    downloadBlob(new Blob([notebook], { type: "application/x-ipynb+json" }), `${outputBaseName}.ipynb`);
+    onExported?.("notebook");
   };
 
   const handleAddToProject = () => {
@@ -57,6 +68,7 @@ export function ScriptGenPanel({ script, requirementsTxt, datasetCsv, datasetFil
     });
     window.setTimeout(() => openWorkspaceFile(scriptPath), 80);
     toast.success("Fine-tuning bundle added to the project");
+    onExported?.("project");
   };
 
   return (
@@ -70,6 +82,12 @@ export function ScriptGenPanel({ script, requirementsTxt, datasetCsv, datasetFil
             <FolderInput className="h-3.5 w-3.5" />
             Add to project
           </Button>
+          {notebook && (
+            <Button size="sm" variant="outline" className="gap-1.5 text-xs" onClick={handleNotebook} title="A Jupyter notebook of the script. In Colab: File → Upload notebook, then upload dataset.csv from the zip.">
+              <Download className="h-3.5 w-3.5" />
+              Notebook (.ipynb)
+            </Button>
+          )}
           <Button size="sm" className="gap-1.5 text-xs" onClick={handleDownload}>
             <Download className="h-3.5 w-3.5" />
             Download .zip
@@ -81,8 +99,8 @@ export function ScriptGenPanel({ script, requirementsTxt, datasetCsv, datasetFil
       </pre>
       <p className="text-[11px] text-muted-foreground">
         {remoteConfig
-          ? `${remoteStatus === "ready" ? "Remote compute is ready." : "A remote runtime is attached but not ready."} Add the bundle to the project, install its requirements, then run finetune.py from the editor.`
-          : <>Run this on Colab, a local GPU, or any cloud notebook: <code>pip install -r requirements.txt &amp;&amp; python finetune.py</code></>}
+          ? `${remoteStatus === "ready" ? "Remote compute is ready." : "A remote runtime is attached but not ready."} Add the bundle to the project to install its requirements and look at it there. A kernel's output stream is cut off after a few minutes, so a real fine-tune is better run as its own job (Colab, Kaggle or a GPU machine) than through the editor.`
+          : <>Run this on Colab, a local GPU, or any cloud notebook: <code>pip install -r requirements.txt &amp;&amp; python finetune.py</code>. DLWAY does not run it.</>}
       </p>
     </div>
   );

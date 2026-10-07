@@ -30,3 +30,10 @@ export function consumeOpenViewRequest(view: string): OpenViewRequest | null {
   pending = null;
   return request;
 }
+
+/** The pending request for `view`, left in place. For a view that reads it while rendering: a render can
+ *  be thrown away and made again (a view that loads lazily is), and taking the request then would lose
+ *  it. The view clears it with `consumeOpenViewRequest` once it has mounted. */
+export function peekOpenViewRequest(view: string): OpenViewRequest | null {
+  return pending?.view === view ? pending : null;
+}

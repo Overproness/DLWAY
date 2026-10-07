@@ -11,19 +11,27 @@
 // editor's terminal has — so it is here whether training was started from this view or not.
 
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { AlertTriangle, Check, ChevronDown, ChevronUp, ExternalLink, Loader2, Play, Square } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ChevronUp, ExternalLink, Loader2, Lock, Play, Square } from "lucide-react";
+import { useKeptModel, type KeptModel } from "@/lib/ml/modelSaving";
+import { recordScriptExport } from "@/lib/fineTune/records";
 import { epochsFromLog, type RunEpoch } from "@/lib/studio/runConsole";
+import { ScriptGenPanel } from "../finetune/ScriptGenPanel";
 import { requestOpenView } from "@/lib/studioNavigation";
 import { cn } from "@/lib/utils";
 import { formatBytes, formatCompact, formatDuration, plural } from "../datahub/ui/format";
 import { HubButton, ProgressBar, StatBox, Tag } from "../datahub/ui/hub";
 import { CopyButton } from "../research/kit";
+import { KeptModelStrip } from "./KeptModel";
+import { MemoryBudgetControl } from "./MemoryCheck";
+import type { MemoryBudget } from "./memoryBudget";
+import type { MemoryEstimate } from "./memoryEstimate";
 import { formatShape, isAnnotation, nodeTitle } from "./nodeMeta";
 import type { ModelEstimate } from "./resourceEstimator";
+import type { WarmStartPlan } from "./startingWeights";
 import { RunChart, formatMetric, type ChartSeries } from "./RunChart";
-import type { BuilderNodeData } from "./types";
+import type { BuilderNodeData, RuntimeTarget } from "./types";
 import { LayerBadge, MicroLabel } from "./ui";
-import type { Generated } from "./useBuilderGraph";
+import type { Generated, HubSummary } from "./useBuilderGraph";
 import type { TrainingRun } from "./useTrainingRun";
 import type { GraphProblem } from "./validation";
 
@@ -44,11 +52,21 @@ interface DockProps {
   training: TrainingRun;
   nodes: BuilderNodeData[];
   estimate: ModelEstimate | null;
+  /** Which layers would start from the chosen saved model's weights; null when none is chosen. */
+  warmStart: WarmStartPlan | null;
+  /** What a run needs at the chosen batch size, and what it may use. */
+  memory: MemoryEstimate | null;
+  memoryBudget: MemoryBudget;
+  runtimeTarget: RuntimeTarget;
   reachable: ReadonlySet<string>;
   problems: GraphProblem[];
   code: Generated | null;
+  /** The Hugging Face graph's summary, when the graph is one: its Code tab is the script's bundle. */
+  hub: HubSummary | null;
   /** The file Train writes and runs — generated_model.js, or .py for a remote kernel. */
   codeFilename: string;
+  /** The model's name, which names an exported bundle. */
+  modelName: string;
   pinned: boolean;
   selected: string[];
   canTrain: boolean;
@@ -108,7 +126,7 @@ function lineTone(line: string): string {
   return "text-foreground/80";
 }
 
-function RunPane({ training, epochs, height, canTrain, onTrain, codeFilename }: { training: TrainingRun; epochs: RunEpoch[]; height: number; canTrain: boolean; onTrain: () => void; codeFilename: string }) {
+function RunPane({ training, epochs, height, canTrain, onTrain, codeFilename, kept, hub }: { training: TrainingRun; epochs: RunEpoch[]; height: number; canTrain: boolean; onTrain: () => void; codeFilename: string; kept: KeptModel | null; hub: boolean }) {
   const { run } = training;
   const log = useRef<HTMLDivElement>(null);
   const pinnedToEnd = useRef(true);
@@ -117,6 +135,16 @@ function RunPane({ training, epochs, height, canTrain, onTrain, codeFilename }: 
     const element = log.current;
     if (element && pinnedToEnd.current) element.scrollTop = element.scrollHeight;
   }, [run.lines]);
+
+  if (hub) {
+    return (
+      <p className="grid h-full place-items-center px-6 text-center text-[12.5px] leading-relaxed text-muted-foreground">
+        <span className="max-w-[64ch]">
+          A Hugging Face fine-tune runs as a Python script on a GPU machine or in Colab, not here. The Code tab has the script, its requirements, the rows and a notebook; no model comes back to the project.
+        </span>
+      </p>
+    );
+  }
 
   if (run.runId === 0) {
     return (
@@ -137,7 +165,9 @@ function RunPane({ training, epochs, height, canTrain, onTrain, codeFilename }: 
   const hasAccuracy = accuracy.some((entry) => entry.points.length > 0);
   const latest = epochs[epochs.length - 1];
   const figures = resultFigures(run.result);
-  const chartHeight = Math.max(96, height - 92);
+  // What the run kept, once it has ended — and only this run's: an older run's model is not offered here.
+  const keptHere = kept && kept.runId === run.runId && !run.running ? kept : null;
+  const chartHeight = Math.max(96, height - 92 - (keptHere ? 38 : 0));
 
   // Time left, as of the last epoch reported: the pace so far, times the epochs to go.
   let remaining: string | null = null;
@@ -146,7 +176,9 @@ function RunPane({ training, epochs, height, canTrain, onTrain, codeFilename }: 
   }
 
   return (
-    <div className="flex h-full min-h-0">
+    <div className="flex h-full min-h-0 flex-col">
+      {keptHere && <KeptModelStrip kept={keptHere} />}
+      <div className="flex min-h-0 flex-1">
       {epochs.length > 0 && (
         <div className="flex min-w-0 flex-[1.8] divide-x divide-border/70 overflow-x-auto">
           <ChartPane title="Loss" series={loss} height={chartHeight} />
@@ -194,14 +226,16 @@ function RunPane({ training, epochs, height, canTrain, onTrain, codeFilename }: 
           </div>
         ) : null}
       </section>
+      </div>
     </div>
   );
 }
 
 // ─── Resources ──────────────────────────────────────────────────────────────
 
-function ResourcesPane({ nodes, estimate, reachable, selected, onSelectNode }: Pick<DockProps, "nodes" | "estimate" | "reachable" | "selected" | "onSelectNode">) {
+function ResourcesPane({ nodes, estimate, warmStart, memory, memoryBudget, runtimeTarget, reachable, selected, onSelectNode }: Pick<DockProps, "nodes" | "estimate" | "warmStart" | "memory" | "memoryBudget" | "runtimeTarget" | "reachable" | "selected" | "onSelectNode">) {
   const byId = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
+  const starts = useMemo(() => new Map((warmStart?.rows ?? []).map((row) => [row.nodeId, row])), [warmStart]);
   if (!estimate) return <p className="grid h-full place-items-center px-6 text-center text-[12.5px] text-muted-foreground">Add layers to see what the model weighs.</p>;
 
   // The estimator lists layers in the order they run.
@@ -216,11 +250,22 @@ function ResourcesPane({ nodes, estimate, reachable, selected, onSelectNode }: P
     <div className="flex h-full min-h-0">
       <div className="flex w-[232px] shrink-0 flex-col gap-2 overflow-y-auto border-r border-border/70 p-3">
         <StatBox label="Parameters" value={total.toLocaleString()} />
-        <StatBox label="Training memory" value={`~${formatBytes(estimate.estimatedVRAMBytes)}`} />
+        {estimate.frozenParams > 0 && (
+          <div className="flex flex-col" title={`${estimate.frozenParams.toLocaleString()} parameters are in frozen layers and are not changed by training.`}>
+            <StatBox label="Trainable" value={`${formatCompact(estimate.trainableParams)} · ${total > 0 ? Math.round((estimate.trainableParams / total) * 100) : 0}%`} />
+          </div>
+        )}
+        <StatBox label="Training memory" value={`~${formatBytes(memory ? memory.totalBytes : estimate.estimatedVRAMBytes)}`} />
         <StatBox label="Largest layer" value={heaviest ? `${nodeTitle(heaviest.node)} · ${formatCompact(heaviest.layer.params)}` : "—"} />
-        <p className="px-0.5 text-[11px] leading-snug text-muted-foreground">
-          Memory is parameters × 12 bytes: weights, gradients and optimizer state. Activations are not counted, so real use grows with batch size.
-        </p>
+        {memory && (
+          <p className="px-0.5 text-[11px] leading-snug text-muted-foreground">
+            At batch {memory.batchSize}: {formatBytes(memory.parameterBytes)} for parameters (weights, gradients, optimizer state) and {formatBytes(memory.activationBytes)} for the activations kept for the backward pass. An
+            estimate from the layers&apos; shapes.
+          </p>
+        )}
+        <div className="px-0.5">
+          <MemoryBudgetControl runtime={runtimeTarget} budget={memoryBudget} className={cn(memory && memoryBudget.bytes !== null && memory.totalBytes > memoryBudget.bytes && "text-hub-warn")} />
+        </div>
       </div>
       <div className="min-w-0 flex-1 overflow-auto">
         <table className="w-full border-collapse text-[12px]">
@@ -255,6 +300,12 @@ function ResourcesPane({ nodes, estimate, reachable, selected, onSelectNode }: P
                     >
                       <LayerBadge type={node.type} size={20} />
                       <span className={cn("truncate", reached && layer.params > 0 && "text-foreground/90")}>{nodeTitle(node)}</span>
+                      {layer.frozen && <Lock aria-label="Frozen" className="h-3 w-3 shrink-0 text-primary" />}
+                      {starts.get(node.id) && (
+                        <span title={starts.get(node.id)!.reason ?? "Starts from the saved model's weights"} className={cn("shrink-0 font-mono text-[10px]", starts.get(node.id)!.status === "warm" ? "text-hub-success" : "text-hub-warn")}>
+                          {starts.get(node.id)!.status === "warm" ? "weights" : "fresh"}
+                        </span>
+                      )}
                     </button>
                   </td>
                   <td className="px-3 py-[5px] font-mono text-[11px]">{reached ? formatShape(layer.outputShape) : "—"}</td>
@@ -324,11 +375,38 @@ function ProblemsPane({ problems, nodes, canEdit, onSelectNode, onApplyFix }: Pi
 
 // ─── Code ───────────────────────────────────────────────────────────────────
 
-function CodePane({ code, pinned, empty }: { code: Generated | null; pinned: boolean; empty: boolean }) {
+function CodePane({ code, pinned, empty, hub, modelName }: { code: Generated | null; pinned: boolean; empty: boolean; hub: HubSummary | null; modelName: string }) {
   const message = (children: ReactNode) => <p className="grid h-full place-items-center px-6 text-center text-[12.5px] leading-relaxed text-muted-foreground">{children}</p>;
   if (pinned) return message("This architecture is pinned by Research, where its source code lives. The builder generates no code for it.");
   if (empty) return message("Add layers and the training code appears here.");
   if (!code) return message("Generating…");
+  // A Hugging Face fine-tune is a script to run elsewhere: the bundle is added to the project or downloaded, and the export is noted.
+  if (hub) {
+    if (!hub.script?.ok) {
+      return (
+        <div className="flex h-full items-center justify-center px-6">
+          <p className="flex max-w-[70ch] items-start gap-2 text-[12.5px] leading-snug text-foreground/90">
+            <AlertTriangle aria-hidden className="mt-[2px] h-3.5 w-3.5 shrink-0 text-hub-warn" />
+            The script cannot be written yet: {hub.script?.error ?? "the graph is not complete."}
+          </p>
+        </div>
+      );
+    }
+    const bundle = hub.script.bundle;
+    return (
+      <div className="h-full overflow-auto px-4 py-3">
+        <ScriptGenPanel
+          script={bundle.script}
+          requirementsTxt={bundle.requirementsTxt}
+          datasetCsv={bundle.datasetCsv}
+          datasetFileName={bundle.datasetFileName}
+          notebook={bundle.notebook}
+          outputBaseName={modelName.trim() || "finetune"}
+          onExported={(how) => recordScriptExport({ modelId: bundle.modelId, task: bundle.task, outputName: modelName.trim() || "finetune", hyperparams: {}, how })}
+        />
+      </div>
+    );
+  }
   if (!code.ok) {
     return (
       <div className="flex h-full items-center justify-center px-6">
@@ -361,8 +439,9 @@ function CodePane({ code, pinned, empty }: { code: Generated | null; pinned: boo
 
 // ─── The dock ───────────────────────────────────────────────────────────────
 
-function statusLine(training: TrainingRun, epochs: RunEpoch[], codeFilename: string, pinned: boolean): { text: string; tone: "idle" | "busy" | "bad" } {
+function statusLine(training: TrainingRun, epochs: RunEpoch[], codeFilename: string, pinned: boolean, kept: KeptModel | null, hub: boolean): { text: string; tone: "idle" | "busy" | "bad" } {
   const { run } = training;
+  if (hub) return { text: "Hugging Face fine-tune — a script to run elsewhere; it is in the Code tab", tone: "idle" };
   if (training.starting) return { text: "starting the runtime…", tone: "busy" };
   if (run.running) {
     const latest = epochs[epochs.length - 1];
@@ -379,7 +458,7 @@ function statusLine(training: TrainingRun, epochs: RunEpoch[], codeFilename: str
     const took = run.startedAt && run.finishedAt ? ` · ${formatDuration(run.finishedAt - run.startedAt)}` : "";
     if (run.lines.some((line) => line.includes("Stopped by user"))) return { text: `stopped${took}`, tone: "idle" };
     if (run.lines.some(isErrorLine)) return { text: `ended with an error${took}`, tone: "bad" };
-    return { text: `run complete${took}`, tone: "idle" };
+    return { text: `run complete${took}${kept && kept.runId === run.runId ? ` · kept ${kept.name} ${kept.location === "browser" ? "in this browser" : "in the project folder"}` : ""}`, tone: "idle" };
   }
   if (pinned) return { text: "pinned architecture — run it from Research", tone: "idle" };
   return { text: `ready — Train generates ${codeFilename} and runs it here`, tone: "idle" };
@@ -388,9 +467,10 @@ function statusLine(training: TrainingRun, epochs: RunEpoch[], codeFilename: str
 export function Dock(props: DockProps) {
   const { state, onChange, training, problems, pinned, codeFilename } = props;
   const { run } = training;
+  const kept = useKeptModel();
   // Most TF.js runs report each epoch as data; the rest, and every Python run, only print them.
   const epochs = useMemo(() => (run.epochs.length > 0 ? run.epochs : epochsFromLog(run.lines)), [run.epochs, run.lines]);
-  const status = statusLine(training, epochs, codeFilename, pinned);
+  const status = statusLine(training, epochs, codeFilename, pinned, kept, !!props.hub);
 
   const errors = problems.filter((problem) => problem.severity === "error").length;
   const warnings = problems.length - errors;
@@ -443,10 +523,22 @@ export function Dock(props: DockProps) {
             className="absolute inset-x-0 -top-[3px] z-20 h-[6px] cursor-row-resize transition-colors hover:bg-primary/30"
           />
           <div role="tabpanel" aria-label={tabs.find((tab) => tab.id === state.tab)?.label} className="h-full min-h-0 overflow-hidden border-b border-border/70">
-            {state.tab === "run" && <RunPane training={training} epochs={epochs} height={height} canTrain={props.canTrain} onTrain={props.onTrain} codeFilename={codeFilename} />}
-            {state.tab === "resources" && <ResourcesPane nodes={props.nodes} estimate={props.estimate} reachable={props.reachable} selected={props.selected} onSelectNode={props.onSelectNode} />}
+            {state.tab === "run" && <RunPane training={training} epochs={epochs} height={height} canTrain={props.canTrain} onTrain={props.onTrain} codeFilename={codeFilename} kept={kept} hub={!!props.hub} />}
+            {state.tab === "resources" && (
+              <ResourcesPane
+                nodes={props.nodes}
+                estimate={props.estimate}
+                warmStart={props.warmStart}
+                memory={props.memory}
+                memoryBudget={props.memoryBudget}
+                runtimeTarget={props.runtimeTarget}
+                reachable={props.reachable}
+                selected={props.selected}
+                onSelectNode={props.onSelectNode}
+              />
+            )}
             {state.tab === "problems" && <ProblemsPane problems={problems} nodes={props.nodes} canEdit={props.canEdit} onSelectNode={props.onSelectNode} onApplyFix={props.onApplyFix} />}
-            {state.tab === "code" && <CodePane code={props.code} pinned={pinned} empty={props.nodes.length === 0} />}
+            {state.tab === "code" && <CodePane code={props.code} pinned={pinned} empty={props.nodes.length === 0} hub={props.hub} modelName={props.modelName} />}
           </div>
         </div>
       )}

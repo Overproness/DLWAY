@@ -148,8 +148,26 @@ The canvas toolbar has two pointer tools. With **Select** (**V**), dragging on e
 ## Live feedback
 As you edit, DLWΛY infers tensor shapes, counts parameters and checks the graph. The status line at the bottom of the canvas says how many problems there are. The **Problems** tab lists them (a layer with no input, a final layer that does not match the target column, an Input that does not match the dataset's feature columns) and offers a one-click fix where there is one. **Resources** shows every layer's output shape, its parameters and its share of the total, so architecture mistakes surface before you train.
 
+## Memory
+The builder estimates what a training run needs in memory: the parameters, held three times over while training (weights, gradients, optimizer state), and the activations every layer keeps for the backward pass, which grow with the batch size. It is an estimate from the layers' shapes, not a measurement. It is compared with a memory budget. A browser does not report how much memory the GPU has, so the budget starts as an assumption, half of the memory the browser reports for the device, and you can replace it with your GPU's real figure in **Resources**. For an attached kernel there is no budget until you enter one.
+
+When a run needs more than the budget, **Train** first shows where the memory goes and what would lower it: a narrower hidden layer, a smaller batch, a pooling layer before a Flatten. Each suggestion shows the saving this model would get, worked out by trying the change. **Apply & train** makes the ticked changes as one edit you can undo and starts the run; **Train anyway** leaves the model as it is.
+
 ## Training
 Choose a dataset and a runtime in the header and press **Train**. If the graph has a problem a run would trip over, the builder says so first and offers the repair. The run's output appears in the dock under the canvas, with loss and accuracy charted epoch by epoch, and **Stop** ends it. **Training** sets epochs, batch size, early stopping and checkpoints, and says in plain words what the generated code will do with them.
+
+## What a run keeps
+Every model a run trains is kept, in the project folder when one is open and in this browser when none is, and the run records the model graph and dataset it came from. When a run ends, the top of the **Run** tab says what was kept and where, with three ways on: **Fine-tune** opens Fine-Tune with the model chosen, **Deploy** opens Deployment with it chosen, and the pipeline button adds it to a pipeline. From Fine-Tune or Deployment, **Open its design** brings back the graph the model was trained from.
+
+## Transfer learning
+A layer that holds weights can be **frozen**: its **Trainable** setting is off, a lock shows on its card, and its weights stay exactly as they are while the model trains. In a layer's inspector, **Freeze everything above here** freezes it and every layer above it in one step. The parameter count then splits into trainable and frozen, and the memory estimate drops, because frozen weights have no gradient or optimizer state and nothing is learned through a frozen base.
+
+In **Training**, **Start from** begins a run from the weights of a model you already trained. Weights are matched to layers by name: every weighted layer is named after its node in the generated code, so a model trained from a graph matches that graph again however it has been edited. A layer that is new, or whose shape changed, starts fresh. To replace a model's head, delete the old final layers and add new ones. The dialog and the **Resources** tab list which layers take the weights and which start fresh, and the run says the same when it starts. Starting weights work in the browser runtime; a model trained before layers were named has no matching names, so everything starts fresh. In Fine-Tune, **Tune it as a graph** opens a model's design with the model already set as the starting point.
+
+## Hugging Face models
+A pretrained transformer is not a stack of the layers above, so it has blocks of its own, in the **Hugging Face** group and in the **Hugging Face text classifier** template: a **Text input** (the column and the longest text), a **Pretrained model** (search the Hub from its settings), a **LoRA adapter** (rank, alpha, dropout, the layers adapted), a **Task head** (the task and the learning rate) and an **Output** that names the labels. The pretrained model is drawn as a frozen backbone; its cards show its size and what the adapter trains, worked out from the model's own configuration for the architectures where that is exact. The script prints the exact figure when it runs.
+
+These blocks are written as a Python script, not run in the browser: the browser runtime is shown as unavailable for such a graph, and the **Code** tab has the script, its requirements, the rows and a notebook for Colab, to add to the project or download. Editing a block changes the script. The blocks and the ordinary layers are separate families: ordinary layers cannot follow a pretrained model, and a connection that crosses between them is refused with the reason.
 
 ## Exporting code
 The **Code** tab shows the training code as it is regenerated from the graph: TensorFlow.js for the browser runtime, Keras for an attached Jupyter kernel. Click **Generate Code** to record it as a project file you can open in the Code Editor. That file is rewritten whenever the graph changes, so save a copy before editing it by hand. **JSON** exports the graph itself, to keep, share or load back.`,
@@ -202,7 +220,7 @@ Once a dataset is loaded, it becomes available to [PrepFlow](/docs/prepflow), to
         content: `## What PrepFlow is
 PrepFlow turns data cleaning into a graph you can read from left to right: a source, a chain of steps, and an output. It opens from the Data Hub's tools once a dataset is loaded.
 
-On the canvas, the **Select** tool (**V**) draws a selection box when you drag on empty space, so several steps can be moved or deleted together. The **Hand** (**H**) moves the canvas instead, as does holding **Space**.
+On the canvas, the **Select** tool (**V**) draws a selection box when you drag on empty space, so several steps can be moved or deleted together. The **Hand** (**H**) moves the canvas instead, as does holding **Space**. **Ctrl C**, **Ctrl X** and **Ctrl V** copy, cut and paste the selected nodes, in this workflow or into another project's; a copied source is pasted as the same dataset when that project has it.
 
 ## What the steps cover
 - **Cleaning:** dropping duplicates, imputing missing values, handling and winsorizing outliers
@@ -223,7 +241,7 @@ Materialize a flow's output as a new dataset in the [Data Hub](/docs/data-hub), 
         description: "Chain reading data, preparation, training, code and reporting into a pipeline you can rerun, schedule, or trigger when a dataset changes.",
         readTime: "4 min read",
         content: `## Repeatable work
-A pipeline is a set of steps that run in order: read a dataset, apply a PrepFlow graph, train or evaluate a model, run code, write a report. Build it on the canvas or in the outline view, then run all of it or just a part. On the canvas, drag on empty space to select several steps at once (**V**), or switch to the hand (**H**) to move around.
+A pipeline is a set of steps that run in order: read a dataset, apply a PrepFlow graph, train or evaluate a model, run code, write a report. Build it on the canvas or in the outline view, then run all of it or just a part. On the canvas, drag on empty space to select several steps at once (**V**), or switch to the hand (**H**) to move around. **Ctrl C**, **Ctrl X** and **Ctrl V** copy, cut and paste the selected steps as pipeline-file text, so they can go into another pipeline or another project.
 
 ## Schedules and triggers
 A pipeline can run on a schedule or whenever one of its input datasets changes. Runs happen in your browser, so a scheduled pipeline runs while the Studio is open in a tab.
@@ -277,17 +295,20 @@ In-browser training uses TensorFlow.js on your own GPU through WebGPU, falling b
       {
         slug: "fine-tuning",
         title: "Fine-Tuning",
-        description: "Browse Hugging Face models from DLWAY, bind a dataset, and generate a fine-tuning script or train a small model in the browser.",
-        readTime: "3 min read",
-        content: `## Start from a pretrained model
-Fine-Tune lets you search the Hugging Face Hub, inspect a model, and choose it as a starting point.
+        description: "Continue training a model you built, or write a LoRA script for a Hugging Face model, and see whether the tuned model beats the one you started from.",
+        readTime: "4 min read",
+        content: `## Start from a model
+Fine-Tune lists the models you have trained. Every model a run produces is kept in the project automatically, in the project folder when one is open and in the browser otherwise, so there is nothing to export first. You can also search the Hugging Face Hub; the search works without signing in.
 
-## Two ways to train
-- **In the browser:** small models train on a live dashboard without leaving the tab
-- **As a script:** DLWΛY generates a PyTorch training script for the chosen model and dataset, ready to run on a machine with a GPU or on an attached Jupyter kernel
+## Two ways to tune
+- **A model you trained:** it is tuned in the browser, on your own GPU, with a live view of every epoch. DLWΛY holds out validation rows (an even share of every class, or the table's own train / val column), stops when the validation loss stops improving, and keeps the best epoch rather than the last. The result is a new model; the one you started from is never changed.
+- **A Hugging Face model:** DLWΛY writes a LoRA fine-tuning script, with its requirements and your dataset, as a script or a Jupyter notebook for Colab. It adapts the attention layers of the model's own architecture, pads each batch to its longest text, and reports accuracy and macro-F1 every epoch. DLWΛY does not run it, and no model comes back to the project. **Open as a graph** draws the same fine-tune in the [Model Builder](/docs/model-builder) as blocks (a pretrained model, an adapter and a head), where editing a block changes the script.
+
+## Did it help?
+A finished run sets the tuned model against the base model on the same validation rows: loss, accuracy, and a confusion matrix of the classes. Use the tuned model in [Deployment](/docs/deployment) from the same screen, or tune it again with different settings.
 
 ## Bring your data
-Fine-Tune uses the datasets already in your [Data Hub](/docs/data-hub).`,
+Fine-Tune uses the datasets already in your [Data Hub](/docs/data-hub). A table too large to keep in memory is read when you choose it, up to 200,000 rows; take a sample in PrepFlow or a pipeline for more. The same engine runs the Fine-tune step of a [pipeline](/docs/pipelines), so the same model and data give the same result from either.`,
       },
       {
         slug: "deployment",

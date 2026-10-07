@@ -84,6 +84,7 @@ export const CATEGORIES = [
   "Loss",
   "Optimizer",
   "Classical ML",
+  "Hugging Face",
   "Utility",
 ] as const;
 
@@ -104,6 +105,7 @@ const catColor: Record<string, string> = {
   "Loss":                   "border-red-500/50 bg-red-500/10 text-red-400",
   "Optimizer":              "border-emerald-500/50 bg-emerald-500/10 text-emerald-400",
   "Classical ML":           "border-teal-500/50 bg-teal-500/10 text-teal-400",
+  "Hugging Face":           "border-yellow-500/50 bg-yellow-500/10 text-yellow-400",
   "Utility":                "border-stone-500/50 bg-stone-400/10 text-stone-400",
 };
 
@@ -596,6 +598,34 @@ export const LAYER_REGISTRY: LayerDef[] = [
     { key: "bandwidth", label: "Bandwidth (Parzen only)", type: "number", default: 1, min: 0.01, max: 50, step: 0.01 },
   ], "Density estimation — parametric Gaussian fit (per-feature mean/variance, assumes feature independence) or non-parametric Parzen window (Gaussian KDE), with percentile-based anomaly flagging. Unsupervised; a trailing label column, if present, is used only for a post-hoc anomaly precision/recall report."),
 
+  // Hugging Face — a pretrained transformer is not a stack of the layers above, so it has blocks of its
+  // own. A graph of them is written as a Python fine-tuning script (hubGraph.ts), never run in the browser.
+  def("hf_text", "Text input", "Hugging Face", "📝", 0, 1, [
+    { key: "column", label: "Text column", type: "string", default: "", description: "The column of the dataset that holds the text." },
+    { key: "maxTokens", label: "Maximum tokens", type: "number", default: 0, min: 0, max: 8192, description: "Longer texts are cut here. 0 sizes it to fit about 95% of the texts." },
+  ], "A column of text, tokenized for a pretrained model"),
+
+  def("hf_pretrained", "Pretrained model", "Hugging Face", "🤗", 1, 1, [
+    { key: "modelId", label: "Hub model", type: "string", default: "", description: "A model id from the Hugging Face Hub. Its weights stay frozen; the adapter is what is tuned." },
+  ], "A model from the Hugging Face Hub, kept frozen while an adapter is tuned"),
+
+  def("hf_lora", "LoRA adapter", "Hugging Face", "◧", 1, 1, [
+    { key: "r", label: "Rank (r)", type: "number", default: 8, min: 1, max: 256, description: "Higher ranks can learn more and train more parameters." },
+    { key: "alpha", label: "Alpha", type: "number", default: 16, min: 1, max: 1024 },
+    { key: "dropout", label: "Dropout", type: "slider", default: 0.05, min: 0, max: 0.5, step: 0.01 },
+    { key: "targetModules", label: "Target modules", type: "string", default: "", description: "The layers to adapt, separated by commas. Empty uses the attention layers of the model's architecture." },
+  ], "Low-rank adapters on a pretrained model's attention layers: the only weights that are trained, besides the task head"),
+
+  def("hf_head", "Task head", "Hugging Face", "◎", 1, 1, [
+    { key: "task", label: "Task", type: "select", default: "text-classification", options: [
+      { value: "text-classification", label: "Text classification" },
+      { value: "text-generation", label: "Text generation (instruction tuning)" },
+      { value: "summarization", label: "Summarization" },
+      { value: "translation", label: "Translation" },
+    ] },
+    { key: "learningRate", label: "Learning rate", type: "number", default: 0.0002, min: 0.000001, max: 1, step: 0.00001 },
+  ], "What the model is tuned to do, and how fast. A classifier's classes come from the Output layer's target column"),
+
   // Utility
   def("comment", "Comment", "Utility", "💬", 0, 0, [
     { key: "text", label: "Text", type: "string", default: "Add note here..." },
@@ -606,6 +636,33 @@ export const LAYER_REGISTRY: LayerDef[] = [
     { key: "height", label: "Height", type: "number", default: 300, min: 100, max: 2000 },
   ], "Visual grouping box"),
 ];
+
+// ─── Frozen layers ───────────────────────────────────────────
+// A layer with weights of its own can be frozen: its weights stay as they are while the model trains.
+// That is what makes a model's earlier layers a fixed base to build on — transfer learning — and it is
+// a setting of the layer, so it is drawn on the card and kept with the graph.
+export const WEIGHTED_LAYER_TYPES: ReadonlySet<string> = new Set([
+  "dense", "embedding",
+  "conv1d", "conv2d", "conv3d", "conv1d_transpose", "conv2d_transpose", "depthwise_conv2d", "separable_conv2d",
+  "lstm", "gru", "simple_rnn", "batch_norm", "layer_norm",
+]);
+
+export const TRAINABLE_FIELD: FieldDef = {
+  key: "trainable",
+  label: "Trainable",
+  type: "select",
+  default: "true",
+  options: [{ value: "true", label: "Yes" }, { value: "false", label: "No" }],
+  description: "Off freezes the layer: its weights are kept as they are while the model trains.",
+};
+for (const layer of LAYER_REGISTRY) {
+  if (WEIGHTED_LAYER_TYPES.has(layer.type)) layer.fields.push(TRAINABLE_FIELD);
+}
+
+/** Whether a layer is frozen. A layer whose setting was never made — a graph from before the setting — trains. */
+export function isFrozen(node: { type: string; config: Record<string, string | number> }): boolean {
+  return WEIGHTED_LAYER_TYPES.has(node.type) && String(node.config.trainable) === "false";
+}
 
 export function getLayerDef(type: string): LayerDef | undefined {
   return LAYER_REGISTRY.find(l => l.type === type);

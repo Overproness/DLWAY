@@ -36,6 +36,8 @@ import {
 } from "@/lib/project-store";
 import { TEMPLATES } from "@/components/studio/CodeEditor";
 import { confirmLeaveProject } from "@/lib/pipelines/runtime/projectSwitchGuard";
+import { requestProject } from "@/lib/studio/projectRequests";
+import { requestRunner } from "@/lib/studio/runConsole";
 
 function assetSummary(project: StudioProject | null) {
   const assets = Object.values(project?.assets || {}).filter((a) => a.status !== "archived");
@@ -64,6 +66,12 @@ export function ProjectsView({
   const refresh = useCallback(() => {
     setProjects(loadSavedProjects());
     setActiveId(getActiveProjectId());
+  }, []);
+
+  // The Code editor is what creates and opens projects. Have it loaded before one is asked for, so
+  // a new project's folder prompt opens on the very click that asked.
+  useEffect(() => {
+    requestRunner();
   }, []);
 
   useEffect(() => {
@@ -96,9 +104,7 @@ export function ProjectsView({
 
   const openProject = async (id: string) => {
     if (!(await mayLeaveForProject(id))) return;
-    window.dispatchEvent(
-      new CustomEvent("studio:openProject", { detail: { projectId: id } }),
-    );
+    requestProject({ kind: "open", projectId: id });
     onNavigateToCode();
   };
 
@@ -140,11 +146,7 @@ export function ProjectsView({
   const createFromTemplate = async (key: keyof typeof TEMPLATES) => {
     if (!(await mayLeaveForProject())) return;
     const name = newName.trim() || "my-project";
-    window.dispatchEvent(
-      new CustomEvent("studio:newProjectFromTemplate", {
-        detail: { key, projectName: name },
-      }),
-    );
+    requestProject({ kind: "new", template: key, projectName: name });
     setNewOpen(false);
     setNewName("my-project");
     onNavigateToCode();

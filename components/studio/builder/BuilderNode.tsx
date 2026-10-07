@@ -7,7 +7,7 @@
 
 import { memo } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { AlertTriangle, Database } from "lucide-react";
+import { AlertTriangle, Database, Lock } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatCompact } from "../datahub/ui/format";
 import { getLayerDef } from "./layerRegistry";
@@ -23,6 +23,12 @@ export interface BuilderNodeFlowData extends Record<string, unknown> {
   shape: string | null;
   params: number | null;
   problem: "error" | "warning" | null;
+  /** The layer is frozen: its weights are kept as they are while the model trains. */
+  frozen?: boolean;
+  /** A Hugging Face model whose weights are not trained, drawn with a band: "FROZEN BACKBONE". */
+  band?: string;
+  /** A line under the shape where a layer has no parameter count to show (an adapter's share of its model). */
+  note?: string;
   /** Only set on Input layers, for the dataset preview. */
   dataset?: SharedDataset | null;
   /** Group boxes only. */
@@ -68,11 +74,15 @@ export const LayerNode = memo(function LayerNode({ data, selected }: BuilderNode
     >
       {/* A layer this build does not know still keeps one port each way, so its edges stay drawn. */}
       <Ports type="target" count={def ? def.inputs : 1} />
+      {data.band && (
+        <span className="pointer-events-none absolute -top-[9px] left-3 rounded-[5px] border border-primary/40 bg-background px-1.5 font-mono text-[9px] font-semibold uppercase leading-[16px] tracking-[0.1em] text-primary">{data.band}</span>
+      )}
       <div className="flex items-center gap-2.5 px-2.5 py-2">
         <LayerBadge type={data.nodeType} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <span className="truncate text-[12.5px] font-semibold leading-[1.25]">{data.title}</span>
+            {data.frozen && <Lock aria-label="Frozen" className="h-3 w-3 shrink-0 text-primary" />}
             {data.problem && (
               <AlertTriangle aria-label={data.problem === "error" ? "Has an error" : "Has a warning"} className={cn("h-3 w-3 shrink-0", data.problem === "error" ? "text-hub-danger" : "text-hub-warn")} />
             )}
@@ -83,6 +93,7 @@ export const LayerNode = memo(function LayerNode({ data, selected }: BuilderNode
           <div className="shrink-0 text-right font-mono leading-[1.25]">
             <div className={cn("text-[10.5px]", selected ? "text-primary" : "text-foreground/75")}>{data.shape}</div>
             {!!data.params && <div className="mt-[3px] text-[10px] text-muted-foreground/90">{formatCompact(data.params)}</div>}
+            {!data.params && data.note && <div className="mt-[3px] text-[10px] text-muted-foreground/90">{data.note}</div>}
           </div>
         )}
       </div>

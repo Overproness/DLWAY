@@ -22,6 +22,8 @@ let runPayload = null;
 // When set, dlway.saveModel also posts the serialized model back to the main thread
 // ("model-artifact"), so a caller with no project folder can store it in browser storage.
 let captureModelArtifacts = false;
+// Set once a run has said that checkpoints need a project folder, so it is said once, not every epoch.
+let checkpointNoted = false;
 
 // ── Resource stats reporting ───────────────────────────────────────────────
 function startResourceReporting(id) {
@@ -512,7 +514,10 @@ const dlway = {
   /** Writes a single rolling checkpoint to <project>/checkpoints/<name>/latest.json (overwritten each call). */
   async saveCheckpoint(model, name, epoch, totalEpochs, metrics) {
     if (!checkpointsDirHandle) {
-      self.console.warn(`dlway.saveCheckpoint("${name}") skipped — no project folder open. Open a folder to enable resumable checkpoints.`);
+      if (!checkpointNoted) {
+        checkpointNoted = true;
+        self.console.warn("Checkpoints are written to the project folder, so none are saved while no folder is open. The trained model itself is still kept in this browser.");
+      }
       return null;
     }
     try {
@@ -673,6 +678,7 @@ self.onmessage = async (e) => {
     checkpointsDirHandle = e.data.checkpointsDirHandle || null;
     runPayload = e.data.payload === undefined ? null : e.data.payload;
     captureModelArtifacts = e.data.captureModelArtifacts === true;
+    checkpointNoted = false;
     await runUserCode(code, id, isTypeScript, filename);
   }
 };

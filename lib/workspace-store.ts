@@ -93,6 +93,7 @@ export function onMonacoReady(fn: (m: any) => void): () => void {
 import type { ModelRegistryEntry } from "./ml/modelRegistry";
 import { isBrowserModelPath, listBrowserModels, readBrowserModelArtifact } from "./ml/browserModels";
 import { getActiveProjectId, subscribeProject } from "./project-store";
+import { requestRunner } from "./studio/runConsole";
 
 // The registry every model picker (Deployment, Fine-Tune) reads is the models saved on disk (published
 // by the editor) plus the ones kept in browser storage (read from the project's assets, which this
@@ -120,6 +121,33 @@ export function getSavedModels(): ModelRegistryEntry[] {
   return savedModelsSnapshot;
 }
 
+// Some things only the Code editor can answer: it alone holds the project folder. A view that asks
+// for them (Fine-Tune, Deployment) may be on screen before the editor is — the editor mounts on
+// first need — so each request is remembered here until the editor has taken it, and asking also
+// has the editor mounted (lib/studio/runConsole.ts).
+const pendingEditorRequests = { models: false, handles: false, artifacts: new Set<string>() };
+
+export interface PendingEditorRequests {
+  models: boolean;
+  handles: boolean;
+  artifacts: string[];
+}
+
+/** The requests made while the editor was not listening, handed over once. */
+export function takePendingEditorRequests(): PendingEditorRequests {
+  const taken = { models: pendingEditorRequests.models, handles: pendingEditorRequests.handles, artifacts: [...pendingEditorRequests.artifacts] };
+  pendingEditorRequests.models = false;
+  pendingEditorRequests.handles = false;
+  pendingEditorRequests.artifacts.clear();
+  return taken;
+}
+
+/** Whether anything is showing the saved-models list: the editor republishes it when its folder
+ *  connects after the first answer. */
+export function savedModelsWatched(): boolean {
+  return savedModelsListeners.size > 0;
+}
+
 export function publishSavedModels(models: ModelRegistryEntry[]) {
   diskModelsSnapshot = models;
   mergeSavedModels();
@@ -137,6 +165,9 @@ export function subscribeSavedModels(
     stopWatchingProject = subscribeProject(() => refreshBrowserModels());
     refreshBrowserModels();
   }
+  // A new listener is told what the list is now. Without this, a view that asked for a rescan before
+  // it subscribed (requestSavedModels updates the snapshot, and nobody was listening) never heard.
+  fn(savedModelsSnapshot);
   return () => {
     savedModelsListeners.delete(fn);
     if (savedModelsListeners.size === 0) {
@@ -149,6 +180,8 @@ export function subscribeSavedModels(
 /** Ask the editor (sole disk-access owner) to rescan the project's models/checkpoints on disk. */
 export function requestSavedModels() {
   refreshBrowserModels();
+  pendingEditorRequests.models = true;
+  requestRunner();
   window.dispatchEvent(new CustomEvent("studio:requestSavedModels"));
 }
 
@@ -191,6 +224,8 @@ export function requestModelArtifact(path: string) {
       .then((file) => publishModelArtifact(path, file));
     return;
   }
+  pendingEditorRequests.artifacts.add(path);
+  requestRunner();
   window.dispatchEvent(new CustomEvent("studio:requestModelArtifact", { detail: { path } }));
 }
 // ── Disk handles for a second, independent TF.js run (Fine-Tune view) ──────
@@ -222,5 +257,7 @@ export function subscribeDiskHandles(
 
 /** Ask the editor (sole disk-access owner) for the project's models/checkpoints directory handles. */
 export function requestDiskHandles() {
+  pendingEditorRequests.handles = true;
+  requestRunner();
   window.dispatchEvent(new CustomEvent("studio:requestDiskHandles"));
 }

@@ -8,7 +8,7 @@ import { getAsset } from "@/lib/project-store";
 import { stableStringify } from "@/lib/stableStringify";
 import { currentGraph } from "../definitions/currentGraph";
 import { definitionStatus } from "../definitions/revisionStore";
-import type { PipelineDefinition, PipelineEdge, PipelineParameter } from "../types";
+import type { PipelineDefinition, PipelineEdge, PipelineNode, PipelineParameter } from "../types";
 
 export const PIPELINE_EXPORT_FORMAT = "dlway-pipeline";
 export const PIPELINE_EXPORT_VERSION = 1;
@@ -83,10 +83,17 @@ function findReferences(projectId: string, step: string, value: unknown, path: s
 
 export type ExportResult = { ok: true; file: PipelineExportFile } | { ok: false; message: string };
 
-export async function buildPipelineExport(projectId: string, definition: PipelineDefinition, now = new Date()): Promise<ExportResult> {
-  const graph = await currentGraph(definition);
-  if (!graph) return { ok: false, message: "This pipeline has nothing saved yet, so there is nothing to export." };
+/** The steps and wires an export is made from. */
+export interface ExportGraph {
+  nodes: PipelineNode[];
+  edges: PipelineEdge[];
+  parameters: PipelineParameter[];
+  layout: Record<string, { x: number; y: number }>;
+}
 
+/** The export file for a graph as it is given, with nothing looked up: what `buildPipelineExport` writes for a saved pipeline, and what
+ *  a copy puts on the clipboard for the steps that were selected (clipboard.ts). */
+export function exportFileOf(projectId: string, pipeline: PipelineExportFile["pipeline"], graph: ExportGraph, now = new Date()): PipelineExportFile {
   const references: ExportReference[] = [];
   const nodes = graph.nodes.map((node) => {
     const config = scrubConfig(node.config, node.operationId);
@@ -103,28 +110,33 @@ export async function buildPipelineExport(projectId: string, definition: Pipelin
   });
   references.sort((a, b) => (a.step + a.field < b.step + b.field ? -1 : 1));
 
-  const unpublished = definitionStatus(definition) === "unpublished-changes";
   return {
-    ok: true,
-    file: {
-      format: PIPELINE_EXPORT_FORMAT,
-      formatVersion: PIPELINE_EXPORT_VERSION,
-      exportedAt: now.toISOString(),
-      contents: "definition-only",
-      pipeline: {
-        name: definition.name,
-        showing: graph.source,
-        ...(graph.revisionNumber !== undefined ? { publishedRevision: graph.revisionNumber } : {}),
-        ...(unpublished ? { hasUnpublishedChanges: true } : {}),
-      },
-      nodes,
-      edges: graph.edges,
-      parameters: graph.parameters,
-      layout: graph.layout,
-      references,
-      notice: EXPORT_NOTICE,
-    },
+    format: PIPELINE_EXPORT_FORMAT,
+    formatVersion: PIPELINE_EXPORT_VERSION,
+    exportedAt: now.toISOString(),
+    contents: "definition-only",
+    pipeline,
+    nodes,
+    edges: graph.edges,
+    parameters: graph.parameters,
+    layout: graph.layout,
+    references,
+    notice: EXPORT_NOTICE,
   };
+}
+
+export async function buildPipelineExport(projectId: string, definition: PipelineDefinition, now = new Date()): Promise<ExportResult> {
+  const graph = await currentGraph(definition);
+  if (!graph) return { ok: false, message: "This pipeline has nothing saved yet, so there is nothing to export." };
+
+  const unpublished = definitionStatus(definition) === "unpublished-changes";
+  const pipeline: PipelineExportFile["pipeline"] = {
+    name: definition.name,
+    showing: graph.source,
+    ...(graph.revisionNumber !== undefined ? { publishedRevision: graph.revisionNumber } : {}),
+    ...(unpublished ? { hasUnpublishedChanges: true } : {}),
+  };
+  return { ok: true, file: exportFileOf(projectId, pipeline, graph, now) };
 }
 
 /** The text of the file: sorted keys, indented for reading. */

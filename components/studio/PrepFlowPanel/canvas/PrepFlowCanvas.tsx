@@ -1,14 +1,16 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import {
-  ReactFlow, ReactFlowProvider, Background, Controls, MiniMap, useReactFlow, useKeyPress,
+  ReactFlow, ReactFlowProvider, Background, Controls, MiniMap, useReactFlow, useKeyPress, useStore,
   applyNodeChanges, applyEdgeChanges,
-  type Connection, type NodeChange, type EdgeChange, type NodeTypes, type EdgeTypes, type Edge,
+  type Connection, type NodeChange, type EdgeChange, type NodeTypes, type EdgeTypes, type Edge, type Node,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
+import { toast } from "sonner";
 import { usePrepFlowStore } from "../../../../lib/ml/preprocessing/prepFlowStore";
 import { getTransform } from "../../../../lib/ml/preprocessing/registry";
 import type { NodeResult, PrepFlowNode } from "../../../../lib/ml/preprocessing/graph/types";
+import { copyNodesText, parseClipText, pasteClip } from "../../../../lib/ml/preprocessing/graph/clipboard";
 import { SourceNode } from "./SourceNode";
 import { StepNode } from "./StepNode";
 import { OutputNode } from "./OutputNode";
@@ -17,6 +19,7 @@ import { PALETTE_DRAG_MIME } from "./NodePalette";
 import { DATASET_DRAG_MIME } from "../DatasetBrowserPanel";
 import { canvasToolProps, useCanvasTool, useNarrowSelectionOnClick } from "../../canvas/canvasTool";
 import { CanvasToolPanel } from "../../canvas/CanvasToolSwitch";
+import { useCanvasClipboard } from "../../canvas/useCanvasClipboard";
 
 const nodeTypes: NodeTypes = { source: SourceNode, step: StepNode, output: OutputNode };
 // Registered under "default" — every edge PrepFlowCanvas creates (onConnect above) omits `type`,
@@ -55,8 +58,9 @@ function CanvasInner({ onOpenNodeConfig }: PrepFlowCanvasProps) {
   const setNodePosition = usePrepFlowStore((s) => s.setNodePosition);
   const setEdges = usePrepFlowStore((s) => s.setEdges);
   const connectEdge = usePrepFlowStore((s) => s.connectEdge);
-  const removeEdge = usePrepFlowStore((s) => s.removeEdge);
-  const removeNode = usePrepFlowStore((s) => s.removeNode);
+  const removeElements = usePrepFlowStore((s) => s.removeElements);
+  const pasteNodes = usePrepFlowStore((s) => s.pasteNodes);
+  const availableDatasets = usePrepFlowStore((s) => s.availableDatasets);
   const setSelectedNode = usePrepFlowStore((s) => s.setSelectedNode);
   const selectedNodeId = usePrepFlowStore((s) => s.selectedNodeId);
   const nodeResults = usePrepFlowStore((s) => s.nodeResults);
@@ -69,6 +73,9 @@ function CanvasInner({ onOpenNodeConfig }: PrepFlowCanvasProps) {
   const narrowSelection = useNarrowSelectionOnClick();
   const lastCenteredRef = useRef<string | null>(null);
   const isDraggingRef = useRef(false);
+  // The nodes a paste put down, to be selected once the store has handed them back.
+  const pasteSelectionRef = useRef<ReadonlySet<string> | null>(null);
+  const canvasElement = useStore((s) => s.domNode);
 
   const storeNodes = graph?.nodes ?? EMPTY_NODES;
   const edges = graph?.edges ?? EMPTY_EDGES;
@@ -89,11 +96,14 @@ function CanvasInner({ onOpenNodeConfig }: PrepFlowCanvasProps) {
   const [localNodes, setLocalNodes] = useState<PrepFlowNode[]>(storeNodes);
   useEffect(() => {
     if (isDraggingRef.current) return;
+    const pasted = pasteSelectionRef.current;
+    pasteSelectionRef.current = null;
     setLocalNodes((prev) => {
       const kept = new Map(prev.map((n) => [n.id, n]));
       return storeNodes.map((node) => {
         const before = kept.get(node.id);
-        return before && (before.selected || before.measured) ? ({ ...node, selected: before.selected, measured: before.measured } as PrepFlowNode) : node;
+        const selected = pasted ? pasted.has(node.id) : before?.selected;
+        return selected || before?.measured ? ({ ...node, selected, measured: before?.measured } as PrepFlowNode) : node;
       });
     });
   }, [storeNodes]);
@@ -120,6 +130,7 @@ function CanvasInner({ onOpenNodeConfig }: PrepFlowCanvasProps) {
     fitView({ nodes: [{ id: selectedNodeId }], duration: 300, maxZoom: 1.2 });
   }, [selectedNodeId, localNodes, fitView]);
 
+  // Removal arrives through onDelete below, as one step for everything the key press deletes.
   const onNodesChange = useCallback((changes: NodeChange[]) => {
     setLocalNodes((prev) => applyNodeChanges(changes.filter((c) => c.type !== "remove"), prev) as PrepFlowNode[]);
     for (const change of changes) {
@@ -127,20 +138,76 @@ function CanvasInner({ onOpenNodeConfig }: PrepFlowCanvasProps) {
         if (change.dragging) { isDraggingRef.current = true; continue; }
         isDraggingRef.current = false;
         setNodePosition(change.id, change.position);
-      } else if (change.type === "remove") {
-        const node = localNodes.find((n) => n.id === change.id);
-        if (node && node.data.kind !== "source") removeNode(change.id);
       }
     }
-  }, [localNodes, removeNode, setNodePosition]);
+  }, [setNodePosition]);
 
   const onEdgesChange = useCallback((changes: EdgeChange[]) => {
-    for (const change of changes) {
-      if (change.type === "remove") removeEdge(change.id);
-    }
     const remaining = changes.filter((c) => c.type !== "remove");
     if (remaining.length) setEdges(applyEdgeChanges(remaining, edges));
-  }, [edges, setEdges, removeEdge]);
+  }, [edges, setEdges]);
+
+  // Delete or Backspace on a selection: the nodes, the wires that were selected, and the wires of
+  // the nodes that go — one undo step. Source nodes stay (the store refuses them).
+  const onDelete = useCallback(({ nodes: goneNodes, edges: goneEdges }: { nodes: Node[]; edges: Edge[] }) => {
+    const kept = new Set(goneNodes.filter((n) => (n as PrepFlowNode).data.kind === "source").map((n) => n.id));
+    const wires = goneEdges.filter((e) => e.selected || !kept.has(e.source)).map((e) => e.id);
+    removeElements(goneNodes.map((n) => n.id), wires);
+  }, [removeElements]);
+
+  // ── Copy, cut and paste (lib/ml/preprocessing/graph/clipboard.ts) ───────────────────────────
+  const copySelected = (cut: boolean): string | null => {
+    const ids = new Set(localNodes.filter((n) => n.selected).map((n) => n.id));
+    const text = copyNodesText(localNodes, edges, ids);
+    if (text === null) return null;
+    if (cut) removeElements([...ids], []);
+    toast.success(`${cut ? "Cut" : "Copied"} ${ids.size} node${ids.size === 1 ? "" : "s"} — paste here or in another project.`);
+    return text;
+  };
+  useCanvasClipboard(canvasElement, {
+    copy: () => copySelected(false),
+    cut: () => copySelected(true),
+    paste: (text, at) => {
+      const parsed = parseClipText(text);
+      if (!parsed.ok) {
+        toast.error(`Nothing was pasted. ${parsed.error}`);
+        return;
+      }
+      const rect = canvasElement?.getBoundingClientRect();
+      if (!rect) return;
+      const from = screenToFlowPosition({ x: rect.left + 24, y: rect.top + 56 });
+      const to = screenToFlowPosition({ x: rect.right - 24, y: rect.bottom - 24 });
+      const result = pasteClip(
+        parsed.clip,
+        {
+          nodes: localNodes,
+          attachedDatasetIds,
+          datasetNames: new Map(availableDatasets.map((d) => [d.id, d.name])),
+          knownTransform: (id) => !!getTransform(id),
+        },
+        {
+          center: screenToFlowPosition(at ?? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }),
+          within: { left: from.x, top: from.y, right: to.x, bottom: to.y },
+          newId: () => crypto.randomUUID(),
+        },
+      );
+      const notes = [
+        result.missingDatasets.length > 0 ? `this project has no dataset ${result.missingDatasets.map((name) => `“${name}”`).join(", ")}` : "",
+        result.unknownSteps.length > 0 ? `unknown step kind${result.unknownSteps.length === 1 ? "" : "s"}: ${result.unknownSteps.join(", ")}` : "",
+      ].filter(Boolean);
+      const added = result.nodes.length + result.attach.length;
+      if (added === 0 && result.edges.length === 0) {
+        toast.error(notes.length > 0 ? `Nothing was pasted — ${notes.join("; ")}.` : "Nothing was pasted — what was copied is already on this canvas.");
+        return;
+      }
+      pasteSelectionRef.current = new Set(result.placed);
+      for (const source of result.attach) attachDataset(source.datasetId, source.datasetName, source.position);
+      pasteNodes(result.nodes, result.edges);
+      const summary = `Pasted ${added} node${added === 1 ? "" : "s"}`;
+      if (notes.length > 0) toast.warning(`${summary}. Left out: ${notes.join("; ")}.`);
+      else toast.success(`${summary}.`);
+    },
+  });
 
   const onConnect = useCallback((connection: Connection) => {
     if (!connection.source || !connection.target) return;
@@ -243,6 +310,7 @@ function CanvasInner({ onOpenNodeConfig }: PrepFlowCanvasProps) {
       onNodesChange={onNodesChange}
       onEdgesChange={onEdgesChange}
       onConnect={onConnect}
+      onDelete={onDelete}
       onNodeClick={(event, node) => {
         narrowSelection(event, node);
         setSelectedNode(node.id);

@@ -212,6 +212,8 @@ export const fineTuneModelAdapterConfigSchema = z.object({
   learningRate: z.number().gt(0).max(1),
   /** 0 keeps every layer trainable; N trains only the last N layers and freezes the rest (transfer learning). */
   trainableLayers: z.number().int().min(0).max(100),
+  /** Stop when the validation loss has not improved for this many epochs (0: never). Absent: the Fine-Tune screen's default. */
+  earlyStopPatience: z.number().int().min(0).max(50).optional(),
   /** The column to fit against; a model that records its own target needs none. */
   targetColumn: z.string().trim().min(1).optional(),
   modelName: z.string().trim().min(1).max(80).optional(),
