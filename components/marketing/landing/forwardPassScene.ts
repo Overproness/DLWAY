@@ -14,6 +14,7 @@
    ------------------------------------------------------------------ */
 
 import * as THREE from "three";
+import { frameSubject, mixFraming, UNFRAMED, type Framing, type ProjectedSubject, type SceneLayout } from "./sceneFraming";
 
 type OpacityKey = "dust" | "edge" | "frame" | "halo" | "pulse" | "ring" | "orbit";
 
@@ -82,6 +83,10 @@ const STATION_Z = [14, -18, -62, -96, -172, -206, -246];
 const STATION_X = [-1.6, -1.8, 2.0, -2.0, 2.2, -1.6, 0];
 const STATION_Y = [0.3, -0.5, 0.6, -0.6, 0.5, -0.3, 0];
 export const EXIT_STAGE = STATION_Z.length - 1;
+/** The camera looks this far down the corridor, turned toward its centre line by this much of its offset from it. */
+const LOOK_AHEAD = 26;
+const LOOK_FOLLOW = 0.3;
+const FOV = 46;
 
 const LAYER_Z = [-100, -113, -126, -139, -150, -160];
 const LAYER_GRID: [number, number][] = [[7, 5], [8, 6], [8, 6], [7, 5], [5, 4], [3, 3]];
@@ -92,6 +97,20 @@ const CORE_Z = -186;
 const HUB_Z = -212;
 const ENDPOINT_Z = -226;
 const SEED = 20260819;
+
+/* What each chapter's copy has to leave clear: the dense or bright part of its stop, as a
+   camera-facing ellipse (centre, half-width and half-height in world units). Thin lines, dust
+   and the nodes the camera is flying past may still cross the copy, as they do on a wide screen. */
+const SUBJECTS: { at: [number, number, number]; rx: number; ry: number }[] = [
+  { at: [0, 0, 2], rx: 4, ry: 4 }, // the portal's mouth
+  { at: [0, 0, -56], rx: 9.3, ry: 5.3 }, // the lattice ahead
+  { at: [0, 0, LAYER_Z[0]], rx: 6.6, ry: 4.7 }, // the network, seen through the lattice
+  { at: [0, 0, LAYER_Z[1]], rx: 5.8, ry: 3.9 }, // its second layer, just past the first
+  { at: [0, 0, CORE_Z], rx: 4.6, ry: 4.6 }, // the training core inside its rings
+  { at: [0, 0, HUB_Z], rx: 0.9, ry: 0.9 }, // the trained model at the hub
+];
+/** How much of the flight between two stations keeps each station's framing before easing to the next. */
+const FRAMING_HOLD = 0.15;
 
 /* Render cost here is almost all pixels: a full-viewport canvas of translucent sprites. On a
    high-density screen that is four times the work of a standard one, and where the browser
@@ -135,6 +154,8 @@ interface Segment {
 export interface ForwardPassScene {
   setTheme(dark: boolean): void;
   resize(width: number, height: number): void;
+  /** Frames each chapter's stop clear of its copy; null frames every stop as on a wide screen. */
+  setLayout(layout: SceneLayout | null): void;
   /** Draws one frame. `animate: false` holds every idle animation still (reduced motion). */
   frame(stage: number, dt: number, pointer: { x: number; y: number }, animate: boolean): void;
   dispose(): void;
@@ -217,7 +238,7 @@ export function createForwardPassScene(container: HTMLElement, dark: boolean): F
   container.appendChild(canvas);
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(46, 1, 0.1, 260);
+  const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 260);
   scene.fog = new THREE.Fog(0x000000, 14, 84);
   const fog = scene.fog as THREE.Fog;
 
@@ -240,10 +261,18 @@ export function createForwardPassScene(container: HTMLElement, dark: boolean): F
   const repaints: (() => void)[] = [];
   const nodeMaterials: THREE.MeshStandardMaterial[] = [];
   const disposables: { dispose(): void }[] = [];
+  /* Sprite sizes are scaled by distance alone, not by the projection, so a framing that zooms
+     the view out (frameView) has to shrink them by hand. */
+  const sprites: { mat: THREE.PointsMaterial; size: number }[] = [];
 
   function track<T extends { dispose(): void }>(resource: T): T {
     disposables.push(resource);
     return resource;
+  }
+
+  function sprite(mat: THREE.PointsMaterial): THREE.PointsMaterial {
+    sprites.push({ mat, size: mat.size });
+    return mat;
   }
 
   function themeMat<T extends THREE.Material>(mat: T, key: OpacityKey, additive = true): T {
@@ -271,9 +300,11 @@ export function createForwardPassScene(container: HTMLElement, dark: boolean): F
     const colAttr = new THREE.BufferAttribute(col, 3);
     geo.setAttribute("color", colAttr);
 
-    const mat = themeMat(
-      new THREE.PointsMaterial({ size, map: GLOW, vertexColors: true, transparent: true, depthWrite: false, sizeAttenuation: true }),
-      key,
+    const mat = sprite(
+      themeMat(
+        new THREE.PointsMaterial({ size, map: GLOW, vertexColors: true, transparent: true, depthWrite: false, sizeAttenuation: true }),
+        key,
+      ),
     );
     repaints.push(() => {
       items.forEach((item, i) => {
@@ -558,7 +589,9 @@ export function createForwardPassScene(container: HTMLElement, dark: boolean): F
   }
   const orbit = buildPoints(orbitItems, 0.42, "orbit", coreGroup);
 
-  const haloMat = themeMat(new THREE.PointsMaterial({ size: 6, map: GLOW, transparent: true, depthWrite: false, sizeAttenuation: true }), "halo");
+  const haloMat = sprite(
+    themeMat(new THREE.PointsMaterial({ size: 6, map: GLOW, transparent: true, depthWrite: false, sizeAttenuation: true }), "halo"),
+  );
   repaints.push(() => {
     haloMat.color.copy(rampColor(0.5, 0));
   });
@@ -609,8 +642,10 @@ export function createForwardPassScene(container: HTMLElement, dark: boolean): F
   const pulseGeo = track(new THREE.BufferGeometry());
   pulseGeo.setAttribute("position", new THREE.BufferAttribute(pulsePos, 3));
   pulseGeo.setAttribute("color", new THREE.BufferAttribute(pulseCol, 3));
-  const pulseMat = track(
-    new THREE.PointsMaterial({ size: 0.6, map: GLOW, vertexColors: true, transparent: true, opacity: 0, depthWrite: false, sizeAttenuation: true }),
+  const pulseMat = sprite(
+    track(
+      new THREE.PointsMaterial({ size: 0.6, map: GLOW, vertexColors: true, transparent: true, opacity: 0, depthWrite: false, sizeAttenuation: true }),
+    ),
   );
   scene.add(new THREE.Points(pulseGeo, pulseMat));
   const pulses = Array.from({ length: PULSE_COUNT }, () => ({
@@ -666,6 +701,11 @@ export function createForwardPassScene(container: HTMLElement, dark: boolean): F
 
   let clock = 0;
 
+  function aim(cam: THREE.PerspectiveCamera, x: number, y: number, z: number) {
+    cam.position.set(x, y, z);
+    cam.lookAt(x * LOOK_FOLLOW, y * LOOK_FOLLOW, z - LOOK_AHEAD);
+  }
+
   function placeCamera(stage: number, pointer: { x: number; y: number }, animate: boolean) {
     const s = clamp(stage, 0, EXIT_STAGE);
     const i = Math.min(Math.floor(s), EXIT_STAGE - 1);
@@ -673,13 +713,59 @@ export function createForwardPassScene(container: HTMLElement, dark: boolean): F
     // A slow sway keeps a parked camera from reading as a frozen frame.
     const swayX = animate ? Math.sin(clock * 0.21) * 0.18 : 0;
     const swayY = animate ? Math.sin(clock * 0.27 + 1.3) * 0.1 : 0;
-    camera.position.set(
+    aim(
+      camera,
       stationCurve(STATION_X, i, t) + swayX + pointer.x * 0.9,
       stationCurve(STATION_Y, i, t) + swayY + pointer.y * 0.6,
       stationCurve(STATION_Z, i, t),
     );
-    camera.lookAt(camera.position.x * 0.3, camera.position.y * 0.3, camera.position.z - 26);
     camera.rotation.z += pointer.x * 0.025;
+  }
+
+  /* ---------------- framing around the copy (sceneFraming.ts) ---------------- */
+
+  /** One per chapter; the flight out holds the last chapter's. */
+  let framings: Framing[] = SUBJECTS.map(() => UNFRAMED);
+  let shown: Framing | null = null;
+  const probe = new THREE.PerspectiveCamera(FOV, 1, 0.1, 260);
+  const probePoint = new THREE.Vector3();
+  const halfFovTan = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+
+  /** Where the camera, parked at chapter i's station, shows that chapter's subject. */
+  function projectSubject(i: number, width: number, height: number): ProjectedSubject {
+    const subject = SUBJECTS[i];
+    aim(probe, STATION_X[i], STATION_Y[i], STATION_Z[i]);
+    probe.updateMatrixWorld();
+    const p = probePoint.set(...subject.at).applyMatrix4(probe.matrixWorldInverse);
+    const depth = -p.z;
+    const focal = height / 2 / halfFovTan; // px per unit of tangent
+    return {
+      x: width / 2 + (p.x / depth) * focal,
+      y: height / 2 - (p.y / depth) * focal,
+      rx: (subject.rx / depth) * focal,
+      ry: (subject.ry / depth) * focal,
+    };
+  }
+
+  function setLayout(layout: SceneLayout | null) {
+    framings = SUBJECTS.map((_, i) => {
+      const copy = layout?.copy[i];
+      return layout && copy ? frameSubject(projectSubject(i, layout.width, layout.height), copy, layout) : UNFRAMED;
+    });
+    shown = null;
+  }
+
+  function frameView(stage: number) {
+    const s = clamp(stage, 0, EXIT_STAGE);
+    const i = Math.min(Math.floor(s), framings.length - 1);
+    const next = framings[Math.min(i + 1, framings.length - 1)];
+    const f = mixFraming(framings[i], next, smoothstep((s - i - FRAMING_HOLD) / (1 - 2 * FRAMING_HOLD)));
+    if (shown && shown.zoom === f.zoom && shown.x === f.x && shown.y === f.y) return;
+    shown = f;
+    camera.zoom = f.zoom;
+    // A lens shift: the picture slides over without the camera turning.
+    camera.setViewOffset(viewWidth, viewHeight, -f.x * viewWidth, -f.y * viewHeight, viewWidth, viewHeight);
+    for (const entry of sprites) entry.mat.size = entry.size * f.zoom;
   }
 
   let quality = 0;
@@ -758,6 +844,7 @@ export function createForwardPassScene(container: HTMLElement, dark: boolean): F
     }
 
     placeCamera(stage, pointer, animate);
+    frameView(stage);
     renderer.render(scene, camera);
   }
 
@@ -767,6 +854,8 @@ export function createForwardPassScene(container: HTMLElement, dark: boolean): F
     applySize();
     camera.aspect = viewWidth / viewHeight;
     camera.updateProjectionMatrix();
+    // The view offset is in px of the old size.
+    shown = null;
   }
 
   function dispose() {
@@ -776,5 +865,5 @@ export function createForwardPassScene(container: HTMLElement, dark: boolean): F
   }
 
   setTheme(dark);
-  return { setTheme, resize, frame, dispose };
+  return { setTheme, resize, setLayout, frame, dispose };
 }

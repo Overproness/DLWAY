@@ -7,6 +7,7 @@ import { ArrowDown, ArrowRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SnapScroller } from "./snapScroll";
 import type { ForwardPassScene } from "./forwardPassScene";
+import type { SceneLayout } from "./sceneFraming";
 import { Chips, EndpointCard, MetricsCard, PipelineCard, SpecCard, trainingReadout } from "./LandingCards";
 
 /* ------------------------------------------------------------------
@@ -242,10 +243,33 @@ export function ForwardPassLanding() {
       if (reduce) scene?.frame(0, 0, still, false);
     };
 
+    // Where each chapter's copy sits, so the scene can frame that chapter's subject clear of it.
+    // Read from layout offsets: the boxes on screen are being moved about by the cross-fade.
+    // Reduced motion scrolls the copy over a still frame, so there is nothing fixed to frame around.
+    let layout: SceneLayout | null = null;
+    const measureLayout = () => {
+      if (reduce) return;
+      const area = blocks[0]?.offsetParent;
+      if (!(area instanceof HTMLElement)) return;
+      layout = {
+        width: host.clientWidth,
+        height: host.clientHeight,
+        top: area.getBoundingClientRect().top,
+        copy: blocks.map((block) => {
+          const box = (block.offsetParent as HTMLElement).getBoundingClientRect();
+          const left = box.left + block.offsetLeft;
+          const top = box.top + block.offsetTop;
+          return { left, top, right: left + block.offsetWidth, bottom: top + block.offsetHeight };
+        }),
+      };
+      scene?.setLayout(layout);
+    };
+
     import("./forwardPassScene").then(({ createForwardPassScene }) => {
       if (disposed) return;
       scene = createForwardPassScene(host, isDark());
       scene?.resize(host.clientWidth, host.clientHeight);
+      scene?.setLayout(layout);
       drawStill();
     });
 
@@ -265,12 +289,17 @@ export function ForwardPassLanding() {
     const resizeObserver = new ResizeObserver(() => {
       scene?.resize(host.clientWidth, host.clientHeight);
       measurePage();
+      measureLayout();
       drawStill();
     });
     resizeObserver.observe(host);
     const pageObserver = new ResizeObserver(measurePage);
     pageObserver.observe(document.body);
     measurePage();
+    // Copy also reflows on its own, when the web fonts arrive.
+    const copyObserver = new ResizeObserver(measureLayout);
+    for (const block of blocks) copyObserver.observe(block);
+    measureLayout();
 
     const pointer = { x: 0, y: 0, tx: 0, ty: 0 };
     const onPointerMove = (e: PointerEvent) => {
@@ -367,6 +396,7 @@ export function ForwardPassLanding() {
       themeObserver.disconnect();
       resizeObserver.disconnect();
       pageObserver.disconnect();
+      copyObserver.disconnect();
       window.removeEventListener("pointermove", onPointerMove);
       scene?.dispose();
       // Hand styling back to CSS, which matters if the motion preference flips while the page is open.
@@ -424,17 +454,25 @@ export function ForwardPassLanding() {
             className="relative h-svh motion-reduce:h-auto motion-reduce:py-[12vh]"
           >
             <div className="pointer-events-none fixed inset-0 pt-16 motion-reduce:static motion-reduce:pt-0">
+              {/* Beside the scene on landscape screens. On phones and portrait tablets the copy sits
+                  low and the scene frames each subject above it (sceneFraming.ts). */}
               <div
                 className={cn(
-                  "container relative mx-auto flex h-full px-6 motion-reduce:h-auto motion-reduce:items-start motion-reduce:pb-0",
-                  i === 0 ? "items-center" : "items-end pb-[12vh] md:items-center md:pb-0",
-                  chapter.side === "right" && "md:justify-end motion-reduce:justify-start",
+                  "container relative mx-auto flex h-full px-6 pb-[12vh] md:landscape:pb-0 motion-reduce:h-auto motion-reduce:items-start motion-reduce:pb-0",
+                  chapter.side === "right" && "md:landscape:justify-end motion-reduce:justify-start",
                 )}
               >
                 <div
                   data-block
                   className={cn(
-                    "pointer-events-auto max-w-[33rem] will-change-[opacity,transform] motion-reduce:!visible motion-reduce:!transform-none motion-reduce:!opacity-100",
+                    "landing-copy pointer-events-auto max-w-[33rem] will-change-[opacity,transform] motion-reduce:!visible motion-reduce:!transform-none motion-reduce:!opacity-100",
+                    // Low on the screen, or centred beside the scene. Auto margins rather than
+                    // align-items: copy taller than a short screen then starts below the header
+                    // and runs off the bottom, instead of disappearing under the header.
+                    "mt-auto md:landscape:mb-auto",
+                    // Right-hand copy keeps out from under the chapter rail (about 170px of the right
+                    // edge) where the page margin is narrower than that.
+                    chapter.side === "right" && "min-[1080px]:mr-[max(0px,170px_-_50vw_+_50%)]",
                     // Hidden until the scroll driver takes over, so nothing flashes on first paint.
                     i > 0 && "invisible opacity-0",
                   )}
