@@ -96,6 +96,7 @@ import { listSavedModels, readModelArtifact } from "@/lib/ml/modelRegistry";
 import { STOP_RUN_EVENT, beginRun, publishRunConsole, reportRunMetrics, type RunDataset, type RunExtras } from "@/lib/studio/runConsole";
 import { PROJECT_REQUEST_EVENT, takeProjectRequest } from "@/lib/studio/projectRequests";
 import { PROJECT_FOLDER_MISSING_EVENT } from "@/lib/studio/folderWatch";
+import { BROWSER_ONLY_EXPLANATION, NO_FOLDER_SUPPORT_EXPLANATION, canSaveToFolder } from "@/lib/studio/folderSupport";
 import {
   type SavedSession,
   type RecentProject,
@@ -395,10 +396,14 @@ async function train() {
   console.log(\`\\nMemory: \${JSON.stringify(tf.memory())}\`);
 }
 
-// Auto-run when executed directly
-await train();
-
 module.exports = { train };
+
+// Train when this file is the one being run (node src/train.js), but not when another file
+// requires it — index.js requires it and starts training itself. A file that is only required
+// can't use top-level await, which is why this returns the promise instead of awaiting it.
+if (require.main === module) {
+  return train();
+}
 `,
 
   "package.json": `{
@@ -1576,6 +1581,9 @@ export function CodeEditorView({
   // Real directory handle from the File System Access API (null = in-memory project)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rootDirHandleRef = useRef<any>(null);
+  /** "Save to a folder…" for a project that was made without one. A ref so a toast made while the
+   *  project was being created still reaches the current function. */
+  const connectFolderRef = useRef<((projectId: string, name: string) => Promise<void>) | null>(null);
   const [hasDiskAccess, setHasDiskAccess] = useState(false);
   // Guards the "lost disk access" toast to fire once per loss instead of once per failed
   // autosave — a stale/revoked handle fails every subsequent write identically, and without this
@@ -2704,6 +2712,66 @@ export function CodeEditorView({
       }
     }, [handleDiskAccessLost]);
 
+  // ─── Save a browser-only project to a folder ───────────────────────────────
+  // A project made without a folder (the prompt was skipped, or this browser has none) lives in the
+  // browser's storage. This gives it a folder afterwards: the person picks where, a project folder is
+  // made there, every file is written into it, and from then on saves go to disk as well.
+  const connectFolder = useCallback(
+    async (projectId: string, name: string) => {
+      if (!canSaveToFolder()) {
+        toast.info("This browser can't save to a folder", { description: NO_FOLDER_SUPPORT_EXPLANATION });
+        return;
+      }
+      try {
+        const parentDir = await (window as unknown as { showDirectoryPicker(options: { mode: "readwrite" }): Promise<FileSystemDirectoryHandle> }).showDirectoryPicker({ mode: "readwrite" });
+        let projectDir: FileSystemDirectoryHandle | null = null;
+        try {
+          projectDir = await parentDir.getDirectoryHandle(name);
+        } catch {
+          /* not there yet — made below */
+        }
+        if (projectDir) {
+          // Never write into a folder that already has things in it: its files could be overwritten.
+          const first = await (projectDir as unknown as { values(): AsyncIterableIterator<unknown> }).values().next();
+          if (!first.done) {
+            toast.error(`"${name}" already exists in that location`, {
+              description: "It already has files in it, so nothing was written. Choose a different location, or open that folder with the Open Folder button instead.",
+              duration: 12000,
+            });
+            return;
+          }
+        } else {
+          projectDir = await parentDir.getDirectoryHandle(name, { create: true });
+        }
+        rootDirHandleRef.current = projectDir;
+        setHasDiskAccess(true);
+        diskAccessLostWarnedRef.current = false;
+        void putDiskHandle(projectId, projectDir).catch(() => {});
+        const files = syncEditorBuffers();
+        let failed = 0;
+        for (const [path, content] of Object.entries(files)) {
+          if (!(await writeFileToDisk(path, content))) failed++;
+        }
+        setOriginalContents({ ...files });
+        if (failed > 0) {
+          toast.error(`${failed} file${failed === 1 ? "" : "s"} couldn't be written`, { description: "The folder is connected; save the files again to retry." });
+        } else {
+          toast.success(`Saved "${name}" to a folder`, { description: `The project is now in "${projectDir.name}" on your computer, and changes you save are written there.` });
+        }
+      } catch (e: unknown) {
+        if (e instanceof DOMException && e.name === "AbortError") return;
+        toast.error("Couldn't use that folder", { description: e instanceof Error ? e.message : String(e) });
+      }
+    },
+    [syncEditorBuffers, writeFileToDisk, setOriginalContents],
+  );
+  useEffect(() => {
+    connectFolderRef.current = connectFolder;
+    return () => {
+      connectFolderRef.current = null;
+    };
+  }, [connectFolder]);
+
   const openFolder = async () => {
     if (!(await confirmLeaveProject(currentProjectId))) return;
     if ("showDirectoryPicker" in window) {
@@ -2989,6 +3057,14 @@ export function CodeEditorView({
           toast.error(
             "Couldn't access the chosen folder — project will only be saved in the browser.",
           );
+        } else {
+          // Skipping the folder prompt is allowed: the project is made, and kept in this browser.
+          // Say so, and leave the way to a folder one click away.
+          toast.info(`"${pName}" is saved in this browser only`, {
+            description: "You skipped choosing a folder, so there are no files on your computer yet. You can save the project to a folder at any time.",
+            duration: 12000,
+            action: { label: "Choose folder", onClick: () => void connectFolderRef.current?.(projectId, pName) },
+          });
         }
       }
     }
@@ -3386,6 +3462,9 @@ export function CodeEditorView({
       lines.push("  __modules[id](mod, mod.exports, require);");
       lines.push("  return mod.exports;");
       lines.push("}");
+      // The file being run is `require.main`, so `if (require.main === module)` is true there and
+      // false in every module it requires — the usual way to say "only when run directly".
+      lines.push("require.main = typeof module !== 'undefined' ? module : undefined;");
       lines.push("");
 
       for (const [modId, modCode] of resolved) {
@@ -3525,7 +3604,7 @@ export function CodeEditorView({
           const withoutPrompt = last === "$ _" ? prev.slice(0, -1) : prev;
           return [
             ...withoutPrompt,
-            "[info] No project folder open — a trained model is kept in this browser. Checkpoints need a project folder.",
+            "[info] This project isn't saved to a folder, so the trained model is stored in this browser (see Fine-Tune and Deployment). Checkpoints are only written to a project folder.",
           ];
         });
       }
@@ -3578,7 +3657,12 @@ export function CodeEditorView({
             void keepTrainedModel(artifact, { filename, datasetName, module: /^generated_model\./.test(filename) ? "modelBuilder" : "code" }).then((kept) => {
               if (kept) {
                 logActivity(`Kept model "${name}" in this browser`);
-                toast.success(`Model "${name}" kept in this browser`, { description: "It is in Fine-Tune and Deployment. Open a project folder to keep a copy on disk too." });
+                toast.success(`Model "${name}" saved in this browser`, {
+                  description: canSaveToFolder()
+                    ? "Studio keeps it in your browser's storage, and it appears in Fine-Tune and Deployment. It isn't a file on your computer yet — save the project to a folder (Explorer) to get files."
+                    : "Studio keeps it in your browser's storage, and it appears in Fine-Tune and Deployment. This browser can't write files to a folder; export the model from Deployment to download it.",
+                  duration: 10000,
+                });
               } else {
                 toast.error(`Model "${name}" could not be kept — no project is open.`);
               }
@@ -6004,6 +6088,30 @@ except SyntaxError:
               <X className="h-4 w-4" />
             </button>
           </div>
+
+          {projectOpened && (
+            <div className="px-4 pb-2 text-[11px] leading-snug text-muted-foreground" data-testid="project-storage-note">
+              {hasDiskAccess ? (
+                <span>Saving to a folder on your computer.</span>
+              ) : canSaveToFolder() ? (
+                <span>
+                  Saved in this browser only.{" "}
+                  <button
+                    type="button"
+                    className="font-medium text-primary hover:underline"
+                    title={BROWSER_ONLY_EXPLANATION}
+                    onClick={() => currentProjectId && void connectFolder(currentProjectId, projectName)}
+                  >
+                    Save to a folder…
+                  </button>
+                </span>
+              ) : (
+                <span title={BROWSER_ONLY_EXPLANATION}>
+                  Saved in this browser. {NO_FOLDER_SUPPORT_EXPLANATION}
+                </span>
+              )}
+            </div>
+          )}
 
           <ScrollArea className="flex-1 px-1">
             {newRootItemType === "file" && (

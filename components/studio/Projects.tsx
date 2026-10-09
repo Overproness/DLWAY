@@ -35,6 +35,7 @@ import {
 } from "@/lib/project-store";
 import { TEMPLATES } from "@/components/studio/CodeEditor";
 import { plural } from "@/components/studio/datahub/ui/format";
+import { NO_FOLDER_SUPPORT_EXPLANATION, canSaveToFolder } from "@/lib/studio/folderSupport";
 import { labelForAssetType } from "@/lib/dataHub/lineageGraph";
 import { confirmLeaveProject } from "@/lib/pipelines/runtime/projectSwitchGuard";
 import { requestProject } from "@/lib/studio/projectRequests";
@@ -411,6 +412,11 @@ export function ProjectsView({
                 autoFocus
               />
             </div>
+            <p className="rounded-md bg-muted/50 px-3 py-2 text-xs leading-relaxed text-muted-foreground" data-testid="new-project-storage-note">
+              {canSaveToFolder()
+                ? "Picking a template asks where on your computer to save the project. You can cancel that prompt — the project is then kept in this browser only, and you can save it to a folder later from the Explorer."
+                : `${NO_FOLDER_SUPPORT_EXPLANATION} Your project is kept in this browser's storage instead.`}
+            </p>
             <div className="grid grid-cols-2 gap-2.5">
               <button className="flex items-center gap-2.5 p-3 rounded-lg border border-studio-border bg-studio-panel hover:border-primary/50 text-left" onClick={async () => {
                 await createFromTemplate('empty');

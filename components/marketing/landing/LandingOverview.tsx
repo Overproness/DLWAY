@@ -185,7 +185,7 @@ export function LandingOverview() {
             <Link href="/tutorials" className="font-medium text-primary underline-offset-4 hover:underline">
               tutorials
             </Link>
-            . Comparing options? See{" "}
+            . Wondering about cost? See{" "}
             <Link href="/pricing" className="font-medium text-primary underline-offset-4 hover:underline">
               pricing
             </Link>
@@ -230,7 +230,7 @@ export function LandingOverview() {
             Open a tab. <em className="landing-brand-text not-italic">Train a model.</em>
           </h2>
           <p className="mx-auto mt-5 max-w-xl text-[17px] leading-relaxed text-muted-foreground">
-            Free to start, with no credit card and nothing to install.
+            Free, with no credit card and nothing to install.
           </p>
           <div className="mt-8 flex flex-wrap justify-center gap-3">
             <Link
