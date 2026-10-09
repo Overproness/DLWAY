@@ -22,7 +22,6 @@ import {
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Progress } from "@/components/ui/progress";
 import { useAccountStore } from "@/lib/account-store";
 import { signInWithGoogle } from "@/lib/firebase";
 import { PLANS } from "@/lib/plans";
@@ -134,7 +133,7 @@ export function ProfileSection({ account, onOpenSection }: { account: Account; o
   const [signingOut, setSigningOut] = useState(false);
 
   const facts: { label: string; value: ReactNode; section?: string }[] = [
-    { label: "Plan", value: `${account.planName} plan`, section: "plan" },
+    { label: "Cost", value: "Everything is free", section: "plan" },
     { label: "Signs in with", value: PROVIDER_NAMES[account.provider] ?? account.provider },
     {
       label: "Two-factor sign-in",
@@ -259,41 +258,39 @@ export function SecuritySection({ account }: { account: Account }) {
 /* ─── Plan and usage ──────────────────────────────────────────────────────── */
 
 export function PlanSection({ account }: { account: Account }) {
-  const meters: { label: string; icon: LucideIcon; used: number; total: number; unit?: string }[] = [
-    { label: "API calls", icon: Activity, used: account.usage.apiCalls ?? 0, total: account.limits.apiCallsLimit },
-    { label: "Storage", icon: HardDrive, used: account.usage.storageGb ?? 0, total: account.limits.storageGb, unit: "GB" },
-    { label: "Models deployed", icon: Boxes, used: account.usage.modelsDeployed ?? 0, total: account.limits.modelsLimit },
+  // Nothing is capped, so these are plain counts rather than meters against a plan's limits.
+  const stats: { label: string; icon: LucideIcon; value: string }[] = [
+    { label: "API calls", icon: Activity, value: (account.usage.apiCalls ?? 0).toLocaleString() },
+    { label: "Storage", icon: HardDrive, value: `${account.usage.storageGb ?? 0} GB` },
+    { label: "Models deployed", icon: Boxes, value: (account.usage.modelsDeployed ?? 0).toLocaleString() },
   ];
-  const amount = (value: number, unit?: string) => (unit ? `${value} ${unit}` : value.toLocaleString());
 
   return (
     <>
       <Card className="flex items-center justify-between gap-4 p-5">
         <div>
-          <div className="text-xs text-muted-foreground">Current plan</div>
-          <div className="mt-1 font-display text-2xl font-semibold tracking-tight">{account.planName}</div>
+          <div className="text-xs text-muted-foreground">Cost</div>
+          <div className="mt-1 font-display text-2xl font-semibold tracking-tight">Everything is free</div>
+          <p className="mt-1.5 max-w-[52ch] text-xs leading-relaxed text-muted-foreground">
+            There are no paid plans right now. That may change in the future; the pricing page will say so if it does.
+          </p>
         </div>
         <Button asChild variant="outline" size="sm" className="gap-1.5">
           <Link href="/pricing" target="_blank">
-            Compare plans <ArrowUpRight className="h-3.5 w-3.5" />
+            About pricing <ArrowUpRight className="h-3.5 w-3.5" />
           </Link>
         </Button>
       </Card>
 
       <Card className="p-5">
-        <h3 className="text-sm font-semibold">Usage against your plan</h3>
-        <div className="mt-5 space-y-5">
-          {meters.map((meter) => (
-            <div key={meter.label}>
-              <div className="mb-2 flex items-center justify-between text-xs">
-                <span className="flex items-center gap-1.5 text-muted-foreground">
-                  <meter.icon className="h-3.5 w-3.5" /> {meter.label}
-                </span>
-                <span className="font-mono tabular-nums">
-                  {amount(meter.used, meter.unit)} <span className="text-muted-foreground">of {amount(meter.total, meter.unit)}</span>
-                </span>
-              </div>
-              <Progress value={Math.min((meter.used / meter.total) * 100, 100)} className="h-2" />
+        <h3 className="text-sm font-semibold">Your usage</h3>
+        <div className="mt-4 divide-y divide-border">
+          {stats.map((stat) => (
+            <div key={stat.label} className="flex items-center justify-between py-2.5 text-xs">
+              <span className="flex items-center gap-1.5 text-muted-foreground">
+                <stat.icon className="h-3.5 w-3.5" /> {stat.label}
+              </span>
+              <span className="font-mono tabular-nums">{stat.value}</span>
             </div>
           ))}
         </div>

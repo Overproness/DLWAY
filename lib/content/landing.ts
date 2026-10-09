@@ -128,7 +128,7 @@ export const LANDING_FAQ: { question: string; answer: string }[] = [
   },
   {
     question: "Is DLWAY free?",
-    answer: "Yes, there is a free plan and you do not need a credit card to start. Pro and Max plans add higher limits; the pricing page lists what each one includes.",
+    answer: "Yes. Everything in DLWAY is free to use, with no paid plans and no credit card. That may change in the future; if it does, the pricing page will say so. Services you connect, such as an AI provider with your own API key, set their own prices.",
   },
   {
     question: "Is my data uploaded to your servers?",

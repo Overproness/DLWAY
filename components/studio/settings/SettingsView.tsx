@@ -81,7 +81,7 @@ const GROUPS: { label: string; sections: Section[] }[] = [
     sections: [
       { id: "profile", label: "Profile", icon: UserRound, summary: "Who is signed in to DLWΛY in this browser.", account: true },
       { id: "security", label: "Security", icon: ShieldCheck, summary: "Two-factor sign-in and your password.", account: true },
-      { id: "plan", label: "Plan and usage", icon: CreditCard, summary: "What your plan includes and how much of it you have used.", account: true },
+      { id: "plan", label: "Cost and usage", icon: CreditCard, summary: "What DLWΛY costs, and how much you have used.", account: true },
       { id: "connections", label: "Connected accounts", icon: Link2, summary: "Outside accounts linked to this one.", account: true },
     ],
   },
