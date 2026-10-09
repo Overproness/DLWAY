@@ -106,7 +106,7 @@ A coding **agent**, not a bolted-on chat box. Chat mode proxies to an OpenAI-com
 A real git client that runs entirely client-side (`isomorphic-git` on an in-browser filesystem): status, diff, stage, commit, and branches — no server-side git process.
 
 ### Projects, Accounts & Billing
-Durable projects with a tab lock so one project isn't edited from two tabs at once. JWT auth with refresh rotation, GitHub/Google sign-in, TOTP two-factor, and password reset by email. Free / Pro / Max plans via Stripe gate feature limits (see [`lib/plans.ts`](lib/plans.ts)).
+Durable projects with a tab lock so one project isn't edited from two tabs at once. JWT auth with refresh rotation, GitHub/Google sign-in, TOTP two-factor, and password reset by email. Everything is free today and says so on the pricing page; the Stripe checkout and plan-limit code ([`lib/plans.ts`](lib/plans.ts)) is kept for if that changes, and its limits are not enforced.
 
 > The Extensions marketplace exists in the codebase but is currently disabled in the sidebar.
 
@@ -235,7 +235,7 @@ Never commit `.env.local`.
 |---|---|
 | `/` | Landing page (scroll-driven 3D narrative) |
 | `/studio` | The Studio |
-| `/pricing` | Free / Pro / Max plans |
+| `/pricing` | "Everything is free" (may change in the future) |
 | `/docs`, `/tutorials`, `/blog` | Documentation, guides, release notes |
 | `/about`, `/contact`, `/privacy` | Company pages |
 | `/login`, `/signup`, `/forgot-password`, `/reset-password` | Authentication |
