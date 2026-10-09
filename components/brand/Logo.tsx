@@ -31,6 +31,40 @@ export function LogoMark({ className }: { className?: string }) {
   );
 }
 
+/**
+ * The Λ in the wordmark, drawn rather than typeset. Space Grotesk (the display face) has no Greek
+ * glyphs, so a typed "Λ" is borrowed from whatever system font the browser falls back to, which
+ * has a taller cap height than Space Grotesk and sticks out above its neighbours. Space Grotesk's
+ * capitals are 0.7em tall; this is sized to match, and follows the surrounding colour and weight.
+ */
+export function LambdaGlyph({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 66 70"
+      fill="currentColor"
+      xmlns="http://www.w3.org/2000/svg"
+      className={cn("inline-block h-[0.7em] w-[0.66em] mr-[0.08em] align-baseline", className)}
+      aria-hidden="true"
+    >
+      <path d="M0 70L24 0H42L66 70H48L33 26.2L18 70Z" />
+    </svg>
+  );
+}
+
+/** "DLWΛY" with the drawn Λ. Reads as "DLWΛY" to assistive tech. */
+export function Wordmark({ className }: { className?: string }) {
+  return (
+    <span className={className}>
+      <span className="sr-only">DLWΛY</span>
+      <span aria-hidden="true">
+        DLW
+        <LambdaGlyph />
+        Y
+      </span>
+    </span>
+  );
+}
+
 interface LogoProps {
   className?: string;
   markClassName?: string;
@@ -44,14 +78,12 @@ export function Logo({ className, markClassName, wordClassName, markOnly = false
     <span className={cn("inline-flex items-center gap-2.5", className)}>
       <LogoMark className={markClassName} />
       {!markOnly && (
-        <span
+        <Wordmark
           className={cn(
             "font-display text-lg font-bold tracking-[0.08em] text-foreground leading-none",
             wordClassName
           )}
-        >
-          DLWΛY
-        </span>
+        />
       )}
     </span>
   );

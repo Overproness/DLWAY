@@ -81,3 +81,30 @@ describe("transform surface split", () => {
     expect(rename.name).toBe("Rename Column");
   });
 });
+
+describe("transform ribbon layout", () => {
+  it("places every DataHub transform on some tab, so none is unreachable", async () => {
+    const { resolveRibbon, RIBBON_LAYOUT } = await import("../../lib/dataHub/transform/ribbonLayout");
+    const available = Object.values(getDataHubRibbon()).flat();
+    const tabs = resolveRibbon(available);
+    const shown = new Set(tabs.flatMap((tab) => tab.groups.flatMap((group) => group.items.map((t) => t.id))));
+    expect([...shown].sort()).toEqual(available.map((t) => t.id).sort());
+    // Everything is placed by the layout itself, not rescued by the "More" fallback.
+    expect(tabs.flatMap((tab) => tab.groups).some((group) => group.caption === "More")).toBe(false);
+    expect(RIBBON_LAYOUT.length).toBeGreaterThan(1);
+  });
+
+  it("puts a transform the layout doesn't know about in a More group on the last tab", async () => {
+    const { resolveRibbon } = await import("../../lib/dataHub/transform/ribbonLayout");
+    const tabs = resolveRibbon([{ id: "filter-rows" }, { id: "brand-new-transform" }]);
+    const last = tabs[tabs.length - 1];
+    expect(last.groups[last.groups.length - 1]).toEqual({ caption: "More", items: [{ id: "brand-new-transform" }] });
+  });
+
+  it("drops ids that aren't available, and groups left empty", async () => {
+    const { resolveRibbon } = await import("../../lib/dataHub/transform/ribbonLayout");
+    const tabs = resolveRibbon([{ id: "filter-rows" }]);
+    expect(tabs.map((tab) => tab.id)).toEqual(["home"]);
+    expect(tabs[0].groups.map((group) => group.caption)).toEqual(["Reduce rows"]);
+  });
+});

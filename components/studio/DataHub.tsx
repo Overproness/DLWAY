@@ -107,6 +107,7 @@ import {
   type InlineDataSource,
 } from "@/lib/dataHub/types";
 import { dispatchTabularParse } from "@/lib/dataHub/workers/tabularDispatch";
+import { linkDatasetSource } from "@/lib/dataHub/sourceLinks";
 import {
   getActiveProject,
   removeAsset,
@@ -2491,8 +2492,16 @@ export const DataHubView = memo(function DataHubView({
         });
         for (const handle of handles) {
           const file = await handle.getFile();
-          const { loaded } = await addFile(file);
+          const { loaded, id, datasetIds } = await addFile(file);
           if (!loaded) continue;
+          // Remember where the file came from, so Studio can tell when it is deleted from disk
+          // (lib/dataHub/sourceWatch.ts). The dataset is a copy either way; this only lets it notice.
+          const linkedProject = getActiveProject()?.id;
+          if (linkedProject) {
+            for (const datasetId of datasetIds?.length ? datasetIds : [id]) {
+              if (datasetId) void linkDatasetSource(linkedProject, datasetId, handle as unknown as FileSystemFileHandle).catch(() => {});
+            }
+          }
           setSelectedInternalFile(loaded);
           if (loaded.parsed) {
             setHeaders(loaded.parsed.headers);
@@ -2672,7 +2681,7 @@ export const DataHubView = memo(function DataHubView({
       setIsLoading(true);
       const loadedResults: LoadedFile[] = [];
       const mediaBatch: MediaBatchItem[] = [];
-      for (const { file, folderPath } of dropped) {
+      for (const { file, folderPath, handle } of dropped) {
         if (file.name.toLowerCase().endsWith(".dlway")) {
           const imported = await importBundleFile(file);
           if (imported) toast({ title: `Imported ${imported.names.length === 1 ? imported.names[0] : `${imported.names.length} datasets`}`, description: "From the .dlway bundle, with all its versions." });
@@ -2690,8 +2699,15 @@ export const DataHubView = memo(function DataHubView({
           const result = await runMediaImportJob(file, folderPath, fid);
           if (result) mediaBatch.push(result);
         } else {
-          const { loaded } = await addFile(file, folderPath);
+          const { loaded, id, datasetIds } = await addFile(file, folderPath);
           if (loaded) loadedResults.push(loaded);
+          // Remember where a dropped file came from, so deleting it from disk can be noticed (lib/dataHub/sourceWatch.ts).
+          const linkedProject = getActiveProject()?.id;
+          if (loaded && handle && linkedProject) {
+            for (const datasetId of datasetIds?.length ? datasetIds : [id]) {
+              if (datasetId) void linkDatasetSource(linkedProject, datasetId, handle).catch(() => {});
+            }
+          }
         }
       }
       if (mediaBatch.length === 1) {

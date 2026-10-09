@@ -32,6 +32,7 @@ import { linkExistingBlobAsDataset } from "@/lib/dataHub/linkExistingContent";
 import { previewDelimitedFromFile, type DelimitedPreviewResult } from "@/lib/dataHub/parse/previewDelimited";
 import { detectTemplates, type TemplateDetectionResult } from "@/lib/dataHub/structure/detectTemplate";
 import type { DroppedFile } from "@/lib/dataHub/dropEntries";
+import { linkDatasetSource } from "@/lib/dataHub/sourceLinks";
 import type { FolderIngestFile } from "@/lib/dataHub/ingestFolderDataset";
 import { INLINE_THRESHOLD_BYTES, type LoadedFile } from "@/lib/dataHub/types";
 import { cn } from "@/lib/utils";
@@ -69,7 +70,11 @@ interface UploadRow {
   duplicateOf?: DuplicateDatasetMatch;
   errorMessage?: string;
   kaggleRef?: KaggleRef;
+  /** Where the file lives on the person's computer, when the browser gave us a handle to it. */
+  sourceHandle?: FileSystemFileHandle;
 }
+
+type OpenFilePickerWindow = Window & { showOpenFilePicker?: (options?: { multiple?: boolean }) => Promise<FileSystemFileHandle[]> };
 
 const PARSE_PREFS_KEY = "dlway:addDataWizard:parsePrefs";
 
@@ -246,12 +251,16 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
   const updateRow = (key: string, patch: Partial<UploadRow>) => setUploadRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
 
   const uploadFresh = useCallback(
-    async (key: string, file: File, folderPath?: string, parseOverrides?: ParseOverrides, kaggleRef?: KaggleRef) => {
+    async (key: string, file: File, folderPath?: string, parseOverrides?: ParseOverrides, kaggleRef?: KaggleRef, sourceHandle?: FileSystemFileHandle) => {
       updateRow(key, { status: "uploading" });
       const { loaded, id, datasetIds } = await addFile(file, folderPath, parseOverrides);
       if (loaded && id) {
         updateRow(key, { status: "done", datasetId: id });
         const importedIds = datasetIds ?? [id];
+        // The dataset is a copy; remembering where it came from lets Studio notice if the original is
+        // deleted from the computer (lib/dataHub/sourceWatch.ts).
+        const projectId = getActiveProject()?.id;
+        if (sourceHandle && projectId) for (const datasetId of importedIds) void linkDatasetSource(projectId, datasetId, sourceHandle).catch(() => {});
         setCreatedDatasets((prev) => [...prev, ...importedIds.map(datasetId => ({ id: datasetId, name: useDatasetStore.getState().datasets[datasetId]?.name ?? loaded.name }))]);
         if (kaggleRef) {
           await Promise.all(importedIds.map(datasetId => useDatasetStore
@@ -269,7 +278,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
   /** `awaitOptions` pauses a lone delimited file at "review options" so the parse settings shown are
    *  the ones the import uses; multi-file drops upload immediately. */
   const handleAddSingleFile = useCallback(
-    async (file: File, folderPath?: string, awaitOptions = false, kaggleRef?: KaggleRef) => {
+    async (file: File, folderPath?: string, awaitOptions = false, kaggleRef?: KaggleRef, sourceHandle?: FileSystemFileHandle) => {
       const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       if (file.name.toLowerCase().endsWith(".dlway")) {
         setUploadRows((prev) => [...prev, { key, file, name: file.name, size: file.size, kind: "file", status: "uploading" }]);
@@ -282,7 +291,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
         }
         return;
       }
-      setUploadRows((prev) => [...prev, { key, file, name: file.name, size: file.size, kind: "file", folderPath, status: "checking", kaggleRef }]);
+      setUploadRows((prev) => [...prev, { key, file, name: file.name, size: file.size, kind: "file", folderPath, status: "checking", kaggleRef, sourceHandle }]);
       const projectId = getActiveProject()?.id;
       if (!projectId) {
         updateRow(key, { status: "error", errorMessage: "No active project." });
@@ -301,7 +310,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
         updateRow(key, { status: "pending-options" });
         return;
       }
-      await uploadFresh(key, file, folderPath, undefined, kaggleRef);
+      await uploadFresh(key, file, folderPath, undefined, kaggleRef, sourceHandle);
     },
     [uploadFresh, importBundleFile],
   );
@@ -331,11 +340,28 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
       setSource((s) => s ?? "computer");
       setStep(2);
       if (dropped.some((d) => d.folderPath)) void handleFolderDrop(dropped);
-      else if (dropped.length === 1) void handleAddSingleFile(dropped[0].file, undefined, true);
-      else for (const d of dropped) void handleAddSingleFile(d.file);
+      else if (dropped.length === 1) void handleAddSingleFile(dropped[0].file, undefined, true, undefined, dropped[0].handle);
+      else for (const d of dropped) void handleAddSingleFile(d.file, undefined, false, undefined, d.handle);
     },
     [handleFolderDrop, handleAddSingleFile],
   );
+
+  /** "Browse files": the browser's file picker where it has one that hands back handles (Chromium), so a
+   *  file can be tracked after it is imported; otherwise — or if the picker refuses — the plain input. */
+  const browseFiles = useCallback(async () => {
+    const picker = (window as OpenFilePickerWindow).showOpenFilePicker;
+    if (picker) {
+      try {
+        const handles = await picker.call(window, { multiple: true });
+        handleFilesDropped(await Promise.all(handles.map(async (handle) => ({ file: await handle.getFile(), handle }))));
+        return;
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        // A folder the browser won't let a page read, or a picker that is exposed but refused: the input still works.
+      }
+    }
+    filesInputRef.current?.click();
+  }, [handleFilesDropped]);
 
   const handleLinkIt = useCallback(async (row: UploadRow) => {
     const projectId = getActiveProject()?.id;
@@ -497,7 +523,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
 
   const primaryAction = (() => {
     if (step === 2) {
-      if (pendingRow) return { label: "Import with these settings →", disabled: false, run: () => pendingRow.file && void uploadFresh(pendingRow.key, pendingRow.file, pendingRow.folderPath, currentParseOverrides, pendingRow.kaggleRef) };
+      if (pendingRow) return { label: "Import with these settings →", disabled: false, run: () => pendingRow.file && void uploadFresh(pendingRow.key, pendingRow.file, pendingRow.folderPath, currentParseOverrides, pendingRow.kaggleRef, pendingRow.sourceHandle) };
       return {
         label: folderIngestPaths ? "Continue to structure →" : "Continue to confirm →",
         disabled: uploadRows.length === 0 || blocked,
@@ -737,7 +763,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
                   <div className="flex flex-col items-center gap-1.5 rounded-[14px] border border-dashed border-primary/35 bg-gradient-to-b from-primary/[0.05] to-primary/[0.02] p-[30px] text-center">
                     <span className="text-[15px] font-semibold">
                       Drop {uploadRows.length > 0 ? "more " : ""}files or folders <span className="font-normal text-muted-foreground">or</span>{" "}
-                      <button type="button" onClick={() => filesInputRef.current?.click()} className="border-b border-primary/50 text-primary">
+                      <button type="button" onClick={() => void browseFiles()} className="border-b border-primary/50 text-primary">
                         browse files
                       </button>{" "}
                       <span className="font-normal text-muted-foreground">/</span>{" "}
@@ -823,7 +849,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
                             variant="text"
                             size="sm"
                             className="text-muted-foreground"
-                            onClick={() => row.file && void uploadFresh(row.key, row.file, row.folderPath, isDelimitedExt(row.name) ? currentParseOverrides : undefined, row.kaggleRef)}
+                            onClick={() => row.file && void uploadFresh(row.key, row.file, row.folderPath, isDelimitedExt(row.name) ? currentParseOverrides : undefined, row.kaggleRef, row.sourceHandle)}
                           >
                             Keep copy
                           </HubButton>
