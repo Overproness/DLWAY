@@ -22,6 +22,7 @@ import type { Dataset, DatasetVersion, DatasetAsset, DatasetVersionStats, Struct
 import type { DatasetMLSchema } from "../schema/mlSchema";
 import type { DatasetConstraints } from "../schema/constraints";
 import type { DatasetKind } from "../types";
+import { unlinkDatasetSource } from "../sourceLinks";
 import type { DatasetSchema } from "@/lib/ml/preprocessing/columnSchema";
 
 function newId(prefix: string): string {
@@ -124,7 +125,7 @@ interface DatasetStoreState {
   /** Replaces a dataset row as-is (versions untouched) — restoring an archive's current metadata. */
   putDatasetRecord(dataset: Dataset): Promise<void>;
   /** Soft delete — sets deletedAt, touches nothing else. Reversible via restoreDataset(). */
-  trashDataset(id: string): Promise<void>;
+  trashDataset(id: string, reason?: Dataset["deletedReason"]): Promise<void>;
   restoreDataset(id: string): Promise<void>;
   /** Adds `collection` to each dataset's Dataset.tags if not already present — a no-op per
    *  dataset that already carries it. Flat, manually-assigned membership only; there's no nesting
@@ -816,12 +817,12 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
     });
   },
 
-  async trashDataset(id: string) {
+  async trashDataset(id: string, reason?: Dataset["deletedReason"]) {
     const { datasets, projectId } = get();
     const existing = datasets[id];
     if (!existing || existing.deletedAt) return;
     const db = await openStudioDb();
-    const updated: Dataset = { ...existing, deletedAt: Date.now() };
+    const updated: Dataset = { ...existing, deletedAt: Date.now(), deletedReason: reason };
     await idbPut(db, "datasets", updated);
     // Also archives the underlying ProjectAsset — the *same*, already-established mechanism
     // legacyDataRegistryFromProject already filters out (`status !== "archived"`), so trashing
@@ -837,7 +838,10 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
     const existing = datasets[id];
     if (!existing || !existing.deletedAt) return;
     const db = await openStudioDb();
-    const updated: Dataset = { ...existing, deletedAt: undefined };
+    // A dataset restored after its source file went missing is kept as the copy it now is: its
+    // link is dropped so the next check doesn't put it straight back in Trash.
+    if (existing.deletedReason === "source-missing" && projectId) await unlinkDatasetSource(projectId, id).catch(() => {});
+    const updated: Dataset = { ...existing, deletedAt: undefined, deletedReason: undefined };
     await idbPut(db, "datasets", updated);
     const asset = getProjectAsset(id, projectId ?? undefined);
     if (asset) upsertAsset({ ...asset, status: "ready" }, projectId ?? undefined);
@@ -845,9 +849,10 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
   },
 
   async removeDataset(id: string) {
-    const { datasets } = get();
+    const { datasets, projectId } = get();
     if (!datasets[id]) return;
     const db = await openStudioDb();
+    if (projectId) await unlinkDatasetSource(projectId, id).catch(() => {});
 
     const allVersions = await getAllByIndex<DatasetVersion>(db, "versions", "by_dataset", allForId(id));
     const versionIds = allVersions.map((v) => v.id);

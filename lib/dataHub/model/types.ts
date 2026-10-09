@@ -188,6 +188,10 @@ export interface Dataset {
    *  blobs, tree, ProjectAsset) is touched by trashing — only removeDataset() actually deletes
    *  data, and only when called on an already-trashed dataset (see DatasetLibrary.tsx). */
   deletedAt?: number;
+  /** Why the dataset is in Trash when Studio put it there rather than the person: the file it was
+   *  imported from, or its archive bundle on disk, was deleted from their computer
+   *  (lib/dataHub/sourceWatch.ts). Absent for a dataset the person trashed themselves. */
+  deletedReason?: "source-missing" | "archive-missing";
   /** Archived: kept, but out of the library's main views. Unlike Trash, never purged. */
   archivedAt?: number;
   /** Set when an archived dataset's bytes were moved out of browser storage into a bundle in the

@@ -19,50 +19,50 @@ export type DataHubGroup = "column" | "row" | "reduce" | "combine" | "quality";
 export interface DataHubSurfaceEntry {
   transformId: string;
   group: DataHubGroup;
-  /** Ribbon label override; falls back to Transform.name when absent. */
+  /** Ribbon label — short enough for a ribbon button; falls back to Transform.name when absent. */
   label?: string;
   order: number;
 }
 
 export const DATA_HUB_TRANSFORMS: readonly DataHubSurfaceEntry[] = [
   // column
-  { transformId: "rename-column", group: "column", order: 0 },
-  { transformId: "cast-type", group: "column", order: 1 },
-  { transformId: "column-select", group: "column", order: 2 },
-  { transformId: "reorder-columns", group: "column", order: 3 },
-  { transformId: "split-column", group: "column", order: 4 },
-  { transformId: "merge-columns", group: "column", order: 5 },
-  { transformId: "format-column", group: "column", order: 6 },
-  { transformId: "trim-whitespace", group: "column", order: 7 },
-  { transformId: "normalize-case", group: "column", order: 8 },
-  { transformId: "sanitize-column-names", group: "column", order: 9 },
-  { transformId: "derive-column", group: "column", order: 10 },
-  { transformId: "hash-column", group: "column", order: 11 },
+  { transformId: "rename-column", group: "column", label: "Rename", order: 0 },
+  { transformId: "cast-type", group: "column", label: "Data type", order: 1 },
+  { transformId: "column-select", group: "column", label: "Choose columns", order: 2 },
+  { transformId: "reorder-columns", group: "column", label: "Reorder columns", order: 3 },
+  { transformId: "split-column", group: "column", label: "Split column", order: 4 },
+  { transformId: "merge-columns", group: "column", label: "Merge columns", order: 5 },
+  { transformId: "format-column", group: "column", label: "Format", order: 6 },
+  { transformId: "trim-whitespace", group: "column", label: "Trim", order: 7 },
+  { transformId: "normalize-case", group: "column", label: "Change case", order: 8 },
+  { transformId: "sanitize-column-names", group: "column", label: "Clean names", order: 9 },
+  { transformId: "derive-column", group: "column", label: "Custom column", order: 10 },
+  { transformId: "hash-column", group: "column", label: "Hash", order: 11 },
 
   // row
-  { transformId: "filter-rows", group: "row", order: 0 },
-  { transformId: "sort-rows", group: "row", order: 1 },
-  { transformId: "deduplicate-rows", group: "row", order: 2 },
-  { transformId: "drop-missing-rows", group: "row", order: 3 },
-  { transformId: "drop-empty-records", group: "row", order: 4 },
+  { transformId: "filter-rows", group: "row", label: "Filter rows", order: 0 },
+  { transformId: "sort-rows", group: "row", label: "Sort rows", order: 1 },
+  { transformId: "deduplicate-rows", group: "row", label: "Remove duplicates", order: 2 },
+  { transformId: "drop-missing-rows", group: "row", label: "Remove missing", order: 3 },
+  { transformId: "drop-empty-records", group: "row", label: "Remove empty", order: 4 },
 
   // reduce
-  { transformId: "aggregate-group-by", group: "reduce", order: 0 },
-  { transformId: "drop-constant-columns", group: "reduce", order: 1 },
-  { transformId: "standardize-values", group: "reduce", label: "Replace Values", order: 2 },
-  { transformId: "regex-extract", group: "reduce", order: 3 },
+  { transformId: "aggregate-group-by", group: "reduce", label: "Group by", order: 0 },
+  { transformId: "drop-constant-columns", group: "reduce", label: "Drop constant", order: 1 },
+  { transformId: "standardize-values", group: "reduce", label: "Replace values", order: 2 },
+  { transformId: "regex-extract", group: "reduce", label: "Extract (regex)", order: 3 },
 
   // combine
-  { transformId: "join", group: "combine", order: 0 },
+  { transformId: "join", group: "combine", label: "Join", order: 0 },
   { transformId: "union", group: "combine", label: "Append", order: 1 },
-  { transformId: "promote-header", group: "combine", order: 2 },
+  { transformId: "promote-header", group: "combine", label: "First row as header", order: 2 },
   { transformId: "melt", group: "combine", label: "Unpivot", order: 3 },
-  { transformId: "pivot", group: "combine", order: 4 },
+  { transformId: "pivot", group: "combine", label: "Pivot", order: 4 },
 
   // quality
-  { transformId: "assert-not-null", group: "quality", order: 0 },
-  { transformId: "assert-range", group: "quality", order: 1 },
-  { transformId: "assert-unique", group: "quality", order: 2 },
+  { transformId: "assert-not-null", group: "quality", label: "Not null", order: 0 },
+  { transformId: "assert-range", group: "quality", label: "In range", order: 1 },
+  { transformId: "assert-unique", group: "quality", label: "Unique", order: 2 },
 ];
 
 export const DATA_HUB_TRANSFORM_IDS: ReadonlySet<string> = new Set(
@@ -94,6 +94,11 @@ export function getTransformsForSurface(surface: TransformSurface): Transform[] 
 export function isTransformOnSurface(id: string, surface: TransformSurface): boolean {
   if (surface === "dataHub") return DATA_HUB_TRANSFORM_IDS.has(id);
   return true; // every transform defaults to prepflow-visible unless it opts out via `surfaces`
+}
+
+/** The name a DataHub surface shows for a transform: the allowlist's label when it sets one ("Append" for union), else the transform's own. */
+export function dataHubLabel(transform: Transform): string {
+  return DATA_HUB_TRANSFORMS.find((e) => e.transformId === transform.id)?.label ?? transform.name;
 }
 
 /** Groups the DataHub-surfaced transforms into ribbon sections, ordered per DATA_HUB_TRANSFORMS. */

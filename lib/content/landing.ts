@@ -7,7 +7,7 @@ export interface LandingModule {
   /** Where to read more. */
   href: string;
   summary: string;
-  icon: "code" | "boxes" | "database" | "workflow" | "waypoints" | "book" | "chart" | "rocket" | "sliders" | "sparkles";
+  icon: "code" | "boxes" | "database" | "workflow" | "waypoints" | "book" | "chart" | "rocket" | "tune" | "sparkles";
 }
 
 export const LANDING_MODULES: LandingModule[] = [
@@ -63,7 +63,7 @@ export const LANDING_MODULES: LandingModule[] = [
   {
     name: "Fine-Tune",
     href: "/docs/fine-tuning",
-    icon: "sliders",
+    icon: "tune",
     summary: "Browse Hugging Face models, bind one of your datasets, and train in the browser or generate a fine-tuning script to run elsewhere.",
   },
   {

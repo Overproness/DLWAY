@@ -5,6 +5,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { useReducedMotion } from "framer-motion";
 import { ArrowDown, ArrowRight } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Wordmark } from "@/components/brand/Logo";
 import { SnapScroller } from "./snapScroll";
 import type { ForwardPassScene } from "./forwardPassScene";
 import type { SceneLayout } from "./sceneFraming";
@@ -65,7 +66,7 @@ const CHAPTERS: Chapter[] = [
     content: (
       <>
         <p className="mb-6 inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/10 px-3.5 py-1.5 text-[13px] font-medium text-primary">
-          <span className="landing-brand h-1.5 w-1.5 rounded-full" /> Introducing DLWΛY
+          <span className="landing-brand h-1.5 w-1.5 rounded-full" /> Introducing <Wordmark />
         </p>
         <h1 className="mb-[22px] font-display text-[length:clamp(42px,min(6.2vw,9vh),78px)] font-bold leading-[1.04] tracking-[-0.022em]">
           Deep learning,
