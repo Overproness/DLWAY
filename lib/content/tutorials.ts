@@ -1,6 +1,8 @@
 // The tutorials. Each one is served at /tutorials/<slug>; `content` is the small Markdown subset
 // that components/marketing/content/Prose.tsx renders.
 
+import { MODULE_TUTORIALS } from "./tutorialPages";
+
 export interface Tutorial {
   slug: string;
   title: string;
@@ -11,7 +13,7 @@ export interface Tutorial {
   content: string;
 }
 
-export const TUTORIALS: Tutorial[] = [
+const BASE_TUTORIALS: Tutorial[] = [
   {
     slug: "train-a-classifier-in-your-browser",
     title: "Train a Classifier in Your Browser, Start to Finish",
@@ -324,6 +326,9 @@ print(result)  # [{'label': 'POSITIVE', 'score': 0.9998}]
 \`\`\``,
   },
 ];
+
+/** The module tutorials follow the first walk-through, ahead of the shorter code samples. */
+export const TUTORIALS: Tutorial[] = [...BASE_TUTORIALS.slice(0, 1), ...MODULE_TUTORIALS, ...BASE_TUTORIALS.slice(1)];
 
 /** Badge colours per difficulty. Kept here, not in a client component, so server-rendered pages can read it too. */
 export const DIFFICULTY_STYLES: Record<Tutorial["difficulty"], string> = {

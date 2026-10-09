@@ -2,6 +2,8 @@
 // /docs itself) so it can be linked, bookmarked and indexed. `content` is the small Markdown
 // subset that components/marketing/content/Prose.tsx renders.
 
+import { ADDED_DOC_PAGES } from "./docPages";
+
 export interface DocPage {
   slug: string;
   title: string;
@@ -47,7 +49,9 @@ Python uses Pyodide (a full CPython build compiled to WebAssembly) by default, a
 Datasets, code and trained models are stored on your own device. Nothing is uploaded unless you choose to import from a hub, connect a database, attach a remote kernel, or call an AI provider. See [Privacy and storage](/docs/privacy-and-storage).
 
 ## Next steps
-Continue to [Quick Start](/docs/quick-start) to create your first project, or check the [browser requirements](/docs/browser-requirements).`,
+Continue to [Quick Start](/docs/quick-start) to create your first project, or check the [browser requirements](/docs/browser-requirements).
+
+New to the Studio? The [Studio Tour](/docs/studio-tour) maps every module, and the [tutorials](/tutorials) walk through each one step by step.`,
       },
       {
         slug: "quick-start",
@@ -86,7 +90,8 @@ Open the Deployment panel to export a quantized model, a browser bundle, or a se
 ## Where to go next
 - **Bring in data:** see [Data Hub](/docs/data-hub)
 - **Clean it:** see [PrepFlow](/docs/prepflow)
-- **Follow a worked example:** see the [tutorials](/tutorials)`,
+- **Follow a worked example:** see the [tutorials](/tutorials)
+- **Find your way around:** see the [Studio Tour](/docs/studio-tour) and [Keyboard shortcuts](/docs/keyboard-shortcuts)`,
       },
       {
         slug: "browser-requirements",
@@ -127,7 +132,10 @@ The Code Editor is built on Monaco (the same editor that powers VS Code): multi-
 Open a folder from disk, create new files from the explorer, and DLWΛY mirrors your project to a local \`.dlway/project.json\` manifest so state survives a refresh.
 
 ## Search, source control and Copilot
-While the Explorer is open, the sidebar shows its own tools: search across files, [source control](/docs/source-control), and the [AI Copilot](/docs/ai-copilot).`,
+While the Explorer is open, the sidebar shows its own tools: search across files, [source control](/docs/source-control), and the [AI Copilot](/docs/ai-copilot).
+
+## More
+See [Keyboard shortcuts](/docs/keyboard-shortcuts) for every key binding, and [Remote compute](/docs/remote-compute) to run Python on a Jupyter or Kaggle kernel instead of in the browser.`,
       },
       {
         slug: "model-builder",
@@ -170,7 +178,10 @@ A pretrained transformer is not a stack of the layers above, so it has blocks of
 These blocks are written as a Python script, not run in the browser: the browser runtime is shown as unavailable for such a graph, and the **Code** tab has the script, its requirements, the rows and a notebook for Colab, to add to the project or download. Editing a block changes the script. The blocks and the ordinary layers are separate families: ordinary layers cannot follow a pretrained model, and a connection that crosses between them is refused with the reason.
 
 ## Exporting code
-The **Code** tab shows the training code as it is regenerated from the graph: TensorFlow.js for the browser runtime, Keras for an attached Jupyter kernel. Click **Generate Code** to record it as a project file you can open in the Code Editor. That file is rewritten whenever the graph changes, so save a copy before editing it by hand. **JSON** exports the graph itself, to keep, share or load back.`,
+The **Code** tab shows the training code as it is regenerated from the graph: TensorFlow.js for the browser runtime, Keras for an attached Jupyter kernel. Click **Generate Code** to record it as a project file you can open in the Code Editor. That file is rewritten whenever the graph changes, so save a copy before editing it by hand. **JSON** exports the graph itself, to keep, share or load back.
+
+## Tutorial
+[From Template to Trained Model](/tutorials/model-builder-from-template-to-trained-model) walks through the builder from a template to a trained, reusable model.`,
       },
       {
         slug: "source-control",
@@ -210,7 +221,14 @@ Datasets render in a responsive, virtualized grid. Parsing happens in a dedicate
 Each dataset keeps a profile of its columns, a history of versions, and a lineage graph showing what it was derived from, so a change can be traced or undone.
 
 ## Using data elsewhere
-Once a dataset is loaded, it becomes available to [PrepFlow](/docs/prepflow), to the Model Builder for training, and to the [Dashboard](/docs/dashboard) for chart building, with no re-uploading.`,
+Once a dataset is loaded, it becomes available to [PrepFlow](/docs/prepflow), to the Model Builder for training, and to the [Dashboard](/docs/dashboard) for chart building, with no re-uploading.
+
+## Go deeper
+- [Importing data](/docs/importing-data): formats, parse options, duplicates and limits
+- [Database connections](/docs/database-connections) and [Kaggle and Hugging Face](/docs/kaggle-and-huggingface)
+- [Profiles, versions and lineage](/docs/profile-versions-lineage)
+- [The Transform window](/docs/transform-window), [Folders and structure](/docs/folders-and-structure) and [The Data Model](/docs/data-model)
+- Tutorial: [Explore and Profile a Dataset](/tutorials/explore-and-profile-a-dataset)`,
       },
       {
         slug: "prepflow",
@@ -233,7 +251,10 @@ On the canvas, the **Select** tool (**V**) draws a selection box when you drag o
 Preview the data as it flows through the graph, so a mistake is caught while you are still preparing instead of after a wasted training run.
 
 ## Keeping the result
-Materialize a flow's output as a new dataset in the [Data Hub](/docs/data-hub), or reuse the whole flow as a step in a [pipeline](/docs/pipelines).`,
+Materialize a flow's output as a new dataset in the [Data Hub](/docs/data-hub), or reuse the whole flow as a step in a [pipeline](/docs/pipelines).
+
+## Go deeper
+See the [transform reference](/docs/prepflow-transforms) for every step by category, or follow [Prepare Training Data with PrepFlow](/tutorials/prepflow-prepare-training-data).`,
       },
       {
         slug: "pipelines",
@@ -253,7 +274,12 @@ Each run is recorded with its inputs, outputs and status, and two runs can be co
 A pipeline can write its results to a connected database. Before it does, it shows what it is about to change and asks for approval.
 
 ## Sharing a pipeline
-Export a pipeline as a definition file and import it into another project.`,
+Export a pipeline as a definition file and import it into another project.
+
+## Go deeper
+- [Pipeline step reference](/docs/pipeline-steps)
+- [Running pipelines](/docs/pipeline-runs-and-schedules): publishing, parameters, schedules, backfill and sweeps
+- Tutorial: [Build Your First Pipeline](/tutorials/build-your-first-pipeline)`,
       },
       {
         slug: "dashboard",
@@ -270,7 +296,10 @@ Define a calculated field once and use it in any chart. Parameters let a reader 
 Arrange charts into story points to walk someone through a result.
 
 ## Training metrics
-Loss, accuracy and resource usage from a training run appear on the Dashboard as the run progresses.`,
+Loss, accuracy and resource usage from a training run appear on the Dashboard as the run progresses.
+
+## Go deeper
+See [Building charts and dashboards](/docs/dashboard-charts) and [Calculations, parameters and stories](/docs/dashboard-calculations), or follow [Build an Interactive Dashboard](/tutorials/build-an-interactive-dashboard).`,
       },
     ],
   },
@@ -290,7 +319,9 @@ Training runs in a dedicated Web Worker. Loss, accuracy, and resource usage (CPU
 Save checkpoints during a run and resume later, or compare metrics across runs directly in the Dashboard.
 
 ## Where the compute comes from
-In-browser training uses TensorFlow.js on your own GPU through WebGPU, falling back to WebGL. For native Python frameworks, attach a Jupyter kernel under **Settings → Compute**.`,
+In-browser training uses TensorFlow.js on your own GPU through WebGPU, falling back to WebGL. For native Python frameworks, attach a Jupyter kernel under **Settings → Compute**.
+
+See [Remote compute](/docs/remote-compute) for what runs on the kernel and what the limits are.`,
       },
       {
         slug: "fine-tuning",
@@ -308,7 +339,10 @@ Fine-Tune lists the models you have trained. Every model a run produces is kept 
 A finished run sets the tuned model against the base model on the same validation rows: loss, accuracy, and a confusion matrix of the classes. Use the tuned model in [Deployment](/docs/deployment) from the same screen, or tune it again with different settings.
 
 ## Bring your data
-Fine-Tune uses the datasets already in your [Data Hub](/docs/data-hub). A table too large to keep in memory is read when you choose it, up to 200,000 rows; take a sample in PrepFlow or a pipeline for more. The same engine runs the Fine-tune step of a [pipeline](/docs/pipelines), so the same model and data give the same result from either.`,
+Fine-Tune uses the datasets already in your [Data Hub](/docs/data-hub). A table too large to keep in memory is read when you choose it, up to 200,000 rows; take a sample in PrepFlow or a pipeline for more. The same engine runs the Fine-tune step of a [pipeline](/docs/pipelines), so the same model and data give the same result from either.
+
+## Tutorial
+Follow [Fine-Tune a Model You Trained](/tutorials/fine-tune-a-trained-model) for a guided run, including the Hugging Face script path.`,
       },
       {
         slug: "deployment",
@@ -322,7 +356,10 @@ The Deployment panel includes a playground: enter feature values and run inferen
 The Deployment panel exports a trained model as a quantized artifact, a static browser bundle, or a server-side wrapper, depending on where you plan to run inference.
 
 ## What happens to your data
-Export is explicit and local: nothing leaves your machine until you choose to download or publish it.`,
+Export is explicit and local: nothing leaves your machine until you choose to download or publish it.
+
+## Go deeper
+See [Deploying and packaging models](/docs/deployment-packages) for validation, the Hugging Face tab, standalone export and pipeline packages, or follow [Deploy and Export a Model](/tutorials/deploy-and-export-a-model).`,
       },
     ],
   },
@@ -346,7 +383,10 @@ The agent asks before it runs a tool that changes something. Permissions, the de
 Copilot calls the AI provider you configure, with your own API key. The key is stored in your browser.
 
 ## Project memory, hooks and MCP
-A \`DLWAY.md\` file at the project root tells the agent about your conventions. Hooks run automatically around tool calls, and MCP servers add tools of your own.`,
+A \`DLWAY.md\` file at the project root tells the agent about your conventions. Hooks run automatically around tool calls, and MCP servers add tools of your own.
+
+## Go deeper
+The [AI Copilot reference](/docs/copilot-agent) covers tools, permission modes, slash commands, hooks and MCP, and [Work with the AI Copilot Agent](/tutorials/work-with-the-copilot-agent) is a guided tour.`,
       },
       {
         slug: "research",
@@ -367,7 +407,10 @@ Research takes one or more papers (PDFs, or an arXiv identifier) and works towar
 Analysis uses the AI provider configured in Settings. Importing a finished Research export needs no AI connection.
 
 ## What it produces
-Editable PyTorch, TensorFlow.js or scikit-learn code, the configuration behind it, and a record of each run that can be exported as a single archive.`,
+Editable PyTorch, TensorFlow.js or scikit-learn code, the configuration behind it, and a record of each run that can be exported as a single archive.
+
+## Go deeper
+The [Research Guide](/docs/research-guide) covers every stage, supported models, limits and recovery. To try it without a paper or an AI key, follow [Turn a Paper into a Running Experiment](/tutorials/research-paper-to-experiment).`,
       },
       {
         slug: "privacy-and-storage",
@@ -387,11 +430,21 @@ Parsing, SQL, data preparation, in-browser training and charting all run locally
 - **AI features:** the text sent to the AI provider you configure
 
 ## Your account
-Signing in stores your profile and plan. It does not store your datasets.`,
+Signing in stores your profile and plan. It does not store your datasets.
+
+See [Settings and account](/docs/settings-and-account) for every preference, and [Troubleshooting](/docs/troubleshooting) if something does not behave as described.`,
       },
     ],
   },
 ];
+
+// Pages written in docPages.ts are listed right after the page they extend, in the same group, so the sidebar
+// keeps related pages together. A page added there can itself be the anchor for the next one.
+for (const { after, page } of ADDED_DOC_PAGES) {
+  const group = DOC_GROUPS.find((candidate) => candidate.items.some((item) => item.slug === after));
+  if (!group) throw new Error(`docPages.ts: no documentation page "${after}" to list "${page.slug}" after`);
+  group.items.splice(group.items.findIndex((item) => item.slug === after) + 1, 0, page);
+}
 
 export const DOC_PAGES: DocPage[] = DOC_GROUPS.flatMap((group) => group.items);
 
