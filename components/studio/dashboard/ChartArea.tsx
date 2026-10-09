@@ -77,9 +77,13 @@ function buildD3Iframe(code: string, isDark = true, needsLeaflet = false): strin
 <html>
 <head>
 <meta charset="utf-8">
+<meta name="color-scheme" content="${isDark ? "dark" : "light"}">
 ${leafletCss}
 <style>
-  :root { ${themeVars} }
+  /* Declared so the frame's colour scheme matches the page's (app/globals.css sets the page's from
+     the theme). When the two differ the browser paints a frame transparent-by-CSS as an opaque
+     white canvas — a white chart on a dark card. */
+  :root { color-scheme:${isDark ? "dark" : "light"}; ${themeVars} }
   * { margin:0; padding:0; box-sizing:border-box; }
   html, body { width:100%; height:100%; background:transparent; overflow:hidden; }
   #scroll-container { width:100%; height:100%; overflow-x:auto; overflow-y:hidden; }

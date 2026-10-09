@@ -4,11 +4,11 @@ import {
   BarChart3,
   BookOpen,
   Boxes,
+  BrainCircuit,
   ChevronDown,
   Code,
   Database,
   Rocket,
-  SlidersHorizontal,
   Sparkles,
   Waypoints,
   Workflow,
@@ -31,7 +31,7 @@ const ICONS: Record<LandingModule["icon"], LucideIcon> = {
   book: BookOpen,
   chart: BarChart3,
   rocket: Rocket,
-  sliders: SlidersHorizontal,
+  tune: BrainCircuit,
   sparkles: Sparkles,
 };
 

@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useMemo, useState, type DragEvent, type ReactNode } from "react";
 import { Check, ChevronDown, LayoutGrid, List, Loader2, MoreHorizontal, Search, X } from "lucide-react";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
+import { ignoreMissingFilesFor } from "@/lib/dataHub/sourceWatch";
 import { useJobStore } from "@/lib/jobs/jobStore";
 import type { ProfileJobInput } from "@/lib/jobs/handlers/profile";
 import { getCachedProfile } from "@/lib/dataHub/profile/profileStore";
@@ -460,7 +461,11 @@ export function DataHubHome(props: DataHubHomeProps) {
 
   const restoreIds = useCallback(
     async (ids: string[]) => {
-      for (const id of ids) await restoreDataset(id);
+      for (const id of ids) {
+        // Put back on purpose, so it isn't trashed again for the same missing file this session.
+        ignoreMissingFilesFor(id);
+        await restoreDataset(id);
+      }
       setSelected((prev) => new Set([...prev].filter((id) => !ids.includes(id))));
     },
     [restoreDataset],
@@ -948,7 +953,14 @@ export function DataHubHome(props: DataHubHomeProps) {
                     </span>
                     <span className="flex min-w-0 items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                       {inTrash ? (
-                        <span className="text-[11.5px] text-muted-foreground">trashed {formatRelativeTime(d.deletedAt)}</span>
+                        d.deletedReason ? (
+                          // Put here by Studio, not the person: say why, in a tag that fits the column.
+                          <Tag tone="warn" title={`${DELETED_REASON_HINT[d.deletedReason]} (trashed ${formatRelativeTime(d.deletedAt)})`}>
+                            {DELETED_REASON_LABEL[d.deletedReason]}
+                          </Tag>
+                        ) : (
+                          <span className="text-[11.5px] text-muted-foreground">trashed {formatRelativeTime(d.deletedAt)}</span>
+                        )
                       ) : d.archive ? (
                         <span className="truncate text-[11.5px] text-muted-foreground" title={`${d.archive.bundlePath} · freed ${formatBytes(d.archive.freedBytes)} of browser storage`}>
                           on disk · {formatBytes(d.archive.bytes)}
@@ -1416,6 +1428,16 @@ function NewSmartCollectionButton({ onCreate }: { onCreate: (def: Pick<SmartColl
     </Popover>
   );
 }
+
+const DELETED_REASON_LABEL = {
+  "source-missing": "file deleted",
+  "archive-missing": "archive deleted",
+} as const;
+
+const DELETED_REASON_HINT = {
+  "source-missing": "The file this dataset was imported from was deleted from your computer, so Studio moved it here. Restore it to keep the copy in this browser.",
+  "archive-missing": "This dataset's archive file was deleted from the project folder. Without it the data is gone; delete the dataset or restore the file and try again.",
+} as const;
 
 function RowMenu({
   dataset,

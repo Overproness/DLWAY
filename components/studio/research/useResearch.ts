@@ -29,6 +29,7 @@ import { selectSourceCandidate } from "@/lib/research/reconciliation/merge";
 import {
   RESEARCH_CHANGED,
   createSession,
+  deleteResearchSession,
   getSession,
   getSpec,
   listDocuments,
@@ -453,7 +454,7 @@ export function useResearch(projectId: string) {
       if (refs.length) openReader({ kind: "evidence", refs, label });
     },
     inspectDocument: (source: PaperDocument) => openReader({ kind: "document", documentId: source.id, label: source.title }),
-    openProviderSettings: () => requestOpenView({ view: "settings", tab: "copilot" }),
+    openProviderSettings: () => requestOpenView({ view: "settings", tab: "copilot", target: { anchor: "provider" } }),
     openCode: () => requestOpenView({ view: "code" }),
     openDashboard: () => requestOpenView({ view: "dashboard" }),
     openProjects: () => requestOpenView({ view: "projects" }),
@@ -488,6 +489,26 @@ export function useResearch(projectId: string) {
         setRunFocus(null);
         setMessage("");
         setStage("Sources");
+      }),
+    /** Deletes a session (and what only it owns). Refuses while analysis for it is still running. */
+    deleteSession: (id: string) =>
+      action(async () => {
+        const working = Object.values(useJobStore.getState().jobs).some(
+          (job) => job.projectId === projectId && ["queued", "running"].includes(job.state) && (job.input as { sessionId?: string })?.sessionId === id,
+        );
+        if (working) throw new Error("This research is still being analysed or generated. Cancel that first, then delete it.");
+        await deleteResearchSession(id);
+        // Deleting the open session lands on the next one (or the empty start screen).
+        if (selectedId.current === id) {
+          selectedId.current = null;
+          resume.current = true;
+        }
+        setReader(null);
+        setStaged(null);
+        setDecisions({});
+        setOutcomes([]);
+        setRunFocus(null);
+        setMessage("Research deleted.");
       }),
     renameSession: (value: string) => {
       const title = value.trim();

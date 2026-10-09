@@ -3,6 +3,9 @@ import { toast } from "sonner";
 export interface DroppedFile {
   file: File;
   folderPath?: string;
+  /** Where the file lives on the person's computer, when the browser says (Chromium, for a file dropped
+   *  on its own). Lets Studio notice if it is deleted later (lib/dataHub/sourceLinks.ts). */
+  handle?: FileSystemFileHandle;
 }
 
 interface FileSystemEntryLike {
@@ -54,7 +57,7 @@ async function walkEntry(
       truncated.hit = true;
       return;
     }
-    const file = await readEntryFile(entry as FileSystemFileEntryLike);
+    const file = await readEntryFile(entry as unknown as FileSystemFileEntryLike);
     out.push({ file, folderPath: folderPath || undefined });
     return;
   }
@@ -84,9 +87,19 @@ export async function readDroppedEntries(dataTransfer: DataTransfer): Promise<Dr
     if (item.kind !== "file") continue;
     const withEntry = item as DataTransferItem & {
       webkitGetAsEntry?: () => FileSystemEntryLike | null;
+      getAsFileSystemHandle?: () => Promise<FileSystemHandle | null>;
     };
+    // Both have to be asked for while the drop event is still being handled; the answers can wait.
     const entry = withEntry.webkitGetAsEntry?.();
-    if (entry) {
+    const handle = withEntry.getAsFileSystemHandle?.().catch(() => null);
+    if (entry?.isFile && handle) {
+      tasks.push(
+        (async () => {
+          const [file, picked] = await Promise.all([readEntryFile(entry as unknown as FileSystemFileEntryLike), handle]);
+          out.push({ file, handle: picked?.kind === "file" ? (picked as FileSystemFileHandle) : undefined });
+        })(),
+      );
+    } else if (entry) {
       tasks.push(walkEntry(entry, "", 0, out, truncated));
     } else {
       const file = item.getAsFile();

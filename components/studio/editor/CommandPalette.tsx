@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import {
   CommandDialog, CommandInput, CommandList, CommandEmpty,
   CommandGroup, CommandItem, CommandSeparator
@@ -48,15 +48,30 @@ export function CommandPalette({ open, onOpenChange, editorRef, onAction }: Comm
         .slice(0, 8)
     : workspaceFiles.slice(0, 5);
 
+  // An editor action waiting for the palette to finish closing. Run any sooner, one that opens its
+  // own input (Go to Line, Go to Symbol) is dismissed the moment this dialog hands focus back, which
+  // is why "Go to Line…" appeared to do nothing.
+  const pendingEditorAction = useRef<string | null>(null);
+
   const triggerMonaco = useCallback((monacoAction: string) => {
+    pendingEditorAction.current = monacoAction;
     onOpenChange(false);
     setValue("");
+  }, [onOpenChange]);
+
+  const runPendingEditorAction = useCallback((event: Event) => {
+    const monacoAction = pendingEditorAction.current;
+    pendingEditorAction.current = null;
+    if (!monacoAction) return;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const editor = editorRef?.current as any;
-    if (editor && editor.trigger) {
-      setTimeout(() => editor.trigger("palette", monacoAction, {}), 100);
-    }
-  }, [editorRef, onOpenChange]);
+    if (!editor?.trigger) return;
+    // Focus goes to the editor rather than back to whatever opened the palette; the action then
+    // finds the editor focused, as it does from Monaco's own shortcut.
+    event.preventDefault();
+    editor.focus?.();
+    requestAnimationFrame(() => editor.trigger("palette", monacoAction, {}));
+  }, [editorRef]);
 
   const commands: CommandAction[] = [
     // File
@@ -122,7 +137,7 @@ export function CommandPalette({ open, onOpenChange, editorRef, onAction }: Comm
   }, {});
 
   return (
-    <CommandDialog open={open} onOpenChange={onOpenChange}>
+    <CommandDialog open={open} onOpenChange={onOpenChange} onCloseAutoFocus={runPendingEditorAction}>
       <CommandInput
         placeholder="Type a command or search..."
         value={value}

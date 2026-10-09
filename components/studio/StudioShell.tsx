@@ -1,6 +1,6 @@
 "use client";
 
-import { LogoMark } from "@/components/brand/Logo";
+import { LogoMark, Wordmark } from "@/components/brand/Logo";
 import { StatusBar } from "@/components/studio/StatusBar";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,6 +13,7 @@ import {
   BarChart3,
   BookOpen,
   Boxes,
+  BrainCircuit,
   ChevronLeft,
   Code,
   Database,
@@ -25,7 +26,6 @@ import {
   Rocket,
   Search,
   Settings,
-  SlidersHorizontal,
   // Puzzle, // Extensions module disabled — see ExtensionsView import below
   Sparkles,
   Sun,
@@ -45,6 +45,7 @@ import { storeBlob } from "@/lib/dataHub/storage";
 import { legacyDataRegistryFromProject } from "@/lib/dataHub/model/legacyDataRegistry";
 import { mergeDataRegistry } from "@/lib/dataHub/model/mergeDataRegistry";
 import { JobToasts } from "@/components/studio/jobs/JobToasts";
+import { useFolderWatch } from "@/components/studio/useFolderWatch";
 // Asks before the open project is switched or closed while a pipeline is running in it. Loaded on its own, like the other pipeline services.
 const RunGuardDialog = dynamic(() => import("@/components/studio/pipelines/RunGuardDialog").then((m) => m.RunGuardDialog), { ssr: false });
 // Asks before a pipeline writes to a database (what it will do, and — by the connection's write mode — a click, the table's name, or the dry run's rows).
@@ -425,7 +426,7 @@ const sidebarModules: SidebarModule[] = [
   { id: "research", icon: BookOpen, label: "Research" },
   { id: "dashboard", icon: BarChart3, label: "Dashboard" },
   { id: "deploy", icon: Rocket, label: "Deployment" },
-  { id: "finetune", icon: SlidersHorizontal, label: "Fine-Tune" },
+  { id: "finetune", icon: BrainCircuit, label: "Fine-Tune" },
 ];
 
 const settingsItem: SidebarItem = { id: "settings", icon: Settings, label: `Settings and account (${cmdKey},)` };
@@ -636,6 +637,8 @@ export function Studio() {
   });
   const activeViewRef = useRef(activeView);
   const settingsSectionRef = useRef(settingsSection);
+  /** A spot inside the open Settings section to bring into view (`#provider`); `nonce` makes asking for the same spot twice count. */
+  const [settingsAnchor, setSettingsAnchor] = useState<{ id: string; nonce: number } | null>(null);
 
   // State and address change together, in the caller's own tick: with the two always in step, a
   // late pathname update from an earlier switch can never pull the view back (see the effect below).
@@ -643,7 +646,7 @@ export function Studio() {
   const setActiveView = useCallback(
     (
       next: StudioView | ((previous: StudioView) => StudioView),
-      options: { replace?: boolean; section?: string | null } = {},
+      options: { replace?: boolean; section?: string | null; hash?: string } = {},
     ) => {
       const view = typeof next === "function" ? next(activeViewRef.current) : next;
       const section = view === "settings" ? (options.section !== undefined ? options.section : settingsSectionRef.current) : null;
@@ -654,10 +657,12 @@ export function Studio() {
         setSettingsSection(section);
       }
       const path = studioPath(view, section);
-      if (window.location.pathname === path) return;
+      if (options.hash && view === "settings") setSettingsAnchor({ id: options.hash, nonce: Date.now() });
+      const hash = options.hash ? `#${options.hash}` : "";
+      if (window.location.pathname === path && (!options.hash || window.location.hash === hash)) return;
       // A switch the user made starts from a clean address; a correction keeps what was on it.
-      if (options.replace) window.history.replaceState(null, "", path + window.location.search + window.location.hash);
-      else window.history.pushState(null, "", path);
+      if (options.replace) window.history.replaceState(null, "", path + window.location.search + (options.hash ? hash : window.location.hash));
+      else window.history.pushState(null, "", path + hash);
     },
     [],
   );
@@ -668,7 +673,8 @@ export function Studio() {
     const at = parseStudioPath(window.location.pathname);
     // The bare /studio (or a path naming no view) gets the address of the view on screen; an old
     // address such as /studio/account is rewritten to the one it stands for.
-    if (at) setActiveView(at.view, { replace: true, section: at.rest });
+    // A link such as /studio/settings/copilot#provider also names a spot inside the section.
+    if (at) setActiveView(at.view, { replace: true, section: at.rest, hash: at.view === "settings" ? window.location.hash.slice(1) || undefined : undefined });
     else setActiveView(activeViewRef.current, { replace: true });
   }, [pathname, setActiveView]);
 
@@ -695,10 +701,10 @@ export function Studio() {
   // A view can ask for another one (a finished pipeline package opening Deployment).
   useEffect(() => {
     const onOpenView = (event: Event) => {
-      const { view, tab } = (event as CustomEvent<OpenViewRequest>).detail ?? {};
+      const { view, tab, target } = (event as CustomEvent<OpenViewRequest>).detail ?? {};
       if (!isStudioView(view)) return;
-      // For Settings, `tab` names the section to land on.
-      setActiveView(view, view === "settings" && tab ? { section: tab } : undefined);
+      // For Settings, `tab` names the section to land on and `target.anchor` the spot inside it.
+      setActiveView(view, view === "settings" && tab ? { section: tab, hash: target?.anchor } : undefined);
     };
     window.addEventListener(OPEN_VIEW_EVENT, onOpenView);
     return () => window.removeEventListener(OPEN_VIEW_EVENT, onOpenView);
@@ -779,6 +785,9 @@ export function Studio() {
       unsubscribe();
     };
   }, []);
+  // Closes the project if its folder is deleted from disk, and trashes datasets whose files are —
+  // pushed by the browser where it can (Chromium), otherwise found by a check on every module switch.
+  useFolderWatch({ projectId: activeProjectId, activeView, enabled: mounted && projectOpen });
   const activeDataset = useMemo<DataSource | null>(
     () =>
       dataRegistry.sources.find((s) => s.id === dataRegistry.activeId) ?? null,
@@ -1246,9 +1255,7 @@ export function Studio() {
           >
             <LogoMark className="h-8 w-8" />
           </Link>
-          <span className="text-sm font-display font-semibold tracking-[0.08em] text-muted-foreground hidden sm:inline">
-            DLWΛY
-          </span>
+          <Wordmark className="text-sm font-display font-semibold tracking-[0.08em] text-muted-foreground hidden sm:inline" />
           <ChevronLeft className="h-4 w-4 text-muted-foreground/40 hidden sm:inline" />
           <span className="text-sm text-muted-foreground hidden sm:inline max-w-[180px] truncate">
             {workspaceName}
@@ -1505,6 +1512,7 @@ export function Studio() {
             {visitedViews.has("settings") && (
               <SettingsView
                 section={settingsSection}
+                anchor={settingsAnchor}
                 onSectionChange={handleSettingsSectionChange}
                 settings={editorSettings}
                 onSettingsChange={setEditorSettings}

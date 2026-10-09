@@ -124,3 +124,34 @@ it('compensates a failed folder publication and makes journal recovery idempoten
   const pending=(await repository.listGenerations('project')).find(item=>item.id===generation.id)!;expect(pending.status).toBe('rollback_required');
   await recoverPublication(pending);await recoverPublication(pending);expect(await blobs.get('README.md')!.text()).toBe('User original README');
 });
+it('deletes a research session and what only it owns, keeping papers another session still reads',async()=>{
+  const {generation,spec,session}=await setup(),run=observations(spec,generation.id);await repository.saveRun(run);
+  const sharedId=spec.sources[0].documentId;
+  // A second session reading one of the same papers.
+  const other=await repository.createSession('project','Other research');
+  await repository.updateSession(other,{assignments:[{documentId:sharedId,role:'reference',parentId:null,included:true}]});
+  expect((await repository.listSessions('project')).map(s=>s.id)).toContain(session.id);
+
+  await repository.deleteResearchSession(session.id);
+
+  expect((await repository.listSessions('project')).map(s=>s.id)).toEqual([other.id]);
+  await expect(repository.getSession(session.id)).rejects.toThrow('removed');
+  expect(await repository.listSpecs('project')).toEqual([]);
+  expect(await repository.listGenerations('project')).toEqual([]);
+  expect(await repository.listRuns('project')).toEqual([]);
+  // The shared paper stays; papers only the deleted session used are gone.
+  const left=(await repository.listDocuments('project')).map(d=>d.id);
+  expect(left).toContain(sharedId);
+  for(const source of spec.sources.filter(s=>s.documentId!==sharedId)) expect(left).not.toContain(source.documentId);
+  // The project no longer lists the deleted research as lineage.
+  const assets=projects.loadProject('project')!.assets;
+  expect(assets[session.id]).toBeUndefined();
+  expect(assets[spec.id]).toBeUndefined();
+  expect(assets[generation.id]).toBeUndefined();
+});
+it('refuses to delete a research session without write ownership of the project',async()=>{
+  const {session}=await setup();controls.lock='blocked';
+  await expect(repository.deleteResearchSession(session.id)).rejects.toThrow('LOCK_LOST');
+  controls.lock='leader';
+  expect((await repository.listSessions('project')).map(s=>s.id)).toContain(session.id);
+});

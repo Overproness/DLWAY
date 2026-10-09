@@ -13,6 +13,7 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { ChevronDown } from "lucide-react";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { computeVersionDiff, type VersionDiff } from "@/lib/dataHub/versionDiff";
 import type { DatasetVersion } from "@/lib/dataHub/model/types";
@@ -237,10 +238,28 @@ export function VersionsPanel({
         )}
 
         <div className="flex flex-wrap items-end gap-[26px]">
-          <span className="flex items-baseline gap-2 font-display text-[32px] font-bold tracking-[-0.01em]">
-            <VersionSelect value={fromId} versions={sortedHistory.filter((v) => v.id !== toId)} onChange={setFromId} />
-            <span className="text-primary">⟶</span>
-            <VersionSelect value={toId} versions={sortedHistory} onChange={setToId} />
+          <span className="flex items-end gap-3">
+            <VersionSelect
+              caption="Compare from"
+              hint="The older version to measure changes against"
+              emptyLabel="No earlier version"
+              value={fromId}
+              versions={sortedHistory.filter((v) => v.id !== toId)}
+              currentId={dataset.currentVersionId}
+              onChange={setFromId}
+            />
+            <span className="pb-1.5 font-display text-2xl text-primary" aria-label="to">
+              →
+            </span>
+            <VersionSelect
+              caption="Compare to"
+              hint="The version whose changes are shown below"
+              emptyLabel="No versions yet"
+              value={toId}
+              versions={sortedHistory}
+              currentId={dataset.currentVersionId}
+              onChange={setToId}
+            />
           </span>
           <div className="flex-1" />
           {shownDiff?.rowsBefore != null && shownDiff.rowsAfter != null && (
@@ -363,19 +382,46 @@ export function VersionsPanel({
   );
 }
 
-function VersionSelect({ value, versions, onChange }: { value: string | null; versions: DatasetVersion[]; onChange: (id: string) => void }) {
+function VersionSelect({
+  caption,
+  hint,
+  emptyLabel,
+  value,
+  versions,
+  currentId,
+  onChange,
+}: {
+  caption: string;
+  hint: string;
+  emptyLabel: string;
+  value: string | null;
+  versions: DatasetVersion[];
+  currentId: string;
+  onChange: (id: string) => void;
+}) {
   const selected = versions.find((v) => v.id === value);
   return (
-    <label className="relative inline-flex cursor-pointer items-baseline gap-1">
-      <span>v{selected?.versionNumber ?? "—"}</span>
-      <span className="text-sm font-normal text-muted-foreground">▾</span>
-      <select value={value ?? ""} onChange={(e) => onChange(e.target.value)} className="absolute inset-0 cursor-pointer opacity-0" aria-label="Choose version">
-        {versions.map((v) => (
-          <option key={v.id} value={v.id}>
-            v{v.versionNumber}
-          </option>
-        ))}
-      </select>
+    <label className="flex flex-col gap-1" title={hint}>
+      <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground/80">{caption}</span>
+      <span className={cn("relative inline-flex min-w-[120px] items-center gap-2 rounded-lg border px-3 py-1.5", selected ? "cursor-pointer border-border bg-foreground/[0.03] hover:border-primary/50" : "border-dashed border-border/70")}>
+        {selected ? (
+          <>
+            <span className="font-display text-[26px] font-bold leading-none tracking-[-0.01em]">v{selected.versionNumber}</span>
+            {selected.id === currentId && <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-primary">current</span>}
+            <ChevronDown className="ml-auto h-4 w-4 text-muted-foreground" aria-hidden="true" />
+            <select value={value ?? ""} onChange={(e) => onChange(e.target.value)} className="absolute inset-0 cursor-pointer opacity-0" aria-label={`${caption}: choose a version`}>
+              {versions.map((v) => (
+                <option key={v.id} value={v.id}>
+                  v{v.versionNumber} · {formatVersionDate(v.createdAt)}
+                  {v.id === currentId ? " · current" : ""}
+                </option>
+              ))}
+            </select>
+          </>
+        ) : (
+          <span className="py-1 text-[13px] text-muted-foreground">{emptyLabel}</span>
+        )}
+      </span>
     </label>
   );
 }

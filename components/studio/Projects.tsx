@@ -31,21 +31,39 @@ import {
   formatTimeAgo,
   loadProject,
   type SavedSession,
-  type ProjectAsset,
   type StudioProject,
 } from "@/lib/project-store";
 import { TEMPLATES } from "@/components/studio/CodeEditor";
+import { plural } from "@/components/studio/datahub/ui/format";
+import { labelForAssetType } from "@/lib/dataHub/lineageGraph";
 import { confirmLeaveProject } from "@/lib/pipelines/runtime/projectSwitchGuard";
 import { requestProject } from "@/lib/studio/projectRequests";
 import { requestRunner } from "@/lib/studio/runConsole";
 
+/** One item of a project and what it is wired to, by name — what the card's "Connections" lists. */
+interface ConnectionRow {
+  id: string;
+  name: string;
+  kind: string;
+  /** Items this one was built from. */
+  from: string[];
+  /** Items built from this one. */
+  to: string[];
+}
+
 function assetSummary(project: StudioProject | null) {
-  const assets = Object.values(project?.assets || {}).filter((a) => a.status !== "archived");
+  const all = project?.assets ?? {};
+  const assets = Object.values(all).filter((a) => a.status !== "archived");
   const data = assets.filter((a) => a.type === "dataSource" || a.type === "dataset" || a.type === "predictionDataset").length;
   const models = assets.filter((a) => a.type === "modelGraph" || a.type === "modelArtifact").length;
   const code = assets.filter((a) => a.type === "generatedCode").length;
-  const lineage = assets.filter((a) => a.inputs.length || a.outputs.length).slice(0, 6);
-  return { data, models, code, total: assets.length, lineage };
+  const namesOf = (ids: string[]) => ids.map((id) => all[id]).filter((a) => a && a.status !== "archived").map((a) => a.name);
+  const connections: ConnectionRow[] = assets
+    .filter((a) => a.inputs.length || a.outputs.length)
+    .map((a) => ({ id: a.id, name: a.name, kind: labelForAssetType(a.type), from: namesOf(a.inputs), to: namesOf(a.outputs) }))
+    .filter((row) => row.from.length || row.to.length)
+    .slice(0, 6);
+  return { data, models, code, total: assets.length, connections };
 }
 
 export function ProjectsView({
@@ -212,7 +230,7 @@ export function ProjectsView({
               const isRenaming = renamingId === project.id;
               const isExpanded = expandedId === project.id;
               const summary = (project.id && summaries.get(project.id)) || {
-                data: 0, models: 0, code: 0, total: 0, lineage: [] as ProjectAsset[],
+                data: 0, models: 0, code: 0, total: 0, connections: [] as ConnectionRow[],
               };
               return (
                 <motion.div
@@ -296,22 +314,38 @@ export function ProjectsView({
                           · Currently open
                         </span>
                       )}
+                      {project.folderMissing && (
+                        <span
+                          className="text-destructive font-medium"
+                          title="The folder this project was saved to was deleted from your computer. Opening it uses the copy kept in this browser."
+                        >
+                          · Folder deleted from disk
+                        </span>
+                      )}
                     </div>
 
                     {summary.total > 0 && (
-                      <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
-                        <span className="flex items-center gap-1"><Database className="h-3 w-3" /> {summary.data}</span>
-                        <span className="flex items-center gap-1"><Boxes className="h-3 w-3" /> {summary.models}</span>
-                        <span className="flex items-center gap-1"><FileCode2 className="h-3 w-3" /> {summary.code}</span>
-                        {summary.lineage.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                        <span className="flex items-center gap-1" title="Datasets in this project">
+                          <Database className="h-3 w-3" /> {plural(summary.data, "dataset")}
+                        </span>
+                        <span className="flex items-center gap-1" title="Models designed or trained in this project">
+                          <Boxes className="h-3 w-3" /> {plural(summary.models, "model")}
+                        </span>
+                        <span className="flex items-center gap-1" title="Code files generated from models">
+                          <FileCode2 className="h-3 w-3" /> {plural(summary.code, "generated file")}
+                        </span>
+                        {summary.connections.length > 0 && (
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
                               setExpandedId(isExpanded ? null : project.id || null);
                             }}
+                            aria-expanded={isExpanded}
+                            title="See which items were built from which"
                             className="ml-auto flex items-center gap-0.5 text-muted-foreground hover:text-foreground transition-colors"
                           >
-                            Details
+                            {isExpanded ? "Hide connections" : "Show connections"}
                             <ChevronDown className={`h-3 w-3 transition-transform ${isExpanded ? "rotate-180" : ""}`} />
                           </button>
                         )}
@@ -320,7 +354,7 @@ export function ProjectsView({
                   </div>
 
                   <AnimatePresence initial={false}>
-                    {isExpanded && summary.lineage.length > 0 && (
+                    {isExpanded && summary.connections.length > 0 && (
                       <motion.div
                         initial={{ height: 0, opacity: 0 }}
                         animate={{ height: "auto", opacity: 1 }}
@@ -328,17 +362,24 @@ export function ProjectsView({
                         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
                         className="overflow-hidden border-t border-studio-border"
                       >
-                        <div className="p-3 flex flex-wrap gap-1.5" onClick={(e) => e.stopPropagation()}>
-                          {summary.lineage.map((asset) => (
-                            <span
-                              key={asset.id}
-                              className="rounded bg-primary/8 px-2 py-1 text-[10px] text-primary"
-                              title={`${asset.inputs.length} input(s), ${asset.outputs.length} output(s)`}
-                            >
-                              {asset.inputs.length > 0 ? `${asset.inputs.length} → ` : ""}
-                              {asset.name}
-                              {asset.outputs.length > 0 ? ` → ${asset.outputs.length}` : ""}
-                            </span>
+                        <div className="flex flex-col gap-1.5 p-3" onClick={(e) => e.stopPropagation()}>
+                          <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">How the items in this project connect</p>
+                          {summary.connections.map((row) => (
+                            <div key={row.id} className="rounded-md bg-primary/[0.06] px-2.5 py-1.5 text-[11px] leading-snug">
+                              <div className="truncate font-medium text-foreground" title={row.name}>
+                                {row.name} <span className="font-normal text-muted-foreground">· {row.kind}</span>
+                              </div>
+                              {row.from.length > 0 && (
+                                <div className="truncate text-muted-foreground" title={row.from.join(", ")}>
+                                  built from <span className="text-foreground/80">{row.from.join(", ")}</span>
+                                </div>
+                              )}
+                              {row.to.length > 0 && (
+                                <div className="truncate text-muted-foreground" title={row.to.join(", ")}>
+                                  feeds into <span className="text-foreground/80">{row.to.join(", ")}</span>
+                                </div>
+                              )}
+                            </div>
                           ))}
                         </div>
                       </motion.div>
