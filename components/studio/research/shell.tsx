@@ -7,9 +7,11 @@
 // The rail states what is true, not what was clicked: a generated project that has not run is
 // never given the success mark — generation, execution and reproduction are separate claims.
 
-import { useId, useMemo } from "react";
-import { BookOpen, Check, ChevronDown, FileJson, FileText, GraduationCap, Loader2, PackageOpen, Plus, Square, X } from "lucide-react";
+import { useId, useMemo, useState } from "react";
+import { BookOpen, Check, ChevronDown, FileJson, FileText, GraduationCap, Loader2, PackageOpen, Plus, Square, Trash2, X } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { buttonVariants } from "@/components/ui/button";
 import { resolveConfig, validateConfig } from "@/lib/research/config/resolve";
 import type { GenerationTarget } from "@/lib/research/types";
 import { cn } from "@/lib/utils";
@@ -91,7 +93,9 @@ export function Header({ r, onImportSpec, onImportArchive }: { r: ResearchContro
 
 function SessionMenu({ r }: { r: ResearchController }) {
   const session = r.session!;
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   return (
+    <>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
@@ -120,8 +124,31 @@ function SessionMenu({ r }: { r: ResearchController }) {
             </DropdownMenuItem>
           );
         })}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => setConfirmingDelete(true)} className="gap-2 text-xs text-hub-danger focus:text-hub-danger">
+          <Trash2 aria-hidden className="h-3.5 w-3.5" />
+          Delete “{session.title}”…
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+    <AlertDialog open={confirmingDelete} onOpenChange={setConfirmingDelete}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Delete “{session.title}”?</AlertDialogTitle>
+          <AlertDialogDescription>
+            This removes the research from this project: its papers (unless another research uses them), the specification, analysis runs, results and figures. It can&apos;t be undone.
+            Files already generated into your project — code, models and anything saved to your folder — are not touched.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction className={buttonVariants({ variant: "destructive" })} onClick={() => void r.deleteSession(session.id)}>
+            Delete research
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+    </>
   );
 }
 

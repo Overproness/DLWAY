@@ -1,5 +1,19 @@
 @import "tailwindcss";
 
+/* The page's colour scheme follows the app's theme (the `.dark`/`.light` class hooks/use-theme sets),
+   not just the operating system's. Embedded documents — the dashboard's chart frames — must declare
+   the same scheme to stay transparent; a frame whose scheme differs from its parent's is painted
+   on an opaque canvas. Until the class is applied (first paint) the page follows the system. */
+:root {
+  color-scheme: light dark;
+}
+:root.light {
+  color-scheme: light;
+}
+:root.dark {
+  color-scheme: dark;
+}
+
 /* ------------------------------------------------------------------
    DLWΛY Design Tokens
    Brand: iris violet primary, orchid accent, near-black neutrals.
@@ -239,8 +253,31 @@
     @apply bg-background/80 backdrop-blur-xl border border-border/50;
   }
 
-  .glass-strong {
-    @apply bg-background/85 backdrop-blur-2xl border-b border-border/60;
+  /* The public site's navbar (components/layout/Navbar). Fully transparent at the top of a page, as
+     on apple.com; once the page scrolls (or the mobile menu is open) it takes a translucent,
+     saturated blur so links stay legible over whatever slides underneath. */
+  .navbar-glass {
+    background-color: transparent;
+    border-bottom: 1px solid transparent;
+    transition: background-color 0.25s ease, border-color 0.25s ease, backdrop-filter 0.25s ease,
+      -webkit-backdrop-filter 0.25s ease;
+  }
+
+  .navbar-glass[data-scrolled="true"],
+  .navbar-glass[data-open="true"] {
+    background-color: hsl(var(--background) / 0.72);
+    border-bottom-color: hsl(var(--border) / 0.5);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    backdrop-filter: saturate(180%) blur(20px);
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    .navbar-glass[data-scrolled="true"],
+    .navbar-glass[data-open="true"] {
+      background-color: hsl(var(--background));
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
   }
 
   .gradient-text {
@@ -439,7 +476,7 @@
    Unlayered so it wins over the backdrop-blur utilities. */
 @supports (-moz-appearance: none) {
   .landing-root :is(.landing-card, .landing-chip, [class*="backdrop-blur"]),
-  :root:has(.landing-root) .glass-strong {
+  :root:has(.landing-root) .navbar-glass {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
@@ -452,8 +489,8 @@
     background: hsl(240 8% 8% / 0.88);
   }
 
-  :root:has(.landing-root) .glass-strong {
-    background-color: hsl(var(--background) / 0.94);
+  :root:has(.landing-root) .navbar-glass:is([data-scrolled="true"], [data-open="true"]) {
+    background-color: hsl(var(--background) / 0.9);
   }
 }
 
@@ -663,5 +700,27 @@
 
   *::-webkit-scrollbar-corner {
     background: transparent;
+  }
+}
+
+/* A spot a link scrolled to (Settings' `#provider`): a short ring so the eye finds it. */
+[data-anchor-flash] {
+  animation: anchor-flash 1.8s ease-out;
+}
+
+@keyframes anchor-flash {
+  0%,
+  60% {
+    box-shadow: 0 0 0 2px hsl(var(--primary) / 0.7);
+  }
+  100% {
+    box-shadow: 0 0 0 2px hsl(var(--primary) / 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-anchor-flash] {
+    animation: none;
+    box-shadow: 0 0 0 2px hsl(var(--primary) / 0.7);
   }
 }

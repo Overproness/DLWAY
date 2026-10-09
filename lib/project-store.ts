@@ -21,6 +21,7 @@ import { openStudioDb } from "@/lib/idb/schema";
 import { migrateProjectsFromLocalStorage } from "@/lib/idb/migrateProjectsFromLocalStorage";
 import { acquireProjectLock, type ProjectLockHandle, type ProjectLockState } from "@/lib/tabLock";
 import { deleteDiskHandle } from "@/lib/idb/diskHandles";
+import { unlinkAllDatasetSources } from "@/lib/dataHub/sourceLinks";
 
 export interface SavedSession {
   id?: string;
@@ -32,6 +33,10 @@ export interface SavedSession {
   expandedFolders: string[];
   updatedAt?: number;
   sourceKey?: string;
+  /** Set when the folder this project was opened from or saved to has been deleted from the
+   *  person's computer. The project is closed and listed as such until it is opened (as a
+   *  browser-only copy) or deleted. */
+  folderMissing?: boolean;
 }
 
 export interface RecentProject {
@@ -933,6 +938,15 @@ export function saveProjectList(projects: SavedSession[]) {
   }
 }
 
+/** Records that a project's folder is gone from disk (or, with `false`, that it is not any more). */
+export function setProjectFolderMissing(id: string, missing: boolean) {
+  const projects = loadSavedProjects();
+  const current = projects.find((project) => project.id === id);
+  if (!current || !!current.folderMissing === missing) return;
+  saveProjectList(projects.map((project) => (project.id === id ? { ...project, folderMissing: missing || undefined } : project)));
+  notifyProjectsChanged();
+}
+
 export function upsertProject(session: SavedSession) {
   const id = session.id || createProjectId(session.projectName);
   const projects = loadSavedProjects();
@@ -977,6 +991,7 @@ export async function deleteProject(id: string) {
     await Promise.allSettled([...collectBlobKeys(project)].map((key) => deleteBlob(key)));
   }
   await deleteDiskHandle(id).catch(() => {});
+  await unlinkAllDatasetSources(id).catch(() => {});
   saveProjectList(loadSavedProjects().filter((p) => p.id !== id));
   projectCache.delete(id);
   pendingWrites.delete(id);

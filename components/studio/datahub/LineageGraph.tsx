@@ -11,11 +11,12 @@
 // what is real, and shown instead, is ProjectAsset.status === "stale" on dependents built from an
 // older version.
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   ReactFlow,
   ReactFlowProvider,
+  useReactFlow,
   Handle,
   Position,
   type Edge as RFEdge,
@@ -58,6 +59,8 @@ interface CardData extends Record<string, unknown> {
   node: LineageNode;
   dimmed: boolean;
   selected: boolean;
+  /** Marked by "View affected": this asset would be hit by a change to the dataset. */
+  affected: boolean;
   onSelect: () => void;
 }
 
@@ -74,7 +77,7 @@ function subtitleFor(node: LineageNode): string {
 }
 
 function LineageCard({ data }: NodeProps & { data: CardData }) {
-  const { node, dimmed, selected, onSelect } = data;
+  const { node, dimmed, selected, affected, onSelect } = data;
   const isTarget = node.kind === "target";
   const stale = node.status === "stale";
   return (
@@ -85,7 +88,9 @@ function LineageCard({ data }: NodeProps & { data: CardData }) {
         "flex cursor-pointer flex-col gap-[3px] rounded-[11px] border px-[13px] py-[11px] text-foreground transition-opacity",
         isTarget
           ? "border-primary/55 bg-card bg-gradient-to-b from-primary/15 to-transparent shadow-[0_12px_40px_hsl(var(--primary)/0.18)]"
-          : stale
+          : affected
+            ? "border-hub-danger/70 bg-card bg-gradient-to-b from-hub-danger/10 to-transparent shadow-[0_12px_32px_color-mix(in_oklch,var(--hub-danger)_22%,transparent)]"
+            : stale
             ? "border-hub-warn/45 bg-card shadow-[0_12px_32px_hsl(0_0%_0%/0.22)]"
             : "border-border bg-card shadow-[0_12px_32px_hsl(0_0%_0%/0.22)]",
         selected && "ring-1 ring-primary/60",
@@ -98,7 +103,9 @@ function LineageCard({ data }: NodeProps & { data: CardData }) {
       <span className={cn("truncate font-semibold", isTarget ? "text-sm" : "text-[13px]")} title={node.name}>
         {node.name}
       </span>
-      <span className={cn("truncate font-mono text-[10.5px]", stale ? "text-hub-warn" : "text-muted-foreground")}>{subtitleFor(node)}</span>
+      <span className={cn("truncate font-mono text-[10.5px]", affected ? "text-hub-danger" : stale ? "text-hub-warn" : "text-muted-foreground")}>
+        {affected ? `affected · ${subtitleFor(node)}` : subtitleFor(node)}
+      </span>
       <Handle type="source" position={Position.Right} className="!h-1.5 !min-h-0 !w-1.5 !min-w-0 !border-0 !bg-primary" isConnectable={false} />
     </div>
   );
@@ -115,6 +122,27 @@ type Focus = { kind: "node"; id: string } | { kind: "downstream" } | null;
 function LineageCanvas({ datasetId }: { datasetId: string }) {
   const [focus, setFocus] = useState<Focus>(null);
   const graph = useMemo(() => buildLineageGraph(datasetId, getActiveProject()?.id ?? undefined), [datasetId]);
+  const { fitView } = useReactFlow();
+
+  /** Everything a change to this dataset would reach: the descendants, nearest first. */
+  const affectedNodes = useMemo(() => (graph ? graph.nodes.filter((n) => n.kind === "descendant").sort((a, b) => a.depth - b.depth) : []), [graph]);
+  const showingAffected = focus?.kind === "downstream";
+  const affectedIds = useMemo(() => new Set(showingAffected ? affectedNodes.map((n) => n.id) : []), [showingAffected, affectedNodes]);
+
+  // "View affected" brings the affected assets into frame (with the dataset itself, for context),
+  // and clearing it returns to the whole graph. Without this the button changed nothing visible
+  // whenever every node was already on screen.
+  useEffect(() => {
+    if (!graph) return;
+    const frame = requestAnimationFrame(() => {
+      if (showingAffected) {
+        void fitView({ nodes: [{ id: graph.targetId }, ...affectedNodes.map((n) => ({ id: n.id }))], padding: 0.35, maxZoom: 1.1, duration: 350 });
+      } else {
+        void fitView({ padding: 0.3, maxZoom: 1, duration: 350 });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [showingAffected, graph, affectedNodes, fitView]);
 
   const highlighted = useMemo(() => {
     const set = new Set<string>();
@@ -158,6 +186,7 @@ function LineageCanvas({ datasetId }: { datasetId: string }) {
             node: n,
             dimmed: focus !== null && !highlighted.has(n.id),
             selected: focus?.kind === "node" && focus.id === n.id,
+            affected: affectedIds.has(n.id),
             onSelect: () => setFocus((cur) => (cur?.kind === "node" && cur.id === n.id ? null : { kind: "node", id: n.id })),
           } satisfies CardData,
           draggable: false,
@@ -169,19 +198,21 @@ function LineageCanvas({ datasetId }: { datasetId: string }) {
     const rfEdges: RFEdge[] = graph.edges.map((e) => {
       const downstream = (depthById.get(e.from) ?? 0) >= 0;
       const active = focus === null || (highlighted.has(e.from) && highlighted.has(e.to));
+      const hit = affectedIds.has(e.to) && (affectedIds.has(e.from) || e.from === graph.targetId);
       return {
         id: e.id,
         source: e.from,
         target: e.to,
+        animated: hit,
         style: {
-          stroke: downstream ? "hsl(var(--primary))" : "hsl(var(--muted-foreground))",
+          stroke: hit ? "var(--hub-danger)" : downstream ? "hsl(var(--primary))" : "hsl(var(--muted-foreground))",
           strokeWidth: 1.5,
           opacity: active ? (downstream ? 0.9 : 0.55) : 0.1,
         },
       };
     });
     return { nodes: rfNodes, edges: rfEdges };
-  }, [graph, focus, highlighted]);
+  }, [graph, focus, highlighted, affectedIds]);
 
   if (!graph) return <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">Couldn&apos;t find this dataset&apos;s project asset record.</div>;
 
@@ -234,10 +265,31 @@ function LineageCanvas({ datasetId }: { datasetId: string }) {
                 </span>
               ))}
             </div>
-            <HubButton variant="solid" size="sm" className="self-start" onClick={() => setFocus({ kind: "downstream" })}>
-              View affected →
+            <HubButton variant={showingAffected ? "outline" : "solid"} size="sm" className="self-start" aria-pressed={showingAffected} onClick={() => setFocus(showingAffected ? null : { kind: "downstream" })}>
+              {showingAffected ? "Clear highlight" : "View affected →"}
             </HubButton>
           </Panel>
+        )}
+
+        {showingAffected && (
+          <>
+            <SectionLabel className="mt-2">Affected · nearest first</SectionLabel>
+            <div className="flex flex-col gap-1">
+              {affectedNodes.map((n) => (
+                <button
+                  key={n.id}
+                  type="button"
+                  onClick={() => setFocus({ kind: "node", id: n.id })}
+                  className="flex flex-col rounded-md border border-hub-danger/30 bg-hub-danger/[0.06] px-2.5 py-1.5 text-left hover:border-hub-danger/60"
+                >
+                  <span className="truncate text-[12.5px] font-medium">{n.name}</span>
+                  <span className="truncate font-mono text-[10.5px] text-muted-foreground">
+                    {labelForAssetType(n.type)} · {n.depth === 1 ? "reads this dataset directly" : `${n.depth} hops downstream`}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </>
         )}
 
         {graph.staleDescendantNames.length > 0 && (

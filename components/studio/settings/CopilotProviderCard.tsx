@@ -29,7 +29,7 @@ export const CopilotProviderCard = memo(function CopilotProviderCard({ aiSetting
   const reload = () => { const next = getAISettings(); for (const key of Object.keys(next) as (keyof AISettings)[]) onUpdate(key, next[key]); setModels([]); setStatus(""); };
   const check = async (action: "models" | "test") => { setBusy(true); setStatus(""); try { const response = await authenticatedPost(`/api/studio/ai/${action}`, { provider: aiSettings.provider, model: aiSettings.model || "discovery", apiKey: aiSettings.apiKey, baseUrl: aiSettings.baseUrl, maxTokens: aiSettings.maxTokens }); const result = await response.json(); if (!response.ok) throw new Error(result.message ?? "Connection failed."); if (action === "models") { setModels(result.models); setStatus(`${result.models.length} account model IDs. Capabilities and prices remain unverified until tested.`); } else { setStatus("Connection and structured JSON tested. Image support/context/pricing unverified. No paper content was sent."); const current = readProviderSettings(); if (current) writeProviderSettings({ ...current, profiles: current.profiles.map(profile => profile.id === aiSettings.profileId ? { ...profile, testedAt: Date.now() } : profile) }); } } catch(error) { setStatus(error instanceof Error ? error.message : "Connection failed."); } finally {setBusy(false);} };
   return (
-    <Card className="p-6">
+    <Card id="provider" className="p-6 scroll-mt-4">
       <div className="flex items-center justify-between mb-5">
         <h3 className="text-sm font-semibold">Copilot Provider</h3>
         {saved && <span className="text-[10px] text-primary">Saved</span>}

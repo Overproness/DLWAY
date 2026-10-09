@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Logo } from "@/components/brand/Logo";
 import { useTheme } from "@/hooks/use-theme";
 import { Sun, Moon, Monitor, Menu, X, ArrowRight, User } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useAccountStore } from "@/lib/account-store";
 
 const navLinks = [
@@ -18,12 +18,25 @@ const navLinks = [
   { label: "About", href: "/about" },
 ];
 
+/** How far the page has to scroll before the navbar picks up its frosted backdrop. */
+const SCROLLED_AFTER_PX = 8;
+
+function subscribeToScroll(onChange: () => void) {
+  window.addEventListener("scroll", onChange, { passive: true });
+  return () => window.removeEventListener("scroll", onChange);
+}
+
 export function Navbar() {
   const { theme, setTheme, resolvedTheme } = useTheme();
-  const [mobileOpen, setMobileOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const pathname = usePathname();
   const router = useRouter();
+  // Transparent at the top of a page; picks up a frosted backdrop once content scrolls under it.
+  const scrolled = useSyncExternalStore(subscribeToScroll, () => window.scrollY > SCROLLED_AFTER_PX, () => false);
+  // The menu is open for the page it was opened on, so going to another page closes it.
+  const [menuPath, setMenuPath] = useState<string | null>(null);
+  const mobileOpen = menuPath !== null && menuPath === pathname;
+  const setMobileOpen = (open: boolean) => setMenuPath(open ? pathname : null);
 
   const user = useAccountStore((s) => s.user);
   const rehydrated = useAccountStore((s) => s.rehydrated);
@@ -58,13 +71,17 @@ export function Navbar() {
     : "U";
 
   return (
-    <header className="fixed top-0 left-0 right-0 z-50 glass-strong">
-      <nav className="container mx-auto flex h-16 items-center justify-between px-6" aria-label="Main">
-        <Link href="/" aria-label="DLWΛY home">
+    <header
+      className="navbar-glass fixed top-0 left-0 right-0 z-50"
+      data-scrolled={scrolled}
+      data-open={mobileOpen}
+    >
+      <nav className="container mx-auto flex h-16 items-center justify-between gap-4 px-6" aria-label="Main">
+        <Link href="/" aria-label="DLWΛY home" className="shrink-0">
           <Logo />
         </Link>
 
-        <div className="hidden md:flex items-center gap-7">
+        <div className="hidden lg:flex items-center gap-7">
           {navLinks.map((link) => (
             <Link
               key={link.label}
@@ -90,7 +107,7 @@ export function Navbar() {
           {!authReady ? null : isAuthenticated ? (
             <>
               {/* Desktop: user avatar + studio link */}
-              <Link href="/studio" className="hidden md:flex items-center gap-2">
+              <Link href="/studio" className="hidden lg:flex items-center gap-2">
                 <div className="h-8 w-8 rounded-full bg-primary/10 flex items-center justify-center hover:bg-primary/20 transition-colors">
                   <span className="text-primary text-xs font-bold">{initials}</span>
                 </div>
@@ -98,12 +115,12 @@ export function Navbar() {
             </>
           ) : (
             <>
-              <Link href="/login" className="hidden md:block">
+              <Link href="/login" className="hidden lg:block">
                 <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground">
                   Sign in
                 </Button>
               </Link>
-              <Link href="/studio" className="hidden md:block">
+              <Link href="/studio" className="hidden lg:block">
                 <Button size="sm" className="gap-1.5">
                   Open Studio <ArrowRight className="h-3.5 w-3.5" />
                 </Button>
@@ -114,7 +131,7 @@ export function Navbar() {
           <Button
             variant="ghost"
             size="icon"
-            className="md:hidden"
+            className="lg:hidden"
             onClick={() => setMobileOpen(!mobileOpen)}
             aria-label={mobileOpen ? "Close menu" : "Open menu"}
             aria-expanded={mobileOpen}
@@ -125,7 +142,7 @@ export function Navbar() {
       </nav>
 
       {mobileOpen && (
-        <div className="md:hidden glass-strong border-t border-border">
+        <div className="lg:hidden border-t border-border/50 max-h-[calc(100dvh-4rem)] overflow-y-auto">
           <div className="container mx-auto px-6 py-4 flex flex-col gap-1">
             {navLinks.map((link) => (
               <Link

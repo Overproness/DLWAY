@@ -95,6 +95,7 @@ import { keepTrainedModel, recordFolderModel } from "@/lib/ml/modelSaving";
 import { listSavedModels, readModelArtifact } from "@/lib/ml/modelRegistry";
 import { STOP_RUN_EVENT, beginRun, publishRunConsole, reportRunMetrics, type RunDataset, type RunExtras } from "@/lib/studio/runConsole";
 import { PROJECT_REQUEST_EVENT, takeProjectRequest } from "@/lib/studio/projectRequests";
+import { PROJECT_FOLDER_MISSING_EVENT } from "@/lib/studio/folderWatch";
 import {
   type SavedSession,
   type RecentProject,
@@ -103,6 +104,7 @@ import {
   setActiveProjectId,
   loadSavedProjects,
   upsertProject,
+  setProjectFolderMissing,
   saveRecentProject,
   loadRecentProjects,
   formatTimeAgo,
@@ -111,7 +113,7 @@ import {
   saveProject,
 } from "@/lib/project-store";
 import { confirmLeaveProject } from "@/lib/pipelines/runtime/projectSwitchGuard";
-import { putDiskHandle, getDiskHandle, type PermissionedDirectoryHandle } from "@/lib/idb/diskHandles";
+import { putDiskHandle, getDiskHandle, deleteDiskHandle, type PermissionedDirectoryHandle } from "@/lib/idb/diskHandles";
 import { logActivity, bumpCounter } from "@/lib/account-store";
 import {
   getActiveEditorTheme,
@@ -679,17 +681,26 @@ function persistSession(session: SavedSession) {
   }
 }
 
+/**
+ * The project to reopen when the editor mounts: the one that was open when the page last unloaded.
+ * Closing a project or deleting it clears the active id, and that has to survive a reload. Falling
+ * back to "the most recent saved project" or to the last-session copy reopened a project the person
+ * had put away — and, with it, every module that is locked while no project is open.
+ */
 function loadSession(): SavedSession | null {
   try {
     const projects = loadSavedProjects();
     const activeId = getActiveProjectId();
-    const activeProject =
-      (activeId && projects.find((project) => project.id === activeId)) ||
-      projects[0];
+    const activeProject = activeId ? projects.find((project) => project.id === activeId) : undefined;
     if (
       activeProject?.fileContents &&
       Object.keys(activeProject.fileContents).length > 0
     ) {
+      // Its folder was deleted while the page was closed or in another tab: it stays closed.
+      if (activeProject.folderMissing) {
+        setActiveProjectId(null);
+        return null;
+      }
       setActiveProjectId(activeProject.id!);
       return activeProject;
     }
@@ -699,6 +710,9 @@ function loadSession(): SavedSession | null {
     const s = JSON.parse(raw) as SavedSession;
     if (!s.fileContents || Object.keys(s.fileContents).length === 0)
       return null;
+    // A last-session copy that has an id and isn't the open project was closed or deleted; only a
+    // copy from before projects had ids is still waiting to be migrated into the project list.
+    if (s.id && s.id !== activeId) return null;
     const migrated = {
       ...s,
       id: s.id || createProjectId(s.projectName),
@@ -2904,6 +2918,13 @@ export function CodeEditorView({
     }
     rootDirHandleRef.current = null;
     setHasDiskAccess(false);
+    if (saved.folderMissing) {
+      // The folder is gone from disk. Opening the project keeps its browser copy and lets go of the
+      // stale handle, so the folder watcher doesn't close it again straight away.
+      void deleteDiskHandle(projectId).catch(() => {});
+      setProjectFolderMissing(projectId, false);
+      toast.info(`"${saved.projectName}" was deleted from your computer — opened from its browser copy.`);
+    }
     setCurrentProjectId(saved.id || projectId);
     setActiveProjectId(saved.id || projectId);
     setProjectName(saved.projectName);
@@ -3021,8 +3042,8 @@ export function CodeEditorView({
     const onProjectDeleted = (e: Event) => {
       const { projectId } = (e as CustomEvent).detail || {};
       if (projectId !== currentProjectId) return;
-      // Same reset as closeProject, but skip persisting (it's gone) and its toast
-      // (the Projects panel already confirms the deletion).
+      // Same reset as closeProject, but skip persisting (it's gone, or its folder is) and its toast
+      // (the Projects panel or the folder watcher already says why).
       setProjectOpened(false);
       setCurrentProjectId(null);
       setProjectName("my-project");
@@ -3042,12 +3063,15 @@ export function CodeEditorView({
 
     window.addEventListener(PROJECT_REQUEST_EVENT, onProjectRequest);
     window.addEventListener("studio:projectDeleted", onProjectDeleted);
+    // The folder watcher closes a project whose folder was deleted from disk: same reset.
+    window.addEventListener(PROJECT_FOLDER_MISSING_EVENT, onProjectDeleted);
     window.addEventListener("studio:projectRenamed", onProjectRenamed);
     // One made before this editor was mounted is waiting for it.
     onProjectRequest();
     return () => {
       window.removeEventListener(PROJECT_REQUEST_EVENT, onProjectRequest);
       window.removeEventListener("studio:projectDeleted", onProjectDeleted);
+      window.removeEventListener(PROJECT_FOLDER_MISSING_EVENT, onProjectDeleted);
       window.removeEventListener("studio:projectRenamed", onProjectRenamed);
     };
   }, [currentProjectId, setFileContents, setOriginalContents]);

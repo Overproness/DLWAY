@@ -115,6 +115,7 @@ const DEFAULT_SECTION = "profile";
  *  shortcut) re-renders that card rather than the whole screen on every keystroke. */
 export function SettingsView({
   section,
+  anchor,
   onSectionChange,
   settings,
   onSettingsChange,
@@ -124,6 +125,8 @@ export function SettingsView({
 }: {
   /** The open section's id; null or an unknown id shows the first one. */
   section: string | null;
+  /** An element inside the open section to scroll to and flash (what `#provider` in the address names). */
+  anchor?: { id: string; nonce: number } | null;
   onSectionChange: (id: string) => void;
   settings: EditorSettings;
   onSettingsChange: (s: EditorSettings) => void;
@@ -159,6 +162,34 @@ export function SettingsView({
   useEffect(() => {
     contentRef.current?.scrollTo({ top: 0 });
   }, [active.id]);
+
+  // Brings a named spot in the open section into view, so a link from elsewhere ("Provider settings"
+  // in Research) lands on the card it means instead of the top of a long page. The section may still
+  // be mounting, and this view sits hidden until Studio switches to it, so look for the element
+  // across a few frames until it exists and has a layout.
+  const anchorId = anchor?.id;
+  const anchorNonce = anchor?.nonce;
+  useEffect(() => {
+    if (!anchorId) return;
+    let frames = 0;
+    let frame = 0;
+    let flashTimer: ReturnType<typeof setTimeout> | undefined;
+    const seek = () => {
+      const el = document.getElementById(anchorId);
+      if (el && el.offsetParent !== null) {
+        el.scrollIntoView({ block: "start", behavior: "smooth" });
+        el.setAttribute("data-anchor-flash", "");
+        flashTimer = setTimeout(() => el.removeAttribute("data-anchor-flash"), 1800);
+        return;
+      }
+      if (++frames < 60) frame = requestAnimationFrame(seek);
+    };
+    frame = requestAnimationFrame(seek);
+    return () => {
+      cancelAnimationFrame(frame);
+      if (flashTimer) clearTimeout(flashTimer);
+    };
+  }, [anchorId, anchorNonce, active.id]);
 
   const set = useCallback(<K extends keyof EditorSettings>(key: K, value: EditorSettings[K]) => {
     onSettingsChange({ ...settings, [key]: value });
