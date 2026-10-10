@@ -4,7 +4,6 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { BookOpen, ChevronDown, ChevronRight, Database, Layers, Rocket, Search, Sparkles } from "lucide-react";
 import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { useAccountStore } from "@/lib/account-store";
 import { DOC_GROUPS, docPath, type DocGroup } from "@/lib/content/docs";
 
@@ -34,7 +33,7 @@ export function DocsSidebar({ activeSlug }: { activeSlug: string }) {
   const toggle = (title: string) => setCollapsed((prev) => (prev.includes(title) ? prev.filter((g) => g !== title) : [...prev, title]));
 
   return (
-    <aside className="hidden w-72 flex-col border-r border-border bg-card lg:flex">
+    <aside className="hidden min-h-0 w-72 shrink-0 flex-col border-r border-border bg-card lg:flex">
       <div className="border-b border-border p-4">
         <div className="relative">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
@@ -48,7 +47,9 @@ export function DocsSidebar({ activeSlug }: { activeSlug: string }) {
           />
         </div>
       </div>
-      <ScrollArea className="flex-1 p-4">
+      {/* A plain scrolling box. The page list used to sit in a custom scroll area whose track was longer than the
+          visible list, so its thumb drifted out of step with the content and could stop short of the ends. */}
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 [scrollbar-width:thin]">
         <nav aria-label="Documentation">
           {groups.length === 0 ? (
             <p className="px-1 text-sm text-muted-foreground">No results for &quot;{search}&quot;.</p>
@@ -92,7 +93,7 @@ export function DocsSidebar({ activeSlug }: { activeSlug: string }) {
             })
           )}
         </nav>
-      </ScrollArea>
+      </div>
       <div className="border-t border-border p-4">
         {user ? (
           <div className="flex items-center gap-3">

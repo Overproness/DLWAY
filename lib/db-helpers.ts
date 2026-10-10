@@ -2,7 +2,7 @@ import { User, RefreshToken, PasswordResetToken } from "@/lib/models";
 import type { StoredUser } from "@/app/api/auth/_lib";
 import connectDB from "@/lib/db";
 import crypto from "crypto";
-import { decodeSymmetricKey, encryptString, decryptString, type EncryptedPayload } from "@/lib/crypto/secretBox";
+import { decodeSymmetricKey, encryptString, decryptString, missingKeyError, type EncryptedPayload } from "@/lib/crypto/secretBox";
 
 // 2FA secrets (TOTP seeds, and the transient email-OTP code reused as a
 // "secret") fully reconstruct a user's second factor, so — like DB
@@ -14,7 +14,7 @@ const APP_ENCRYPTION_KEY_ENV = "APP_ENCRYPTION_KEY";
 
 function appEncryptionKey(): Buffer {
   const configured = process.env[APP_ENCRYPTION_KEY_ENV];
-  if (!configured) throw new Error(`Missing env var: ${APP_ENCRYPTION_KEY_ENV}`);
+  if (!configured) throw missingKeyError(APP_ENCRYPTION_KEY_ENV);
   return decodeSymmetricKey(configured, APP_ENCRYPTION_KEY_ENV);
 }
 

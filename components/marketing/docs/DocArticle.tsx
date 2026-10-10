@@ -38,10 +38,10 @@ export function DocArticle({ slug }: { slug: string }) {
         data={breadcrumbs(slug === DOCS_HOME_SLUG ? [{ name: "Docs", path: "/docs" }] : [{ name: "Docs", path: "/docs" }, { name: page.title, path }])}
       />
       <Navbar />
-      <div className="flex h-[calc(100vh-4rem)] pt-16">
+      <div className="flex h-screen pt-16">
         <DocsSidebar activeSlug={slug} />
 
-        <main className="flex-1 overflow-auto">
+        <main className="min-h-0 flex-1 overflow-auto">
           <div className="mx-auto max-w-3xl px-6 py-8 sm:px-8">
             {/* Below the width where the page list fits beside the article, it folds into this. */}
             <details className="mb-6 rounded-lg border border-border bg-card lg:hidden">
