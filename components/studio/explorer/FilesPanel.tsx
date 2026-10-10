@@ -256,11 +256,13 @@ export const FilesPanel = memo(function FilesPanel(props: FilesPanelProps) {
             </>
           )}
           <span className={cn("min-w-0 flex-1 truncate", active && "font-medium")}>{name}</span>
-          <span className="flex shrink-0 items-center gap-1 group-hover/row:hidden group-focus-within/row:hidden">
+          {/* While this row's "more actions" menu is open the pointer is over the menu, not the row, so the buttons
+              must stay on screen: the menu is placed beside the button, and a button that is not displayed has no place. */}
+          <span className="flex shrink-0 items-center gap-1 group-hover/row:hidden group-focus-within/row:hidden group-has-[[data-state=open]]/row:hidden">
             {unsaved && <span aria-hidden title={isFolder ? "Holds unsaved changes" : "Unsaved changes"} className={cn("h-1.5 w-1.5 rounded-full", isFolder ? "bg-primary/50" : "bg-primary")} />}
             {git && <GitLetter status={git} />}
           </span>
-          <span className="hidden shrink-0 items-center group-hover/row:flex group-focus-within/row:flex">
+          <span className="hidden shrink-0 items-center group-hover/row:flex group-focus-within/row:flex group-has-[[data-state=open]]/row:flex">
             {isFolder && (
               <button
                 type="button"
