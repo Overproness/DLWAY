@@ -1,7 +1,8 @@
 import { memo } from "react";
-import { Badge } from "@/components/ui/badge";
-import { ChevronDown, ChevronRight, GitBranch, GitMerge, Check } from "lucide-react";
+import { Check, GitBranch, GitMerge } from "lucide-react";
 import type { GitBranchInfo } from "@/lib/git-service";
+import { cn } from "@/lib/utils";
+import { Section } from "./Section";
 
 interface BranchesListSectionProps {
   branchInfo: GitBranchInfo;
@@ -10,33 +11,32 @@ interface BranchesListSectionProps {
   onSwitchBranch: (name: string) => void;
 }
 
+/** Every branch, local and on the remote; a local one is switched to with a click. */
 export const BranchesListSection = memo(function BranchesListSection({ branchInfo, expanded, onToggleExpanded, onSwitchBranch }: BranchesListSectionProps) {
+  const branches = [...branchInfo.local, ...branchInfo.remote];
   return (
-    <div>
-      <button
-        className="flex items-center gap-1 w-full py-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground border-t border-studio-border mt-2 pt-2"
-        onClick={onToggleExpanded}
-      >
-        {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-        BRANCHES
-        <Badge variant="secondary" className="ml-auto h-4 text-[9px] px-1">{branchInfo.local.length + branchInfo.remote.length}</Badge>
-      </button>
-      {expanded && [...branchInfo.local, ...branchInfo.remote].map((b) => {
-        const isRemote = b.startsWith("origin/");
-        return (
-          <button
-            key={b}
-            className={`flex items-center gap-2 w-full text-left px-2 py-1 text-xs rounded hover:bg-muted/50 ${b === branchInfo.current ? "text-primary" : "text-muted-foreground"}`}
-            onClick={() => !isRemote && onSwitchBranch(b)}
-          >
-            {isRemote
-              ? <GitMerge className="h-3 w-3 shrink-0 opacity-50" />
-              : <GitBranch className="h-3 w-3 shrink-0" />}
-            <span className="truncate">{b}</span>
-            {b === branchInfo.current && <Check className="h-3 w-3 ml-auto shrink-0" />}
-          </button>
-        );
-      })}
-    </div>
+    <Section title="Branches" count={branches.length} expanded={expanded} onToggle={onToggleExpanded}>
+      <ul>
+        {branches.map((branch) => {
+          const remote = branch.startsWith("origin/");
+          const current = branch === branchInfo.current;
+          return (
+            <li key={branch}>
+              <button
+                type="button"
+                disabled={remote}
+                onClick={() => onSwitchBranch(branch)}
+                title={remote ? "A branch on the remote" : current ? "The branch you are on" : `Switch to ${branch}`}
+                className={cn("flex h-[26px] w-full items-center gap-2 rounded-md pl-6 pr-2 text-left font-mono text-[11.5px] transition-colors", current ? "text-primary" : "text-foreground/80 hover:bg-foreground/[0.05] disabled:text-muted-foreground disabled:hover:bg-transparent")}
+              >
+                {remote ? <GitMerge aria-hidden className="h-3 w-3 shrink-0 opacity-60" /> : <GitBranch aria-hidden className="h-3 w-3 shrink-0" />}
+                <span className="min-w-0 flex-1 truncate">{branch}</span>
+                {current && <Check aria-hidden className="h-3 w-3 shrink-0" />}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </Section>
   );
 });

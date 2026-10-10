@@ -1,70 +1,71 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  GitBranch, RefreshCw, Upload, Download, MoreHorizontal,
-  Loader2, FolderGit2, CloudDownload
-} from "lucide-react";
+"use client";
+
+// Source Control: git for the project, in the browser (isomorphic-git over IndexedDB, one repository
+// per project). The panel sits where Files does; a file's changes open in the editor area, where
+// there is room to read them.
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { CloudDownload, FolderGit2, Loader2, Minus, MoreHorizontal, PanelLeftClose, Plus, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { buttonVariants } from "@/components/ui/button";
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator
-} from "@/components/ui/dropdown-menu";
-import { useTheme } from "@/hooks/use-theme";
-import {
-  initRepo, cloneRepo, stagePath, unstagePath,
-  commitStaged, getLog, createAndCheckoutBranch, checkoutBranch,
-  discardChanges, getHeadContent, pushToRemote, pullFromRemote,
-  type GitFileStatus, type GitCommitInfo,
+  checkoutBranch,
+  cloneRepo,
+  commitStaged,
+  createAndCheckoutBranch,
+  discardChanges,
+  getHeadContent,
+  getLog,
+  initRepo,
+  pullFromRemote,
+  pushToRemote,
+  stagePath,
+  unstagePath,
+  type GitCommitInfo,
+  type GitFileStatus,
 } from "@/lib/git-service";
-import {
-  getGitState, subscribeGitState, refreshGitState, ensureGitStoreStarted,
-} from "@/lib/git-store";
-import { getWorkspace, applyFileChanges } from "@/lib/workspace-store";
-import { getGitHubCredentials, logActivity, bumpCounter } from "@/lib/account-store";
-import { FileChangesList } from "./sourceControl/FileChangesList";
-import { CommitHistoryList } from "./sourceControl/CommitHistoryList";
-import { CommitMessageBox } from "./sourceControl/CommitMessageBox";
+import { ensureGitStoreStarted, getGitState, refreshGitState, subscribeGitState } from "@/lib/git-store";
+import { applyFileChanges, getWorkspace } from "@/lib/workspace-store";
+import { bumpCounter, getGitHubCredentials, logActivity } from "@/lib/account-store";
+import { requestOpenView } from "@/lib/studioNavigation";
+import { HubButton, hubInputClass } from "./datahub/ui/hub";
+import { MicroLabel } from "./builder/ui";
+import { QuietIconButton } from "./explorer/ui";
+import type { DiffState } from "./explorer/DiffPane";
 import { BranchSelector } from "./sourceControl/BranchSelector";
 import { BranchesListSection } from "./sourceControl/BranchesListSection";
-import { DiffViewerOverlay, type DiffState } from "./sourceControl/DiffViewerOverlay";
+import { CommitHistoryList } from "./sourceControl/CommitHistoryList";
+import { CommitMessageBox } from "./sourceControl/CommitMessageBox";
+import { FileChangesList } from "./sourceControl/FileChangesList";
+import { RowIconButton } from "./sourceControl/Section";
 
-export function SourceControlView() {
-  const { resolvedTheme } = useTheme();
-  const monacoTheme = resolvedTheme === "dark" ? "vs-dark" : "light";
+const openGitSettings = () => requestOpenView({ view: "settings", tab: "git" });
 
+export function SourceControlView({ onOpenDiff, onHidePanel, openDiffPath = null }: { onOpenDiff: (diff: DiffState) => void; onHidePanel?: () => void; openDiffPath?: string | null }) {
   const [gitState, setGitState] = useState(getGitState());
   const { hasRepo, statuses, branch: branchInfo } = gitState;
   const [commits, setCommits] = useState<GitCommitInfo[]>([]);
-  const [diff, setDiff] = useState<DiffState | null>(null);
-  const [showBranches, setShowBranches] = useState(false);
-  const [showLog, setShowLog] = useState(true);
-  const [changesExpanded, setChangesExpanded] = useState(true);
-  const [stagedExpanded, setStagedExpanded] = useState(true);
-  const [busy, setBusy] = useState<string | null>(null); // current long-running op
+  const [expanded, setExpanded] = useState({ staged: true, changes: true, history: true, branches: false });
+  const [busy, setBusy] = useState<string | null>(null);
   const [cloneUrl, setCloneUrl] = useState("");
   const [gitSettingsVersion, setGitSettingsVersion] = useState(0);
+  const [discarding, setDiscarding] = useState<GitFileStatus | null>(null);
 
   const staged = useMemo(() => statuses.filter((s) => s.staged), [statuses]);
   const unstaged = useMemo(() => statuses.filter((s) => !s.staged || s.partiallyStaged), [statuses]);
 
-  // ── Refresh ────────────────────────────────────────────────────────────────
-  // Branch/status data lives in the shared git store (lib/git-store.ts) so
-  // StatusBar can read the same data without a second, independent poller
-  // running getStatuses() (which re-syncs the whole workspace into the repo
-  // on every call) against the same repo. Commit history isn't shared, so it
-  // stays local, refreshed alongside every store update.
+  // Branches and statuses live in the shared git store (lib/git-store.ts), which the Files panel
+  // reads too, so one refresh cycle serves both. The history is this panel's own.
   const refreshCommits = useCallback(async () => {
     try {
       setCommits(await getLog());
-    } catch (e) {
-      console.error("git log refresh failed:", e);
+    } catch (error) {
+      console.error("git log refresh failed:", error);
     }
   }, []);
 
-  // Manual "refresh everything now" — used by the Refresh button and after
-  // every user-initiated git operation (stage/commit/checkout/push/pull),
-  // where we want immediate feedback rather than the store's debounced tick.
   const refresh = useCallback(async () => {
     await refreshGitState();
     if (getGitState().hasRepo) await refreshCommits();
@@ -72,211 +73,272 @@ export function SourceControlView() {
 
   useEffect(() => {
     ensureGitStoreStarted();
-    // Re-request a publish even if another consumer already started the store,
-    // so this component's subscription callback (below) always gets fired at
-    // least once with fresh data instead of waiting for the next debounced tick.
+    // Asked for again even if the store is running, so this panel hears it at least once now.
     void refreshGitState();
-    const unsub = subscribeGitState((snap) => {
-      setGitState(snap);
-      if (snap.hasRepo) void refreshCommits();
+    return subscribeGitState((snapshot) => {
+      setGitState(snapshot);
+      if (snapshot.hasRepo) void refreshCommits();
     });
-    return unsub;
   }, [refreshCommits]);
 
   useEffect(() => {
-    const onGitSettingsChanged = () => setGitSettingsVersion((v) => v + 1);
+    const onGitSettingsChanged = () => setGitSettingsVersion((version) => version + 1);
     window.addEventListener("studio:githubChanged", onGitSettingsChanged);
-    return () =>
-      window.removeEventListener("studio:githubChanged", onGitSettingsChanged);
+    return () => window.removeEventListener("studio:githubChanged", onGitSettingsChanged);
   }, []);
 
-  const runOp = useCallback(async (label: string, fn: () => Promise<void>) => {
-    setBusy(label);
-    try {
-      await fn();
-      await refresh();
-    } catch (e) {
-      toast.error(`${label} failed: ${e instanceof Error ? e.message : String(e)}`);
-    } finally {
-      setBusy(null);
-    }
-  }, [refresh]);
+  const runOp = useCallback(
+    async (label: string, operation: () => Promise<void>) => {
+      setBusy(label);
+      try {
+        await operation();
+        await refresh();
+      } catch (error) {
+        toast.error(`${label} failed: ${error instanceof Error ? error.message : String(error)}`);
+      } finally {
+        setBusy(null);
+      }
+    },
+    [refresh],
+  );
 
-  // ── Repo lifecycle ─────────────────────────────────────────────────────────
-  const handleInit = useCallback(() => runOp("Initialize repository", async () => {
-    await initRepo();
-    logActivity("Initialized git repository");
-    toast.success("Repository initialized");
-  }), [runOp]);
+  const handleInit = useCallback(
+    () =>
+      runOp("Initialize repository", async () => {
+        await initRepo();
+        logActivity("Initialized git repository");
+        toast.success("Repository initialized");
+      }),
+    [runOp],
+  );
 
   const handleClone = useCallback(() => {
-    if (!cloneUrl.trim()) { toast.error("Enter a repository URL"); return; }
-    runOp("Clone", async () => {
-      const files = await cloneRepo(cloneUrl.trim(), phase => setBusy(`Clone: ${phase}`));
+    const url = cloneUrl.trim();
+    if (!url) {
+      toast.error("Enter a repository URL");
+      return;
+    }
+    void runOp("Clone", async () => {
+      const files = await cloneRepo(url, (phase) => setBusy(`Clone: ${phase}`));
       applyFileChanges(files);
-      logActivity(`Cloned ${cloneUrl.trim()}`);
+      logActivity(`Cloned ${url}`);
       toast.success(`Cloned ${Object.keys(files).length} file(s) into the workspace`);
     });
   }, [cloneUrl, runOp]);
 
-  // ── Stage / unstage / commit ───────────────────────────────────────────────
-  const handleStage = useCallback((f: GitFileStatus) => runOp("Stage", () => stagePath(f.path)), [runOp]);
-  const handleUnstage = useCallback((f: GitFileStatus) => runOp("Unstage", () => unstagePath(f.path)), [runOp]);
-  const handleStageAll = useCallback(() => runOp("Stage all", async () => {
-    for (const f of unstaged) await stagePath(f.path);
-  }), [runOp, unstaged]);
-  const handleUnstageAll = useCallback(() => runOp("Unstage all", async () => {
-    for (const f of staged) await unstagePath(f.path);
-  }), [runOp, staged]);
+  const handleStage = useCallback((file: GitFileStatus) => void runOp("Stage", () => stagePath(file.path)), [runOp]);
+  const handleUnstage = useCallback((file: GitFileStatus) => void runOp("Unstage", () => unstagePath(file.path)), [runOp]);
+  const handleStageAll = useCallback(
+    () =>
+      void runOp("Stage all", async () => {
+        for (const file of unstaged) await stagePath(file.path);
+      }),
+    [runOp, unstaged],
+  );
+  const handleUnstageAll = useCallback(
+    () =>
+      void runOp("Unstage all", async () => {
+        for (const file of staged) await unstagePath(file.path);
+      }),
+    [runOp, staged],
+  );
 
-  const handleCommit = useCallback((message: string) => {
-    runOp("Commit", async () => {
-      const oid = await commitStaged(message);
-      bumpCounter("commits");
-      logActivity(`Committed: ${message}`);
-      toast.success(`Committed ${oid.slice(0, 7)}: "${message}"`);
-    });
-  }, [runOp]);
+  const handleCommit = useCallback(
+    (message: string) =>
+      void runOp("Commit", async () => {
+        const oid = await commitStaged(message);
+        bumpCounter("commits");
+        logActivity(`Committed: ${message}`);
+        toast.success(`Committed ${oid.slice(0, 7)}: "${message}"`);
+      }),
+    [runOp],
+  );
 
-  // ── Diff / discard ─────────────────────────────────────────────────────────
-  const openDiff = useCallback(async (f: GitFileStatus) => {
-    const original = (await getHeadContent(f.path)) ?? "";
-    const modified = f.status === "D" ? "" : (getWorkspace().files[f.path] ?? "");
-    setDiff({ path: f.path, status: f.status, original, modified });
-  }, []);
+  const openDiff = useCallback(
+    async (file: GitFileStatus) => {
+      const original = (await getHeadContent(file.path)) ?? "";
+      const modified = file.status === "D" ? "" : (getWorkspace().files[file.path] ?? "");
+      onOpenDiff({ path: file.path, status: file.status, original, modified });
+    },
+    [onOpenDiff],
+  );
 
-  const handleDiscard = useCallback((f: GitFileStatus) => runOp("Discard changes", async () => {
-    if (f.status === "U" || f.status === "A") {
-      // File doesn't exist at HEAD — discarding means deleting it
-      applyFileChanges({}, [f.path]);
-    } else {
-      const restored = await discardChanges(f.path);
-      if (restored !== null) applyFileChanges({ [f.path]: restored });
-    }
-    toast.success(`Discarded changes in ${f.path}`);
-  }), [runOp]);
+  const discard = useCallback(
+    (file: GitFileStatus) =>
+      void runOp("Discard changes", async () => {
+        if (file.status === "U" || file.status === "A") {
+          // Not at HEAD: discarding it deletes it.
+          applyFileChanges({}, [file.path]);
+        } else {
+          const restored = await discardChanges(file.path);
+          if (restored !== null) applyFileChanges({ [file.path]: restored });
+        }
+        toast.success(`Discarded changes in ${file.path}`);
+      }),
+    [runOp],
+  );
 
-  // ── Branches ───────────────────────────────────────────────────────────────
-  const handleCreateBranch = useCallback((name: string) => {
-    runOp("Create branch", async () => {
-      await createAndCheckoutBranch(name);
-      logActivity(`Created branch ${name}`);
-      toast.success(`Switched to new branch '${name}'`);
-    });
-  }, [runOp]);
+  const handleCreateBranch = useCallback(
+    (name: string) =>
+      void runOp("Create branch", async () => {
+        await createAndCheckoutBranch(name);
+        logActivity(`Created branch ${name}`);
+        toast.success(`Switched to new branch '${name}'`);
+      }),
+    [runOp],
+  );
 
-  const handleSwitchBranch = useCallback((name: string) => {
-    if (name.startsWith("origin/") || name === branchInfo.current) return;
-    runOp("Checkout", async () => {
-      const files = await checkoutBranch(name);
-      applyFileChanges(files);
-      logActivity(`Checked out ${name}`);
-      toast.success(`Switched to branch '${name}'`);
-    });
-  }, [runOp, branchInfo]);
+  const handleSwitchBranch = useCallback(
+    (name: string) => {
+      if (name.startsWith("origin/") || name === branchInfo.current) return;
+      void runOp("Checkout", async () => {
+        const files = await checkoutBranch(name);
+        applyFileChanges(files);
+        logActivity(`Checked out ${name}`);
+        toast.success(`Switched to branch '${name}'`);
+      });
+    },
+    [runOp, branchInfo],
+  );
 
-  // ── Push / pull ────────────────────────────────────────────────────────────
-  const handlePush = useCallback(() => runOp("Push", async () => {
-    const branch = await pushToRemote();
-    logActivity(`Pushed ${branch} to origin`);
-    toast.success(`Pushed '${branch}' to origin`);
-  }), [runOp]);
+  const handlePush = useCallback(
+    () =>
+      void runOp("Push", async () => {
+        const branch = await pushToRemote();
+        logActivity(`Pushed ${branch} to origin`);
+        toast.success(`Pushed '${branch}' to origin`);
+      }),
+    [runOp],
+  );
 
-  const handlePull = useCallback(() => runOp("Pull", async () => {
-    const files = await pullFromRemote();
-    applyFileChanges(files);
-    logActivity("Pulled from origin");
-    toast.success("Pulled latest changes from origin");
-  }), [runOp]);
+  const handlePull = useCallback(
+    () =>
+      void runOp("Pull", async () => {
+        const files = await pullFromRemote();
+        applyFileChanges(files);
+        logActivity("Pulled from origin");
+        toast.success("Pulled latest changes from origin");
+      }),
+    [runOp],
+  );
 
-  // getGitHubCredentials does a synchronous localStorage read + JSON.parse —
-  // memoized against gitSettingsVersion (bumped only by the
-  // studio:githubChanged event) so it doesn't re-run on every keystroke in
-  // the commit-message/branch-name inputs below.
+  // A synchronous localStorage read, redone only when Settings says the git settings changed.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the version is the signal to read again
   const creds = useMemo(() => getGitHubCredentials(), [gitSettingsVersion]);
 
-  const closeDiff = useCallback(() => setDiff(null), []);
-  const toggleStagedExpanded = useCallback(() => setStagedExpanded((p) => !p), []);
-  const toggleChangesExpanded = useCallback(() => setChangesExpanded((p) => !p), []);
-  const toggleShowLog = useCallback(() => setShowLog((p) => !p), []);
-  const toggleShowBranches = useCallback(() => setShowBranches((p) => !p), []);
+  const toggle = (key: keyof typeof expanded) => setExpanded((current) => ({ ...current, [key]: !current[key] }));
 
-  // ── No-repo welcome ────────────────────────────────────────────────────────
+  const header = (
+    <div className="flex h-10 shrink-0 items-center gap-1 pl-3.5 pr-1.5">
+      <MicroLabel>Source control</MicroLabel>
+      {busy && (
+        <span className="flex min-w-0 items-center gap-1 font-mono text-[10px] text-primary" aria-live="polite">
+          <Loader2 aria-hidden className="h-3 w-3 shrink-0 animate-spin" />
+          <span className="truncate">{busy}…</span>
+        </span>
+      )}
+      <span className="flex-1" />
+      {hasRepo && (
+        <>
+          <QuietIconButton label="Refresh" onClick={() => void refresh()}>
+            <RefreshCw className="h-3.5 w-3.5" />
+          </QuietIconButton>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button type="button" title="More" aria-label="More source control actions" className="grid h-7 w-7 place-items-center rounded-[7px] text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground">
+                <MoreHorizontal className="h-3.5 w-3.5" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-52 text-xs">
+              <DropdownMenuItem onSelect={handleStageAll} disabled={unstaged.length === 0} className="text-xs">
+                Stage all changes
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={handleUnstageAll} disabled={staged.length === 0} className="text-xs">
+                Unstage all
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={handlePull} disabled={!creds.remoteUrl} className="text-xs">
+                Pull
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={handlePush} disabled={!creds.remoteUrl} className="text-xs">
+                Push
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={openGitSettings} className="text-xs">
+                Source control settings…
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </>
+      )}
+      {onHidePanel && (
+        <QuietIconButton label="Hide the side panel" onClick={onHidePanel}>
+          <PanelLeftClose className="h-3.5 w-3.5" />
+        </QuietIconButton>
+      )}
+    </div>
+  );
+
+  if (hasRepo === null) {
+    return (
+      <section aria-label="Source control" className="flex h-full min-h-0 flex-col">
+        {header}
+        <div className="flex flex-1 items-center justify-center gap-2 text-[12px] text-muted-foreground">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" /> Reading the repository…
+        </div>
+      </section>
+    );
+  }
+
   if (hasRepo === false) {
     return (
-      <div className="h-full flex flex-col bg-studio-sidebar border-r border-studio-border overflow-hidden">
-        <div className="px-3 py-2 border-b border-studio-border shrink-0">
-          <span className="text-[11px] font-semibold uppercase text-muted-foreground tracking-wider">Source Control</span>
-        </div>
-        <div className="flex-1 flex flex-col items-center justify-center p-4 gap-4 text-center">
-          <FolderGit2 className="h-10 w-10 text-muted-foreground/40" />
-          <p className="text-xs text-muted-foreground max-w-[220px]">
-            This workspace is not a git repository yet. All git data is stored locally in your browser.
-          </p>
-          <Button size="sm" className="h-8 text-xs gap-1.5 w-48" onClick={handleInit} disabled={!!busy}>
-            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <GitBranch className="h-3.5 w-3.5" />}
-            Initialize Repository
-          </Button>
-          <div className="w-48 space-y-1.5">
-            <Input
-              className="h-8 text-xs"
-              placeholder="https://github.com/user/repo"
+      <section aria-label="Source control" className="flex h-full min-h-0 flex-col">
+        {header}
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-4 pt-6 text-center">
+          <span className="mx-auto grid h-10 w-10 place-items-center rounded-[11px] bg-primary/10 text-primary">
+            <FolderGit2 aria-hidden className="h-5 w-5" />
+          </span>
+          <p className="mt-3 font-display text-[14px] font-semibold text-foreground">Not a git repository yet</p>
+          <p className="mx-auto mt-1 max-w-[30ch] text-[12px] leading-relaxed text-muted-foreground">Its history would be kept in this browser, for this project, and pushed where you choose.</p>
+          <HubButton variant="gradient" className="mx-auto mt-4" busy={busy === "Initialize repository"} disabled={!!busy} onClick={() => void handleInit()}>
+            Initialize repository
+          </HubButton>
+          <div className="my-5 flex items-center gap-2 text-[10.5px] uppercase tracking-[0.12em] text-muted-foreground/70">
+            <span className="h-px flex-1 bg-border" /> or clone one <span className="h-px flex-1 bg-border" />
+          </div>
+          <div className="space-y-1.5 text-left">
+            <input
               value={cloneUrl}
-              onChange={e => setCloneUrl(e.target.value)}
-              onKeyDown={e => { if (e.key === "Enter") handleClone(); }}
+              onChange={(event) => setCloneUrl(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") handleClone();
+              }}
+              placeholder="https://github.com/user/repo"
+              aria-label="Repository URL"
+              spellCheck={false}
+              className={hubInputClass}
             />
-            <Button size="sm" variant="outline" className="h-8 text-xs gap-1.5 w-full" onClick={handleClone} disabled={!!busy}>
-              {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CloudDownload className="h-3.5 w-3.5" />}
-              Clone Repository
-            </Button>
-            {busy && <p className="text-[10px] text-muted-foreground truncate">{busy}…</p>}
-            <p className="text-[10px] text-muted-foreground/60">
-              Private repos need a token — add it in the Account view.
+            <HubButton variant="outline" className="w-full" disabled={!!busy || !cloneUrl.trim()} busy={!!busy && busy.startsWith("Clone")} onClick={handleClone}>
+              {!busy?.startsWith("Clone") && <CloudDownload aria-hidden className="h-3.5 w-3.5" />}
+              Clone into this project
+            </HubButton>
+            <p className="pt-1 text-[11px] leading-snug text-muted-foreground">
+              Cloning replaces the project&apos;s files with the repository&apos;s. Private repositories need a token —{" "}
+              <button type="button" onClick={openGitSettings} className="font-medium text-primary hover:underline">
+                Settings › Source control
+              </button>
+              .
             </p>
           </div>
         </div>
-      </div>
+      </section>
     );
   }
 
   return (
-    <div className="h-full flex flex-col bg-studio-sidebar overflow-hidden relative">
-      {/* This panel is styled like a narrow VS Code-style SCM sidebar, but (unlike VS Code) it's
-          mounted as the entire "git" tab with nothing docked beside it — capping its width keeps
-          buttons/inputs at a sane size instead of stretching edge-to-edge on a wide viewport,
-          matching the max-w pattern AccountPanel.tsx/SettingsPanel.tsx already use. The diff
-          viewer below intentionally ignores this cap and covers the full tab via absolute inset-0. */}
-      <div className="flex h-full min-w-0 max-w-md flex-col border-r border-studio-border">
-      {/* Header */}
-      <div className="px-3 py-2 border-b border-studio-border shrink-0">
-        <div className="flex items-center justify-between">
-          <span className="text-[11px] font-semibold uppercase text-muted-foreground tracking-wider">Source Control</span>
-          <div className="flex items-center gap-1">
-            {busy && <Loader2 className="h-3 w-3 animate-spin text-primary" />}
-            <button onClick={refresh} className="h-6 w-6 flex items-center justify-center hover:bg-muted rounded" title="Refresh">
-              <RefreshCw className="h-3.5 w-3.5 text-muted-foreground" />
-            </button>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button className="h-6 w-6 flex items-center justify-center hover:bg-muted rounded" title="More options">
-                  <MoreHorizontal className="h-3.5 w-3.5 text-muted-foreground" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="text-xs">
-                <DropdownMenuItem onClick={handlePush}>
-                  <Upload className="h-3.5 w-3.5 mr-2" /> Push
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={handlePull}>
-                  <Download className="h-3.5 w-3.5 mr-2" /> Pull
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={handleStageAll}>Stage All Changes</DropdownMenuItem>
-                <DropdownMenuItem onClick={handleUnstageAll}>Unstage All</DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        </div>
-
+    <section aria-label="Source control" className="flex h-full min-h-0 flex-col">
+      {header}
+      <div className="shrink-0 space-y-2.5 border-b border-border/60 px-3 pb-3">
         <BranchSelector
           branchInfo={branchInfo}
           busy={!!busy}
@@ -285,52 +347,79 @@ export function SourceControlView() {
           onCreateBranch={handleCreateBranch}
           onPush={handlePush}
           onPull={handlePull}
+          onOpenSettings={openGitSettings}
         />
+        <CommitMessageBox stagedCount={staged.length} busy={!!busy} onCommit={handleCommit} />
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-1.5 py-2">
+        <FileChangesList
+          title="Staged"
+          files={staged}
+          isStaged
+          expanded={expanded.staged}
+          onToggleExpanded={() => toggle("staged")}
+          emptyLabel="Nothing staged yet"
+          openPath={openDiffPath}
+          onOpenDiff={(file) => void openDiff(file)}
+          onStage={handleStage}
+          onUnstage={handleUnstage}
+          onDiscard={setDiscarding}
+          sectionAction={
+            staged.length > 0 ? (
+              <RowIconButton label="Unstage all" onClick={handleUnstageAll}>
+                <Minus className="h-3 w-3" />
+              </RowIconButton>
+            ) : undefined
+          }
+        />
+        <FileChangesList
+          title="Changes"
+          files={unstaged}
+          isStaged={false}
+          expanded={expanded.changes}
+          onToggleExpanded={() => toggle("changes")}
+          emptyLabel="The working tree is clean"
+          openPath={openDiffPath}
+          onOpenDiff={(file) => void openDiff(file)}
+          onStage={handleStage}
+          onUnstage={handleUnstage}
+          onDiscard={setDiscarding}
+          sectionAction={
+            unstaged.length > 0 ? (
+              <RowIconButton label="Stage all" onClick={handleStageAll}>
+                <Plus className="h-3 w-3" />
+              </RowIconButton>
+            ) : undefined
+          }
+        />
+        <CommitHistoryList commits={commits} expanded={expanded.history} onToggleExpanded={() => toggle("history")} />
+        <BranchesListSection branchInfo={branchInfo} expanded={expanded.branches} onToggleExpanded={() => toggle("branches")} onSwitchBranch={handleSwitchBranch} />
       </div>
 
-      <ScrollArea className="flex-1">
-        <div className="p-2 space-y-1">
-          <CommitMessageBox stagedCount={staged.length} busy={!!busy} onCommit={handleCommit} />
-
-          <FileChangesList
-            title="STAGED CHANGES"
-            files={staged}
-            isStaged
-            expanded={stagedExpanded}
-            onToggleExpanded={toggleStagedExpanded}
-            emptyLabel="No staged changes"
-            onOpenDiff={openDiff}
-            onStage={handleStage}
-            onUnstage={handleUnstage}
-            onDiscard={handleDiscard}
-          />
-
-          <FileChangesList
-            title="CHANGES"
-            files={unstaged}
-            isStaged={false}
-            expanded={changesExpanded}
-            onToggleExpanded={toggleChangesExpanded}
-            emptyLabel="Working tree clean"
-            onOpenDiff={openDiff}
-            onStage={handleStage}
-            onUnstage={handleUnstage}
-            onDiscard={handleDiscard}
-          />
-
-          <CommitHistoryList commits={commits} expanded={showLog} onToggleExpanded={toggleShowLog} />
-
-          <BranchesListSection
-            branchInfo={branchInfo}
-            expanded={showBranches}
-            onToggleExpanded={toggleShowBranches}
-            onSwitchBranch={handleSwitchBranch}
-          />
-        </div>
-      </ScrollArea>
-      </div>
-
-      {diff && <DiffViewerOverlay diff={diff} monacoTheme={monacoTheme} onClose={closeDiff} />}
-    </div>
+      <AlertDialog open={!!discarding} onOpenChange={(open) => !open && setDiscarding(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Discard the changes in {discarding?.path.split("/").pop()}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {discarding?.status === "U" || discarding?.status === "A"
+                ? `${discarding.path} is not in the last commit, so discarding it deletes the file from the project.`
+                : `${discarding?.path ?? "The file"} goes back to how it was in the last commit. The changes since are lost.`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className={buttonVariants({ variant: "destructive" })}
+              onClick={() => {
+                if (discarding) discard(discarding);
+                setDiscarding(null);
+              }}
+            >
+              Discard
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </section>
   );
 }

@@ -2,6 +2,7 @@ import { scalarSchema, architectureSchema } from "../schemas";
 import { newId } from "../hash";
 import { resolveConfig } from "../config/resolve";
 import { canonicalReportedValue } from '../config/reported';
+import { markImageReadings } from './ocrReview';
 import type { ResearchSession, PaperDocument, ExtractionRecord, ResearchSpec, Experiment, CandidateFact, GenerationTarget } from "../types";
 
 export function selectSourceCandidate(experiment: Experiment, candidate: CandidateFact): Experiment {
@@ -96,7 +97,7 @@ export function reconcile(session: ResearchSession, documents: PaperDocument[], 
       if (current) experiment = selectSourceCandidate(experiment, current);
       conflicts.push({ id: experiment.id + ':' + path, experimentId: experiment.id, path, candidates: facts, severity: 'blocking', selectedCandidateId: current?.id ?? null, userValue: null, reason: 'Sources disagree on architecture structure. Select the evidenced claim before generation.', resolvedAt: current ? old!.resolvedAt : null });
     }
-    experiments.push(experiment);
+    experiments.push(markImageReadings(experiment, previous?.experiments.find(e => e.id === experiment.id)));
   }
   for (const conflict of conflicts) {
     const parameter = experiments.find(e => e.id === conflict.experimentId)?.parameters[conflict.path];

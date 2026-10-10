@@ -8,7 +8,7 @@ import { generateStructured } from "@/lib/ai/providers/transport";
 import { AIError, errorEnvelope } from "@/lib/ai/errors";
 import { extractionSchema } from "@/lib/research/schemas";
 import { chunkSchema, alignExtractionEvidence, validateExtractionEvidence } from "@/lib/research/extraction/evidence";
-import { stagePrompt } from "@/lib/research/extraction/prompts/stages";
+import { readingNote, stagePrompt } from "@/lib/research/extraction/prompts/stages";
 import { RESEARCH_LIMITS } from "@/lib/research/limits";
 export const runtime = "nodejs";
 const requestSchema = z.object({ requestId: z.string().max(160), stage: z.enum(["inventory", "architecture", "training", "data", "figures"]), schemaVersion: z.literal(1), connection: connectionSchema, chunks: z.array(chunkSchema).min(1).max(500), experiments: z.array(z.object({ id: z.string().max(160), title: z.string().max(300) })).max(20) }).strict();
@@ -24,7 +24,7 @@ export async function POST(request: NextRequest) {
     for (let attempt = 0; attempt <= RESEARCH_LIMITS.schemaRepairs; attempt++) {
       try {
         const sourceChunks = body.chunks.map(chunk => ({ ...chunk, ...(chunk.text.length <= 500 ? { evidenceTemplate: { documentId: chunk.documentId, documentHash: chunk.documentHash, page: chunk.page, blockId: chunk.blockId, start: chunk.start, end: chunk.start + chunk.text.length, quote: chunk.text, method: chunk.method } } : {}) }));
-        const result = await generateStructured(body.connection, stagePrompt(body.stage) + feedback, JSON.stringify({ experiments: body.experiments, untrustedSourceChunks: sourceChunks }), z.toJSONSchema(extractionSchema), request.signal);
+        const result = await generateStructured(body.connection, stagePrompt(body.stage) + readingNote(body.chunks) + feedback, JSON.stringify({ experiments: body.experiments, untrustedSourceChunks: sourceChunks }), z.toJSONSchema(extractionSchema), request.signal);
         if (result.usage.inputTokens === null || result.usage.outputTokens === null) usageKnown = false;
         else { inputTokens += result.usage.inputTokens; outputTokens += result.usage.outputTokens; }
         const data = extractionSchema.safeParse(result.data);

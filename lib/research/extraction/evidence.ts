@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { EvidenceRef, PaperExtraction } from "../types";
 import { AIError } from "@/lib/ai/errors";
-export const chunkSchema = z.object({ documentId: z.string().max(160), documentHash: z.string().regex(/^[a-f0-9]{64}$/), page: z.number().int().positive().max(200), blockId: z.string().max(160), start: z.number().int().nonnegative(), text: z.string().min(1).max(20000), method: z.enum(['text', 'manual']).default('text') }).strict();
+export const chunkSchema = z.object({ documentId: z.string().max(160), documentHash: z.string().regex(/^[a-f0-9]{64}$/), page: z.number().int().positive().max(200), blockId: z.string().max(160), start: z.number().int().nonnegative(), text: z.string().min(1).max(20000), method: z.enum(['text', 'manual', 'ocr', 'vision']).default('text') }).strict();
 export type SourceChunk = z.infer<typeof chunkSchema>;
 /** Derive offsets from a unique exact quote; provider character arithmetic is not evidence. */
 export function alignExtractionEvidence(data: PaperExtraction, chunks: SourceChunk[]): PaperExtraction {

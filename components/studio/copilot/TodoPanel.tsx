@@ -1,14 +1,11 @@
 "use client";
 
 import { memo, useState } from "react";
-import { ChevronRight, ListTodo, Circle, CircleDot, CheckCircle2 } from "lucide-react";
+import { Check, ChevronRight, Circle, CircleDot } from "lucide-react";
 import type { TodoItem } from "@/lib/copilot/types";
-
-const STATUS_ICON: Record<TodoItem["status"], React.ReactNode> = {
-  pending: <Circle className="h-2.5 w-2.5 text-muted-foreground" />,
-  in_progress: <CircleDot className="h-2.5 w-2.5 text-primary" />,
-  done: <CheckCircle2 className="h-2.5 w-2.5 text-emerald-500" />,
-};
+import { cn } from "@/lib/utils";
+import { ProgressBar } from "../datahub/ui/hub";
+import { MicroLabel } from "../builder/ui";
 
 // Memoized: same rationale as the other per-block transcript components —
 // bails out unless this panel's own `todos` array actually changed.
@@ -18,30 +15,30 @@ export const TodoPanel = memo(function TodoPanel({ todos }: { todos: TodoItem[] 
   const done = todos.filter((t) => t.status === "done").length;
 
   return (
-    <div className="rounded-md border border-studio-border bg-studio-bg overflow-hidden shrink-0">
-      <button
-        onClick={() => setCollapsed((c) => !c)}
-        className="w-full flex items-center gap-1.5 px-2 py-1 hover:bg-muted/40"
-      >
-        <ChevronRight className={`h-2.5 w-2.5 transition-transform ${collapsed ? "" : "rotate-90"}`} />
-        <ListTodo className="h-2.5 w-2.5 text-muted-foreground" />
-        <span className="text-[10px] font-medium text-foreground">
-          Tasks ({done}/{todos.length})
+    <div className="shrink-0 overflow-hidden rounded-[10px] border border-border bg-card/60">
+      <button type="button" aria-expanded={!collapsed} onClick={() => setCollapsed((c) => !c)} className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-foreground/[0.03]">
+        <ChevronRight aria-hidden className={cn("h-3 w-3 shrink-0 text-muted-foreground transition-transform", !collapsed && "rotate-90")} />
+        <MicroLabel>Tasks</MicroLabel>
+        <span className="font-mono text-[10.5px] tabular-nums text-muted-foreground">
+          {done}/{todos.length}
         </span>
+        <ProgressBar pct={(done / todos.length) * 100} tone="success" className="ml-1 flex-1" />
       </button>
       {!collapsed && (
-        <div className="px-2 pb-1.5 space-y-0.5">
-          {todos.map((t) => (
-            <div key={t.id} className="flex items-center gap-1.5">
-              {STATUS_ICON[t.status]}
-              <span
-                className={`text-[10.5px] ${t.status === "done" ? "line-through text-muted-foreground" : "text-foreground"}`}
-              >
-                {t.content}
-              </span>
-            </div>
+        <ul className="max-h-40 space-y-1 overflow-y-auto px-2.5 pb-2">
+          {todos.map((todo) => (
+            <li key={todo.id} className="flex items-start gap-2">
+              {todo.status === "done" ? (
+                <Check aria-label="Done" className="mt-[2px] h-3 w-3 shrink-0 text-hub-success" strokeWidth={3} />
+              ) : todo.status === "in_progress" ? (
+                <CircleDot aria-label="In progress" className="mt-[2px] h-3 w-3 shrink-0 text-primary" />
+              ) : (
+                <Circle aria-label="To do" className="mt-[2px] h-3 w-3 shrink-0 text-muted-foreground" />
+              )}
+              <span className={cn("text-[11.5px] leading-snug", todo.status === "done" ? "text-muted-foreground line-through" : todo.status === "in_progress" ? "text-foreground" : "text-foreground/85")}>{todo.content}</span>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
     </div>
   );

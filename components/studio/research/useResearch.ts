@@ -26,6 +26,8 @@ import { ingestFiles, type IngestOutcome } from "@/lib/research/ingestion/files"
 import { exportResearchArchive } from "@/lib/research/portability/archive";
 import { importSpec } from "@/lib/research/portability/spec";
 import { selectSourceCandidate } from "@/lib/research/reconciliation/merge";
+import { confirmReadings as markConfirmed, readingsToCheck } from "@/lib/research/reconciliation/ocrReview";
+import { readOcrPreferences } from "@/lib/research/ocrPreferences";
 import {
   RESEARCH_CHANGED,
   createSession,
@@ -56,7 +58,7 @@ import type {
   ResearchSession,
   ResearchSpec,
 } from "@/lib/research/types";
-import { enqueueAnalysis, enqueueFigures, registerResearchJobs } from "@/lib/research/workflow";
+import { enqueueAnalysis, enqueueFigures, enqueueOcr, registerResearchJobs } from "@/lib/research/workflow";
 import { useRemoteRuntimeStore } from "@/lib/runtime/remoteRuntimeStore";
 import { requestOpenView } from "@/lib/studioNavigation";
 import { targetSupports, type Stage } from "./labels";
@@ -196,6 +198,15 @@ export function useResearch(projectId: string) {
       ["queued", "running"].includes(job.state) &&
       (job.input as { sessionId?: string })?.sessionId === session?.id,
   );
+
+  // The latest OCR job of each source, by document id. The screens show one that is queued or running,
+  // or failed (for its message), and ignore a finished one.
+  const ocrJobs: Record<string, Job> = {};
+  for (const job of Object.values(jobs)) {
+    const documentId = (job.input as { documentId?: string })?.documentId;
+    if (job.projectId !== projectId || job.kind !== "ocr" || !documentId) continue;
+    if (!ocrJobs[documentId] || job.updatedAt > ocrJobs[documentId].updatedAt) ocrJobs[documentId] = job;
+  }
 
   const refresh = useCallback(async () => {
     const sequence = ++refreshSeq.current;
@@ -397,6 +408,15 @@ export function useResearch(projectId: string) {
     if (next.status === "completed") enqueueFigures(run.projectId, run.sessionId, next.id);
   };
 
+  /** Starts reading the scanned pages of what was just added, unless this device is set to wait to be asked. */
+  const readScannedSources = (added: IngestOutcome[]) => {
+    if (!session || !readOcrPreferences().auto) return;
+    for (const outcome of added) {
+      const document = outcome.document;
+      if (document?.ocr?.pending && document.blobHash) enqueueOcr(projectId, session.id, document);
+    }
+  };
+
   const changeAssignments = (change: (assignments: PaperAssignment[]) => PaperAssignment[]) => {
     if (!session) return;
     const assignments = linkSupplements(change(session.assignments));
@@ -421,6 +441,9 @@ export function useResearch(projectId: string) {
     provider,
     jobs,
     activeJob,
+    ocrJobs,
+    /** Values read from page images that still wait to be checked against their pages. */
+    readings: spec ? readingsToCheck(spec.experiments) : [],
     remoteStatus,
     chosenExperiment,
     target,
@@ -528,6 +551,7 @@ export function useResearch(projectId: string) {
           onProgress: (filename, page, total) => setMessage(`${filename} · page ${page}/${total}`),
         });
         setOutcomes(result.outcomes);
+        readScannedSources(result.outcomes);
         setMessage(result.outcomes.map((o) => `${o.filename}: ${o.error ?? (o.duplicate ? "duplicate reused" : "ready")}`).join("; "));
       });
     },
@@ -544,10 +568,16 @@ export function useResearch(projectId: string) {
           onProgress: (filename, page, total) => setMessage(`${filename} · page ${page}/${total}`),
         });
         setOutcomes(ingested.outcomes);
+        readScannedSources(ingested.outcomes);
         const failed = ingested.outcomes.find((o) => o.error);
         if (failed) throw new Error(`${failed.filename}: ${failed.error}`);
         setMessage(`arXiv ${result.id} added.`);
       }),
+    /** Reads the scanned pages of one source, in the background. Pages already read are not read again. */
+    runOcr: (source: PaperDocument) => {
+      if (!session) return;
+      enqueueOcr(projectId, session.id, source);
+    },
     addManualText: (title: string, text: string) =>
       action(async () => {
         if (!session) return;
@@ -619,6 +649,23 @@ export function useResearch(projectId: string) {
           ),
         });
         await updateSession(await getSession(session.id), { latestSpecId: next.id });
+      }),
+    /** Confirms values read from page images, all that wait or just the ones given. */
+    confirmReadings: (which?: { experimentId: string; path: string }[]) =>
+      action(async () => {
+        if (!spec || !session) return;
+        const chosen = which ?? readingsToCheck(spec.experiments);
+        if (!chosen.length) return;
+        const next = await saveSpec({
+          ...spec,
+          id: newId("spec"),
+          hash: "",
+          revision: spec.revision + 1,
+          createdAt: Date.now(),
+          experiments: markConfirmed(spec.experiments, chosen, Date.now()),
+        });
+        await updateSession(await getSession(session.id), { latestSpecId: next.id });
+        setMessage(chosen.length === 1 ? "Value confirmed against its page." : `${chosen.length} values confirmed against their pages.`);
       }),
     exportSpec: () => {
       if (spec) download(JSON.stringify(spec, null, 2), "research-spec.json");

@@ -1,4 +1,5 @@
 import type { DiffHunk, DiffLine } from "@/lib/copilot/types";
+import { cn } from "@/lib/utils";
 
 const MAX_VISIBLE_LINES = 40;
 
@@ -25,36 +26,34 @@ function truncateHunks(hunks: DiffHunk[], maxLines: number): { visible: Renderab
   return { visible, truncated: shown >= maxLines };
 }
 
+/** A proposed edit as unified diff lines: added in the success tone, removed in the danger tone. */
 export function DiffView({ hunks }: { hunks: DiffHunk[] }) {
-  if (hunks.length === 0) return <p className="text-[10px] text-muted-foreground italic px-2 py-1">New file</p>;
+  if (hunks.length === 0) return <p className="px-2.5 py-1.5 text-[11px] italic text-muted-foreground">A new file</p>;
 
   const { visible, truncated } = truncateHunks(hunks, MAX_VISIBLE_LINES);
 
   return (
-    <div className="font-mono text-[10.5px] leading-4 overflow-x-auto">
+    <div className="max-h-72 overflow-auto bg-background/60 py-1 font-mono text-[11px] leading-[1.5]">
       {visible.map((hunk, hi) => (
         <div key={hi}>
-          <div className="text-muted-foreground/70 px-2">{hunk.header}</div>
+          <div className="px-2.5 text-muted-foreground/70">{hunk.header}</div>
           {hunk.lines.map((line, li) => (
             <div
               key={li}
-              className={`px-2 whitespace-pre-wrap ${
-                line.type === "add"
-                  ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                  : line.type === "remove"
-                    ? "bg-red-500/10 text-red-600 dark:text-red-400"
-                    : "text-muted-foreground"
-              }`}
+              className={cn(
+                "whitespace-pre-wrap px-2.5",
+                line.type === "add" ? "bg-hub-success/[0.1] text-hub-success" : line.type === "remove" ? "bg-hub-danger/[0.1] text-hub-danger" : "text-muted-foreground",
+              )}
             >
-              {line.type === "add" ? "+" : line.type === "remove" ? "-" : " "}
+              <span aria-hidden className="mr-1.5 select-none opacity-70">
+                {line.type === "add" ? "+" : line.type === "remove" ? "−" : " "}
+              </span>
               {line.content}
             </div>
           ))}
         </div>
       ))}
-      {truncated && (
-        <div className="px-2 py-1 text-muted-foreground/70 italic">[diff truncated — showing first {MAX_VISIBLE_LINES} lines]</div>
-      )}
+      {truncated && <div className="px-2.5 py-1 italic text-muted-foreground/70">The first {MAX_VISIBLE_LINES} lines of the change are shown.</div>}
     </div>
   );
 }

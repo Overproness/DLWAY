@@ -8,26 +8,13 @@ export const CostFooter = memo(function CostFooter({ summary }: { summary: UISum
   const { usage, cost, iterations } = summary;
   const totalInput = usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
   const cacheHitRate = totalInput > 0 ? Math.round((usage.cacheReadTokens / totalInput) * 100) : 0;
+  const parts = [
+    summary.model,
+    `${usage.inputTokens.toLocaleString()} in / ${usage.outputTokens.toLocaleString()} out`,
+    ...(cacheHitRate > 0 ? [`${cacheHitRate}% cached`] : []),
+    `$${cost.totalCost.toFixed(4)}`,
+    `${iterations} iteration${iterations === 1 ? "" : "s"}`,
+  ].filter(Boolean);
 
-  return (
-    <div className="ml-5.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[9.5px] text-muted-foreground/70">
-      <span>{summary.model}</span>
-      <span>·</span>
-      <span>
-        {usage.inputTokens.toLocaleString()} in / {usage.outputTokens.toLocaleString()} out
-      </span>
-      {cacheHitRate > 0 && (
-        <>
-          <span>·</span>
-          <span>{cacheHitRate}% cached</span>
-        </>
-      )}
-      <span>·</span>
-      <span>${cost.totalCost.toFixed(4)}</span>
-      <span>·</span>
-      <span>
-        {iterations} iteration{iterations === 1 ? "" : "s"}
-      </span>
-    </div>
-  );
+  return <p className="font-mono text-[10px] leading-relaxed text-muted-foreground/75">{parts.join(" · ")}</p>;
 });

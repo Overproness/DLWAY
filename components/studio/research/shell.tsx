@@ -188,7 +188,9 @@ function useStageInfo(r: ResearchController): Record<Stage, StepInfo> {
   const sources: StepInfo =
     activeJob?.kind === "extract"
       ? { state: "busy", text: "Analyzing" }
-      : !assignments.length
+      : activeJob?.kind === "ocr"
+        ? { state: "busy", text: "Reading scans" }
+        : !assignments.length
         ? { state: "todo", text: "Add papers" }
         : primaries !== 1
           ? { state: "attention", text: primaries ? "Choose one primary" : "Choose the primary" }
@@ -199,7 +201,9 @@ function useStageInfo(r: ResearchController): Record<Stage, StepInfo> {
     ? { state: "todo", text: "After analysis" }
     : open
       ? { state: "attention", text: `${plural(open, "decision")} needed` }
-      : { state: "done", text: plural(spec.experiments.length, "experiment") };
+      : r.readings.length
+        ? { state: "partial", text: `${plural(r.readings.length, "value")} to check` }
+        : { state: "done", text: plural(spec.experiments.length, "experiment") };
 
   const generate: StepInfo = !spec
     ? { state: "todo", text: "After analysis" }

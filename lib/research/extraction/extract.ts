@@ -18,7 +18,7 @@ export async function analyzeSession(sessionId: string, target: GenerationTarget
   try {
     for (const assignment of session.assignments.filter(a => a.included).sort((a,b) => ({primary:0,supplement:1,reference:2,comparison:3}[a.role])-({primary:0,supplement:1,reference:2,comparison:3}[b.role]))) {
       const document = documents.find(d => d.id === assignment.documentId); if (!document) throw new Error("Included source is unavailable.");
-      const pages = await loadPages(document), chunks = documentChunks(document, pages); if (!chunks.length) throw new Error(`${document.filename}: no readable text. Supply relevant page text first.`);
+      const pages = await loadPages(document), chunks = documentChunks(document, pages); if (!chunks.length) throw new Error(`${document.filename}: no readable text. Read its scanned pages with OCR, or supply the relevant page text, first.`);
       for (const stage of EXTRACTION_STAGES) for (const batch of chunkBatches(retrieveChunks(chunks, stage))) {
         signal.throwIfAborted(); assertResearchOwner(session.projectId);
         const current = await getSession(sessionId); if (JSON.stringify(current.assignments) !== initialAssignments) throw new Error("Sources changed during extraction; review and reanalyze.");

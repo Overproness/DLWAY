@@ -1,14 +1,15 @@
-import { memo, useState, useRef, useCallback, useEffect, useMemo } from "react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Separator } from "@/components/ui/separator";
-import { Send, Bot, Sparkles, Copy, Code2, Loader2, FileCode, Zap, Bug, FileText } from "lucide-react";
+import { memo, useState, useRef, useCallback, useEffect } from "react";
+import { ArrowUp, Bug, FileCode, FileText, Loader2, Zap } from "lucide-react";
 import { toast } from "sonner";
 import type { OnMount } from "@monaco-editor/react";
 import { getAISettings } from "@/lib/account-store";
 import { DEFAULT_MODEL } from "@/lib/copilot/models";
 import { copilotAuthHeaders, SIGN_IN_MESSAGE } from "@/lib/copilot/authHeaders";
-import { MarkdownMessage, extractCodeBlocks } from "./MarkdownMessage";
+import { requestOpenView } from "@/lib/studioNavigation";
+import { MicroLabel } from "../builder/ui";
+import { CopyButton } from "../research/kit";
+import { FileBadge } from "../explorer/ui";
+import { MarkdownMessage } from "./MarkdownMessage";
 
 interface Message {
   role: "user" | "assistant";
@@ -18,13 +19,8 @@ interface Message {
 const DEFAULT_OPENAI_COMPAT_MODEL = "gpt-4.1-mini";
 const COPILOT_USAGE_KEY = "studio:copilotUsage";
 
-// Memoized per-message list item: extractCodeBlocks does a global regex scan
-// of the message content — this used to run twice (once for the "has code"
-// check, once again on click) directly in the messages.map() body on EVERY
-// render of the whole list, including every rAF-flushed streaming update of
-// whichever message is still in progress. Memoized + computed once here, so
-// finished messages don't get re-scanned just because a later message in the
-// same conversation is still streaming.
+// Memoized per message: while one message streams in, the finished ones above it are not
+// re-rendered or re-parsed on every chunk.
 const ChatMessageItem = memo(function ChatMessageItem({
   msg,
   isLoading,
@@ -34,52 +30,19 @@ const ChatMessageItem = memo(function ChatMessageItem({
   isLoading: boolean;
   insertAtCursor: (code: string) => void;
 }) {
-  const codeBlocks = useMemo(() => extractCodeBlocks(msg.content), [msg.content]);
+  if (msg.role === "user") {
+    return (
+      <div className="flex justify-end">
+        <p className="max-w-[88%] whitespace-pre-wrap break-words rounded-[12px] rounded-br-[4px] border border-primary/25 bg-primary/[0.09] px-3 py-2 text-[12.5px] leading-snug text-foreground">{msg.content}</p>
+      </div>
+    );
+  }
   return (
-    <div className={`space-y-1 ${msg.role === "user" ? "items-end" : "items-start"} flex flex-col`}>
-      <div className="flex items-center gap-1.5">
-        {msg.role === "assistant" ? (
-          <div className="h-4 w-4 rounded-full bg-primary/20 flex items-center justify-center shrink-0">
-            <Sparkles className="h-2.5 w-2.5 text-primary" />
-          </div>
-        ) : (
-          <div className="h-4 w-4 rounded-full bg-muted flex items-center justify-center shrink-0">
-            <Bot className="h-2.5 w-2.5 text-muted-foreground" />
-          </div>
-        )}
-        <span className="text-[10px] text-muted-foreground font-medium">{msg.role === "assistant" ? "Copilot" : "You"}</span>
-      </div>
-
-      <div
-        className={`ml-5.5 rounded-lg px-3 py-2 max-w-full ${
-          msg.role === "user" ? "bg-primary/10 border border-primary/20" : "bg-studio-bg border border-studio-border"
-        }`}
-      >
-        {msg.role === "assistant" ? <MarkdownMessage content={msg.content} /> : <p className="text-xs text-foreground">{msg.content}</p>}
-      </div>
-
-      {msg.role === "assistant" && msg.content && !isLoading && (
-        <div className="ml-5.5 flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-5 px-2 text-[10px] text-muted-foreground hover:text-foreground"
-            onClick={() => navigator.clipboard.writeText(msg.content).then(() => toast.success("Copied!"))}
-          >
-            <Copy className="h-2.5 w-2.5 mr-1" />
-            Copy
-          </Button>
-          {codeBlocks.length > 0 && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-5 px-2 text-[10px] text-primary hover:text-primary hover:bg-primary/10"
-              onClick={() => insertAtCursor(codeBlocks[0])}
-            >
-              <Code2 className="h-2.5 w-2.5 mr-1" />
-              Insert at cursor
-            </Button>
-          )}
+    <div className="group/message space-y-1.5">
+      <MarkdownMessage content={msg.content} onInsertCode={insertAtCursor} />
+      {msg.content && !isLoading && (
+        <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover/message:opacity-100 focus-within:opacity-100">
+          <CopyButton text={msg.content} label="Copy the answer" className="h-6 w-6" />
         </div>
       )}
     </div>
@@ -152,7 +115,7 @@ function recordCopilotRequest() {
 const QUICK_ACTIONS = [
   { icon: FileText, label: "Explain this file", prompt: "Explain what this file does, its purpose, and the key functions or classes." },
   { icon: Bug, label: "Find bugs", prompt: "Review this code carefully and identify any bugs, potential errors, or edge cases that could cause problems." },
-  { icon: FileCode, label: "Generate docstrings", prompt: "Add Python docstrings to all functions and classes in this file that are missing them." },
+  { icon: FileCode, label: "Document it", prompt: "Add documentation comments (docstrings in Python, JSDoc in JavaScript and TypeScript) to every function and class in this file that lacks them." },
   { icon: Zap, label: "Optimize", prompt: "Suggest optimizations for this code. Focus on performance, readability, and best practices." },
 ];
 
@@ -160,14 +123,14 @@ export function ChatMode({ editorRef, activeFile, fileContent }: ChatModeProps) 
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
-  const [showQuickActions, setShowQuickActions] = useState(true);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
   // SSE delivers content in many small chunks (often 20-60/s) — flushing a
   // setMessages() per chunk re-renders the full message list that often.
   // Coalescing same-frame chunks into one rAF-scheduled flush cuts that to
   // at most one render per animation frame regardless of chunk rate.
   const streamFlushRafRef = useRef<number | null>(null);
+  // Read when shown: whether the chat sends the open file along is a Copilot setting.
+  const [readsFile] = useState(() => getAISettings().includeFileContext);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -189,7 +152,6 @@ export function ChatMode({ editorRef, activeFile, fileContent }: ChatModeProps) 
       const limitError = getLimitError(settings);
       if (limitError) {
         setMessages((prev) => [...prev, { role: "assistant", content: limitError }]);
-        setShowQuickActions(false);
         return;
       }
 
@@ -197,7 +159,6 @@ export function ChatMode({ editorRef, activeFile, fileContent }: ChatModeProps) 
       setMessages((prev) => [...prev, userMsg]);
       setInput("");
       setIsLoading(true);
-      setShowQuickActions(false);
 
       const fileContext = settings.includeFileContext
         ? `The user is working on: ${activeFile || "unknown file"}
@@ -310,7 +271,6 @@ Help the user understand, improve, or extend their code. Format code in markdown
     (text: string) => {
       const editor = editorRef?.current as Parameters<OnMount>[0] & {
         executeEdits?: (source: string, edits: Array<{ range: unknown; text: string; forceMoveMarkers: boolean }>) => void;
-        getSelection?: () => { startLineNumber: number; startColumn: number; endLineNumber: number; endColumn: number } | null;
         getPosition?: () => { lineNumber: number; column: number } | null;
       } | null;
       if (!editor) {
@@ -334,38 +294,51 @@ Help the user understand, improve, or extend their code. Format code in markdown
     [editorRef],
   );
 
-  return (
-    <div className="h-full flex flex-col">
-      {activeFile && (
-        <div className="px-3 py-1.5 border-b border-studio-border shrink-0">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span className="text-[10px] text-muted-foreground shrink-0">Context:</span>
-            <div className="flex items-center gap-1 min-w-0 bg-primary/10 border border-primary/20 rounded px-1.5 py-0.5">
-              <FileCode className="h-2.5 w-2.5 text-primary shrink-0" />
-              <span className="text-[10px] text-primary font-mono truncate min-w-0" title={activeFile}>{activeFile}</span>
-            </div>
-          </div>
-        </div>
-      )}
+  const waiting = isLoading && messages[messages.length - 1]?.role !== "assistant";
 
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-3 py-3 space-y-4">
-        {showQuickActions && messages.length === 0 && (
-          <div className="space-y-2">
-            <p className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">Quick Actions</p>
-            <div className="grid grid-cols-1 gap-1.5">
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-3 py-1.5 text-[11.5px] text-muted-foreground">
+        {readsFile && activeFile ? (
+          <>
+            <span className="shrink-0">Reads</span>
+            <FileBadge path={activeFile} size={14} />
+            <span className="min-w-0 truncate font-mono text-[11px] text-foreground/85" title={activeFile}>
+              {activeFile}
+            </span>
+          </>
+        ) : (
+          <span className="min-w-0 truncate">{readsFile ? "No file is open" : "The open file is not sent — "}</span>
+        )}
+        {!readsFile && (
+          <button type="button" onClick={() => requestOpenView({ view: "settings", tab: "copilot" })} className="shrink-0 font-medium text-primary hover:underline">
+            Settings
+          </button>
+        )}
+      </div>
+
+      <div ref={scrollRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3 py-3">
+        {messages.length === 0 && (
+          <div className="space-y-3 pt-2">
+            <div>
+              <p className="font-display text-[14px] font-semibold tracking-tight text-foreground">Ask about the open file</p>
+              <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">Answers can carry code; Insert puts a block at the cursor.</p>
+            </div>
+            <MicroLabel>Start with</MicroLabel>
+            <div className="grid grid-cols-2 gap-1.5">
               {QUICK_ACTIONS.map((action) => (
                 <button
                   key={action.label}
-                  onClick={() => sendMessage(action.prompt)}
-                  className="flex items-center gap-2 p-2 rounded-md border border-studio-border bg-studio-bg hover:bg-muted/50 hover:border-primary/30 transition-colors text-left group"
+                  type="button"
+                  onClick={() => void sendMessage(action.prompt)}
+                  title={action.prompt}
+                  className="group flex items-center gap-2 rounded-[10px] border border-border bg-card/60 px-2.5 py-2 text-left transition-colors hover:border-primary/40 hover:bg-primary/[0.05]"
                 >
-                  <action.icon className="h-3.5 w-3.5 text-muted-foreground group-hover:text-primary shrink-0" />
-                  <span className="text-xs text-muted-foreground group-hover:text-foreground">{action.label}</span>
+                  <action.icon aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-primary" />
+                  <span className="text-[12px] text-foreground/90">{action.label}</span>
                 </button>
               ))}
             </div>
-            <Separator className="my-3 opacity-50" />
-            <p className="text-[10px] text-muted-foreground text-center">Or ask anything about your code below ↓</p>
           </div>
         )}
 
@@ -373,42 +346,42 @@ Help the user understand, improve, or extend their code. Format code in markdown
           <ChatMessageItem key={i} msg={msg} isLoading={isLoading} insertAtCursor={insertAtCursor} />
         ))}
 
-        {isLoading && (
-          <div className="flex items-center gap-2 ml-1">
-            <div className="h-4 w-4 rounded-full bg-primary/20 flex items-center justify-center shrink-0">
-              <Loader2 className="h-2.5 w-2.5 text-primary animate-spin" />
-            </div>
-            <span className="text-[11px] text-muted-foreground">Copilot is thinking...</span>
-          </div>
+        {waiting && (
+          <p className="flex items-center gap-2 text-[11.5px] text-muted-foreground">
+            <Loader2 aria-hidden className="h-3 w-3 animate-spin text-primary" /> Copilot is thinking…
+          </p>
         )}
       </div>
 
-      <div className="border-t border-studio-border p-2 shrink-0">
-        <div className="flex items-center gap-2 bg-studio-bg border border-studio-border rounded-md px-2.5 py-1.5 focus-within:border-primary/50 transition-colors">
-          <Input
-            ref={inputRef}
+      <div className="shrink-0 border-t border-border/60 p-2">
+        <div className="flex items-end gap-2 rounded-[12px] border border-border bg-background px-2.5 py-2 transition-colors focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/10">
+          <textarea
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
-                sendMessage(input);
+                void sendMessage(input);
               }
             }}
-            placeholder="Ask Copilot anything..."
-            className="flex-1 bg-transparent border-0 p-0 text-xs h-auto outline-none focus-visible:ring-0 focus-visible:ring-offset-0 shadow-none placeholder:text-muted-foreground/50"
+            placeholder="Ask Copilot about your code…"
+            aria-label="Message to Copilot"
+            rows={2}
             disabled={isLoading}
+            className="max-h-40 min-h-0 flex-1 resize-none bg-transparent text-[12.5px] leading-snug text-foreground outline-none placeholder:text-muted-foreground/60 disabled:opacity-60"
           />
-          <Button
-            size="icon"
-            className="h-6 w-6 bg-primary hover:bg-primary/90 shrink-0"
-            onClick={() => sendMessage(input)}
+          <button
+            type="button"
+            onClick={() => void sendMessage(input)}
             disabled={!input.trim() || isLoading}
+            title="Send (Enter)"
+            aria-label="Send"
+            className="hub-gradient grid h-7 w-7 shrink-0 place-items-center rounded-[8px] text-primary-foreground transition-opacity disabled:opacity-35"
           >
-            <Send className="h-3 w-3" />
-          </Button>
+            <ArrowUp className="h-3.5 w-3.5" />
+          </button>
         </div>
-        <p className="text-[9px] text-muted-foreground/50 text-center mt-1">AI Copilot · Press Enter to send</p>
+        <p className="mt-1 px-1 text-[10.5px] text-muted-foreground/70">Enter sends · Shift+Enter for a new line</p>
       </div>
     </div>
   );

@@ -5,7 +5,7 @@
 // by every Studio surface. The manifest is stored in browser storage for now
 // and is mirrored to .dlway/project.json by CodeEditor for disk-backed folders.
 
-import type { FileItem } from "@/components/studio/CodeEditor";
+import type { FileItem } from "@/components/studio/explorer/files";
 import { deleteBlob, listBlobs } from "@/lib/dataHub/storage";
 import {
   canUseIndexedDb,

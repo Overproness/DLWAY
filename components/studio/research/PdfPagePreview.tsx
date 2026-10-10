@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { getBlobByHash } from "@/lib/dataHub/storage/opfs";
 import type { ContentHash } from "@/lib/dataHub/model/types";
+import { citedBox, type Span } from "@/lib/research/blockSegments";
 import { BoundedSlots } from "@/lib/research/concurrency";
 import { sha256 } from "@/lib/research/hash";
 import type { PaperDocument, PaperPage } from "@/lib/research/types";
@@ -27,15 +28,21 @@ export function PdfPagePreview({
   pageNumber,
   page,
   highlightBlockId,
+  highlightSpan,
 }: {
   document: PaperDocument;
   pageNumber: number;
   page?: PaperPage;
   highlightBlockId?: string;
+  /** The cited span within that block: an OCR block marks just the lines it touches, not the whole paragraph. */
+  highlightSpan?: Span;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  // Primitives, not the span object: the caller makes a new one on every render.
+  const spanStart = highlightSpan?.start;
+  const spanEnd = highlightSpan?.end;
   const [rendered, setRendered] = useState<Rendered | null>(null);
-  const key = `${document.id}:${pageNumber}:${highlightBlockId ?? ""}:${page ? "geometry" : "plain"}`;
+  const key = `${document.id}:${pageNumber}:${highlightBlockId ?? ""}:${spanStart ?? ""}-${spanEnd ?? ""}:${page ? "geometry" : "plain"}`;
   const current = rendered?.key === key ? rendered : null;
 
   useEffect(() => {
@@ -67,7 +74,8 @@ export function PdfPagePreview({
           const block = highlightBlockId ? page?.blocks.find((item) => item.id === highlightBlockId) : undefined;
           if (block) {
             context.fillStyle = "rgba(255,190,0,0.3)";
-            context.fillRect(...(block.bbox.map((value) => value * SCALE) as [number, number, number, number]));
+            const span = spanStart !== undefined && spanEnd !== undefined ? { start: spanStart, end: spanEnd } : undefined;
+            context.fillRect(...(citedBox(block, span).map((value) => value * SCALE) as [number, number, number, number]));
           }
           if (!cancelled) {
             setRendered({
@@ -88,7 +96,7 @@ export function PdfPagePreview({
       abort.abort();
       void task?.destroy();
     };
-  }, [document, pageNumber, page, highlightBlockId, key]);
+  }, [document, pageNumber, page, highlightBlockId, spanStart, spanEnd, key]);
 
   if (!document.blobHash) {
     return (

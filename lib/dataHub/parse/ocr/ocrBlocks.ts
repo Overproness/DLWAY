@@ -1,0 +1,140 @@
+// An OCR engine's page layout, as the blocks of a research source.
+//
+// One block per paragraph, in the order the engine read them. A block's text is its lines joined by
+// single spaces and is never corrected: evidence quotes the stored text, so the stored text must be
+// what the engine returned. What the engine was unsure of is recorded beside it instead, as ranges
+// to double-check, and each line keeps its range and box so a cited line can be marked on the page.
+
+import type { PaperPage } from "@/lib/research/types";
+
+export type PaperBlock = PaperPage["blocks"][number];
+
+interface Box {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** The part of tesseract.js's result that is used. Its own types are a superset. */
+export interface RawWord {
+  text: string;
+  confidence: number;
+  bbox: Box;
+}
+export interface RawLine {
+  words: RawWord[];
+  bbox: Box;
+}
+export interface RawParagraph {
+  lines: RawLine[];
+  bbox: Box;
+}
+export interface RawBlock {
+  paragraphs: RawParagraph[];
+}
+
+/** Words the engine is less sure of than this (0-100) are marked to be checked. */
+export const UNCERTAIN_CONFIDENCE = 60;
+
+type Range = [number, number];
+
+/** Sorts ranges and joins the ones that overlap or touch. */
+export function mergeRanges(ranges: Range[]): Range[] {
+  const sorted = ranges.filter(([start, end]) => end > start).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const merged: Range[] = [];
+  for (const range of sorted) {
+    const last = merged[merged.length - 1];
+    if (last && range[0] <= last[1]) last[1] = Math.max(last[1], range[1]);
+    else merged.push([range[0], range[1]]);
+  }
+  return merged;
+}
+
+// The shapes OCR gives numbers in scientific notation when a serif font is read: a one read as a
+// lowercase l, capital I or bar ("1e-3" -> "le-3"), a five as an S ("5e-4" -> "Se-4"), the e as a
+// cent sign, and superscript exponents read as a quote or a digit. They are exactly the settings a
+// reproduction needs, so they are flagged, not repaired: the text stays what the page was read as.
+const SUSPECT_NUMBERS: RegExp[] = [
+  /(?<![\p{L}\p{N}.])[lI|SsOo]e[-−–]?\d{1,3}(?![\p{L}\p{N}])/gu,
+  /\d[.,]?\d*[¢€][-−–+]?\d{1,3}/gu,
+  // After a word break or a digit and an x, which is how the multiplication sign of "3x10^-4" is read.
+  /(?<=^|[^\p{L}\p{N}]|\d[xX])10["'”’°][-−–]?\d/gu,
+  /(?<=\d)[lIO](?=\d)/gu,
+];
+
+/** Ranges of `text` that look like a number the engine may have misread. */
+export function suspectNumericRanges(text: string): Range[] {
+  const found: Range[] = [];
+  for (const pattern of SUSPECT_NUMBERS) {
+    for (const match of text.matchAll(pattern)) found.push([match.index!, match.index! + match[0].length]);
+  }
+  return mergeRanges(found);
+}
+
+const HAS_CONTENT = /[\p{L}\p{N}]/u;
+
+export interface OcrBlocksResult {
+  blocks: PaperBlock[];
+  /** Mean word confidence, 0-100. */
+  meanConfidence: number;
+  words: number;
+}
+
+/**
+ * Turns the engine's blocks into page blocks. `scale` is the rendering's pixels per page unit
+ * (dpi / 72), which puts the boxes in the same units as a text layer's, so everything that draws a
+ * block's box works unchanged.
+ */
+export function buildOcrBlocks(raw: RawBlock[], options: { page: number; scale: number }): OcrBlocksResult {
+  const { page, scale } = options;
+  const toBox = (box: Box): PaperBlock["bbox"] => [box.x0 / scale, box.y0 / scale, (box.x1 - box.x0) / scale, (box.y1 - box.y0) / scale];
+  const blocks: PaperBlock[] = [];
+  let confidenceSum = 0;
+  let words = 0;
+
+  for (const block of raw) {
+    for (const paragraph of block.paragraphs) {
+      let text = "";
+      const lines: NonNullable<PaperBlock["lines"]> = [];
+      const uncertain: Range[] = [];
+      let paragraphConfidence = 0;
+      let paragraphWords = 0;
+
+      for (const line of paragraph.lines) {
+        const lineWords = line.words.map((word) => ({ ...word, text: word.text.trim() })).filter((word) => word.text);
+        const lineText = lineWords.map((word) => word.text).join(" ");
+        // Specks and rules the engine took for a character or two.
+        if (!lineText || (!HAS_CONTENT.test(lineText) && lineText.length <= 3)) continue;
+        if (text) text += " ";
+        const start = text.length;
+        for (const word of lineWords) {
+          if (text.length > start) text += " ";
+          const from = text.length;
+          text += word.text;
+          if (word.confidence < UNCERTAIN_CONFIDENCE && HAS_CONTENT.test(word.text)) uncertain.push([from, text.length]);
+          confidenceSum += word.confidence;
+          paragraphConfidence += word.confidence;
+          paragraphWords++;
+          words++;
+        }
+        lines.push({ start, end: text.length, bbox: toBox(line.bbox) });
+      }
+      if (!text) continue;
+
+      uncertain.push(...suspectNumericRanges(text));
+      const result: PaperBlock = {
+        id: `p${page}-o${blocks.length}`,
+        text,
+        bbox: toBox(paragraph.bbox),
+        origin: "ocr",
+        confidence: Math.round((paragraphConfidence / paragraphWords) * 10) / 10,
+        lines,
+      };
+      const ranges = mergeRanges(uncertain);
+      if (ranges.length) result.uncertain = ranges;
+      blocks.push(result);
+    }
+  }
+  return { blocks, meanConfidence: words ? Math.round((confidenceSum / words) * 10) / 10 : 0, words };
+}

@@ -5,6 +5,7 @@ import { sha256, newId } from "../hash";
 import { listDocuments, saveDocument, updateSession, assertResearchOwner } from "../repository";
 import { storePages } from "../storage";
 import { extractPdf } from "../workers/dispatch";
+import { documentOcrState, ocrDiagnostics } from "./ocrPages";
 import type { PaperDocument, ResearchSession } from "../types";
 
 export async function validatePdf(file: File): Promise<void> {
@@ -34,7 +35,7 @@ export async function ingestFiles(session: ResearchSession, files: File[], optio
       assertResearchOwner(session.projectId);
       if (canUseOpfs()) storedHash = (await putBlob(session.projectId, file, { signal: options.signal })).hash;
       const documentId = newId("paper"); parsedHash = await storePages(session.projectId, documentId, pages);
-      const document: PaperDocument = { schemaVersion: 1, id: documentId, projectId: session.projectId, hash, blobHash: storedHash, parsedHash, filename: file.name, source: options.arxivId ? "arxiv" : "pdf", sourceInput: options.sourceInput ?? file.name, arxivId: options.arxivId ?? null, title: options.metadata?.title || pages[0]?.blocks.find(b => b.text.length > 10)?.text || file.name, authors: options.metadata?.authors ?? [], size: file.size, pageCount: pages.length, parserVersion: RESEARCH_VERSIONS.parser, status: pages.every(p => p.needsOcr) ? "needs_ocr" : "ready", diagnostics: [...(pages.some(p => p.needsOcr) ? ["Some pages need OCR; paste relevant text or exclude unreadable pages."] : []), ...(!storedHash ? ["Source only: PDF bytes could not be persisted; parsed text is saved in IndexedDB."] : [])], createdAt: Date.now() };
+      const document: PaperDocument = { schemaVersion: 1, id: documentId, projectId: session.projectId, hash, blobHash: storedHash, parsedHash, filename: file.name, source: options.arxivId ? "arxiv" : "pdf", sourceInput: options.sourceInput ?? file.name, arxivId: options.arxivId ?? null, title: options.metadata?.title || pages[0]?.blocks.find(b => b.text.length > 10)?.text || file.name, authors: options.metadata?.authors ?? [], size: file.size, pageCount: pages.length, parserVersion: RESEARCH_VERSIONS.parser, status: pages.every(p => p.needsOcr) ? "needs_ocr" : "ready", diagnostics: [...ocrDiagnostics(pages), ...(!storedHash ? ["Source only: PDF bytes could not be persisted; parsed text is saved in IndexedDB."] : [])], ocr: documentOcrState(pages), createdAt: Date.now() };
       await saveDocument(document); durableDocument = true; documents.push(document);
       next = await updateSession(next, { assignments: [...next.assignments, { documentId: document.id, role: "reference", parentId: null, included: true }], latestSpecId: null, state: "draft" });
       totalBytes += file.size; totalPages += pages.length; outcomes.push({ filename: file.name, document });

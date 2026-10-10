@@ -1,9 +1,8 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
-import { Loader2, Sparkles, RotateCcw, Plug } from "lucide-react";
+import { Loader2, RotateCcw, Plug } from "lucide-react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
 import { usePythonRuntime } from "@/hooks/use-python-runtime";
 import { getWorkspace, openWorkspaceFile } from "@/lib/workspace-store";
 import { getAISettings } from "@/lib/account-store";
@@ -47,6 +46,18 @@ import { Composer } from "./Composer";
 import { SubagentCard } from "./SubagentCard";
 import { ImageBlock } from "./ImageBlock";
 import type { UITurn, UIBlock, UIToolBlock, UISubagentBlock, UIImageAttachment } from "./transcript-types";
+import { HubButton, Tag } from "../datahub/ui/hub";
+import { MicroLabel } from "../builder/ui";
+
+/** The one notice a pending approval shows; it closes as soon as the approval is answered. */
+const APPROVAL_TOAST = "copilot-approval";
+
+/** Requests that show what the agent is for; a click puts one in the message box to edit or send. */
+const AGENT_EXAMPLES = [
+  "Explain how this project trains its model, file by file",
+  "Find the problems in the open file and fix them",
+  "Add a validation split to the training script and report validation accuracy",
+];
 
 function newId(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : Math.random().toString(36).slice(2);
@@ -148,7 +159,8 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
 
   const notify = useCallback((message: string, kind: NotifyKind) => {
     if (kind === "error") toast.error(message);
-    else if (kind === "budget" || kind === "permission") toast.warning(message);
+    else if (kind === "permission") toast.warning("The agent is waiting for your approval", { id: APPROVAL_TOAST, description: message });
+    else if (kind === "budget") toast.warning(message);
     else toast.info(message);
   }, []);
 
@@ -523,6 +535,7 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
         flushPendingDeltas();
         setIsRunning(false);
         abortControllerRef.current = null;
+        toast.dismiss(APPROVAL_TOAST);
         setPendingApproval(null);
       }
     },
@@ -633,39 +646,63 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
   const commands = useMemo(() => getAllCommands(workspaceFiles), [workspaceFiles]);
   const connectedServerCount = mcpConnections.filter((c) => c.status === "connected").length;
 
+  const answerApproval = (decision: PermissionDecision) => {
+    toast.dismiss(APPROVAL_TOAST);
+    pendingApproval?.resolve(decision);
+    setPendingApproval(null);
+  };
+
   return (
-    <div className="h-full flex flex-col">
+    <div className="flex h-full min-h-0 flex-col">
       {mcpConnections.length > 0 && (
-        <div className="flex items-center gap-1.5 px-3 py-1 border-b border-studio-border shrink-0 text-[9.5px] text-muted-foreground">
-          <Plug className="h-2.5 w-2.5" />
-          <span>
-            MCP: {connectedServerCount}/{mcpConnections.length} connected
-          </span>
+        <div className="flex shrink-0 items-center gap-1.5 border-b border-border/60 px-3 py-1.5 text-[11px] text-muted-foreground">
+          <Plug aria-hidden className="h-3 w-3" />
+          <span>MCP servers</span>
+          <Tag tone={connectedServerCount === mcpConnections.length ? "success" : connectedServerCount > 0 ? "warn" : "danger"}>
+            {connectedServerCount}/{mcpConnections.length} connected
+          </Tag>
         </div>
       )}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
+      <div ref={scrollRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3">
         {turns.length === 0 && (
-          <div className="text-center text-muted-foreground text-xs py-8 space-y-1.5">
-            <Sparkles className="h-5 w-5 mx-auto text-primary/60" />
-            <p>Ask the agent to read, search, edit, or run code in your workspace.</p>
+          <div className="space-y-3 pt-2">
+            <div>
+              <p className="font-display text-[14px] font-semibold tracking-tight text-foreground">Give the agent a task</p>
+              <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">
+                It reads, searches, edits and runs the project&apos;s files, and asks before it changes anything or runs code — as your Copilot settings say. Every turn&apos;s edits can be reverted.
+              </p>
+            </div>
+            <MicroLabel>For example</MicroLabel>
+            <ul className="space-y-1.5">
+              {AGENT_EXAMPLES.map((example) => (
+                <li key={example}>
+                  <button
+                    type="button"
+                    onClick={() => setInput(example)}
+                    title="Put this in the message box"
+                    className="w-full rounded-[10px] border border-border bg-card/60 px-2.5 py-2 text-left text-[12px] text-foreground/85 transition-colors hover:border-primary/40 hover:bg-primary/[0.05]"
+                  >
+                    {example}
+                  </button>
+                </li>
+              ))}
+            </ul>
           </div>
         )}
         {turns.map((turn) =>
           turn.role === "user" ? (
-            <div key={turn.id} className="flex flex-col items-end gap-1">
+            <div key={turn.id} className="flex flex-col items-end gap-1.5">
               {turn.images && turn.images.length > 0 && (
-                <div className="flex gap-1.5">
+                <div className="flex flex-wrap justify-end gap-1.5">
                   {turn.images.map((img, i) => (
                     <ImageBlock key={i} data={img.data} mimeType={img.mimeType} />
                   ))}
                 </div>
               )}
-              <div className="rounded-lg px-3 py-2 max-w-full bg-primary/10 border border-primary/20">
-                <p className="text-xs text-foreground whitespace-pre-wrap">{turn.text}</p>
-              </div>
+              <p className="max-w-[88%] whitespace-pre-wrap break-words rounded-[12px] rounded-br-[4px] border border-primary/25 bg-primary/[0.09] px-3 py-2 text-[12.5px] leading-snug text-foreground">{turn.text}</p>
             </div>
           ) : (
-            <div key={turn.id} className="space-y-1.5">
+            <div key={turn.id} className="space-y-2">
               {(turn.blocks ?? []).map((block) => {
                 if (block.kind === "text") return <MarkdownMessage key={block.id} content={block.text} />;
                 if (block.kind === "thinking") return <ThinkingBlock key={block.id} text={block.text} streaming={block.streaming} />;
@@ -675,49 +712,33 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
                 return null;
               })}
               {turn.hasCheckpoint && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-5 px-2 text-[10px] text-muted-foreground ml-5.5"
-                  onClick={() => revertTurn(turn.id)}
-                >
-                  <RotateCcw className="h-2.5 w-2.5 mr-1" /> Revert this turn&apos;s changes
-                </Button>
+                <HubButton size="xs" variant="outline" onClick={() => revertTurn(turn.id)} title="Put back the files this turn changed">
+                  <RotateCcw aria-hidden className="h-3 w-3" /> Revert this turn&apos;s changes
+                </HubButton>
               )}
             </div>
           ),
         )}
 
         {waitingForFirstToken && (
-          <div className="flex items-center gap-2 ml-1">
-            <Loader2 className="h-3 w-3 animate-spin text-primary" />
-            <span className="text-[11px] text-muted-foreground">Agent is working…</span>
-          </div>
+          <p className="flex items-center gap-2 text-[11.5px] text-muted-foreground">
+            <Loader2 aria-hidden className="h-3 w-3 animate-spin text-primary" /> The agent is working…
+          </p>
         )}
 
         {pendingApproval &&
           (pendingApproval.request.tool === "exit_plan" ? (
-            <PlanApprovalCard
-              plan={(pendingApproval.request.detail as { plan: string }).plan}
-              onDecision={(d) => {
-                pendingApproval.resolve(d);
-                setPendingApproval(null);
-              }}
-            />
+            <PlanApprovalCard plan={(pendingApproval.request.detail as { plan: string }).plan} onDecision={answerApproval} />
           ) : (
-            <ApprovalCard
-              request={pendingApproval.request}
-              onDecision={(d) => {
-                pendingApproval.resolve(d);
-                setPendingApproval(null);
-              }}
-            />
+            <ApprovalCard request={pendingApproval.request} onDecision={answerApproval} />
           ))}
       </div>
 
-      <div className="px-2 pt-1.5">
-        <TodoPanel todos={todos} />
-      </div>
+      {todos.length > 0 && (
+        <div className="shrink-0 px-2 pt-2">
+          <TodoPanel todos={todos} />
+        </div>
+      )}
 
       <Composer
         value={input}

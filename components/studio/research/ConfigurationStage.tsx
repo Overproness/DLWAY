@@ -401,6 +401,11 @@ function ParameterRow({
         <div className="flex items-center gap-1.5 @3xl:justify-end">
           {value.status === "blocking" && <Tag tone="danger">blocked</Tag>}
           {value.status === "conflict" && <Tag tone="warn">conflict</Tag>}
+          {value.status === "needs-review" && (
+            <Tag tone="warn" title="Read from a scanned page by OCR. Check it against the page in Review.">
+              read by OCR
+            </Tag>
+          )}
           <Tag tone={origin.tone} filled={value.origin !== "dlway-default"} title={`Origin: ${value.origin}`}>
             {origin.label}
           </Tag>

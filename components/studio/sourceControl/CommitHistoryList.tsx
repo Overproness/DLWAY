@@ -1,8 +1,7 @@
 import { memo } from "react";
-import { Badge } from "@/components/ui/badge";
-import { ChevronDown, ChevronRight, GitCommit } from "lucide-react";
 import type { GitCommitInfo } from "@/lib/git-service";
 import { timeAgo } from "@/lib/account-store";
+import { Section } from "./Section";
 
 interface CommitHistoryListProps {
   commits: GitCommitInfo[];
@@ -10,33 +9,31 @@ interface CommitHistoryListProps {
   onToggleExpanded: () => void;
 }
 
+/** The last commits on the branch, newest first, drawn as a line of dots. */
 export const CommitHistoryList = memo(function CommitHistoryList({ commits, expanded, onToggleExpanded }: CommitHistoryListProps) {
   return (
-    <div>
-      <button
-        className="flex items-center gap-1 w-full py-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground border-t border-studio-border mt-2 pt-2"
-        onClick={onToggleExpanded}
-      >
-        {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-        COMMIT HISTORY
-        <Badge variant="secondary" className="ml-auto h-4 text-[9px] px-1">{commits.length}</Badge>
-      </button>
-      {expanded && commits.length === 0 && (
-        <div className="px-4 py-1 text-[11px] text-muted-foreground/60 italic">No commits yet</div>
+    <Section title="History" count={commits.length} expanded={expanded} onToggle={onToggleExpanded}>
+      {commits.length === 0 ? (
+        <p className="py-1 pl-7 text-[11.5px] text-muted-foreground/80">No commits yet</p>
+      ) : (
+        <ol className="relative ml-[13px] border-l border-border/80 pl-3">
+          {commits.map((commit, index) => (
+            <li key={commit.oid} className="relative py-1.5">
+              <span aria-hidden className={index === 0 ? "absolute -left-[17px] top-[11px] h-[9px] w-[9px] rounded-full border-2 border-background bg-primary" : "absolute -left-[16px] top-[12px] h-[7px] w-[7px] rounded-full border border-background bg-muted-foreground/50"} />
+              <p className="truncate text-[12px] text-foreground/90" title={commit.message}>
+                {commit.message.split("\n")[0]}
+              </p>
+              <p className="mt-0.5 flex items-center gap-1.5 font-mono text-[10px] text-muted-foreground">
+                <span>{commit.oid.slice(0, 7)}</span>
+                <span aria-hidden>·</span>
+                <span className="truncate">{commit.author}</span>
+                <span aria-hidden>·</span>
+                <span className="shrink-0">{timeAgo(commit.timestamp)}</span>
+              </p>
+            </li>
+          ))}
+        </ol>
       )}
-      {expanded && commits.map((c) => (
-        <div key={c.oid} className="px-2 py-1.5 border-l-2 border-studio-border ml-2 mt-0.5 hover:border-primary">
-          <div className="flex items-center gap-2">
-            <GitCommit className="h-3 w-3 text-muted-foreground shrink-0" />
-            <span className="text-xs text-foreground truncate flex-1" title={c.message}>{c.message.split("\n")[0]}</span>
-          </div>
-          <div className="flex items-center gap-2 mt-0.5 pl-5">
-            <span className="text-[10px] text-muted-foreground font-mono">{c.oid.slice(0, 7)}</span>
-            <span className="text-[10px] text-muted-foreground">{c.author}</span>
-            <span className="text-[10px] text-muted-foreground ml-auto">{timeAgo(c.timestamp)}</span>
-          </div>
-        </div>
-      ))}
-    </div>
+    </Section>
   );
 });
