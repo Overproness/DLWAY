@@ -198,7 +198,18 @@ export function runGeneratedCode(code: string, filename: string, dataset?: RunDa
  *  percentage is read as a fraction, so accuracy is on one scale either way. */
 export function epochsFromLog(lines: string[]): RunEpoch[] {
   const epochs: RunEpoch[] = [];
-  let pending: { epoch: number; totalEpochs?: number } | null = null;
+  readEpochLines(lines, { pending: null }, epochs);
+  return epochs;
+}
+
+/** Where a reading of a log stopped: an epoch header still waiting for its values. */
+export interface EpochLogState {
+  pending: { epoch: number; totalEpochs?: number } | null;
+}
+
+/** The rules of `epochsFromLog`, resumable: reads `lines` on from `state`, appends the epochs it finds
+ *  to `into`, and leaves `state` where it stopped — so a log that grows a line at a time is read once. */
+export function readEpochLines(lines: string[], state: EpochLogState, into: RunEpoch[]): void {
   const read = (line: string) => (name: string) => {
     const match = new RegExp(`(?:^|[\\s-])${name}\\s*[:=]\\s*([-+]?\\d*\\.?\\d+(?:e[-+]?\\d+)?)(%?)`, "i").exec(line);
     if (!match) return undefined;
@@ -210,18 +221,17 @@ export function epochsFromLog(lines: string[]): RunEpoch[] {
       const header = /^\s*Epoch\s+(\d+)(?:\s*\/\s*(\d+))?\s*:?\s*(.*)$/i.exec(line);
       const rest = header ? header[3] : line;
       if (header) {
-        pending = { epoch: Number(header[1]), ...(header[2] ? { totalEpochs: Number(header[2]) } : null) };
+        state.pending = { epoch: Number(header[1]), ...(header[2] ? { totalEpochs: Number(header[2]) } : null) };
         if (!rest) continue;
       }
       // An epoch's values are on its own line or the one after it; nothing later belongs to it.
-      const current = pending;
-      pending = null;
+      const current = state.pending;
+      state.pending = null;
       if (!current) continue;
       const value = read(rest);
       const loss = value("loss");
       if (loss === undefined) continue;
-      epochs.push({ ...current, loss, valLoss: value("val_loss"), accuracy: value("accuracy") ?? value("acc"), valAccuracy: value("val_accuracy") ?? value("val_acc") });
+      into.push({ ...current, loss, valLoss: value("val_loss"), accuracy: value("accuracy") ?? value("acc"), valAccuracy: value("val_accuracy") ?? value("val_acc") });
     }
   }
-  return epochs;
 }

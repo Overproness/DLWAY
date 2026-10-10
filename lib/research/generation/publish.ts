@@ -1,6 +1,6 @@
 import { getDiskHandle, type PermissionedDirectoryHandle } from "@/lib/idb/diskHandles";
 import { commitProjectBatch, loadProject, loadSavedProjects, type SavedSession, type ProjectAssetDraft, flushPendingProjectWrites } from "@/lib/project-store";
-import type { FileItem } from "@/components/studio/CodeEditor";
+import type { FileItem } from "@/components/studio/explorer/files";
 import { getWorkspace } from "@/lib/workspace-store";
 import { assertResearchOwner, saveGeneration, notifyResearch, getSession, updateSession } from "../repository";
 import { validateFilePaths } from "./compile";

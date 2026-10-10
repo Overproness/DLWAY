@@ -1,11 +1,8 @@
 import { memo, useState } from "react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { GitBranch, ChevronDown, Plus, Check, GitMerge, X, Download, Upload } from "lucide-react";
-import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator,
-} from "@/components/ui/dropdown-menu";
+import { ArrowDownToLine, ArrowUpFromLine, Check, ChevronDown, GitBranch, GitMerge, Plus, X } from "lucide-react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { GitBranchInfo } from "@/lib/git-service";
+import { HubButton } from "../datahub/ui/hub";
 
 interface BranchSelectorProps {
   branchInfo: GitBranchInfo;
@@ -15,87 +12,106 @@ interface BranchSelectorProps {
   onCreateBranch: (name: string) => void;
   onPush: () => void;
   onPull: () => void;
+  onOpenSettings: () => void;
 }
 
-/** Top branch dropdown + push/pull + inline "new branch" input. The new-branch draft text is
- *  kept local (not lifted to the parent) so typing a branch name doesn't re-render the file
- *  lists/commit history below it. */
-export const BranchSelector = memo(function BranchSelector({ branchInfo, busy, hasRemoteUrl, onSwitchBranch, onCreateBranch, onPush, onPull }: BranchSelectorProps) {
+/** The branch and the remote: switch or start a branch, pull, push. The new branch's name is kept
+ *  here, so typing it renders only this. */
+export const BranchSelector = memo(function BranchSelector({ branchInfo, busy, hasRemoteUrl, onSwitchBranch, onCreateBranch, onPush, onPull, onOpenSettings }: BranchSelectorProps) {
   const [newBranchName, setNewBranchName] = useState("");
-  const [showNewBranch, setShowNewBranch] = useState(false);
+  const [creating, setCreating] = useState(false);
 
   const createBranch = () => {
-    if (!newBranchName.trim()) return;
-    onCreateBranch(newBranchName.trim());
+    const name = newBranchName.trim();
+    if (!name) return;
+    onCreateBranch(name);
     setNewBranchName("");
-    setShowNewBranch(false);
+    setCreating(false);
   };
 
   return (
-    <>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <button className="mt-2 flex items-center gap-1.5 w-full text-xs text-foreground hover:bg-muted/50 px-2 py-1 rounded border border-studio-border">
-            <GitBranch className="h-3.5 w-3.5 text-primary shrink-0" />
-            <span className="flex-1 text-left truncate">{branchInfo.current}</span>
-            <ChevronDown className="h-3 w-3 text-muted-foreground shrink-0" />
-          </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-56 text-xs">
-          <div className="px-2 py-1.5 text-[10px] text-muted-foreground font-semibold uppercase tracking-wider">Local Branches</div>
-          {branchInfo.local.map((b) => (
-            <DropdownMenuItem key={b} onClick={() => onSwitchBranch(b)}>
-              {b === branchInfo.current && <Check className="h-3.5 w-3.5 mr-2 text-primary" />}
-              <span className={b === branchInfo.current ? "pl-0" : "pl-5"}>{b}</span>
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              disabled={busy}
+              aria-label={`Branch: ${branchInfo.current}`}
+              className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-[9px] border border-border bg-foreground/[0.03] px-2.5 text-left transition-colors hover:bg-foreground/[0.07] disabled:opacity-60"
+            >
+              <GitBranch aria-hidden className="h-3.5 w-3.5 shrink-0 text-primary" />
+              <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-foreground">{branchInfo.current}</span>
+              <ChevronDown aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-60">
+            <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">Switch to</DropdownMenuLabel>
+            {branchInfo.local.map((branch) => (
+              <DropdownMenuItem key={branch} onSelect={() => onSwitchBranch(branch)} className="gap-2 font-mono text-[11.5px]">
+                <Check aria-hidden className={branch === branchInfo.current ? "h-3.5 w-3.5 text-primary" : "invisible h-3.5 w-3.5"} />
+                {branch}
+              </DropdownMenuItem>
+            ))}
+            {branchInfo.remote.length > 0 && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">On the remote</DropdownMenuLabel>
+                {branchInfo.remote.map((branch) => (
+                  <DropdownMenuItem key={branch} disabled className="gap-2 font-mono text-[11.5px]">
+                    <GitMerge aria-hidden className="h-3.5 w-3.5 opacity-60" />
+                    {branch}
+                  </DropdownMenuItem>
+                ))}
+              </>
+            )}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => setCreating(true)} className="gap-2 text-[12.5px]">
+              <Plus aria-hidden className="h-3.5 w-3.5 text-muted-foreground" /> New branch…
             </DropdownMenuItem>
-          ))}
-          {branchInfo.remote.length > 0 && (
-            <>
-              <DropdownMenuSeparator />
-              <div className="px-2 py-1.5 text-[10px] text-muted-foreground font-semibold uppercase tracking-wider">Remote</div>
-              {branchInfo.remote.map((b) => (
-                <DropdownMenuItem key={b} disabled>
-                  <GitMerge className="h-3.5 w-3.5 mr-2 opacity-50" />
-                  {b}
-                </DropdownMenuItem>
-              ))}
-            </>
-          )}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={() => setShowNewBranch(true)}>
-            <Plus className="h-3.5 w-3.5 mr-2" /> New Branch...
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <HubButton size="sm" variant="outline" onClick={onPull} disabled={busy || !hasRemoteUrl} title={hasRemoteUrl ? "Pull from the remote" : "Set a remote in Settings › Source control first"}>
+          <ArrowDownToLine aria-hidden className="h-3 w-3" /> Pull
+        </HubButton>
+        <HubButton size="sm" variant="outline" onClick={onPush} disabled={busy || !hasRemoteUrl} title={hasRemoteUrl ? "Push to the remote" : "Set a remote in Settings › Source control first"}>
+          <ArrowUpFromLine aria-hidden className="h-3 w-3" /> Push
+        </HubButton>
+      </div>
 
-      {showNewBranch && (
-        <div className="mt-2 flex gap-1">
-          <Input
-            className="h-7 text-xs flex-1"
-            placeholder="Branch name..."
-            value={newBranchName}
-            onChange={(e) => setNewBranchName(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") createBranch(); if (e.key === "Escape") setShowNewBranch(false); }}
+      {creating && (
+        <div className="flex items-center gap-1">
+          <input
             autoFocus
+            value={newBranchName}
+            onChange={(event) => setNewBranchName(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") createBranch();
+              if (event.key === "Escape") setCreating(false);
+            }}
+            placeholder="New branch name"
+            aria-label="New branch name"
+            spellCheck={false}
+            className="h-8 min-w-0 flex-1 rounded-lg border border-primary/60 bg-background px-2.5 font-mono text-[11.5px] text-foreground outline-none ring-2 ring-primary/15"
           />
-          <Button size="icon" className="h-7 w-7" onClick={createBranch}><Check className="h-3.5 w-3.5" /></Button>
-          <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => setShowNewBranch(false)}><X className="h-3.5 w-3.5" /></Button>
+          <HubButton size="sm" variant="solid" onClick={createBranch} disabled={!newBranchName.trim()} aria-label="Create the branch">
+            <Check aria-hidden className="h-3 w-3" />
+          </HubButton>
+          <HubButton size="sm" variant="outline" onClick={() => setCreating(false)} aria-label="Cancel">
+            <X aria-hidden className="h-3 w-3" />
+          </HubButton>
         </div>
       )}
 
-      <div className="mt-2 flex gap-1">
-        <Button size="sm" variant="outline" className="flex-1 h-7 text-xs gap-1" onClick={onPull} disabled={busy}>
-          <Download className="h-3 w-3" /> Pull
-        </Button>
-        <Button size="sm" variant="outline" className="flex-1 h-7 text-xs gap-1" onClick={onPush} disabled={busy}>
-          <Upload className="h-3 w-3" /> Push
-        </Button>
-      </div>
       {!hasRemoteUrl && (
-        <p className="mt-1.5 text-[10px] text-muted-foreground/60">
-          Push/Pull need a remote URL + token — configure them in the Account view.
+        <p className="text-[11px] leading-snug text-muted-foreground">
+          Pull and push need a remote and a token —{" "}
+          <button type="button" onClick={onOpenSettings} className="font-medium text-primary hover:underline">
+            Settings › Source control
+          </button>
+          .
         </p>
       )}
-    </>
+    </div>
   );
 });

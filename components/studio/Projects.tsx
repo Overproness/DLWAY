@@ -33,7 +33,7 @@ import {
   type SavedSession,
   type StudioProject,
 } from "@/lib/project-store";
-import { TEMPLATES } from "@/components/studio/CodeEditor";
+import { TEMPLATES } from "@/components/studio/explorer/templates";
 import { plural } from "@/components/studio/datahub/ui/format";
 import { labelForAssetType } from "@/lib/dataHub/lineageGraph";
 import { confirmLeaveProject } from "@/lib/pipelines/runtime/projectSwitchGuard";

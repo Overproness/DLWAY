@@ -1,7 +1,9 @@
 import type { NextConfig } from "next";
 import { duckdbBundleVersion } from "./scripts/duckdb-bundle.mjs";
+import { tesseractBundleVersion } from "./scripts/tesseract-bundle.mjs";
 
 const DUCKDB_BUNDLE = duckdbBundleVersion(process.cwd());
+const TESSERACT_BUNDLE = tesseractBundleVersion(process.cwd());
 
 // Content-Security-Policy is generated per-request in middleware.ts instead of
 // here, because Next's own RSC-streaming inline scripts need a fresh nonce on
@@ -22,6 +24,7 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_GIT_COMMIT: process.env.GIT_COMMIT || "unknown",
     NEXT_PUBLIC_APP_VERSION: process.env.APP_VERSION || "0.0.0",
     NEXT_PUBLIC_DUCKDB_BUNDLE: DUCKDB_BUNDLE,
+    NEXT_PUBLIC_TESSERACT_BUNDLE: TESSERACT_BUNDLE,
   },
   turbopack: {
     resolveAlias: {
@@ -45,6 +48,14 @@ const nextConfig: NextConfig = {
         source: `/duckdb/${DUCKDB_BUNDLE}/:file`,
         headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
       },
+      ...(TESSERACT_BUNDLE
+        ? [
+            {
+              source: `/tesseract/${TESSERACT_BUNDLE}/:file`,
+              headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
+            },
+          ]
+        : []),
     ];
   },
 };

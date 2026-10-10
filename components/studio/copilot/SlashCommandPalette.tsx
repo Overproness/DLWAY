@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { SlashCommand } from "@/lib/copilot/types";
+import { cn } from "@/lib/utils";
 
 export function SlashCommandPalette({
   commands,
@@ -45,21 +46,24 @@ export function SlashCommandPalette({
   if (filtered.length === 0) return null;
 
   return (
-    <div className="absolute bottom-full left-2 right-2 mb-1 rounded-md border border-studio-border bg-studio-panel shadow-lg overflow-hidden z-10">
+    <div role="listbox" aria-label="Commands" className="absolute bottom-full left-2 right-2 z-10 mb-1.5 overflow-hidden rounded-[11px] border border-border bg-popover p-1 shadow-[0_12px_32px_hsl(240_20%_4%/0.22)]">
       {filtered.map((cmd, i) => (
         <button
           key={cmd.name}
+          type="button"
+          role="option"
+          aria-selected={i === activeIndex}
           onMouseDown={(e) => {
             e.preventDefault();
             onSelect(cmd);
           }}
-          className={`w-full flex items-center gap-2 px-2.5 py-1.5 text-left ${i === activeIndex ? "bg-primary/15" : "hover:bg-muted/40"}`}
+          className={cn("flex w-full items-baseline gap-2 rounded-[7px] px-2 py-1.5 text-left transition-colors", i === activeIndex ? "bg-primary/[0.12]" : "hover:bg-foreground/[0.05]")}
         >
-          <span className="text-[11px] font-mono text-primary shrink-0">
+          <span className="shrink-0 font-mono text-[11.5px] text-primary">
             /{cmd.name}
-            {cmd.args ? ` ${cmd.args}` : ""}
+            {cmd.args ? <span className="text-muted-foreground"> {cmd.args}</span> : null}
           </span>
-          <span className="text-[10px] text-muted-foreground truncate min-w-0">{cmd.description}</span>
+          <span className="min-w-0 truncate text-[11.5px] text-muted-foreground">{cmd.description}</span>
         </button>
       ))}
     </div>

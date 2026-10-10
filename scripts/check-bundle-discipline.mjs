@@ -30,6 +30,7 @@ export const HEAVY_PACKAGES = [
   "netcdfjs",
   "pdfjs-dist",
   "sql.js",
+  "tesseract.js",
   "topojson-client",
   "topojson-specification",
   "turndown",

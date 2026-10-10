@@ -1,9 +1,13 @@
 import type { PaperDocument, PaperPage } from "../types";
 import type { SourceChunk } from "./evidence";
+/** Where a block's text came from: what produced the block, else the kind of source it is in. */
+export function chunkMethod(document: PaperDocument, block: PaperPage["blocks"][number]): SourceChunk["method"] {
+  return block.origin ?? (document.source === 'manual' ? 'manual' : 'text');
+}
 export function documentChunks(document: PaperDocument, pages: PaperPage[]): SourceChunk[] {
   return pages.flatMap(page => page.blocks.flatMap(block => {
     const chunks: SourceChunk[] = [];
-    for (let start = 0; start < block.text.length; start += 12000) chunks.push({ documentId: document.id, documentHash: document.hash, page: page.page, blockId: block.id, start, text: block.text.slice(start, start + 12000), method: document.source === 'manual' ? 'manual' : 'text' });
+    for (let start = 0; start < block.text.length; start += 12000) chunks.push({ documentId: document.id, documentHash: document.hash, page: page.page, blockId: block.id, start, text: block.text.slice(start, start + 12000), method: chunkMethod(document, block) });
     return chunks;
   }));
 }

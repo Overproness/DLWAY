@@ -283,8 +283,10 @@ try:
         plt.savefig(buf, format='png', bbox_inches='tight', dpi=100)
         buf.seek(0)
         b64 = base64.b64encode(buf.read()).decode('utf-8')
-        from js import postMessage  # noqa
-        postMessage({'type': 'image', 'content': b64})
+        from js import postMessage, Object  # noqa
+        from pyodide.ffi import to_js
+        # A Python dict reaches JavaScript as a proxy, which postMessage cannot clone: it goes as a plain object.
+        postMessage(to_js({'type': 'image', 'content': b64}, dict_converter=Object.fromEntries))
         plt.clf()
     plt.show = _plt_show_patched
 except ImportError:

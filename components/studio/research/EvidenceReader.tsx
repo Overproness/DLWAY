@@ -8,6 +8,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { blockSegments } from "@/lib/research/blockSegments";
 import { loadPages } from "@/lib/research/storage";
 import type { EvidenceRef, PaperDocument, PaperPage } from "@/lib/research/types";
 import { cn } from "@/lib/utils";
@@ -18,6 +19,10 @@ import { PdfPagePreview } from "./PdfPagePreview";
 import type { ReaderRequest } from "./useResearch";
 
 type Loaded = { pages: PaperPage[] } | { error: string };
+
+/** Text read by OCR that the engine was unsure of, or in a shape OCR is known to misread. */
+const UNCERTAIN_MARK = "underline decoration-hub-warn decoration-wavy underline-offset-[3px]";
+const UNCERTAIN_TITLE = "OCR was not sure of this. Check it against the page.";
 
 const METHOD_LABEL: Record<EvidenceRef["method"], string> = {
   text: "extracted text",
@@ -174,7 +179,13 @@ export function EvidenceReader({
 
           <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
             {tab === "pdf" ? (
-              <PdfPagePreview document={document} pageNumber={pageNumber} page={page} highlightBlockId={onCitedPage ? ref?.blockId : undefined} />
+              <PdfPagePreview
+                document={document}
+                pageNumber={pageNumber}
+                page={page}
+                highlightBlockId={onCitedPage ? ref?.blockId : undefined}
+                highlightSpan={onCitedPage && ref && offsetsMatch ? { start: ref.start, end: ref.end } : undefined}
+              />
             ) : entry && "error" in entry ? (
               <p role="alert" className="text-[12.5px] leading-relaxed text-hub-danger">
                 {entry.error}
@@ -183,7 +194,11 @@ export function EvidenceReader({
               <p className="text-[12.5px] text-muted-foreground">Loading source text…</p>
             ) : !page || page.blocks.length === 0 ? (
               <p className="text-[12.5px] text-muted-foreground">
-                {page?.needsOcr ? "This page has no extractable text. Supply its text as a source, or exclude it." : "No extracted text on this page."}
+                {page?.needsOcr
+                  ? "This page is a scanned image with no text yet. Run OCR on this source in Sources, paste its text as a separate source, or exclude it."
+                  : page?.ocr
+                    ? "OCR found no text on this page."
+                    : "No extracted text on this page."}
               </p>
             ) : (
               <div className="space-y-0.5 text-[12.5px] leading-relaxed text-foreground/85">
@@ -191,15 +206,25 @@ export function EvidenceReader({
                   const isCited = block.id === citedBlock?.id;
                   return (
                     <p key={block.id} ref={isCited ? cited : undefined} className={cn("whitespace-pre-wrap break-words rounded-[5px] px-1.5", isCited && "bg-primary/[0.08] py-1 text-foreground")}>
-                      {isCited && offsetsMatch ? (
-                        <>
-                          {block.text.slice(0, ref!.start)}
-                          <mark className="rounded-[3px] bg-hub-warn/40 px-0.5 text-foreground">{block.text.slice(ref!.start, ref!.end)}</mark>
-                          {block.text.slice(ref!.end)}
-                        </>
-                      ) : (
-                        block.text
+                      {block.origin === "ocr" && (
+                        <span className="mr-1.5 font-mono text-[9.5px] uppercase tracking-[0.08em] text-muted-foreground" title="Read from the page image by OCR">
+                          OCR {Math.round(block.confidence ?? 0)}%
+                        </span>
                       )}
+                      {blockSegments(block, isCited && offsetsMatch ? { start: ref!.start, end: ref!.end } : null).map((segment, position) => {
+                        const doubt = segment.uncertain ? UNCERTAIN_MARK : undefined;
+                        return segment.cited ? (
+                          <mark key={position} className={cn("rounded-[3px] bg-hub-warn/40 px-0.5 text-foreground", doubt)} title={segment.uncertain ? UNCERTAIN_TITLE : undefined}>
+                            {segment.text}
+                          </mark>
+                        ) : segment.uncertain ? (
+                          <span key={position} className={doubt} title={UNCERTAIN_TITLE}>
+                            {segment.text}
+                          </span>
+                        ) : (
+                          segment.text
+                        );
+                      })}
                     </p>
                   );
                 })}

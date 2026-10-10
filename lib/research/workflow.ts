@@ -12,6 +12,7 @@ export function registerResearchJobs(): void {
   if (registered) return; registered = true;
   registerJobHandler('extract', researchExtractionJob);
   registerJobHandler('researchStage', researchFigureJob);
+  registerJobHandler('ocr', researchOcrJob);
 }
 export function enqueueFigures(projectId: string, sessionId: string, runId: string) {
   registerResearchJobs();
@@ -66,4 +67,20 @@ export function enqueueAnalysis(projectId: string, sessionId: string, target: Ge
   const existing = Object.values(useJobStore.getState().jobs).find(j => j.projectId === projectId && ['queued', 'running'].includes(j.state) && (j.input as { sessionId?: string })?.sessionId === sessionId);
   if (existing) return existing;
   return useJobStore.getState().enqueue({ projectId, kind: 'extract', title: 'Research · analyze sources', input: { module: 'research', sessionId, target } });
+}
+export async function researchOcrJob(ctx: JobContext) {
+  const { module, documentId } = ctx.job.input as { module: string; sessionId: string; documentId: string };
+  if (module !== 'research') throw new Error('Unknown OCR job.');
+  assertResearchOwner(ctx.job.projectId);
+  const { ocrDocument } = await import('./ingestion/ocr');
+  const summary = await ocrDocument(ctx.job.projectId, documentId, { signal: ctx.signal, report: (stage, done, total) => ctx.report({ stage, done, total, unit: 'steps' }) });
+  if (summary.failed.length) ctx.log('warn', 'Pages that could not be read: ' + summary.failed.join(', '));
+  return { module: 'research', documentId, ...summary };
+}
+/** Reads a source's scanned pages in the background. One job per document, however often it is asked for. */
+export function enqueueOcr(projectId: string, sessionId: string, document: { id: string; filename: string }) {
+  registerResearchJobs();
+  const existing = Object.values(useJobStore.getState().jobs).find(j => j.projectId === projectId && j.kind === 'ocr' && ['queued', 'running'].includes(j.state) && (j.input as { documentId?: string })?.documentId === document.id);
+  if (existing) return existing;
+  return useJobStore.getState().enqueue({ projectId, kind: 'ocr', title: 'Research · OCR ' + document.filename, input: { module: 'research', sessionId, documentId: document.id } });
 }

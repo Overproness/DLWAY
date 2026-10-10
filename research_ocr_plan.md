@@ -1,0 +1,280 @@
+# Research: OCR for scanned papers
+
+**Status:** P0 and P1 are built and verified (9 October 2026); all six decisions in §8 are settled. P2, P3 and P4 are not started. What was measured, what changed from this plan along the way, and what has not been tested are in [§11](#11-progress).
+
+**Written:** 7 October 2026.
+
+**Builds on:** [Research_Plan.md §7.2](Research_Plan.md) ("Scanned pages and diagrams"). That section put local OCR next after text paste, asked for fixture benchmarks before an engine is chosen, and ruled out a mandatory external OCR subscription. Only the paste step was built.
+
+**Navigation:** [Summary](#1-summary) · [Where we are](#2-where-we-are) · [Options](#3-options-considered) · [Design](#4-design) · [Phases](#5-phases) · [Testing](#6-testing-and-fixtures) · [Risks](#7-risks) · [Decisions needed](#8-decisions-needed) · [Out of scope](#9-out-of-scope) · [Sources](#10-sources)
+
+## 1. Summary
+
+OCR comes in three tiers, local first:
+
+1. **On-device OCR, the default.** Tesseract.js 7 runs in a lazily loaded worker on pages rendered by the pdf.js build the module already uses. It returns text with boxes and confidence, and the evidence is labelled `ocr`. It is free, nothing leaves the browser, and after a one-time download of about 5–7 MB for English it works offline.
+2. **Enhanced OCR through the user's own AI provider, opt-in.** This is for pages the local engine reads badly: tables, equations, poor scans. Page images go to the configured vision-capable model through a new proxy route and are charged to the session's request and token budget. Nothing is sent until the user has turned on the existing (unused) `shareImages` setting and confirmed the run. The evidence is labelled `vision` and checked against the local reading.
+3. **Later options, each its own decision:** a local or institution OCR server (Research_Plan §7.2, item 3), a high-accuracy on-device model (GLM-OCR through Transformers.js and WebGPU, a 635 MB download), and a DLWAY-hosted OCR service.
+
+A DLWAY-hosted service is **not** recommended as the default. It would upload users' papers to our server and on to a third party, which breaks the module's promise ("Files are parsed on this device… Only the text of included sources is sent to the configured provider, and only when Analyze is chosen"). It would also add a running cost.
+
+Two problems in today's code need fixing whatever engine is chosen, and both are in Phase 1:
+
+- **Detection misses real scans.** A page counts as scanned only when it has fewer than 20 characters of text. Scanned papers from IEEE Xplore and JSTOR carry a text banner on every page, so they pass as readable ([§2.1](#21-the-detection-gap)).
+- **Nothing marks OCR-read numbers for review.** Reconciliation accepts any consistent reported value, so a misread `1e-3` would become a training setting without anyone looking at the page ([§4.4](#44-evidence-and-trust)).
+
+## 2. Where we are
+
+| Area | Today | Code |
+| --- | --- | --- |
+| Detection | A page "needs OCR" when its text layer has fewer than 20 characters. A document is `needs_ocr` only if every page is; otherwise it gets one generic diagnostic. | [pdfDocument.ts](lib/dataHub/parse/pdfDocument.ts), [files.ts](lib/research/ingestion/files.ts) |
+| The paste box | "Supply text for scanned pages" turns pasted text into a separate one-page source (`source: "manual"`, evidence `manual`), with no link to the page it came from. | [SourcesStage.tsx](components/studio/research/SourcesStage.tsx), [manual.ts](lib/research/ingestion/manual.ts) |
+| Evidence | Every fact quotes its chunk exactly, and `verifyEvidence` also requires the chunk's `method` to match. The evidence schema already reserves `ocr` and `vision`, and the evidence reader already labels them. Chunks, however, can only be `text` or `manual`, and the extraction prompt says "(text or manual)". | [schemas.ts](lib/research/schemas.ts), [evidence.ts](lib/research/extraction/evidence.ts), [chunks.ts](lib/research/extraction/chunks.ts), [stages.ts](lib/research/extraction/prompts/stages.ts), [EvidenceReader.tsx](components/studio/research/EvidenceReader.tsx) |
+| Page images | The original PDF bytes are kept in OPFS and hash-checked. Pages are already rendered with pdf.js for the evidence preview, with the cited block's box drawn on top. | [PdfPagePreview.tsx](components/studio/research/PdfPagePreview.tsx) |
+| Consent | `research.shareImages` (default `false`) is in the AI settings schema, but nothing reads it and no screen sets it. | [settings.ts](lib/ai/settings.ts) |
+| Provider proxy | Text only. `/api/studio/research/task` takes text chunks (body up to 1 MiB, at most 16,000 characters) and allows 20 requests a minute per user. Provider calls go through the SSRF guard, which blocks private hosts in production. The transport builds text-only messages for all four protocols. | [route.ts](app/api/studio/research/task/route.ts), [transport.ts](lib/ai/providers/transport.ts) |
+| Review | `needs-review` is in the value-status schema, but nothing sets or shows it. Review only lists conflicts. | [merge.ts](lib/research/reconciliation/merge.ts), [ReviewStage.tsx](components/studio/research/ReviewStage.tsx) |
+| Constraints | pdf.js assets are self-hosted by [postinstall-pdf.mjs](scripts/postinstall-pdf.mjs) ("parsing and page previews never load third-party scripts"). Heavy libraries must be imported dynamically from allowed folders ([check-bundle-discipline.mjs](scripts/check-bundle-discipline.mjs)). The app is not cross-origin isolated (no COOP/COEP headers). Long work runs as recoverable jobs ([lib/jobs](lib/jobs)). | |
+
+### 2.1 The detection gap
+
+Scanned papers downloaded from IEEE Xplore ("Authorized licensed use limited to: … Downloaded on … from IEEE Xplore. Restrictions apply.") and JSTOR ("This content downloaded from … All use subject to …") have a real text banner on every scanned page, well over 20 characters. Those pages are not flagged, so the source shows as ready, and analysis is sent little more than the banners. That is the "apparently valid empty specification" that Research_Plan.md §7.1 warns against.
+
+## 3. Options considered
+
+| Option | Quality on papers | Privacy and cost | Download and hardware | Boxes for highlighting | Verdict |
+| --- | --- | --- | --- | --- | --- |
+| **Tesseract.js 7**, on device | Good on clean body text. Weak on equations and complex tables. Handles two columns only when page segmentation is set to automatic; the library default is a single block. | Nothing leaves the device. Free. | About 2.7 MB WASM core plus a 2.8 MB English model, cached. CPU only, no special headers. | Paragraph, line and word boxes, each with a confidence. | **Default.** Apache-2.0; fits the existing worker pattern. |
+| **PaddleOCR.js** (official browser SDK, PP-OCRv5), on device | Strong line detection and recognition, many languages. | On device. Free. | Threaded WASM, WebGPU and worker mode need COOP/COEP, which this app lacks and which would affect every page of the app. | Line polygons with a score. | Revisit if the app ever becomes cross-origin isolated. |
+| **GLM-OCR (0.9B)** via Transformers.js 4 and WebGPU, on device | Near the top of the 2026 document benchmarks (94.35 on OmniDocBench v1.5). Handles tables and math. | On device. | 635 MB per browser (q4f16). Needs WebGPU, and is slow without it. | Text or Markdown only; no word boxes. | Later, opt-in (P4). |
+| **The user's configured AI provider** (vision) | Best on tables, equations and degraded scans. | Page images leave the device for the user's provider. Tokens are charged to the session budget. | None. | No reliable boxes; borrow them from the local reading. | **Opt-in tier** (P3). Fits the bring-your-own-key proxy. |
+| **Hosted OCR APIs run by DLWAY** (Google Document AI, Azure Read, Mistral OCR) | Good. | Papers go to DLWAY and to a third party, and DLWAY pays: about $1.50–$4 per 1,000 pages at reported 2026 list prices. | None. | Yes. | A business decision ([D5](#8-decisions-needed)). |
+| **A local or institution OCR server** (for example PaddleOCR-VL, GLM-OCR or olmOCR behind an OpenAI-compatible API) | Whatever the server runs. | Stays on the user's own infrastructure. | Server-side. | Depends on the model. | Later (P4). The proxy cannot reach private hosts in production, so this needs a direct browser connection. |
+
+## 4. Design
+
+### 4.1 Detection
+
+Detection is done per page in `parsePdfDocument`, in the same pass, without rendering anything:
+
+- **Measure three things.** `chars` (existing). `imageCoverage`: the share of the page painted by images, from `page.getOperatorList()` image operations and the current transform. `textQuality`: the share of tokens that look like words or numbers, which catches broken-font text and garbage OCR layers left by old scanners.
+- **Flag a page when any rule fires.** `chars < 20` (as now). `imageCoverage ≥ 0.85` with `chars` under about 1,500: a full-page scan with a banner or a thin layer. `textQuality < 0.5`. Tune the thresholds on the fixtures ([§6](#6-testing-and-fixtures)).
+- **Store and report the numbers.** Store them on the page (`scan: { chars, imageCoverage, textQuality }`) so the interface can say why a page was flagged. The document diagnostic becomes specific ("9 of 12 pages need OCR").
+- **Data Hub benefits for free.** Its PDF import uses the same parser, so its `needs_ocr` column improves too.
+
+This part does not depend on the engine and can ship on its own.
+
+### 4.2 The engine
+
+- **Module.** The engine lives in `lib/dataHub/parse/ocr/`, shared with Data Hub later and already inside the bundle-discipline allow-list, behind a small interface: `OcrEngine { id; version; recognize(image, { languages, dpi }) → OcrPage }`. Other engines plug in later. *(As built: `OcrEngine { id; languages; workers; recognize(image) → blocks; dispose() }`. tesseract.js starts workers of its own, so there is no OCR worker file of ours; see §11.)*
+- **Rendering.** pdf.js renders the page in greyscale at 300 DPI, capped at about 12 megapixels, or 200–240 DPI on phones. *(As built: on the main thread, as `PdfPagePreview` already does, at the scan's own resolution between 150 and 300 dpi; the PNG is encoded off the main thread and handed to the engine's workers. See §11.)*
+- **Tesseract settings.**
+  - Use the LSTM engine.
+  - Set `tessedit_pageseg_mode` to 3 (fully automatic). The library default is a single block, which runs two columns together.
+  - Set `preserve_interword_spaces`.
+  - Request `blocks` output (paragraphs, lines and words with boxes and confidences).
+  - Use a scheduler with one to four workers: half the cores, and one on phones.
+- **Self-hosted assets, like pdf.js.** A postinstall step copies into `public/tesseract/<version>/`: the tesseract.js worker, the core WASM variants (relaxed-SIMD, SIMD and plain, chosen by feature detection), and English `best_int` data. `workerPath`, `corePath` and `langPath` point there. Other languages are covered by [D2](#8-decisions-needed). `tesseract.js` is added to `HEAVY_PACKAGES`.
+- **Output becomes page blocks.**
+  - One block per OCR paragraph, its lines joined with a space.
+  - No de-hyphenation: offsets must address the stored text, as for the text layer.
+  - Boxes are converted from pixels to page units at scale 1 (divide by DPI/72), so the existing highlight code works unchanged.
+  - Each block keeps `origin: "ocr"`, a `confidence`, the character ranges of `uncertain` words (below about 60% confidence), and compact line boxes, so the reader highlights the cited line rather than the whole paragraph.
+  - Word boxes are not stored, which keeps the pages file small.
+- **Scope of replacement.** Pages with a usable text layer keep it. OCR replaces only flagged pages unless the user asks for more (P2).
+
+### 4.3 Data model
+
+- **`paperPageSchema`.** Gains optional fields: `scan`, and `ocr: { engine, engineVersion, languages, dpi, meanConfidence, at }`. Blocks gain optional `origin` (`"ocr" | "vision" | "manual"`; absent means the text layer), `confidence`, `uncertain` and `lines`.
+  - Everything is optional, so stored pages and existing archives still parse.
+  - Archives that contain OCR pages will not import into older builds, because the page schema is strict. That is acceptable.
+- **`documentSchema`.** Gains an optional `ocr` summary: pages read, engine, mean confidence, time.
+  - `parserVersion` does not change, so cached text-only extractions stay valid.
+  - The cache key already includes the chunk text, so batches that now contain OCR text miss the cache on their own.
+- **After a run.**
+  - A new pages blob is written (new `parsedHash`) and the old one is released.
+  - The status becomes `ready` once no flagged page is left.
+  - Running OCR on a source that has already been analyzed detaches the specification, as changing a role does today.
+- **Chunks.** `chunkSchema.method` gains `ocr` and `vision`. `documentChunks` takes each chunk's method from its block: `manual` for a manual document, the block's origin if it has one, otherwise `text`.
+
+### 4.4 Evidence and trust
+
+- **The quote rule does not change.** A quote must match its chunk exactly, method included. OCR text is the stored text, so quotes verify against it.
+- **The prompt changes in two places.** "(text or manual)" becomes "(text, manual, ocr or vision)". Batches that contain OCR or vision chunks also get a note: the text was read from page images, may contain recognition errors, and must be quoted exactly as given, not corrected. The note is added only to those batches, so cached text-only results stay valid.
+- **Reconciliation marks OCR-only values for review.** A reported value whose evidence is entirely `ocr` or `vision` gets `needs-review` instead of `accepted`. Research_Plan §7.2 asks for exactly this: "values such as `1e-3`, minus signs, subscripts … need validation."
+- **Review gets a "Check against the page" list.** It reuses the conflict-card layout, showing the value, the cited line and the page crop. The user confirms each value, or uses one "Confirm all as read" ([D4](#8-decisions-needed)).
+- **The evidence reader shows OCR quality.** OCR blocks show their confidence, uncertain words are underlined, and the page tab highlights the cited line.
+
+### 4.5 Running it
+
+- **A new job kind, `ocr`.** It goes in `lib/jobs/types.ts`, gets a label in `notify.ts`, and is registered lazily in `StudioShell` next to `extract`. It is recovered after a reload, like research extraction.
+- **Per-page checkpoints.** Each page's result is saved as it finishes, so a reload or cancel loses at most one page. The new pages blob is written once, at the end.
+- **Concurrency.** One OCR job per document. Analyze is disabled while an included source is being read, the same way `locked` works today.
+- **Progress.** The job reports "OCR · page 4 of 12".
+
+### 4.6 The interface
+
+- **Source row.** For flagged pages, a "Run OCR" button next to "Inspect text", with inline progress and Cancel. Afterwards, a tag ("OCR · 92%") and a caution ("Read by OCR. Numbers will be marked for review.").
+- **Analysis checklist.** The existing "N sources without readable text" item gets a "Run OCR on N sources" action.
+- **First run.** One line: OCR runs on this device and downloads the English model (about 5–7 MB, cached).
+- **Inspector, P2.**
+  - "Edit page text": corrections become `manual` blocks on that page, so they stay linked to it, unlike the paste box.
+  - "Run OCR on this page" for unflagged pages.
+  - Language and DPI choices for a re-run.
+- **The paste box.** It stays, for material that has no PDF, relabelled "Paste text as a separate source" ([D6](#8-decisions-needed)).
+- **Settings → Research.**
+  - OCR languages.
+  - "Run OCR automatically on scanned pages" ([D1](#8-decisions-needed)).
+  - "Allow sending page images to your AI provider" (this is `shareImages`).
+
+### 4.7 Enhanced OCR with the configured provider (P3)
+
+- **A new route.** `/api/studio/research/ocr` takes one page per request: a JPEG of about 1,600–2,000 px on the long edge (up to 2 MB), with the local OCR text as a hint. It has its own body-size and rate limits, and the same authentication, SSRF guard and error envelope as the task route.
+- **Transport.** Image input for the four protocols: the Anthropic image block, OpenAI Responses `input_image`, Gemini inline data, and chat-completions `image_url`. A "Test image input" check in provider settings records per profile whether the model accepts images; profiles that fail it get the option disabled.
+- **Instructions to the model.**
+  - Transcribe exactly: no corrections, completions or summaries.
+  - Write `[illegible]` for unreadable text.
+  - Give tables as pipe tables and equations as LaTeX.
+- **Cost.** Each request is reserved against the session's request and token budget before it is sent. The confirm dialog shows the provider, the pages and the estimate.
+- **Trust.**
+  - The resulting blocks are marked `vision`.
+  - Their text is aligned to the local OCR lines to borrow boxes for highlighting.
+  - Numbers that differ between the two readings are marked uncertain and must be reviewed.
+- **Consent.** Nothing is sent unless `shareImages` is on and the user has confirmed that run.
+
+## 5. Phases
+
+| Phase | Scope | Done when | Relative size |
+| --- | --- | --- | --- |
+| **P0** Spike and benchmark | Build the fixture set ([§6](#6-testing-and-fixtures)). Run tesseract.js 7 in a worker under the app's CSP with self-hosted assets. Compare rendering in a worker with rendering on the main thread. Measure accuracy (character error rate), seconds per page at 200 and 300 DPI, and memory, on Chrome, Firefox, Safari and one phone. | The numbers are recorded in this plan, DPI and segmentation are chosen, and Tesseract is confirmed or replaced. | S |
+| **P1** On-device OCR | Detection ([§4.1](#41-detection)), the engine (§4.2), the data model (§4.3), evidence and the review rule (§4.4), the job (§4.5), and the Sources interface (§4.6, without inspector editing). Tests. | A fixture scan goes from "Needs OCR" to analyzed, with OCR evidence highlighted on the page. Cancel and reload both resume. No third-party requests are made. It works offline after the first run. | L |
+| **P2** Correct and refine | The garbage-layer flag in the interface; per-page re-run and "Run OCR on this page"; uncertain-word display; page text editing; languages on demand; the automatic-OCR setting; the Review list with page crops. | A corrected page re-analyzes with `manual` evidence on the right page. | M |
+| **P3** Enhanced OCR | [§4.7](#47-enhanced-ocr-with-the-configured-provider-p3). | The table and equation fixtures improve measurably. Nothing is sent without consent. The budget is enforced. | M |
+| **P4** Later | Each item is its own decision: a local or institution OCR server (direct connection), on-device GLM-OCR, a DLWAY-hosted service, Data Hub OCR for PDFs and image files. | — | — |
+
+## 6. Testing and fixtures
+
+- **Synthetic scans with exact ground truth.**
+  - Render born-digital pages (single and two-column, tables, equations) to images.
+  - Degrade them: blur, noise, 1–2° skew, 150 DPI, JPEG.
+  - Wrap them as image-only PDFs and compare the OCR result to the original text layer.
+- **Real scans.** A 1990s journal page, a page with an IEEE or JSTOR banner, a rotated page, a page with a broken-font text layer, and one non-English page.
+- **Unit tests.**
+  - The detection rules.
+  - Pixel-to-page box mapping, including `/Rotate` 90, 180 and 270.
+  - Paragraph-to-block building and uncertain ranges.
+  - Chunk method per block.
+  - Evidence verification with `ocr`.
+  - The reconciliation rule.
+  - Schema compatibility with old pages and old archives.
+- **Integration.** tesseract.js runs in Node, so one CI test reads a small fixture page.
+- **Browser.** The headless-Chromium QA recipe, plus a manual pass in Firefox and Safari. Confirm that no request leaves the origin during on-device OCR.
+- **Release gates.** As for other modules: `tsc`, the full suite, the bundle-discipline check and a production build.
+
+## 7. Risks
+
+| Risk | Mitigation |
+| --- | --- |
+| Tesseract misreads equations and tables. | Low confidence is shown and values go to review; P3 handles those pages. |
+| A misread digit becomes a training setting. | OCR-only values need review (§4.4); P3 cross-checks numbers between two readings. |
+| pdf.js cannot render inside a worker in some browser. | Main-thread rendering fallback, already proven by the preview. |
+| Memory on phones (8–12 MP page buffers, tens of MB per Tesseract worker). | DPI cap, one worker, one page at a time. |
+| A vision model "fixes" or invents text. | Exact-transcription instructions, the `vision` label, the agreement check against the local reading, and review. |
+| A 200-page document takes minutes. | A background job with progress, per-page checkpoints and cancel. |
+
+## 8. Decisions needed
+
+| # | Question | Recommendation |
+| --- | --- | --- |
+| D1 | Run on-device OCR automatically when a scanned PDF is added, or only on click? | Automatically for flagged pages, cancellable, with the one-line first-run notice. |
+| D2 | Which language data is shipped? | Self-host English only (2.8 MB). Download other languages on demand from jsDelivr, which the CSP already allows. Alternative: self-host a fixed set at about 1–4 MB each. |
+| D3 | Offer Enhanced OCR through the user's provider? | Yes, opt-in. It changes the module's promise that only text leaves the device, so the Analysis panel's wording changes with it. |
+| D4 | How are OCR-only values handled? | Mark them "needs review", with one "Confirm all as read" action. Alternative: block generation until each value is confirmed. |
+| D5 | Should DLWAY run a hosted OCR service (about $1.50–$4 per 1,000 pages at list prices), for example as a paid feature? | Not now. |
+| D6 | What happens to the paste box? | Keep it for text without a PDF, and add per-page editing for PDFs. |
+
+## 9. Out of scope
+
+- Handwriting.
+- Reading values off plots. Research_Plan already excludes recovering numerical series from figures.
+- OCR of text inside figures.
+- Converting equations to LaTeX on the device (that needs P4's on-device model).
+- Data Hub OCR and OCR of image files; both are P4.
+
+## 10. Sources
+
+- tesseract.js 7.0.0 release notes (relaxed-SIMD build, 15–35% faster than 6): <https://newreleases.io/project/npm/tesseract.js/release/7.0.0>. Package versions, licences and file sizes were taken from the npm registry on 7 October 2026: `tesseract.js` 7.0.0, `tesseract.js-core` 7.0.0, `@tesseract.js-data/eng` (2.82 MB `best_int`).
+- tesseract.js API: `blocks`/`hocr`/`tsv` output, `workerPath`/`corePath`/`langPath`, the single-block segmentation default: <https://github.com/naptha/tesseract.js/blob/master/docs/api.md>
+- PaddleOCR.js browser SDK and its COOP/COEP and SharedArrayBuffer requirements: <https://www.paddleocr.ai/latest/en/version3.x/inference_deployment/cross_platform/browser.html>
+- GLM-OCR for Transformers.js (q4f16, 635 MB, WebGPU): <https://huggingface.co/wolfofbackstreet/GLM-OCR-ONNX-q4f16>
+- 2026 OCR benchmark standings (olmOCR-Bench, OmniDocBench): <https://benchmarklist.com/benchmarks/olmocr_bench/>, <https://benchmarklist.com/models/z-ai-glm-ocr/>
+- Hosted OCR list prices (secondary sources; check before deciding D5): <https://aiproductivity.ai/pricing/mistral-ocr/>, <https://aiproductivity.ai/pricing/google-document-ai/>, <https://aiproductivity.ai/pricing/azure-document-intelligence>
+
+## 11. Progress
+
+### 11.1 Decisions
+
+| # | Decision |
+| --- | --- |
+| D1 | OCR starts by itself for the scanned pages of a source that is added, with Cancel. A switch on the Sources screen turns that off, and **Run OCR** then starts it. |
+| D2 | English is served with the app. Any other language is downloaded from the CDN on first use. |
+| D3 | Enhanced OCR through the user's own provider is wanted. It is P3 and not started. |
+| D4 | Values whose only evidence is OCR are marked "needs review" and confirmed one at a time or with **Confirm all as read**. Generation is not blocked. |
+| D5 | No DLWAY-hosted OCR service for now. |
+| D6 | The paste box stays, for text that has no PDF (now labelled "Paste text as a separate source"). Per-page text editing for PDFs is P2. |
+
+### 11.2 P0: what was measured
+
+Synthetic US-letter pages with exactly known text (two columns, 10 pt, numeric settings), rendered at 150, 200 and 300 dpi and degraded (blur, noise, skew, JPEG), read by tesseract.js 7.0.0 (LSTM engine, English `best_int` model) in Node on the development laptop. Character error rate (CER) is against the known text.
+
+| Question | Result |
+| --- | --- |
+| Segmentation mode | Fully automatic (mode 3): CER 0.1–0.8%. The library's default (single block): **about 71%**, because it runs the two columns together. Mode 3 is used. |
+| Resolution | Clean and scan-quality pages: 0.1–0.3% at 150, 200 and 300 dpi. Poor-quality pages: 5.1% at 150 dpi (67% of numbers recovered), 0.98% at 200 (88%), 0.39% at 300 (92%). |
+| Upsampling | Enlarging a 150 dpi scan to 300 dpi before reading did not help (scan quality 0.29% native against 0.49% enlarged; poor quality 5.1% against 5.7%). Pages are read at their own resolution, between 150 and 300 dpi. |
+| The engine's DPI hint | No difference in accuracy or confidence, so it is not set. |
+| Speed | About 0.8–1.7 seconds per page per worker at 150–300 dpi. |
+| Numbers | Even at 0.1–0.3% CER, 4–17% of the numbers were wrong, and they were the same ones: scientific notation. In a serif font `1e-3` came back as `le-3`, `5e-4` as `Se-4`, `2.5e-05` as `2.5¢-05`, `lr` as `Ir`, `1e-8` as `1le-8`, and `10^-3` as `10"-3`. A sans font read them correctly; a monospace font read `1` as `l`. These are exactly the settings a reproduction depends on, which is the case for the review rule in §4.4. |
+| Assets and security policy | The worker and cores contain no `eval`; their `Function` constructor calls are fallbacks that do not run in a current browser. Confirmed in a browser under the production policy (§11.5). |
+
+Not measured: rendering in a worker against rendering on the main thread (a scanned page is one picture, so drawing it is cheap, and the main thread was kept); Firefox, Safari and a phone; memory.
+
+### 11.3 P1: what was built
+
+- **Detection** ([scanMetrics.ts](lib/dataHub/parse/ocr/scanMetrics.ts), [pdfDocument.ts](lib/dataHub/parse/pdfDocument.ts)): per page, as in §4.1, plus the scan's own resolution. Data Hub's PDF import uses the same parser, so its `needs_ocr` column improves with it.
+- **Engine** ([lib/dataHub/parse/ocr/](lib/dataHub/parse/ocr)): tesseract.js behind `OcrEngine`; page renderer; layout-to-blocks conversion; self-hosted files from [postinstall-tesseract.mjs](scripts/postinstall-tesseract.mjs), content-hashed and cached as immutable, like the DuckDB assets.
+- **Data model** ([schemas.ts](lib/research/schemas.ts)): optional page `scan` and `ocr`, block `origin`, `confidence`, `uncertain` and `lines`, document `ocr` and value `confirmedAt`. All optional, so stored pages and archives still parse.
+- **Job** ([ocr.ts](lib/research/ingestion/ocr.ts), [workflow.ts](lib/research/workflow.ts)): job kind `ocr`; per-page checkpoints; one source at a time; parallel pages up to the engine's workers; cancel; resume.
+- **Evidence** ([chunks.ts](lib/research/extraction/chunks.ts), [stages.ts](lib/research/extraction/prompts/stages.ts)): chunks carry `ocr`; the prompt warns about recognition errors only for batches that contain OCR text, so cached text-only results stay valid.
+- **Review** ([ocrReview.ts](lib/research/reconciliation/ocrReview.ts), [ReviewStage.tsx](components/studio/research/ReviewStage.tsx)): OCR-only values become `needs-review`; "Check against the page" list; confirmation is saved as a new specification revision and survives a re-analysis that reports the same value.
+- **Screens** ([SourcesStage.tsx](components/studio/research/SourcesStage.tsx), [EvidenceReader.tsx](components/studio/research/EvidenceReader.tsx)): progress, Cancel, Run OCR, an OCR tag with confidence, the automatic-OCR switch; OCR blocks with confidence, doubtful words underlined, and the cited line (not the paragraph) marked on the page image.
+
+### 11.4 Where it differs from the plan above
+
+1. **No OCR worker file of our own.** tesseract.js starts its workers itself, and pages are drawn on the main thread (§4.2).
+2. **The browser bundle is the UMD build** (`tesseract.min.js`). The ESM build next to it is refused by Turbopack, because the package declares itself CommonJS. This was found by the first browser run; type checking and the tests could not see it.
+3. **Suspect number shapes are flagged, not repaired.** Added after P0: the text stays exactly as read, and shapes such as `le-3` are underlined and marked uncertain.
+4. **Text OCR read that the text layer already says is left out** (compared with a tolerance for OCR errors). Found in the browser: the stamped banner was on the page image as well as in the text layer, so it was stored twice and became the document's title.
+5. **The title** of a source whose title came from a stamp is taken from the first line OCR read instead.
+6. **Workers:** no more than there are pages to read, and no more than the device suits (half the cores up to four; one on a phone). The first run started four for two pages.
+7. **Console noise:** the engine's "Estimating resolution" notice was printed as a console error for every page; the engine's own diagnostics now go to `/dev/null`, with identical results.
+8. **The automatic-OCR switch is on the Sources screen**, not in Settings. The Settings screen, including the language choice, is still P2; until then the language is stored in this browser under `dlway:research:ocr`.
+9. **Reload:** the job system turns a job that was running at reload into a failed, retryable one. Reading does not restart by itself; **Run OCR** continues from the saved pages.
+10. **First-run download** is about 4.4 MB over the wire (34 KB worker, 1.46 MB core, 2.95 MB model), not the 5–7 MB estimated.
+
+### 11.5 Verified
+
+- **Tests:** unit tests for detection, text quality, operator analysis, block building, page merging, duplicate text, titles, the review rule, evidence, preferences and sizing; real PDFs through the real parser (a banner scan, a picture-only page, a text page, a figure page, a garbled layer, and the existing textless sample); the real engine in Node on rendered pages, including where each line comes back; and the whole job with a fake engine (resume, cancel, one failing page, parallelism, release of the old pages file, detaching an analysis). `tsc`, `eslint`, the bundle-discipline check and a production build pass.
+- **In a browser** (headless Chromium, mocked sign-in, a local project; development server and then the production build): a 3-page PDF with two scans is detected, read automatically in about 5 seconds including engine start, tagged "OCR 95%", with the title and the "Last import" note correct; **no request left this origin** during OCR (English); the text view shows OCR confidence; the page view renders; a specification citing OCR text shows "Check against the page", the page view marks only the cited line (a 16-pixel-high box on a two-line paragraph), and Confirm and Confirm all clear the list and the stage-rail note; a 24-page scan was cancelled at page 4 (source untouched, 4 pages saved) and resumed at page 5; a reload at 8 pages kept all 8 and resumed; with the switch off nothing starts until **Run OCR**; German was downloaded from the CDN and read; the production build under its real policy (no `unsafe-eval`) read a scan with no policy violations and no console errors.
+
+### 11.6 Not tested, and limits
+
+- **Only synthetic scans.** No real journal scan, no rotated page, no non-English page, no handwriting. Accuracy on real scans may be worse than the numbers in §11.2.
+- **One browser:** Chromium only. Not Firefox, Safari or a phone; no memory measurement; no 200-page run.
+- **Analyze on OCR text was not run against a model** (no provider key here). The review list in the browser was fed by a specification written into the database; the rule that creates `needs-review` during reconciliation is covered by unit tests only.
+- **Offline use** after the first run is expected (the files are cached as immutable and no request leaves the origin) but was not tried with the network off.
+- **Tables and equations** are read as plain text; that is what P3 is for.
+
+### 11.7 Next
+
+P2: the Settings screen (automatic OCR, languages); per-page text editing and "Run OCR on this page"; the garbled-layer flag and a way to read a page that was not flagged; reading order and rotation (the engine can detect orientation with another model download); reading real scans. Then P3 as in §4.7.

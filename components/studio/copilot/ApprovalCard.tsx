@@ -1,12 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { ShieldAlert } from "lucide-react";
+import { Globe, ShieldAlert } from "lucide-react";
 import type { PermissionDecision, PermissionRequest } from "@/lib/copilot/types";
+import { HubButton, hubInputClass } from "../datahub/ui/hub";
 import { DiffView } from "./DiffView";
 
+/** The agent asks before an edit, a command or a web request: what it wants to do, and the choice. */
 export function ApprovalCard({
   request,
   onDecision,
@@ -19,61 +19,67 @@ export function ApprovalCard({
 
   const detail = request.detail;
   const isDiff = Array.isArray(detail);
-  const isCode = !isDiff && "code" in detail;
+  const code = !isDiff && "code" in detail ? detail.code : null;
+  const url = !isDiff && "url" in detail ? detail.url : null;
 
   return (
-    <div className="ml-5.5 rounded-md border border-amber-500/40 bg-amber-500/5 overflow-hidden">
-      <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-amber-500/20">
-        <ShieldAlert className="h-3 w-3 text-amber-500 shrink-0" />
-        <span className="text-[11px] font-medium text-foreground">{request.summary}</span>
+    <div role="group" aria-label="The agent asks for permission" className="overflow-hidden rounded-[12px] border border-hub-warn/45 bg-hub-warn/[0.05]">
+      <div className="flex items-start gap-2 px-3 py-2">
+        <ShieldAlert aria-hidden className="mt-[2px] h-3.5 w-3.5 shrink-0 text-hub-warn" />
+        <div className="min-w-0">
+          <p className="text-[12.5px] font-medium leading-snug text-foreground">{request.summary}</p>
+          <p className="mt-0.5 font-mono text-[10.5px] text-muted-foreground">{request.tool}</p>
+        </div>
       </div>
 
-      {isDiff && <DiffView hunks={detail} />}
-      {isCode && (
-        <pre className="text-[10.5px] font-mono px-2 py-1.5 whitespace-pre-wrap max-h-48 overflow-y-auto overflow-x-auto">
-          {(detail as { code: string }).code}
-        </pre>
+      {isDiff && (
+        <div className="border-y border-hub-warn/20">
+          <DiffView hunks={detail} />
+        </div>
+      )}
+      {code !== null && <pre className="max-h-56 overflow-auto whitespace-pre-wrap border-y border-hub-warn/20 bg-background/60 px-3 py-2 font-mono text-[11px] leading-[1.5] text-foreground/90">{code}</pre>}
+      {url !== null && (
+        <p className="flex items-center gap-1.5 border-y border-hub-warn/20 bg-background/60 px-3 py-1.5 font-mono text-[11px] text-foreground/90">
+          <Globe aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground" />
+          <span className="truncate" title={url}>
+            {url}
+          </span>
+        </p>
       )}
 
       {rejecting ? (
-        <div className="p-2 space-y-1.5">
-          <Input
+        <div className="space-y-1.5 p-2.5">
+          <input
             autoFocus
             value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            placeholder="Reason (optional)"
-            className="h-6 text-[11px]"
+            onChange={(event) => setReason(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") onDecision({ allow: false, reason: reason.trim() || "No reason given" });
+            }}
+            placeholder="Why not? The agent reads this (optional)"
+            aria-label="Reason for rejecting"
+            className={`${hubInputClass} h-8 py-0 font-sans`}
           />
           <div className="flex gap-1.5">
-            <Button
-              size="sm"
-              variant="destructive"
-              className="h-6 text-[10px] px-2"
-              onClick={() => onDecision({ allow: false, reason: reason.trim() || "No reason given" })}
-            >
-              Confirm reject
-            </Button>
-            <Button size="sm" variant="ghost" className="h-6 text-[10px] px-2" onClick={() => setRejecting(false)}>
-              Cancel
-            </Button>
+            <HubButton size="sm" variant="danger" onClick={() => onDecision({ allow: false, reason: reason.trim() || "No reason given" })}>
+              Reject
+            </HubButton>
+            <HubButton size="sm" variant="outline" onClick={() => setRejecting(false)}>
+              Back
+            </HubButton>
           </div>
         </div>
       ) : (
-        <div className="flex flex-wrap gap-1.5 p-2">
-          <Button size="sm" className="h-6 text-[10px] px-2 bg-primary" onClick={() => onDecision({ allow: true })}>
+        <div className="flex flex-wrap gap-1.5 p-2.5">
+          <HubButton size="sm" variant="solid" onClick={() => onDecision({ allow: true })}>
             Allow
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            className="h-6 text-[10px] px-2 max-w-full"
-            onClick={() => onDecision({ allow: true, always: true })}
-          >
-            <span className="truncate min-w-0">Always allow {request.tool}</span>
-          </Button>
-          <Button size="sm" variant="outline" className="h-6 text-[10px] px-2" onClick={() => setRejecting(true)}>
-            Reject
-          </Button>
+          </HubButton>
+          <HubButton size="sm" variant="outline" className="max-w-full" onClick={() => onDecision({ allow: true, always: true })}>
+            <span className="min-w-0 truncate">Always allow {request.tool}</span>
+          </HubButton>
+          <HubButton size="sm" variant="outline" onClick={() => setRejecting(true)}>
+            Reject…
+          </HubButton>
         </div>
       )}
     </div>

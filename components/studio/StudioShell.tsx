@@ -1,7 +1,6 @@
 "use client";
 
 import { LogoMark, Wordmark } from "@/components/brand/Logo";
-import { StatusBar } from "@/components/studio/StatusBar";
 import { Button } from "@/components/ui/button";
 import {
   Tooltip,
@@ -71,11 +70,6 @@ import {
   studioPath,
   type StudioView,
 } from "@/lib/studio/views";
-import {
-  getGitState,
-  subscribeGitState,
-  ensureGitStoreStarted,
-} from "@/lib/git-store";
 import type {
   DataHubCell,
   DataRegistry,
@@ -570,6 +564,10 @@ export function Studio() {
       const { researchFigureJob } = await import('@/lib/research/workflow');
       return researchFigureJob(context);
     });
+    registerJobHandler('ocr', async context => {
+      const { researchOcrJob } = await import('@/lib/research/workflow');
+      return researchOcrJob(context);
+    });
     let recoveryCleanup: (() => void) | undefined, stopped = false;
     void import('@/lib/research/workflow').then(module => { if (!stopped) recoveryCleanup = module.installResearchRecovery(); });
     // Dynamic, not a static top-level import: lib/pipelines/adapters's registration chain pulls
@@ -861,22 +859,7 @@ export function Studio() {
       }),
     [],
   );
-  const [gitState, setGitState] = useState(getGitState());
-  useEffect(() => {
-    ensureGitStoreStarted();
-    return subscribeGitState(setGitState);
-  }, []);
   const { theme, setTheme, resolvedTheme } = useTheme();
-  const [editorInfo, setEditorInfo] = useState({
-    line: 1,
-    col: 1,
-    language: "Python",
-  });
-  const [editorDiagnostics, setEditorDiagnostics] = useState({
-    errors: 0,
-    warnings: 0,
-    formatterAvailable: false,
-  });
   const [generatedCode, setGeneratedCode] = useState<{ code: string; filename: string } | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   // Data Hub's own ⌘K palette (dataset search + quick actions) — a separate component from the
@@ -896,9 +879,6 @@ export function Studio() {
   }, []);
 
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
-  const [_codeModelEstimate, setCodeModelEstimate] = useState<
-    import("@/components/studio/builder/resourceEstimator").ModelEstimate | null
-  >(null);
 
   // Persist settings + shortcuts so they survive reloads
   useEffect(() => {
@@ -949,20 +929,6 @@ export function Studio() {
     if (theme === "system") return Monitor;
     return resolvedTheme === "dark" ? Moon : Sun;
   }, [theme, resolvedTheme, mounted]);
-
-  const handleCursorChange = useCallback(
-    (info: { line: number; col: number; language: string }) => {
-      setEditorInfo(info);
-    },
-    [],
-  );
-
-  const handleEditorStatusChange = useCallback(
-    (status: { errors: number; warnings: number; formatterAvailable: boolean }) => {
-      setEditorDiagnostics(status);
-    },
-    [],
-  );
 
   const handleGenerateCode = useCallback((code: string, filename = "generated_model.js") => {
     setGeneratedCode({ code, filename });
@@ -1419,17 +1385,15 @@ export function Studio() {
               visitedViews.has("git") ||
               runnerRequested) && (
               <CodeEditorView
+                active={isCodeView}
                 showSearch={activeView === "search"}
                 showSourceControl={activeView === "git"}
-                onCursorChange={handleCursorChange}
-                onEditorStatusChange={handleEditorStatusChange}
                 generatedCode={generatedCode}
                 editorRefCallback={handleEditorRef}
                 editorSettings={editorSettings}
-                onEditorSettingsChange={setEditorSettings}
                 showCopilot={activeView === "copilot"}
                 dataRegistry={dataRegistry}
-                onModelEstimate={setCodeModelEstimate}
+                onDataRegistryChange={setDataRegistry}
                 onOpenProjectsView={handleOpenProjectsView}
               />
             )}
@@ -1535,21 +1499,6 @@ export function Studio() {
           <WriteApprovalDialog />
         </div>
       </div>
-
-      {/* Status Bar — Explorer only; every other module hides it entirely
-          rather than showing stale/placeholder values. */}
-      {activeView === "code" && (
-        <StatusBar
-          line={editorInfo.line}
-          col={editorInfo.col}
-          language={editorInfo.language}
-          spaces={editorSettings.tabSize}
-          branch={gitState.hasRepo ? gitState.branch.current : undefined}
-          errors={editorDiagnostics.errors}
-          warnings={editorDiagnostics.warnings}
-          formatterAvailable={editorDiagnostics.formatterAvailable}
-        />
-      )}
     </div>
   );
 }

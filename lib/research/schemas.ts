@@ -17,15 +17,38 @@ export const candidateSchema = z.object({
 export const resolvedValueSchema = z.object({
   effectiveValue: scalarSchema, origin: z.enum(["reported", "derived", "dlway-default", "user-override"]),
   status: z.enum(["accepted", "needs-review", "conflict", "blocking"]),
+  /** When a reader confirmed a value that was read from page images against the page. */
+  confirmedAt: z.number().optional(),
   reportedCandidates: z.array(candidateSchema), evidence: z.array(evidenceSchema),
   defaultRule: z.object({ id, version: z.string(), reason: z.string(), value: scalarSchema }).nullable(),
   derivation: z.object({ formula: z.string(), inputs: z.array(z.string()) }).nullable(),
   overrides: z.array(z.object({ previousValue: scalarSchema, previousOrigin: z.string(), reason: z.string(), at: z.number() })),
 }).strict();
+const bbox = z.tuple([z.number(), z.number(), z.number(), z.number()]);
+/** What the parser measured on a page, so the interface can say why it was (or was not) called a scan. */
+export const scanSchema = z.object({
+  chars: z.number().int().nonnegative(), imageCoverage: z.number().min(0).max(1), textQuality: z.number().min(0).max(1),
+  /** Effective resolution of the page's main image, when it has one. */
+  dpi: z.number().positive().optional(),
+  reason: z.enum(["no-text", "scan", "garbled"]).nullable(),
+}).strict();
+export const ocrInfoSchema = z.object({
+  engine: z.string().max(80), engineVersion: z.string().max(80), languages: z.array(z.string().max(16)).max(8),
+  dpi: z.number().positive(), meanConfidence: z.number().min(0).max(100), at: z.number(),
+}).strict();
 export const paperPageSchema = z.object({
   page: z.number().int().positive(), width: z.number().positive(), height: z.number().positive(), rotation: z.number(),
-  blocks: z.array(z.object({ id, text: z.string().max(100_000), bbox: z.tuple([z.number(), z.number(), z.number(), z.number()]) })),
+  // `origin` is absent for the PDF's own text layer. For OCR and vision blocks `confidence` is 0-100,
+  // `uncertain` lists the [start, end) ranges of the text to double-check, and `lines` gives each
+  // line's range in the block text and its box, so a cited line can be marked on the page.
+  blocks: z.array(z.object({
+    id, text: z.string().max(100_000), bbox,
+    origin: z.enum(["ocr", "vision", "manual"]).optional(), confidence: z.number().min(0).max(100).optional(),
+    uncertain: z.array(z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()])).max(5000).optional(),
+    lines: z.array(z.object({ start: z.number().int().nonnegative(), end: z.number().int().nonnegative(), bbox })).max(5000).optional(),
+  })),
   needsOcr: z.boolean(), warnings: z.array(z.string()),
+  scan: scanSchema.optional(), ocr: ocrInfoSchema.optional(),
 }).strict();
 export const documentSchema = z.object({
   schemaVersion: z.literal(1), id, projectId: id, hash, blobHash: blobHash.nullable(), parsedHash: blobHash.nullable(),
@@ -33,6 +56,8 @@ export const documentSchema = z.object({
   arxivId: z.string().max(100).nullable(), title: z.string().max(1000), authors: z.array(z.string().max(200)),
   size: z.number().int().nonnegative(), pageCount: z.number().int().nonnegative().max(200), parserVersion: z.string(),
   status: z.enum(["parsing", "ready", "needs_ocr", "failed"]), diagnostics: z.array(z.string()), createdAt: z.number(),
+  // Absent for a source with no scanned pages. `pending` pages still have no usable text.
+  ocr: z.object({ pending: z.number().int().nonnegative(), read: z.number().int().nonnegative(), engine: z.string().max(80).optional(), meanConfidence: z.number().min(0).max(100).optional(), at: z.number().optional() }).strict().optional(),
 }).strict();
 export const assignmentSchema = z.object({
   documentId: id, role: z.enum(["primary", "supplement", "reference", "comparison"]), included: z.boolean(), parentId: id.nullable(),

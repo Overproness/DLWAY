@@ -1,12 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { ClipboardCheck } from "lucide-react";
 import type { PermissionDecision } from "@/lib/copilot/types";
+import { HubButton, hubInputClass } from "../datahub/ui/hub";
 import { MarkdownMessage } from "./MarkdownMessage";
 
+/** In plan mode the agent researches first and proposes a plan; nothing is edited until it is approved. */
 export function PlanApprovalCard({
   plan,
   onDecision,
@@ -18,55 +18,50 @@ export function PlanApprovalCard({
   const [reason, setReason] = useState("");
 
   return (
-    <div className="ml-5.5 rounded-md border border-primary/40 bg-primary/5 overflow-hidden">
-      <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-primary/20">
-        <ClipboardCheck className="h-3 w-3 text-primary shrink-0" />
-        <span className="text-[11px] font-medium text-foreground">Proposed plan</span>
+    <div role="group" aria-label="The agent's plan" className="overflow-hidden rounded-[12px] border border-primary/40 bg-primary/[0.05]">
+      <div className="flex items-center gap-2 border-b border-primary/20 px-3 py-2">
+        <ClipboardCheck aria-hidden className="h-3.5 w-3.5 shrink-0 text-primary" />
+        <span className="text-[12.5px] font-medium text-foreground">The plan</span>
+        <span className="text-[11px] text-muted-foreground">— nothing changes until you approve it</span>
       </div>
 
-      <div className="px-2 py-1.5 max-h-64 overflow-y-auto">
+      <div className="max-h-72 overflow-y-auto px-3 py-2">
         <MarkdownMessage content={plan} />
       </div>
 
       {rejecting ? (
-        <div className="p-2 space-y-1.5 border-t border-primary/20">
-          <Input
+        <div className="space-y-1.5 border-t border-primary/20 p-2.5">
+          <input
             autoFocus
             value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            placeholder="What's wrong with this plan?"
-            className="h-6 text-[11px]"
+            onChange={(event) => setReason(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") onDecision({ allow: false, reason: reason.trim() || "Not specified" });
+            }}
+            placeholder="What is wrong with the plan?"
+            aria-label="What is wrong with the plan"
+            className={`${hubInputClass} h-8 py-0 font-sans`}
           />
           <div className="flex gap-1.5">
-            <Button
-              size="sm"
-              variant="destructive"
-              className="h-6 text-[10px] px-2"
-              onClick={() => onDecision({ allow: false, reason: reason.trim() || "Not specified" })}
-            >
-              Confirm reject
-            </Button>
-            <Button size="sm" variant="ghost" className="h-6 text-[10px] px-2" onClick={() => setRejecting(false)}>
-              Cancel
-            </Button>
+            <HubButton size="sm" variant="danger" onClick={() => onDecision({ allow: false, reason: reason.trim() || "Not specified" })}>
+              Reject the plan
+            </HubButton>
+            <HubButton size="sm" variant="outline" onClick={() => setRejecting(false)}>
+              Back
+            </HubButton>
           </div>
         </div>
       ) : (
-        <div className="flex flex-wrap gap-1.5 p-2 border-t border-primary/20">
-          <Button size="sm" className="h-6 text-[10px] px-2 bg-primary" onClick={() => onDecision({ allow: true })}>
-            Approve &amp; run
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            className="h-6 text-[10px] px-2"
-            onClick={() => onDecision({ allow: false })}
-          >
+        <div className="flex flex-wrap gap-1.5 border-t border-primary/20 p-2.5">
+          <HubButton size="sm" variant="gradient" onClick={() => onDecision({ allow: true })}>
+            Approve and run
+          </HubButton>
+          <HubButton size="sm" variant="outline" onClick={() => onDecision({ allow: false })}>
             Keep planning
-          </Button>
-          <Button size="sm" variant="outline" className="h-6 text-[10px] px-2" onClick={() => setRejecting(true)}>
-            Reject
-          </Button>
+          </HubButton>
+          <HubButton size="sm" variant="outline" onClick={() => setRejecting(true)}>
+            Reject…
+          </HubButton>
         </div>
       )}
     </div>

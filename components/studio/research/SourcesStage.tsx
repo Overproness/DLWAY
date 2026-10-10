@@ -8,8 +8,11 @@
 // configured provider, and only when Analyze is chosen.
 
 import { useState, type DragEvent } from "react";
-import { ArrowRight, FileSearch, FileUp, Link2, Loader2, Trash2, Type, Upload, X } from "lucide-react";
+import { ArrowRight, FileSearch, FileUp, Link2, Loader2, ScanText, Trash2, Type, Upload, X } from "lucide-react";
+import type { Job } from "@/lib/jobs/types";
+import type { IngestOutcome } from "@/lib/research/ingestion/files";
 import { RESEARCH_LIMITS } from "@/lib/research/limits";
+import { readOcrPreferences, writeOcrPreferences } from "@/lib/research/ocrPreferences";
 import type { PaperAssignment, PaperDocument } from "@/lib/research/types";
 import { cn } from "@/lib/utils";
 import { Callout, HubButton, Hint, IconButton, SectionLabel, Tag, TypeBadge } from "../datahub/ui/hub";
@@ -34,6 +37,18 @@ const ROLE_HELP: Record<AssignableRole, string> = {
   reference: "Context only; never supplies settings.",
 };
 
+const isActive = (job: Job | undefined): boolean => !!job && (job.state === "queued" || job.state === "running");
+
+/** What the "Last import" card says about one file. `live` is the source as it is now: OCR may have run since the import. */
+function importNote(outcome: IngestOutcome, live: PaperDocument | undefined): string {
+  const reused = "already in this project; the stored copy was reused";
+  const ocr = (live ?? outcome.document)?.ocr;
+  const start = outcome.duplicate ? reused : "parsed";
+  if (ocr && ocr.pending > 0) return `${start}; ${plural(ocr.pending, "page")} ${ocr.pending === 1 ? "is a scanned image and needs" : "are scanned images and need"} OCR`;
+  if (ocr && ocr.read > 0) return `${start}; ${plural(ocr.read, "page")} read by OCR`;
+  return outcome.duplicate ? reused : "parsed and ready";
+}
+
 export function SourcesStage({ r }: { r: ResearchController }) {
   const session = r.session!;
   const locked = r.busy || !!r.activeJob;
@@ -43,7 +58,8 @@ export function SourcesStage({ r }: { r: ResearchController }) {
   const included = rows.filter((row) => row.assignment.included);
   const primaries = included.filter((row) => row.assignment.role === "primary");
   const primary = primaries.length === 1 ? primaries[0].source : undefined;
-  const needsOcr = included.filter((row) => row.source?.status === "needs_ocr").length;
+  const reading = included.filter((row) => isActive(r.ocrJobs[row.assignment.documentId]));
+  const waiting = included.filter((row) => (row.source?.ocr?.pending ?? 0) > 0 && !isActive(r.ocrJobs[row.assignment.documentId]));
   const analyzing = r.activeJob?.kind === "extract";
   const currentStage = analyzing ? EXTRACTION_STAGES.find((stage) => r.activeJob?.progress.stage?.includes(` · ${stage.id}`))?.id : undefined;
 
@@ -88,7 +104,7 @@ export function SourcesStage({ r }: { r: ResearchController }) {
                       <span className="font-medium text-foreground">{outcome.filename}</span>
                       <span className={outcome.error ? "text-hub-danger" : "text-muted-foreground"}>
                         {" — "}
-                        {outcome.error ?? (outcome.duplicate ? "already in this project; the stored copy was reused" : "parsed and ready")}
+                        {outcome.error ?? importNote(outcome, r.documents.find((item) => item.id === outcome.document?.id))}
                       </span>
                     </span>
                   </li>
@@ -141,8 +157,24 @@ export function SourcesStage({ r }: { r: ResearchController }) {
                 title="Exactly one primary paper"
                 detail={primaries.length === 1 ? (primary?.title ?? "Selected") : primaries.length ? `${primaries.length} are marked primary — keep one` : "None selected yet"}
               />
-              {needsOcr > 0 && (
-                <CheckItem state="warn" title={`${plural(needsOcr, "source")} without readable text`} detail="Supply the text of the pages you need, or exclude the source." />
+              {reading.length > 0 && (
+                <CheckItem
+                  state="busy"
+                  title={`Reading the scanned pages of ${plural(reading.length, "source")}`}
+                  detail="OCR runs on this device. Analysis can start when it is done."
+                  action={
+                    <HubButton size="sm" variant="outline" onClick={r.cancel}>
+                      Cancel
+                    </HubButton>
+                  }
+                />
+              )}
+              {waiting.length > 0 && (
+                <CheckItem
+                  state="warn"
+                  title={`${plural(waiting.length, "source")} with scanned pages not read yet`}
+                  detail="Run OCR on them, paste the text of the pages you need as a separate source, or exclude the source."
+                />
               )}
               <CheckItem
                 state={r.provider.ready && !r.provider.currencyBudget ? "done" : "warn"}
@@ -231,6 +263,13 @@ function AddSources({ r, locked, totalBytes, totalPages, count }: { r: ResearchC
   const [manualOpen, setManualOpen] = useState(false);
   const [manualTitle, setManualTitle] = useState("");
   const [manualText, setManualText] = useState("");
+  // This screen only exists once a session has been read from the browser's database, so it is never
+  // rendered on the server and the preference can be read straight away.
+  const [autoOcr, setAutoOcr] = useState(() => readOcrPreferences().auto);
+  const changeAutoOcr = (auto: boolean) => {
+    setAutoOcr(auto);
+    writeOcrPreferences({ ...readOcrPreferences(), auto });
+  };
 
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -265,7 +304,7 @@ function AddSources({ r, locked, totalBytes, totalPages, count }: { r: ResearchC
             <Upload aria-hidden className="h-[18px] w-[18px]" />
           </span>
           <p className="font-display text-[14px] font-semibold text-foreground">{dragging ? "Drop to add" : "Drop PDFs here"}</p>
-          <p className="max-w-[40ch] text-[12px] leading-relaxed text-muted-foreground">The paper and its supplementary material. Files are parsed on this device.</p>
+          <p className="max-w-[40ch] text-[12px] leading-relaxed text-muted-foreground">The paper and its supplementary material. Files are parsed on this device, and scanned pages are read here with OCR.</p>
           <FileButton label="Choose PDFs" accept=".pdf,application/pdf" multiple disabled={locked} onFiles={r.addFiles} variant="solid">
             <FileUp aria-hidden className="h-3 w-3" />
             Choose PDFs
@@ -303,7 +342,7 @@ function AddSources({ r, locked, totalBytes, totalPages, count }: { r: ResearchC
             className="flex items-center gap-1.5 self-start text-[12px] font-medium text-primary hover:underline"
           >
             <Type aria-hidden className="h-3.5 w-3.5" />
-            Supply text for scanned pages
+            Paste text as a separate source
           </button>
         </div>
       </div>
@@ -311,7 +350,7 @@ function AddSources({ r, locked, totalBytes, totalPages, count }: { r: ResearchC
       {manualOpen && (
         <div className="space-y-2 border-t border-border bg-card px-5 py-4">
           <p className="text-[12px] leading-relaxed text-muted-foreground">
-            For pages with no text layer. The pasted text becomes its own source, and quotes from it are labelled as manually supplied evidence.
+            For text that has no PDF, such as a page copied from elsewhere. The pasted text becomes its own source, and quotes from it are labelled as manually supplied evidence. A scanned PDF is read with OCR instead.
           </p>
           <TextInput aria-label="Manual source title" placeholder="Paper and page reference" value={manualTitle} onChange={(event) => setManualTitle(event.target.value)} />
           <textarea
@@ -343,7 +382,62 @@ function AddSources({ r, locked, totalBytes, totalPages, count }: { r: ResearchC
       <p className="border-t border-border bg-card px-5 py-2 text-[11px] text-muted-foreground">
         Up to {Math.round(RESEARCH_LIMITS.pdfBytes / MIB)} MB and {RESEARCH_LIMITS.documentPages} pages per PDF.
       </p>
+      <div className="flex items-start gap-2.5 border-t border-border bg-card px-5 py-3">
+        <Switch checked={autoOcr} label="Read scanned pages automatically" onChange={changeAutoOcr} />
+        <p className="min-w-0 text-[11.5px] leading-snug text-muted-foreground">
+          <span className="font-medium text-foreground/90">Read scanned pages automatically.</span> OCR runs on this device and nothing is sent anywhere. The first run loads the OCR engine (about 5 MB, then kept by the browser).
+        </p>
+      </div>
     </Card>
+  );
+}
+
+/** Progress while a source's scanned pages are being read, and the way to start (or resume) reading them. */
+function OcrControls({ r, source, locked }: { r: ResearchController; source: PaperDocument | undefined; locked: boolean }) {
+  if (!source) return null;
+  const job = r.ocrJobs[source.id];
+  const pending = source.ocr?.pending ?? 0;
+
+  if (job && isActive(job)) {
+    const { done, total, stage } = job.progress;
+    return (
+      <div role="status" className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
+        <span className="flex items-center gap-1.5 text-foreground/90">
+          <Loader2 aria-hidden className="h-3 w-3 animate-spin text-primary" />
+          {stage ?? "Reading scanned pages"}
+        </span>
+        {total ? (
+          <span className="font-mono text-[11px] text-muted-foreground">
+            {Math.min(done, total)} / {total} pages
+          </span>
+        ) : null}
+        <button type="button" onClick={r.cancel} className="font-medium text-primary hover:underline">
+          Cancel
+        </button>
+      </div>
+    );
+  }
+
+  const stored = !!source.blobHash;
+  return (
+    <>
+      {job?.state === "failed" && (
+        <Caution className="mt-1 text-[11.5px]">OCR stopped: {job.error?.message ?? "it could not finish."} Pages already read are kept.</Caution>
+      )}
+      {pending > 0 && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <HubButton size="sm" variant="outline" disabled={locked || !stored} onClick={() => r.runOcr(source)}>
+            <ScanText aria-hidden className="h-3 w-3" />
+            Run OCR
+          </HubButton>
+          <span className="text-[11.5px] leading-snug text-muted-foreground">
+            {stored
+              ? "Reads them on this device. Pages already read are kept."
+              : "The original PDF is not stored in this browser, so its scanned pages cannot be read. Add the PDF again, or paste their text."}
+          </span>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -401,6 +495,7 @@ function SourceRow({
           )}
           {source?.arxivId && <Tag tone="accent">arXiv {source.arxivId}</Tag>}
           {status && source?.status !== "ready" && <Tag tone={status.tone}>{status.label}</Tag>}
+          {source?.ocr && source.ocr.read > 0 && <Tag tone="accent">OCR {Math.round(source.ocr.meanConfidence ?? 0)}%</Tag>}
         </p>
         {source && source.authors.length > 0 && (
           <p className="mt-1 truncate text-[11.5px] text-muted-foreground" title={source.authors.join(", ")}>
@@ -413,6 +508,7 @@ function SourceRow({
             {diagnostic}
           </Caution>
         ))}
+        <OcrControls r={r} source={source} locked={locked} />
       </div>
 
       <div className="col-start-2 min-w-0 @3xl:col-start-3">

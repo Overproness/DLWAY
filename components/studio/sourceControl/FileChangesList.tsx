@@ -1,21 +1,10 @@
-import { memo } from "react";
-import { Badge } from "@/components/ui/badge";
-import { ChevronDown, ChevronRight, Plus, Minus, FileDiff, Undo2 } from "lucide-react";
-import type { GitFileStatus, GitStatusCode } from "@/lib/git-service";
-
-const STATUS_COLORS: Record<GitStatusCode, string> = {
-  M: "text-warning",
-  A: "text-success",
-  D: "text-red-400",
-  U: "text-blue-400",
-};
-
-const STATUS_LABEL: Record<GitStatusCode, string> = {
-  M: "Modified",
-  A: "Added",
-  D: "Deleted",
-  U: "Untracked",
-};
+import { memo, type ReactNode } from "react";
+import { Minus, Plus, Undo2 } from "lucide-react";
+import type { GitFileStatus } from "@/lib/git-service";
+import { cn } from "@/lib/utils";
+import { baseName, parentPath } from "../explorer/files";
+import { FileBadge, GIT_LABEL, GitLetter } from "../explorer/ui";
+import { RowIconButton, Section } from "./Section";
 
 interface FileChangesListProps {
   title: string;
@@ -24,87 +13,74 @@ interface FileChangesListProps {
   expanded: boolean;
   onToggleExpanded: () => void;
   emptyLabel: string;
+  /** The file whose changes are showing in the editor area. */
+  openPath: string | null;
   onOpenDiff: (f: GitFileStatus) => void;
   onStage: (f: GitFileStatus) => void;
   onUnstage: (f: GitFileStatus) => void;
   onDiscard: (f: GitFileStatus) => void;
+  /** Stage all / unstage all, on the section's header. */
+  sectionAction?: ReactNode;
 }
 
-/** One collapsible section (Staged Changes / Changes) — memoized so that unrelated state
- *  elsewhere in the panel (commit-message keystrokes, branch dropdown, diff viewer open/close)
- *  doesn't force this file list to reconcile. */
-export const FileChangesList = memo(function FileChangesList({
-  title,
-  files,
-  isStaged,
-  expanded,
-  onToggleExpanded,
-  emptyLabel,
-  onOpenDiff,
-  onStage,
-  onUnstage,
-  onDiscard,
-}: FileChangesListProps) {
+/** One group of changed files (staged, or not). Memoized: the commit message and the branch menu
+ *  change often and have nothing to do with the list. */
+export const FileChangesList = memo(function FileChangesList({ title, files, isStaged, expanded, onToggleExpanded, emptyLabel, openPath, onOpenDiff, onStage, onUnstage, onDiscard, sectionAction }: FileChangesListProps) {
   return (
-    <div>
-      <button
-        className="flex items-center gap-1 w-full py-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground"
-        onClick={onToggleExpanded}
-      >
-        {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-        {title}
-        <Badge variant="secondary" className="ml-auto h-4 text-[9px] px-1">{files.length}</Badge>
-      </button>
-      {expanded && files.map((f) => (
-        <div
-          key={`${isStaged ? "s" : "c"}:${f.path}`}
-          className="group flex items-center gap-1 px-2 py-0.5 hover:bg-muted/40 rounded cursor-pointer"
-          onClick={() => onOpenDiff(f)}
-        >
-          <span className={`text-[10px] font-bold w-4 shrink-0 ${STATUS_COLORS[f.status]}`} title={STATUS_LABEL[f.status]}>
-            {f.status}
-          </span>
-          <span className="flex-1 text-xs text-foreground truncate">{f.path}</span>
-          <div className="hidden group-hover:flex items-center gap-0.5">
-            {!isStaged ? (
-              <>
-                <button
-                  className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
-                  onClick={(e) => { e.stopPropagation(); onDiscard(f); }}
-                  title="Discard changes"
+    <Section title={title} count={files.length} expanded={expanded} onToggle={onToggleExpanded} actions={sectionAction}>
+      {files.length === 0 ? (
+        <p className="py-1 pl-7 text-[11.5px] text-muted-foreground/80">{emptyLabel}</p>
+      ) : (
+        <ul>
+          {files.map((file) => {
+            const folder = parentPath(file.path);
+            const open = openPath === file.path;
+            return (
+              <li key={`${isStaged ? "s" : "c"}:${file.path}`}>
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => onOpenDiff(file)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      onOpenDiff(file);
+                    }
+                  }}
+                  title={`${file.path} — show the changes`}
+                  aria-label={`${file.path}, ${GIT_LABEL[file.status].toLowerCase()} — show the changes`}
+                  className={cn(
+                    "group/row flex h-[26px] cursor-pointer items-center gap-1.5 rounded-md pl-6 pr-1 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary/40",
+                    open ? "bg-primary/[0.1]" : "hover:bg-foreground/[0.05]",
+                  )}
                 >
-                  <Undo2 className="h-3 w-3 text-muted-foreground" />
-                </button>
-                <button
-                  className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
-                  onClick={(e) => { e.stopPropagation(); onStage(f); }}
-                  title="Stage file"
-                >
-                  <Plus className="h-3 w-3 text-muted-foreground" />
-                </button>
-              </>
-            ) : (
-              <button
-                className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
-                onClick={(e) => { e.stopPropagation(); onUnstage(f); }}
-                title="Unstage file"
-              >
-                <Minus className="h-3 w-3 text-muted-foreground" />
-              </button>
-            )}
-            <button
-              className="h-5 w-5 flex items-center justify-center hover:bg-muted rounded"
-              onClick={(e) => { e.stopPropagation(); onOpenDiff(f); }}
-              title="View diff"
-            >
-              <FileDiff className="h-3 w-3 text-muted-foreground" />
-            </button>
-          </div>
-        </div>
-      ))}
-      {expanded && files.length === 0 && (
-        <div className="px-4 py-1 text-[11px] text-muted-foreground/60 italic">{emptyLabel}</div>
+                  <FileBadge path={file.path} size={16} />
+                  <span className={cn("truncate text-[12.5px]", file.status === "D" ? "text-muted-foreground line-through" : "text-foreground/90")}>{baseName(file.path)}</span>
+                  {folder && <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground/70">{folder}</span>}
+                  {!folder && <span className="flex-1" />}
+                  <span className="hidden items-center gap-0.5 group-hover/row:flex group-focus-within/row:flex">
+                    {!isStaged && (
+                      <RowIconButton label="Discard the changes" onClick={() => onDiscard(file)}>
+                        <Undo2 className="h-3 w-3" />
+                      </RowIconButton>
+                    )}
+                    {isStaged ? (
+                      <RowIconButton label="Unstage" onClick={() => onUnstage(file)}>
+                        <Minus className="h-3 w-3" />
+                      </RowIconButton>
+                    ) : (
+                      <RowIconButton label="Stage" onClick={() => onStage(file)}>
+                        <Plus className="h-3 w-3" />
+                      </RowIconButton>
+                    )}
+                  </span>
+                  <GitLetter status={file.status} />
+                </div>
+              </li>
+            );
+          })}
+        </ul>
       )}
-    </div>
+    </Section>
   );
 });

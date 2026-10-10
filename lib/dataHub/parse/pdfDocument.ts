@@ -1,6 +1,26 @@
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import type { PaperPage } from "@/lib/research/types";
 import { localPdfOptions } from './pdfAssets';
+import { analyzeOperators, classifyPage, SCAN_MAX_CHARS, textQuality, type PageScan, type ScanReason } from "./ocr/scanMetrics";
+
+const SCAN_WARNING: Record<ScanReason, string> = {
+  "no-text": "No usable text layer; read this page with OCR or exclude it.",
+  scan: "This page is a scanned image with little real text; read it with OCR.",
+  garbled: "The text layer of this page is garbled; read the page with OCR.",
+};
+const round = (value: number) => Math.round(value * 100) / 100;
+
+/** How much of a page its pictures cover, and their resolution; zero when the drawing operators cannot be read. */
+async function measurePictures(page: { getOperatorList(): Promise<{ fnArray: ArrayLike<number>; argsArray: ArrayLike<unknown> }> }, width: number, height: number) {
+  try {
+    const { fnArray, argsArray } = await page.getOperatorList();
+    const { OPS } = pdfjs;
+    const images = new Set<number>([OPS.paintImageXObject, OPS.paintInlineImageXObject, OPS.paintImageMaskXObject]);
+    return analyzeOperators(fnArray, argsArray, { save: OPS.save, restore: OPS.restore, transform: OPS.transform, images }, { width, height });
+  } catch {
+    return { coverage: 0, dpi: undefined };
+  }
+}
 
 export interface PositionedText { str: string; transform: number[]; width: number; height: number; hasEOL?: boolean; }
 /** Keep original strings in stable blocks. Offsets never refer to normalized/dehyphenated text. */
@@ -40,8 +60,14 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options: { maxPages?
             previous.text += ` ${item.str}`; previous.bbox[2] = Math.max(previous.bbox[2], item.transform[4] + item.width - previous.bbox[0]);
           } else blocks.push({ id: `p${index}-b${blocks.length}`, text: item.str, bbox: [item.transform[4], y - item.height, item.width, item.height] });
         }
-        const needsOcr = blocks.reduce((n, block) => n + block.text.trim().length, 0) < 20;
-        pages.push({ page: index, width: viewport.width, height: viewport.height, rotation: page.rotate, blocks, needsOcr, warnings: needsOcr ? ["Insufficient text layer; supply relevant text locally or exclude this page."] : ["Reading order is heuristic; inspect evidence against the page."] });
+        const chars = blocks.reduce((n, block) => n + block.text.trim().length, 0);
+        // Pages with plenty of text are text pages; only the short ones are worth a look at their pictures.
+        const pictures = chars < SCAN_MAX_CHARS ? await measurePictures(page, viewport.width, viewport.height) : { coverage: 0, dpi: undefined };
+        const metrics = { chars, imageCoverage: pictures.coverage, textQuality: textQuality(blocks.map(block => block.text).join(" ")) };
+        const reason = classifyPage(metrics);
+        const scan: PageScan = { ...metrics, imageCoverage: round(metrics.imageCoverage), textQuality: round(metrics.textQuality), ...(pictures.dpi ? { dpi: pictures.dpi } : {}), reason };
+        const needsOcr = reason !== null;
+        pages.push({ page: index, width: viewport.width, height: viewport.height, rotation: page.rotate, blocks, needsOcr, warnings: needsOcr ? [SCAN_WARNING[reason]] : ["Reading order is heuristic; inspect evidence against the page."], scan });
         options.onPage?.(index, pdf.numPages);
       } finally { page.cleanup(); }
     }

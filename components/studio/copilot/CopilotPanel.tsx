@@ -1,12 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+// Copilot, docked at the Explorer's right while it is open: a chat about the open file, or an agent
+// that reads, edits and runs the project's files with your approval.
+
+import { useState } from "react";
 import { Sparkles, X } from "lucide-react";
 import type { OnMount } from "@monaco-editor/react";
 import { getAISettings } from "@/lib/account-store";
 import { speaksAnthropic } from "@/lib/copilot/providerRoute";
+import { requestOpenView } from "@/lib/studioNavigation";
+import { Segmented } from "../datahub/ui/hub";
 import { ChatMode } from "./ChatMode";
 import { AgentMode } from "./AgentMode";
 
@@ -20,18 +23,25 @@ interface CopilotPanelProps {
   onClose?: () => void;
 }
 
-export function CopilotPanel({ editorRef, activeFile, fileContent, onClose }: CopilotPanelProps) {
-  const [agentAvailable, setAgentAvailable] = useState(true);
-  const [mode, setMode] = useState<Mode>("agent");
+/** Whether the agent can run — its tool loop speaks Anthropic's protocol (Anthropic, or a service
+ *  that answers the same API at its own address) — and the mode to open in. Read once: the panel
+ *  only renders in the browser. */
+function initialMode(): { agentAvailable: boolean; mode: Mode } {
+  const settings = getAISettings();
+  const agentAvailable = speaksAnthropic(settings.provider) && settings.agentMode.enabled;
+  let stored: Mode | null = null;
+  try {
+    stored = localStorage.getItem(MODE_KEY) as Mode | null;
+  } catch {
+    /* storage unavailable */
+  }
+  return { agentAvailable, mode: agentAvailable ? (stored === "chat" ? "chat" : "agent") : "chat" };
+}
 
-  useEffect(() => {
-    const settings = getAISettings();
-    // The tool-use loop speaks Anthropic's protocol: Anthropic itself, or a service that answers the same API at its own address.
-    const available = speaksAnthropic(settings.provider) && settings.agentMode.enabled;
-    setAgentAvailable(available);
-    const stored = (typeof window !== "undefined" && localStorage.getItem(MODE_KEY)) as Mode | null;
-    setMode(available ? stored ?? "agent" : "chat");
-  }, []);
+export function CopilotPanel({ editorRef, activeFile, fileContent, onClose }: CopilotPanelProps) {
+  const [initial] = useState(initialMode);
+  const { agentAvailable } = initial;
+  const [mode, setMode] = useState<Mode>(initial.mode);
 
   const selectMode = (next: Mode) => {
     setMode(next);
@@ -43,59 +53,45 @@ export function CopilotPanel({ editorRef, activeFile, fileContent, onClose }: Co
   };
 
   return (
-    <div className="h-full flex flex-col bg-studio-sidebar border-l border-studio-border">
-      <div className="flex flex-wrap items-center justify-between gap-y-1 px-3 py-2 border-b border-studio-border shrink-0">
-        <div className="flex items-center gap-2">
-          <div className="h-5 w-5 rounded bg-primary/20 flex items-center justify-center">
-            <Sparkles className="h-3 w-3 text-primary" />
-          </div>
-          <span className="text-xs font-semibold text-foreground">Copilot</span>
-          <Badge variant="outline" className="text-[9px] h-4 px-1 border-primary/30 text-primary">AI</Badge>
-        </div>
-        <div className="flex items-center gap-1">
-          {agentAvailable && (
-            <div className="flex items-center rounded-md border border-studio-border p-0.5 mr-1">
-              <button
-                onClick={() => selectMode("chat")}
-                className={`px-2 py-0.5 rounded text-[10px] font-medium transition-colors ${
-                  mode === "chat" ? "bg-primary/15 text-primary" : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                Chat
-              </button>
-              <button
-                onClick={() => selectMode("agent")}
-                className={`px-2 py-0.5 rounded text-[10px] font-medium transition-colors ${
-                  mode === "agent" ? "bg-primary/15 text-primary" : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                Agent
-              </button>
-            </div>
-          )}
-          {onClose && (
-            <Button variant="ghost" size="icon" className="h-6 w-6" onClick={onClose}>
-              <X className="h-3 w-3" />
-            </Button>
-          )}
-        </div>
+    <aside aria-label="Copilot" className="flex h-full min-h-0 flex-col bg-card/40">
+      {/* A container: dragged narrow, the header keeps the mode switch and Close, and drops the name first. */}
+      <div className="@container flex h-10 shrink-0 items-center gap-1.5 border-b border-border/60 pl-3 pr-1.5">
+        <span aria-hidden className="hub-gradient hidden h-5 w-5 shrink-0 place-items-center rounded-[6px] text-primary-foreground @[11rem]:grid">
+          <Sparkles className="h-3 w-3" />
+        </span>
+        <span className="hidden font-display text-[13px] font-semibold tracking-tight text-foreground @[14rem]:inline">Copilot</span>
+        <span className="flex-1" />
+        {agentAvailable && (
+          <Segmented
+            size="sm"
+            value={mode}
+            onChange={selectMode}
+            options={[
+              { value: "chat", label: "Chat", title: "Ask about the open file" },
+              { value: "agent", label: "Agent", title: "Let it read, edit and run the project's files, with your approval" },
+            ]}
+          />
+        )}
+        {onClose && (
+          <button type="button" onClick={onClose} title="Close Copilot" aria-label="Close Copilot" className="grid h-7 w-7 place-items-center rounded-[7px] text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
       </div>
 
       {!agentAvailable && (
-        <div className="px-3 py-1.5 border-b border-studio-border shrink-0 bg-muted/20">
-          <p className="text-[10px] text-muted-foreground">
-            Agent mode needs the Anthropic provider — enable it in Settings &gt; Copilot Provider to unlock tool-use, edits, and code execution.
-          </p>
+        <div className="shrink-0 border-b border-border/60 px-3 py-2 text-[11.5px] leading-snug text-muted-foreground">
+          Agent mode — reading, editing and running files — needs an Anthropic-compatible provider.{" "}
+          <button type="button" onClick={() => requestOpenView({ view: "settings", tab: "copilot" })} className="font-medium text-primary hover:underline">
+            Set it in Settings
+          </button>
+          .
         </div>
       )}
 
-      <div className="flex-1 min-h-0">
-        {mode === "agent" && agentAvailable ? (
-          <AgentMode activeFile={activeFile} />
-        ) : (
-          <ChatMode editorRef={editorRef} activeFile={activeFile} fileContent={fileContent} />
-        )}
+      <div className="min-h-0 flex-1">
+        {mode === "agent" && agentAvailable ? <AgentMode activeFile={activeFile} /> : <ChatMode editorRef={editorRef} activeFile={activeFile} fileContent={fileContent} />}
       </div>
-    </div>
+    </aside>
   );
 }
