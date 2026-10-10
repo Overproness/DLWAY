@@ -49,6 +49,9 @@ yarn-error.log*
 .env*
 
 *.txt
+# These two folders are routes, named after the files they answer with (see app/llms.txt/route.ts).
+!/app/llms.txt/
+!/app/llms-full.txt/
 
 # vercel
 .vercel

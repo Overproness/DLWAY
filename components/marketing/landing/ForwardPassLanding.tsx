@@ -32,7 +32,7 @@ const smoothstep = (t: number) => {
 };
 
 const H2 = "mb-5 font-display text-[length:clamp(34px,min(4.6vw,7.2vh),58px)] font-bold leading-[1.04] tracking-[-0.022em]";
-const EYEBROW = "mb-3.5 font-display text-[12.5px] font-semibold uppercase tracking-[0.15em] text-accent";
+const EYEBROW = "mb-3.5 font-display text-[12.5px] font-semibold uppercase tracking-[0.15em] text-accent-text";
 const COPY = "mb-[26px] max-w-[27rem] text-[16.5px] leading-[1.6] text-muted-foreground";
 const LEDE = "mb-8 max-w-[30rem] text-[length:clamp(16px,1.5vw,18.5px)] leading-[1.58] text-muted-foreground";
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
