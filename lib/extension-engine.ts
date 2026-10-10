@@ -2,15 +2,22 @@
 //
 // Unlike a fake marketplace, every extension here has a real, observable
 // effect in the IDE:
-//   - theme extensions register actual Monaco themes and can be set active
+//   - theme extensions choose one of the Explorer's colour themes (lib/studio/explorerThemes.ts)
 //   - Prettier registers a real Monaco document-formatting provider
 //     (powers Format Document, ⇧⌥F, and format-on-save)
-//   - Material File Icons changes the Explorer's file icon rendering
+//   - Material File Icons switches the Explorer to the Material icon pack (lib/studio/fileIcons.ts)
 //   - Auto Save periodically flushes unsaved buffers (and to disk when a
 //     real folder is open)
 //
 // Installed state persists in localStorage. Any change dispatches
 // "studio:extensionsChanged" so the editor and Extensions view re-render.
+//
+// Themes and icon packs are the Explorer's own and can be chosen without any extension (its
+// Appearance menu, and Settings); an extension for one is another way to the same setting.
+import { getExplorerAppearance, setExplorerAppearance } from "@/lib/studio/explorerAppearance";
+import { AUTO_THEME } from "@/lib/studio/explorerThemes";
+import { DEFAULT_ICON_PACK } from "@/lib/studio/fileIcons";
+
 const isBrowser = typeof window !== "undefined";
 
 export type ExtensionKind = "theme" | "formatter" | "icons" | "utility" | "marketplace";
@@ -25,7 +32,7 @@ export interface StudioExtension {
   tags: string[];
   kind: ExtensionKind;
   readme: string;
-  /** Monaco theme id for kind === "theme" */
+  /** The Explorer colour theme (lib/studio/explorerThemes.ts) a kind === "theme" extension chooses. */
   themeId?: string;
   source?: "native" | "vscode-marketplace";
   marketplaceUrl?: string;
@@ -41,99 +48,7 @@ interface InstalledState {
 
 const INSTALLED_KEY = "studio:extensions";
 const EXTERNAL_EXTENSIONS_KEY = "studio:externalExtensions";
-const ACTIVE_THEME_KEY = "studio:activeEditorTheme";
-
-// ── Monaco theme definitions ─────────────────────────────────────────────────
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const THEME_DEFS: Record<string, any> = {
-  "dracula": {
-    base: "vs-dark", inherit: true,
-    rules: [
-      { token: "comment", foreground: "6272a4", fontStyle: "italic" },
-      { token: "string", foreground: "f1fa8c" },
-      { token: "keyword", foreground: "ff79c6" },
-      { token: "number", foreground: "bd93f9" },
-      { token: "type", foreground: "8be9fd" },
-      { token: "function", foreground: "50fa7b" },
-      { token: "identifier", foreground: "f8f8f2" },
-    ],
-    colors: {
-      "editor.background": "#282a36",
-      "editor.foreground": "#f8f8f2",
-      "editor.lineHighlightBackground": "#44475a55",
-      "editorCursor.foreground": "#f8f8f2",
-      "editor.selectionBackground": "#44475a",
-    },
-  },
-  "monokai": {
-    base: "vs-dark", inherit: true,
-    rules: [
-      { token: "comment", foreground: "75715e", fontStyle: "italic" },
-      { token: "string", foreground: "e6db74" },
-      { token: "keyword", foreground: "f92672" },
-      { token: "number", foreground: "ae81ff" },
-      { token: "type", foreground: "66d9ef", fontStyle: "italic" },
-      { token: "function", foreground: "a6e22e" },
-    ],
-    colors: {
-      "editor.background": "#272822",
-      "editor.foreground": "#f8f8f2",
-      "editor.lineHighlightBackground": "#3e3d3255",
-      "editor.selectionBackground": "#49483e",
-    },
-  },
-  "github-dark": {
-    base: "vs-dark", inherit: true,
-    rules: [
-      { token: "comment", foreground: "8b949e" },
-      { token: "string", foreground: "a5d6ff" },
-      { token: "keyword", foreground: "ff7b72" },
-      { token: "number", foreground: "79c0ff" },
-      { token: "type", foreground: "ffa657" },
-      { token: "function", foreground: "d2a8ff" },
-    ],
-    colors: {
-      "editor.background": "#0d1117",
-      "editor.foreground": "#c9d1d9",
-      "editor.lineHighlightBackground": "#161b2288",
-      "editor.selectionBackground": "#264f78",
-    },
-  },
-  "solarized-light": {
-    base: "vs", inherit: true,
-    rules: [
-      { token: "comment", foreground: "93a1a1", fontStyle: "italic" },
-      { token: "string", foreground: "2aa198" },
-      { token: "keyword", foreground: "859900" },
-      { token: "number", foreground: "d33682" },
-      { token: "type", foreground: "b58900" },
-      { token: "function", foreground: "268bd2" },
-    ],
-    colors: {
-      "editor.background": "#fdf6e3",
-      "editor.foreground": "#657b83",
-      "editor.lineHighlightBackground": "#eee8d5",
-      "editor.selectionBackground": "#eee8d5",
-    },
-  },
-  "night-owl": {
-    base: "vs-dark", inherit: true,
-    rules: [
-      { token: "comment", foreground: "637777", fontStyle: "italic" },
-      { token: "string", foreground: "ecc48d" },
-      { token: "keyword", foreground: "c792ea" },
-      { token: "number", foreground: "f78c6c" },
-      { token: "type", foreground: "ffcb8b" },
-      { token: "function", foreground: "82aaff" },
-    ],
-    colors: {
-      "editor.background": "#011627",
-      "editor.foreground": "#d6deeb",
-      "editor.lineHighlightBackground": "#01121f",
-      "editor.selectionBackground": "#1d3b53",
-    },
-  },
-};
+const MATERIAL_ICONS_ID = "studio.material-file-icons";
 
 // ── Registry ─────────────────────────────────────────────────────────────────
 export const EXTENSION_REGISTRY: StudioExtension[] = [
@@ -146,10 +61,10 @@ export const EXTENSION_REGISTRY: StudioExtension[] = [
   },
   {
     id: "studio.material-file-icons", name: "Material File Icons", publisher: "DLWAY",
-    description: "Colorful material-style file icons for the Explorer tree.",
+    description: "The Material Icon Theme for the Explorer: colourful icons for hundreds of file types and named folders.",
     version: "1.2.0", category: "Other", tags: ["icons", "theme", "explorer"],
     kind: "icons",
-    readme: "# Material File Icons\n\nReplaces the default monochrome Explorer icons with colorful material-style badges per file type. Takes effect immediately in the Explorer and editor tabs.",
+    readme: "# Material File Icons\n\nSwitches the Explorer to the Material Icon Theme — in the file tree, on tabs, and wherever else a file is named. Disabling or uninstalling goes back to the Studio's own badges. The same choice, with the other icon packs, is in the Explorer's Appearance menu.",
   },
   {
     id: "studio.auto-save", name: "Auto Save", publisher: "DLWAY",
@@ -255,27 +170,26 @@ function isEnabled(id: string): boolean {
 }
 
 // ── Active theme ─────────────────────────────────────────────────────────────
+/** The Explorer's colour theme, while it is one an installed and enabled theme extension provides. */
 export function getActiveEditorTheme(): string | null {
   if (!isBrowser) return null;
-
-  const themeId = localStorage.getItem(ACTIVE_THEME_KEY);  if (!themeId) return null;
-  // Only honor it while the providing extension is installed + enabled
+  const themeId = getExplorerAppearance().theme;
   const ext = EXTENSION_REGISTRY.find(e => e.themeId === themeId);
   if (!ext || !isEnabled(ext.id)) return null;
   return themeId;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function setActiveEditorTheme(themeId: string | null, monaco?: any) {
-  if (themeId) {
-    localStorage.setItem(ACTIVE_THEME_KEY, themeId);
-    if (monaco && THEME_DEFS[themeId]) {
-      monaco.editor.defineTheme(themeId, THEME_DEFS[themeId]);
-    }
-  } else {
-    localStorage.removeItem(ACTIVE_THEME_KEY);
-  }
+export function setActiveEditorTheme(themeId: string | null) {
+  setExplorerAppearance({ theme: themeId ?? AUTO_THEME });
   notifyChanged();
+}
+
+/** An extension that is switched off or removed takes what it chose with it. */
+function withdrawExtension(id: string) {
+  const ext = EXTENSION_REGISTRY.find(e => e.id === id);
+  const appearance = getExplorerAppearance();
+  if (ext?.themeId && appearance.theme === ext.themeId) setExplorerAppearance({ theme: AUTO_THEME });
+  if (id === MATERIAL_ICONS_ID && appearance.icons === "material") setExplorerAppearance({ icons: DEFAULT_ICON_PACK });
 }
 
 // ── Prettier formatter (loaded from CDN on demand) ───────────────────────────
@@ -347,11 +261,6 @@ function syncAutoSave() {
   }
 }
 
-// ── Icons ────────────────────────────────────────────────────────────────────
-export function areMaterialIconsEnabled(): boolean {
-  return isEnabled("studio.material-file-icons");
-}
-
 // ── Lifecycle ────────────────────────────────────────────────────────────────
 export async function installExtension(id: string) {
   const map = getInstalledMap();
@@ -363,6 +272,7 @@ export async function installExtension(id: string) {
     loadPrettier().catch(() => { /* offline — will retry on format */ });
   }
   if (!isBrowser) return;
+  if (id === MATERIAL_ICONS_ID) setExplorerAppearance({ icons: "material" });
   syncAutoSave();
   notifyChanged();
 }
@@ -389,10 +299,7 @@ export function uninstallExtension(id: string) {
   const map = getInstalledMap();
   delete map[id];
   saveInstalledMap(map);
-  const ext = EXTENSION_REGISTRY.find(e => e.id === id);
-  if (ext?.themeId && localStorage.getItem(ACTIVE_THEME_KEY) === ext.themeId) {
-    localStorage.removeItem(ACTIVE_THEME_KEY);
-  }
+  withdrawExtension(id);
   saveExternalExtensions(getExternalExtensions().filter((extension) => extension.id !== id));
   syncAutoSave();
   notifyChanged();
@@ -403,22 +310,20 @@ export function setExtensionEnabled(id: string, enabled: boolean) {
   if (map[id]) {
     map[id].enabled = enabled;
     saveInstalledMap(map);
+    if (!enabled) withdrawExtension(id);
+    else if (id === MATERIAL_ICONS_ID) setExplorerAppearance({ icons: "material" });
   }
   syncAutoSave();
   notifyChanged();
 }
 
 /**
- * Called from the editor's onMount with the monaco namespace. Registers all
- * themes for installed theme extensions, the Prettier provider, and starts
- * auto-save if enabled.
+ * Called from the editor's onMount with the monaco namespace. Registers the
+ * Prettier provider and starts auto-save if enabled. (The colour themes are
+ * the Explorer's own, registered by its editors before they mount.)
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function applyExtensionEffects(monaco: any) {
-  // Define all known themes up-front (cheap; lets "Set Color Theme" switch instantly)
-  for (const [themeId, def] of Object.entries(THEME_DEFS)) {
-    try { monaco.editor.defineTheme(themeId, def); } catch { /* invalid name */ }
-  }
   registerPrettier(monaco);
   syncAutoSave();
 }

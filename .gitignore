@@ -47,6 +47,8 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+# the template has placeholders only, no secrets
+!.env.example
 
 *.txt
 # These two folders are routes, named after the files they answer with (see app/llms.txt/route.ts).
@@ -79,3 +81,4 @@ plan.md
 /result
 /result.pq
 /docs/proposal/
+.env.local

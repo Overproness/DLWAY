@@ -13,7 +13,8 @@ import { RunChart, formatMetric, type ChartSeries } from "../builder/RunChart";
 import { baseName, parentPath } from "./files";
 import { RUNNER_LABEL, missingModules, pipNameFor, runOutcome, type LastRun, type OutputEntry } from "./run";
 import { lineTone, renderLine, visibleTerminalLines } from "./termLines";
-import { FileBadge, PaneMessage, QuietIconButton } from "./ui";
+import { FileIcon } from "./FileIcon";
+import { PaneMessage, QuietIconButton } from "./ui";
 
 /** Follows new lines, unless the person scrolled up to read something. Returns the log's ref, its
  *  scroll handler, and `follow` for content that grows after it renders (an image as it loads). A
@@ -321,7 +322,7 @@ export function ProblemsPane({ problems, onOpen }: { problems: Problem[]; onOpen
       {groups.map(([path, list]) => (
         <section key={path} aria-label={path}>
           <div className="flex items-center gap-2 px-4 pb-1 pt-2">
-            <FileBadge path={path} size={16} />
+            <FileIcon path={path} />
             <span className="text-[12px] font-medium text-foreground">{baseName(path)}</span>
             {parentPath(path) && <span className="font-mono text-[10.5px] text-muted-foreground">{parentPath(path)}</span>}
             <span className="font-mono text-[10.5px] text-muted-foreground/80">{list.length}</span>

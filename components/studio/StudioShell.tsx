@@ -62,6 +62,7 @@ import { registerJobHandler } from "@/lib/jobs/runner";
 import { OPEN_JOBS_EVENT, startJobNotifier } from "@/lib/jobs/notify";
 import { OPEN_VIEW_EVENT, type OpenViewRequest } from "@/lib/studioNavigation";
 import { REQUEST_RUNNER_EVENT } from "@/lib/studio/runConsole";
+import { OPEN_APPEARANCE_EVENT, type AppearanceTab } from "@/lib/studio/explorerAppearance";
 import { feedbackModuleForView } from "@/lib/feedback";
 import { PROJECT_REQUEST_EVENT, useProjectRequestActive } from "@/lib/studio/projectRequests";
 import {
@@ -1059,6 +1060,15 @@ export function Studio() {
         case "theme.system":
           setTheme("system");
           break;
+        case "theme.explorer":
+        case "theme.fileIcons": {
+          // The Explorer's own picker, where the choice shows on the real thing. The ask waits for the
+          // palette to close and the Explorer to be on screen.
+          const tab: AppearanceTab = actionId === "theme.explorer" ? "theme" : "icons";
+          setActiveView("code");
+          window.setTimeout(() => window.dispatchEvent(new CustomEvent(OPEN_APPEARANCE_EVENT, { detail: { tab } })), 200);
+          break;
+        }
         case "view.minimap":
           setEditorSettings((prev) => ({ ...prev, minimap: !prev.minimap }));
           break;

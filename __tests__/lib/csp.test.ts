@@ -1,6 +1,9 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { proxy, config } from "../../proxy";
+
+// instrumentation-client.ts also starts PostHog; nothing here should reach it.
+vi.mock("posthog-js", () => ({ default: { init: vi.fn() } }));
 
 function csp(path = "/") {
   const res = proxy(new NextRequest(`http://localhost:3000${path}`));
