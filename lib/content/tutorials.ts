@@ -332,9 +332,9 @@ export const TUTORIALS: Tutorial[] = [...BASE_TUTORIALS.slice(0, 1), ...MODULE_T
 
 /** Badge colours per difficulty. Kept here, not in a client component, so server-rendered pages can read it too. */
 export const DIFFICULTY_STYLES: Record<Tutorial["difficulty"], string> = {
-  Beginner: "bg-green-500/15 text-green-600 border-green-500/20",
-  Intermediate: "bg-yellow-500/15 text-yellow-600 border-yellow-500/20",
-  Advanced: "bg-red-500/15 text-red-600 border-red-500/20",
+  Beginner: "bg-green-500/15 text-tone-success border-green-500/20",
+  Intermediate: "bg-yellow-500/15 text-tone-warning border-yellow-500/20",
+  Advanced: "bg-red-500/15 text-tone-danger border-red-500/20",
 };
 
 /** Only categories that have a tutorial, in the order they first appear. */
