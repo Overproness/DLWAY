@@ -41,7 +41,7 @@ export function DiskModelsSection({ projectId }: { projectId: string }) {
       }
       void importDiskModel(projectId, entry, snapshot.file)
         .then((registered) => {
-          if (registered) toast.success(`Imported "${entry.name}" — drag it from Trained model.`);
+          if (registered) toast.success(`Imported "${entry.name}", drag it from Trained model.`);
           else toast.error(`Couldn't register "${entry.name}" in the project.`);
         })
         .finally(() => setImporting(null));

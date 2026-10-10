@@ -36,7 +36,7 @@ export function TimeLimit({ timeoutMs, onChange }: { timeoutMs: number | undefin
       {invalid ? (
         <p className="text-[11px] text-destructive">Give a number of minutes between 0 and {MAX_MINUTES} (24 hours), or leave it blank for no limit.</p>
       ) : (
-        <p className="text-[10px] text-muted-foreground">If this step is still running after this long it is stopped and the run fails. The clock starts when the step starts running — including any wait for another TensorFlow.js run to finish.</p>
+        <p className="text-[10px] text-muted-foreground">If this step is still running after this long it is stopped and the run fails. The clock starts when the step starts running, including any wait for another TensorFlow.js run to finish.</p>
       )}
     </div>
   );

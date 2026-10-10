@@ -29,6 +29,18 @@ export function seedStepsForIssue(issue: QualityIssue, profile: ColumnProfile | 
         },
       ];
     }
+    case "outliers-iqr":
+      // Only seeded, never applied: the user reviews the step in Transform and decides whether to
+      // keep it. Rows outside the fences are dropped; the bounds stay editable in the step.
+      return [
+        {
+          transformId: "filter-rows",
+          params: {
+            conditions: [{ column: issue.column, operator: "between", value: fmt(issue.lower), valueTo: fmt(issue.upper) }],
+          },
+          label: `Remove ${issue.column} outliers (1.5 x IQR)`,
+        },
+      ];
     case "constant-column":
       return [{ transformId: "drop-constant-columns", params: { ignoreColumns: [] }, label: "Drop constant columns" }];
     case "mixed-type":

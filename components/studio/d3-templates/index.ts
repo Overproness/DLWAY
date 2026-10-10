@@ -22,7 +22,7 @@ export const D3_TEMPLATES: Record<string, D3Template> = {
   blank: {
     label: "Blank Slate",
     code: "",
-    dataHint: "Start from scratch — svg, width, height, d3, and hubData are all available.",
+    dataHint: "Start from scratch, svg, width, height, d3, and hubData are all available.",
   },
 
   // ── comparison ─────────────────────────────────────────────────────────────
@@ -182,7 +182,7 @@ export const D3_TEMPLATES: Record<string, D3Template> = {
   polygon_map: {
     label: "Polygon Map",
     code: geographic.polygon_map,
-    dataHint: "Loads from GEOJSON_URL — replace with your own endpoint.",
+    dataHint: "Loads from GEOJSON_URL, replace with your own endpoint.",
   },
 
   // ── KPI ────────────────────────────────────────────────────────────────────
@@ -204,7 +204,7 @@ export const D3_TEMPLATES: Record<string, D3Template> = {
   gauge: {
     label: "Gauge",
     code: kpi.gauge,
-    dataHint: "col[0]: gauge label  |  col[1]: value 0–100",
+    dataHint: "col[0]: gauge label  |  col[1]: value 0-100",
   },
 
   // ── tabular ────────────────────────────────────────────────────────────────

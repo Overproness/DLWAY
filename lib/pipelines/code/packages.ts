@@ -38,7 +38,7 @@ export function packageProblems(runtime: CodeRuntime, packages: string[] | undef
     if (classifyPackage(runtime, spec) === null) {
       problems.push(
         runtime === "javascript"
-          ? `"${spec}" isn't an exact npm version — write it as name@1.2.3 (for example lodash@4.17.21).`
+          ? `"${spec}" isn't an exact npm version, write it as name@1.2.3 (for example lodash@4.17.21).`
           : `"${spec}" isn't a package name (numpy) or an exact PyPI version (tabulate==0.9.0).`,
       );
       continue;

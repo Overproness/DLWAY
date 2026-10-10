@@ -41,7 +41,7 @@ export async function putImportedRecipe(record: TransformRecipeRecord): Promise<
     {
       id: record.id,
       type: "transformRecipe",
-      name: `${record.pipeline.name || "Recipe"} — recipe`,
+      name: `${record.pipeline.name || "Recipe"}, recipe`,
       module: "dataHub",
       status: "ready",
       metadata: { datasetId: record.datasetId, baseVersionId: record.baseVersionId, stepCount: record.pipeline.steps.length },
@@ -94,14 +94,14 @@ export async function saveTransformRecipe(input: SaveTransformRecipeInput): Prom
   const asset = upsertAsset(
     {
       type: "transformRecipe",
-      name: `${input.pipeline.name || "Recipe"} — recipe`,
+      name: `${input.pipeline.name || "Recipe"}, recipe`,
       module: "dataHub",
       status: "ready",
       metadata: { datasetId: input.datasetId, baseVersionId: input.baseVersionId, stepCount: input.pipeline.steps.length },
     },
     input.projectId,
   );
-  if (!asset) throw new Error("saveTransformRecipe: failed to create the transformRecipe project asset — is a project loaded?");
+  if (!asset) throw new Error("saveTransformRecipe: failed to create the transformRecipe project asset, is a project loaded?");
   recordLineage([input.baseVersionId], asset.id, input.projectId);
 
   const record: TransformRecipeRecord = {

@@ -61,7 +61,7 @@ const points = data.map(d => ({
   raw: d,
 })).filter(d => d.lat !== 0 || d.lon !== 0);
 
-// A prior render() pass's map instance must be torn down before this pass builds a new one —
+// A prior render() pass's map instance must be torn down before this pass builds a new one,
 // render() re-runs this whole script on resize/data-change without reloading the iframe, and
 // htmlRootSnippet already threw away the old #dlway-map DOM node, so the detached Leaflet
 // instance would otherwise leak its tile-layer network requests and event listeners forever
@@ -82,9 +82,9 @@ const map = L.map(mapEl, {
   zoomControl: true,
   scrollWheelZoom: true,
   // Leaflet's default vector renderer draws each circleMarker as its own real SVG <circle> DOM
-  // node with its own hit-testing — a few thousand points (a full page/sample of a real dataset)
+  // node with its own hit-testing, a few thousand points (a full page/sample of a real dataset)
   // was enough synchronous DOM/layout work per render() pass to visibly freeze the tab. Canvas
-  // draws every marker onto one shared <canvas> element instead — Leaflet still does per-marker
+  // draws every marker onto one shared <canvas> element instead, Leaflet still does per-marker
   // hit-testing for hover/click, but there's no per-marker DOM node or layout cost, which is what
   // was actually expensive here.
   preferCanvas: true,
@@ -128,7 +128,7 @@ if (${JSON.stringify(layer)} === "heatmap" && typeof L.heatLayer === "function")
     marker.on("mouseover", function() { this.setStyle({ weight: 2 }); });
     marker.on("mouseout", function() { this.setStyle({ weight: 1 }); });
     ${showTooltip ? `
-    // Content is a FUNCTION, not a precomputed string — Leaflet only calls this the moment a
+    // Content is a FUNCTION, not a precomputed string. Leaflet only calls this the moment a
     // tooltip is actually shown (on hover), instead of every marker eagerly building and
     // discarding an HTML string it may never display. With thousands of points this was real,
     // avoidable synchronous work happening up front for no visible benefit.

@@ -65,7 +65,7 @@ describe("exporting a pipeline", () => {
   beforeEach(() => installLocalStorageShim());
   afterEach(() => uninstallLocalStorageShim());
 
-  it("holds the steps and what they point at — never the project, trust, schedule or runs", async () => {
+  it("holds the steps and what they point at, never the project, trust, schedule or runs", async () => {
     const env = await freshEnv();
     env.projectStore.setActiveProjectId("proj-a");
     addDatasetAsset(env, "proj-a", "ds-iris", "iris.csv");
@@ -175,7 +175,7 @@ describe("importing a pipeline", () => {
     return exportText(env, draft.id);
   }
 
-  it("creates a new draft in the open project — pointed at that project, unpublished, unscheduled", async () => {
+  it("creates a new draft in the open project, pointed at that project, unpublished, unscheduled", async () => {
     const env = await freshEnv();
     const text = await exported(env);
     env.projectStore.setActiveProjectId("proj-b");
@@ -228,7 +228,7 @@ describe("importing a pipeline", () => {
     expect(names).toEqual(["Iris flow (imported)", "Iris flow (imported 2)", "Iris flow (imported 3)"]);
   });
 
-  it("never imports trust or a schedule — code has to be reviewed and trusted here", async () => {
+  it("never imports trust or a schedule, code has to be reviewed and trusted here", async () => {
     const env = await freshEnv();
     env.projectStore.setActiveProjectId("proj-a");
     const draft = await draftIn(env, [codeNode]);

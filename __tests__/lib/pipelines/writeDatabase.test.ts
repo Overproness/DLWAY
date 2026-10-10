@@ -162,7 +162,7 @@ describe("a connection that needs no approval (auto)", () => {
     expect(sent[0].rows).toEqual([[null], [null], [1.5]]);
   });
 
-  it("no rows: nothing is sent and the step still passes the dataset on — but replacing a table with nothing is refused", async () => {
+  it("no rows: nothing is sent and the step still passes the dataset on, but replacing a table with nothing is refused", async () => {
     state.df = frame(["id"], []);
     const append = makeCtx({ replies: [] });
     const result = await writeDatabaseAdapter.execute(append.ctx);
@@ -259,7 +259,7 @@ describe("when nobody can be asked", () => {
     state.runs.set("run1", { triggerContext: { kind: "interval", scheduled: true } });
     const { ctx, asked } = makeCtx({ replies: [needs("ask")], answers: [{ approved: true }] });
     const result = await writeDatabaseAdapter.execute(ctx);
-    expect(result).toMatchObject({ ok: false, reason: expect.stringMatching(/needs your approval.*a click.*nobody is here to give it — a scheduled run can't be asked/) });
+    expect(result).toMatchObject({ ok: false, reason: expect.stringMatching(/needs your approval.*a click.*nobody is here to give it(?:, |: |\. | - )a scheduled run can't be asked/) });
     expect(asked).toEqual([]);
   });
 
@@ -303,7 +303,7 @@ describe("a reply that was lost", () => {
 
   it("if the server has no record, nothing was written, and it says so", async () => {
     const { ctx } = makeCtx({ replies: [new Error("fetch failed")], status: null });
-    expect(await writeDatabaseAdapter.execute(ctx)).toMatchObject({ ok: false, reason: expect.stringMatching(/no record of this write — nothing was written\. Run the pipeline again/) });
+    expect(await writeDatabaseAdapter.execute(ctx)).toMatchObject({ ok: false, reason: expect.stringMatching(/no record of this write\. Nothing was written\. Run the pipeline again/) });
   });
 
   it("if it started and never finished, or the record can't be read, it does not guess: look at the table", async () => {

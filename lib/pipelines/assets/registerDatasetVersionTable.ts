@@ -32,7 +32,7 @@ export async function registerDatasetVersionTable(projectId: string, version: Da
   }
   if (asset.remote) {
     throw new UnsupportedDatasetSourceError(
-      `Dataset version "${version.id}" is a remote (query-in-place) source — not supported by this adapter.`,
+      `Dataset version "${version.id}" is a remote (query-in-place) source, not supported by this adapter.`,
     );
   }
   const blobRef = asset.parquet ?? asset.blob;

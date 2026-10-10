@@ -89,7 +89,7 @@ const imageNormalize: Transform<Params, State> = {
     }
     const newCol: Column = { ...col, values: newValues };
     const diagnostics = [
-      `image-normalize: normalized ${df.rowCount - failed}/${df.rowCount} image(s) — mean=[${state.channelMeans.map((v) => v.toFixed(3)).join(", ")}] std=[${state.channelStds.map((v) => v.toFixed(3)).join(", ")}]; each output cell is now a .npy tensor blob key`,
+      `image-normalize: normalized ${df.rowCount - failed}/${df.rowCount} image(s), mean=[${state.channelMeans.map((v) => v.toFixed(3)).join(", ")}] std=[${state.channelStds.map((v) => v.toFixed(3)).join(", ")}]; each output cell is now a .npy tensor blob key`,
     ];
     if (failed) diagnostics.push(`${failed} row(s) could not be decoded and were left blank.`);
     return { df: dfReplaceColumn(df, newCol), diagnostics };

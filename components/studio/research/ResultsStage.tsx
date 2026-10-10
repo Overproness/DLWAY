@@ -148,9 +148,9 @@ function RunDetail({ r, run }: { r: ResearchController; run: ResearchRun }) {
             { label: "Runtime", value: runtimeLabel(run) },
             { label: "Started", value: formatDateTime(run.startedAt) },
             { label: "Experiment", value: experiment?.title || run.experimentId },
-            { label: "Duration", value: run.finishedAt ? formatDuration(run.finishedAt - run.startedAt) : "—" },
-            { label: "Evaluated rows", value: run.predictions.length ? run.predictions.length.toLocaleString() : "—" },
-            { label: "Epochs recorded", value: run.history.length ? new Set(run.history.map((row) => row.epoch)).size : "—" },
+            { label: "Duration", value: run.finishedAt ? formatDuration(run.finishedAt - run.startedAt) : "-" },
+            { label: "Evaluated rows", value: run.predictions.length ? run.predictions.length.toLocaleString() : "-" },
+            { label: "Epochs recorded", value: run.history.length ? new Set(run.history.map((row) => row.epoch)).size : "-" },
           ]}
         />
 
@@ -162,7 +162,7 @@ function RunDetail({ r, run }: { r: ResearchController; run: ResearchRun }) {
           </div>
         )}
         {run.mode === "smoke" && run.status === "completed" && (
-          <Hint className="mt-3.5">A smoke check runs on synthetic data. It shows the project trains, evaluates and reloads — it is not a result about the paper.</Hint>
+          <Hint className="mt-3.5">A smoke check runs on synthetic data. It shows the project trains, evaluates and reloads. It is not a result about the paper.</Hint>
         )}
 
         {run.metrics.length > 0 && (

@@ -40,7 +40,10 @@ export const SOCIAL_IMAGE = {
   alt: `${SITE_NAME_PLAIN}: ${SITE_TAGLINE}. A machine learning workspace that runs in your browser.`,
 };
 
-export const CONTACT_EMAIL = "hello@dlway.dev";
+/** The public contact address: the contact page, the privacy page, the structured data and the contact form's inbox. */
+export const CONTACT_EMAIL = "info@dlway.org";
+/** Where bug reports and suggestions from the feedback page are sent. */
+export const SUPPORT_EMAIL = "support@dlway.org";
 
 /** The site's origin without a trailing slash. Set NEXT_PUBLIC_APP_URL (already used for sign-in redirects) in each environment. */
 export function siteUrl(): string {
@@ -60,9 +63,10 @@ export const PUBLIC_PAGES: { path: string; label: string; priority: number; chan
   { path: "/", label: "Home", priority: 1, changeFrequency: "weekly" },
   { path: "/docs", label: "Documentation", priority: 0.9, changeFrequency: "weekly" },
   { path: "/tutorials", label: "Tutorials", priority: 0.8, changeFrequency: "weekly" },
-  { path: "/pricing", label: "Pricing", priority: 0.8, changeFrequency: "monthly" },
+  // { path: "/pricing", label: "Pricing", priority: 0.8, changeFrequency: "monthly" }, // Pricing is switched off for now.
   { path: "/about", label: "About", priority: 0.6, changeFrequency: "monthly" },
   { path: "/blog", label: "Blog", priority: 0.5, changeFrequency: "weekly" },
   { path: "/contact", label: "Contact", priority: 0.4, changeFrequency: "yearly" },
+  { path: "/feedback", label: "Report a bug or suggest an idea", priority: 0.3, changeFrequency: "yearly" },
   { path: "/privacy", label: "Privacy", priority: 0.3, changeFrequency: "yearly" },
 ];

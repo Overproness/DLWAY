@@ -35,6 +35,8 @@ interface CanvasWidgetProps {
   parameters?: DashboardParameter[];
   /** Pops the widget's drillPath back to `toLevel` entries (0 = fully reset to the top level). */
   onDrillUp?: (widgetId: string, toLevel: number) => void;
+  /** Zoom of the canvas the widget sits in, so dragging and resizing follow the pointer. */
+  zoom?: number;
 }
 
 // Memoized: the canvas can hold many widgets, and editing/dragging/resizing
@@ -67,6 +69,7 @@ export const CanvasWidget = memo(function CanvasWidget({
   onApplyBookmark,
   parameters,
   onDrillUp,
+  zoom = 1,
 }: CanvasWidgetProps) {
   const handleClass = "widget-drag-handle";
   // Columns holding 2+ dimension fields forms a drill-down hierarchy (treemap/matrix) —
@@ -79,6 +82,7 @@ export const CanvasWidget = memo(function CanvasWidget({
   return (
     <Rnd
       bounds="parent"
+      scale={zoom}
       size={{ width: widget.width, height: widget.height }}
       position={{ x: widget.x, y: widget.y }}
       onDragStop={(e, d) => onDragStop(widget.id, { x: d.x, y: d.y })}

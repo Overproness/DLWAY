@@ -113,7 +113,7 @@ describe("choosing what takes the place of a missing asset", () => {
     expect((read.config as { datasetId: string }).datasetId).toBe("ds-gone");
   });
 
-  it("sends a pin back to the latest version when its dataset is replaced — it belonged to the old dataset", async () => {
+  it("sends a pin back to the latest version when its dataset is replaced. It belonged to the old dataset", async () => {
     const { refs } = await freshEnv();
     const read = node("read", "dataHub.readDataset", { datasetId: "ds-gone", policy: { policy: "pinned", versionId: "dsv-old" } });
     const [missing] = refs.findUnresolved("proj-1", [read]);

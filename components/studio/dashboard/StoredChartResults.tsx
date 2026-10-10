@@ -7,7 +7,7 @@ import type { StoredResultsSummary } from "@/lib/pipelines/adapters/refreshDashb
 const PREVIEW_ROWS = 6;
 const PREVIEW_COLUMNS = 6;
 
-const cellText = (value: number | string | null | undefined) => (value === null || value === undefined ? "—" : typeof value === "number" ? Number(value.toPrecision(8)).toLocaleString() : value);
+const cellText = (value: number | string | null | undefined) => (value === null || value === undefined ? "-" : typeof value === "number" ? Number(value.toPrecision(8)).toLocaleString() : value);
 
 /**
  * The table behind each chart as a pipeline's dashboard refresh computed it, read back from where the
@@ -73,9 +73,9 @@ export function StoredChartResults({ projectId, summary, live }: { projectId: st
             {comparison.map((c) => (
               <li key={c.widgetId} className="leading-snug text-muted-foreground">
                 <span aria-hidden className={c.status === "same" ? "text-hub-success" : c.status === "differs" ? "text-hub-warn" : ""}>
-                  {c.status === "same" ? "✓" : c.status === "differs" ? "≠" : "–"}
+                  {c.status === "same" ? "✓" : c.status === "differs" ? "≠" : "-"}
                 </span>{" "}
-                <span className="text-foreground/90">{c.label}</span> ({c.pageName}) — {c.detail}
+                <span className="text-foreground/90">{c.label}</span> ({c.pageName}): {c.detail}
               </li>
             ))}
           </ul>
@@ -121,7 +121,7 @@ export function StoredChartResults({ projectId, summary, live }: { projectId: st
           })}
           {results.skipped.map((s) => (
             <p key={s.widgetId} className="leading-snug text-muted-foreground">
-              <span className="text-foreground/90">{s.label}</span> · {s.pageName} — {s.reason}
+              <span className="text-foreground/90">{s.label}</span> · {s.pageName}: {s.reason}
             </p>
           ))}
         </div>

@@ -52,7 +52,7 @@ export function Header({ r, onImportSpec, onImportArchive }: { r: ResearchContro
           <Tag tone={state.tone} filled>
             {state.label}
           </Tag>
-          <span className="font-mono text-[10.5px] text-muted-foreground" title="Session revision — every saved change advances it">
+          <span className="font-mono text-[10.5px] text-muted-foreground" title="Session revision, every saved change advances it">
             r{r.session.revision}
           </span>
         </span>
@@ -137,7 +137,7 @@ function SessionMenu({ r }: { r: ResearchController }) {
           <AlertDialogTitle>Delete “{session.title}”?</AlertDialogTitle>
           <AlertDialogDescription>
             This removes the research from this project: its papers (unless another research uses them), the specification, analysis runs, results and figures. It can&apos;t be undone.
-            Files already generated into your project — code, models and anything saved to your folder — are not touched.
+            Files already generated into your project, code, models and anything saved to your folder, are not touched.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -452,7 +452,7 @@ export function NoProject({ onOpenProjects }: { onOpenProjects: () => void }) {
 const STAGE_SUMMARY: Record<Stage, string> = {
   Sources: "Add the paper, its supplements and any reference papers.",
   Review: "Check what was extracted against the exact source quotes, and settle values the sources disagree on.",
-  Configuration: "Every setting the code consumes — labelled as reported, default or your override.",
+  Configuration: "Every setting the code consumes, labelled as reported, default or your override.",
   "Generate & run": "Publish an editable project, run a synthetic smoke check, then a full run on bound data.",
   Results: "Measured metrics and paper-matched figures, kept apart from the paper's reported numbers.",
 };
@@ -482,7 +482,7 @@ export function StartScreen({ r, onImportSpec, onImportArchive }: { r: ResearchC
           <Card className="flex flex-col p-5">
             <GraduationCap aria-hidden className="h-5 w-5 text-primary" />
             <p className="mt-3 font-display text-[14.5px] font-semibold text-foreground">Try the tutorial</p>
-            <p className="mt-1 flex-1 text-[12.5px] leading-relaxed text-muted-foreground">A complete, original specification. Generate it, train it in the browser and see its figures — no AI connection needed.</p>
+            <p className="mt-1 flex-1 text-[12.5px] leading-relaxed text-muted-foreground">A complete, original specification. Generate it, train it in the browser and see its figures. No AI connection needed.</p>
             <HubButton size="lg" className="mt-4 self-start" disabled={r.busy} onClick={() => void r.loadTutorial()}>
               Load original tutorial
             </HubButton>

@@ -118,7 +118,7 @@ export function ParametersPanel({ parameters, onCreate, onUpdate, onDelete }: Pa
             ))}
             {parameters.length === 0 && !creating && (
               <div className="text-[10px] text-muted-foreground p-2 text-center">
-                No parameters yet — create one below, then use {"{name}"} in a chart title.
+                No parameters yet, create one below, then use {"{name}"} in a chart title.
               </div>
             )}
           </div>

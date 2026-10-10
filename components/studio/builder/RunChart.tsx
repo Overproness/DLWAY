@@ -180,7 +180,7 @@ export function RunChart({ metric, series, height }: { metric: string; series: C
               {drawn.map(({ key, byEpoch }) => (
                 <li key={key} className="flex items-center gap-2 text-[11.5px]">
                   <span aria-hidden className="h-[2px] w-3 rounded-full" style={{ background: COLOR[key] }} />
-                  <span className="font-mono font-semibold tabular-nums text-foreground">{byEpoch.has(hover) ? formatMetric(byEpoch.get(hover)!) : "—"}</span>
+                  <span className="font-mono font-semibold tabular-nums text-foreground">{byEpoch.has(hover) ? formatMetric(byEpoch.get(hover)!) : "-"}</span>
                   <span className="text-muted-foreground">{key}</span>
                 </li>
               ))}

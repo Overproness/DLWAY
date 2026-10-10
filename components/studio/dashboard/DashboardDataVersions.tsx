@@ -62,20 +62,30 @@ export function DashboardDataVersions({
         return (
           <label key={id} className="flex items-center gap-1.5">
             <span className="text-foreground">{dataset.name}</span>
-            <select
-              aria-label={`Version of ${dataset.name} the dashboard shows`}
-              className={`${hubSelectClass} h-6 max-w-[15rem] py-0 text-[11px]`}
-              value={pinned ? pin : FOLLOW}
-              onChange={(e) => setPin(id, e.target.value === FOLLOW ? null : e.target.value)}
-            >
-              <option value={FOLLOW}>Newest{newestNumber ? ` (v${newestNumber})` : ""}</option>
-              {history.map((v) => (
-                <option key={v.id} value={v.id}>
-                  v{v.versionNumber} · {typeof v.stats.rowCount === "number" ? `${v.stats.rowCount.toLocaleString()} rows · ` : ""}
-                  {new Date(v.createdAt).toLocaleDateString()}
-                </option>
-              ))}
-            </select>
+            {history.length <= 1 && !pinned ? (
+              // One version is the only thing there is to show, so there is nothing to choose between.
+              <span className="font-mono text-[11px] text-foreground/80">
+                {newestNumber ? `v${newestNumber}` : "no data yet"}
+                {history[0] && typeof history[0].stats.rowCount === "number" ? ` · ${history[0].stats.rowCount.toLocaleString()} rows` : ""}
+              </span>
+            ) : (
+              <select
+                aria-label={`Version of ${dataset.name} the dashboard shows`}
+                className={`${hubSelectClass} h-6 max-w-[17rem] py-0 text-[11px]`}
+                value={pinned ? pin : FOLLOW}
+                onChange={(e) => setPin(id, e.target.value === FOLLOW ? null : e.target.value)}
+              >
+                <option value={FOLLOW}>Always the newest{newestNumber ? ` (now v${newestNumber})` : ""}</option>
+                <optgroup label="Hold at one version">
+                  {history.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      v{v.versionNumber} · {typeof v.stats.rowCount === "number" ? `${v.stats.rowCount.toLocaleString()} rows · ` : ""}
+                      {new Date(v.createdAt).toLocaleDateString()}
+                    </option>
+                  ))}
+                </optgroup>
+              </select>
+            )}
             {pinned && (
               <span className="flex items-center gap-1 text-hub-warn">
                 <Pin className="h-3 w-3" />
@@ -83,7 +93,7 @@ export function DashboardDataVersions({
                 {newestNumber && newestNumber > pinned.versionNumber ? ` · v${newestNumber} available` : ""}
               </span>
             )}
-            {gone && <span className="text-hub-danger">its pinned version is gone — showing the newest</span>}
+            {gone && <span className="text-hub-danger">its pinned version is gone, showing the newest</span>}
             {getActiveProjectId() && (
               <AddToPipelineMenu
                 projectId={getActiveProjectId()!}

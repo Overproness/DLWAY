@@ -397,10 +397,10 @@ function ExperimentCard({ r, experiment, selected, single }: { r: ResearchContro
                         ))}
                       </span>
                     ) : (
-                      <span className="text-muted-foreground/70">—</span>
+                      <span className="text-muted-foreground/70">-</span>
                     )}
                   </td>
-                  <td className="px-2 py-2 font-mono text-[11.5px] text-foreground/80">{shape ? `[${shape.join(", ")}]` : "—"}</td>
+                  <td className="px-2 py-2 font-mono text-[11.5px] text-foreground/80">{shape ? `[${shape.join(", ")}]` : "-"}</td>
                   <td className="px-4 py-2 text-right">
                     <EvidenceLink evidence={operation.evidence} onOpen={() => r.showEvidence(operation.evidence, `${operation.id} · ${operation.kind}`)} />
                   </td>
@@ -467,7 +467,7 @@ function Assumptions({
       <SectionHeader
         title="Assumed values"
         count={assumptions.length}
-        description="Settings the sources do not state. Each takes a named DLWAY default and stays editable in Configuration — none of them is a claim about the paper."
+        description="Settings the sources do not state. Each takes a named DLWAY default and stays editable in Configuration, none of them is a claim about the paper."
         right={
           <HubButton size="sm" onClick={onOpenConfiguration}>
             Edit in Configuration

@@ -32,7 +32,7 @@ export function StatusBar() {
       <span>{realRowCount.toLocaleString()} row{realRowCount === 1 ? "" : "s"}</span>
       <span>{shown?.columns.length ?? 0} column{(shown?.columns.length ?? 0) === 1 ? "" : "s"}</span>
       <span className={isSampled ? "text-warning" : ""}>
-        {isSampled ? `Preview (sampled — ${LARGE_DATASET_THRESHOLD.toLocaleString()}-row cap)` : "Full dataset"}
+        {isSampled ? `Preview (sampled: ${LARGE_DATASET_THRESHOLD.toLocaleString()}-row cap)` : "Full dataset"}
       </span>
       <span className="ml-auto flex items-center gap-1.5">
         {runStatus === "running" && <Loader2 className="h-3 w-3 animate-spin" />}

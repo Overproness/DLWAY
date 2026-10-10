@@ -8,7 +8,7 @@ const footerLinks = {
   Product: [
     { label: "Studio", href: "/studio" },
     { label: "Features", href: "/#modules" },
-    { label: "Pricing", href: "/pricing" },
+    // { label: "Pricing", href: "/pricing" }, // Pricing is switched off for now.
     { label: "FAQ", href: "/#faq" },
   ],
   Resources: [
@@ -20,6 +20,7 @@ const footerLinks = {
   Company: [
     { label: "About", href: "/about" },
     { label: "Contact", href: "/contact" },
+    { label: "Report a bug or idea", href: "/feedback" },
     { label: "Privacy", href: "/privacy" },
   ],
 };

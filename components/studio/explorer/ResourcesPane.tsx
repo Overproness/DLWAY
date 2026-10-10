@@ -137,7 +137,7 @@ export function ResourcesPane({
         <Panel className="p-3">
           <div className="mb-2 flex items-baseline justify-between">
             <MicroLabel>Page memory</MicroLabel>
-            <span className="font-mono text-[10.5px] text-muted-foreground">{navigator.hardwareConcurrency || "—"} CPU threads</span>
+            <span className="font-mono text-[10.5px] text-muted-foreground">{navigator.hardwareConcurrency || "-"} CPU threads</span>
           </div>
           {heap ? (
             <>
@@ -181,7 +181,7 @@ export function ResourcesPane({
               <Reading label="Tensors" value={resourceStats.numTensors.toLocaleString()} />
               <Reading label="Data buffers" value={resourceStats.numDataBuffers.toLocaleString()} />
               <Reading label="Bytes" value={formatBytes(resourceStats.numBytes)} />
-              <Reading label="Backend" value={resourceStats.backend || "—"} />
+              <Reading label="Backend" value={resourceStats.backend || "-"} />
               <Reading label="TF.js" value={`${TFJS_VERSION} · ${tfjsStatus}`} />
               {resourceStats.unreliable && <p className="pt-1 text-[11px] text-hub-warn">This backend reports memory unreliably.</p>}
             </div>

@@ -58,7 +58,7 @@ export async function processImageFile(file: File, source: ImageAttachment["sour
   if (!isSupportedImageMime(file.type)) {
     return { attachment: null, error: `Unsupported image type: ${file.type || "unknown"}` };
   }
-  const warning = file.size > WARN_FILE_SIZE_BYTES ? `Large image (${(file.size / 1024 / 1024).toFixed(1)} MB) — consider resizing.` : undefined;
+  const warning = file.size > WARN_FILE_SIZE_BYTES ? `Large image (${(file.size / 1024 / 1024).toFixed(1)} MB), consider resizing.` : undefined;
 
   try {
     const dataUrl = await fileToDataUrl(file);

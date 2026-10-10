@@ -4,7 +4,7 @@
 import { registerJobHandler } from "../runner";
 import { profileDataset } from "@/lib/dataHub/profile";
 import { openProfileSession } from "@/lib/dataHub/profile/session";
-import { detectQualityIssues } from "@/lib/dataHub/profile/qualityIssues";
+import { ANALYSIS_REVISION, detectQualityIssues } from "@/lib/dataHub/profile/qualityIssues";
 import { computeCorrelations } from "@/lib/dataHub/profile/correlations";
 import { putCachedProfile } from "@/lib/dataHub/profile/profileStore";
 import type { JobContext } from "../types";
@@ -41,7 +41,7 @@ export function registerProfileJobHandler(): void {
       const correlations = await computeCorrelations(session.source, profiles);
       ctx.signal.throwIfAborted();
       const preview = session.sampleDf.columns.length * session.sampleDf.rowCount <= 50_000 ? session.sampleDf : undefined;
-      await putCachedProfile(input.versionId, input.assetPath, profiles, { analysis: { qualityIssues, correlations }, preview });
+      await putCachedProfile(input.versionId, input.assetPath, profiles, { analysis: { qualityIssues, correlations, revision: ANALYSIS_REVISION }, preview });
       ctx.report({ done: 4, stage: "Done" });
       return { columnCount: profiles.length };
     } finally {

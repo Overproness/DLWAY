@@ -142,14 +142,14 @@ async function init() {
         const gpuDesc = [info.vendor, info.architecture].filter(Boolean).join(" / ");
         self.postMessage({
           type: "output",
-          text: `✓ WebGPU backend initialized — GPU acceleration active${gpuDesc ? ` (${gpuDesc})` : ""}`,
+          text: `✓ WebGPU backend initialized: GPU acceleration active${gpuDesc ? ` (${gpuDesc})` : ""}`,
           level: "info",
         });
       } catch (e) {
         originalConsole.warn("WebGPU unavailable:", e);
         self.postMessage({
           type: "output",
-          text: `[warn] WebGPU initialization failed (${e && e.message ? e.message : e}) — falling back to WebGL.`,
+          text: `[warn] WebGPU initialization failed (${e && e.message ? e.message : e}), falling back to WebGL.`,
           level: "warn",
         });
       }
@@ -179,7 +179,7 @@ async function init() {
         await tf.ready();
         backendName = "webgl";
         backendSet = true;
-        self.postMessage({ type: "output", text: "⚠ WebGPU not available — using WebGL backend", level: "warn" });
+        self.postMessage({ type: "output", text: "WebGPU not available, using WebGL backend", level: "warn" });
       } catch (e) {
         originalConsole.warn("WebGL unavailable:", e);
       }
@@ -195,7 +195,7 @@ async function init() {
         await tf.ready();
         backendName = "wasm";
         backendSet = true;
-        self.postMessage({ type: "output", text: "⚠ WebGL not available — using WASM backend", level: "warn" });
+        self.postMessage({ type: "output", text: "WebGL not available, using WASM backend", level: "warn" });
       } catch (e) {
         originalConsole.warn("WASM unavailable:", e);
       }
@@ -205,7 +205,7 @@ async function init() {
       await tf.setBackend("cpu");
       await tf.ready();
       backendName = "cpu";
-      self.postMessage({ type: "output", text: "⚠ Using CPU backend (no GPU acceleration)", level: "warn" });
+      self.postMessage({ type: "output", text: "Using CPU backend (no GPU acceleration)", level: "warn" });
     }
 
     tfReady = true;
@@ -478,7 +478,7 @@ const dlway = {
    *  carry { featureNames, classNames, inputShape } for the artifact. */
   async saveModel(model, name, modality, meta) {
     if (!modelsDirHandle && !captureModelArtifacts) {
-      self.console.warn(`dlway.saveModel("${name}") skipped — no project folder open. Open a folder to persist trained models.`);
+      self.console.warn(`dlway.saveModel("${name}") skipped, no project folder open. Open a folder to persist trained models.`);
       return null;
     }
     try {
@@ -500,7 +500,7 @@ const dlway = {
       await dlwayWriteArtifact(modelsDirHandle, `${name}.json`, artifact);
       const sizeBytes = Math.ceil(artifact.weightDataBase64.length * 0.75);
       if (sizeBytes > DLWAY_LARGE_ARTIFACT_WARNING_BYTES) {
-        self.console.warn(`Model "${name}" is ~${Math.round(sizeBytes / 1024 / 1024)}MB on disk — large project files may slow Source Control diffs.`);
+        self.console.warn(`Model "${name}" is ~${Math.round(sizeBytes / 1024 / 1024)}MB on disk, large project files may slow Source Control diffs.`);
       }
       self.console.log(`✓ Model saved: models/${name}.json`);
       self.postMessage({ type: "model-saved", id: activeRunId, path: `models/${name}.json`, kind: "model", name });
@@ -666,7 +666,7 @@ self.onmessage = async (e) => {
 
   if (type === "run") {
     if (!tfReady) {
-      self.postMessage({ type: "output", text: "Worker not ready yet — please wait…", id, level: "warn" });
+      self.postMessage({ type: "output", text: "Worker not ready yet, please wait…", id, level: "warn" });
       self.postMessage({ type: "done", id });
       return;
     }

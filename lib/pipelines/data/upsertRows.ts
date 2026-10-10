@@ -54,7 +54,7 @@ export interface UpsertDeletes {
 }
 
 export function upsertRows(existing: DataFrame | null, incoming: DataFrame, keyColumns: string[], deletes: UpsertDeletes = {}): UpsertResult {
-  if (keyColumns.length === 0) return { ok: false, message: "Pick at least one key column — it says which rows are the same row." };
+  if (keyColumns.length === 0) return { ok: false, message: "Pick at least one key column. It says which rows are the same row." };
   if (deletes.flag && !incoming.columns.some((c) => c.name === deletes.flag!.column)) return { ok: false, message: `The column "${deletes.flag.column}" that marks a delete isn't in the rows being merged in.` };
   const has = (df: DataFrame, name: string) => df.columns.some((c) => c.name === name);
   for (const key of keyColumns) {

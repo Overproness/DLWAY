@@ -34,7 +34,7 @@ export function Retries({ retryPolicy, onChange }: { retryPolicy: RetryPolicy | 
       </select>
       <p className="text-[10px] text-muted-foreground">
         Only when the step couldn&rsquo;t even start (for example, TensorFlow.js failed to load because the connection dropped). Each try waits longer than the last, and every attempt is shown in the run.
-        Failures with a real cause — bad data, a wrong setting — are never retried.
+        Failures with a real cause, bad data, a wrong setting, are never retried.
       </p>
     </div>
   );

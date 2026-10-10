@@ -18,11 +18,11 @@ async function checkModel(config: ReadModelAdapterConfig): Promise<{ ok: true; h
   const asset = getAsset(config.modelAssetId, config.projectId);
   if (!asset || asset.type !== "modelArtifact") return { ok: false, message: `Model "${config.modelAssetId}" no longer exists in this project.` };
   if (!isBrowserModelAsset(asset)) {
-    return { ok: false, message: `Model "${asset.name}" is saved on disk, not in browser storage — import it into the project first.` };
+    return { ok: false, message: `Model "${asset.name}" is saved on disk, not in browser storage, import it into the project first.` };
   }
   const hash = asset.metadata.hash as string;
   if (!(await loadModelArtifact(config.projectId, hash))) {
-    return { ok: false, message: `The stored copy of model "${asset.name}" is missing or damaged — train or import it again.` };
+    return { ok: false, message: `The stored copy of model "${asset.name}" is missing or damaged, train or import it again.` };
   }
   return { ok: true, hash, name: asset.name };
 }

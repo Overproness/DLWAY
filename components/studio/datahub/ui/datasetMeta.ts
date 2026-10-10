@@ -70,11 +70,11 @@ export const ORIGIN_LABEL: Record<Dataset["origin"], string> = {
 
 /** "1.2M × 48", "8,120 files", "—". */
 export function shapeLabel(version: DatasetVersion | undefined): string {
-  if (!version) return "—";
+  if (!version) return "-";
   const { rowCount, columnCount, fileCount } = version.stats;
   if (rowCount != null) return columnCount != null ? `${formatCompact(rowCount)} × ${columnCount}` : `${formatCompact(rowCount)} rows`;
   if (fileCount > 1 || version.primaryAssetPath == null) return `${fileCount.toLocaleString()} file${fileCount === 1 ? "" : "s"}`;
-  return "—";
+  return "-";
 }
 
 /** A dataset with no single primary file is a multi-file tree — the Structure Manager is the only

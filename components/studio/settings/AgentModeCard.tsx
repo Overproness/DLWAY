@@ -98,9 +98,9 @@ export const AgentModeCard = memo(function AgentModeCard({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="low">Low — cheapest, fastest</SelectItem>
-                <SelectItem value="medium">Medium — balanced</SelectItem>
-                <SelectItem value="high">High — most capable, priciest</SelectItem>
+                <SelectItem value="low">Low, cheapest, fastest</SelectItem>
+                <SelectItem value="medium">Medium, balanced</SelectItem>
+                <SelectItem value="high">High, most capable, priciest</SelectItem>
               </SelectContent>
             </Select>
           </div>

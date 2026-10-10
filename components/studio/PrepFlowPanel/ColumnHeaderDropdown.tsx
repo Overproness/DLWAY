@@ -158,7 +158,7 @@ export function ColumnHeaderDropdown({ df, columnName, nodeId }: ColumnHeaderDro
               </div>
             </ScrollArea>
             {result.limitHit && (
-              <p className="text-[10px] text-warning">Limit of 1000 values reached — refine your search.</p>
+              <p className="text-[10px] text-warning">Limit of 1000 values reached, refine your search.</p>
             )}
 
             <TabsContent value="filter" className="m-0">

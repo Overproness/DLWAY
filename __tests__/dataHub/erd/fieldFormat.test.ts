@@ -3,9 +3,9 @@ import { formatFieldValue } from "../../../lib/dataHub/erd/fieldFormat";
 
 describe("formatFieldValue", () => {
   it("renders null/undefined as an em dash regardless of format", () => {
-    expect(formatFieldValue(null, "currency")).toBe("—");
-    expect(formatFieldValue(undefined, "number")).toBe("—");
-    expect(formatFieldValue(null, "none")).toBe("—");
+    expect(formatFieldValue(null, "currency")).toBe("-");
+    expect(formatFieldValue(undefined, "number")).toBe("-");
+    expect(formatFieldValue(null, "none")).toBe("-");
   });
 
   it("'none' is a plain String(value)", () => {
@@ -23,7 +23,7 @@ describe("formatFieldValue", () => {
     expect(formatFieldValue(1234.5678, "number")).toBe("1,234.57");
   });
 
-  it("'percent' treats the raw value as already-scaled — 12.3 becomes '12.3%', NOT '1,230%'", () => {
+  it("'percent' treats the raw value as already-scaled, 12.3 becomes '12.3%', NOT '1,230%'", () => {
     expect(formatFieldValue(12.3, "percent")).toBe("12.3%");
     expect(formatFieldValue(100, "percent")).toBe("100%");
     expect(formatFieldValue(0, "percent")).toBe("0%");

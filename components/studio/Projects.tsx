@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 import {
-  FolderKanban, Folder, Plus, Pencil, Trash2, Search, ChevronDown,
+  FolderKanban, Folder, Plus, Pencil, Trash2, Search,
   Database, Boxes, FileCode2,
 } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -36,35 +36,19 @@ import {
 import { TEMPLATES } from "@/components/studio/explorer/templates";
 import { plural } from "@/components/studio/datahub/ui/format";
 import { NO_FOLDER_SUPPORT_EXPLANATION, canSaveToFolder } from "@/lib/studio/folderSupport";
-import { labelForAssetType } from "@/lib/dataHub/lineageGraph";
 import { confirmLeaveProject } from "@/lib/pipelines/runtime/projectSwitchGuard";
 import { requestProject } from "@/lib/studio/projectRequests";
 import { requestRunner } from "@/lib/studio/runConsole";
 
-/** One item of a project and what it is wired to, by name — what the card's "Connections" lists. */
-interface ConnectionRow {
-  id: string;
-  name: string;
-  kind: string;
-  /** Items this one was built from. */
-  from: string[];
-  /** Items built from this one. */
-  to: string[];
-}
-
+/** What a project card says about what is in the project: counts, and the datasets by name. The way items
+ *  connect (lineage) is not here; it is in Data Hub, on the dataset it belongs to. */
 function assetSummary(project: StudioProject | null) {
-  const all = project?.assets ?? {};
-  const assets = Object.values(all).filter((a) => a.status !== "archived");
-  const data = assets.filter((a) => a.type === "dataSource" || a.type === "dataset" || a.type === "predictionDataset").length;
+  const assets = Object.values(project?.assets ?? {}).filter((a) => a.status !== "archived");
+  const datasets = assets.filter((a) => a.type === "dataSource" || a.type === "dataset" || a.type === "predictionDataset");
   const models = assets.filter((a) => a.type === "modelGraph" || a.type === "modelArtifact").length;
   const code = assets.filter((a) => a.type === "generatedCode").length;
-  const namesOf = (ids: string[]) => ids.map((id) => all[id]).filter((a) => a && a.status !== "archived").map((a) => a.name);
-  const connections: ConnectionRow[] = assets
-    .filter((a) => a.inputs.length || a.outputs.length)
-    .map((a) => ({ id: a.id, name: a.name, kind: labelForAssetType(a.type), from: namesOf(a.inputs), to: namesOf(a.outputs) }))
-    .filter((row) => row.from.length || row.to.length)
-    .slice(0, 6);
-  return { data, models, code, total: assets.length, connections };
+  const datasetNames = [...new Set(datasets.map((a) => a.name))].sort((x, y) => x.localeCompare(y));
+  return { data: datasets.length, models, code, total: assets.length, datasetNames };
 }
 
 export function ProjectsView({
@@ -80,7 +64,6 @@ export function ProjectsView({
   const [deleteTarget, setDeleteTarget] = useState<SavedSession | null>(null);
   const [newOpen, setNewOpen] = useState(false);
   const [newName, setNewName] = useState("my-project");
-  const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const refresh = useCallback(() => {
     setProjects(loadSavedProjects());
@@ -229,9 +212,8 @@ export function ProjectsView({
             {filtered.map((project) => {
               const isActive = project.id === activeId;
               const isRenaming = renamingId === project.id;
-              const isExpanded = expandedId === project.id;
               const summary = (project.id && summaries.get(project.id)) || {
-                data: 0, models: 0, code: 0, total: 0, connections: [] as ConnectionRow[],
+                data: 0, models: 0, code: 0, total: 0, datasetNames: [] as string[],
               };
               return (
                 <motion.div
@@ -336,56 +318,16 @@ export function ProjectsView({
                         <span className="flex items-center gap-1" title="Code files generated from models">
                           <FileCode2 className="h-3 w-3" /> {plural(summary.code, "generated file")}
                         </span>
-                        {summary.connections.length > 0 && (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setExpandedId(isExpanded ? null : project.id || null);
-                            }}
-                            aria-expanded={isExpanded}
-                            title="See which items were built from which"
-                            className="ml-auto flex items-center gap-0.5 text-muted-foreground hover:text-foreground transition-colors"
-                          >
-                            {isExpanded ? "Hide connections" : "Show connections"}
-                            <ChevronDown className={`h-3 w-3 transition-transform ${isExpanded ? "rotate-180" : ""}`} />
-                          </button>
-                        )}
                       </div>
+                    )}
+                    {summary.datasetNames.length > 0 && (
+                      <p className="mt-2 truncate text-[11px] text-muted-foreground/80" title={summary.datasetNames.join(", ")}>
+                        {summary.datasetNames.slice(0, 3).join(", ")}
+                        {summary.datasetNames.length > 3 ? ` and ${summary.datasetNames.length - 3} more` : ""}
+                      </p>
                     )}
                   </div>
 
-                  <AnimatePresence initial={false}>
-                    {isExpanded && summary.connections.length > 0 && (
-                      <motion.div
-                        initial={{ height: 0, opacity: 0 }}
-                        animate={{ height: "auto", opacity: 1 }}
-                        exit={{ height: 0, opacity: 0 }}
-                        transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                        className="overflow-hidden border-t border-studio-border"
-                      >
-                        <div className="flex flex-col gap-1.5 p-3" onClick={(e) => e.stopPropagation()}>
-                          <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">How the items in this project connect</p>
-                          {summary.connections.map((row) => (
-                            <div key={row.id} className="rounded-md bg-primary/[0.06] px-2.5 py-1.5 text-[11px] leading-snug">
-                              <div className="truncate font-medium text-foreground" title={row.name}>
-                                {row.name} <span className="font-normal text-muted-foreground">· {row.kind}</span>
-                              </div>
-                              {row.from.length > 0 && (
-                                <div className="truncate text-muted-foreground" title={row.from.join(", ")}>
-                                  built from <span className="text-foreground/80">{row.from.join(", ")}</span>
-                                </div>
-                              )}
-                              {row.to.length > 0 && (
-                                <div className="truncate text-muted-foreground" title={row.to.join(", ")}>
-                                  feeds into <span className="text-foreground/80">{row.to.join(", ")}</span>
-                                </div>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
                 </motion.div>
               );
             })}
@@ -414,7 +356,7 @@ export function ProjectsView({
             </div>
             <p className="rounded-md bg-muted/50 px-3 py-2 text-xs leading-relaxed text-muted-foreground" data-testid="new-project-storage-note">
               {canSaveToFolder()
-                ? "Picking a template asks where on your computer to save the project. You can cancel that prompt — the project is then kept in this browser only, and you can save it to a folder later from the Explorer."
+                ? "Picking a template asks where on your computer to save the project. You can cancel that prompt. The project is then kept in this browser only, and you can save it to a folder later from the Explorer."
                 : `${NO_FOLDER_SUPPORT_EXPLANATION} Your project is kept in this browser's storage instead.`}
             </p>
             <div className="grid grid-cols-2 gap-2.5">

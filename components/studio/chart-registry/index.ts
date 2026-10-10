@@ -130,6 +130,14 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     description: "Frequency distribution of a numeric variable.",
   },
   {
+    key: "count-plot",
+    label: "Count Plot",
+    category: "distribution",
+    templateKey: "bar",
+    iconName: "count-plot",
+    description: "How many rows fall in each category. No measure needed.",
+  },
+  {
     key: "boxplot",
     label: "Box Plot",
     category: "distribution",
@@ -364,7 +372,7 @@ export const CHART_REGISTRY: ChartTypeMeta[] = [
     category: "controls",
     templateKey: "slicer",
     iconName: "slicer",
-    description: "Interactive filter list — bind a field, check values to filter every other visual on the page.",
+    description: "Interactive filter list, bind a field, check values to filter every other visual on the page.",
   },
   {
     key: "button",

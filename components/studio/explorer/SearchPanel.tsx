@@ -127,7 +127,7 @@ export const SearchPanel = memo(function SearchPanel({ files, visible, onOpenMat
                 onKeyDown={(event) => {
                   if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) replace();
                 }}
-                placeholder={options.regex ? "Replace with — $1 for a group" : "Replace with"}
+                placeholder={options.regex ? "Replace with, $1 for a group" : "Replace with"}
                 aria-label="Replace with"
                 spellCheck={false}
                 className="min-w-0 flex-1 bg-transparent text-[12px] text-foreground outline-none placeholder:text-muted-foreground/70"

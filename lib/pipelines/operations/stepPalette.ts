@@ -141,7 +141,7 @@ export const STEP_PALETTE: PaletteStep[] = [
   {
     operationId: "data.writeDatabase",
     label: "Write to database",
-    detail: "Put the rows into a table of a saved connection — after you allow writing on it",
+    detail: "Put the rows into a table of a saved connection, after you allow writing on it",
     icon: "table",
     defaultConfig: (projectId): WriteDatabaseAdapterConfig => ({ projectId, connectionId: "", table: { engine: "", name: "" }, kind: "append" }),
   },

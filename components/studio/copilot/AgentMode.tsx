@@ -225,7 +225,7 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
     async (displayText: string, sendText: string, attachedImages: UIImageAttachment[]) => {
       const settings = getAISettings();
       if (settings.provider === "openai-compatible") {
-        toast.warning("Agent mode with an OpenAI-compatible backend is experimental — reliability varies by provider.");
+        toast.warning("Agent mode with an OpenAI-compatible backend is experimental, reliability varies by provider.");
       }
       if (!settings.apiKey.trim()) {
         toast.error("Add an API key in Settings > Copilot Provider first.");
@@ -467,7 +467,7 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
             ? [...imageAttachmentsToContentBlocks(attachedImages), { type: "text", text: sendText }]
             : undefined;
 
-        const mcpToolSummaries = mcpRegistry?.getToolDefinitions().map((t) => `${t.name} — ${t.description}`);
+        const mcpToolSummaries = mcpRegistry?.getToolDefinitions().map((t) => `${t.name}: ${t.description}`);
 
         const result = await runAgentTurn({
           userInput: sendText,
@@ -520,7 +520,7 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
             if (compacted.summaryText) {
               setTurns((prev) => [
                 ...prev,
-                { id: newId(), role: "assistant", blocks: [{ kind: "text", id: newId(), text: "— Context compacted —", streaming: false }] },
+                { id: newId(), role: "assistant", blocks: [{ kind: "text", id: newId(), text: ": Context compacted:", streaming: false }] },
               ]);
             }
           } catch {
@@ -669,7 +669,7 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
             <div>
               <p className="font-display text-[14px] font-semibold tracking-tight text-foreground">Give the agent a task</p>
               <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">
-                It reads, searches, edits and runs the project&apos;s files, and asks before it changes anything or runs code — as your Copilot settings say. Every turn&apos;s edits can be reverted.
+                It reads, searches, edits and runs the project&apos;s files, and asks before it changes anything or runs code, as your Copilot settings say. Every turn&apos;s edits can be reverted.
               </p>
             </div>
             <MicroLabel>For example</MicroLabel>

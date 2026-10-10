@@ -43,7 +43,7 @@ interface KaggleDatasetSummary {
 }
 
 function formatBytes(bytes: number): string {
-  if (!bytes) return "—";
+  if (!bytes) return "-";
   const units = ["B", "KB", "MB", "GB"];
   let value = bytes;
   let unit = 0;
@@ -207,7 +207,7 @@ export function KaggleImportPanel({ open, onClose, onImportFile, onImportBackgro
           ) : !credential?.hasCredential ? (
             <>
               <p className="text-xs text-muted-foreground">
-                Kaggle requires an account API token for every request, including search — even
+                Kaggle requires an account API token for every request, including search, even
                 for public datasets. Generate one at kaggle.com → Settings → Create New API Token.
               </p>
               <input

@@ -102,7 +102,7 @@ def parse_dataset(fmt, path):
 
 # ---- TFRecord / tf.Example decoding -----------------------------------
 # Pure-Python record framing (struct) + a minimal protobuf walker for the
-# tf.Example message family — no tensorflow dependency. tf.Example's wire
+# tf.Example message family. No tensorflow dependency. tf.Example's wire
 # layout (Features.feature is a protobuf map, i.e. repeated {key, value}
 # entries) is a stable, public schema.
 

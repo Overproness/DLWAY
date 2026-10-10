@@ -75,7 +75,7 @@ export async function runInference(
       break;
     }
     default:
-      throw new Error(`This model doesn't support "${input.type}" input — it expects ${artifact.modality.input}.`);
+      throw new Error(`This model doesn't support "${input.type}" input, it expects ${artifact.modality.input}.`);
   }
 
   let output: tf.Tensor | tf.Tensor[];

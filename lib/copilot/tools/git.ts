@@ -19,7 +19,7 @@ export const gitStatusTool: ToolModule = {
     } catch (err) {
       return errorResult(`git_status failed: ${err instanceof Error ? err.message : String(err)}`);
     }
-    if (statuses.length === 0) return okResult("Working tree clean — no changes.");
+    if (statuses.length === 0) return okResult("Working tree clean, no changes.");
     const lines = statuses.map((s) => `${s.status}${s.staged ? " (staged)" : ""}${s.partiallyStaged ? " +unstaged" : ""}  ${s.path}`);
     return okResult(lines.join("\n"));
   },
@@ -55,7 +55,7 @@ export const gitDiffTool: ToolModule = {
       const hunks = computeDiff(head, current);
       const section = `--- a/${path}\n+++ b/${path}\n${formatDiffForModel(hunks)}\n`;
       if (output.length + section.length > MAX_DIFF_OUTPUT_BYTES) {
-        output += "\n[diff truncated — narrow to a single path for the rest]";
+        output += "\n[diff truncated, narrow to a single path for the rest]";
         break;
       }
       output += section;

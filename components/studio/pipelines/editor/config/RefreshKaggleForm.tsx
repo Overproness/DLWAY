@@ -53,10 +53,10 @@ export function RefreshKaggleForm({ config, update }: { config: RefreshKaggleAda
           File to read (optional)
         </Label>
         <Input id={`${id}-file`} value={config.fileName ?? ""} onChange={(e) => update({ ...config, fileName: e.target.value || undefined })} placeholder="data.csv" className="h-8 text-xs" />
-        <p className="text-[10px] text-muted-foreground">Leave it empty when the download holds one table file. When it holds several, say which one — the step lists them if you don&rsquo;t.</p>
+        <p className="text-[10px] text-muted-foreground">Leave it empty when the download holds one table file. When it holds several, say which one. The step lists them if you don&rsquo;t.</p>
       </div>
 
-      {key.state === "saved" && <p className="text-[11px] font-medium text-hub-success">Your Kaggle key is saved{key.username ? ` (${key.username})` : ""} — this step downloads with it.</p>}
+      {key.state === "saved" && <p className="text-[11px] font-medium text-hub-success">Your Kaggle key is saved{key.username ? ` (${key.username})` : ""}, this step downloads with it.</p>}
       {key.state === "missing" && <p className="text-[11px] text-hub-warn">No Kaggle key is saved under your account, so this step will fail when it runs. Add one in Data Hub (Add data &rarr; Kaggle).</p>}
       {key.state === "error" && <p className="text-[11px] text-hub-warn">Couldn&rsquo;t check for a saved Kaggle key: {key.message}</p>}
       <p className="text-[10px] leading-snug text-muted-foreground">
@@ -83,7 +83,7 @@ export function RefreshKaggleForm({ config, update }: { config: RefreshKaggleAda
         <button type="button" className="rounded-md border border-border px-2 py-1 text-xs hover:bg-muted/50" onClick={() => update({ ...config, restartToken: (config.restartToken ?? 0) + 1 })}>
           Publish again on the next run, even if nothing changed
         </button>
-        {(config.restartToken ?? 0) > 0 && <p className="text-[10px] text-muted-foreground">Requested — it takes effect on the next run.</p>}
+        {(config.restartToken ?? 0) > 0 && <p className="text-[10px] text-muted-foreground">Requested, it takes effect on the next run.</p>}
       </div>
 
       <OutputDatasetSection value={config.output} onChange={(output) => update({ ...config, output })} excludeDatasetIds={[]} defaultNameHint="<file name in the download>" />

@@ -717,7 +717,7 @@ export function DataHubHome(props: DataHubHomeProps) {
               key={sc.id}
               active={view.kind === "smart" && view.id === sc.id}
               count={smartMatches.get(sc.id)?.length ?? 0}
-              icon={<span className="text-[11px] text-hub-warn">⚡</span>}
+              icon={<span className="text-[11px] text-hub-warn">◆</span>}
               onClick={() => switchView({ kind: "smart", id: sc.id })}
               onRemove={() => {
                 if (!projectId) return;
@@ -757,14 +757,14 @@ export function DataHubHome(props: DataHubHomeProps) {
               inTrash ? "font-semibold text-primary" : "text-muted-foreground hover:text-foreground",
             )}
           >
-            🗑 Trash
+           Trash
             <span className="flex-1" />
             {trashedIds.length > 0 && <span className="font-mono text-[10px] text-muted-foreground">{trashedIds.length}</span>}
           </button>
           <button type="button" onClick={onOpenStorage} className="flex flex-col gap-1.5 rounded-lg px-2.5 pb-1 pt-2.5 text-left hover:bg-foreground/[0.03]" title="Manage local storage">
             <span className="flex justify-between font-mono text-[10px] text-muted-foreground">
               <span>storage</span>
-              <span>{estimate ? `${formatBytes(estimate.usageBytes)} / ${formatBytes(estimate.quotaBytes)}` : "—"}</span>
+              <span>{estimate ? `${formatBytes(estimate.usageBytes)} / ${formatBytes(estimate.quotaBytes)}` : "-"}</span>
             </span>
             <span className="h-1 overflow-hidden rounded-full bg-foreground/[0.08]">
               <span className="hub-gradient block h-full rounded-full" style={{ width: `${Math.min(100, estimate?.usagePercent ?? 0)}%` }} />
@@ -940,14 +940,14 @@ export function DataHubHome(props: DataHubHomeProps) {
                           Profile
                         </button>
                       ) : (
-                        <span className="font-mono text-[11px] text-muted-foreground/60">—</span>
+                        <span className="font-mono text-[11px] text-muted-foreground/60">-</span>
                       )}
                     </span>
                     <span className="flex min-w-0 items-center gap-1">
                       <Tag tone={d.origin === "kaggle_import" ? "magenta" : "neutral"}>{ORIGIN_LABEL[d.origin]}</Tag>
                       {kaggle && kaggle !== "checking" && kaggle.state === "update-available" && (
                         <Tag tone="warn" title={kaggle.reason}>
-                          ⬆
+                          Update
                         </Tag>
                       )}
                     </span>
@@ -1055,7 +1055,7 @@ function FirstRun({
         ⬡
       </div>
       <h1 className="mt-[22px] font-display text-[30px] font-bold tracking-[-0.01em]">Attach your first dataset</h1>
-      <p className="mt-2 text-[13.5px] text-muted-foreground">Drop files or folders anywhere on this page — zip and tar unpack themselves.</p>
+      <p className="mt-2 text-[13.5px] text-muted-foreground">Drop files or folders anywhere on this page, zip and tar unpack themselves.</p>
       <div className="mt-[26px] flex flex-wrap justify-center gap-2">
         <HubButton variant="gradient" size="lg" onClick={onUploadFiles} className="px-[18px] shadow-[0_8px_26px_hsl(var(--primary)/0.35)]">
           ⌁ Upload files
@@ -1103,10 +1103,10 @@ function FirstRun({
           </button>
         ))}
       </div>
-      <span className="mt-[30px] text-[11.5px] text-muted-foreground/70">Each sample opens ready to explore one feature — profiling, cleaning, structure, or modelling.</span>
+      <span className="mt-[30px] text-[11.5px] text-muted-foreground/70">Each sample opens ready to explore one feature, profiling, cleaning, structure, or modelling.</span>
       {trashedCount > 0 && (
         <button type="button" onClick={onViewTrash} className="mt-2 text-[11.5px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
-          🗑 {trashedCount} dataset{trashedCount === 1 ? "" : "s"} in Trash
+         {trashedCount} dataset{trashedCount === 1 ? "" : "s"} in Trash
         </button>
       )}
     </div>
@@ -1205,7 +1205,7 @@ function Checkbox({ checked, onChange, label }: { checked: boolean; onChange: ()
 }
 
 function DatasetStatus({ version, profiling, onRetry }: { version: DatasetVersion | undefined; profiling: boolean; onRetry: () => void }) {
-  if (!version) return <span className="text-[11.5px] text-muted-foreground">—</span>;
+  if (!version) return <span className="text-[11.5px] text-muted-foreground">-</span>;
   if (version.status === "failed") {
     return (
       <>
@@ -1280,7 +1280,7 @@ function DatasetCard({
         <span className="h-1 flex-1 overflow-hidden rounded-full bg-foreground/[0.08]">
           {quality != null && <span className={cn("block h-full rounded-full", quality >= 70 ? "bg-hub-success" : "bg-hub-warn")} style={{ width: `${quality}%` }} />}
         </span>
-        <span className="font-mono text-[10.5px] text-muted-foreground">{quality != null ? `Q ${quality}` : "—"}</span>
+        <span className="font-mono text-[10.5px] text-muted-foreground">{quality != null ? `Q ${quality}` : "-"}</span>
       </div>
       <div className="flex items-center gap-2">
         <Tag tone={dataset.origin === "kaggle_import" ? "magenta" : "neutral"}>{ORIGIN_LABEL[dataset.origin]}</Tag>
@@ -1408,7 +1408,7 @@ function NewSmartCollectionButton({ onCreate }: { onCreate: (def: Pick<SmartColl
           </select>
         </div>
         <input value={contains} onChange={(e) => setContains(e.target.value)} placeholder="name contains… (optional)" className="rounded-md border border-border bg-background px-2 py-1 text-xs outline-none focus:border-primary/60" />
-        <span className="text-[10.5px] text-muted-foreground">Re-evaluated live — datasets added later join automatically.</span>
+        <span className="text-[10.5px] text-muted-foreground">Re-evaluated live, datasets added later join automatically.</span>
         <HubButton
           variant="solid"
           size="sm"
@@ -1513,13 +1513,13 @@ function RowMenu({
               <>
                 <DropdownMenuSeparator />
                 {kaggleStatus && kaggleStatus !== "checking" && kaggleStatus.state === "update-available" ? (
-                  <DropdownMenuItem onSelect={onReimportKaggle}>⬆ Import latest from Kaggle</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={onReimportKaggle}>Import latest from Kaggle</DropdownMenuItem>
                 ) : (
                   <DropdownMenuItem onSelect={onCheckKaggle} disabled={kaggleStatus === "checking"}>
                     {kaggleStatus === "checking"
                       ? "Checking Kaggle…"
                       : kaggleStatus?.state === "up-to-date"
-                        ? "✓ Up to date — check again"
+                        ? "✓ Up to date, check again"
                         : "Check Kaggle for updates"}
                   </DropdownMenuItem>
                 )}

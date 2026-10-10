@@ -129,7 +129,7 @@ export function TemplatesDialog({ open, onOpenChange, projectId, onCreated }: { 
                     value={chosen[slot.id] ?? ""}
                     onChange={(e) => setPicks((prev) => ({ ...prev, [templateId]: { ...(prev[templateId] ?? {}), [slot.id]: e.target.value } }))}
                   >
-                    <option value="">{slot.optional ? "None — skip this step" : available.length === 0 ? "Nothing of this kind in the project yet" : "Choose…"}</option>
+                    <option value="">{slot.optional ? "None, skip this step" : available.length === 0 ? "Nothing of this kind in the project yet" : "Choose…"}</option>
                     {available.map((a) => (
                       <option key={a.id} value={a.id}>
                         {a.name}

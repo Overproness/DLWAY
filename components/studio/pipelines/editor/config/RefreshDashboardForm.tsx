@@ -19,7 +19,7 @@ export function RefreshDashboardForm({
   const id = useId();
   const doc = loadDashboardDocument(config.projectId);
   if (!doc) {
-    return <p className="text-xs text-muted-foreground">This project has no saved dashboard yet. Build one in the Dashboard view — it is saved automatically — then come back to refresh it from a pipeline.</p>;
+    return <p className="text-xs text-muted-foreground">This project has no saved dashboard yet. Build one in the Dashboard view, it is saved automatically, then come back to refresh it from a pipeline.</p>;
   }
 
   const ids = dashboardDatasetIds(config.projectId);
@@ -30,7 +30,7 @@ export function RefreshDashboardForm({
   return (
     <>
       <p className="text-xs text-muted-foreground">
-        The data connected to this step becomes the next version of the dataset the dashboard reads &mdash; after every field the dashboard uses is confirmed to be in it. If a field is missing, or a measure
+        The data connected to this step becomes the next version of the dataset the dashboard reads, after every field the dashboard uses is confirmed to be in it. If a field is missing, or a measure
         arrives as text, nothing is published and the step fails, so the dashboard is never refreshed onto data it can&rsquo;t draw.
       </p>
 

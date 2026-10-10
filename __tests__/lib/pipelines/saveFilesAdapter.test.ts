@@ -78,7 +78,7 @@ async function addModel(env: Env, name = "iris-net"): Promise<ArtifactReference>
   return { kind: "ModelArtifact", projectId: "proj-1", assetId: registered!.asset.id };
 }
 
-function addMetrics(env: Env, name = "iris-net — test evaluation"): ArtifactReference {
+function addMetrics(env: Env, name = "iris-net, test evaluation"): ArtifactReference {
   const asset = env.projectStore.upsertAsset(
     { type: "evaluationRun", name, status: "ready", module: "modelBuilder", inputs: [], metadata: { metrics: { kind: "classification", accuracy: 0.9 }, partition: "test", taskType: "classification" } },
     "proj-1",
@@ -158,8 +158,8 @@ describe("files.saveToFolder", () => {
     const metrics = addMetrics(env);
     const result = await env.saveFilesAdapter.execute(ctxFor(config(), { metrics }));
     expect(result.ok).toBe(true);
-    const saved = JSON.parse((await env.project.read("exports/iris-net — test evaluation.metrics.json"))!);
-    expect(saved).toMatchObject({ name: "iris-net — test evaluation", partition: "test", taskType: "classification", metrics: { accuracy: 0.9 } });
+    const saved = JSON.parse((await env.project.read("exports/iris-net, test evaluation.metrics.json"))!);
+    expect(saved).toMatchObject({ name: "iris-net, test evaluation", partition: "test", taskType: "classification", metrics: { accuracy: 0.9 } });
   });
 
   it("saves several things in one run", async () => {
@@ -185,7 +185,7 @@ describe("files.saveToFolder", () => {
     expect(await env.project.read("exports/Export/a_b (2).txt")).toBe("second");
   });
 
-  it("keeps a file that is already there, and numbers the new one — or replaces it when told to", async () => {
+  it("keeps a file that is already there, and numbers the new one, or replaces it when told to", async () => {
     const env = await freshEnv();
     const metrics = addMetrics(env, "eval");
     await env.project.put("exports/eval.metrics.json", "the person's own file");
@@ -235,7 +235,7 @@ describe("files.saveToFolder", () => {
     env.project.failures.set("first.metrics.json", "throw");
     const result = await env.saveFilesAdapter.execute(ctxFor(config(), { metrics: first, model }));
     expect(result.ok).toBe(false);
-    expect(result.reason).toContain('Could not save "first.metrics.json" to the project folder — The disk is full.');
+    expect(result.reason).toContain('Could not save "first.metrics.json" to the project folder: The disk is full.');
     expect(result.reason).toContain("1 of 2 files were saved before it stopped: exports/second.dlway-model.json");
     expect(result.diagnostics).toEqual(["exports/second.dlway-model.json"]);
   });

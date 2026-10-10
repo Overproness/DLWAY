@@ -87,7 +87,7 @@ describe("lib/dataHub/store/findDuplicateDatasets.ts", () => {
     expect(result).toEqual([]);
   });
 
-  it("scopes matches to the given project — a matching hash in another project doesn't leak across", async () => {
+  it("scopes matches to the given project, a matching hash in another project doesn't leak across", async () => {
     const { projectStore, useDatasetStore, putBlob, findDatasetsByContentHash } = await freshStores();
     await projectStore.initProjectStore();
     projectStore.setActiveProjectId("proj-a");

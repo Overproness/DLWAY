@@ -158,7 +158,7 @@ describe("project-store.ts (IndexedDB-backed)", () => {
     expect(store.getAsset(c.id)?.status).toBe("stale");
   });
 
-  it("persists a >4.5MB manifest to IndexedDB — the actual localStorage-cap bug this chunk fixes", async () => {
+  it("persists a >4.5MB manifest to IndexedDB. The actual localStorage-cap bug this chunk fixes", async () => {
     const store = await freshProjectStore();
     await store.initProjectStore();
     store.setActiveProjectId("big-proj");

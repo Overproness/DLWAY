@@ -57,7 +57,7 @@ const svg_ = d3.select(svg);
 svg_.selectAll("*").remove();
 svg_.append("text").attr("x", svgWidth / 2).attr("y", 14).attr("text-anchor", "middle")
   .style("font-size", "9px").style("fill", "${TEXT_DIM}")
-  .text(${JSON.stringify(cfg.title?.trim() || (geoScope ? "Symbol map" : "Symbol map (coordinate plot — no basemap)"))});
+  .text(${JSON.stringify(cfg.title?.trim() || (geoScope ? "Symbol map" : "Symbol map (coordinate plot. No basemap)"))});
 
 const g = svg_.append("g").attr("transform", \`translate(\${marginLeft},\${marginTop})\`);
 

@@ -111,7 +111,7 @@ const halfW = Math.min(bw * 0.42, 44);
 ${degenerate ? `
 g.append("text").attr("x", w / 2).attr("y", -6).attr("text-anchor", "middle")
   .style("font-size", "9px").style("fill", "${TEXT_DIM}")
-  .text("Showing per-category single values only — load the raw dataset for a real density estimate");` : ""}
+  .text("Showing per-category single values only, load the raw dataset for a real density estimate");` : ""}
 
 const violinArea = d3.area()
   .x0(d => -d.density * halfW)

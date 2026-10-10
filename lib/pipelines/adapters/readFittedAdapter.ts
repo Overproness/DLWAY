@@ -14,9 +14,9 @@ export interface ReadFittedAdapterConfig {
 async function check(config: ReadFittedAdapterConfig): Promise<{ ok: true; hash: string; name: string; steps: number; rows: number } | { ok: false; message: string }> {
   const asset = getAsset(config.fittedAssetId, config.projectId);
   if (!asset || asset.type !== "fittedPreprocessing") return { ok: false, message: `Fitted preprocessing "${config.fittedAssetId}" no longer exists in this project.` };
-  if (!isFittedPreprocessingAsset(asset)) return { ok: false, message: `Fitted preprocessing "${asset.name}" has no stored copy — fit it again.` };
+  if (!isFittedPreprocessingAsset(asset)) return { ok: false, message: `Fitted preprocessing "${asset.name}" has no stored copy, fit it again.` };
   const file = await loadFittedPreprocessing(config.projectId, asset.metadata.hash as string);
-  if (!file) return { ok: false, message: `The stored copy of "${asset.name}" is missing or damaged — fit it again.` };
+  if (!file) return { ok: false, message: `The stored copy of "${asset.name}" is missing or damaged, fit it again.` };
   return { ok: true, hash: asset.metadata.hash as string, name: asset.name, steps: file.pipeline.steps.filter((s) => s.enabled).length, rows: file.fit.rowsFitted };
 }
 

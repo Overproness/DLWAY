@@ -101,7 +101,7 @@ describe("lib/dataHub/transform/parseSqlToSteps.ts", () => {
     expect(err("")).toMatch(/nothing to convert/i);
   });
 
-  it("rejects SQL beyond the grammar (subquery / LIMIT / window) — JOIN has its own dedicated grammar and tests below", () => {
+  it("rejects SQL beyond the grammar (subquery / LIMIT / window). JOIN has its own dedicated grammar and tests below", () => {
     expect(err("SELECT a FROM (SELECT * FROM t)")).toMatch(/no visual-step equivalent/i);
     expect(err("SELECT a FROM t LIMIT 10")).toMatch(/no visual-step equivalent/i);
     expect(err("SELECT a, row_number() OVER (ORDER BY x) FROM t")).toMatch(/no visual-step equivalent/i);
@@ -252,12 +252,12 @@ describe("lib/dataHub/transform/parseSqlToSteps.ts", () => {
       expect(s.map((x) => x.transformId)).toEqual(["filter-rows", "sort-rows", "cast-type", "column-select"]);
     });
 
-    it("CAST inside a GROUP BY's own SELECT list is still rejected (not attempted) — the GROUP BY branch never calls parseCastItem, and parseAggregate's own alias-detection regex misreads CAST's inner AS first", () => {
+    it("CAST inside a GROUP BY's own SELECT list is still rejected (not attempted). The GROUP BY branch never calls parseCastItem, and parseAggregate's own alias-detection regex misreads CAST's inner AS first", () => {
       expect(err("SELECT CAST(dept AS VARCHAR), SUM(amount) FROM t GROUP BY dept")).toMatch(/couldn't parse the alias/i);
     });
   });
 
-  describe("complex aggregates — a simple arithmetic expression argument becomes a derive-column step", () => {
+  describe("complex aggregates, a simple arithmetic expression argument becomes a derive-column step", () => {
     it("SUM(a * b) → derive-column then aggregate-group-by reading the derived column", () => {
       const s = steps("SELECT dept, SUM(price * qty) AS total FROM t GROUP BY dept");
       expect(s.map((x) => x.transformId)).toEqual(["derive-column", "aggregate-group-by"]);
@@ -327,7 +327,7 @@ describe("lib/dataHub/transform/parseSqlToSteps.ts", () => {
   });
 
   describe("JOIN", () => {
-    it("with no resolver supplied, a JOIN is a clear, specific rejection — not the generic BLOCKED message", () => {
+    it("with no resolver supplied, a JOIN is a clear, specific rejection, not the generic BLOCKED message", () => {
       const message = err("SELECT a FROM customers JOIN orders ON customers.id = orders.customer_id");
       expect(message).toMatch(/no dataset lookup available/i);
       expect(message).toContain("orders");
@@ -417,7 +417,7 @@ describe("lib/dataHub/transform/parseSqlToSteps.ts", () => {
       expect(s.map((x) => x.transformId)).toEqual(["join", "aggregate-group-by"]);
     });
 
-    it("a quoted column name (with a space) in the JOIN's ON clause is unquoted correctly — the table qualifier itself is always a bare identifier", () => {
+    it("a quoted column name (with a space) in the JOIN's ON clause is unquoted correctly. The table qualifier itself is always a bare identifier", () => {
       const s = steps('SELECT * FROM customers JOIN orders ON customers.id = orders."customer id"', resolveFixture);
       expect((s[0].params as { keyPairs: unknown }).keyPairs).toEqual([{ left: "id", right: "customer id" }]);
     });

@@ -57,7 +57,7 @@ const leaf = g.selectAll(".leaf").data(items).join("g")
 leaf.append("circle").attr("r", 4).attr("fill", (d, i) => COLORS[i % COLORS.length]);
 leaf.append("text").attr("x", 10).attr("dy", "0.32em")
   .style("font-size", "10px").style("fill", "${TEXT_DIM}")
-  .text(d => d.name + " — " + fmt(d.v));
+  .text(d => d.name + ", " + fmt(d.v));
 
 // contribution bar
 leaf.append("rect")

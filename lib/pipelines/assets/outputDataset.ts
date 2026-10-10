@@ -68,7 +68,7 @@ export async function resolveOutputDataset(input: ResolveOutputDatasetInput): Pr
     }
     if (input.inputDatasetIds.includes(row.id)) {
       throw new Error(
-        `This step can't write its output into "${row.name}", one of its own inputs — pick a different dataset, or use a dedicated output dataset.`,
+        `This step can't write its output into "${row.name}", one of its own inputs, pick a different dataset, or use a dedicated output dataset.`,
       );
     }
     return { datasetId: row.id, created: false };

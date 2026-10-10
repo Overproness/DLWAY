@@ -43,7 +43,7 @@ export function resolveModelHead(input: {
   if (heads.length > 1) {
     const wanted = input.headName?.trim();
     const index = wanted ? heads.findIndex((h) => h.name === wanted) : 0;
-    if (index < 0) return { ok: false, message: `Model "${modelName}" has no output called "${wanted}" — its outputs are ${heads.map((h) => `"${h.name}"`).join(", ")}.` };
+    if (index < 0) return { ok: false, message: `Model "${modelName}" has no output called "${wanted}", its outputs are ${heads.map((h) => `"${h.name}"`).join(", ")}.` };
     const h = heads[index];
     if (h.taskType !== "regression" && (h.classNames?.length ?? 0) < 2) return { ok: false, message: `The "${h.name}" output of model "${modelName}" doesn't record its class labels.` };
     return { ok: true, head: { index, name: h.name, targetColumn: h.targetColumn, taskType: h.taskType, classNames: h.classNames ?? [], multi: true } };

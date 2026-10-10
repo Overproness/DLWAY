@@ -79,6 +79,8 @@ function issueLabel(issue: QualityIssue): string {
   switch (issue.kind) {
     case "outliers":
       return `Filter ${issue.count.toLocaleString()} outlier${issue.count === 1 ? "" : "s"} in ${issue.column}`;
+    case "outliers-iqr":
+      return `Remove ${issue.count.toLocaleString()} IQR outlier${issue.count === 1 ? "" : "s"} in ${issue.column}`;
     case "constant-column":
       return `Drop constant column ${issue.column}`;
     case "mixed-type":
@@ -188,7 +190,7 @@ export function TransformWindow({
       const countResult = await engine.query(`SELECT COUNT(*) FROM ${baseTableSql}`);
       const total = Number(countResult.rows[0]?.[0] ?? 0);
       if (total > FULL_PREVIEW_MAX_ROWS) {
-        setFullPreview({ status: "error", message: `${total.toLocaleString()} rows is too many to preview in the browser — the sample stays on. Apply still runs on every row.` });
+        setFullPreview({ status: "error", message: `${total.toLocaleString()} rows is too many to preview in the browser. The sample stays on. Apply still runs on every row.` });
         return;
       }
       setFullPreview({ status: "ready", df: await loadFullDataFrame() });
@@ -209,8 +211,8 @@ export function TransformWindow({
         status: "error",
         message:
           folding.blockedAtStepId !== null
-            ? `A step can't run in SQL yet (blocked at "${folding.blockedAtStepId}") and there's no full-data loader — applying would only transform the ${session.sampleRows.toLocaleString()}-row sample.`
-            : "This recipe has no steps yet — add at least one from the ribbon.",
+            ? `A step can't run in SQL yet (blocked at "${folding.blockedAtStepId}") and there's no full-data loader, applying would only transform the ${session.sampleRows.toLocaleString()}-row sample.`
+            : "This recipe has no steps yet, add at least one from the ribbon.",
       });
       return;
     }
@@ -242,7 +244,7 @@ export function TransformWindow({
           status: "error",
           message:
             result.reason === "too-many-rows-for-js-fallback"
-              ? `Too large to run without folding (${result.rowCount.toLocaleString()} rows, limit ${result.maxRows.toLocaleString()}) — reorder or simplify so more steps fold to SQL.`
+              ? `Too large to run without folding (${result.rowCount.toLocaleString()} rows, limit ${result.maxRows.toLocaleString()}), reorder or simplify so more steps fold to SQL.`
               : result.message,
         });
         return;
@@ -422,7 +424,7 @@ export function TransformWindow({
           <Popover onOpenChange={(open) => open && suggestions === null && !suggesting && void runSuggestions()}>
             <PopoverTrigger asChild>
               <button type="button" className="flex shrink-0 items-center gap-1.5 rounded-full border border-primary/40 bg-primary/[0.08] px-3 py-[3px] text-[11.5px] font-semibold text-primary hover:bg-primary/15">
-                ✨ Suggest cleanup
+               Suggest cleanup
               </button>
             </PopoverTrigger>
             <PopoverContent align="end" className="flex w-80 flex-col gap-1 p-2">
@@ -485,7 +487,7 @@ export function TransformWindow({
             Quality assertions
           </SectionLabel>
           {constraints.length === 0 ? (
-            <span className="text-[11px] leading-normal text-muted-foreground">No constraints — add them in the schema editor and they&apos;re checked here as you transform.</span>
+            <span className="text-[11px] leading-normal text-muted-foreground">No constraints, add them in the schema editor and they&apos;re checked here as you transform.</span>
           ) : (
             <div className="flex flex-col gap-1 font-mono text-[11px]">
               {assertionResults.map(({ constraint, count }) => (
@@ -515,7 +517,7 @@ export function TransformWindow({
               }}
             />
             <button type="button" disabled={templateState === "saving" || session.pipeline.steps.length === 0} onClick={() => void saveTemplate()} className="text-left text-[11.5px] text-primary hover:underline disabled:opacity-50">
-              {templateState === "saved" ? "Saved as template ✓" : templateState === "saving" ? "Saving…" : templateState === "error" ? "Save failed — retry" : "Save as template"}
+              {templateState === "saved" ? "Saved as template ✓" : templateState === "saving" ? "Saving…" : templateState === "error" ? "Save failed, retry" : "Save as template"}
             </button>
             <Popover onOpenChange={(open) => open && void openTemplates()}>
               <PopoverTrigger asChild>

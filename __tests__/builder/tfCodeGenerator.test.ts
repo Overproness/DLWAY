@@ -27,8 +27,8 @@ function assertValidJs(code: string) {
   expect(() => new Function(`return (async () => {\n${code}\n})`)).not.toThrow();
 }
 
-describe("tfCodeGenerator.ts — split-column (train/val/test) handling", () => {
-  it("with no split column, testRows/trainRows/valRows are still declared (always empty via __hasSplit) — same established pattern as trainRows/valRows, generated code stays valid", () => {
+describe("tfCodeGenerator.ts, split-column (train/val/test) handling", () => {
+  it("with no split column, testRows/trainRows/valRows are still declared (always empty via __hasSplit), same established pattern as trainRows/valRows, generated code stays valid", () => {
     const dataset = makeDataset(
       ["f1", "f2", "f3", "label"],
       [[1, 2, 3, "a"], [4, 5, 6, "b"]],
@@ -39,7 +39,7 @@ describe("tfCodeGenerator.ts — split-column (train/val/test) handling", () => 
     expect(code).toContain("if (testRows.length) {"); // present but a no-op when __hasSplit is false
   });
 
-  it("with a split column, generates a real testRows extraction and a held-out evaluate() call — valid JS", () => {
+  it("with a split column, generates a real testRows extraction and a held-out evaluate() call, valid JS", () => {
     const dataset = makeDataset(
       ["f1", "f2", "f3", "label", "split"],
       [

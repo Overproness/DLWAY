@@ -165,7 +165,7 @@ export function ModelBuilderView({
         activeId: id,
       }));
       setActiveAsset("datasetId", id);
-      toast.success(`${name} is ready to train on — ${sampleRows.length.toLocaleString()} rows.`);
+      toast.success(`${name} is ready to train on: ${sampleRows.length.toLocaleString()} rows.`);
     } catch (err) {
       toast.error(
         `Could not materialize sample: ${err instanceof Error ? err.message : String(err)}`,

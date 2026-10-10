@@ -154,7 +154,7 @@ describe("running a pipeline with parameters", () => {
     }
   });
 
-  it("refuses bad values before anything starts — no run is created", async () => {
+  it("refuses bad values before anything starts. No run is created", async () => {
     const { env, seen, stop } = await setup();
     try {
       const revision = await publish(env, [threshold, label, limit]);

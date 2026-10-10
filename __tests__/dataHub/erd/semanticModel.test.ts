@@ -40,7 +40,7 @@ describe("lib/dataHub/erd/semanticModel.ts", () => {
   });
 
   describe("addTableToModel/removeTableFromModel", () => {
-    it("is idempotent — adding an already-present table doesn't duplicate it", async () => {
+    it("is idempotent, adding an already-present table doesn't duplicate it", async () => {
       const mod = await freshModule();
       const model = mod.addTableToModel(mod.addTableToModel({ datasetIds: [], relationships: [], positions: {}, updatedAt: 0 }, "ds-1", { x: 0, y: 0 }), "ds-1", { x: 99, y: 99 });
       expect(model.datasetIds).toEqual(["ds-1"]);

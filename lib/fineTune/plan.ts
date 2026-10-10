@@ -130,7 +130,7 @@ function planProjectModel(base: Extract<BaseChoice, { source: "project" }>, inpu
 
   if (prepared.val.length === 0) warn("no-validation", "There are no validation rows, so there will be no early stopping and no comparison with the base model. Add more rows, or a train / val split column.");
   else if (prepared.val.length < 5) warn("few-validation", `Only ${plural(prepared.val.length, "row")} to validate on: the comparison with the base model will say little.`);
-  note("split", splitColumn ? `${plural(prepared.train.length, "row")} train, ${plural(prepared.val.length, "row")} validate, as the “${splitColumn}” column says.` : `${plural(prepared.train.length, "row")} train, ${plural(prepared.val.length, "row")} validate — held out at random from every class, the same way each time.`);
+  note("split", splitColumn ? `${plural(prepared.train.length, "row")} train, ${plural(prepared.val.length, "row")} validate, as the “${splitColumn}” column says.` : `${plural(prepared.train.length, "row")} train, ${plural(prepared.val.length, "row")} validate, held out at random from every class, the same way each time.`);
 
   if (prepared.classCounts) {
     const counts = Object.entries(prepared.classCounts);
@@ -148,7 +148,7 @@ function planProjectModel(base: Extract<BaseChoice, { source: "project" }>, inpu
 
 function planHubModel(input: PlanInput): FineTunePlan {
   const reason =
-    "Transformer models cannot be back-propagated in a browser. DLWAY writes a ready-to-run fine-tuning script (transformers + LoRA) for Colab, a GPU machine or a notebook — it does not run it, and no model comes back to the project.";
+    "Transformer models cannot be back-propagated in a browser. DLWAY writes a ready-to-run fine-tuning script (transformers + LoRA) for Colab, a GPU machine or a notebook. It does not run it, and no model comes back to the project.";
   const findings: Finding[] = [];
   if (!input.dataset) return { method: "export-script", reason, findings, facts: null, prepared: null, ready: false };
   if (input.dataset.records.length === 0) findings.push(finding("no-rows", "blocking", "The dataset has no rows."));

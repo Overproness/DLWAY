@@ -38,7 +38,7 @@ function stratifyColumnProblem(df: DataFrame, name: string): string | null {
   if (!column) return `The stratify column "${name}" isn't in this dataset.`;
   const unique = new Set(column.values.map((v) => String(v))).size;
   if (unique > ID_LIKE_MIN_UNIQUE && unique / Math.max(1, df.rowCount) > ID_LIKE_UNIQUE_RATIO) {
-    return `"${name}" has ${unique} distinct values across ${df.rowCount} rows — it looks like an ID rather than a class, so stratifying on it would not keep class proportions.`;
+    return `"${name}" has ${unique} distinct values across ${df.rowCount} rows, it looks like an ID rather than a class, so stratifying on it would not keep class proportions.`;
   }
   return null;
 }
@@ -96,7 +96,7 @@ export const splitDatasetAdapter: OperationAdapter<SplitDatasetAdapterConfig> = 
     if (loaded.df.rowCount > ML_MAX_ROWS) {
       return fail(`This dataset has ${loaded.df.rowCount.toLocaleString()} rows; splitting in the browser is limited to ${ML_MAX_ROWS.toLocaleString()}.`);
     }
-    if (loaded.df.rowCount < 3) return fail(`This dataset has only ${loaded.df.rowCount} row(s) — too few to split into train, validation and test.`);
+    if (loaded.df.rowCount < 3) return fail(`This dataset has only ${loaded.df.rowCount} row(s), too few to split into train, validation and test.`);
 
     // An existing `split` column would be joined by a second one from the transform, and anything
     // reading "split" would pick up the old assignment.

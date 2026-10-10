@@ -43,7 +43,7 @@ export function RunsRail({ current, listed, openKey, onOpen, onNew, setupOpen }:
       </HubButton>
       <SectionLabel right={current ? listed.length + 1 : listed.length}>Runs</SectionLabel>
       {none ? (
-        <p className="px-1 text-[12px] leading-relaxed text-muted-foreground">Nothing has been fine-tuned in this project yet. Each run — here, in a pipeline, or exported as a script — is listed here.</p>
+        <p className="px-1 text-[12px] leading-relaxed text-muted-foreground">Nothing has been fine-tuned in this project yet. Each run, here, in a pipeline, or exported as a script, is listed here.</p>
       ) : (
         <ul className="space-y-1">
           {current && <Row view={current} active={openKey === current.key} onOpen={() => onOpen(current.key)} />}

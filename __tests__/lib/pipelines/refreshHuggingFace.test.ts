@@ -199,7 +199,7 @@ describe("data.refreshHuggingFace in runs", () => {
         "https://huggingface.co/api/datasets/scikit-learn/iris/revision/main",
         `https://huggingface.co/datasets/scikit-learn/iris/resolve/${s.hub.sha}/Iris.csv`, // the commit, not the branch name
       ]);
-      expect(first.step.note).toMatch(/^First refresh: 2 rows × 2 columns from Hugging Face scikit-learn\/iris \(\d+ bytes\) — Iris\.csv is now at v\d+\.$/);
+      expect(first.step.note).toMatch(/^First refresh: 2 rows × 2 columns from Hugging Face scikit-learn\/iris \(\d+ bytes\)(?:, |: |\. | - )Iris\.csv is now at v\d+\.$/);
       expect(env.projectStore.getAsset(first.step.outputsByPort!.output.assetId!, "proj-1")!.name).toBe("Iris.csv");
       expect(first.step.watermark).toMatchObject({ upstream: { commit: s.hub.sha, version: null } });
       const version = Object.values(env.useDatasetStore.getState().versions).find((v) => v.label?.includes("@ 0bda0ce"));

@@ -56,7 +56,7 @@ export const PipelinesCard = memo(function PipelinesCard() {
                 <NumberField id={id} value={settings[key]} min={min} max={max} onCommit={(value) => void savePipelineSettings({ [key]: value } as Partial<PipelineSettings>)} />
                 {unit && <span className="text-muted-foreground">{unit}</span>}
                 <span className="ml-auto text-[10px] text-muted-foreground">
-                  {min}–{max}, default {DEFAULT_PIPELINE_SETTINGS[key]}
+                  {min}-{max}, default {DEFAULT_PIPELINE_SETTINGS[key]}
                 </span>
               </label>
               <p className="mt-1 text-[11px] leading-snug text-muted-foreground">{hint}</p>

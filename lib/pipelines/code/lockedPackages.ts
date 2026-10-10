@@ -110,7 +110,7 @@ async function fetchClosure(spec: string, expected: Record<string, string> | und
     if (modules.has(path)) continue;
     if (modules.size >= MAX_MODULES_PER_PACKAGE) return { ok: false, message: `"${spec}" loads more than ${MAX_MODULES_PER_PACKAGE} modules, which is more than a step can lock.` };
     const want = expected?.[path];
-    if (expected && !want) return { ok: false, message: `"${spec}" now imports ${path}, which the lock doesn't list — lock the package again.` };
+    if (expected && !want) return { ok: false, message: `"${spec}" now imports ${path}, which the lock doesn't list, lock the package again.` };
 
     let fetched: Fetched | null = null;
     // A locked run prefers the saved copy — but only one that still matches the lock.
@@ -161,8 +161,8 @@ export async function lockPackages(specs: string[], services: LockServices = {},
 export function lockProblems(specs: string[] | undefined, lock: PackageLock | undefined): string[] {
   if (!lock) return [];
   const problems: string[] = [];
-  for (const spec of specs ?? []) if (!lock[spec]) problems.push(`The lock doesn't cover "${spec}" — lock the packages again, or remove the lock.`);
-  for (const spec of Object.keys(lock)) if (!(specs ?? []).includes(spec)) problems.push(`The lock lists "${spec}", which isn't one of the step's packages — lock the packages again, or remove the lock.`);
+  for (const spec of specs ?? []) if (!lock[spec]) problems.push(`The lock doesn't cover "${spec}", lock the packages again, or remove the lock.`);
+  for (const spec of Object.keys(lock)) if (!(specs ?? []).includes(spec)) problems.push(`The lock lists "${spec}", which isn't one of the step's packages, lock the packages again, or remove the lock.`);
   return problems;
 }
 

@@ -15,7 +15,7 @@ function compile(text: string): string {
   return compiled.sql;
 }
 
-describe("compileFormula — literals and arithmetic", () => {
+describe("compileFormula, literals and arithmetic", () => {
   it("compiles a bare number/string", () => {
     expect(compile("42")).toBe("42");
     expect(compile('"hi"')).toBe("'hi'");
@@ -30,7 +30,7 @@ describe("compileFormula — literals and arithmetic", () => {
   });
 });
 
-describe("compileFormula — aggregates", () => {
+describe("compileFormula, aggregates", () => {
   it("compiles a plain aggregate to a scalar subquery over a SELECT-wrapped bare table reference", () => {
     expect(compile("SUM(orders.amount)")).toBe(`(SELECT SUM("amount") FROM (SELECT * FROM read_csv_auto('orders.csv')))`);
   });
@@ -58,7 +58,7 @@ describe("compileFormula — aggregates", () => {
   });
 });
 
-describe("compileFormula — CALCULATE filter-context rewrite", () => {
+describe("compileFormula: CALCULATE filter-context rewrite", () => {
   it("folds a CALCULATE filter into a WHERE clause on the matching aggregate's own subquery", () => {
     const sql = compile('CALCULATE(SUM(orders.amount), orders.status = "shipped")');
     expect(sql).toBe(`(SELECT SUM("amount") FROM (SELECT * FROM read_csv_auto('orders.csv')) WHERE "status" = 'shipped')`);
@@ -69,7 +69,7 @@ describe("compileFormula — CALCULATE filter-context rewrite", () => {
     expect(sql).toContain(`WHERE "amount" > 10 AND "amount" <= 100`);
   });
 
-  it("only applies a filter to an aggregate over the SAME table — a filter on a different table is silently not applied to this aggregate (disclosed scope)", () => {
+  it("only applies a filter to an aggregate over the SAME table, a filter on a different table is silently not applied to this aggregate (disclosed scope)", () => {
     const sql = compile('CALCULATE(SUM(orders.amount), customers.name = "Alice")');
     // The customers.name filter never matches orders' own table, so orders' subquery gets no WHERE.
     expect(sql).toBe(`(SELECT SUM("amount") FROM (SELECT * FROM read_csv_auto('orders.csv')))`);
@@ -87,7 +87,7 @@ describe("compileFormula — CALCULATE filter-context rewrite", () => {
   });
 });
 
-describe("compileFormula — defensive fallback", () => {
+describe("compileFormula, defensive fallback", () => {
   it("returns ok:false rather than throwing when a table can't be resolved (should be caught by validateFormula first)", () => {
     const parsed = parseFormula("SUM(unknown_table.x)");
     if (!parsed.ok) throw new Error("unreachable");

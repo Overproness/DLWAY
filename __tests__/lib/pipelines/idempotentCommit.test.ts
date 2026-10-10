@@ -47,7 +47,7 @@ describe("publishing a step's output exactly once", () => {
     expect(versionsOf(env, env.dataset.id)).toHaveLength(before + 1);
   });
 
-  it("keeps the first commit even when a retry computed something different — the recorded output is the output", async () => {
+  it("keeps the first commit even when a retry computed something different. The recorded output is the output", async () => {
     const env = await freshEnv();
     const first = await env.publish.publishDataFrameAsVersion({ projectId: "proj-1", datasetId: env.dataset.id, df: frame(1), createdBy: "transform", commit: commit("run-1", "step") });
     const retry = await env.publish.publishDataFrameAsVersion({ projectId: "proj-1", datasetId: env.dataset.id, df: frame(999), createdBy: "transform", commit: commit("run-1", "step", 2) });

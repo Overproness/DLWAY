@@ -42,7 +42,7 @@ export interface PackageManifest {
   smokeCheck: SmokeCheckResult;
 }
 
-export const PACKAGE_NOTE = "A generated package, ready to use. It is not a running endpoint — host or open the files yourself.";
+export const PACKAGE_NOTE = "A generated package, ready to use. It is not a running endpoint, host or open the files yourself.";
 
 export interface PipelinePackage {
   asset: ProjectAsset;

@@ -61,7 +61,7 @@ export function PipelineCard() {
 
 const SPEC = [
   ["Conv2D", "64 × 3×3", "32×32×64"],
-  ["BatchNorm", "—", "32×32×64"],
+  ["BatchNorm", "-", "32×32×64"],
   ["MaxPool2D", "2×2", "16×16×64"],
   ["Dense", "256, relu", "256"],
   ["Dense", "10, softmax", "10"],

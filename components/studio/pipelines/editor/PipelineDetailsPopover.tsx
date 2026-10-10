@@ -69,7 +69,7 @@ export function PipelineDetailsPopover({ description, tags, onChange, disabled }
             value={draftTag}
             maxLength={MAX_TAG_LENGTH * 3}
             disabled={tags.length >= MAX_TAGS}
-            placeholder={tags.length >= MAX_TAGS ? "That's the most tags" : "Add a tag — Enter or comma"}
+            placeholder={tags.length >= MAX_TAGS ? "That's the most tags" : "Add a tag: Enter or comma"}
             aria-label="Add a tag"
             onChange={(e) => (e.target.value.includes(",") ? addTags(e.target.value) : setDraftTag(e.target.value))}
             onKeyDown={(e) => {

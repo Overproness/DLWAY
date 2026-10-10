@@ -33,7 +33,7 @@ const cnn = chain([
 const GIB = 1024 ** 3;
 const ids = () => ({ node: "new-pool", connection: "new-link" });
 
-describe("memoryEstimate.ts — what a run needs", () => {
+describe("memoryEstimate.ts, what a run needs", () => {
   it("counts each parameter three times and each activation twice per sample in the batch", () => {
     const memory = memoryOf(mlp, 32);
     // (4·8 + 8) + (8·3 + 3) = 67 parameters × 4 bytes × 3.
@@ -75,7 +75,7 @@ describe("memoryEstimate.ts — what a run needs", () => {
   });
 });
 
-describe("memoryEstimate.ts — what would lower it", () => {
+describe("memoryEstimate.ts, what would lower it", () => {
   const total = memoryOf(cnn, 64).totalBytes;
   const budget = total / 4;
   const fixes = suggestMemoryFixes(cnn, 64, budget);

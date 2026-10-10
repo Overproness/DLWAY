@@ -80,7 +80,7 @@ describe("lib/dataHub/store/datasetStore.ts", () => {
     expect(reread?.metadata.dataset).toBeDefined(); // untouched — old read path still works
   });
 
-  it("load() is idempotent — a second call does not re-migrate or duplicate", async () => {
+  it("load() is idempotent, a second call does not re-migrate or duplicate", async () => {
     const { projectStore, useDatasetStore } = await freshStores();
     await projectStore.initProjectStore();
     projectStore.setActiveProjectId("proj-1");
@@ -423,7 +423,7 @@ describe("lib/dataHub/store/datasetStore.ts", () => {
     expect(useDatasetStore.getState().datasets[dataset.id].name).toBe("New Name");
     const asset = projectStore.getAsset(dataset.id, "proj-1");
     expect(asset?.name).toBe("New Name");
-    expect(projectStore.getAsset(dataset.currentVersionId, "proj-1")?.name).toBe("New Name — v1");
+    expect(projectStore.getAsset(dataset.currentVersionId, "proj-1")?.name).toBe("New Name, v1");
     expect(asset?.metadata.currentVersionId).toBe(dataset.currentVersionId); // untouched by the rename
   });
 
@@ -924,7 +924,7 @@ describe("lib/dataHub/store/datasetStore.ts", () => {
       return { dataset, v2 };
     }
 
-    it("points currentVersionId at an earlier, already-known version — a real rollback", async () => {
+    it("points currentVersionId at an earlier, already-known version, a real rollback", async () => {
       const { projectStore, useDatasetStore } = await freshStores();
       await projectStore.initProjectStore();
       projectStore.setActiveProjectId("proj-1");
@@ -940,7 +940,7 @@ describe("lib/dataHub/store/datasetStore.ts", () => {
       expect(useDatasetStore.getState().versions[v1.id]).toEqual(v1);
     });
 
-    it("creates no new version — versionCount stays exactly the same", async () => {
+    it("creates no new version, versionCount stays exactly the same", async () => {
       const { projectStore, useDatasetStore } = await freshStores();
       await projectStore.initProjectStore();
       projectStore.setActiveProjectId("proj-1");

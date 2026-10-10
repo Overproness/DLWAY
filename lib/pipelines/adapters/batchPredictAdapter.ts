@@ -98,9 +98,9 @@ export const batchPredictAdapter: OperationAdapter<BatchPredictAdapterConfig> = 
     // ── The model ────────────────────────────────────────────────────────────
     const modelAsset = ctx.inputs.model?.assetId ? getAsset(ctx.inputs.model.assetId, config.projectId) : null;
     if (!modelAsset) return fail('The "model" input isn\'t connected to a step that produced a model.');
-    if (!isBrowserModelAsset(modelAsset)) return fail(`Model "${modelAsset.name}" is saved on disk, not in browser storage — import it into the project first.`);
+    if (!isBrowserModelAsset(modelAsset)) return fail(`Model "${modelAsset.name}" is saved on disk, not in browser storage, import it into the project first.`);
     const artifact = await loadModelArtifact(config.projectId, modelAsset.metadata.hash as string);
-    if (!artifact) return fail(`The stored copy of model "${modelAsset.name}" is missing or damaged — train or import it again.`);
+    if (!artifact) return fail(`The stored copy of model "${modelAsset.name}" is missing or damaged, train or import it again.`);
     // A model that reads images is fed from the manifest's `media_ref` column; any other from the columns it was trained on.
     const images = modelReadsImages(artifact);
     const featureNames = images ? [] : (artifact.featureNames ?? (modelAsset.metadata.featureNames as string[] | undefined));
@@ -131,7 +131,7 @@ export const batchPredictAdapter: OperationAdapter<BatchPredictAdapterConfig> = 
     const missingColumns = (featureNames ?? []).filter((_, i) => !featureColumns[i]);
     if (missingColumns.length > 0) return fail(`The data is missing the model's feature column(s): ${missingColumns.join(", ")}.`);
     const mediaColumn = images ? columnOf(df, "media_ref") : undefined;
-    if (images && !mediaColumn) return fail('The model reads images, but the data has no "media_ref" column — connect it to a dataset of images (a manifest with one row per image).');
+    if (images && !mediaColumn) return fail('The model reads images, but the data has no "media_ref" column, connect it to a dataset of images (a manifest with one row per image).');
 
     // Rows whose every feature is a real number (for images: that name an image) are scored; the rest keep their place, unscored.
     const scoredRowIndexes: number[] = [];
@@ -258,7 +258,7 @@ export const batchPredictAdapter: OperationAdapter<BatchPredictAdapterConfig> = 
     upsertStepAsset(
       {
         type: "predictionDataset",
-        name: `${modelAsset.name} — predictions`,
+        name: `${modelAsset.name}, predictions`,
         status: "ready",
         module: "modelBuilder",
         inputs: [modelAsset.id, dataVersion.id].filter((id) => !!getAsset(id, config.projectId)),

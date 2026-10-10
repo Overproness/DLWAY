@@ -138,7 +138,7 @@ const THEME_DEFS: Record<string, any> = {
 // ── Registry ─────────────────────────────────────────────────────────────────
 export const EXTENSION_REGISTRY: StudioExtension[] = [
   {
-    id: "prettier.prettier-vscode", name: "Prettier — Code Formatter", publisher: "Prettier",
+    id: "prettier.prettier-vscode", name: "Prettier: Code Formatter", publisher: "Prettier",
     description: "Format JavaScript, TypeScript, JSON, CSS and Markdown with Prettier. Enables Format Document (⇧⌥F) and Format-on-Save.",
     version: "3.3.3", category: "Formatters", tags: ["formatter", "prettier", "javascript", "typescript"],
     kind: "formatter",
@@ -160,7 +160,7 @@ export const EXTENSION_REGISTRY: StudioExtension[] = [
   },
   {
     id: "theme.dracula", name: "Dracula Official", publisher: "Dracula Theme",
-    description: "The famous dark theme — now for the studio editor.",
+    description: "The famous dark theme, now for the studio editor.",
     version: "2.24.3", category: "Themes", tags: ["theme", "dark", "dracula"],
     kind: "theme", themeId: "dracula",
     readme: "# Dracula\n\nA dark theme with vivid purple/pink accents. After installing, click **Set Color Theme** to apply it to the editor.",

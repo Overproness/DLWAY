@@ -293,7 +293,7 @@ export async function performWrite(deps: WriteDeps, req: WriteRequest): Promise<
       if (earlier.fingerprint !== fingerprint) throw new WriteError("This write id was already used for different rows. Each write needs its own id.", 409, { code: "write_id_reused" });
       if (earlier.status === "applied" && earlier.counts) return { status: "applied", counts: earlier.counts, fingerprint, table: label, mode: policy.mode, replayed: true };
       throw new WriteError(
-        "An earlier attempt at this write started but never reported back, so it isn't known whether it landed. Check the table before writing again — this write is not repeated automatically.",
+        "An earlier attempt at this write started but never reported back, so it isn't known whether it landed. Check the table before writing again. This write is not repeated automatically.",
         409,
         { code: "unknown_outcome" },
       );
@@ -326,7 +326,7 @@ export async function performWrite(deps: WriteDeps, req: WriteRequest): Promise<
   } catch (err) {
     const message = redactErrorMessage(err);
     await log.finish(identity.connectionId, req.writeId, { status: "failed", error: message.slice(0, 500), finishedAt: now() }).catch(() => {});
-    throw new WriteError(`Nothing was written — the database refused it, and the transaction was rolled back: ${message}`, 400, { code: "database_error" });
+    throw new WriteError(`Nothing was written, the database refused it, and the transaction was rolled back: ${message}`, 400, { code: "database_error" });
   }
   // The rows are committed. If the log can't be told, the write stays "started" there, so a replay refuses rather than writing twice — the safe direction — and this reply is still the truth.
   await log.finish(identity.connectionId, req.writeId, { status: "applied", counts, finishedAt: now() }).catch(() => {});

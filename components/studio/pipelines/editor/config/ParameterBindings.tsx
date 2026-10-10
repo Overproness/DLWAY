@@ -112,7 +112,7 @@ export function ParameterBindings({ operationId, config, bindings, parameters, o
             </div>
           )}
           <p className="text-[10px] text-muted-foreground">
-            A setting that takes its value from a parameter is replaced by it every run — the value saved above is ignored until you stop using the parameter.
+            A setting that takes its value from a parameter is replaced by it every run. The value saved above is ignored until you stop using the parameter.
           </p>
         </>
       )}

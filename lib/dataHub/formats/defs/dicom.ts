@@ -18,7 +18,7 @@ export const dicomFormat: FormatDescriptor = {
   workerCategory: "media",
   capabilities: { preview: true, fullParse: true, streaming: false },
   securityNotes:
-    "Tag metadata only (Rows/Columns/Modality/BitsAllocated), explicit-VR-LE only — no series " +
+    "Tag metadata only (Rows/Columns/Modality/BitsAllocated), explicit-VR-LE only. No series " +
     "grouping, no implicit-VR, no compressed transfer syntaxes, no pixel decode.",
 };
 

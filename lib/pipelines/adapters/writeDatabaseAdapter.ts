@@ -124,7 +124,7 @@ export const writeDatabaseAdapter: OperationAdapter<WriteDatabaseAdapterConfig> 
     if (!engine) return fail("The data engine isn't available, so the rows can't be read.");
 
     const token = await ((services.getAccountToken as (() => Promise<string | null>) | undefined) ?? defaultToken)();
-    if (!token) return fail("Sign in to DLWAY to write to a database — it uses the connection saved under your account.");
+    if (!token) return fail("Sign in to DLWAY to write to a database. It uses the connection saved under your account.");
     const send = (services.databaseWrite as DatabaseWriter | undefined) ?? defaultWriter(token);
     const readStatus = (services.databaseWriteStatus as WriteStatusReader | undefined) ?? defaultStatusReader(token);
 
@@ -146,7 +146,7 @@ export const writeDatabaseAdapter: OperationAdapter<WriteDatabaseAdapterConfig> 
     if (df.rowCount === 0) {
       // Replacing a table with nothing would empty it — not something a step that found no rows should do by itself.
       if (config.kind === "replace") return fail(`There are no rows to write, and replacing ${table} with nothing would empty it. If you want the table emptied, do it in the database.`);
-      return passOn(`No rows to write to ${where} — nothing was sent.`);
+      return passOn(`No rows to write to ${where}, nothing was sent.`);
     }
     if (df.rowCount > ML_MAX_ROWS) return fail(`The ${df.rowCount.toLocaleString()} rows are more than a write can carry (${ML_MAX_ROWS.toLocaleString()}).`);
 
@@ -187,13 +187,13 @@ export const writeDatabaseAdapter: OperationAdapter<WriteDatabaseAdapterConfig> 
         }
         if (known && known !== "unreachable" && known.status === "applied" && known.counts)
           return passOn(`${describeWrite(config.kind, known.counts, where)} (the reply was lost, but the server's record shows it landed)`);
-        if (known === null) return fail(`The connection dropped before the server answered (${reply.lost}), and the server has no record of this write — nothing was written. Run the pipeline again.`);
+        if (known === null) return fail(`The connection dropped before the server answered (${reply.lost}), and the server has no record of this write. Nothing was written. Run the pipeline again.`);
         if (known !== "unreachable")
           return fail(
-            `The connection dropped before the server answered (${reply.lost}), and the server's record shows the write as "${known.status}" rather than finished, so it isn't known whether the rows landed. Look at ${table} before running again — this write is not repeated automatically.`,
+            `The connection dropped before the server answered (${reply.lost}), and the server's record shows the write as "${known.status}" rather than finished, so it isn't known whether the rows landed. Look at ${table} before running again. This write is not repeated automatically.`,
           );
         return fail(
-          `The connection dropped before the server answered (${reply.lost}), and it couldn't be checked whether the rows landed. Look at ${table} before running again — this write is not repeated automatically.`,
+          `The connection dropped before the server answered (${reply.lost}), and it couldn't be checked whether the rows landed. Look at ${table} before running again. This write is not repeated automatically.`,
         );
       }
       if (reply.ok) {
@@ -210,7 +210,7 @@ export const writeDatabaseAdapter: OperationAdapter<WriteDatabaseAdapterConfig> 
       const ask: WriteApprovalHandler | null = (services.requestWriteApproval as WriteApprovalHandler | undefined) ?? getWriteApprovalHandler();
       if (!ask || !(await isRunAttended(ctx.runId))) {
         return fail(
-          `${where} needs your approval before a pipeline writes to it (${needs === "dryrun" ? "a dry run first" : needs === "typed" ? "typing the table's name" : "a click"}), and nobody is here to give it — a scheduled run can't be asked. Run it by hand, or set the connection's write mode to Auto for this table.`,
+          `${where} needs your approval before a pipeline writes to it (${needs === "dryrun" ? "a dry run first" : needs === "typed" ? "typing the table's name" : "a click"}), and nobody is here to give it, a scheduled run can't be asked. Run it by hand, or set the connection's write mode to Auto for this table.`,
         );
       }
       const confirmationText = typeof reply.body.confirmationText === "string" ? reply.body.confirmationText : table;

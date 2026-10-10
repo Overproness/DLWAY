@@ -147,7 +147,7 @@ export async function keepTrainedModel(artifact: unknown, options: KeepModelOpti
     ? upsertAsset(
         {
           type: "trainingRun",
-          name: `${artifact.modelName} — training`,
+          name: `${artifact.modelName}, training`,
           status: "ready",
           module: "modelBuilder",
           inputs: [graph?.id, dataset?.id, startingModelAsset(graph, projectId)?.id].filter((id): id is string => !!id),
@@ -187,7 +187,7 @@ export function recordFolderModel(info: { name: string; path: string }, options:
     {
       id: `trainingRun_folder_${keyOf(`${info.path}|${graph?.id ?? ""}`)}`,
       type: "trainingRun",
-      name: `${info.name} — training`,
+      name: `${info.name}, training`,
       status: "ready",
       module: "modelBuilder",
       inputs: [graph?.id, dataset?.id, startingModelAsset(graph, projectId)?.id].filter((id): id is string => !!id),

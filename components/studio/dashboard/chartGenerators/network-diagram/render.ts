@@ -58,7 +58,7 @@ const simulation = d3.forceSimulation(nodes)
   .force("collide", d3.forceCollide(d => rScale(d.degree) + 6))
   .stop();
 for (let i = 0; i < 300; i++) simulation.tick();
-// Keep every node within the visible plot area — forceCenter pulls toward the centroid but
+// Keep every node within the visible plot area, forceCenter pulls toward the centroid but
 // doesn't clamp, so a sparse/disconnected graph can otherwise drift nodes off-canvas.
 nodes.forEach(d => {
   const r = rScale(d.degree);

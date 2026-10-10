@@ -157,7 +157,7 @@ export async function startRun(input: StartRunInput): Promise<StartRunResult> {
   // A replay is of one finished run: it fixes the revision and the parameter values, and cannot also start from a step.
   let replayOf: PipelineRun | undefined;
   if (input.replayOfRunId) {
-    if (input.fromNodeId) return { ok: false, issues: [{ severity: "error", message: "A replay can't also start from a step — choose one." }] };
+    if (input.fromNodeId) return { ok: false, issues: [{ severity: "error", message: "A replay can't also start from a step, choose one." }] };
     replayOf = await getRun(input.replayOfRunId);
     if (!replayOf || replayOf.projectId !== input.projectId) return { ok: false, issues: [{ severity: "error", message: "The run to replay wasn't found." }] };
     if (replayOf.revisionId !== stored.id) return { ok: false, issues: [{ severity: "error", message: "That run was of a different revision of this pipeline." }] };
@@ -381,7 +381,7 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
       const reusedResult = plan.reused.get(nodeId);
       if (reusedResult) {
         outputRefsByNode.set(nodeId, reusedResult.outputs);
-        const reason = plan.kind === "replay" ? `Reused what it read in the run on ${new Date(reusedResult.at).toLocaleString()} — a replay keeps its source data.` : `Reused from the run on ${new Date(reusedResult.at).toLocaleString()} — this run started from a later step.`;
+        const reason = plan.kind === "replay" ? `Reused what it read in the run on ${new Date(reusedResult.at).toLocaleString()}, a replay keeps its source data.` : `Reused from the run on ${new Date(reusedResult.at).toLocaleString()}, this run started from a later step.`;
         await settleNode(nodeId, "cached", reason, {
           startedAt: Date.now(),
           outputCommitRefs: Object.values(reusedResult.outputs),
@@ -403,7 +403,7 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
     const withheldReason = (edge: PipelineEdge): string | null => {
       if (rejectedGates.has(edge.sourceNodeId)) {
         const gateMessage = rejectedGates.get(edge.sourceNodeId);
-        return gateMessage ? `Withheld: a quality gate rejected — ${gateMessage}` : "Skipped because a step it depends on was withheld.";
+        return gateMessage ? `Withheld: a quality gate rejected: ${gateMessage}` : "Skipped because a step it depends on was withheld.";
       }
       const sourceStatus = nodeStatusById.get(edge.sourceNodeId);
       if (sourceStatus === "skipped") return "Skipped because a step it depends on was withheld.";
@@ -463,7 +463,7 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
         const hit = handle.reuseResults ? await lookupCachedResult(run.projectId, run.definitionId, nodeId, cacheKey) : null;
         if (hit) {
           outputRefsByNode.set(nodeId, hit.outputs);
-          await settleNode(nodeId, "cached", "Reused the result of an earlier run — its inputs and settings haven't changed.", { startedAt: Date.now(), outputCommitRefs: Object.values(hit.outputs), outputsByPort: hit.outputs });
+          await settleNode(nodeId, "cached", "Reused the result of an earlier run. Its inputs and settings haven't changed.", { startedAt: Date.now(), outputCommitRefs: Object.values(hit.outputs), outputsByPort: hit.outputs });
           continue;
         }
       } catch {
@@ -569,7 +569,7 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
               // It may pass by itself: say so, wait a little longer each time, and go again — unless a person cancels meanwhile.
               const waitMs = retryDelayMs(attemptNumber, retry.baseDelayMs);
               await appendNodeAttempt({ attemptId, runId: run.id, nodeId, attemptNumber, runtimeJobId: attemptId, startedAt, endedAt: Date.now(), errorClass: "transient", logRefs: [], idempotencyKey: attemptId });
-              await commitNodeResult(run.id, nodeId, fencingToken, { status: "retry_wait", attempt: attemptNumber, errorMessage: `Attempt ${attemptNumber} of ${retry.maxAttempts} failed — ${reason} Trying again in ${describeLimit(waitMs)}.` });
+              await commitNodeResult(run.id, nodeId, fencingToken, { status: "retry_wait", attempt: attemptNumber, errorMessage: `Attempt ${attemptNumber} of ${retry.maxAttempts} failed: ${reason} Trying again in ${describeLimit(waitMs)}.` });
               nodeStatusById.set(nodeId, "retry_wait");
               log.add("node.retry_wait", { attempt: attemptNumber, waitMs, error: reason }, { nodeId, attemptId });
               if (await sleepUnlessCancelled(waitMs, handle)) continue attempts;
@@ -585,7 +585,7 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
         outputRefsByNode.set(nodeId, outputs);
         if (executeResult?.gate && !executeResult.gate.approved) {
           rejectedGates.set(nodeId, executeResult.gate.message);
-          failureSummary ??= `Quality gate rejected — ${executeResult.gate.message}`;
+          failureSummary ??= `Quality gate rejected: ${executeResult.gate.message}`;
         }
         const warnings = executeResult?.warnings?.filter(Boolean);
         if (warnings?.length) firstWarning ??= warnings[0];
@@ -627,13 +627,13 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
             ? "succeeded_with_warnings"
             : "succeeded";
   const outputRefs: ArtifactReference[] = [...outputRefsByNode.values()].flatMap((refs) => Object.values(refs));
-  const stoppedEarly = stopRequest?.outcome === "succeeded" ? `Stopped early — ${stopRequest.message}` : undefined;
+  const stoppedEarly = stopRequest?.outcome === "succeeded" ? `Stopped early: ${stopRequest.message}` : undefined;
   // Only a run that completed commits what its incremental steps read; a failed, cancelled or gated run leaves them where they were.
   const committed = finalStatus === "succeeded" || finalStatus === "succeeded_with_warnings";
   await commitRunResult(run.id, fencingToken, {
     status: finalStatus,
     outputRefs,
-    failureSummary: failureSummary ?? (finalStatus === "succeeded_with_warnings" ? `Finished with a warning — ${firstWarning}` : stoppedEarly),
+    failureSummary: failureSummary ?? (finalStatus === "succeeded_with_warnings" ? `Finished with a warning: ${firstWarning}` : stoppedEarly),
     ...(committed && watermarkedNodes.size > 0 ? { watermarkNodeIds: [...watermarkedNodes] } : {}),
   });
 

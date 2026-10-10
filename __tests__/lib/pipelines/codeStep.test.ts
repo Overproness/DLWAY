@@ -20,7 +20,7 @@ interface FakeWorker extends CodeWorkerLike {
   terminated: boolean;
 }
 
-/** `onRun` gets the "run" message and returns the replies (without an id — it is added), or "hang". */
+/** `onRun` gets the "run" message and returns the replies (without an id(?:, |: |\. | - )it is added), or "hang". */
 function fakeCodeWorker(onRun: (message: Record<string, unknown>) => Reply[] | "hang", opts: { ready?: boolean; initError?: string } = {}) {
   const workers: FakeWorker[] = [];
   const factory = (runtime: CodeRuntime): CodeWorkerLike => {

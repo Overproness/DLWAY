@@ -48,7 +48,7 @@ function StoryEditor({
   return (
     <div className="space-y-1.5 pl-4 border-l border-studio-border ml-1.5">
       {stepBookmarks.length === 0 && (
-        <div className="text-[10px] text-muted-foreground italic">No steps yet — add a bookmark below.</div>
+        <div className="text-[10px] text-muted-foreground italic">No steps yet, add a bookmark below.</div>
       )}
       {stepBookmarks.map((b, i) => (
         <div key={b.id} className="space-y-1 bg-muted/20 rounded p-1.5">
@@ -112,7 +112,7 @@ function StoryEditor({
       )}
       {availableToAdd.length === 0 && bookmarks.length === 0 && (
         <div className="text-[9px] text-muted-foreground/70 pt-1">
-          Capture a bookmark first (Bookmarks panel) — story steps are built from bookmarks.
+          Capture a bookmark first (Bookmarks panel), story steps are built from bookmarks.
         </div>
       )}
     </div>
@@ -176,7 +176,7 @@ export function StoryPanel({ stories, bookmarks, onAdd, onUpdate, onDelete, onUp
             ))}
             {stories.length === 0 && (
               <div className="text-[10px] text-muted-foreground p-2 text-center">
-                No stories yet — name one below, then add bookmarks as steps.
+                No stories yet, name one below, then add bookmarks as steps.
               </div>
             )}
           </div>

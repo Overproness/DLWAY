@@ -81,7 +81,7 @@ export const refreshKaggleAdapter: OperationAdapter<RefreshKaggleAdapterConfig> 
     const signal = ctx.cancellationSignal;
 
     const token = await getToken();
-    if (!token) return fail("Sign in to DLWAY to refresh from Kaggle — it uses the Kaggle key saved under your account.");
+    if (!token) return fail("Sign in to DLWAY to refresh from Kaggle. It uses the Kaggle key saved under your account.");
     const signature = kaggleSignature(config);
     const mark = await lastCommittedWatermark(config.projectId, ctx.definitionId, ctx.nodeId, ctx.runId);
     const sameSettings = !!mark && mark.signature === signature;
@@ -91,7 +91,7 @@ export const refreshKaggleAdapter: OperationAdapter<RefreshKaggleAdapterConfig> 
       ctx.onProgress?.(null, `Checking ${source} for a newer version…`);
       const status = await checkKaggleUpdate({ ownerSlug: ref.ownerSlug, datasetSlug: ref.datasetSlug, versionNumber: mark.upstream.version, upstreamLastUpdated: mark.upstream.lastUpdated }, token);
       if (status.state === "up-to-date") return deliverUnchanged(ctx, { operationId: "data.refreshKaggle", source, mark });
-      if (status.state === "unknown") ctx.onLog?.("warn", `Couldn't tell whether ${source} has a newer version (${status.reason}) — downloading it to compare.`);
+      if (status.state === "unknown") ctx.onLog?.("warn", `Couldn't tell whether ${source} has a newer version (${status.reason}), downloading it to compare.`);
     }
 
     // Download the archive.

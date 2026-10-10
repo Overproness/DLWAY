@@ -65,9 +65,9 @@ export const buildPackageAdapter: OperationAdapter<BuildPackageAdapterConfig> = 
     const modelAsset = modelRef?.assetId ? getAsset(modelRef.assetId, config.projectId) : null;
     if (!modelAsset) return fail('The "model" input isn\'t connected to a step that produced a model.');
     const hash = modelAsset.metadata?.hash as string | undefined;
-    if (!hash) return fail(`Model "${modelAsset.name}" has no stored copy in this browser, so it can't be packaged — import or retrain it first.`);
+    if (!hash) return fail(`Model "${modelAsset.name}" has no stored copy in this browser, so it can't be packaged, import or retrain it first.`);
     const artifact = await loadModelArtifact(config.projectId, hash);
-    if (!artifact) return fail(`The stored copy of model "${modelAsset.name}" is missing or damaged — train it again.`);
+    if (!artifact) return fail(`The stored copy of model "${modelAsset.name}" is missing or damaged, train it again.`);
 
     // ── The gate ─────────────────────────────────────────────────────────────
     let gateSummary: string | undefined;
@@ -75,7 +75,7 @@ export const buildPackageAdapter: OperationAdapter<BuildPackageAdapterConfig> = 
     if (ctx.inputs.decision) {
       const decision = ctx.inputs.decision.assetId ? getAsset(ctx.inputs.decision.assetId, config.projectId) : null;
       if (!decision || decision.type !== "gateDecision") return fail('The "decision" input isn\'t connected to a quality gate.');
-      if (decision.metadata?.approved !== true) return fail(`The quality gate rejected this model — nothing was packaged. ${String(decision.metadata?.summary ?? "")}`.trim());
+      if (decision.metadata?.approved !== true) return fail(`The quality gate rejected this model. Nothing was packaged. ${String(decision.metadata?.summary ?? "")}`.trim());
       const judged = decision.metadata?.modelAssetId as string | undefined;
       if (judged && judged !== modelAsset.id) return fail("The quality gate's approval is for a different model than the one being packaged.");
       decisionAssetId = decision.id;
@@ -153,7 +153,7 @@ export const buildPackageAdapter: OperationAdapter<BuildPackageAdapterConfig> = 
       upsertStepAsset(
         {
           type: "deploymentConfig",
-          name: `${name} — package`,
+          name: `${name}, package`,
           status: "ready",
           module: "deployment",
           inputs: [modelAsset.id, decisionAssetId].filter((id): id is string => !!id),
@@ -191,7 +191,7 @@ export const buildPackageAdapter: OperationAdapter<BuildPackageAdapterConfig> = 
     return {
       ok: true,
       outputs: { package: output },
-      diagnostics: [`${existing ? "An identical package already existed — reusing it. " : ""}Package "${name}" is ready: ${files.map((f) => f.name).join(", ")}.`],
+      diagnostics: [`${existing ? "An identical package already existed, reusing it. " : ""}Package "${name}" is ready: ${files.map((f) => f.name).join(", ")}.`],
     };
   },
 };

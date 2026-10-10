@@ -36,7 +36,7 @@ export const videoFormat: FormatDescriptor = {
   parserLocation: "worker",
   workerCategory: "media",
   capabilities: { preview: false, fullParse: true, streaming: false },
-  securityNotes: "Video preview isn't available yet — only container metadata (duration/codec) is read.",
+  securityNotes: "Video preview isn't available yet. Only container metadata (duration/codec) is read.",
 };
 
 registerFormat(audioFormat);

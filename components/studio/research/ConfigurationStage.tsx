@@ -46,7 +46,7 @@ export function ConfigurationStage({ r }: { r: ResearchController }) {
       <PageColumn>
         <div role="alert">
           <Callout tone="danger">
-            {failure} {TARGET_LABEL[r.target]} cannot build this experiment — choose a compatible target in the stage bar, or select another experiment in Review.
+            {failure} {TARGET_LABEL[r.target]} cannot build this experiment, choose a compatible target in the stage bar, or select another experiment in Review.
           </Callout>
         </div>
       </PageColumn>
@@ -336,7 +336,7 @@ function ParameterRow({
           ) : definition.type === "enum" ? (
             <SelectField id={fieldId} className="w-full font-mono" value={current} aria-invalid={!!error} onChange={(event) => onEdit(event.target.value)}>
               {/* A reported spelling outside the supported set is shown as it is, not swapped for the first option. */}
-              {!options.includes(current) && <option value={current}>{current || "—"} (not supported)</option>}
+              {!options.includes(current) && <option value={current}>{current || "-"} (not supported)</option>}
               {options.map((option) => (
                 <option key={option}>{option}</option>
               ))}

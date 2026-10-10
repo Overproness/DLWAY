@@ -179,7 +179,7 @@ describe("lib/pipelines/ml/trainingPlan.ts", () => {
   });
 });
 
-describe("lib/pipelines/ml/trainingPlan.ts — images", () => {
+describe("lib/pipelines/ml/trainingPlan.ts, images", () => {
   const headers = ["sample_id", "media_ref", "file_name", "folder", "size_bytes", "width", "height", "label", "age", "split"];
   function images(overrides: Partial<BoundDataset> = {}): BoundDataset {
     const kinds = ["cat", "dog", "bird"];

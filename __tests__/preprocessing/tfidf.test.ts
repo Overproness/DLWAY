@@ -13,7 +13,7 @@ describe("tfidf-vectorize", () => {
     { text: "another unique phrase here" },
   ];
 
-  it("produces idf values — rare terms have higher idf", () => {
+  it("produces idf values, rare terms have higher idf", () => {
     const df = dfFromRecords(corpus);
     const { state } = t.fitTransform(df, { column: "text", maxFeatures: 50, sublinearTf: false, minDocFreq: 0, maxDocFreq: 1 });
     const s = state as { vocab: Record<string, number>; idf: number[] };

@@ -177,7 +177,7 @@ describe("Explorer run status", () => {
   const run: LastRun = { id: 1, runner: "tfjs", command: "node src/train.js", file: "src/train.js", startedAt: 1_000, finishedAt: null, stopped: false };
 
   it("says what Run will do before anything ran", () => {
-    expect(dockStatus({ run: null, lines: [], epochs: [], next: { file: "src/train.js", runtime: "TF.js" } }).text).toBe("ready — Run executes src/train.js on TF.js");
+    expect(dockStatus({ run: null, lines: [], epochs: [], next: { file: "src/train.js", runtime: "TF.js" } }).text).toBe("ready: Run executes src/train.js on TF.js");
     expect(dockStatus({ run: null, lines: [], epochs: [], next: { file: "README.md", runtime: null } }).text).toMatch(/takes \.js, \.ts, \.py and \.ipynb/);
     expect(dockStatus({ run: null, lines: [], epochs: [], next: { file: null, runtime: null } }).text).toMatch(/open a file/);
   });

@@ -46,7 +46,7 @@ describe("lib/dataHub/store/smartCollections.ts", () => {
       expect(await mod.listSmartCollections("proj-1")).toEqual([def]);
     });
 
-    it("scopes definitions per project — a second project's list is unaffected", async () => {
+    it("scopes definitions per project, a second project's list is unaffected", async () => {
       const mod = await freshModule();
       await mod.saveSmartCollection("proj-1", { id: "sc1", name: "A", filter: { kind: "tabular" }, createdAt: 1 });
       await mod.saveSmartCollection("proj-2", { id: "sc2", name: "B", filter: { kind: "document" }, createdAt: 2 });
@@ -54,7 +54,7 @@ describe("lib/dataHub/store/smartCollections.ts", () => {
       expect((await mod.listSmartCollections("proj-2")).map((d) => d.name)).toEqual(["B"]);
     });
 
-    it("upserts by id — saving with the same id again replaces, not duplicates", async () => {
+    it("upserts by id, saving with the same id again replaces, not duplicates", async () => {
       const mod = await freshModule();
       await mod.saveSmartCollection("proj-1", { id: "sc1", name: "A", filter: { kind: "tabular" }, createdAt: 1 });
       await mod.saveSmartCollection("proj-1", { id: "sc1", name: "A renamed", filter: { kind: "tabular" }, createdAt: 1 });

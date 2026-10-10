@@ -105,7 +105,7 @@ export const BranchSelector = memo(function BranchSelector({ branchInfo, busy, h
 
       {!hasRemoteUrl && (
         <p className="text-[11px] leading-snug text-muted-foreground">
-          Pull and push need a remote and a token —{" "}
+          Pull and push need a remote and a token:{" "}
           <button type="button" onClick={onOpenSettings} className="font-medium text-primary hover:underline">
             Settings › Source control
           </button>

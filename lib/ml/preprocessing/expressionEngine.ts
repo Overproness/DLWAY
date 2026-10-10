@@ -2,10 +2,10 @@
 // (components/studio/dashboard/calculatedFields.ts) so derive_column doesn't need a second
 // parser. That engine already supports arithmetic, comparisons, boolean logic,
 // IF/THEN/ELSEIF/ELSE/END, [Field Name] / bare-identifier field refs, and a small function
-// library (ABS/ROUND/SQRT/LEN/UPPER/LOWER/CONTAINS/ISNULL/IFNULL/MIN/MAX) — reused as-is.
+// library (see lib/formula/catalog.ts) and whole-column aggregates (SUM/AVG/COUNT/...) — reused as-is.
 // Only a `col("name")` call-syntax variant is intentionally NOT added (bracket/bare-identifier
 // syntax already covers the same need).
-import { parseExpression, evalNode } from "@/components/studio/dashboard/calculatedFields";
+import { parseExpression, evalNode, aggregateContextFor } from "@/components/studio/dashboard/calculatedFields";
 import type { CellValue, DataFrame } from "./types";
 
 export interface FormulaEvalResult {
@@ -23,18 +23,32 @@ export function evaluateFormulaColumn(df: DataFrame, expression: string): Formul
     return { values: [], error: e instanceof Error ? e.message : String(e) };
   }
 
-  const values: CellValue[] = [];
+  const rows: Record<string, unknown>[] = [];
   for (let i = 0; i < df.rowCount; i++) {
     const row: Record<string, unknown> = {};
     for (const col of df.columns) row[col.name] = col.values[i];
+    rows.push(row);
+  }
+  const aggregates = aggregateContextFor(rows);
+
+  const values: CellValue[] = [];
+  let firstError: string | null = null;
+  let failed = 0;
+  for (const row of rows) {
     try {
-      const v = evalNode(ast, row);
+      const v = evalNode(ast, row, aggregates);
       if (v == null) values.push(null);
       else if (typeof v === "number" || typeof v === "boolean") values.push(v);
       else values.push(String(v));
-    } catch {
+    } catch (e) {
+      failed++;
+      firstError ??= e instanceof Error ? e.message : String(e);
       values.push(null);
     }
   }
+  // A row or two that cannot be worked out become empty cells, as before. When every row fails the
+  // formula itself is wrong (an unknown function, say), and silently filling the column with
+  // empties hides that, so report it.
+  if (rows.length > 0 && failed === rows.length) return { values: [], error: firstError };
   return { values, error: null };
 }

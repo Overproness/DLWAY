@@ -58,7 +58,7 @@ describe("wireChoices", () => {
 });
 
 describe("withWire and currentWire", () => {
-  it("replaces whatever fed an input — an input takes one wire — and leaves other inputs and outputs alone", () => {
+  it("replaces whatever fed an input, an input takes one wire, and leaves other inputs and outputs alone", () => {
     const edges = [wire("a", "output", "t", "model"), wire("b", "partitions", "t", "data"), wire("a", "output", "other", "primary")];
     const next = withWire(edges, "t", "model", { nodeId: "c", port: "model" });
     expect(next.filter((e) => e.target === "t" && e.targetHandle === "model")).toHaveLength(1);

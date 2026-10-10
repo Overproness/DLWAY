@@ -271,7 +271,7 @@ export function generateSqlDdl(config: ModelExportConfig): string {
       );
     } else {
       lines.push(
-        `-- ${rightTable}.${r.right.column} -> ${leftTable}.${r.left.column} (${r.cardinality}): not emitted as a FOREIGN KEY — ${leftTable} isn't created before ${rightTable} in this export (a relationship cycle), and DuckDB has no ALTER TABLE ADD FOREIGN KEY to add it after the fact.`,
+        `-- ${rightTable}.${r.right.column} -> ${leftTable}.${r.left.column} (${r.cardinality}): not emitted as a FOREIGN KEY: ${leftTable} isn't created before ${rightTable} in this export (a relationship cycle), and DuckDB has no ALTER TABLE ADD FOREIGN KEY to add it after the fact.`,
       );
     }
   }

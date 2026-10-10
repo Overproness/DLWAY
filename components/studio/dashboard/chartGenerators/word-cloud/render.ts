@@ -71,7 +71,7 @@ words.forEach((w, i) => {
     const candidate = { x: px, y: py, width: boxW, height: boxH };
     if (!placed.some(p => boxesOverlap(candidate, p))) { placedBox = candidate; break; }
   }
-  if (!placedBox) return; // ran out of room — word is dropped rather than overlapping
+  if (!placedBox) return; // ran out of room, word is dropped rather than overlapping
 
   placed.push(placedBox);
   nodes.push({ text: w.text, value: w.value, fontSize, x: placedBox.x + boxW / 2, y: placedBox.y + boxH / 2, color: COLORS[i % COLORS.length] });

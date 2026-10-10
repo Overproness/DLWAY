@@ -54,10 +54,10 @@ export interface ConstraintViolation {
 export function describeConstraint(c: Constraint): string {
   switch (c.kind) {
     case "range":
-      if (c.min != null && c.max != null) return `${c.column} in ${c.min}–${c.max}`;
+      if (c.min != null && c.max != null) return `${c.column} in ${c.min}-${c.max}`;
       if (c.min != null) return `${c.column} ≥ ${c.min}`;
       if (c.max != null) return `${c.column} ≤ ${c.max}`;
-      return `${c.column} (unbounded range — add a min or max)`;
+      return `${c.column} (unbounded range, add a min or max)`;
     case "unique":
       return `unique(${c.column})`;
     case "not-null":

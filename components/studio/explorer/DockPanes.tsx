@@ -76,7 +76,7 @@ export function TerminalPane({
         }}
         className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words px-4 pb-1 pt-2.5 font-mono text-[12px] leading-[1.6]"
       >
-        {shown.length === 0 && <p className="text-muted-foreground/80">A shell for this project: node or python a file, pip install a package, ls, cat — help lists it all.</p>}
+        {shown.length === 0 && <p className="text-muted-foreground/80">A shell for this project: node or python a file, pip install a package, ls, cat, help lists it all.</p>}
         {shown.map(({ line, index }) => (
           <div key={index} className={lineTone(line)}>
             {renderLine(line)}
@@ -93,7 +93,7 @@ export function TerminalPane({
           onChange={(event) => onInput(event.target.value)}
           onKeyDown={onKeyDown}
           aria-label={mode.kind === "repl" ? "Python input" : "Terminal command"}
-          placeholder={mode.kind === "repl" ? "" : "Type a command — help lists them"}
+          placeholder={mode.kind === "repl" ? "" : "Type a command, help lists them"}
           spellCheck={false}
           autoComplete="off"
           className="min-w-0 flex-1 bg-transparent font-mono text-[12px] text-foreground outline-none placeholder:text-muted-foreground/60"
@@ -129,7 +129,7 @@ export function OutputPane({ entries, run, onClear, install }: { entries: Output
   if (!run && entries.length === 0) {
     return (
       <PaneMessage title="Nothing has run yet">
-        Run executes the file that is open — its printed output and the figures it draws appear here. A command typed in the terminal shows its output there.
+        Run executes the file that is open. Its printed output and the figures it draws appear here. A command typed in the terminal shows its output there.
       </PaneMessage>
     );
   }
@@ -168,7 +168,7 @@ export function OutputPane({ entries, run, onClear, install }: { entries: Output
             actions={
               install.busy ? (
                 <span className="flex items-center gap-1.5 font-mono text-[11px] text-primary" aria-live="polite">
-                  <Loader2 aria-hidden className="h-3 w-3 animate-spin" /> installing — the terminal shows the progress
+                  <Loader2 aria-hidden className="h-3 w-3 animate-spin" /> installing, the terminal shows the progress
                 </span>
               ) : (
                 <>
@@ -233,7 +233,7 @@ export function MetricsPane({ epochs, run, height }: { epochs: RunEpoch[]; run: 
   if (epochs.length === 0) {
     return (
       <PaneMessage title="No training metrics yet">
-        A run that prints its epochs — <span className="font-mono text-foreground/85">Epoch 3/20 … loss: 0.41</span>, as Keras and the TF.js template do — or reports them with{" "}
+        A run that prints its epochs: <span className="font-mono text-foreground/85">Epoch 3/20 … loss: 0.41</span>, as Keras and the TF.js template do, or reports them with{" "}
         <span className="font-mono text-foreground/85">dlway.reportMetrics()</span> is charted here as it trains.
       </PaneMessage>
     );
@@ -434,7 +434,7 @@ export function PackagesPane({
                 <li key={pkg.name} className="flex items-center gap-2 font-mono text-[11.5px]">
                   {pkg.state === "installing" ? <Loader2 aria-hidden className="h-3 w-3 animate-spin text-primary" /> : pkg.state === "installed" ? <Check aria-hidden className="h-3 w-3 text-hub-success" /> : <XCircle aria-hidden className="h-3 w-3 text-hub-danger" />}
                   <span className="text-foreground/90">{pkg.name}</span>
-                  <span className="text-muted-foreground">{pkg.state === "installing" ? "installing…" : pkg.state === "installed" ? "installed this session" : "failed — see the terminal"}</span>
+                  <span className="text-muted-foreground">{pkg.state === "installing" ? "installing…" : pkg.state === "installed" ? "installed this session" : "failed, see the terminal"}</span>
                 </li>
               ))}
             </ul>

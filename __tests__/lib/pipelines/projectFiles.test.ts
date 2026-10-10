@@ -21,7 +21,7 @@ describe("reading the project's files for a code step", () => {
   });
   afterEach(() => uninstallLocalStorageShim());
 
-  it("reads the open editor's files — with unsaved edits — when it has this project open", async () => {
+  it("reads the open editor's files, with unsaved edits, when it has this project open", async () => {
     const env = await freshEnv();
     env.projectStore.setActiveProjectId("proj-1");
     env.workspace.publishWorkspace({

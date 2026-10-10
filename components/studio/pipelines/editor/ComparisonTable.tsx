@@ -55,7 +55,7 @@ export function ComparisonTable({ summaries }: { summaries: RunSummary[] }) {
               <td className="whitespace-nowrap px-2 py-1.5">{STATUS_LABEL[row.status] ?? row.status}</td>
               {table.parameterNames.map((name) => (
                 <td key={`p-${name}`} className="px-2 py-1.5 font-mono">
-                  {name in row.parameters ? String(row.parameters[name]) : "—"}
+                  {name in row.parameters ? String(row.parameters[name]) : "-"}
                 </td>
               ))}
               {table.metricNames.map((name) => {
@@ -63,13 +63,13 @@ export function ComparisonTable({ summaries }: { summaries: RunSummary[] }) {
                 const isBest = table.best[name]?.has(row.runId);
                 return (
                   <td key={`m-${name}`} className={`px-2 py-1.5 font-mono ${isBest ? "bg-hub-success/10 font-semibold text-foreground" : ""}`} title={isBest ? "Best of these runs" : undefined}>
-                    {value === undefined ? "—" : formatMetric(name, value)}
+                    {value === undefined ? "-" : formatMetric(name, value)}
                   </td>
                 );
               })}
               {table.gateNames.map((name) => (
                 <td key={`g-${name}`} className={`px-2 py-1.5 ${row.gates[name] === "rejected" ? "text-hub-warn" : ""}`}>
-                  {row.gates[name] ?? "—"}
+                  {row.gates[name] ?? "-"}
                 </td>
               ))}
             </tr>

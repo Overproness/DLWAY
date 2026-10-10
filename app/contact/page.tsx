@@ -5,6 +5,8 @@ import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { Mail, Clock, MessageSquare, Github, Twitter } from "lucide-react";
 import { toast } from "sonner";
+import Link from "next/link";
+import { CONTACT_EMAIL, SUPPORT_EMAIL } from "@/lib/site";
 
 const subjects = ["General", "Support", "Partnership", "Press", "Bug Report"];
 
@@ -115,8 +117,8 @@ export default function Contact() {
                   </div>
                   <div>
                     <p className="text-xs font-semibold">General Inquiries</p>
-                    <a href="mailto:hello@DLWΛY.dev" className="text-xs text-muted-foreground hover:text-primary transition-colors">
-                      hello@DLWΛY.dev
+                    <a href={`mailto:${CONTACT_EMAIL}`} className="text-xs text-muted-foreground hover:text-primary transition-colors">
+                      {CONTACT_EMAIL}
                     </a>
                   </div>
                 </div>
@@ -127,10 +129,13 @@ export default function Contact() {
                     <MessageSquare className="h-4 w-4 text-primary" />
                   </div>
                   <div>
-                    <p className="text-xs font-semibold">Support</p>
-                    <a href="mailto:support@DLWΛY.dev" className="text-xs text-muted-foreground hover:text-primary transition-colors">
-                      support@DLWΛY.dev
+                    <p className="text-xs font-semibold">Support, bugs and ideas</p>
+                    <a href={`mailto:${SUPPORT_EMAIL}`} className="block text-xs text-muted-foreground hover:text-primary transition-colors">
+                      {SUPPORT_EMAIL}
                     </a>
+                    <Link href="/feedback" className="mt-0.5 block text-xs text-primary hover:underline">
+                      Or use the bug report and suggestion form
+                    </Link>
                   </div>
                 </div>
               </div>

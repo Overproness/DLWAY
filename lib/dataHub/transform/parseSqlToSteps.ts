@@ -141,7 +141,7 @@ function parseAggregate(item: string, index: number): ParsedAggregateItem | { er
         deriveStep: resolved.deriveStep,
       };
     }
-    if (inner === "*") return { error: "COUNT(*) has no column to count — use COUNT(<column>) instead." };
+    if (inner === "*") return { error: "COUNT(*) has no column to count, use COUNT(<column>) instead." };
     const resolved = resolveAggregateArg(inner, index);
     if ("error" in resolved) return { error: `Couldn't parse "${item.slice(0, 60)}": ${resolved.error}` };
     return {
@@ -151,7 +151,7 @@ function parseAggregate(item: string, index: number): ParsedAggregateItem | { er
   }
 
   const fn = AGG_FN[fnRaw];
-  if (!fn) return { error: `Unsupported aggregate "${fnRaw}(...)" — no visual-step equivalent.` };
+  if (!fn) return { error: `Unsupported aggregate "${fnRaw}(...)", no visual-step equivalent.` };
   const resolved = resolveAggregateArg(inner, index);
   if ("error" in resolved) return { error: `Couldn't parse the column in "${item.slice(0, 60)}": ${resolved.error}` };
   return {
@@ -196,7 +196,7 @@ function parseCastItem(item: string): ParsedCastItem | { error: string } | null 
   const column = unquoteIdent(m[1]);
   if (!column) return { error: `Couldn't parse the column in "${item.slice(0, 60)}"` };
   const targetType = CAST_TYPE_MAP[m[2].toUpperCase()];
-  if (!targetType) return { error: `Unsupported CAST target type "${m[2]}" — no visual-step equivalent.` };
+  if (!targetType) return { error: `Unsupported CAST target type "${m[2]}", no visual-step equivalent.` };
   const alias = m[3] ? unquoteIdent(m[3]) : null;
   if (m[3] && !alias) return { error: `Couldn't parse the alias in "${item.slice(0, 60)}"` };
   return { column, targetType, alias };
@@ -314,7 +314,7 @@ function buildFilterStep(whereClause: string): ParsedStepSpec | { error: string 
   const orParts = splitTopLevel(whereClause, /\s+OR\s+/);
   const andParts = splitTopLevel(whereClause, /\s+AND\s+/);
   if (orParts.length > 1 && andParts.length > 1) {
-    return { error: "A mixed AND/OR filter can't be represented as one step — split it or run as a preview." };
+    return { error: "A mixed AND/OR filter can't be represented as one step, split it or run as a preview." };
   }
   const useOr = orParts.length > 1 && andParts.length === 1;
   const rawConds = useOr ? orParts : andParts;
@@ -384,7 +384,7 @@ function parseJoinClause(fromClause: string): ParsedJoinClause | { error: string
   const onClause = m[3].trim();
   const eqParts = splitTopLevel(onClause, /\s*=\s*/);
   if (eqParts.length !== 2) {
-    return { error: `A JOIN's ON clause must be a single "a.col = b.col" equality — couldn't parse "${onClause.slice(0, 60)}"` };
+    return { error: `A JOIN's ON clause must be a single "a.col = b.col" equality, couldn't parse "${onClause.slice(0, 60)}"` };
   }
 
   const parseSide = (side: string): { table: string | null; column: string } | null => {
@@ -417,7 +417,7 @@ function parseJoinClause(fromClause: string): ParsedJoinClause | { error: string
  *  own dataset store — or an error naming exactly why (no resolver supplied, or no such dataset). */
 function buildJoinStep(join: ParsedJoinClause, resolveDatasetId?: JoinDatasetResolver): ParsedStepSpec | { error: string } {
   if (!resolveDatasetId) {
-    return { error: `This query joins "${join.secondaryTableName}", but this context has no dataset lookup available — run it as a preview instead.` };
+    return { error: `This query joins "${join.secondaryTableName}", but this context has no dataset lookup available, run it as a preview instead.` };
   }
   const secondaryDatasetId = resolveDatasetId(join.secondaryTableName);
   if (!secondaryDatasetId) {
@@ -444,7 +444,7 @@ export function parseSqlToSteps(sql: string, resolveDatasetId?: JoinDatasetResol
   if (!cleaned) return { error: "Nothing to convert." };
   if (!/^SELECT\b/i.test(cleaned)) return { error: "Only a plain SELECT can be converted to steps." };
   if (BLOCKED.test(cleaned)) {
-    return { error: "This query uses SQL (HAVING, UNION, subqueries, window functions, …) that has no visual-step equivalent — run it as a preview instead." };
+    return { error: "This query uses SQL (HAVING, UNION, subqueries, window functions, …) that has no visual-step equivalent, run it as a preview instead." };
   }
 
   const distinct = /^SELECT\s+DISTINCT\b/i.test(cleaned);
@@ -485,7 +485,7 @@ export function parseSqlToSteps(sql: string, resolveDatasetId?: JoinDatasetResol
   // ── GROUP BY branch: filter → aggregate-group-by → sort. Its own SELECT list *is* the grouped
   //    output (group cols + AGG(...) exprs), so no column-select / rename / DISTINCT here. ──
   if (groupClause) {
-    if (distinct) return { error: "SELECT DISTINCT combined with GROUP BY has no single-step equivalent — run it as a preview." };
+    if (distinct) return { error: "SELECT DISTINCT combined with GROUP BY has no single-step equivalent, run it as a preview." };
     const groupByColumns: string[] = [];
     for (const raw of splitTopLevel(groupClause, /,/)) {
       const col = unquoteIdent(raw);
@@ -507,11 +507,11 @@ export function parseSqlToSteps(sql: string, resolveDatasetId?: JoinDatasetResol
       // Not an aggregate → must be one of the group-by columns (bare or aliased-to-itself).
       const plain = unquoteIdent(raw.replace(/\s+AS\s+.+$/i, "").trim());
       if (!plain || !groupByColumns.includes(plain)) {
-        return { error: `"${raw.slice(0, 60)}" is neither an aggregate nor a GROUP BY column — SQL wouldn't allow it either.` };
+        return { error: `"${raw.slice(0, 60)}" is neither an aggregate nor a GROUP BY column. SQL wouldn't allow it either.` };
       }
     }
     if (aggregations.length === 0) {
-      return { error: "A GROUP BY with no aggregate (SUM/AVG/COUNT/…) is just a de-duplication — use SELECT DISTINCT instead." };
+      return { error: "A GROUP BY with no aggregate (SUM/AVG/COUNT/…) is just a de-duplication, use SELECT DISTINCT instead." };
     }
     const steps: ParsedStepSpec[] = [];
     if (joinStep) steps.push(joinStep);
@@ -547,7 +547,7 @@ export function parseSqlToSteps(sql: string, resolveDatasetId?: JoinDatasetResol
         continue;
       }
       if (raw.includes("(")) {
-        return { error: "A function-call expression in SELECT has no visual-step equivalent — run as a preview instead." };
+        return { error: "A function-call expression in SELECT has no visual-step equivalent, run as a preview instead." };
       }
       const aliasM = raw.match(/^(.+?)\s+AS\s+(.+)$/i);
       if (aliasM) {
@@ -600,7 +600,7 @@ export function parseSqlToSteps(sql: string, resolveDatasetId?: JoinDatasetResol
   }
 
   if (steps.length === 0) {
-    return { error: "This query has nothing to convert — no join, filter, sort, column selection, DISTINCT, or rename." };
+    return { error: "This query has nothing to convert. No join, filter, sort, column selection, DISTINCT, or rename." };
   }
   return { steps };
 }

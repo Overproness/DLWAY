@@ -75,7 +75,7 @@ export function createHookEngine(options: HookEngineOptions): HookEngine {
       }
 
       case "run_diagnostic":
-        options.notify(`Diagnostics requested for ${action.path ?? extractRelevantString(input) ?? "the active file"} — see the Problems panel.`, "info");
+        options.notify(`Diagnostics requested for ${action.path ?? extractRelevantString(input) ?? "the active file"}, see the Problems panel.`, "info");
         return { blocked: false };
 
       case "run_python": {

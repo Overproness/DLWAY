@@ -165,7 +165,7 @@ describe.skipIf(!URL_ENV)("the write routes, against a real Postgres", { timeout
     expect(await count()).toBe(1);
   });
 
-  it("lists what was done, newest first, and finds one write by its id — only for the person who made it", async () => {
+  it("lists what was done, newest first, and finds one write by its id. Only for the person who made it", async () => {
     await post(request({ writeId: "find-me" }));
     const list = await writes(new NextRequest("http://localhost/x"), { params: Promise.resolve({ id: "conn-route" }) });
     const { writes: entries } = (await list.json()) as { writes: { writeId: string; status: string }[] };

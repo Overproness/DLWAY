@@ -61,7 +61,7 @@ export function hubDataSnippet(dataset: SnippetDataset, language: "js" | "python
     "",
     `const xs = tf.tensor2d(hubData.map((d) => [${features.map((h) => `+d[${quoteJs(h)}]`).join(", ")}]));`,
     `const ys = tf.tensor1d(hubData.map((d) => +d[${quoteJs(label ?? "")}]));`,
-    "console.log('Dataset shape — xs:', xs.shape, 'ys:', ys.shape);",
+    "console.log('Dataset shape, xs:', xs.shape, 'ys:', ys.shape);",
     "",
   ].join("\n");
 }

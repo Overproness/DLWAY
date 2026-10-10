@@ -78,7 +78,7 @@ function featureHeadersLines(dataset: DatasetLike): string[] {
   }
   return [
     `// The Schema Editor marked ${excluded.length} column(s) as not real training features`,
-    "// (id/timestamp/group/ignore/unresolved) — excluded from featureHeaders below.",
+    "// (id/timestamp/group/ignore/unresolved), excluded from featureHeaders below.",
     `const __mlSchemaExcluded = ${JSON.stringify(excluded)};`,
     "const featureHeaders = dataHeaders.filter((h) => h !== targetHeader && h !== \"split\" && !__mlSchemaExcluded.includes(h));",
   ];
@@ -104,12 +104,12 @@ function datasetPrelude(dataset: DatasetLike, targetIsNumeric: boolean): string[
   );
   lines.push("");
   if (hasSplitColumn) {
-    lines.push('// This dataset already has a "split" column (PrepFlow\'s Dataset Split step) —');
+    lines.push('// This dataset already has a "split" column (PrepFlow\'s Dataset Split step):');
     lines.push("// train on train rows, evaluate on the rest (val+test), instead of re-splitting.");
     lines.push('const trainIdx = hubData.map((r, i) => i).filter((i) => String(hubData[i].split) === "train");');
     lines.push('const testIdx = hubData.map((r, i) => i).filter((i) => String(hubData[i].split) !== "train");');
   } else {
-    lines.push("// No pre-made split column — shuffle-split 80/20 here.");
+    lines.push("// No pre-made split column, shuffle-split 80/20 here.");
     lines.push("const __idx = X_all.map((_, i) => i);");
     lines.push("for (let i = __idx.length - 1; i > 0; i--) {");
     lines.push("  const j = Math.floor(Math.random() * (i + 1));");
@@ -158,12 +158,12 @@ function mixedFeaturePrelude(dataset: DatasetLike, targetIsNumeric: boolean = fa
   );
   lines.push("");
   if (hasSplitColumn) {
-    lines.push('// This dataset already has a "split" column (PrepFlow\'s Dataset Split step) —');
+    lines.push('// This dataset already has a "split" column (PrepFlow\'s Dataset Split step):');
     lines.push("// train on train rows, evaluate on the rest (val+test), instead of re-splitting.");
     lines.push('const trainIdx = hubData.map((r, i) => i).filter((i) => String(hubData[i].split) === "train");');
     lines.push('const testIdx = hubData.map((r, i) => i).filter((i) => String(hubData[i].split) !== "train");');
   } else {
-    lines.push("// No pre-made split column — shuffle-split 80/20 here.");
+    lines.push("// No pre-made split column, shuffle-split 80/20 here.");
     lines.push("const __idx = X_all.map((_, i) => i);");
     lines.push("for (let i = __idx.length - 1; i > 0; i--) {");
     lines.push("  const j = Math.floor(Math.random() * (i + 1));");
@@ -206,7 +206,7 @@ function unsupervisedPrelude(dataset: DatasetLike): string[] {
   lines.push("const hasLabelColumn = allHeaders.length > 1 && !columnIsNumeric[labelIdx];");
   if (nonFeature.length > 0) {
     lines.push(`// The Schema Editor marked ${nonFeature.length} column(s) as not real training features`);
-    lines.push("// (id/timestamp/group/ignore/unresolved) — excluded from clustering below.");
+    lines.push("// (id/timestamp/group/ignore/unresolved), excluded from clustering below.");
     lines.push(`const __mlSchemaExcluded = ${JSON.stringify(nonFeature)};`);
     lines.push(
       "const featureIdxs = allHeaders.map((_, j) => j).filter((j) => columnIsNumeric[j] && !(hasLabelColumn && j === labelIdx) && !__mlSchemaExcluded.includes(allHeaders[j]));",
@@ -226,7 +226,7 @@ function unsupervisedPrelude(dataset: DatasetLike): string[] {
   );
   lines.push("if (hasLabelColumn) {");
   lines.push(
-    '  console.log(`Detected a non-numeric last column ("${allHeaders[labelIdx]}") — reserved for an optional post-hoc comparison, NOT used as a feature.`);',
+    '  console.log(`Detected a non-numeric last column ("${allHeaders[labelIdx]}"), reserved for an optional post-hoc comparison, NOT used as a feature.`);',
   );
   lines.push("}");
   lines.push("");
@@ -243,7 +243,7 @@ function naiveBayesPrelude(dataset: DatasetLike): string[] {
   lines.push("const numericIdxs = featureHeaders.map((_, j) => j).filter((j) => featureIsNumeric[j]);");
   lines.push("if (numericIdxs.length < featureHeaders.length) {");
   lines.push(
-    '  console.log(`Dropping ${featureHeaders.length - numericIdxs.length} non-numeric feature column(s) — encode them via PrepFlow first if you want them included: ${featureHeaders.filter((_, j) => !featureIsNumeric[j]).join(", ")}`);',
+    '  console.log(`Dropping ${featureHeaders.length - numericIdxs.length} non-numeric feature column(s), encode them via PrepFlow first if you want them included: ${featureHeaders.filter((_, j) => !featureIsNumeric[j]).join(", ")}`);',
   );
   lines.push("}");
   lines.push("const nbFeatureHeaders = numericIdxs.map((j) => featureHeaders[j]);");
@@ -545,7 +545,7 @@ function rfVariance(values) {
   return values.reduce((s, v) => s + (v - mean) ** 2, 0) / values.length;
 }
 function rfMean(values) { return values.length ? values.reduce((s, v) => s + v, 0) / values.length : 0; }
-// Regression trees always split on variance reduction regardless of the criterion setting —
+// Regression trees always split on variance reduction regardless of the criterion setting,
 // Gini/entropy are class-impurity measures and don't apply to a continuous target.
 function rfImpurity(labels, mode, criterion) {
   if (mode === "regression") return rfVariance(labels);
@@ -709,7 +709,7 @@ function fitStump(rows, y, weights, featureIdxPool, featureIsNumeric) {
 }
 function stumpPredict(stump, row) {
   const v = row[stump.featureIdx];
-  if (v === null) return 0; // missing value — abstain, contributes nothing to the weighted vote
+  if (v === null) return 0; // missing value, abstain, contributes nothing to the weighted vote
   if (stump.type === "numeric") return (v <= stump.threshold ? 1 : -1) * stump.polarity;
   return (v === stump.category ? 1 : -1) * stump.polarity;
 }
@@ -725,7 +725,7 @@ const KNN_HELPERS = `
 // euclidean/manhattan are just Minkowski distance with p fixed to 2/1; "minkowski" passes the
 // user's own p. Categorical features still contribute a 0/1 HEOM mismatch term regardless of p
 // (0^p = 0, 1^p = 1, so the term is p-invariant). Cosine is handled separately since it isn't a
-// Minkowski distance — categorical match/mismatch is folded into the dot product as a (1,1) vs
+// Minkowski distance, categorical match/mismatch is folded into the dot product as a (1,1) vs
 // (1,0) indicator pair, consistent with HEOM's existing "mismatch term" convention above.
 function knnDistance(a, b, featureIsNumeric, metric, p) {
   if (metric === "cosine") {
@@ -738,7 +738,7 @@ function knnDistance(a, b, featureIsNumeric, metric, p) {
       } else {
         // Symmetric match indicator: a matching category contributes a unit vector aligned in
         // both a and b (dot += 1); a mismatch contributes orthogonal unit vectors (norms grow,
-        // dot doesn't) — keeps knnDistance(a, b) === knnDistance(b, a).
+        // dot doesn't), keeps knnDistance(a, b) === knnDistance(b, a).
         normA += 1; normB += 1;
         if (av === bv) dot += 1;
       }
@@ -990,7 +990,7 @@ function parzenLogDensity(row, X, bandwidth) {
 // dependency-free, small enough to read top to bottom in the generated code (the labs' whole
 // point is that students can follow the math, not just call a black-box .fit()).
 const LINALG_HELPERS = `
-// ── Linear algebra helpers (plain JS — no tensor ops needed at this scale) ──
+// ── Linear algebra helpers (plain JS. No tensor ops needed at this scale) ──
 function addBiasColumn(X) { return X.map((row) => [1, ...row]); }
 function matTranspose(A) { return A[0].map((_, j) => A.map((row) => row[j])); }
 function matMul(A, B) {
@@ -998,7 +998,7 @@ function matMul(A, B) {
   return A.map((row) => Bt.map((col) => row.reduce((s, v, k) => s + v * col[k], 0)));
 }
 function matVec(A, v) { return A.map((row) => row.reduce((s, x, i) => s + x * v[i], 0)); }
-// Gauss-Jordan elimination with partial pivoting — solves A·x = b for x.
+// Gauss-Jordan elimination with partial pivoting, solves A·x = b for x.
 function solveLinearSystem(A, b) {
   const n = A.length;
   const M = A.map((row, i) => [...row, b[i]]);
@@ -1007,7 +1007,7 @@ function solveLinearSystem(A, b) {
     for (let r = col + 1; r < n; r++) if (Math.abs(M[r][col]) > Math.abs(M[pivot][col])) pivot = r;
     [M[col], M[pivot]] = [M[pivot], M[col]];
     const pv = M[col][col];
-    if (Math.abs(pv) < 1e-12) continue; // singular / collinear feature — leave this coefficient at 0
+    if (Math.abs(pv) < 1e-12) continue; // singular / collinear feature, leave this coefficient at 0
     for (let k = col; k <= n; k++) M[col][k] /= pv;
     for (let r = 0; r < n; r++) {
       if (r === col) continue;
@@ -1141,7 +1141,7 @@ function buildLogisticRegressionCode(node: BuilderNodeData, dataset: DatasetLike
   lines.push(...datasetPrelude(dataset, false));
   lines.push("// Binary target (2 distinct values) trains a single classifier, matching the labs'");
   lines.push('// "binary values" requirement. 3+ distinct values automatically switch to training one');
-  lines.push("// binary classifier per class (one-vs-rest) and predicting via argmax — see below.");
+  lines.push("// binary classifier per class (one-vs-rest) and predicting via argmax, see below.");
   lines.push("const classes = Array.from(new Set(y_train));");
   lines.push("if (classes.length < 2) {");
   lines.push('  console.error("Logistic Regression needs a target column with at least 2 distinct values in the training split.");');
@@ -1170,7 +1170,7 @@ function buildLogisticRegressionCode(node: BuilderNodeData, dataset: DatasetLike
   lines.push("  return cost;");
   lines.push("}");
   lines.push("// One gradient-descent step of L1/L2/ElasticNet-regularized logistic regression against a");
-  lines.push("// binary 0/1 label vector — shared by the 2-class path and each one-vs-rest classifier below.");
+  lines.push("// binary 0/1 label vector, shared by the 2-class path and each one-vs-rest classifier below.");
   lines.push("function trainBinaryLogReg(yBinary) {");
   lines.push("  let intercept = 0;");
   lines.push("  let weights = new Array(featureHeaders.length).fill(0);");
@@ -1277,7 +1277,7 @@ function buildLogisticRegressionCode(node: BuilderNodeData, dataset: DatasetLike
   lines.push("} else {");
   lines.push("  // ─── Multi-class (3+ values): one-vs-rest ─────────────────────────────────────────");
   lines.push("  // Train one binary classifier per class (class k vs. everything else), predict via");
-  lines.push("  // argmax of P(y=k) across classes — the standard multi-class extension of binary");
+  lines.push("  // argmax of P(y=k) across classes. The standard multi-class extension of binary");
   lines.push("  // logistic regression.");
   lines.push('  console.log(`Training ${classes.length} one-vs-rest binary classifiers`);');
   lines.push("  const modelsByClass = classes.map((cls) => {");
@@ -1364,7 +1364,7 @@ function buildDecisionTreeCode(node: BuilderNodeData, dataset: DatasetLike): str
   lines.push("");
 
   if (pruningOn) {
-    lines.push("// Carve a pruning-validation split out of the training rows (C4.5 reduced-error pruning) —");
+    lines.push("// Carve a pruning-validation split out of the training rows (C4.5 reduced-error pruning):");
     lines.push("// the held-out test set stays untouched by this, it's purely for deciding which subtrees to collapse.");
     lines.push("const __prIdx = X_train.map((_, i) => i);");
     lines.push("for (let i = __prIdx.length - 1; i > 0; i--) {");
@@ -1442,7 +1442,7 @@ function buildRandomForestCode(node: BuilderNodeData, dataset: DatasetLike): str
   lines.push("// ─── Random Forest (from scratch) ────────────────────────────────────────────");
   lines.push("// Auto-generated by Model Builder. Edit the graph in Model Builder to regenerate.");
   lines.push(`// Dataset: ${dataset.name}`);
-  lines.push(`// Task: ${taskType} — bagged decision trees, random feature subset per split, ${taskType === "regression" ? "averaging" : "majority vote"}`);
+  lines.push(`// Task: ${taskType}, bagged decision trees, random feature subset per split, ${taskType === "regression" ? "averaging" : "majority vote"}`);
   lines.push("");
   lines.push(...mixedFeaturePrelude(dataset, taskType === "regression"));
   if (taskType === "classification") {
@@ -1459,7 +1459,7 @@ function buildRandomForestCode(node: BuilderNodeData, dataset: DatasetLike): str
   lines.push(`const MAX_DEPTH = ${maxDepth};`);
   lines.push(`const MIN_SAMPLES_SPLIT = ${minSamplesSplit};`);
   lines.push(`const MAX_FEATURES_MODE = ${JSON.stringify(maxFeaturesMode)};`);
-  lines.push(`const CRITERION = ${JSON.stringify(criterion)}; // classification only — regression always splits on variance reduction`);
+  lines.push(`const CRITERION = ${JSON.stringify(criterion)}; // classification only, regression always splits on variance reduction`);
   lines.push("const featureIdxPool = featureHeaders.map((_, i) => i);");
   lines.push(
     "const maxFeatures = MAX_FEATURES_MODE === \"sqrt\" ? Math.max(1, Math.round(Math.sqrt(featureHeaders.length))) : MAX_FEATURES_MODE === \"log2\" ? Math.max(1, Math.round(Math.log2(featureHeaders.length + 1))) : featureHeaders.length;",
@@ -1589,12 +1589,12 @@ function buildAdaBoostCode(node: BuilderNodeData, dataset: DatasetLike): string 
   lines.push("// ─── AdaBoost.M1 (from scratch) ─────────────────────────────────────────────");
   lines.push("// Auto-generated by Model Builder. Edit the graph in Model Builder to regenerate.");
   lines.push(`// Dataset: ${dataset.name}`);
-  lines.push("// Binary classification only — a weighted ensemble of decision stumps, each trained to");
+  lines.push("// Binary classification only, a weighted ensemble of decision stumps, each trained to");
   lines.push("// beat chance on the CURRENT example weights, with misclassified examples reweighted upward.");
   lines.push("");
   lines.push(...mixedFeaturePrelude(dataset));
   lines.push("// The two distinct target values in the TRAIN split become class -1 (first seen) and");
-  lines.push('// class +1 — matches AdaBoost\'s textbook {-1, +1} label convention.');
+  lines.push('// class +1, matches AdaBoost\'s textbook {-1, +1} label convention.');
   lines.push("const classes = Array.from(new Set(y_train)).slice(0, 2);");
   lines.push("if (classes.length < 2) {");
   lines.push('  console.error("AdaBoost needs a target column with 2 distinct values in the training split.");');
@@ -1692,7 +1692,7 @@ function buildKNNCode(node: BuilderNodeData, dataset: DatasetLike): string {
   lines.push("// ─── K-Nearest Neighbors (from scratch) ──────────────────────────────────────");
   lines.push("// Auto-generated by Model Builder. Edit the graph in Model Builder to regenerate.");
   lines.push(`// Dataset: ${dataset.name}`);
-  lines.push("// Lazy learner — no training step, just distance lookups against the training set at");
+  lines.push("// Lazy learner, no training step, just distance lookups against the training set at");
   lines.push("// query time. Scale numeric features first (PrepFlow's Z-score/Min-Max step) for best results.");
   lines.push("");
   lines.push(...mixedFeaturePrelude(dataset));
@@ -1755,7 +1755,7 @@ function buildKMeansCode(node: BuilderNodeData, dataset: DatasetLike): string {
   lines.push("// ─── K-Means Clustering (from scratch) ───────────────────────────────────────");
   lines.push("// Auto-generated by Model Builder. Edit the graph in Model Builder to regenerate.");
   lines.push(`// Dataset: ${dataset.name}`);
-  lines.push("// Unsupervised — no target column. Clusters on every auto-detected numeric column.");
+  lines.push("// Unsupervised, no target column. Clusters on every auto-detected numeric column.");
   lines.push("");
   lines.push(...unsupervisedPrelude(dataset));
   lines.push(KMEANS_HELPERS);
@@ -1796,7 +1796,7 @@ function buildKMeansCode(node: BuilderNodeData, dataset: DatasetLike): string {
   lines.push('  console.log(`Overall purity: ${((correct / X.length) * 100).toFixed(2)}%`);');
   lines.push("}");
   lines.push("");
-  lines.push('console.log(""); console.log("── Elbow Curve (inertia vs K, single run each — use to help choose K) ──");');
+  lines.push('console.log(""); console.log("── Elbow Curve (inertia vs K, single run each, use to help choose K) ──");');
   lines.push("const elbowMaxK = Math.min(10, X.length);");
   lines.push("const elbowCurve = [];");
   lines.push("for (let kk = 1; kk <= elbowMaxK; kk++) {");
@@ -1830,7 +1830,7 @@ function buildNaiveBayesCode(node: BuilderNodeData, dataset: DatasetLike): strin
   lines.push("// ─── Naive Bayes (from scratch) ──────────────────────────────────────────────");
   lines.push("// Auto-generated by Model Builder. Edit the graph in Model Builder to regenerate.");
   lines.push(`// Dataset: ${dataset.name}`);
-  lines.push(`// Variant: ${variant} — computed in log-space${variant !== "gaussian" ? ` with Laplace smoothing α=${alpha}` : ""}`);
+  lines.push(`// Variant: ${variant}, computed in log-space${variant !== "gaussian" ? ` with Laplace smoothing α=${alpha}` : ""}`);
   lines.push("");
   lines.push(...naiveBayesPrelude(dataset));
   lines.push("const classes = Array.from(new Set(y_train));");
@@ -1901,10 +1901,10 @@ function buildSVMCode(node: BuilderNodeData, dataset: DatasetLike): string {
   lines.push(`// Dataset: ${dataset.name}`);
   lines.push(
     kernel === "linear"
-      ? "// Linear kernel — soft-margin hinge loss + full-batch gradient descent (primal form)."
-      : `// ${kernel === "rbf" ? "RBF" : "Polynomial"} kernel — dual (kernel-matrix) soft-margin SVM trained via projected`,
+      ? "// Linear kernel, soft-margin hinge loss + full-batch gradient descent (primal form)."
+      : `// ${kernel === "rbf" ? "RBF" : "Polynomial"} kernel, dual (kernel-matrix) soft-margin SVM trained via projected`,
   );
-  if (kernel !== "linear") lines.push("// gradient ascent on the dual objective. O(n²) — slow above a few thousand rows.");
+  if (kernel !== "linear") lines.push("// gradient ascent on the dual objective. O(n²), slow above a few thousand rows.");
   lines.push("// 2-class targets train a single classifier; 3+ classes automatically train one binary");
   lines.push("// classifier per class (one-vs-rest) and predict via argmax of the decision score.");
   lines.push("");
@@ -1929,7 +1929,7 @@ function buildSVMCode(node: BuilderNodeData, dataset: DatasetLike): string {
 
   if (kernel === "linear") {
     lines.push("// One full-batch gradient-descent run of soft-margin linear SVM against a signed");
-    lines.push("// (+1/-1) label vector — shared by the 2-class path and each one-vs-rest classifier below.");
+    lines.push("// (+1/-1) label vector, shared by the 2-class path and each one-vs-rest classifier below.");
     lines.push("function trainLinearSVM(ySigned) {");
     lines.push("  let weights = new Array(dims).fill(0);");
     lines.push("  let bias = 0;");
@@ -1964,7 +1964,7 @@ function buildSVMCode(node: BuilderNodeData, dataset: DatasetLike): string {
     lines.push("  return { weights, bias, lossHistory, supportVectorCount, predictScore };");
     lines.push("}");
   } else {
-    lines.push("// Kernel function — 'linear' isn't reachable here (that's the primal path above); RBF");
+    lines.push("// Kernel function, 'linear' isn't reachable here (that's the primal path above); RBF");
     lines.push("// (Gaussian) and polynomial are the two kernels available for the dual formulation.");
     lines.push("function kernelFn(a, b) {");
     lines.push("  if (KERNEL === \"rbf\") {");
@@ -1977,7 +1977,7 @@ function buildSVMCode(node: BuilderNodeData, dataset: DatasetLike): string {
     lines.push("  return Math.pow(GAMMA * dot + 1, DEGREE);");
     lines.push("}");
     lines.push("console.log(`Computing ${m}×${m} kernel matrix (${KERNEL})…`);");
-    lines.push("if (m > 2000) console.warn(`Kernel SVM is O(n²) — ${m} rows may be slow in-browser. Consider sampling the dataset first.`);");
+    lines.push("if (m > 2000) console.warn(`Kernel SVM is O(n²): ${m} rows may be slow in-browser. Consider sampling the dataset first.`);");
     lines.push("const K = new Array(m);");
     lines.push("for (let i = 0; i < m; i++) {");
     lines.push("  K[i] = new Array(m);");
@@ -1988,7 +1988,7 @@ function buildSVMCode(node: BuilderNodeData, dataset: DatasetLike): string {
     lines.push("// subject to 0 <= alpha_i <= C, via projected gradient ascent (simpler to implement");
     lines.push("// correctly than full SMO; slower to converge, fine for this in-browser teaching tool).");
     lines.push("// C is derived from LAMBDA the same way the primal path's regularization strength scales");
-    lines.push("// the margin — larger LAMBDA -> smaller C -> a wider, more regularized margin.");
+    lines.push("// the margin, larger LAMBDA -> smaller C -> a wider, more regularized margin.");
     lines.push("const C = 1 / Math.max(LAMBDA, 1e-8);");
     lines.push("function trainKernelSVM(ySigned) {");
     lines.push("  let alpha = new Array(m).fill(0);");
@@ -2008,7 +2008,7 @@ function buildSVMCode(node: BuilderNodeData, dataset: DatasetLike): string {
     lines.push("    }");
     lines.push("  }");
     lines.push("  const supportVectorIdxs = alpha.map((a, i) => (a > 1e-6 ? i : -1)).filter((i) => i >= 0);");
-    lines.push("  // Bias from the average margin over free support vectors (0 < alpha < C) — the");
+    lines.push("  // Bias from the average margin over free support vectors (0 < alpha < C). The");
     lines.push("  // standard SMO-style bias estimate; falls back to all support vectors if none are free.");
     lines.push("  const freeIdxs = supportVectorIdxs.filter((i) => alpha[i] < C - 1e-6);");
     lines.push("  const biasIdxs = freeIdxs.length ? freeIdxs : supportVectorIdxs;");
@@ -2145,7 +2145,7 @@ function buildDensityEstimationCode(node: BuilderNodeData, dataset: DatasetLike)
   lines.push("// Auto-generated by Model Builder. Edit the graph in Model Builder to regenerate.");
   lines.push(`// Dataset: ${dataset.name}`);
   lines.push(`// Method: ${method === "parzen" ? "Parzen window (Gaussian KDE)" : "Gaussian fit (per-feature, assumes independence)"}`);
-  lines.push("// Unsupervised — fits a density model over ALL rows (anomalies are assumed rare, per the");
+  lines.push("// Unsupervised, fits a density model over ALL rows (anomalies are assumed rare, per the");
   lines.push("// standard anomaly-detection convention), then flags the lowest-density tail as anomalies.");
   lines.push("");
   lines.push(...unsupervisedPrelude(dataset));
@@ -2190,7 +2190,7 @@ function buildDensityEstimationCode(node: BuilderNodeData, dataset: DatasetLike)
   lines.push("}");
   lines.push("");
   lines.push("if (hasLabelColumn) {");
-  lines.push("  // Post-hoc check only — the minority label value is treated as \"the anomaly class\"");
+  lines.push("  // Post-hoc check only. The minority label value is treated as \"the anomaly class\"");
   lines.push("  // purely for this comparison; it was never used to fit the density model itself.");
   lines.push("  const labelCounts = {};");
   lines.push("  trueLabels.forEach((l) => { labelCounts[l] = (labelCounts[l] || 0) + 1; });");
@@ -2268,7 +2268,7 @@ export function generateClassicalCode(
     configuredTargets.length > 1
       ? [
           `// Note: ${configuredTargets.length} target columns are configured (${configuredTargets.join(", ")}),`,
-          `// but classical ML algorithms only support one target — using "${configuredTargets[0]}". For a`,
+          `// but classical ML algorithms only support one target, using "${configuredTargets[0]}". For a`,
           "// true multi-target model with a separate loss per target, remove this classical ML node and",
           "// add one Output node per target instead (Model Builder switches to a neural-net multi-output",
           "// model automatically with 2+ configured Output nodes).",
@@ -2298,7 +2298,7 @@ export function generateClassicalCode(
       case "density_estimation":
         return buildDensityEstimationCode(node, effectiveDataset);
       default:
-        return `// ${node.type} — classical ML codegen not implemented yet.`;
+        return `// ${node.type}, classical ML codegen not implemented yet.`;
     }
   })();
 

@@ -127,7 +127,7 @@ export const refreshHuggingFaceAdapter: OperationAdapter<RefreshHuggingFaceAdapt
         if (token) {
           return fail(
             infoResponse.status === 401
-              ? `Hugging Face doesn't accept the token saved in this browser for ${where} — it may be wrong or have expired. Save a new one in Data Hub (Add data → Hugging Face). If you are sure it is current, check the dataset's name: the Hub answers 401 for a name that doesn't exist when the login it was given isn't accepted.`
+              ? `Hugging Face doesn't accept the token saved in this browser for ${where}, it may be wrong or have expired. Save a new one in Data Hub (Add data → Hugging Face). If you are sure it is current, check the dataset's name: the Hub answers 401 for a name that doesn't exist when the login it was given isn't accepted.`
               : `${where} wasn't found, or the saved token can't read it. Check the name, and that the account that owns the token has access to the dataset.`,
           );
         }
@@ -158,8 +158,8 @@ export const refreshHuggingFaceAdapter: OperationAdapter<RefreshHuggingFaceAdapt
       if (response.status === 401 || response.status === 403) {
         return fail(
           token
-            ? `Hugging Face won't give out ${chosen.name} to the saved token — ${source} is gated. Open the dataset on huggingface.co with the account that owns the token and accept its terms.`
-            : `Hugging Face won't give out ${chosen.name} without a login — ${source} is gated. Turn on “Use my Hugging Face token” in this step's settings (and accept the dataset's terms on huggingface.co first).`,
+            ? `Hugging Face won't give out ${chosen.name} to the saved token: ${source} is gated. Open the dataset on huggingface.co with the account that owns the token and accept its terms.`
+            : `Hugging Face won't give out ${chosen.name} without a login: ${source} is gated. Turn on “Use my Hugging Face token” in this step's settings (and accept the dataset's terms on huggingface.co first).`,
         );
       }
       if (!response.ok) return fail(`Hugging Face answered ${response.status} ${response.statusText} for ${chosen.name}.`.trim());

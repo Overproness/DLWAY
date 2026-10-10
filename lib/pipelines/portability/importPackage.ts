@@ -271,7 +271,7 @@ export async function importPipelinePackage(
   if (!result.ok) return fail(`${result.message} The package's datasets, models and workflows were already added to the project.`);
 
   const notes = [...result.report.notes];
-  for (const skipped of info.notIncluded) notes.push(`Not in the package: ${skipped.assetType} "${skipped.name}" — ${skipped.reason}.`);
+  for (const skipped of info.notIncluded) notes.push(`Not in the package: ${skipped.assetType} "${skipped.name}": ${skipped.reason}.`);
   return {
     ok: true,
     report: { ...result.report, notes, datasets: datasetNames, models: modelNames, workflows: workflowNames, fitted: fittedNames, recipes: recipeNames, notIncluded: info.notIncluded, bytes },

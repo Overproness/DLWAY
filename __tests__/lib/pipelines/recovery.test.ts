@@ -72,7 +72,7 @@ describe("lib/pipelines/runtime/recovery.ts", () => {
     expect((await getRun("run-1"))?.status).toBe("interrupted");
   });
 
-  it("is idempotent — running it twice on an already-recovered run is a no-op", async () => {
+  it("is idempotent, running it twice on an already-recovered run is a no-op", async () => {
     await createRun(makeRun({ status: "running" }), [makeNodeRun("run-1", "n1", { status: "running" })]);
     await recoverInterruptedRuns("proj-1");
     await recoverInterruptedRuns("proj-1");

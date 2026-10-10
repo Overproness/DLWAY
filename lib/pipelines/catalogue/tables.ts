@@ -67,7 +67,7 @@ export function assessFreshness(input: { now: number; hasData: boolean; lastRefr
     return { state: "failed", detail: `The latest refresh failed; the data is from ${ago(age)}.` };
   }
   if (gapMs !== null) {
-    return age > 2 * gapMs ? { state: "stale", detail: `Refreshed ${ago(age)} — more than two scheduled runs ago.` } : { state: "fresh", detail: `Refreshed ${ago(age)}.` };
+    return age > 2 * gapMs ? { state: "stale", detail: `Refreshed ${ago(age)}, more than two scheduled runs ago.` } : { state: "fresh", detail: `Refreshed ${ago(age)}.` };
   }
   return { state: "ok", detail: `Refreshed ${ago(age)}.` };
 }

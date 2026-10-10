@@ -132,7 +132,7 @@ export const EditorPane = memo(function EditorPane(props: EditorPaneProps) {
                         event.stopPropagation();
                         tabActions.close(tab);
                       }}
-                      title={unsaved ? "Unsaved changes — close" : "Close"}
+                      title={unsaved ? "Unsaved changes, close" : "Close"}
                       aria-label={`Close ${baseName(tab)}${unsaved ? ", unsaved" : ""}`}
                       className="group/close grid h-5 w-5 shrink-0 place-items-center rounded-[5px] text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground"
                     >
@@ -222,7 +222,7 @@ export const EditorPane = memo(function EditorPane(props: EditorPaneProps) {
             {(problems.errors > 0 || problems.warnings > 0) && (
               <button type="button" onClick={props.onShowProblems} title="Show the problems" className="flex shrink-0 items-center gap-1.5 rounded-md px-1 py-0.5 transition-colors hover:bg-foreground/[0.05] hover:text-foreground">
                 {problems.errors > 0 && <span className="text-hub-danger">{problems.errors} ✕</span>}
-                {problems.warnings > 0 && <span className="text-hub-warn">{problems.warnings} ⚠</span>}
+                {problems.warnings > 0 && <span className="text-hub-warn">{problems.warnings} warning{problems.warnings === 1 ? "" : "s"}</span>}
               </button>
             )}
             <span className="hidden shrink-0 items-center gap-3 @xl:flex">

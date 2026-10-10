@@ -39,8 +39,8 @@ export const McpServersCard = memo(function McpServersCard({ mcpServers, onAdd, 
       enabled: server.enabled,
       ...(auth.token ? { headers: { [auth.headerName || "Authorization"]: auth.token } } : {}),
     });
-    if (info.status === "connected") toast.success(`Connected to "${server.name}" — ${info.tools.length} tool(s) found.`);
-    else if (info.status === "needs-auth") toast.error(`"${server.name}" needs authorization — add a token below.`);
+    if (info.status === "connected") toast.success(`Connected to "${server.name}": ${info.tools.length} tool(s) found.`);
+    else if (info.status === "needs-auth") toast.error(`"${server.name}" needs authorization, add a token below.`);
     else toast.error(`Could not connect to "${server.name}": ${info.error ?? "unknown error"}`);
   };
 

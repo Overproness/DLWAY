@@ -14,27 +14,27 @@ const team = [
   {
     name: "Muhammad Wasif Shakeel",
     role: "Co-Founder",
-    bg: "Data Science student and full-stack developer with experience in machine learning, web development, and AI-powered applications.",
+    bg: "Data science student and full-stack developer. Works on machine learning and web applications.",
     initials: "MWS"
   },
   {
     name: "Muhammad Muntazar",
     role: "Co-Founder",
-    bg: "Data science student passionate about AI, software engineering, and building accessible developer tools.",
+    bg: "Data science student. Works on software engineering and developer tools.",
     initials: "MM"
   },
 ];
 
 const values = [
-  { icon: Target, label: "Mission-driven" },
-  { icon: Lightbulb, label: "Innovation first" },
-  { icon: Users, label: "Community-centric" },
-  { icon: Globe, label: "Accessible globally" },
+  { icon: Globe, label: "Runs in your browser" },
+  { icon: Target, label: "Your data stays on your machine by default" },
+  { icon: Users, label: "Built by two students" },
+  { icon: Lightbulb, label: "Reads every bug report and idea" },
 ];
 
 const milestones = [
-  { year: "2026", event: "DLWΛY founded with a vision for browser-based ML" },
-  { year: "2026", event: "Expanded the platform with a desktop IDE to unlock the full power of CUDA-accelerated training and inference" },
+  { year: "2026", event: "DLWΛY started as a way to prepare data and train models without setting anything up" },
+  { year: "2026", event: "Added a desktop IDE for CUDA-accelerated training and inference" },
 ];
 
 const About = () => (
@@ -55,14 +55,13 @@ const About = () => (
             </span>
           </div>
           <h1 className="font-display text-5xl md:text-6xl lg:text-7xl font-bold tracking-tight mb-6 leading-[1.1]">
-            Building the future of{" "}
-            <span className="gradient-text">AI development.</span>
+            A machine learning workspace{" "}
+            <span className="gradient-text">in your browser.</span>
           </h1>
           <p className="text-lg md:text-xl text-muted-foreground leading-relaxed max-w-3xl mb-10">
-            We believe experimenting with AI shouldn&apos;t require complex setup, expensive
-            infrastructure, or hours spent configuring tools. DLWΛY makes machine learning
-            workflows accessible directly from the browser while leveraging modern computing
-            resources behind the scenes.
+            DLWΛY is a place to prepare data, build models and ship them without installing
+            anything. Most of the work runs in your browser, on your own computer. For heavier
+            jobs you can connect a Jupyter or Kaggle server yourself.
           </p>
 
           <div className="flex flex-wrap items-center gap-x-10 gap-y-4 mb-10 pb-10 border-b border-border">
@@ -94,7 +93,7 @@ const About = () => (
         >
           <h2 className="text-3xl md:text-4xl font-bold mb-4">The Team</h2>
           <p className="text-muted-foreground max-w-2xl">
-            Two students passionate about AI and software development, building the tools we wish we had.
+            Two data science students building the tools we wanted when we started.
           </p>
         </motion.div>
         <div className="grid md:grid-cols-2 gap-6">
@@ -167,7 +166,7 @@ const About = () => (
           Ready to build with us?
         </h2>
         <p className="text-muted-foreground mb-8">
-          Start building your next model in seconds, free.
+          Start building your next model in seconds.
         </p>
         <div className="flex flex-wrap items-center justify-center gap-4">
           <Link href="/studio">

@@ -87,7 +87,7 @@ describe("approvalProblem", () => {
     expect(confirmationText(orders)).toBe("sales.orders");
     expect(approvalProblem("typed", { kind: "typed", typed: "sales.orders" }, check())).toBeNull();
     expect(approvalProblem("typed", { kind: "typed", typed: "Sales.Orders" }, check())).toMatch(/wasn't typed correctly/);
-    expect(approvalProblem("typed", { kind: "typed", typed: "orders" }, check())).toMatch(/wasn't typed correctly — it is "sales.orders"/);
+    expect(approvalProblem("typed", { kind: "typed", typed: "orders" }, check())).toMatch(/wasn't typed correctly\. It is "sales.orders"/);
     expect(approvalProblem("typed", { kind: "ask" }, check())).toMatch(/wasn't typed correctly/);
   });
 

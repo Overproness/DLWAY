@@ -35,7 +35,7 @@ function fling(start: number, sign = 1): WheelEventLike[] {
   return events;
 }
 
-describe("landing snap scrolling — WheelGesture", () => {
+describe("landing snap scrolling: WheelGesture", () => {
   it("a single mouse-wheel notch moves one section", () => {
     expect(run(new WheelGesture(), [[100, 0]])).toEqual([1]);
   });
@@ -107,7 +107,7 @@ describe("landing snap scrolling — WheelGesture", () => {
   });
 });
 
-describe("landing snap scrolling — snap point math", () => {
+describe("landing snap scrolling, snap point math", () => {
   const points = [0, 100, 200, 300];
 
   it("picks the next point in the direction of travel", () => {

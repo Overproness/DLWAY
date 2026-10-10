@@ -22,7 +22,7 @@ export function NewRowsForm({ config, upstreamDatasetId, update }: { config: New
   return (
     <>
       <p className="text-xs text-muted-foreground">
-        It remembers the exact version of the data it read, so a run that fails or is cancelled doesn&rsquo;t use up those rows — the next run reads them again. If nothing is new, the steps after it
+        It remembers the exact version of the data it read, so a run that fails or is cancelled doesn&rsquo;t use up those rows. The next run reads them again. If nothing is new, the steps after it
         are skipped rather than failed.
       </p>
 
@@ -48,7 +48,7 @@ export function NewRowsForm({ config, upstreamDatasetId, update }: { config: New
         <span>
           Include rows that changed
           <span className="block text-[10px] text-muted-foreground">
-            {keyed ? "A row whose key was already there but whose other values differ is passed on again." : "Needs key columns — without them a changed row is simply a new row."}
+            {keyed ? "A row whose key was already there but whose other values differ is passed on again." : "Needs key columns, without them a changed row is simply a new row."}
           </span>
         </span>
       </label>
@@ -56,7 +56,7 @@ export function NewRowsForm({ config, upstreamDatasetId, update }: { config: New
       <div className="space-y-1 rounded-md border border-border bg-card/55 p-2.5 text-[10px] leading-snug text-muted-foreground">
         <p>
           The first run reads everything, and so does the next one after you change the key columns or the data this step is connected to. Rows that were removed are not passed on. Because a
-          successful run moves the position forward, running the same pipeline again straight away finds nothing new — that includes a parameter sweep.
+          successful run moves the position forward, running the same pipeline again straight away finds nothing new. That includes a parameter sweep.
         </p>
         <button
           type="button"
@@ -65,7 +65,7 @@ export function NewRowsForm({ config, upstreamDatasetId, update }: { config: New
         >
           Read everything again on the next run
         </button>
-        {(config.restartToken ?? 0) > 0 && <span className="ml-2">Requested {config.restartToken} time{config.restartToken === 1 ? "" : "s"} — it takes effect on the next run.</span>}
+        {(config.restartToken ?? 0) > 0 && <span className="ml-2">Requested {config.restartToken} time{config.restartToken === 1 ? "" : "s"}, it takes effect on the next run.</span>}
       </div>
 
       <OutputDatasetSection

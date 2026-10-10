@@ -43,7 +43,7 @@ DLWΛY (typed DLWAY, short for "Deep Learning, Your Way") is a browser-based dev
 - **AI Copilot:** an assistant that can read, write and run code inside your project
 
 ## Browser-based execution
-Python uses Pyodide (a full CPython build compiled to WebAssembly) by default, and local models train using TensorFlow.js with WebGL or WebGPU acceleration. You can explicitly attach a trusted Kaggle or Jupyter server for remote Python compute; remote runs send code—and, when enabled, changed project text files—to that server. JavaScript and TensorFlow.js remain in the browser, while Model Builder lets you choose browser TF.js or native TensorFlow/scikit-learn on the attached kernel.
+Python uses Pyodide (a full CPython build compiled to WebAssembly) by default, and local models train using TensorFlow.js with WebGL or WebGPU acceleration. You can explicitly attach a trusted Kaggle or Jupyter server for remote Python compute; remote runs send code, and, when enabled, changed project text files, to that server. JavaScript and TensorFlow.js remain in the browser, while Model Builder lets you choose browser TF.js or native TensorFlow/scikit-learn on the attached kernel.
 
 ## Private by default
 Datasets, code and trained models are stored on your own device. Nothing is uploaded unless you choose to import from a hub, connect a database, attach a remote kernel, or call an AI provider. See [Privacy and storage](/docs/privacy-and-storage).
@@ -442,7 +442,7 @@ Parsing, SQL, data preparation, in-browser training and charting all run locally
 - **AI features:** the text sent to the AI provider you configure
 
 ## Your account
-Signing in stores your profile and plan. It does not store your datasets.
+Signing in stores your profile. It does not store your datasets.
 
 See [Settings and account](/docs/settings-and-account) for every preference, and [Troubleshooting](/docs/troubleshooting) if something does not behave as described.`,
       },

@@ -137,7 +137,7 @@ export function TransformRibbon({ onAddStep, right }: { onAddStep: (transformId:
                       key={t.id}
                       type="button"
                       onClick={() => onAddStep(t.id, defaultParams(t.id))}
-                      title={t.description ? `${t.name} — ${t.description}` : t.name}
+                      title={t.description ? `${t.name}: ${t.description}` : t.name}
                       className="group flex w-[68px] flex-col items-center gap-1 rounded-md px-1 py-1.5 text-foreground/85 transition-colors hover:bg-primary/10 hover:text-primary"
                     >
                       <Icon className="h-[18px] w-[18px] text-muted-foreground transition-colors group-hover:text-primary" strokeWidth={1.75} />

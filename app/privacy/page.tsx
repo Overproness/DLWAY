@@ -12,7 +12,7 @@ const sections = [
 
 **Account Information:** When you create an account, we collect your name, email address, and password.
 
-**Usage Data:** We collect information about how you use DLWΛY, including the features you use, the actions you take, and the time, frequency, and duration of your activities.
+**Usage Data:** To find out where people get stuck, DLWΛY records a short list of usage events: which page or Studio module you opened and how long you actively used it, which buttons and links you click (their type and short label, never the contents of your data), errors you run into, and when you send us a bug report or suggestion. We never record your files, datasets, code, prompts, API keys or anything you type into a field. File names, web addresses, email addresses and text in quotation marks are removed from error messages before they leave your browser.
 
 **Device Information:** We collect information about the device you use to access DLWΛY, including the hardware model, operating system and version, and browser type.
 
@@ -31,7 +31,7 @@ const sections = [
 
 **Communications:** To send you technical notices, updates, security alerts, and support messages. With your consent, we may also send promotional communications.
 
-**Analytics:** To monitor and analyze trends, usage, and activities in connection with DLWΛY.
+**Analytics:** To see which parts of DLWΛY are used, where errors happen and which steps trip people up, so we know what to fix first. Usage events are tied to a random identifier kept in your browser, not to your name or email address, and we do not build profiles of individual people.
 
 **Security:** To detect, investigate, and prevent fraudulent transactions and other illegal activities and protect the rights and property of DLWΛY and others.
 
@@ -42,7 +42,7 @@ const sections = [
     title: "Data Sharing",
     content: `We do not sell, rent, or trade your personal information to third parties for their marketing purposes.
 
-**Service Providers:** We may share your information with third-party vendors and service providers that perform services on our behalf, such as hosting, analytics, customer support, and marketing. These providers are authorized to use your personal information only as necessary to provide these services.
+**Service Providers:** We may share your information with third-party vendors and service providers that perform services on our behalf, such as hosting, customer support and analytics. Usage events pass through our own server to PostHog, our analytics provider, without your IP address or any account details. These providers are authorized to use your personal information only as necessary to provide these services.
 
 **Business Transfers:** If DLWΛY is involved in a merger, acquisition, or sale of all or a portion of its assets, your information may be transferred as part of that transaction.
 
@@ -74,7 +74,7 @@ Despite our safeguards, no method of transmission over the Internet or electroni
 
 **Essential Cookies:** These cookies are necessary for DLWΛY to function and cannot be switched off. They are usually only set in response to actions made by you such as logging in or setting your preferences.
 
-**Analytics Cookies:** We use analytics cookies to understand how visitors interact with DLWΛY. The information collected is aggregated and anonymous.
+**Analytics:** We do not use analytics cookies. Usage analytics keeps a random identifier in your browser's local storage, and nothing is sent when you turn analytics off. You can turn it off at any time in Settings, under Privacy. We also treat the Do Not Track and Global Privacy Control signals from your browser as a request to turn it off, and we do not collect usage events from the accounts our own team uses for testing.
 
 **Preference Cookies:** These cookies allow DLWΛY to remember choices you make (such as your preferred theme, light or dark mode) and provide enhanced, personalized features.
 
@@ -97,7 +97,7 @@ Despite our safeguards, no method of transmission over the Internet or electroni
 
 **Withdrawal of Consent:** Where we process your personal information based on your consent, you have the right to withdraw that consent at any time.
 
-To exercise any of these rights, please contact us at privacy@DLWΛY.dev. We will respond to your request within 30 days.`,
+To exercise any of these rights, please contact us at info@dlway.org. We will respond to your request within 30 days.`,
   },
   {
     id: "contact-us",
@@ -105,10 +105,10 @@ To exercise any of these rights, please contact us at privacy@DLWΛY.dev. We wil
     content: `If you have any questions about this Privacy Policy or our privacy practices, please contact us at:
 
 **DLWΛY Privacy Team**
-Email: privacy@DLWΛY.dev
+Email: info@dlway.org
 Address: DLWΛY, Inc., Remote-first Company
 
-For general support, reach out at support@DLWΛY.dev.
+For general support, reach out at info@dlway.org.
 
 For GDPR-related inquiries (EU residents), please indicate this in your subject line and we will assign a dedicated privacy contact.`,
   },
@@ -154,7 +154,7 @@ export default function Privacy() {
           <div className="max-w-2xl mx-auto px-8 py-12">
             <div className="mb-10">
               <h1 className="text-3xl font-bold mb-2">Privacy Policy</h1>
-              <p className="text-xs text-muted-foreground">Last updated: February 20, 2026</p>
+              <p className="text-xs text-muted-foreground">Last updated: October 10, 2026</p>
             </div>
             <p className="text-sm text-muted-foreground leading-relaxed mb-10">
               At DLWΛY, we take your privacy seriously. This Privacy Policy explains how we collect, use, disclose, and safeguard your information when you use our browser-based AI development environment.

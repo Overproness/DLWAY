@@ -52,7 +52,7 @@ export async function isCodeTrusted(content: CodeContent, trust: CodeTrust | und
   return !!trust && trust.codeHash === (await codeContentHash(content));
 }
 
-export const UNTRUSTED_MESSAGE = "Review this code and trust it in the step's settings before running — it has not been trusted yet, or it changed since it was.";
+export const UNTRUSTED_MESSAGE = "Review this code and trust it in the step's settings before running. It has not been trusted yet, or it changed since it was.";
 
 // ── Local dependencies of a JavaScript script ────────────────────────────────────────────────
 

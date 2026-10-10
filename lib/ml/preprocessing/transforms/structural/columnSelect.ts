@@ -35,7 +35,7 @@ const columnSelect: Transform<Params, State> = {
     const out = params.action === "keep" ? dfSelectColumns(df, columns) : dfDropColumns(df, columns);
     return {
       df: out,
-      diagnostics: [`${params.action === "keep" ? "Kept" : "Removed"} ${columns.length} column(s) — ${out.columns.length} remain`],
+      diagnostics: [`${params.action === "keep" ? "Kept" : "Removed"} ${columns.length} column(s): ${out.columns.length} remain`],
     };
   },
 

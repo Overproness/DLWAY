@@ -43,7 +43,7 @@ describe("compileJoinSql", () => {
     })).toBeNull();
   });
 
-  describe("column-conflict resolution — mirrors join.ts's resolveColumnName exactly", () => {
+  describe("column-conflict resolution, mirrors join.ts's resolveColumnName exactly", () => {
     // Both sides share "id" (the join key itself) and "note" (an unrelated collision) — a
     // realistic shape, since join keys very often share a name across both tables.
     const colliding = {

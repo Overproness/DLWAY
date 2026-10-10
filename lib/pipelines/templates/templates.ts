@@ -83,7 +83,7 @@ export const PIPELINE_TEMPLATES: PipelineTemplate[] = [
     id: "source-refresh-upsert",
     name: "Keep a table up to date from a source",
     description:
-      "Fetches a file from an address on a schedule, merges it into a table by key so a run again never duplicates anything, and checks the table. The source is left for you to set — swap the first step for a Kaggle, Hugging Face or database refresh if the data lives there.",
+      "Fetches a file from an address on a schedule, merges it into a table by key so a run again never duplicates anything, and checks the table. The source is left for you to set, swap the first step for a Kaggle, Hugging Face or database refresh if the data lives there.",
     outline: ["Fetch the source (you choose where from)", "Upsert into a table by key (you choose the key)", "Validate the table"],
     slots: [],
     suggestedName: () => "Refresh a table",
@@ -196,14 +196,14 @@ function placed(spots: Record<string, [number, number]>): Record<string, { x: nu
 async function trainStep(projectId: string, graphId: string): Promise<{ ok: true; step: PipelineNode } | { ok: false; message: string }> {
   const graph = getAsset(graphId, projectId)?.metadata?.graph as { nodes?: unknown[] } | undefined;
   if (!graph || !Array.isArray(graph.nodes) || graph.nodes.length === 0)
-    return { ok: false, message: "That model graph can't be used — it was removed, or it has no layers yet. Build it in Model Builder first." };
+    return { ok: false, message: "That model graph can't be used. It was removed, or it has no layers yet. Build it in Model Builder first." };
   const made = await nodeFromAsset(projectId, "modelGraph", graphId);
-  if (!made) return { ok: false, message: "That model graph can't be used — it may have been removed." };
+  if (!made) return { ok: false, message: "That model graph can't be used. It may have been removed." };
   if (made.operationId !== "ml.trainModelGraph") {
     return {
       ok: false,
       message:
-        "That model graph is built on a classical-ML algorithm. Those are scored rather than trained into a saved model, so this template can't package one — drag the graph onto the canvas instead.",
+        "That model graph is built on a classical-ML algorithm. Those are scored rather than trained into a saved model, so this template can't package one, drag the graph onto the canvas instead.",
     };
   }
   return { ok: true, step: node("train", made.operationId, made.config) };
@@ -225,7 +225,7 @@ export async function buildTemplate(projectId: string, templateId: string, picks
     if (templateId === "cleanup-report") {
       const read = await nodeFromAsset(projectId, "dataSource", picks.data);
       const dashboard = await nodeFromAsset(projectId, "dataSource", picks.dashboard);
-      if (!read || !dashboard) return { ok: false, message: "One of the datasets can't be used — it may have been removed." };
+      if (!read || !dashboard) return { ok: false, message: "One of the datasets can't be used. It may have been removed." };
       const nodes: PipelineNode[] = [node("read", read.operationId, read.config)];
       const edges: PipelineEdge[] = [];
       let previous = { id: "read", port: "output" };
@@ -233,7 +233,7 @@ export async function buildTemplate(projectId: string, templateId: string, picks
       const spots: Record<string, [number, number]> = { read: [0, 0] };
       if (picks.recipe) {
         const recipe = await nodeFromAsset(projectId, "transformRecipe", picks.recipe);
-        if (!recipe) return { ok: false, message: "That recipe can't be used — it may have been removed, or have no readable settings." };
+        if (!recipe) return { ok: false, message: "That recipe can't be used. It may have been removed, or have no readable settings." };
         nodes.push(node("clean", recipe.operationId, recipe.config));
         edges.push(wire(previous.id, previous.port, "clean", "primary"));
         previous = { id: "clean", port: "output" };
@@ -250,7 +250,7 @@ export async function buildTemplate(projectId: string, templateId: string, picks
 
     if (templateId === "retrain-evaluate" || templateId === "train-gate-package") {
       const read = await nodeFromAsset(projectId, "dataSource", picks.data);
-      if (!read) return { ok: false, message: "That dataset can't be used — it may have been removed." };
+      if (!read) return { ok: false, message: "That dataset can't be used. It may have been removed." };
       const train = await trainStep(projectId, picks.graph);
       if (!train.ok) return train;
       const nodes = [
@@ -292,7 +292,7 @@ export async function buildTemplate(projectId: string, templateId: string, picks
 
     if (templateId === "incremental-database") {
       const dashboard = await nodeFromAsset(projectId, "dataSource", picks.dashboard);
-      if (!dashboard) return { ok: false, message: "That dataset can't be used — it may have been removed." };
+      if (!dashboard) return { ok: false, message: "That dataset can't be used. It may have been removed." };
       return {
         ok: true,
         name,
@@ -310,13 +310,13 @@ export async function buildTemplate(projectId: string, templateId: string, picks
 
     if (templateId === "quality-gate") {
       const read = await nodeFromAsset(projectId, "dataSource", picks.data);
-      if (!read) return { ok: false, message: "That dataset can't be used — it may have been removed." };
+      if (!read) return { ok: false, message: "That dataset can't be used. It may have been removed." };
       const nodes: PipelineNode[] = [node("read", read.operationId, read.config), node("check", "data.validateDataset", paletteConfig(projectId, "data.validateDataset"))];
       const edges: PipelineEdge[] = [wire("read", "output", "check", "data")];
       const spots: Record<string, [number, number]> = { read: [0, 0], check: [1, 0] };
       if (picks.dashboard) {
         const dashboard = await nodeFromAsset(projectId, "dataSource", picks.dashboard);
-        if (!dashboard) return { ok: false, message: "That dataset can't be used — it may have been removed." };
+        if (!dashboard) return { ok: false, message: "That dataset can't be used. It may have been removed." };
         nodes.push(node("refresh", "report.refreshDashboard", { ...(paletteConfig(projectId, "report.refreshDashboard") as object), datasetId: picks.dashboard }));
         edges.push(wire("check", "data", "refresh", "data"));
         spots.refresh = [2, 0];
@@ -327,7 +327,7 @@ export async function buildTemplate(projectId: string, templateId: string, picks
     if (templateId === "sql-report") {
       const read = await nodeFromAsset(projectId, "dataSource", picks.data);
       const dashboard = await nodeFromAsset(projectId, "dataSource", picks.dashboard);
-      if (!read || !dashboard) return { ok: false, message: "One of the datasets can't be used — it may have been removed." };
+      if (!read || !dashboard) return { ok: false, message: "One of the datasets can't be used. It may have been removed." };
       return {
         ok: true,
         name,
@@ -343,11 +343,11 @@ export async function buildTemplate(projectId: string, templateId: string, picks
 
     if (templateId === "champion-challenger") {
       const read = await nodeFromAsset(projectId, "dataSource", picks.data);
-      if (!read) return { ok: false, message: "That dataset can't be used — it may have been removed." };
+      if (!read) return { ok: false, message: "That dataset can't be used. It may have been removed." };
       const train = await trainStep(projectId, picks.graph);
       if (!train.ok) return train;
       const champion = await nodeFromAsset(projectId, "modelArtifact", picks.champion);
-      if (!champion) return { ok: false, message: "That model can't be used — it may have been removed." };
+      if (!champion) return { ok: false, message: "That model can't be used. It may have been removed." };
       return {
         ok: true,
         name,
@@ -382,8 +382,8 @@ export async function buildTemplate(projectId: string, templateId: string, picks
       const read = await nodeFromAsset(projectId, "dataSource", picks.data);
       const model = await nodeFromAsset(projectId, "modelArtifact", picks.model);
       const dashboard = await nodeFromAsset(projectId, "dataSource", picks.dashboard);
-      if (!read || !dashboard) return { ok: false, message: "One of the datasets can't be used — it may have been removed." };
-      if (!model) return { ok: false, message: "That model can't be used — it may have been removed." };
+      if (!read || !dashboard) return { ok: false, message: "One of the datasets can't be used. It may have been removed." };
+      if (!model) return { ok: false, message: "That model can't be used. It may have been removed." };
       return {
         ok: true,
         name,
@@ -400,7 +400,7 @@ export async function buildTemplate(projectId: string, templateId: string, picks
 
     if (templateId === "export-cleaned") {
       const read = await nodeFromAsset(projectId, "dataSource", picks.data);
-      if (!read) return { ok: false, message: "That dataset can't be used — it may have been removed." };
+      if (!read) return { ok: false, message: "That dataset can't be used. It may have been removed." };
       const nodes: PipelineNode[] = [node("read", read.operationId, read.config)];
       const edges: PipelineEdge[] = [];
       let previous = { id: "read", port: "output" };
@@ -408,7 +408,7 @@ export async function buildTemplate(projectId: string, templateId: string, picks
       let column = 1;
       if (picks.recipe) {
         const recipe = await nodeFromAsset(projectId, "transformRecipe", picks.recipe);
-        if (!recipe) return { ok: false, message: "That recipe can't be used — it may have been removed, or have no readable settings." };
+        if (!recipe) return { ok: false, message: "That recipe can't be used. It may have been removed, or have no readable settings." };
         nodes.push(node("clean", recipe.operationId, recipe.config));
         edges.push(wire(previous.id, previous.port, "clean", "primary"));
         previous = { id: "clean", port: "output" };
@@ -424,8 +424,8 @@ export async function buildTemplate(projectId: string, templateId: string, picks
     if (templateId === "batch-score") {
       const read = await nodeFromAsset(projectId, "dataSource", picks.data);
       const model = await nodeFromAsset(projectId, "modelArtifact", picks.model);
-      if (!read) return { ok: false, message: "That dataset can't be used — it may have been removed." };
-      if (!model) return { ok: false, message: "That model can't be used — it may have been removed." };
+      if (!read) return { ok: false, message: "That dataset can't be used. It may have been removed." };
+      if (!model) return { ok: false, message: "That model can't be used. It may have been removed." };
       return {
         ok: true,
         name,

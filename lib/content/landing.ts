@@ -126,10 +126,11 @@ export const LANDING_FAQ: { question: string; answer: string }[] = [
     answer:
       "No. DLWAY runs in a current desktop browser. Python runs through Pyodide, which is CPython compiled to WebAssembly, and models train with TensorFlow.js, so there is no environment, driver or package to install.",
   },
-  {
-    question: "Is DLWAY free?",
-    answer: "Yes. Everything in DLWAY is free to use, with no paid plans and no credit card. That may change in the future; if it does, the pricing page will say so. Services you connect, such as an AI provider with your own API key, set their own prices.",
-  },
+  // Switched off with the rest of pricing, until it is decided what to say:
+  // {
+  //   question: "Is DLWAY free?",
+  //   answer: "Yes. Everything in DLWAY is free to use, with no paid plans and no credit card. That may change in the future; if it does, the pricing page will say so. Services you connect, such as an AI provider with your own API key, set their own prices.",
+  // },
   {
     question: "Is my data uploaded to your servers?",
     answer:
