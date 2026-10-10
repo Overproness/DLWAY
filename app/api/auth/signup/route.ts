@@ -9,6 +9,7 @@ import {
 } from "@/app/api/auth/_lib";
 import { logger } from "@/lib/logger";
 import { rateLimit, clientIp } from "@/lib/rate-limit";
+import { posthogLog } from "@/lib/posthog-logs";
 
 export async function POST(req: NextRequest) {
   const start = Date.now();
@@ -94,6 +95,10 @@ export async function POST(req: NextRequest) {
     );
 
     setRefreshCookie(res, refreshToken);
+
+    posthogLog.info("Account signup completed", {
+      signup_method: "password",
+    });
 
     logger.info(
       {

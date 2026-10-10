@@ -42,6 +42,8 @@ export async function compactSession(params: {
   model: string;
   apiKey: string;
   maxTokens: number;
+  /** The conversation that owns this compaction trace. */
+  aiSessionId: string;
   /** Which service answers (and where): the summary is asked of the one the session is using. */
   provider?: CopilotProvider;
   baseUrl?: string;
@@ -74,6 +76,8 @@ export async function compactSession(params: {
       maxTokens: Math.min(params.maxTokens, 4096),
       provider: params.provider,
       baseUrl: params.baseUrl,
+      aiSessionId: params.aiSessionId,
+      aiTraceId: crypto.randomUUID(),
     },
     NOOP_LOOP_CALLBACKS,
     params.signal,

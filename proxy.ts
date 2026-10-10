@@ -31,10 +31,24 @@ const SANDBOX_WORKER_PATHS = ["/pyodide-worker.js", "/js-sandbox-worker.js", "/t
 // React never calls eval() in production, so prod keeps the tighter policy.
 const IS_DEV = process.env.NODE_ENV !== "production";
 
+// posthog-js lazy-loads assets from PostHog subdomains. Derive the CSP source
+// from the configured ingestion host so no PostHog endpoint is hardcoded here.
+const POSTHOG_CSP_SOURCE = (() => {
+  const host = process.env.NEXT_PUBLIC_POSTHOG_HOST;
+  if (!host) return "";
+  try {
+    const url = new URL(host);
+    const labels = url.hostname.split(".");
+    return labels.length >= 2 ? `${url.protocol}//*.${labels.slice(-2).join(".")}` : url.origin;
+  } catch {
+    return "";
+  }
+})();
+
 function buildAppCsp(nonce: string) {
   return [
     "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}' 'wasm-unsafe-eval'${IS_DEV ? " 'unsafe-eval'" : ""} blob: ${JSDELIVR}`,
+    `script-src 'self' 'nonce-${nonce}' 'wasm-unsafe-eval'${IS_DEV ? " 'unsafe-eval'" : ""} blob: ${JSDELIVR}${POSTHOG_CSP_SOURCE ? ` ${POSTHOG_CSP_SOURCE}` : ""}`,
     // Monaco's default loader (@monaco-editor/react) pulls editor.main.css
     // and its codicon webfont from the same jsdelivr CDN as its JS runtime —
     // needs the same allowance here, not just in script-src/worker-src.
