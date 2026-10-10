@@ -3,6 +3,7 @@
 import type { CopilotProvider } from "./providerRoute";
 
 const MODEL_ID_RE = /^claude-[a-zA-Z0-9.\-]+$/;
+const AI_OBSERVABILITY_ID_RE = /^[A-Za-z0-9\-_~.@()!':|]+$/;
 export const MAX_MESSAGES_BYTES = 2 * 1024 * 1024;
 export const MAX_TOOLS = 64;
 const MAX_TOKENS_MIN = 1024;
@@ -22,6 +23,8 @@ export interface AgentProxyRequest {
   thinkingBudgetTokens?: number;
   provider: CopilotProvider;
   baseUrl?: string;
+  aiSessionId?: string;
+  aiTraceId?: string;
 }
 
 const PROVIDERS: CopilotProvider[] = ["anthropic", "anthropic-compatible", "openai-compatible"];
@@ -60,6 +63,12 @@ export function validateAgentProxyRequest(body: unknown): { ok: true; value: Age
   if (!Array.isArray(b.system)) {
     return { ok: false, error: "system must be an array of text blocks" };
   }
+  if (b.aiSessionId !== undefined && (typeof b.aiSessionId !== "string" || !AI_OBSERVABILITY_ID_RE.test(b.aiSessionId))) {
+    return { ok: false, error: "Invalid AI observability session ID" };
+  }
+  if (b.aiTraceId !== undefined && (typeof b.aiTraceId !== "string" || !AI_OBSERVABILITY_ID_RE.test(b.aiTraceId))) {
+    return { ok: false, error: "Invalid AI observability trace ID" };
+  }
   const maxTokens = Math.min(MAX_TOKENS_MAX, Math.max(MAX_TOKENS_MIN, Number(b.maxTokens) || MAX_TOKENS_MIN));
 
   return {
@@ -75,6 +84,8 @@ export function validateAgentProxyRequest(body: unknown): { ok: true; value: Age
       thinkingBudgetTokens: typeof b.thinkingBudgetTokens === "number" ? b.thinkingBudgetTokens : undefined,
       provider,
       baseUrl: b.baseUrl,
+      aiSessionId: b.aiSessionId,
+      aiTraceId: b.aiTraceId,
     },
   };
 }

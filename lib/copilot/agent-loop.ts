@@ -1,3 +1,4 @@
+import posthog from "posthog-js";
 import type { AgentCallbacks, ToolContext, UsageTotals, CostEstimate } from "./types";
 import { copilotAuthHeaders, SIGN_IN_MESSAGE } from "./authHeaders";
 import type { CopilotProvider } from "./providerRoute";
@@ -55,6 +56,8 @@ export async function streamRequest(
     /** Route to another service than Anthropic's own: an Anthropic-compatible endpoint, or (Phase 14, optional) an OpenAI-compatible backend. */
     provider?: CopilotProvider;
     baseUrl?: string;
+    aiSessionId: string;
+    aiTraceId: string;
   },
   callbacks: AgentLoopCallbacks,
   signal: AbortSignal,
@@ -71,6 +74,8 @@ export async function streamRequest(
       maxTokens: req.maxTokens,
       provider: req.provider,
       baseUrl: req.baseUrl,
+      aiSessionId: req.aiSessionId,
+      aiTraceId: req.aiTraceId,
     }),
     signal,
   });
@@ -168,11 +173,17 @@ interface InteractionModeRef {
   current: "plan" | "normal";
 }
 
+interface AIObservabilityContext {
+  sessionId: string;
+  traceId: string;
+}
+
 async function runSingleTool(
   toolUse: { id: string; name: string; input: unknown },
   ctx: ToolContext,
   callbacks: AgentLoopCallbacks,
   interactionMode: InteractionModeRef,
+  observability: AIObservabilityContext,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ): Promise<any> {
   // Scope requestPermission so the UI can correlate an approval prompt back
@@ -182,6 +193,7 @@ async function runSingleTool(
     requestPermission: (req) => ctx.requestPermission({ ...req, toolCallId: toolUse.id }),
   };
 
+  const startedAt = Date.now();
   let execResult;
   try {
     const preHook = await ctx.hooks.runPreTool(toolUse.name, toolUse.input);
@@ -200,6 +212,16 @@ async function runSingleTool(
   } catch (err) {
     execResult = { content: `Tool crashed: ${err instanceof Error ? err.message : String(err)}`, isError: true };
   }
+  posthog.capture("$ai_span", {
+    $ai_trace_id: observability.traceId,
+    $ai_session_id: observability.sessionId,
+    $ai_span_id: crypto.randomUUID(),
+    $ai_span_name: toolUse.name,
+    $ai_input_state: toolUse.input,
+    $ai_output_state: execResult,
+    $ai_latency: (Date.now() - startedAt) / 1000,
+    $ai_is_error: Boolean(execResult.isError),
+  });
   callbacks.onToolCallResult(toolUse.id, execResult);
   return {
     type: "tool_result",
@@ -214,6 +236,7 @@ async function executeToolBatch(
   ctx: ToolContext,
   callbacks: AgentLoopCallbacks,
   interactionMode: InteractionModeRef,
+  observability: AIObservabilityContext,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ): Promise<any[]> {
   if (ctx.abortSignal.aborted) {
@@ -232,11 +255,11 @@ async function executeToolBatch(
   const resultMap = new Map<string, any>();
   await Promise.all(
     readOnly.map(async (t) => {
-      resultMap.set(t.id, await runSingleTool(t, ctx, callbacks, interactionMode));
+      resultMap.set(t.id, await runSingleTool(t, ctx, callbacks, interactionMode, observability));
     }),
   );
   for (const t of rest) {
-    resultMap.set(t.id, await runSingleTool(t, ctx, callbacks, interactionMode));
+    resultMap.set(t.id, await runSingleTool(t, ctx, callbacks, interactionMode, observability));
   }
 
   return toolUses.map((t) => resultMap.get(t.id));
@@ -264,6 +287,8 @@ export interface RunAgentTurnParams {
   /** Phase 14 (optional): route to an OpenAI-compatible backend instead of Anthropic. */
   provider?: CopilotProvider;
   baseUrl?: string;
+  /** Stable identifier for this browser-side conversation. */
+  aiSessionId: string;
 }
 
 export interface RunAgentTurnResult {
@@ -323,6 +348,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<RunAgent
   }
 
   const interactionMode: InteractionModeRef = { current: params.planMode ? "plan" : "normal" };
+  const observability: AIObservabilityContext = { sessionId: params.aiSessionId, traceId: crypto.randomUUID() };
   const initialContent = params.userContentBlocks ?? userInput;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const messages: any[] = [...priorApiMessages, { role: "user", content: initialContent }];
@@ -350,7 +376,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<RunAgent
 
       callbacks.onApiRequest();
       const response = await streamRequest(
-        { apiKey, model, system, messages: requestMessages, tools, maxTokens, provider: params.provider, baseUrl: params.baseUrl },
+        { apiKey, model, system, messages: requestMessages, tools, maxTokens, provider: params.provider, baseUrl: params.baseUrl, aiSessionId: observability.sessionId, aiTraceId: observability.traceId },
         callbacks,
         signal,
       );
@@ -367,7 +393,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<RunAgent
         const toolUses = response.content.filter((b: any) => b.type === "tool_use");
         if (toolUses.length === 0) break;
 
-        const results = await executeToolBatch(toolUses, ctx, callbacks, interactionMode);
+        const results = await executeToolBatch(toolUses, ctx, callbacks, interactionMode, observability);
         messages.push({ role: "user", content: results });
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any

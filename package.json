@@ -98,6 +98,7 @@
     "otplib": "^13.4.1",
     "papaparse": "^5.5.4",
     "pdfjs-dist": "^6.2.108",
+    "posthog-js": "^1.407.2",
     "pg": "^8.22.0",
     "picomatch": "^4.0.5",
     "pino": "^10.3.1",
