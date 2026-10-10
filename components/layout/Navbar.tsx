@@ -77,7 +77,7 @@ export function Navbar() {
       data-open={mobileOpen}
     >
       <nav className="container mx-auto flex h-16 items-center justify-between gap-4 px-6" aria-label="Main">
-        <Link href="/" aria-label="DLWΛY home" className="shrink-0">
+        <Link href="/" aria-label="DLWAY home" className="shrink-0">
           <Logo />
         </Link>
 

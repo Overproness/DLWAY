@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Logo } from "@/components/brand/Logo";
-import { Github, Twitter, Linkedin } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+// import { Github, Twitter, Linkedin } from "lucide-react"; // for the profile links below, once they exist
 import { timeAgo } from "@/lib/timeAgo";
 import version from "@/public/version.json";
 
@@ -25,10 +26,12 @@ const footerLinks = {
   ],
 };
 
-const socialLinks = [
-  { label: "GitHub", href: "https://github.com", icon: Github },
-  { label: "Twitter", href: "https://twitter.com", icon: Twitter },
-  { label: "LinkedIn", href: "https://linkedin.com", icon: Linkedin },
+const socialLinks: { label: string; href: string; icon: LucideIcon }[] = [
+  // These pointed at the front pages of the three sites, not at DLWAY's own profiles. Add the real
+  // profile addresses back here (and in lib/seo.ts as sameAs) once they exist.
+  // { label: "GitHub", href: "https://github.com", icon: Github },
+  // { label: "Twitter", href: "https://twitter.com", icon: Twitter },
+  // { label: "LinkedIn", href: "https://linkedin.com", icon: Linkedin },
 ];
 
 export function Footer() {
@@ -39,7 +42,7 @@ export function Footer() {
           <div className="col-span-2 md:col-span-1">
             <Link
               href="/"
-              aria-label="DLWΛY home"
+              aria-label="DLWAY home"
               className="inline-block mb-4"
             >
               <Logo />
@@ -61,7 +64,7 @@ export function Footer() {
                   href={s.href}
                   target="_blank"
                   rel="noopener noreferrer"
-                  aria-label={`DLWΛY on ${s.label}`}
+                  aria-label={`DLWAY on ${s.label}`}
                   className="h-9 w-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
                 >
                   <s.icon className="h-4 w-4" />
@@ -91,7 +94,7 @@ export function Footer() {
 
         <div className="border-t border-border mt-12 pt-8 flex flex-col md:flex-row items-center justify-between gap-4">
           <p className="text-xs text-muted-foreground">
-            © {new Date().getFullYear()} DLWΛY. All rights reserved.
+            © {new Date().getFullYear()} DLWAY. All rights reserved.
           </p>
           <span className="text-xs text-muted-foreground">
             Version v{version.version} • {version.commit}

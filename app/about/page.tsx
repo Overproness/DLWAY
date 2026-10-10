@@ -1,10 +1,8 @@
-"use client"
 
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { motion } from "framer-motion";
 import Link from "next/link";
 import {
   Target, Lightbulb, Users, Globe, ArrowRight, Sparkles,
@@ -33,7 +31,7 @@ const values = [
 ];
 
 const milestones = [
-  { year: "2026", event: "DLWΛY started as a way to prepare data and train models without setting anything up" },
+  { year: "2026", event: "DLWAY started as a way to prepare data and train models without setting anything up" },
   { year: "2026", event: "Added a desktop IDE for CUDA-accelerated training and inference" },
 ];
 
@@ -44,11 +42,7 @@ const About = () => (
     {/* Hero */}
     <section className="pt-32 pb-16 px-6">
       <div className="container mx-auto max-w-5xl">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6 }}
-        >
+        <div className="animate-in fade-in slide-in-from-bottom-2 duration-500">
           <div className="flex items-center gap-3 mb-6">
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-primary/10 text-primary border border-primary/20">
               <Sparkles className="h-3 w-3" /> Our Story
@@ -59,7 +53,7 @@ const About = () => (
             <span className="gradient-text">in your browser.</span>
           </h1>
           <p className="text-lg md:text-xl text-muted-foreground leading-relaxed max-w-3xl mb-10">
-            DLWΛY is a place to prepare data, build models and ship them without installing
+            DLWAY is a place to prepare data, build models and ship them without installing
             anything. Most of the work runs in your browser, on your own computer. For heavier
             jobs you can connect a Jupyter or Kaggle server yourself.
           </p>
@@ -78,33 +72,24 @@ const About = () => (
               Open Studio <ArrowRight className="h-4 w-4" />
             </Button>
           </Link>
-        </motion.div>
+        </div>
       </div>
     </section>
 
     {/* Team — surfaced early, real founders */}
     <section className="py-20 px-6 bg-muted/30 border-y border-border">
       <div className="container mx-auto max-w-5xl">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
+        <div
           className="mb-12"
         >
           <h2 className="text-3xl md:text-4xl font-bold mb-4">The Team</h2>
           <p className="text-muted-foreground max-w-2xl">
             Two data science students building the tools we wanted when we started.
           </p>
-        </motion.div>
+        </div>
         <div className="grid md:grid-cols-2 gap-6">
-          {team.map((t, i) => (
-            <motion.div
-              key={t.name}
-              initial={{ opacity: 0, y: 20 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true }}
-              transition={{ delay: i * 0.1 }}
-            >
+          {team.map((t) => (
+            <div key={t.name}>
               <Card className="p-7 hover:border-primary/30 transition-colors">
                 <div className="flex items-start gap-4">
                   <div className="h-16 w-16 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
@@ -117,7 +102,7 @@ const About = () => (
                   </div>
                 </div>
               </Card>
-            </motion.div>
+            </div>
           ))}
         </div>
       </div>
@@ -126,23 +111,16 @@ const About = () => (
     {/* Timeline */}
     <section className="py-24 px-6">
       <div className="container mx-auto max-w-3xl">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
+        <div
           className="mb-12"
         >
           <h2 className="text-3xl md:text-4xl font-bold mb-4">Our Journey</h2>
-          <p className="text-muted-foreground">Key milestones in the DLWΛY story.</p>
-        </motion.div>
+          <p className="text-muted-foreground">Key milestones in the DLWAY story.</p>
+        </div>
         <div className="space-y-0">
           {milestones.map((m, i) => (
-            <motion.div
+            <div
               key={i}
-              initial={{ opacity: 0, x: -20 }}
-              whileInView={{ opacity: 1, x: 0 }}
-              viewport={{ once: true }}
-              transition={{ delay: i * 0.1 }}
               className="flex gap-6 pb-8 last:pb-0"
             >
               <div className="flex flex-col items-center">
@@ -153,7 +131,7 @@ const About = () => (
                 <span className="text-xs font-semibold text-primary">{m.year}</span>
                 <p className="text-sm text-foreground mt-1">{m.event}</p>
               </div>
-            </motion.div>
+            </div>
           ))}
         </div>
       </div>

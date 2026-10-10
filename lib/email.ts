@@ -77,9 +77,9 @@ export async function sendPasswordResetEmail(
 ): Promise<void> {
   await send(
     email,
-    "Reset your DLWΛY password",
+    "Reset your DLWAY password",
     `<div style="font-family:Inter,system-ui,sans-serif;max-width:480px;margin:0 auto">
-      <h1 style="font-size:24px;font-weight:700;color:#6c5ce7">DLWΛY</h1>
+      <h1 style="font-size:24px;font-weight:700;color:#6c5ce7">DLWAY</h1>
       <p style="font-size:16px;color:#333;margin-top:24px">
         You requested a password reset. Click the button below to set a new password.
         This link expires in <strong>1 hour</strong>.
@@ -130,9 +130,9 @@ export async function sendTwoFactorCode(
 ): Promise<void> {
   await send(
     email,
-    "Your DLWΛY verification code",
+    "Your DLWAY verification code",
     `<div style="font-family:Inter,system-ui,sans-serif;max-width:480px;margin:0 auto">
-      <h1 style="font-size:24px;font-weight:700;color:#6c5ce7">DLWΛY</h1>
+      <h1 style="font-size:24px;font-weight:700;color:#6c5ce7">DLWAY</h1>
       <p style="font-size:16px;color:#333;margin-top:24px">
         Your verification code is:
       </p>

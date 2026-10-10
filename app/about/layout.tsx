@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { JsonLd } from "@/components/marketing/JsonLd";
 import { breadcrumbs, pageMetadata } from "@/lib/seo";
 
-// The page itself is a client component, which cannot export metadata; this layout carries it.
+// The page metadata and breadcrumbs live in this layout, with the other public pages.
 export const metadata = pageMetadata({
   title: "About DLWAY: the Team and the Mission",
   description:

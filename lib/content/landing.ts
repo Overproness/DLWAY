@@ -58,7 +58,7 @@ export const LANDING_MODULES: LandingModule[] = [
     href: "/docs/research",
     icon: "book",
     summary:
-      "Start from a research paper. DLWΛY reads the PDF, shows you what it found, and generates an editable project with code, runs and figures.",
+      "Start from a research paper. DLWAY reads the PDF, shows you what it found, and generates an editable project with code, runs and figures.",
   },
   {
     name: "Fine-Tune",
@@ -119,7 +119,7 @@ export const LANDING_FAQ: { question: string; answer: string }[] = [
   {
     question: "What is DLWAY?",
     answer:
-      "DLWAY (written DLWΛY, short for Deep Learning, Your Way) is a machine learning and data workspace that runs in your web browser. It brings a code editor, a visual neural network builder, a data hub, data preparation, pipelines, dashboards and model export together in one tab.",
+      "DLWAY (written DLWAY, short for Deep Learning, Your Way) is a machine learning and data workspace that runs in your web browser. It brings a code editor, a visual neural network builder, a data hub, data preparation, pipelines, dashboards and model export together in one tab.",
   },
   {
     question: "Do I need to install anything?",

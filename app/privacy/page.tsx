@@ -1,8 +1,6 @@
-"use client";
-
-import { useState } from "react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
+import { PrivacyToc } from "@/components/marketing/PrivacyToc";
 
 const sections = [
   {
@@ -12,28 +10,28 @@ const sections = [
 
 **Account Information:** When you create an account, we collect your name, email address, and password.
 
-**Usage Data:** To find out where people get stuck, DLWΛY records a short list of usage events: which page or Studio module you opened and how long you actively used it, which buttons and links you click (their type and short label, never the contents of your data), errors you run into, and when you send us a bug report or suggestion. We never record your files, datasets, code, prompts, API keys or anything you type into a field. File names, web addresses, email addresses and text in quotation marks are removed from error messages before they leave your browser.
+**Usage Data:** To find out where people get stuck, DLWAY records a short list of usage events: which page or Studio module you opened and how long you actively used it, which buttons and links you click (their type and short label, never the contents of your data), errors you run into, and when you send us a bug report or suggestion. We never record your files, datasets, code, prompts, API keys or anything you type into a field. File names, web addresses, email addresses and text in quotation marks are removed from error messages before they leave your browser.
 
-**Device Information:** We collect information about the device you use to access DLWΛY, including the hardware model, operating system and version, and browser type.
+**Device Information:** We collect information about the device you use to access DLWAY, including the hardware model, operating system and version, and browser type.
 
-**Code and Project Data:** Files, code, and project data you create or upload in DLWΛY are processed locally in your browser. We do not store your code on our servers unless you explicitly use our cloud save feature.
+**Code and Project Data:** Files, code, and project data you create or upload in DLWAY are processed locally in your browser. We do not store your code on our servers unless you explicitly use our cloud save feature.
 
 **Communications:** If you contact us for support or other inquiries, we collect the content of those communications.`,
   },
   {
     id: "how-we-use",
     title: "How We Use Your Information",
-    content: `We use the information we collect to provide, maintain, and improve DLWΛY, as well as to communicate with you.
+    content: `We use the information we collect to provide, maintain, and improve DLWAY, as well as to communicate with you.
 
-**Service Delivery:** To operate, maintain, and provide the features and functionality of DLWΛY.
+**Service Delivery:** To operate, maintain, and provide the features and functionality of DLWAY.
 
-**Product Improvement:** To understand how users interact with DLWΛY, identify bugs, and improve performance and usability.
+**Product Improvement:** To understand how users interact with DLWAY, identify bugs, and improve performance and usability.
 
 **Communications:** To send you technical notices, updates, security alerts, and support messages. With your consent, we may also send promotional communications.
 
-**Analytics:** To see which parts of DLWΛY are used, where errors happen and which steps trip people up, so we know what to fix first. Usage events are tied to a random identifier kept in your browser, not to your name or email address, and we do not build profiles of individual people.
+**Analytics:** To see which parts of DLWAY are used, where errors happen and which steps trip people up, so we know what to fix first. Usage events are tied to a random identifier kept in your browser, not to your name or email address, and we do not build profiles of individual people.
 
-**Security:** To detect, investigate, and prevent fraudulent transactions and other illegal activities and protect the rights and property of DLWΛY and others.
+**Security:** To detect, investigate, and prevent fraudulent transactions and other illegal activities and protect the rights and property of DLWAY and others.
 
 **Legal Compliance:** To comply with applicable laws and regulations.`,
   },
@@ -44,13 +42,13 @@ const sections = [
 
 **Service Providers:** We may share your information with third-party vendors and service providers that perform services on our behalf, such as hosting, customer support and analytics. Usage events pass through our own server to PostHog, our analytics provider, without your IP address or any account details. These providers are authorized to use your personal information only as necessary to provide these services.
 
-**Business Transfers:** If DLWΛY is involved in a merger, acquisition, or sale of all or a portion of its assets, your information may be transferred as part of that transaction.
+**Business Transfers:** If DLWAY is involved in a merger, acquisition, or sale of all or a portion of its assets, your information may be transferred as part of that transaction.
 
 **Legal Requirements:** We may disclose your information if required to do so by law or in response to valid requests by public authorities (e.g., a court or government agency).
 
 **Protection of Rights:** We may disclose information where we believe it's necessary to investigate, prevent, or take action regarding illegal activities, fraud, or threats to the safety of any person.
 
-**Aggregated Data:** We may share aggregated, non-personally identifiable information publicly and with our partners. For example, we may share information publicly to show trends about the general use of DLWΛY.`,
+**Aggregated Data:** We may share aggregated, non-personally identifiable information publicly and with our partners. For example, we may share information publicly to show trends about the general use of DLWAY.`,
   },
   {
     id: "security",
@@ -61,7 +59,7 @@ const sections = [
 
 **Access Controls:** We restrict access to personal information to employees, contractors, and agents who need that information in order to process it on our behalf.
 
-**Execution choices:** DLWΛY runs Python locally in your browser via Pyodide (WebAssembly) by default. If you explicitly attach remote Jupyter compute, the code you run and any project files you choose to sync are transmitted to that Jupyter provider. Public-server relay mode also transmits the connection credential and execution data through DLWΛY's backend while the request is processed. JavaScript and TensorFlow.js execution remain local unless a feature clearly says otherwise.
+**Execution choices:** DLWAY runs Python locally in your browser via Pyodide (WebAssembly) by default. If you explicitly attach remote Jupyter compute, the code you run and any project files you choose to sync are transmitted to that Jupyter provider. Public-server relay mode also transmits the connection credential and execution data through DLWAY's backend while the request is processed. JavaScript and TensorFlow.js execution remain local unless a feature clearly says otherwise.
 
 **Incident Response:** We have procedures in place to respond to security incidents, including notifying affected users when required by applicable law.
 
@@ -70,13 +68,13 @@ Despite our safeguards, no method of transmission over the Internet or electroni
   {
     id: "cookies",
     title: "Cookies",
-    content: `We use cookies and similar tracking technologies to track activity on DLWΛY and hold certain information.
+    content: `We use cookies and similar tracking technologies to track activity on DLWAY and hold certain information.
 
-**Essential Cookies:** These cookies are necessary for DLWΛY to function and cannot be switched off. They are usually only set in response to actions made by you such as logging in or setting your preferences.
+**Essential Cookies:** These cookies are necessary for DLWAY to function and cannot be switched off. They are usually only set in response to actions made by you such as logging in or setting your preferences.
 
 **Analytics:** We do not use analytics cookies. Usage analytics keeps a random identifier in your browser's local storage, and nothing is sent when you turn analytics off. You can turn it off at any time in Settings, under Privacy. We also treat the Do Not Track and Global Privacy Control signals from your browser as a request to turn it off, and we do not collect usage events from the accounts our own team uses for testing.
 
-**Preference Cookies:** These cookies allow DLWΛY to remember choices you make (such as your preferred theme, light or dark mode) and provide enhanced, personalized features.
+**Preference Cookies:** These cookies allow DLWAY to remember choices you make (such as your preferred theme, light or dark mode) and provide enhanced, personalized features.
 
 **How to Control Cookies:** Most web browsers allow some control of most cookies through the browser settings. To find out more about cookies and how to manage them, visit www.aboutcookies.org.`,
   },
@@ -104,9 +102,9 @@ To exercise any of these rights, please contact us at info@dlway.org. We will re
     title: "Contact Us",
     content: `If you have any questions about this Privacy Policy or our privacy practices, please contact us at:
 
-**DLWΛY Privacy Team**
+**DLWAY Privacy Team**
 Email: info@dlway.org
-Address: DLWΛY, Inc., Remote-first Company
+Address: DLWAY, Inc., Remote-first Company
 
 For general support, reach out at info@dlway.org.
 
@@ -119,13 +117,11 @@ For GDPR-related inquiries (EU residents), please indicate this in your subject 
 
 For significant changes, we will provide more prominent notice, such as an email notification to the address associated with your account.
 
-Your continued use of DLWΛY after the posting of changes constitutes your acceptance of such changes. We encourage you to review this Privacy Policy periodically to stay informed about how we are protecting your information.`,
+Your continued use of DLWAY after the posting of changes constitutes your acceptance of such changes. We encourage you to review this Privacy Policy periodically to stay informed about how we are protecting your information.`,
   },
 ];
 
 export default function Privacy() {
-  const [activeSection, setActiveSection] = useState(sections[0].id);
-
   return (
     <div className="min-h-screen bg-background flex flex-col">
       <Navbar />
@@ -134,18 +130,7 @@ export default function Privacy() {
         <aside className="w-64 shrink-0 border-r border-border sticky top-16 h-[calc(100vh-4rem)] overflow-y-auto hidden lg:block">
           <div className="p-5">
             <p className="text-xs font-semibold uppercase text-muted-foreground tracking-wider mb-4">Contents</p>
-            <nav className="space-y-0.5">
-              {sections.map(s => (
-                <a
-                  key={s.id}
-                  href={`#${s.id}`}
-                  onClick={(e) => { e.preventDefault(); setActiveSection(s.id); document.getElementById(s.id)?.scrollIntoView({ behavior: "smooth", block: "start" }); }}
-                  className={`block px-3 py-2 rounded-md text-xs transition-colors ${activeSection === s.id ? "bg-primary/10 text-primary font-medium" : "text-muted-foreground hover:text-foreground hover:bg-muted/50"}`}
-                >
-                  {s.title}
-                </a>
-              ))}
-            </nav>
+            <PrivacyToc sections={sections.map(({ id, title }) => ({ id, title }))} />
           </div>
         </aside>
 
@@ -157,7 +142,7 @@ export default function Privacy() {
               <p className="text-xs text-muted-foreground">Last updated: October 10, 2026</p>
             </div>
             <p className="text-sm text-muted-foreground leading-relaxed mb-10">
-              At DLWΛY, we take your privacy seriously. This Privacy Policy explains how we collect, use, disclose, and safeguard your information when you use our browser-based AI development environment.
+              At DLWAY, we take your privacy seriously. This Privacy Policy explains how we collect, use, disclose, and safeguard your information when you use our browser-based AI development environment.
             </p>
 
             <div className="space-y-12">
