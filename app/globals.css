@@ -19,7 +19,11 @@
    Brand: iris violet primary, orchid accent, near-black neutrals.
    ------------------------------------------------------------------ */
 
-:root {
+/* `.light-tokens` gives a part of the page the light values whatever the page's own mode is, as
+   `.dark` does the dark ones: an Explorer colour theme (lib/studio/explorerThemes.ts) starts from
+   its scheme's set. */
+:root,
+.light-tokens {
   --background: 0 0% 100%;
   --foreground: 240 10% 9%;
 
@@ -374,6 +378,34 @@
 
   .dark .mb-block {
     background: hsl(var(--mb-hue) 72% 66%);
+  }
+
+  /* An Explorer colour theme (lib/studio/explorerThemes.ts) repaints the Explorer inside a Studio
+     that keeps its own mode: the Explorer's root, and the element its menus open in, carry the
+     theme's tokens and name its scheme. What differs by scheme above follows the theme's here,
+     not the page's — a light theme in a dark Studio, or the other way round. */
+  .explorer-theme {
+    color-scheme: dark;
+    background-color: hsl(var(--background));
+    color: hsl(var(--foreground));
+  }
+
+  .explorer-theme[data-scheme="light"] {
+    color-scheme: light;
+  }
+
+  .explorer-theme[data-scheme="light"] .mb-badge {
+    background: hsl(var(--mb-hue) 70% 50% / 0.12);
+    color: hsl(var(--mb-hue) 64% 36%);
+  }
+
+  .explorer-theme[data-scheme="dark"] .mb-badge {
+    background: hsl(var(--mb-hue) 85% 68% / 0.15);
+    color: hsl(var(--mb-hue) 88% 79%);
+  }
+
+  .explorer-theme[data-scheme] .hub-spotlight {
+    background: radial-gradient(760px 400px at 50% 32%, hsl(var(--primary) / 0.1), transparent 68%);
   }
 
   /* Landing page (design/3d-scroll-prototype). Theme variants use `.dark`

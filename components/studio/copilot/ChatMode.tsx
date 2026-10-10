@@ -8,7 +8,7 @@ import { copilotAuthHeaders, SIGN_IN_MESSAGE } from "@/lib/copilot/authHeaders";
 import { requestOpenView } from "@/lib/studioNavigation";
 import { MicroLabel } from "../builder/ui";
 import { CopyButton } from "../research/kit";
-import { FileBadge } from "../explorer/ui";
+import { FileIcon } from "../explorer/FileIcon";
 import { MarkdownMessage } from "./MarkdownMessage";
 
 interface Message {
@@ -302,7 +302,7 @@ Help the user understand, improve, or extend their code. Format code in markdown
         {readsFile && activeFile ? (
           <>
             <span className="shrink-0">Reads</span>
-            <FileBadge path={activeFile} size={14} />
+            <FileIcon path={activeFile} size={14} />
             <span className="min-w-0 truncate font-mono text-[11px] text-foreground/85" title={activeFile}>
               {activeFile}
             </span>

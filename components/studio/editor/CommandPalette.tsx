@@ -7,7 +7,7 @@ import {
   FileCode, Save, X, Columns2, Terminal, Search, GitBranch,
   /* Puzzle, */ Play, RotateCcw, FileText, AlignLeft, Eye,
   Settings, User, BarChart3, Database, Rocket, Boxes, Moon,
-  Sun, Monitor, Hash, Type, Code, FilePlus, FolderPlus, FolderKanban
+  Sun, Monitor, Hash, Type, Code, FilePlus, FolderPlus, FolderKanban, Palette, Shapes
 } from "lucide-react";
 import { getWorkspace, subscribeWorkspace } from "@/lib/workspace-store";
 
@@ -114,6 +114,8 @@ export function CommandPalette({ open, onOpenChange, editorRef, onAction }: Comm
     { id: "theme.dark", label: "Color Theme: Dark", icon: <Moon className="h-4 w-4" />, group: "Theme", action: () => trigger("theme.dark") },
     { id: "theme.light", label: "Color Theme: Light", icon: <Sun className="h-4 w-4" />, group: "Theme", action: () => trigger("theme.light") },
     { id: "theme.system", label: "Color Theme: System", icon: <Monitor className="h-4 w-4" />, group: "Theme", action: () => trigger("theme.system") },
+    { id: "theme.explorer", label: "Explorer: Color Theme…", description: "Dracula, Nord, GitHub and others, for the editor and the Explorer", icon: <Palette className="h-4 w-4" />, group: "Theme", action: () => trigger("theme.explorer") },
+    { id: "theme.fileIcons", label: "Explorer: File Icon Theme…", description: "Material, Catppuccin, Symbols and the Studio's own", icon: <Shapes className="h-4 w-4" />, group: "Theme", action: () => trigger("theme.fileIcons") },
     // Settings
     { id: "settings.open", label: "Open Settings", icon: <Settings className="h-4 w-4" />, group: "Settings", shortcut: "⌘,", action: () => trigger("settings.open") },
     { id: "account.open", label: "Open Account", icon: <User className="h-4 w-4" />, group: "Settings", action: () => trigger("account.open") },
