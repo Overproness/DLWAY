@@ -81,9 +81,9 @@ const GROUPS: { label: string; sections: Section[] }[] = [
   {
     label: "Account",
     sections: [
-      { id: "profile", label: "Profile", icon: UserRound, summary: "Who is signed in to DLWΛY in this browser.", account: true },
+      { id: "profile", label: "Profile", icon: UserRound, summary: "Who is signed in to DLWAY in this browser.", account: true },
       { id: "security", label: "Security", icon: ShieldCheck, summary: "Two-factor sign-in and your password.", account: true },
-      // { id: "plan", label: "Cost and usage", icon: CreditCard, summary: "What DLWΛY costs, and how much you have used.", account: true }, // Pricing is switched off for now.
+      // { id: "plan", label: "Cost and usage", icon: CreditCard, summary: "What DLWAY costs, and how much you have used.", account: true }, // Pricing is switched off for now.
       { id: "connections", label: "Connected accounts", icon: Link2, summary: "Outside accounts linked to this one.", account: true },
     ],
   },
@@ -97,7 +97,7 @@ const GROUPS: { label: string; sections: Section[] }[] = [
       { id: "notifications", label: "Notifications", icon: Bell, summary: "Alerts for jobs that finish while you are doing something else." },
       { id: "compute", label: "Compute", icon: CloudCog, summary: "Where Python runs: in this browser, or on a Jupyter kernel you attach." },
       { id: "git", label: "Source control", icon: GitBranch, summary: "The identity, token and remote that Studio's git client uses." },
-      { id: "privacy", label: "Privacy", icon: Eye, summary: "What usage information DLWΛY collects, and how to turn it off." },
+      { id: "privacy", label: "Privacy", icon: Eye, summary: "What usage information DLWAY collects, and how to turn it off." },
     ],
   },
   {
@@ -432,7 +432,7 @@ export function SettingsView({
         </nav>
 
         <p className="border-t border-studio-border px-5 py-3 font-mono text-[10.5px] text-muted-foreground/70">
-          DLWΛY v{version.version} · {version.commit}
+          DLWAY v{version.version} · {version.commit}
         </p>
       </aside>
 

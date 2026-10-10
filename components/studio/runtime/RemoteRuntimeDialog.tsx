@@ -124,7 +124,7 @@ export function RemoteRuntimeDialog({ open, onOpenChange }: RemoteRuntimeDialogP
             Compute runtime
           </DialogTitle>
           <DialogDescription className="max-w-[62ch] text-xs leading-relaxed">
-            Run Python in a Jupyter kernel while the project, editor, and outputs stay in DLWΛY. Without a connection, Python continues to use the browser runtime.
+            Run Python in a Jupyter kernel while the project, editor, and outputs stay in DLWAY. Without a connection, Python continues to use the browser runtime.
           </DialogDescription>
         </DialogHeader>
 
@@ -261,12 +261,12 @@ export function RemoteRuntimeDialog({ open, onOpenChange }: RemoteRuntimeDialogP
               </div>
               <div className="grid gap-1 py-3 sm:grid-cols-[100px_1fr] sm:items-center">
                 <span className="text-xs font-semibold">Colab</span>
-                <p className="text-[11px] leading-relaxed text-muted-foreground">Hosted Colab uses Google OAuth/runtime-proxy credentials rather than a pasteable standard token. Use its official VS Code extension today; DLWΛY Desktop is the safe integration target.</p>
+                <p className="text-[11px] leading-relaxed text-muted-foreground">Hosted Colab uses Google OAuth/runtime-proxy credentials rather than a pasteable standard token. Use its official VS Code extension today; DLWAY Desktop is the safe integration target.</p>
               </div>
             </div>
 
             <p className="text-[10px] leading-relaxed text-muted-foreground">
-              The secret is stored only for this browser tab. Relay mode sends it, code, and synced files through DLWΛY&apos;s server in transit. A remote kernel can execute arbitrary code and read its filesystem. Only connect servers you trust.
+              The secret is stored only for this browser tab. Relay mode sends it, code, and synced files through DLWAY&apos;s server in transit. A remote kernel can execute arbitrary code and read its filesystem. Only connect servers you trust.
             </p>
           </div>
         )}

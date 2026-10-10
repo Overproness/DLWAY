@@ -57,15 +57,15 @@ Open **Deployment**, type feature values into the playground and run inference. 
     category: "Getting Started",
     difficulty: "Beginner",
     time: "30 min",
-    description: "Learn to build, train, and evaluate a simple feedforward neural network from scratch using PyTorch in DLWΛY.",
+    description: "Learn to build, train, and evaluate a simple feedforward neural network from scratch using PyTorch in DLWAY.",
     content: `In this tutorial, you'll build a neural network that classifies handwritten digits from the MNIST dataset.
 
 ## Prerequisites
 - Basic Python knowledge
-- A DLWΛY account
+- A DLWAY account
 - A Jupyter or Kaggle kernel attached under **Settings → Compute**. PyTorch runs there; the in-browser Python runtime covers NumPy, pandas and scikit-learn
 
-## Step 1: Open DLWΛY
+## Step 1: Open DLWAY
 Open the Studio, create a project, and open the Explorer. Create a Python file for the model.
 
 ## Step 2: Define the Model
@@ -122,12 +122,12 @@ Run the model on the test set and see your accuracy, typically 98%+ after 10 epo
   },
   {
     slug: "pytorch-intro",
-    title: "Intro to PyTorch in DLWΛY",
+    title: "Intro to PyTorch in DLWAY",
     category: "Getting Started",
     difficulty: "Beginner",
     time: "20 min",
-    description: "Get familiar with tensors, autograd and layers in PyTorch, running on a kernel attached to DLWΛY.",
-    content: `PyTorch runs on a Jupyter or Kaggle kernel that you attach to DLWΛY under **Settings → Compute**; the in-browser Python runtime is for NumPy, pandas and scikit-learn work. With a kernel attached, this tutorial walks you through the basics.
+    description: "Get familiar with tensors, autograd and layers in PyTorch, running on a kernel attached to DLWAY.",
+    content: `PyTorch runs on a Jupyter or Kaggle kernel that you attach to DLWAY under **Settings → Compute**; the in-browser Python runtime is for NumPy, pandas and scikit-learn work. With a kernel attached, this tutorial walks you through the basics.
 
 ## Tensors
 
@@ -286,7 +286,7 @@ from transformers import BertTokenizer, BertForSequenceClassification
 tokenizer = BertTokenizer.from_pretrained('bert-base-uncased')
 model = BertForSequenceClassification.from_pretrained('bert-base-uncased', num_labels=2)
 
-text = "DLWΛY is amazing!"
+text = "DLWAY is amazing!"
 inputs = tokenizer(text, return_tensors='pt', truncation=True, max_length=128)
 outputs = model(**inputs)
 logits = outputs.logits

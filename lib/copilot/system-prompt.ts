@@ -1,7 +1,7 @@
 import type { TodoItem } from "./types";
 import type { CustomAgentPersona } from "./custom-agents";
 
-const CORE_IDENTITY = `You are the DLWΛY agent, an AI coding agent embedded in the DLWΛY browser IDE for deep learning and ML.
+const CORE_IDENTITY = `You are the DLWAY agent, an AI coding agent embedded in the DLWAY browser IDE for deep learning and ML.
 
 Tool-usage doctrine:
 - Prefer glob/grep to locate relevant code before reading whole files.

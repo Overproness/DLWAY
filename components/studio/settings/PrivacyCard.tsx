@@ -19,7 +19,7 @@ export const PrivacyCard = memo(function PrivacyCard() {
     <Card className="p-6">
       <h3 className="mb-1 text-sm font-semibold">Usage analytics</h3>
       <p className="mb-4 text-xs text-muted-foreground">
-        DLWΛY records which parts of the app are opened, how long each is used, which buttons are clicked and which errors appear, so we can fix what trips people up. It never records your files, datasets,
+        DLWAY records which parts of the app are opened, how long each is used, which buttons are clicked and which errors appear, so we can fix what trips people up. It never records your files, datasets,
         code, prompts or keys, and it is not tied to your name or email. This setting applies to this browser only.
       </p>
       <label className="flex cursor-pointer items-center justify-between gap-4 rounded-lg border border-border p-3">

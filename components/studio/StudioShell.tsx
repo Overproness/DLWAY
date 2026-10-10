@@ -1262,7 +1262,7 @@ export function Studio() {
           <Link
             href="/"
             className="flex items-center gap-2"
-            aria-label="DLWΛY home"
+            aria-label="DLWAY home"
           >
             <LogoMark className="h-8 w-8" />
           </Link>

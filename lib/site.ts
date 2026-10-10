@@ -45,12 +45,15 @@ export const CONTACT_EMAIL = "info@dlway.org";
 /** Where bug reports and suggestions from the feedback page are sent. */
 export const SUPPORT_EMAIL = "support@dlway.org";
 
+/** Where the site lives. A production build that was never told its address still points search engines here, not at localhost. */
+export const PRODUCTION_ORIGIN = "https://dlway.org";
+
 /** The site's origin without a trailing slash. Set NEXT_PUBLIC_APP_URL (already used for sign-in redirects) in each environment. */
-export function siteUrl(): string {
+export function siteUrl(env: Record<string, string | undefined> = process.env): string {
   const configured =
-    process.env.NEXT_PUBLIC_APP_URL ||
-    (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "") ||
-    "http://localhost:3000";
+    env.NEXT_PUBLIC_APP_URL ||
+    (env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${env.VERCEL_PROJECT_PRODUCTION_URL}` : "") ||
+    (env.NODE_ENV === "production" ? PRODUCTION_ORIGIN : "http://localhost:3000");
   return configured.replace(/\/+$/, "");
 }
 

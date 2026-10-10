@@ -19,7 +19,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
       {/* Form panel */}
       <div className="flex-1 flex items-center justify-center p-8">
         <div className="w-full max-w-md">
-          <Link href="/" aria-label="DLWΛY home" className="inline-block mb-10">
+          <Link href="/" aria-label="DLWAY home" className="inline-block mb-10">
             <Logo />
           </Link>
           {children}
