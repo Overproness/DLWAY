@@ -137,7 +137,7 @@ interface NodeConfigSheetProps {
 function NoBinding() {
   return (
     <p className="text-xs text-muted-foreground">
-      This node has no bound dataset — recreate it by dragging a dataset, recipe, or PrepFlow workflow from the &ldquo;Existing work&rdquo; panel.
+      This node has no bound dataset, recreate it by dragging a dataset, recipe, or PrepFlow workflow from the &ldquo;Existing work&rdquo; panel.
     </p>
   );
 }
@@ -305,7 +305,7 @@ export function NodeConfigSheet({ node, connectedPorts, connections, upstreamDat
       body = <SaveFilesForm config={config as SaveFilesAdapterConfig} connectedPorts={connectedPorts} update={update} />;
       break;
     case "control.merge":
-      body = <p className="text-xs text-muted-foreground">Continues with whichever connected path produced a result — the path a branch did not take is simply absent. Connect the two paths to its inputs. Nothing to configure.</p>;
+      body = <p className="text-xs text-muted-foreground">Continues with whichever connected path produced a result. The path a branch did not take is simply absent. Connect the two paths to its inputs. Nothing to configure.</p>;
       break;
     case "control.stop":
       body = <StopForm config={config as StopAdapterConfig} update={update} />;
@@ -314,7 +314,7 @@ export function NodeConfigSheet({ node, connectedPorts, connections, upstreamDat
       body = <p className="text-xs text-muted-foreground">Hands this fitted preprocessing to the steps connected after it. Nothing to configure.</p>;
       break;
     case "ml.readModel":
-      body = <p className="text-xs text-muted-foreground">Hands this trained model to the steps connected after it. Nothing to configure — the model is read from browser storage each run.</p>;
+      body = <p className="text-xs text-muted-foreground">Hands this trained model to the steps connected after it. Nothing to configure, the model is read from browser storage each run.</p>;
       break;
     default:
       body = <p className="text-xs text-muted-foreground">This operation has no settings.</p>;

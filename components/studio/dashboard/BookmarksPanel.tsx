@@ -55,7 +55,7 @@ export function BookmarksPanel({ bookmarks, onApply, onCapture, onDelete }: Book
             ))}
             {bookmarks.length === 0 && (
               <div className="text-[10px] text-muted-foreground p-2 text-center">
-                No bookmarks yet — capture the current filters/slicers below.
+                No bookmarks yet, capture the current filters/slicers below.
               </div>
             )}
           </div>

@@ -74,7 +74,7 @@ describe("estimateRun", () => {
     return { useDatasetStore, estimate };
   }
 
-  it("reads the version, rows and size of what a source step reads — the pinned version when it is pinned", async () => {
+  it("reads the version, rows and size of what a source step reads. The pinned version when it is pinned", async () => {
     const { useDatasetStore, estimate } = await setup();
     const dataset = await useDatasetStore.getState().addDataset({ name: "sales.csv", kind: "tabular", origin: "data_hub" });
     const v2 = await useDatasetStore.getState().addVersion(dataset.id, { createdBy: "import", assets: [], primaryAssetPath: "", stats: { fileCount: 1, totalBytes: 2048, rowCount: 120, columnCount: 3 } });

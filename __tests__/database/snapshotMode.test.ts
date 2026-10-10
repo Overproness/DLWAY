@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { resolveImportMode, SNAPSHOT_MAX_ROWS } from "../../lib/database/snapshotMode";
 
-describe("lib/database/snapshotMode.ts — resolveImportMode", () => {
+describe("lib/database/snapshotMode.ts, resolveImportMode", () => {
   it("live: a small preview limit, queryBacked true (stream the full table via the token)", () => {
     expect(resolveImportMode("live")).toEqual({ previewLimit: 200, queryBacked: true });
   });

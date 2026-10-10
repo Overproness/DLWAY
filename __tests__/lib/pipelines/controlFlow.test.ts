@@ -253,7 +253,7 @@ describe("control flow", () => {
       }
     });
 
-    it("can be steered by a yes/no pipeline parameter — a run decides the path", async () => {
+    it("can be steered by a yes/no pipeline parameter, a run decides the path", async () => {
       const { env, log, stop } = await setup();
       try {
         const parameters: PipelineParameter[] = [{ name: "retrain", type: "boolean", default: true }];
@@ -381,9 +381,9 @@ describe("control flow", () => {
         const result = await run(env, stopNodes(false, "succeeded"), stopEdges);
         if (!result.ok) throw new Error(result.issues.join("; "));
         expect(result.run.status).toBe("succeeded");
-        expect(result.run.failureSummary).toBe('Stopped early — No new rows to process.');
+        expect(result.run.failureSummary).toBe('Stopped early: No new rows to process.');
         expect(result.of("halt").status).toBe("succeeded");
-        expect(result.of("halt").note).toBe("Stopped the run here — No new rows to process.");
+        expect(result.of("halt").note).toBe("Stopped the run here: No new rows to process.");
         expect(result.of("late").status).toBe("skipped");
         expect(result.of("late").errorMessage).toBe('Not run: "halt" stopped the run.');
         expect(log.ran).not.toContain("late");
@@ -392,7 +392,7 @@ describe("control flow", () => {
       }
     });
 
-    it("does nothing when its path was not taken — the pipeline runs to the end", async () => {
+    it("does nothing when its path was not taken. The pipeline runs to the end", async () => {
       const { env, log, stop } = await setup();
       try {
         const result = await run(env, stopNodes(true, "succeeded"), stopEdges);

@@ -201,7 +201,7 @@ export function StorageManager({
               </div>
               {nearQuota && (
                 <p className="mt-1.5 text-[11px] text-destructive">
-                  Storage is nearly full — delete unused files below to free up space.
+                  Storage is nearly full, delete unused files below to free up space.
                 </p>
               )}
             </>
@@ -288,8 +288,8 @@ export function StorageManager({
             <AlertDialogTitle>Clean up orphaned files?</AlertDialogTitle>
             <AlertDialogDescription>
               Removes every file here that no dataset in any of your saved projects references
-              anymore. Files still in use by a dataset — including datasets in projects other than
-              the one you have open — are left alone. This can&apos;t be undone.
+              anymore. Files still in use by a dataset, including datasets in projects other than
+              the one you have open, are left alone. This can&apos;t be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

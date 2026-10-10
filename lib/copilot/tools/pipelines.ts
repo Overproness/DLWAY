@@ -36,7 +36,7 @@ async function findPipeline(projectId: string, reference: string): Promise<Found
   const byName = all.filter((d) => d.name.trim().toLowerCase() === wanted);
   if (byName.length === 1) return { ok: true, definition: byName[0] };
   if (byName.length > 1) {
-    return { ok: false, message: `Several pipelines are named "${reference}" — use one of these ids: ${byName.map((d) => d.id).join(", ")}.` };
+    return { ok: false, message: `Several pipelines are named "${reference}", use one of these ids: ${byName.map((d) => d.id).join(", ")}.` };
   }
   return { ok: false, message: `No pipeline "${reference}" in this project. Known pipelines: ${all.map((d) => d.name).join(", ") || "(none)"}.` };
 }
@@ -167,7 +167,7 @@ export const pipelinesRunSummaryTool: ToolModule = {
   definition: {
     name: "pipelines_run_summary",
     description:
-      "Explain how a pipeline run went: overall status, why it failed or was stopped, and each step's outcome, warnings and outputs (labels only — no data rows). Defaults to the pipeline's latest run.",
+      "Explain how a pipeline run went: overall status, why it failed or was stopped, and each step's outcome, warnings and outputs (labels only. No data rows). Defaults to the pipeline's latest run.",
     input_schema: {
       type: "object",
       properties: {
@@ -228,7 +228,7 @@ const OPERATION_ASSET_HINT: Record<string, string> = {
   "ml.readFitted": 'Give it as { "asset": { "type": "fittedPreprocessing", "id": "<id>" } }.',
   "ml.readModel": 'Give it as { "asset": { "type": "modelArtifact", "id": "<model id>" } }.',
   "ml.trainModelGraph": 'Give it as { "asset": { "type": "modelGraph", "id": "<model graph id>" } }.',
-  "ml.trainClassical": 'Give it as { "asset": { "type": "modelGraph", "id": "<id of a graph built around a classical-ML node>" } } — dropping such a graph makes this step, not a neural-network training step. It scores the model (metrics only).',
+  "ml.trainClassical": 'Give it as { "asset": { "type": "modelGraph", "id": "<id of a graph built around a classical-ML node>" } }, dropping such a graph makes this step, not a neural-network training step. It scores the model (metrics only).',
 };
 
 export const pipelinesOperationsTool: ToolModule = {
@@ -272,7 +272,7 @@ export const pipelinesAssetsTool: ToolModule = {
   definition: {
     name: "pipelines_assets",
     description:
-      "List the project's existing work that a pipeline step can be made from — datasets, saved PrepFlow workflows, transform recipes, model graphs, trained models, fitted preprocessing, fine-tune recipes — with the ids pipelines_save_draft needs.",
+      "List the project's existing work that a pipeline step can be made from, datasets, saved PrepFlow workflows, transform recipes, model graphs, trained models, fitted preprocessing, fine-tune recipes, with the ids pipelines_save_draft needs.",
     input_schema: { type: "object", properties: {} },
   },
   async execute() {
@@ -477,11 +477,11 @@ export const pipelinesSaveDraftTool: ToolModule = {
       const fromPort = c.fromPort ?? (outs.length === 1 ? outs[0].name : undefined);
       const toPort = c.toPort ?? (ins.length === 1 ? ins[0].name : undefined);
       if (!fromPort) {
-        problems.push(`Connection ${c.from} → ${c.to}: "${c.from}" has several outputs (${outs.map((p) => p.name).join(", ")}) — say which with fromPort.`);
+        problems.push(`Connection ${c.from} → ${c.to}: "${c.from}" has several outputs (${outs.map((p) => p.name).join(", ")}), say which with fromPort.`);
         continue;
       }
       if (!toPort) {
-        problems.push(`Connection ${c.from} → ${c.to}: "${c.to}" has several inputs (${ins.map((p) => p.name).join(", ")}) — say which with toPort.`);
+        problems.push(`Connection ${c.from} → ${c.to}: "${c.to}" has several inputs (${ins.map((p) => p.name).join(", ")}), say which with toPort.`);
         continue;
       }
       if (!outs.some((p) => p.name === fromPort)) {
@@ -501,7 +501,7 @@ export const pipelinesSaveDraftTool: ToolModule = {
 
     const outline = [
       "Steps:",
-      ...nodes.map((n) => `  ${n.id} — ${operationLabel(n.operationId)}`),
+      ...nodes.map((n) => `  ${n.id}: ${operationLabel(n.operationId)}`),
       edges.length > 0 ? "Connections:" : "",
       ...edges.map((e) => `  ${e.sourceNodeId}.${e.sourcePort} → ${e.targetNodeId}.${e.targetPort}`),
       parameters.length > 0 ? `Parameters: ${parameters.map((p) => `${p.name} (${p.type}, default ${String(p.default)})`).join(", ")}` : "",
@@ -545,7 +545,7 @@ export const pipelinesRunTool: ToolModule = {
   definition: {
     name: "pipelines_run",
     description:
-      "Run a pipeline's PUBLISHED version now (never a draft — a person publishes in the editor). It starts the run and waits briefly; long runs keep going, so follow up with pipelines_run_summary. " +
+      "Run a pipeline's PUBLISHED version now (never a draft, a person publishes in the editor). It starts the run and waits briefly; long runs keep going, so follow up with pipelines_run_summary. " +
       "Steps write real outputs (new dataset versions, models), so only run when the user asked for it.",
     input_schema: {
       type: "object",
@@ -580,7 +580,7 @@ export const pipelinesRunTool: ToolModule = {
       summary: parsed.data.fromStep ? `Run pipeline "${definition.name}" from step "${parsed.data.fromStep}"` : `Run pipeline "${definition.name}" now`,
       detail: {
         code:
-          `Runs the published version of "${definition.name}".\nIts steps write real outputs — new dataset versions, models, files — into this project.` +
+          `Runs the published version of "${definition.name}".\nIts steps write real outputs, new dataset versions, models, files, into this project.` +
           (parsed.data.parameters && Object.keys(parsed.data.parameters).length > 0 ? `\nParameters: ${Object.entries(parsed.data.parameters).map(([k, v]) => `${k} = ${String(v)}`).join(", ")}` : ""),
       },
     });

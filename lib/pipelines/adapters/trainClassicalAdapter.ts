@@ -53,10 +53,10 @@ export type ClassicalGraphCheck = { ok: true; algorithm: string } | { ok: false;
 
 /** Whether the saved graph holds a classical algorithm this step can score. */
 export async function checkClassicalGraph(graph: SavedModelGraph | undefined): Promise<ClassicalGraphCheck> {
-  if (!graph || !Array.isArray(graph.nodes) || graph.nodes.length === 0) return { ok: false, message: "The model graph is empty — build it in Model Builder and save it." };
+  if (!graph || !Array.isArray(graph.nodes) || graph.nodes.length === 0) return { ok: false, message: "The model graph is empty, build it in Model Builder and save it." };
   const { CLASSICAL_ALGORITHM_TYPES } = await import("@/components/studio/builder/classicalCodeGenerator");
   const nodes = graph.nodes.filter((n) => CLASSICAL_ALGORITHM_TYPES.has(n.type));
-  if (nodes.length === 0) return { ok: false, message: "This graph has no classical-ML node — a neural-network graph is trained by a Train Model step." };
+  if (nodes.length === 0) return { ok: false, message: "This graph has no classical-ML node, a neural-network graph is trained by a Train Model step." };
   if (nodes.length > 1) return { ok: false, message: `The graph has ${nodes.length} classical-ML nodes; only one can be trained at a time.` };
   if (UNSUPERVISED.has(nodes[0].type)) return { ok: false, message: `"${nodes[0].type}" has no target column to score, so it produces no metrics a pipeline can use.` };
   return { ok: true, algorithm: nodes[0].type };
@@ -147,7 +147,7 @@ export const trainClassicalAdapter: OperationAdapter<TrainClassicalAdapterConfig
       return { ok: false, issues: parsed.error.issues.map((issue) => ({ severity: "error" as const, message: issue.message })) };
     }
     const loaded = loadGraph(config.projectId, config.modelGraphAssetId);
-    if (!loaded) return { ok: false, issues: [{ severity: "error", message: `Model graph "${config.modelGraphAssetId}" has no saved graph — open it in Model Builder and save it.` }] };
+    if (!loaded) return { ok: false, issues: [{ severity: "error", message: `Model graph "${config.modelGraphAssetId}" has no saved graph, open it in Model Builder and save it.` }] };
     const checked = await checkClassicalGraph(loaded.graph);
     if (!checked.ok) return { ok: false, issues: [{ severity: "error", message: `"${loaded.name}": ${checked.message}` }] };
     return { ok: true, issues: [] };
@@ -160,7 +160,7 @@ export const trainClassicalAdapter: OperationAdapter<TrainClassicalAdapterConfig
     if (!engine) return fail("trainClassicalAdapter requires ctx.runtimeServices.engine (an EngineHandle).");
 
     const loadedGraph = loadGraph(config.projectId, config.modelGraphAssetId, ctx.pinnedAssets);
-    if (!loadedGraph) return fail(`Model graph "${config.modelGraphAssetId}" has no saved graph — open it in Model Builder and save it.`);
+    if (!loadedGraph) return fail(`Model graph "${config.modelGraphAssetId}" has no saved graph, open it in Model Builder and save it.`);
     const checked = await checkClassicalGraph(loadedGraph.graph);
     if (!checked.ok) return fail(checked.message);
 
@@ -170,11 +170,11 @@ export const trainClassicalAdapter: OperationAdapter<TrainClassicalAdapterConfig
     if (df.rowCount > ML_MAX_ROWS) return fail(`The data has ${df.rowCount.toLocaleString()} rows; training in the browser is limited to ${ML_MAX_ROWS.toLocaleString()}.`);
 
     const splitColumn = columnOf(df, "split");
-    if (!splitColumn) return fail('The data has no "split" column — connect this step to a Split Dataset step.');
+    if (!splitColumn) return fail('The data has no "split" column, connect this step to a Split Dataset step.');
     const counts: Record<string, number> = { train: 0, val: 0, test: 0 };
     for (const value of splitColumn.values) if (typeof value === "string" && value in counts) counts[value]++;
     if (counts.train === 0) return fail('The "split" column has no "train" rows to train on.');
-    if (counts[config.evaluateOn] === 0) return fail(`The "split" column has no "${config.evaluateOn}" rows to score on — change the partition, or give the Split step a ${config.evaluateOn} share.`);
+    if (counts[config.evaluateOn] === 0) return fail(`The "split" column has no "${config.evaluateOn}" rows to score on, change the partition, or give the Split step a ${config.evaluateOn} share.`);
 
     const mlSchema = ctx.inputs.data.assetId ? (await getDatasetRow(config.projectId, ctx.inputs.data.assetId))?.mlSchema : undefined;
     const targetName = classicalTargetColumn(loadedGraph.graph, mlSchema);
@@ -247,7 +247,7 @@ export const trainClassicalAdapter: OperationAdapter<TrainClassicalAdapterConfig
     const evaluation = upsertStepAsset(
       {
         type: "evaluationRun",
-        name: `${loadedGraph.name} — ${config.evaluateOn} evaluation`,
+        name: `${loadedGraph.name}: ${config.evaluateOn} evaluation`,
         status: "ready",
         module: "modelBuilder",
         inputs: inputAssetIds,

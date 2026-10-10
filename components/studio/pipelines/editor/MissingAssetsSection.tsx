@@ -43,7 +43,7 @@ export function MissingAssetsSection({ projectId, missing, names, onReplace, dis
                       </HubButton>
                     </div>
                   ) : options.length === 0 ? (
-                    <p className="mt-0.5 text-[10px] text-muted-foreground">There is nothing of that kind in this project yet — add one first.</p>
+                    <p className="mt-0.5 text-[10px] text-muted-foreground">There is nothing of that kind in this project yet, add one first.</p>
                   ) : (
                     <select
                       aria-label={`Replace ${m.label.toLowerCase()} for ${step}`}

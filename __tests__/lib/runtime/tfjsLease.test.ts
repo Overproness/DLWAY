@@ -48,7 +48,7 @@ describe("who may use TensorFlow.js at once", () => {
     expect(tryAcquireTfjs("interactive", "Code editor").ok).toBe(true);
   });
 
-  it("releasing gives it back, once — a second release does nothing", () => {
+  it("releasing gives it back, once, a second release does nothing", () => {
     const first = tryAcquireTfjs("pipeline", "a");
     if (!first.ok) throw new Error("expected a lease");
     first.release();

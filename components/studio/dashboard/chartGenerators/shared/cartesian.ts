@@ -208,7 +208,7 @@ ${referenceMarksSnippet(resolvedRefMarks)}
 ${annotationsSnippet(resolvedAnnotations)}
 
 ${opts.zoomEnabled ? `
-// Zoom slider — only meaningful once the chart is actually wider than its container (many
+// Zoom slider. Only meaningful once the chart is actually wider than its container (many
 // categories); scrubs the scroll-container's horizontal position rather than re-scaling marks,
 // which keeps this a single addition here instead of touching every chart type's draw code.
 (function() {

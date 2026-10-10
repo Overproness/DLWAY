@@ -83,7 +83,7 @@ const union: Transform<Params, State> = {
     return { columnAlignment: "by_name", schemaMismatchStrategy: "fill_null", columnMappings: {} };
   },
   transform(df: DataFrame): TransformResult {
-    return { df, diagnostics: ["skipped — multiInput transform, use fitMulti/transformMulti"] };
+    return { df, diagnostics: ["skipped, multiInput transform, use fitMulti/transformMulti"] };
   },
   fitTransform(df: DataFrame, params: Params) {
     const state = this.fit(df, params);
@@ -110,7 +110,7 @@ const union: Transform<Params, State> = {
         const frame = frames[fi];
         if (frame.columns.length !== width) {
           if (state.schemaMismatchStrategy === "error") {
-            diagnostics.push(`Input ${fi} has ${frame.columns.length} columns, expected ${width} — skipped.`);
+            diagnostics.push(`Input ${fi} has ${frame.columns.length} columns, expected ${width}, skipped.`);
             continue;
           }
           diagnostics.push(`Input ${fi} has ${frame.columns.length} columns (expected ${width}); padded/truncated.`);
@@ -152,7 +152,7 @@ const union: Transform<Params, State> = {
         })
         .filter((g): g is string => g != null);
       if (gaps.length) {
-        return { df: primary, diagnostics: [`Union blocked — schema mismatch (${gaps.join("; ")})`], assertionPassed: false };
+        return { df: primary, diagnostics: [`Union blocked, schema mismatch (${gaps.join("; ")})`], assertionPassed: false };
       }
     }
 

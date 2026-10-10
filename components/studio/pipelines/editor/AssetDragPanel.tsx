@@ -63,7 +63,7 @@ function describeRow(asset: ProjectAsset, assetsById: Map<string, ProjectAsset>,
     return datasetName ? `${typeLabel} · on ${datasetName}` : typeLabel;
   }
   if (asset.type === "prepFlow") {
-    if (!sources) return `${typeLabel} · saved before pipelines — re-save it in PrepFlow`;
+    if (!sources) return `${typeLabel} · saved before pipelines, re-save it in PrepFlow`;
     const graph = asset.metadata?.graph as { nodes?: { type?: string }[] } | undefined;
     const steps = graph?.nodes?.filter((n) => n.type === "step").length ?? 0;
     const sourceNames = sources.map((s) => assetsById.get(s.datasetId)?.name ?? s.datasetName).join(" + ");
@@ -169,7 +169,7 @@ export function AssetDragPanel({ projectId, onAddAsset, onAddOperation }: AssetD
                   title={
                     row.runnable
                       ? `Drag onto the canvas to add "${row.name}"`
-                      : `"${row.name}" was saved before pipelines could run PrepFlow workflows — open it in PrepFlow and save it again`
+                      : `"${row.name}" was saved before pipelines could run PrepFlow workflows, open it in PrepFlow and save it again`
                   }
                   className={`flex items-center gap-2 rounded-sm px-2 py-1.5 ${row.runnable ? "cursor-grab hover:bg-muted/50 active:cursor-grabbing" : "cursor-not-allowed opacity-40"}`}
                 >

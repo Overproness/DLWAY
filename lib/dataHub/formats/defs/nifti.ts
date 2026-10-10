@@ -23,7 +23,7 @@ export const niftiFormat: FormatDescriptor = {
   workerCategory: "media",
   capabilities: { preview: true, fullParse: true, streaming: false },
   securityNotes:
-    "Header metadata only (dimensions, voxel dtype, pixel spacing) — no voxel-array decode. " +
+    "Header metadata only (dimensions, voxel dtype, pixel spacing). No voxel-array decode. " +
     "Paired .hdr/.img (Analyze75-style) volumes are recognized but not supported; single-file " +
     ".nii/.nii.gz only.",
 };

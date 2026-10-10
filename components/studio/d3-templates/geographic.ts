@@ -59,7 +59,7 @@ fetch("https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json")
     // Fallback: schematic layout if CDN unavailable
     g.append("rect").attr("width",w).attr("height",h).attr("fill","#1e293b").attr("rx",4);
     g.append("text").attr("x",w/2).attr("y",h/2-8).attr("text-anchor","middle")
-      .style("font-size","12px").style("fill","#94a3b8").text("Symbol Map — requires network to load world atlas.");
+      .style("font-size","12px").style("fill","#94a3b8").text("Symbol Map, requires network to load world atlas.");
     g.append("text").attr("x",w/2).attr("y",h/2+12).attr("text-anchor","middle")
       .style("font-size","10px").style("fill","#64748b").text("Add topojson script or check your connection.");
   });
@@ -125,7 +125,7 @@ fetch("https://cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json")
   }).catch(()=>{
     g.append("rect").attr("width",width).attr("height",height).attr("fill","#1e293b").attr("rx",4);
     g.append("text").attr("x",width/2).attr("y",height/2).attr("text-anchor","middle")
-      .style("font-size","12px").style("fill","#94a3b8").text("Choropleth — requires network for atlas data.");
+      .style("font-size","12px").style("fill","#94a3b8").text("Choropleth, requires network for atlas data.");
   });
 `;
 

@@ -52,7 +52,7 @@ function AnnotationEditor({
       </select>
       <Input
         className="h-7 text-xs"
-        placeholder='Annotation text — e.g. "Highest month"'
+        placeholder='Annotation text, e.g. "Highest month"'
         value={local.text ?? ""}
         onChange={(e) => set({ text: e.target.value })}
       />

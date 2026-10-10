@@ -82,7 +82,7 @@ export function WriteDatabaseForm({ config, update }: { config: WriteDatabaseAda
   return (
     <>
       <p className="text-xs text-muted-foreground">
-        Writes the connected rows into a table of one of your saved database connections — the one step that changes something outside this project. The password stays on DLWAY&rsquo;s server, which
+        Writes the connected rows into a table of one of your saved database connections. The one step that changes something outside this project. The password stays on DLWAY&rsquo;s server, which
         also decides whether this connection allows pipeline writes and what each write has to be approved with. It runs in one transaction: every row, or none.
       </p>
 
@@ -103,19 +103,19 @@ export function WriteDatabaseForm({ config, update }: { config: WriteDatabaseAda
           {config.connectionId && !connections.list?.some((c) => c.id === config.connectionId) && <option value={config.connectionId}>{config.connectionName ?? config.connectionId}</option>}
           {(connections.list ?? []).map((c) => (
             <option key={c.id} value={c.id}>
-              {c.name} ({c.engine}) — writes: {WRITE_MODE_INFO[c.policy.mode].label.toLowerCase()}
+              {c.name} ({c.engine}), writes: {WRITE_MODE_INFO[c.policy.mode].label.toLowerCase()}
             </option>
           ))}
         </select>
         {connections.error && <p className="text-[11px] text-destructive">{connections.error}</p>}
         {config.connectionId && connections.list && !connections.error && !chosen && (
           <p className="text-[11px] text-hub-warn">
-            {config.connectionName ? `“${config.connectionName}”` : "This connection"} isn&rsquo;t one of your Postgres, MySQL or SQL Server connections — a pipeline that came from someone else points
+            {config.connectionName ? `“${config.connectionName}”` : "This connection"} isn&rsquo;t one of your Postgres, MySQL or SQL Server connections, a pipeline that came from someone else points
             at theirs. Choose one of yours.
           </p>
         )}
         {connections.list && connections.list.length === 0 && !connections.error && (
-          <p className="text-[11px] text-muted-foreground">No Postgres, MySQL or SQL Server connections saved yet — add one in Data Hub first.</p>
+          <p className="text-[11px] text-muted-foreground">No Postgres, MySQL or SQL Server connections saved yet, add one in Data Hub first.</p>
         )}
         {chosen && mode === "off" && (
           <p className="text-[11px] text-hub-warn">Writing is off for this connection, so this step fails until you turn it on: Data Hub → Database connections → {chosen.name} → Pipeline writes.</p>
@@ -190,7 +190,7 @@ export function WriteDatabaseForm({ config, update }: { config: WriteDatabaseAda
             className="h-8 text-xs"
           />
           <p className="text-[10px] text-muted-foreground">
-            The columns that say which rows are the same row (comma-separated). They must be the table&rsquo;s primary key or one of its unique indexes — otherwise matching by them would add
+            The columns that say which rows are the same row (comma-separated). They must be the table&rsquo;s primary key or one of its unique indexes, otherwise matching by them would add
             duplicates instead of replacing, and the write is refused.
           </p>
         </div>

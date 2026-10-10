@@ -1,7 +1,7 @@
 // A full disk, in words a person can act on. Browsers word it "The quota has been exceeded." — true, but it names no cure, and it is the one
 // failure every write to browser storage can hit. The error keeps its standard name, so anything that recognises it still does.
 
-export const STORAGE_FULL_MESSAGE = "This browser has run out of storage space, so nothing could be saved. Free some space — remove old dataset versions, models or run history — and try again.";
+export const STORAGE_FULL_MESSAGE = "This browser has run out of storage space, so nothing could be saved. Free some space, remove old dataset versions, models or run history, and try again.";
 
 /** A write the browser refused for lack of room: the standard name, Firefox's own, or the legacy code 22. */
 export function isStorageFullError(err: unknown): boolean {

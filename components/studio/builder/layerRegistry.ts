@@ -116,7 +116,7 @@ function def(type: string, label: string, category: string, icon: string, inputs
 // ─── REGISTRY ────────────────────────────────────────────────
 export const LAYER_REGISTRY: LayerDef[] = [
   // Input/Output
-  def("input", "Input", "Input/Output", "📥", 0, 1, [
+  def("input", "Input", "Input/Output", "", 0, 1, [
     { key: "shape", label: "Shape", type: "string", default: "28,28,1", description: "Comma-separated dims" },
   ], "Network input tensor with configurable shape"),
 
@@ -128,7 +128,7 @@ export const LAYER_REGISTRY: LayerDef[] = [
   // combining each head's loss via lossWeight — the same shared-trunk/multi-task-loss mechanism
   // Faster R-CNN/Mask R-CNN use for their classification + box/mask heads (see that file's
   // module doc comment). A single Output node keeps today's simple single-loss generated code.
-  def("output", "Output", "Input/Output", "📤", 1, 0, [
+  def("output", "Output", "Input/Output", "", 1, 0, [
     { key: "name", label: "Name", type: "string", default: "output" },
     { key: "targetColumn", label: "Target column", type: "string", default: "" },
     { key: "taskType", label: "Task type", type: "select", default: "classification", options: [
@@ -145,8 +145,8 @@ export const LAYER_REGISTRY: LayerDef[] = [
       { value: "huber", label: "Huber" },
     ] },
     { key: "lossWeight", label: "Loss weight", type: "number", default: 1, min: 0, max: 100, step: 0.1,
-      description: "Only used with 2+ Output nodes — scales this head's contribution to the total loss" },
-  ], "Network output endpoint / prediction target — one per target column"),
+      description: "Only used with 2+ Output nodes, scales this head's contribution to the total loss" },
+  ], "Network output endpoint / prediction target, one per target column"),
 
   def("lambda", "Lambda", "Input/Output", "λ", 1, 1, [
     { key: "expression", label: "Expression", type: "string", default: "x * 2" },
@@ -161,7 +161,7 @@ export const LAYER_REGISTRY: LayerDef[] = [
     biasInitField(),
   ], "Fully connected layer"),
 
-  def("embedding", "Embedding", "Core", "📖", 1, 1, [
+  def("embedding", "Embedding", "Core", "", 1, 1, [
     { key: "num_embeddings", label: "Vocab Size", type: "number", default: 10000, min: 1, max: 1000000 },
     { key: "embedding_dim", label: "Embed Dim", type: "number", default: 256, min: 1, max: 8192 },
     kernelInitField("embeddingsInitializer", "Embeddings Initializer"),
@@ -278,33 +278,33 @@ export const LAYER_REGISTRY: LayerDef[] = [
     { key: "rnn_type", label: "RNN Type", type: "select", default: "lstm", options: [{ value: "lstm", label: "LSTM" }, { value: "gru", label: "GRU" }] },
   ], "Bidirectional RNN wrapper"),
 
-  def("time_distributed", "TimeDistributed", "Recurrent", "⏱", 1, 1, [
+  def("time_distributed", "TimeDistributed", "Recurrent", "", 1, 1, [
     { key: "units", label: "Units", type: "number", default: 64, min: 1, max: 8192 },
   ], "Apply a layer to every temporal slice"),
 
   // Attention / Transformer
-  def("multi_head_attention", "MultiHeadAttention", "Attention / Transformer", "🔍", 1, 1, [
+  def("multi_head_attention", "MultiHeadAttention", "Attention / Transformer", "", 1, 1, [
     { key: "embed_dim", label: "Embed Dim", type: "number", default: 512, min: 1, max: 8192 },
     { key: "num_heads", label: "Num Heads", type: "number", default: 8, min: 1, max: 128 },
     { key: "dropout", label: "Dropout", type: "slider", default: 0.1, min: 0, max: 1, step: 0.05 },
   ], "Multi-head scaled dot-product attention"),
 
-  def("self_attention", "SelfAttention", "Attention / Transformer", "🎯", 1, 1, [
+  def("self_attention", "SelfAttention", "Attention / Transformer", "", 1, 1, [
     { key: "embed_dim", label: "Embed Dim", type: "number", default: 256, min: 1, max: 8192 },
     { key: "num_heads", label: "Num Heads", type: "number", default: 4, min: 1, max: 128 },
   ], "Self-attention mechanism"),
 
-  def("cross_attention", "CrossAttention", "Attention / Transformer", "✂", 2, 1, [
+  def("cross_attention", "CrossAttention", "Attention / Transformer", "", 2, 1, [
     { key: "embed_dim", label: "Embed Dim", type: "number", default: 512, min: 1, max: 8192 },
     { key: "num_heads", label: "Num Heads", type: "number", default: 8, min: 1, max: 128 },
   ], "Cross-attention (query from input 1, key/value from input 2)"),
 
-  def("positional_encoding", "PositionalEncoding", "Attention / Transformer", "📍", 1, 1, [
+  def("positional_encoding", "PositionalEncoding", "Attention / Transformer", "", 1, 1, [
     { key: "max_len", label: "Max Length", type: "number", default: 512, min: 1, max: 32768 },
     { key: "d_model", label: "D Model", type: "number", default: 512, min: 1, max: 8192 },
   ], "Sinusoidal positional encoding"),
 
-  def("transformer_encoder", "TransformerEncoder", "Attention / Transformer", "🔄", 1, 1, [
+  def("transformer_encoder", "TransformerEncoder", "Attention / Transformer", "", 1, 1, [
     { key: "d_model", label: "D Model", type: "number", default: 512, min: 1, max: 8192 },
     { key: "nhead", label: "Num Heads", type: "number", default: 8, min: 1, max: 128 },
     { key: "num_layers", label: "Num Layers", type: "number", default: 6, min: 1, max: 96 },
@@ -312,7 +312,7 @@ export const LAYER_REGISTRY: LayerDef[] = [
     { key: "dropout", label: "Dropout", type: "slider", default: 0.1, min: 0, max: 1, step: 0.05 },
   ], "Full Transformer encoder block (N layers)"),
 
-  def("transformer_decoder", "TransformerDecoder", "Attention / Transformer", "🔃", 2, 1, [
+  def("transformer_decoder", "TransformerDecoder", "Attention / Transformer", "", 2, 1, [
     { key: "d_model", label: "D Model", type: "number", default: 512, min: 1, max: 8192 },
     { key: "nhead", label: "Num Heads", type: "number", default: 8, min: 1, max: 128 },
     { key: "num_layers", label: "Num Layers", type: "number", default: 6, min: 1, max: 96 },
@@ -320,7 +320,7 @@ export const LAYER_REGISTRY: LayerDef[] = [
     { key: "dropout", label: "Dropout", type: "slider", default: 0.1, min: 0, max: 1, step: 0.05 },
   ], "Full Transformer decoder block (N layers, with cross-attn)"),
 
-  def("feed_forward", "FeedForward", "Attention / Transformer", "➡", 1, 1, [
+  def("feed_forward", "FeedForward", "Attention / Transformer", "", 1, 1, [
     { key: "d_model", label: "D Model", type: "number", default: 512, min: 1, max: 8192 },
     { key: "d_ff", label: "FFN Dim", type: "number", default: 2048, min: 1, max: 65536 },
     { key: "activation", label: "Activation", type: "select", default: "gelu", options: activationOptions },
@@ -395,28 +395,28 @@ export const LAYER_REGISTRY: LayerDef[] = [
   ], "Adaptive 2D average pooling"),
 
   // Activation
-  def("relu", "ReLU", "Activation", "⚡", 1, 1, [], "Rectified linear unit"),
-  def("leaky_relu", "LeakyReLU", "Activation", "⚡", 1, 1, [
+  def("relu", "ReLU", "Activation", "", 1, 1, [], "Rectified linear unit"),
+  def("leaky_relu", "LeakyReLU", "Activation", "", 1, 1, [
     { key: "negative_slope", label: "Slope", type: "slider", default: 0.01, min: 0, max: 0.5, step: 0.01 },
   ], "Leaky ReLU with configurable negative slope"),
-  def("gelu", "GELU", "Activation", "⚡", 1, 1, [], "Gaussian Error Linear Unit"),
-  def("silu", "SiLU/Swish", "Activation", "⚡", 1, 1, [], "Sigmoid Linear Unit (Swish)"),
+  def("gelu", "GELU", "Activation", "", 1, 1, [], "Gaussian Error Linear Unit"),
+  def("silu", "SiLU/Swish", "Activation", "", 1, 1, [], "Sigmoid Linear Unit (Swish)"),
   def("softmax", "Softmax", "Activation", "σ", 1, 1, [
     { key: "dim", label: "Dim", type: "number", default: -1, min: -4, max: 4 },
   ], "Softmax activation"),
   def("sigmoid", "Sigmoid", "Activation", "σ", 1, 1, [], "Sigmoid activation"),
   def("tanh_act", "Tanh", "Activation", "∿", 1, 1, [], "Hyperbolic tangent"),
-  def("mish", "Mish", "Activation", "⚡", 1, 1, [], "Mish: x * tanh(softplus(x))"),
+  def("mish", "Mish", "Activation", "", 1, 1, [], "Mish: x * tanh(softplus(x))"),
 
   // Merge/Split
-  def("add", "Add", "Merge/Split", "➕", 2, 1, [], "Element-wise addition of inputs"),
+  def("add", "Add", "Merge/Split", "", 2, 1, [], "Element-wise addition of inputs"),
   def("concatenate", "Concatenate", "Merge/Split", "⊕", 2, 1, [
     { key: "dim", label: "Dim", type: "number", default: 1, min: -4, max: 4 },
   ], "Concatenate inputs along a dimension"),
   def("multiply", "Multiply", "Merge/Split", "✕", 2, 1, [], "Element-wise multiplication"),
   def("average", "Average", "Merge/Split", "≈", 2, 1, [], "Element-wise average"),
-  def("subtract", "Subtract", "Merge/Split", "➖", 2, 1, [], "Element-wise subtraction"),
-  def("split", "Split", "Merge/Split", "✂", 1, 2, [
+  def("subtract", "Subtract", "Merge/Split", "", 2, 1, [], "Element-wise subtraction"),
+  def("split", "Split", "Merge/Split", "", 1, 2, [
     { key: "num_splits", label: "Splits", type: "number", default: 2, min: 2, max: 16 },
     { key: "dim", label: "Dim", type: "number", default: 1, min: -4, max: 4 },
   ], "Split tensor into multiple outputs"),
@@ -437,24 +437,24 @@ export const LAYER_REGISTRY: LayerDef[] = [
   // Note: LAMB/Adafactor were removed — TF.js has no native implementation of either, so they
   // previously sat on the canvas silently training with plain Adam instead. A from-scratch LAMB/
   // Adafactor optimizer is a distinct undertaking, not a wiring fix.
-  def("adam", "Adam", "Optimizer", "⚙", 1, 0, [
+  def("adam", "Adam", "Optimizer", "", 1, 0, [
     { key: "lr", label: "Learning Rate", type: "number", default: 0.001, min: 0.000001, max: 10, step: 0.0001 },
     { key: "betas", label: "Betas", type: "string", default: "0.9,0.999" },
     { key: "epsilon", label: "Epsilon", type: "number", default: 1e-7, min: 1e-10, max: 1, step: 1e-8 },
     { key: "weight_decay", label: "Weight Decay", type: "number", default: 0, min: 0, max: 1, step: 0.0001,
-      description: "Not supported for plain Adam in the TF.js path — use AdamW for decoupled weight decay" },
+      description: "Not supported for plain Adam in the TF.js path, use AdamW for decoupled weight decay" },
   ], "Adam optimizer"),
-  def("adamw", "AdamW", "Optimizer", "⚙", 1, 0, [
+  def("adamw", "AdamW", "Optimizer", "", 1, 0, [
     { key: "lr", label: "Learning Rate", type: "number", default: 0.001, min: 0.000001, max: 10, step: 0.0001 },
     { key: "betas", label: "Betas", type: "string", default: "0.9,0.999" },
     { key: "epsilon", label: "Epsilon", type: "number", default: 1e-7, min: 1e-10, max: 1, step: 1e-8 },
     { key: "weight_decay", label: "Weight Decay", type: "number", default: 0.01, min: 0, max: 1, step: 0.001 },
   ], "AdamW optimizer (decoupled weight decay)"),
-  def("sgd", "SGD", "Optimizer", "⚙", 1, 0, [
+  def("sgd", "SGD", "Optimizer", "", 1, 0, [
     { key: "lr", label: "Learning Rate", type: "number", default: 0.01, min: 0.000001, max: 10, step: 0.001 },
     { key: "momentum", label: "Momentum", type: "slider", default: 0.9, min: 0, max: 1, step: 0.01 },
   ], "Stochastic gradient descent"),
-  def("rmsprop", "RMSProp", "Optimizer", "⚙", 1, 0, [
+  def("rmsprop", "RMSProp", "Optimizer", "", 1, 0, [
     { key: "lr", label: "Learning Rate", type: "number", default: 0.001, min: 0.000001, max: 10, step: 0.0001 },
     { key: "decay", label: "Decay", type: "slider", default: 0.9, min: 0, max: 1, step: 0.01 },
     { key: "momentum", label: "Momentum", type: "slider", default: 0, min: 0, max: 1, step: 0.01 },
@@ -477,16 +477,16 @@ export const LAYER_REGISTRY: LayerDef[] = [
   // LAST column of the bound dataset is the target/label; everything else is
   // a feature. Reorder columns first (PrepFlow's "Reorder Columns" step) if
   // your target isn't already last.
-  def("linear_regression", "Linear Regression", "Classical ML", "📈", 1, 1, [
+  def("linear_regression", "Linear Regression", "Classical ML", "", 1, 1, [
     { key: "method", label: "Fit Method", type: "select", default: "normal_equation", options: [
       { value: "normal_equation", label: "Closed-form (Normal Equation)" },
       { value: "gradient_descent", label: "Gradient Descent" },
     ], description: "Normal equation is exact and instant; gradient descent shows a loss curve" },
     { key: "learningRate", label: "Learning Rate", type: "number", default: 0.05, min: 0.0000001, max: 5, step: 0.001 },
     { key: "iterations", label: "Iterations", type: "number", default: 500, min: 1, max: 100000 },
-  ], "Simple or multiple linear regression — closed-form or gradient descent"),
+  ], "Simple or multiple linear regression, closed-form or gradient descent"),
 
-  def("logistic_regression", "Logistic Regression", "Classical ML", "🔀", 1, 1, [
+  def("logistic_regression", "Logistic Regression", "Classical ML", "", 1, 1, [
     { key: "regularization", label: "Regularization", type: "select", default: "none", options: [
       { value: "none", label: "None" },
       { value: "l1", label: "L1 (Lasso)" },
@@ -498,9 +498,9 @@ export const LAYER_REGISTRY: LayerDef[] = [
     { key: "learningRate", label: "Learning Rate", type: "number", default: 0.1, min: 0.0000001, max: 5, step: 0.001 },
     { key: "iterations", label: "Iterations", type: "number", default: 1000, min: 1, max: 100000 },
     { key: "threshold", label: "Decision Threshold", type: "slider", default: 0.5, min: 0.01, max: 0.99, step: 0.01 },
-  ], "Logistic regression from scratch — sigmoid, cost function, gradient descent, optional L1/L2/ElasticNet. Binary target trains one classifier; 3+ classes automatically train one-vs-rest."),
+  ], "Logistic regression from scratch, sigmoid, cost function, gradient descent, optional L1/L2/ElasticNet. Binary target trains one classifier; 3+ classes automatically train one-vs-rest."),
 
-  def("decision_tree", "Decision Tree", "Classical ML", "🌳", 1, 1, [
+  def("decision_tree", "Decision Tree", "Classical ML", "", 1, 1, [
     { key: "algorithm", label: "Algorithm", type: "select", default: "id3", options: [
       { value: "id3", label: "ID3 (entropy / information gain)" },
       { value: "c45", label: "C4.5 (gain ratio, continuous splits, pruning)" },
@@ -508,16 +508,16 @@ export const LAYER_REGISTRY: LayerDef[] = [
     { key: "criterion", label: "Split Criterion", type: "select", default: "entropy", options: [
       { value: "entropy", label: "Entropy (information gain)" },
       { value: "gini", label: "Gini Impurity (CART-style)" },
-    ], description: "Which impurity measure scores candidate splits — gain ratio (C4.5) still divides by split info either way" },
+    ], description: "Which impurity measure scores candidate splits, gain ratio (C4.5) still divides by split info either way" },
     { key: "maxDepth", label: "Max Depth", type: "number", default: 6, min: 1, max: 50 },
     { key: "minSamplesSplit", label: "Min Samples to Split", type: "number", default: 2, min: 2, max: 1000 },
     { key: "pruning", label: "Post-Pruning (C4.5 only)", type: "select", default: "on", options: [
       { value: "on", label: "On (reduced-error pruning)" },
       { value: "off", label: "Off" },
     ] },
-  ], "Decision tree classifier — ID3 (entropy/info gain, categorical multi-way splits) or C4.5 (gain ratio, continuous thresholds, missing-value handling, reduced-error pruning)"),
+  ], "Decision tree classifier: ID3 (entropy/info gain, categorical multi-way splits) or C4.5 (gain ratio, continuous thresholds, missing-value handling, reduced-error pruning)"),
 
-  def("random_forest", "Random Forest", "Classical ML", "🌲", 1, 1, [
+  def("random_forest", "Random Forest", "Classical ML", "", 1, 1, [
     { key: "taskType", label: "Task", type: "select", default: "classification", options: [
       { value: "classification", label: "Classification" },
       { value: "regression", label: "Regression" },
@@ -534,13 +534,13 @@ export const LAYER_REGISTRY: LayerDef[] = [
       { value: "entropy", label: "Entropy (information gain)" },
       { value: "gini", label: "Gini Impurity (CART-style)" },
     ], description: "Regression trees always split on variance reduction regardless of this setting" },
-  ], "Random Forest — bagged decision trees with random feature subsetting per split; majority vote (classification) or averaging (regression), out-of-bag error estimate, feature importance"),
+  ], "Random Forest, bagged decision trees with random feature subsetting per split; majority vote (classification) or averaging (regression), out-of-bag error estimate, feature importance"),
 
-  def("adaboost", "AdaBoost", "Classical ML", "🚀", 1, 1, [
+  def("adaboost", "AdaBoost", "Classical ML", "", 1, 1, [
     { key: "numEstimators", label: "Number of Stumps", type: "number", default: 50, min: 1, max: 500 },
-  ], "AdaBoost.M1 — binary classification via a weighted ensemble of decision stumps, iteratively reweighting misclassified examples"),
+  ], "AdaBoost.M1, binary classification via a weighted ensemble of decision stumps, iteratively reweighting misclassified examples"),
 
-  def("knn", "K-Nearest Neighbors", "Classical ML", "📍", 1, 1, [
+  def("knn", "K-Nearest Neighbors", "Classical ML", "", 1, 1, [
     { key: "k", label: "K (neighbors)", type: "number", default: 5, min: 1, max: 100 },
     { key: "metric", label: "Distance Metric", type: "select", default: "euclidean", options: [
       { value: "euclidean", label: "Euclidean" },
@@ -549,14 +549,14 @@ export const LAYER_REGISTRY: LayerDef[] = [
       { value: "cosine", label: "Cosine" },
     ] },
     { key: "p", label: "Minkowski Power (p)", type: "number", default: 3, min: 1, max: 10, step: 1,
-      description: "Only applies to Minkowski — p=1 is Manhattan, p=2 is Euclidean" },
+      description: "Only applies to Minkowski, p=1 is Manhattan, p=2 is Euclidean" },
     { key: "weighting", label: "Vote Weighting", type: "select", default: "uniform", options: [
       { value: "uniform", label: "Uniform" },
       { value: "distance", label: "Distance-weighted" },
     ] },
-  ], "K-Nearest Neighbors classifier — lazy, instance-based; Euclidean/Manhattan/Minkowski/Cosine distance (categorical features contribute a mismatch term), optional distance-weighted voting. Scale numeric features first (PrepFlow's Z-score/Min-Max step) for best results."),
+  ], "K-Nearest Neighbors classifier, lazy, instance-based; Euclidean/Manhattan/Minkowski/Cosine distance (categorical features contribute a mismatch term), optional distance-weighted voting. Scale numeric features first (PrepFlow's Z-score/Min-Max step) for best results."),
 
-  def("kmeans", "K-Means", "Classical ML", "🎯", 1, 1, [
+  def("kmeans", "K-Means", "Classical ML", "", 1, 1, [
     { key: "k", label: "Number of Clusters (K)", type: "number", default: 3, min: 1, max: 50 },
     { key: "initMethod", label: "Initialization", type: "select", default: "kmeans++", options: [
       { value: "kmeans++", label: "K-Means++" },
@@ -564,48 +564,48 @@ export const LAYER_REGISTRY: LayerDef[] = [
     ] },
     { key: "maxIterations", label: "Max Iterations", type: "number", default: 100, min: 1, max: 2000 },
     { key: "numInit", label: "Number of Restarts", type: "number", default: 10, min: 1, max: 50, description: "Runs Lloyd's algorithm this many times from different initializations and keeps the lowest-inertia result" },
-  ], "K-Means clustering — Lloyd's algorithm with K-Means++ or random initialization, multiple restarts, inertia + elbow-curve (WCSS vs K) reporting. Unsupervised — the target/last column, if present, is ignored and only used for post-hoc cluster-purity reporting."),
+  ], "K-Means clustering, Lloyd's algorithm with K-Means++ or random initialization, multiple restarts, inertia + elbow-curve (WCSS vs K) reporting. Unsupervised, the target/last column, if present, is ignored and only used for post-hoc cluster-purity reporting."),
 
-  def("naive_bayes", "Naive Bayes", "Classical ML", "🎲", 1, 1, [
+  def("naive_bayes", "Naive Bayes", "Classical ML", "", 1, 1, [
     { key: "variant", label: "Variant", type: "select", default: "gaussian", options: [
       { value: "gaussian", label: "Gaussian (continuous features)" },
       { value: "multinomial", label: "Multinomial (count features, e.g. word counts)" },
       { value: "bernoulli", label: "Bernoulli (binary features, e.g. word present/absent)" },
     ] },
     { key: "alpha", label: "Laplace Smoothing (α)", type: "number", default: 1, min: 0, max: 100, step: 0.1, description: "Only applies to Multinomial/Bernoulli" },
-  ], "Naive Bayes classifier — Gaussian, Multinomial, or Bernoulli variant, computed in log-space with optional Laplace smoothing for the discrete variants. Multi-class supported; non-numeric feature columns are dropped (encode them via PrepFlow first)."),
+  ], "Naive Bayes classifier: Gaussian, Multinomial, or Bernoulli variant, computed in log-space with optional Laplace smoothing for the discrete variants. Multi-class supported; non-numeric feature columns are dropped (encode them via PrepFlow first)."),
 
-  def("svm", "Support Vector Machine", "Classical ML", "⚔️", 1, 1, [
+  def("svm", "Support Vector Machine", "Classical ML", "", 1, 1, [
     { key: "kernel", label: "Kernel", type: "select", default: "linear", options: [
       { value: "linear", label: "Linear (primal, hinge-loss GD)" },
       { value: "rbf", label: "RBF / Gaussian" },
       { value: "poly", label: "Polynomial" },
-    ], description: "RBF/poly switch to a dual (kernel-matrix) SVM trained via projected gradient ascent — quadratic in dataset size" },
+    ], description: "RBF/poly switch to a dual (kernel-matrix) SVM trained via projected gradient ascent, quadratic in dataset size" },
     { key: "gamma", label: "Gamma (RBF/poly)", type: "number", default: 0, min: 0, max: 100, step: 0.001,
       description: "0 = 'scale' (1 / number of features), the common sklearn default" },
     { key: "degree", label: "Degree (poly only)", type: "number", default: 3, min: 1, max: 10 },
     { key: "regStrength", label: "Regularization (λ)", type: "number", default: 0.01, min: 0.0001, max: 10, step: 0.001 },
     { key: "learningRate", label: "Learning Rate", type: "number", default: 0.01, min: 0.0000001, max: 5, step: 0.001 },
     { key: "iterations", label: "Iterations", type: "number", default: 1000, min: 1, max: 100000 },
-  ], "Support Vector Machine — multi-class (one-vs-rest) via linear primal hinge-loss gradient descent, or RBF/polynomial kernels via dual gradient ascent, L2 regularization"),
+  ], "Support Vector Machine, multi-class (one-vs-rest) via linear primal hinge-loss gradient descent, or RBF/polynomial kernels via dual gradient ascent, L2 regularization"),
 
-  def("density_estimation", "Gaussian Fit / Parzen Window", "Classical ML", "📊", 1, 1, [
+  def("density_estimation", "Gaussian Fit / Parzen Window", "Classical ML", "", 1, 1, [
     { key: "method", label: "Method", type: "select", default: "gaussian", options: [
       { value: "gaussian", label: "Gaussian Fit (parametric)" },
       { value: "parzen", label: "Parzen Window (KDE)" },
     ] },
     { key: "epsilonPercentile", label: "Anomaly Threshold (percentile)", type: "number", default: 5, min: 0.1, max: 50, step: 0.1, description: "Rows with density below this percentile are flagged as anomalies" },
     { key: "bandwidth", label: "Bandwidth (Parzen only)", type: "number", default: 1, min: 0.01, max: 50, step: 0.01 },
-  ], "Density estimation — parametric Gaussian fit (per-feature mean/variance, assumes feature independence) or non-parametric Parzen window (Gaussian KDE), with percentile-based anomaly flagging. Unsupervised; a trailing label column, if present, is used only for a post-hoc anomaly precision/recall report."),
+  ], "Density estimation, parametric Gaussian fit (per-feature mean/variance, assumes feature independence) or non-parametric Parzen window (Gaussian KDE), with percentile-based anomaly flagging. Unsupervised; a trailing label column, if present, is used only for a post-hoc anomaly precision/recall report."),
 
   // Hugging Face — a pretrained transformer is not a stack of the layers above, so it has blocks of its
   // own. A graph of them is written as a Python fine-tuning script (hubGraph.ts), never run in the browser.
-  def("hf_text", "Text input", "Hugging Face", "📝", 0, 1, [
+  def("hf_text", "Text input", "Hugging Face", "", 0, 1, [
     { key: "column", label: "Text column", type: "string", default: "", description: "The column of the dataset that holds the text." },
     { key: "maxTokens", label: "Maximum tokens", type: "number", default: 0, min: 0, max: 8192, description: "Longer texts are cut here. 0 sizes it to fit about 95% of the texts." },
   ], "A column of text, tokenized for a pretrained model"),
 
-  def("hf_pretrained", "Pretrained model", "Hugging Face", "🤗", 1, 1, [
+  def("hf_pretrained", "Pretrained model", "Hugging Face", "", 1, 1, [
     { key: "modelId", label: "Hub model", type: "string", default: "", description: "A model id from the Hugging Face Hub. Its weights stay frozen; the adapter is what is tuned." },
   ], "A model from the Hugging Face Hub, kept frozen while an adapter is tuned"),
 
@@ -627,10 +627,10 @@ export const LAYER_REGISTRY: LayerDef[] = [
   ], "What the model is tuned to do, and how fast. A classifier's classes come from the Output layer's target column"),
 
   // Utility
-  def("comment", "Comment", "Utility", "💬", 0, 0, [
+  def("comment", "Comment", "Utility", "", 0, 0, [
     { key: "text", label: "Text", type: "string", default: "Add note here..." },
   ], "Text annotation on canvas"),
-  def("group_box", "Group", "Utility", "📦", 0, 0, [
+  def("group_box", "Group", "Utility", "", 0, 0, [
     { key: "label", label: "Label", type: "string", default: "Group" },
     { key: "width", label: "Width", type: "number", default: 400, min: 100, max: 2000 },
     { key: "height", label: "Height", type: "number", default: 300, min: 100, max: 2000 },

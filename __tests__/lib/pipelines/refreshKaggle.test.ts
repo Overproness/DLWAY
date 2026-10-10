@@ -134,7 +134,7 @@ async function setup(env: Env, configPatch: Record<string, unknown> = {}) {
     const headers = new Headers(init?.headers);
     requests.push({ url, method: init?.method ?? "GET", auth: headers.get("authorization") });
     if (url.endsWith("/datasets/download")) {
-      if (remote.downloadStatus) return new Response(JSON.stringify({ error: "No Kaggle credential saved — add one first" }), { status: remote.downloadStatus, headers: { "content-type": "application/json" } });
+      if (remote.downloadStatus) return new Response(JSON.stringify({ error: "No Kaggle credential saved, add one first" }), { status: remote.downloadStatus, headers: { "content-type": "application/json" } });
       const archive = remote.archive ?? zipSync(Object.fromEntries(Object.entries(remote.files).map(([name, text]) => [name, strToU8(text)])));
       return new Response(archive as BlobPart, { status: 200, headers: { "content-type": "application/zip" } });
     }
@@ -199,7 +199,7 @@ describe("data.refreshKaggle in runs", () => {
     try {
       const first = await s.run();
       expect(first.run.status).toBe("succeeded");
-      expect(first.step.note).toMatch(/^First refresh: 2 rows × 2 columns from Kaggle zynicide\/wine-reviews \(\d+ bytes\) — wine\.csv is now at v\d+\.$/);
+      expect(first.step.note).toMatch(/^First refresh: 2 rows × 2 columns from Kaggle zynicide\/wine-reviews \(\d+ bytes\)(?:, |: |\. | - )wine\.csv is now at v\d+\.$/);
       const dataset = env.projectStore.getAsset(first.step.outputsByPort!.output.assetId!, "proj-1")!;
       expect(dataset.name).toBe("wine.csv");
       expect(first.step.watermark).toMatchObject({ upstream: { version: 3, lastUpdated: "2026-05-01T00:00:00Z" } });

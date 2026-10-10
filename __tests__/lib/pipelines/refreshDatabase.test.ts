@@ -42,7 +42,7 @@ describe("naming a table and checking the settings", () => {
     expect(databaseSettingsProblem({ connectionId: "c1", table })).toBeNull();
   });
 
-  it("changes the signature with the connection, the table, or a request to publish again — not with how the table is displayed", () => {
+  it("changes the signature with the connection, the table, or a request to publish again, not with how the table is displayed", () => {
     const base = { connectionId: "c1", table };
     expect(databaseSignature(base)).toBe(databaseSignature({ ...base, table: { ...table, displayName: "Orders" } }));
     expect(databaseSignature(base)).not.toBe(databaseSignature({ ...base, connectionId: "c2" }));
@@ -156,7 +156,7 @@ describe("data.refreshDatabase in runs", () => {
     try {
       const first = await s.run();
       expect(first.run.status).toBe("succeeded_with_warnings"); // the fake server reads by position, so the run says rows could have been missed
-      expect(first.step.note).toMatch(/^First refresh: 12 rows × 2 columns from Shop: shop\.public\.orders — orders is now at v\d+\.$/);
+      expect(first.step.note).toMatch(/^First refresh: 12 rows × 2 columns from Shop: shop\.public\.orders(?:, |: |\. | - )orders is now at v\d+\.$/);
       const dataset = env.projectStore.getAsset(first.step.outputsByPort!.output.assetId!, "proj-1")!;
       expect(dataset.name).toBe("orders");
       // the read key was asked for by the signed-in account, for exactly this table
@@ -190,7 +190,7 @@ describe("data.refreshDatabase in runs", () => {
     }
   });
 
-  it("fails, saying so, when the table has more rows than the limit — it never publishes part of a table", async () => {
+  it("fails, saying so, when the table has more rows than the limit. It never publishes part of a table", async () => {
     signedIn("t");
     const env = await freshEnv();
     const s = await setup(env, { maxRows: 10 });

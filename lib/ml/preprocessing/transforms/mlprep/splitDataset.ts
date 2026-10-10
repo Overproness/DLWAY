@@ -11,7 +11,7 @@ const splitDataset: Transform<Params, State> = {
   name: "Dataset Split (Train / Val / Test)",
   category: "mlprep",
   priority: 9,
-  description: "Assign each row to a train, validation, or test split — random, stratified by target column, or sequential (no shuffling, for time-series data).",
+  description: "Assign each row to a train, validation, or test split, random, stratified by target column, or sequential (no shuffling, for time-series data).",
   workerRequired: false,
   trainingOnly: true,
   paramsSchema: {
@@ -21,7 +21,7 @@ const splitDataset: Transform<Params, State> = {
       testFraction: { type: "number", label: "Test fraction", minimum: 0, maximum: 0.99, default: 0.15 },
       splitMode: {
         type: "select", label: "Split mode", enum: ["random", "stratified", "sequential"], default: "random",
-        description: "Random: shuffle then split. Stratified: shuffle within each target-class group so class proportions are preserved. Sequential: no shuffling — takes rows in their existing order (first N rows = train, next = val, rest = test), for time-series data where a random split would leak future rows into training.",
+        description: "Random: shuffle then split. Stratified: shuffle within each target-class group so class proportions are preserved. Sequential: no shuffling, takes rows in their existing order (first N rows = train, next = val, rest = test), for time-series data where a random split would leak future rows into training.",
       },
       randomSeed: { type: "number", label: "Random seed", default: 42 },
     },

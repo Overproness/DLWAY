@@ -236,7 +236,7 @@ export function useFineTune(dataRegistry: DataRegistry) {
     );
     if (outcome.error) toast.error("The fine-tune failed.", { description: outcome.error });
     else if (recorded.model) toast.success(`“${recorded.model.name}” was saved in this browser`, { description: outcome.stopped ? "Stopped by you; this is the best epoch so far." : "It is in Deployment, and can be tuned again." });
-    else if (outcome.stopped) toast("Stopped. Nothing was kept — there was no validation to say which epoch was best.");
+    else if (outcome.stopped) toast("Stopped. Nothing was kept, there was no validation to say which epoch was best.");
     else if (!outcome.artifact) toast.error("The run finished without producing a model.");
   }, [running, plan, artifact, datasetAssetId, entry, settings, outputName]);
 

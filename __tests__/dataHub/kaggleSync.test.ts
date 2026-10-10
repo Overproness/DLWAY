@@ -9,7 +9,7 @@ function mockFetch(body: unknown, status = 200): typeof fetch {
 
 const baseRef: KaggleRefMarker = { ownerSlug: "owner", datasetSlug: "slug" };
 
-describe("lib/dataHub/kaggleSync.ts — checkKaggleUpdate", () => {
+describe("lib/dataHub/kaggleSync.ts, checkKaggleUpdate", () => {
   it("reports update-available when Kaggle's version number is higher than the imported one", async () => {
     const f = mockFetch({ dataset: { currentVersionNumber: 5, lastUpdated: "2026-05-01T00:00:00Z" } });
     const status = await checkKaggleUpdate({ ...baseRef, versionNumber: 3 }, "tok", f);

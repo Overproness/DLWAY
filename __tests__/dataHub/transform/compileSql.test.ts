@@ -312,7 +312,7 @@ describe("compileSteps", () => {
   });
 
   describe("normalize-case titlecase", () => {
-    it("does not fold titlecase (no SQL equivalent — this DuckDB build has no initcap())", () => {
+    it("does not fold titlecase (no SQL equivalent. This DuckDB build has no initcap())", () => {
       const result = compileSteps([step("normalize-case", { columns: ["name"], to: "titlecase" })], "src");
       expect(result.sql).toBeNull();
       expect(result.blockedAtStepId).toBe("normalize-case");

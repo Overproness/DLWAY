@@ -13,7 +13,7 @@ const navLinks = [
   { label: "Features", href: "/#features" },
   { label: "Docs", href: "/docs" },
   { label: "Tutorials", href: "/tutorials" },
-  { label: "Pricing", href: "/pricing" },
+  // { label: "Pricing", href: "/pricing" }, // Pricing is switched off for now.
   { label: "Blog", href: "/blog" },
   { label: "About", href: "/about" },
 ];

@@ -121,7 +121,7 @@ describe("the project-folder mirror", () => {
       const env = await freshEnv();
       const definition = await saveDraft(env, "With a run");
       const revision = await publish(env, definition.id);
-      const metrics = env.projectStore.upsertAsset({ type: "evaluationRun", name: "iris — test evaluation", status: "ready", module: "modelBuilder", inputs: [], metadata: { metrics: { kind: "classification", accuracy: 0.93 }, partition: "test", taskType: "classification" } }, "proj-1")!;
+      const metrics = env.projectStore.upsertAsset({ type: "evaluationRun", name: "iris, test evaluation", status: "ready", module: "modelBuilder", inputs: [], metadata: { metrics: { kind: "classification", accuracy: 0.93 }, partition: "test", taskType: "classification" } }, "proj-1")!;
       const runId = await addRun(env, definition.id, revision.id, "succeeded", [
         { nodeId: "s1", status: "succeeded", startedAt: 1, endedAt: 5, note: "took the then path", outputsByPort: { out: { kind: "Dataset", projectId: "proj-1", assetId: "d1", versionId: "v1", label: "iris · v1" } } },
         { nodeId: "eval", status: "succeeded", outputsByPort: { metrics: { kind: "MetricSet", projectId: "proj-1", assetId: metrics.id } } },
@@ -134,7 +134,7 @@ describe("the project-folder mirror", () => {
       expect(manifest.steps.map((s: { nodeId: string }) => s.nodeId)).toEqual(["eval", "s1"]);
       expect(manifest.steps.find((s: { nodeId: string }) => s.nodeId === "s1")).toMatchObject({ note: "took the then path", outputs: { out: { kind: "Dataset", label: "iris · v1" } } });
       const metricsFile = JSON.parse((await env.project.read(`.dlway/pipelines/${definition.id}/runs/${runId}/metrics.json`))!);
-      expect(metricsFile.eval).toMatchObject({ name: "iris — test evaluation", partition: "test", metrics: { accuracy: 0.93 } });
+      expect(metricsFile.eval).toMatchObject({ name: "iris, test evaluation", partition: "test", metrics: { accuracy: 0.93 } });
     });
 
     it("writes no metrics file for a run that made none, and skips runs still in progress", async () => {
@@ -218,7 +218,7 @@ describe("the project-folder mirror", () => {
       }
     });
 
-    it("leaves a project without a folder alone — that isn't an error", async () => {
+    it("leaves a project without a folder alone. That isn't an error", async () => {
       const env = await freshEnv();
       env.folder.setProjectFolderAccessForTests(async () => ({ ok: false, reason: env.folder.NO_FOLDER_OPEN }));
       const stop = await running(env);

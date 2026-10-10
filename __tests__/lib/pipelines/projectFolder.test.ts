@@ -25,8 +25,8 @@ describe("writing a file into the project folder", () => {
 
   it("counts bytes, not characters", async () => {
     const project = new FakeDirectory();
-    const written = await writeFileInto(asHandle(project), ["x"], "note.txt", "héllo — ok", "rename");
-    expect(written.bytes).toBe(new TextEncoder().encode("héllo — ok").length);
+    const written = await writeFileInto(asHandle(project), ["x"], "note.txt", "héllo, ok", "rename");
+    expect(written.bytes).toBe(new TextEncoder().encode("héllo, ok").length);
   });
 
   it("writes a Blob's bytes exactly", async () => {

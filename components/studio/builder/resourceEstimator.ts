@@ -432,7 +432,7 @@ export function estimateModelResources(
   const estimatedVRAMBytes = totalParams * 4 * 3;
 
   if (totalParams > 50_000_000) {
-    warnings.push(`Model has ${(totalParams / 1e6).toFixed(1)}M total parameters — may be very slow in-browser`);
+    warnings.push(`Model has ${(totalParams / 1e6).toFixed(1)}M total parameters, may be very slow in-browser`);
   }
 
   return {

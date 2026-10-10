@@ -88,7 +88,7 @@ export async function pasteStepsText(projectId: string, text: string, working: S
   for (const parameter of (read.file.parameters ?? []) as PipelineParameter[]) {
     const mine = parameters.find((own) => own.name === parameter.name);
     if (!mine) parameters.push(parameter);
-    else if (mine.type !== parameter.type) notes.push(`This pipeline already has a parameter "${parameter.name}" of another type (${mine.type}); the pasted steps are bound to it — check their settings.`);
+    else if (mine.type !== parameter.type) notes.push(`This pipeline already has a parameter "${parameter.name}" of another type (${mine.type}); the pasted steps are bound to it, check their settings.`);
   }
   const known = new Set(parameters.map((parameter) => parameter.name));
   for (const node of nodes) {

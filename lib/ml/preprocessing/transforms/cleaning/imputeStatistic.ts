@@ -37,7 +37,7 @@ const imputeStatistic: Transform<Params, State> = {
   name: "Missing Value Imputation (Statistic)",
   category: "cleaning",
   priority: 10,
-  description: "Fill null values with mean/median (numeric columns) or mode — the equivalent of sklearn's SimpleImputer(strategy='most_frequent') — on numeric or categorical columns, computed from training data.",
+  description: "Fill null values with mean/median (numeric columns) or mode, the equivalent of sklearn's SimpleImputer(strategy='most_frequent'), on numeric or categorical columns, computed from training data.",
   workerRequired: false,
   trainingOnly: false,
   paramsSchema: {

@@ -13,7 +13,7 @@ function fails(text: string): { message: string; pos: number } {
   return { message: r.message, pos: r.pos };
 }
 
-describe("parseFormula — literals and arithmetic", () => {
+describe("parseFormula, literals and arithmetic", () => {
   it("parses a plain number", () => {
     expect(ok("42")).toEqual({ kind: "number", value: 42 });
   });
@@ -65,7 +65,7 @@ describe("parseFormula — literals and arithmetic", () => {
   });
 });
 
-describe("parseFormula — aggregates", () => {
+describe("parseFormula, aggregates", () => {
   it("references imported filenames and column names using escaped backticks", () => {
     expect(ok("AVG(`Iris.csv`.`Sepal length (cm)`)"))
       .toEqual({ kind: "aggregate", fn: "AVG", table: "Iris.csv", column: "Sepal length (cm)" });
@@ -84,7 +84,7 @@ describe("parseFormula — aggregates", () => {
     expect(ok("MAX(orders.amount)")).toEqual({ kind: "aggregate", fn: "MAX", table: "orders", column: "amount" });
   });
 
-  it("parses COUNT(table.column) and COUNT(table) — a bare table means row count", () => {
+  it("parses COUNT(table.column) and COUNT(table), a bare table means row count", () => {
     expect(ok("COUNT(orders.order_id)")).toEqual({ kind: "aggregate", fn: "COUNT", table: "orders", column: "order_id" });
     expect(ok("COUNT(orders)")).toEqual({ kind: "aggregate", fn: "COUNT", table: "orders", column: null });
   });
@@ -105,7 +105,7 @@ describe("parseFormula — aggregates", () => {
   });
 });
 
-describe("parseFormula — CALCULATE", () => {
+describe("parseFormula: CALCULATE", () => {
   it("parses CALCULATE with one filter", () => {
     const node = ok('CALCULATE(SUM(orders.amount), orders.status = "shipped")');
     expect(node).toEqual({
@@ -146,7 +146,7 @@ describe("parseFormula — CALCULATE", () => {
   });
 });
 
-describe("parseFormula — errors", () => {
+describe("parseFormula, errors", () => {
   it("rejects an empty formula", () => {
     expect(fails("").message).toMatch(/empty/i);
     expect(fails("   ").message).toMatch(/empty/i);
@@ -179,7 +179,7 @@ describe("parseFormula — errors", () => {
     expect(err.pos).toBeGreaterThan(0);
   });
 
-  it("never throws — always returns a ParseResult", () => {
+  it("never throws, always returns a ParseResult", () => {
     for (const bad of ["", "(((", ")))", "SUM(", "CALCULATE()", "1 +++ 2", "SUM(a.b.c)"]) {
       expect(() => parseFormula(bad)).not.toThrow();
     }

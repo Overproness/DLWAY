@@ -120,7 +120,7 @@ describe("data.replacePartitions in runs", () => {
     try {
       const first = await s.run();
       expect(first.run.status).toBe("succeeded");
-      expect(first.nodeRun.note).toMatch(/^0 partitions replaced \(0 rows out\), 1 added — 2 rows in; the table now has 2 rows \(v\d+\)\.$/);
+      expect(first.nodeRun.note).toMatch(/^0 partitions replaced \(0 rows out\), 1 added(?:, |: |\. | - )2 rows in; the table now has 2 rows \(v\d+\)\.$/);
       const table = env.projectStore.getAsset(first.output!.assetId!, "proj-1")!;
       expect(table.name).toBe("feed (partitioned)");
       expect(table.metadata.pipelineOutput).toBeDefined(); // a dedicated dataset of this step
@@ -129,7 +129,7 @@ describe("data.replacePartitions in runs", () => {
       s.state.table = { headers, rows: [["2026-01", 1, 1], ["2026-01", 2, 1], ["2026-02", 1, 2]] };
       s.state.incoming = { headers, rows: [["2026-02", 1, 20], ["2026-02", 2, 20]] };
       const second = await s.run();
-      expect(second.nodeRun.note).toMatch(/^1 partition replaced \(1 rows out\), 0 added — 2 rows in; the table now has 4 rows/);
+      expect(second.nodeRun.note).toMatch(/^1 partition replaced \(1 rows out\), 0 added(?:, |: |\. | - )2 rows in; the table now has 4 rows/);
       expect(second.output?.assetId).toBe(first.output?.assetId);
       expect(second.output?.versionId).not.toBe(first.output?.versionId);
     } finally {
@@ -145,7 +145,7 @@ describe("data.replacePartitions in runs", () => {
       s.state.table = { headers, rows: [["2026-01", 1, 1], ["2026-01", 2, 1]] }; // what the first run wrote
       const again = await s.run();
       expect(again.run.status).toBe("succeeded");
-      expect(again.nodeRun.note).toMatch(/^Nothing to change — 1 partition already held exactly these rows \(2 rows, v\d+\)\.$/);
+      expect(again.nodeRun.note).toMatch(/^Nothing to change(?:, |: |\. | - )1 partition already held exactly these rows \(2 rows, v\d+\)\.$/);
       expect(again.output?.versionId).toBe(first.output?.versionId);
       expect(await env.useDatasetStore.getState().loadVersionHistory(first.output!.assetId!)).toHaveLength(2); // the seed and the one real version
     } finally {

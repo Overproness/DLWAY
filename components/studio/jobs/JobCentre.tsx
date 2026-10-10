@@ -67,7 +67,7 @@ function subtitleOf(job: Job): string {
 
 function StatusMark({ state }: { state: JobState }) {
   if (state === "done") return <span className="text-xs text-hub-success">✓</span>;
-  if (state === "cancelled") return <span className="text-xs text-muted-foreground">–</span>;
+  if (state === "cancelled") return <span className="text-xs text-muted-foreground">-</span>;
   if (state === "queued") return <Dot ring size={8} />;
   return <Dot tone={state === "failed" ? "danger" : "warn"} size={8} glow />;
 }
@@ -228,7 +228,7 @@ export function JobCentre({
               </PopoverContent>
             </Popover>
             <span className="text-[11px] leading-[1.55] text-muted-foreground">
-              Jobs keep running while you navigate — this queue also lives behind the jobs chip on the DataHub home.
+              Jobs keep running while you navigate. This queue also lives behind the jobs chip on the DataHub home.
             </span>
           </div>
         </aside>
@@ -244,7 +244,7 @@ export function JobCentre({
           </div>
 
           {sorted.length === 0 ? (
-            <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">No jobs yet — uploads, extraction, profiling and transforms show up here.</div>
+            <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">No jobs yet, uploads, extraction, profiling and transforms show up here.</div>
           ) : (
             [...active, ...visibleFinished].map((job) => {
               const queuePosition = job.state === "queued" ? queued.findIndex((q) => q.id === job.id) : -1;
@@ -275,7 +275,7 @@ export function JobCentre({
                     ? `~${formatDuration((elapsed * (100 - pct)) / pct)} left`
                     : formatDuration(elapsed)
                   : job.state === "queued"
-                    ? "—"
+                    ? "-"
                     : formatDuration(elapsed);
               return (
                 <div key={job.id} className={cn("border-b border-border/60 py-4 last:border-b-0", isFinished(job) && "opacity-55")}>
@@ -301,7 +301,7 @@ export function JobCentre({
                       ) : job.state === "queued" ? (
                         <span className="font-mono text-[11px] text-muted-foreground/70">waiting…</span>
                       ) : job.state === "failed" ? (
-                        <span className="font-mono text-[11px] text-muted-foreground/70">—</span>
+                        <span className="font-mono text-[11px] text-muted-foreground/70">-</span>
                       ) : null}
                     </span>
                     <span className="font-mono text-[11px] text-muted-foreground">{eta}</span>
@@ -387,7 +387,7 @@ export function JobCentre({
                         <div>
                           <span className="text-muted-foreground/70">hint </span>
                           <span className="text-foreground/85">
-                            {job.error?.retryable === false ? "this error won't go away on retry — " : ""}re-export as .zip / .tar.gz or upload the extracted folder —{" "}
+                            {job.error?.retryable === false ? "this error won't go away on retry: " : ""}re-export as .zip / .tar.gz or upload the extracted folder:{" "}
                             <button type="button" onClick={onOpenAddData} className="text-primary hover:underline">
                               open Add data
                             </button>

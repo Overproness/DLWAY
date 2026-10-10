@@ -112,11 +112,11 @@ export function formatBytes(bytes: number): string {
 }
 
 export function formatPercent(value: number | null): string {
-  return value === null ? "—" : `${(value * 100).toFixed(1)}%`;
+  return value === null ? "-" : `${(value * 100).toFixed(1)}%`;
 }
 
 export function formatNumber(value: number | null | undefined, digits = 4): string {
-  return value === null || value === undefined || Number.isNaN(value) ? "—" : value.toFixed(digits);
+  return value === null || value === undefined || Number.isNaN(value) ? "-" : value.toFixed(digits);
 }
 
 /** Wall-clock duration of a node, e.g. "2.4 s" — empty until it has both a start and an end. */

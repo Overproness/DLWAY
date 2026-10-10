@@ -161,7 +161,7 @@ function CanvasInner({ onOpenNodeConfig }: PrepFlowCanvasProps) {
     const text = copyNodesText(localNodes, edges, ids);
     if (text === null) return null;
     if (cut) removeElements([...ids], []);
-    toast.success(`${cut ? "Cut" : "Copied"} ${ids.size} node${ids.size === 1 ? "" : "s"} — paste here or in another project.`);
+    toast.success(`${cut ? "Cut" : "Copied"} ${ids.size} node${ids.size === 1 ? "" : "s"}, paste here or in another project.`);
     return text;
   };
   useCanvasClipboard(canvasElement, {
@@ -197,7 +197,7 @@ function CanvasInner({ onOpenNodeConfig }: PrepFlowCanvasProps) {
       ].filter(Boolean);
       const added = result.nodes.length + result.attach.length;
       if (added === 0 && result.edges.length === 0) {
-        toast.error(notes.length > 0 ? `Nothing was pasted — ${notes.join("; ")}.` : "Nothing was pasted — what was copied is already on this canvas.");
+        toast.error(notes.length > 0 ? `Nothing was pasted: ${notes.join("; ")}.` : "Nothing was pasted, what was copied is already on this canvas.");
         return;
       }
       pasteSelectionRef.current = new Set(result.placed);
@@ -249,7 +249,7 @@ function CanvasInner({ onOpenNodeConfig }: PrepFlowCanvasProps) {
         const showWarning = !alreadyConfigured && hasNoObviousKeyOverlap(leftEdge?.source, rightEdge?.source, nodeResults);
         return {
           ...edge,
-          label: showWarning ? "No matching column names — pick join keys manually." : undefined,
+          label: showWarning ? "No matching column names, pick join keys manually." : undefined,
           style: showWarning ? EDGE_WARNING_STYLE : EDGE_STYLE,
         };
       }

@@ -10,7 +10,7 @@ import type { PrepFlowNode } from "../../lib/ml/preprocessing/graph/types";
 
 const box = (x: number, y: number) => ({ x, y, width: 200, height: 100 });
 
-describe("canvasPlacement.ts — where a pasted group lands", () => {
+describe("canvasPlacement.ts, where a pasted group lands", () => {
   it("puts the group's middle on the point, keeping its arrangement", () => {
     expect(offsetForPaste([box(0, 0), box(0, 200)], { x: 1000, y: 500 })).toEqual({ dx: 900, dy: 350 });
     expect(offsetForPaste([], { x: 5, y: 5 })).toEqual({ dx: 0, dy: 0 });
@@ -48,7 +48,7 @@ function target(extra: Partial<PasteTarget> = {}): PasteTarget {
 let counter = 0;
 const place = () => ({ center: { x: 0, y: 0 }, newId: () => `n${++counter}` });
 
-describe("PrepFlow clipboard — what a copy carries", () => {
+describe("PrepFlow clipboard, what a copy carries", () => {
   it("takes the chosen nodes with the wires between them, and nothing of how they ran", () => {
     const text = copyNodesText(nodes, edges, new Set(["step-a", "step-b"]))!;
     const clip = JSON.parse(text);
@@ -71,7 +71,7 @@ describe("PrepFlow clipboard — what a copy carries", () => {
   });
 });
 
-describe("PrepFlow clipboard — what a paste adds", () => {
+describe("PrepFlow clipboard, what a paste adds", () => {
   const parsed = parseClipText(copyNodesText(nodes, edges, all)!);
   if (!parsed.ok) throw new Error(parsed.error);
   const clip = parsed.clip;

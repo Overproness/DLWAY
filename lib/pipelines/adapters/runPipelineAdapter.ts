@@ -63,7 +63,7 @@ export const runPipelineAdapter: OperationAdapter<RunPipelineAdapterConfig> = {
     }
     const { getDefinition, getRevision } = await import("../definitions/revisionStore");
     const child = await getDefinition(config.pipelineId);
-    if (!child || child.projectId !== config.projectId) return { ok: false, issues: [{ severity: "error", message: `The pipeline "${config.pipelineId}" isn't in this project — pick another in the step's settings.` }] };
+    if (!child || child.projectId !== config.projectId) return { ok: false, issues: [{ severity: "error", message: `The pipeline "${config.pipelineId}" isn't in this project, pick another in the step's settings.` }] };
     if (!child.publishedRevisionId) return { ok: false, issues: [{ severity: "error", message: `"${child.name}" has no published version. Publish it first; a nested pipeline always runs a published version.` }] };
     const revision = await getRevision(child.publishedRevisionId);
     if (!revision) return { ok: false, issues: [{ severity: "error", message: `"${child.name}"'s published version is missing.` }] };
@@ -76,7 +76,7 @@ export const runPipelineAdapter: OperationAdapter<RunPipelineAdapterConfig> = {
       const node = revision.nodes.find((n) => n.id === config.resultStepId);
       const { portsOf } = await import("./registry");
       const ports = node ? (portsOf(node.operationId, node.config)?.outputs.map((p) => p.name) ?? []) : [];
-      if (!node) return { ok: false, issues: [{ severity: "error", message: `"${child.name}" has no step "${config.resultStepId}" — pick the result again.` }] };
+      if (!node) return { ok: false, issues: [{ severity: "error", message: `"${child.name}" has no step "${config.resultStepId}", pick the result again.` }] };
       if (!config.resultPort || !ports.includes(config.resultPort)) return { ok: false, issues: [{ severity: "error", message: `Step "${config.resultStepId}" of "${child.name}" has no output "${config.resultPort ?? ""}".` }] };
     }
     return { ok: true, issues: [] };
@@ -88,12 +88,12 @@ export const runPipelineAdapter: OperationAdapter<RunPipelineAdapterConfig> = {
     const [{ getDefinition }, coordinator, runsStore] = await Promise.all([import("../definitions/revisionStore"), import("../runtime/coordinator"), import("../runs/store")]);
 
     const child = await getDefinition(config.pipelineId);
-    if (!child || child.projectId !== config.projectId) return fail(`The pipeline "${config.pipelineId}" isn't in this project any more (it may have been deleted) — pick another in the step's settings.`);
+    if (!child || child.projectId !== config.projectId) return fail(`The pipeline "${config.pipelineId}" isn't in this project any more (it may have been deleted), pick another in the step's settings.`);
     if (!child.publishedRevisionId) return fail(`"${child.name}" has no published version. Publish it first; a nested pipeline always runs a published version.`);
 
     const parent = await getDefinition(ctx.definitionId);
     const ancestors = [...(nestedTriggerOf(await runsStore.getRun(ctx.runId))?.ancestors ?? []), ctx.definitionId];
-    if (ancestors.includes(child.id)) return fail(`"${child.name}" is already running this pipeline, so it can't be run from here — a pipeline can't run itself, directly or through others.`);
+    if (ancestors.includes(child.id)) return fail(`"${child.name}" is already running this pipeline, so it can't be run from here, a pipeline can't run itself, directly or through others.`);
     if (ancestors.length >= MAX_NESTING_DEPTH) return fail(`Pipelines can be nested at most ${MAX_NESTING_DEPTH} deep, and this one is already ${ancestors.length} deep.`);
 
     const started = await coordinator.startRun({
@@ -116,7 +116,7 @@ export const runPipelineAdapter: OperationAdapter<RunPipelineAdapterConfig> = {
     }
 
     const label = `"${child.name}"`;
-    const summary = finished.failureSummary ? ` — ${finished.failureSummary}` : "";
+    const summary = finished.failureSummary ? `: ${finished.failureSummary}` : "";
     if (finished.status === "gated") {
       // The nested pipeline's own quality gate rejected: that carries up, so what depends on this step is withheld.
       const message = `${label} was gated${summary}`;

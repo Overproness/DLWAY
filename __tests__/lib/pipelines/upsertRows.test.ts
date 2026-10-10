@@ -192,7 +192,7 @@ describe("data.upsertRows in runs", () => {
     try {
       const first = await s.run();
       expect(first.run.status).toBe("succeeded");
-      expect(first.nodeRun.note).toMatch(/^2 added, 0 updated — the table now has 2 rows \(v\d+\)\.$/);
+      expect(first.nodeRun.note).toMatch(/^2 added, 0 updated(?:, |: |\. | - )the table now has 2 rows \(v\d+\)\.$/);
       expect(first.output?.label).toBe("2 rows · 3 columns");
       const table = env.projectStore.getAsset(first.output!.assetId!, "proj-1")!;
       expect(table.name).toBe("feed (table)");
@@ -202,7 +202,7 @@ describe("data.upsertRows in runs", () => {
       s.state.table = { headers, rows: [[1, "a", 10], [2, "b", 20]] };
       s.state.incoming = { headers, rows: [[2, "b", 99], [3, "c", 30]] };
       const second = await s.run();
-      expect(second.nodeRun.note).toMatch(/^1 added, 1 updated — the table now has 3 rows/);
+      expect(second.nodeRun.note).toMatch(/^1 added, 1 updated(?:, |: |\. | - )the table now has 3 rows/);
       expect(second.output?.assetId).toBe(first.output?.assetId);
       expect(second.output?.versionId).not.toBe(first.output?.versionId);
       const history = await env.useDatasetStore.getState().loadVersionHistory(first.output!.assetId!);
@@ -220,7 +220,7 @@ describe("data.upsertRows in runs", () => {
       s.state.table = { headers, rows: [[1, "a", 10], [2, "b", 20]] }; // what the first run wrote
       const again = await s.run();
       expect(again.run.status).toBe("succeeded");
-      expect(again.nodeRun.note).toMatch(/^Nothing to change — the table already has these rows \(2 rows, v\d+\)\.$/);
+      expect(again.nodeRun.note).toMatch(/^Nothing to change(?:, |: |\. | - )the table already has these rows \(2 rows, v\d+\)\.$/);
       expect(again.output?.versionId).toBe(first.output?.versionId);
       expect(await env.useDatasetStore.getState().loadVersionHistory(first.output!.assetId!)).toHaveLength(2); // the seed and the one real version
     } finally {

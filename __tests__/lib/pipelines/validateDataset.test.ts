@@ -48,7 +48,7 @@ describe("evaluateRules", () => {
   it("counts the rows that break each rule", () => {
     const outcome = evaluateRules(headers, rows, { requiredColumns: [], constraints: [range("age", 0, 120), unique("id"), notNull("name"), notNull("age")] });
     const byName = Object.fromEntries(outcome.checks.map((c) => [c.name, c]));
-    expect(byName["age in 0–120"]).toMatchObject({ passed: false, violations: 1 }); // 200
+    expect(byName["age in 0-120"]).toMatchObject({ passed: false, violations: 1 }); // 200
     expect(byName["unique(id)"]).toMatchObject({ passed: false, violations: 1 }); // the second 2
     expect(byName["not null(name)"]).toMatchObject({ passed: false, violations: 1 });
     expect(byName["not null(age)"]).toMatchObject({ passed: false, violations: 1 });
@@ -59,7 +59,7 @@ describe("evaluateRules", () => {
   it("fails a required column that is missing and a rule on a column the data doesn't have", () => {
     const outcome = evaluateRules(headers, rows, { requiredColumns: ["id", "email"], constraints: [range("salary", 0, 1)] });
     const failed = outcome.failed.map((c) => c.name);
-    expect(failed).toEqual(['has column "email"', "salary in 0–1"]);
+    expect(failed).toEqual(['has column "email"', "salary in 0-1"]);
     expect(outcome.failed[0].detail).toContain("is missing");
     expect(outcome.failed[1].detail).toContain("can't be checked");
   });
@@ -169,7 +169,7 @@ describe("data.validateDataset", () => {
     const result = await env.validateDatasetAdapter.execute(ctxFor({ ...config, onViolation: "warn" }, { data }, tableEngine(table)));
     expect(result.ok).toBe(true);
     const checks = env.projectStore.getAsset(result.outputs.report.assetId!, "proj-1")!.metadata.checks as { name: string; passed: boolean }[];
-    expect(checks.filter((c) => !c.passed).map((c) => c.name).sort()).toEqual(['has column "email"', "age in 0–120"].sort());
+    expect(checks.filter((c) => !c.passed).map((c) => c.name).sort()).toEqual(['has column "email"', "age in 0-120"].sort());
     expect(checks.filter((c) => c.passed).map((c) => c.name).sort()).toEqual(['has column "id"', "at least 2 rows", "unique(id)"].sort());
   });
 
@@ -180,7 +180,7 @@ describe("data.validateDataset", () => {
     expect(result.ok).toBe(false);
     expect(result.outputs).toEqual({});
     expect(result.reason).toContain("Validation failed");
-    expect(result.reason).toContain("age in 0–120");
+    expect(result.reason).toContain("age in 0-120");
     expect(env.projectStore.getProjectAssets("proj-1").some((a) => a.type === "validationReport" && a.metadata.passed === false)).toBe(true);
   });
 
@@ -190,7 +190,7 @@ describe("data.validateDataset", () => {
     const result = await env.validateDatasetAdapter.execute(ctxFor({ ...base, onViolation: "warn" }, { data }, tableEngine(table)));
     expect(result.ok).toBe(true);
     expect(result.warnings).toHaveLength(1);
-    expect(result.warnings![0]).toContain("age in 0–120");
+    expect(result.warnings![0]).toContain("age in 0-120");
     expect(result.outputs.data).toEqual(data);
     expect(result.outputs.report.label).toBe("1 check failed");
   });
@@ -274,7 +274,7 @@ describe("data.validateDataset", () => {
       expect(run.failureSummary).toContain("Finished with a warning");
       const check = nodeRuns.find((n) => n.nodeId === "check")!;
       expect(check.status).toBe("succeeded");
-      expect(check.warnings?.[0]).toContain("age in 0–120");
+      expect(check.warnings?.[0]).toContain("age in 0-120");
       expect(seen).toEqual(["after"]);
     });
   });

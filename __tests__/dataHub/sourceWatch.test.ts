@@ -95,7 +95,7 @@ describe("datasets whose files were deleted from disk", () => {
     expect(await findDatasetsWithMissingFiles("p")).toEqual([{ id: "b", name: "b.csv", reason: "archive-missing" }]);
   });
 
-  it("doesn't blame every archive when the whole project folder is gone — that is the project's problem", async () => {
+  it("doesn't blame every archive when the whole project folder is gone. That is the project's problem", async () => {
     const archive = { location: "disk" as const, bundlePath: ".dlway/archive/a.dlway", bytes: 1, freedBytes: 1, verifiedAt: 1 };
     load(dataset("a", { archive }));
     disk.folder = folder({ present: false });

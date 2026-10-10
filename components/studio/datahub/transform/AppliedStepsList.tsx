@@ -43,7 +43,7 @@ export function AppliedStepsList({
   return (
     <div className="flex min-h-0 flex-col gap-[7px]">
       <SectionLabel right={steps.length > 0 ? `${steps.length}` : undefined}>Applied steps</SectionLabel>
-      {steps.length === 0 && <p className="text-xs leading-relaxed text-muted-foreground">No steps yet — pick a transform from the ribbon, or ✨ Suggest cleanup.</p>}
+      {steps.length === 0 && <p className="text-xs leading-relaxed text-muted-foreground">No steps yet, pick a transform from the ribbon, or Suggest cleanup.</p>}
       {steps.map((step, index) => {
         const transform = getTransform(step.transformId);
         const folded = index < folding.foldedCount;
@@ -85,11 +85,11 @@ export function AppliedStepsList({
             <span className="flex-1" />
             {cursor && steps.length > 1 && <span className="shrink-0 font-mono text-[9.5px] text-primary/80" title="The preview shows the data as of this step">◉</span>}
             {failed ? (
-              <span className="shrink-0 text-[11px] text-hub-danger">⚠</span>
+              <span className="shrink-0 text-[11px] font-semibold text-hub-danger">!</span>
             ) : (
               folded && (
-                <span className="shrink-0 text-[11px] text-hub-warn" title="Runs as SQL in the engine">
-                  ⚡
+                <span className="shrink-0 font-mono text-[9.5px] text-hub-warn" title="Runs as SQL in the engine">
+                  SQL
                 </span>
               )
             )}
@@ -115,13 +115,13 @@ export function AppliedStepsList({
             >
               <X className="h-3 w-3" />
             </button>
-            <span className={cn("shrink-0 text-[11px] group-hover:hidden", selected ? "text-primary" : "text-muted-foreground/60")}>⚙</span>
+            <span className={cn("shrink-0 text-[11px] group-hover:hidden", selected ? "text-primary" : "text-muted-foreground/60")}>•</span>
           </div>
         );
       })}
       {steps.length > 0 && (
         <span className="text-[10.5px] leading-normal text-muted-foreground/80">
-          ⚡ folds down to the engine · later steps run locally
+          SQL steps fold down to the engine · later steps run locally
           <br />
           ⠿ drag to reorder · click to time-travel the preview
         </span>

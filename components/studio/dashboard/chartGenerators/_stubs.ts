@@ -2,7 +2,7 @@
 import type { ChartGenerator } from "./types";
 
 const stub = (name: string): ChartGenerator => () =>
-  `// ${name} – coming soon
+  `// ${name}, coming soon
 const g = d3.select(svg);
 g.append("rect").attr("width", width).attr("height", height).attr("fill", "#1e293b").attr("rx", 8);
 g.append("text").attr("x", width/2).attr("y", height/2 - 10).attr("text-anchor", "middle")
@@ -16,7 +16,7 @@ g.append("text").attr("x", width/2).attr("y", height/2 + 16).attr("text-anchor",
 // ship. Rather than fake a map, these are honest placeholders — use
 // "Symbol Map" for coordinate-based points, which works without basemap data.
 const geoStub = (name: string): ChartGenerator => () =>
-  `// ${name} – requires geographic boundary data
+  `// ${name}, requires geographic boundary data
 const g = d3.select(svg);
 g.append("rect").attr("width", width).attr("height", height).attr("fill", "#1e293b").attr("rx", 8);
 g.append("text").attr("x", width/2).attr("y", height/2 - 14).attr("text-anchor", "middle")

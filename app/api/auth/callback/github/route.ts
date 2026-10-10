@@ -31,7 +31,7 @@ export async function GET(req: NextRequest) {
     logger.info({ route: "/api/auth/callback/github" }, "GitHub OAuth callback received");
 
     if (!expectedState || !state || !safeEqual(state, expectedState)) {
-      logger.warn("GitHub OAuth state mismatch — possible CSRF, rejecting callback");
+      logger.warn("GitHub OAuth state mismatch, possible CSRF, rejecting callback");
       const res = NextResponse.redirect(
         `${process.env.NEXT_PUBLIC_APP_URL}/login?error=oauth_state_mismatch`
       );

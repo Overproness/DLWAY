@@ -27,7 +27,7 @@ export const FIELD_FORMAT_LABEL: Record<FieldFormatKind, string> = {
 /** Formats one real value for display. null/undefined always render as "—", regardless of
  *  format — a missing value has no format to speak of. */
 export function formatFieldValue(value: unknown, format: FieldFormatKind): string {
-  if (value === null || value === undefined) return "—";
+  if (value === null || value === undefined) return "-";
   if (format === "none") return String(value);
 
   if (format === "currency" || format === "percent" || format === "number") {

@@ -86,7 +86,7 @@ async function newRowsInEngine(
   try {
     const rowCount = await countQueryRows(engine, selectSql);
     if (rowCount === 0) {
-      return { ok: true, outputs: {}, diagnostics: [], note: `No new rows since v${mark?.versionNumber ?? "?"} — the data is now at v${number}.${columnNote}`, watermark };
+      return { ok: true, outputs: {}, diagnostics: [], note: `No new rows since v${mark?.versionNumber ?? "?"}, the data is now at v${number}.${columnNote}`, watermark };
     }
     const inputName = (await getDatasetRow(config.projectId, datasetId))?.name ?? "dataset";
     let outputDatasetId: string;
@@ -128,8 +128,8 @@ async function newRowsInEngine(
     };
     const rows = published.rowCount.toLocaleString();
     const note = why
-      ? `${why} — every row (${rows}) is new. The data is at v${number}.${columnNote}`
-      : `${rows} new row${published.rowCount === 1 ? "" : "s"}${counts.changedCount > 0 ? ` (${counts.newCount} added, ${counts.changedCount} changed)` : ""} since v${mark?.versionNumber ?? "?"} — the data is now at v${number}.${columnNote}`;
+      ? `${why}, every row (${rows}) is new. The data is at v${number}.${columnNote}`
+      : `${rows} new row${published.rowCount === 1 ? "" : "s"}${counts.changedCount > 0 ? ` (${counts.newCount} added, ${counts.changedCount} changed)` : ""} since v${mark?.versionNumber ?? "?"}, the data is now at v${number}.${columnNote}`;
     return { ok: true, outputs: { output }, diagnostics: [note], note, watermark };
   } finally {
     await cleanup();
@@ -187,7 +187,7 @@ export const newRowsAdapter: OperationAdapter<NewRowsAdapterConfig> = {
 
     // Nothing new to read: the same version as last time.
     if (mark && mark.signature === signature && mark.versionId === current.version.id) {
-      return { ok: true, outputs: {}, diagnostics: [], note: `No new rows — the data is still at v${number}.`, watermark };
+      return { ok: true, outputs: {}, diagnostics: [], note: `No new rows, the data is still at v${number}.`, watermark };
     }
 
     // How big the two versions are, known before either is read as rows: past the JS comparison's ceiling the engine does it instead.
@@ -229,7 +229,7 @@ export const newRowsAdapter: OperationAdapter<NewRowsAdapterConfig> = {
 
     const df = indexes ? selectRows(loaded.df, indexes) : loaded.df;
     if (df.rowCount === 0) {
-      return { ok: true, outputs: {}, diagnostics: [], note: `No new rows since v${mark?.versionNumber ?? "?"} — the data is now at v${number}.${columnNote}`, watermark };
+      return { ok: true, outputs: {}, diagnostics: [], note: `No new rows since v${mark?.versionNumber ?? "?"}, the data is now at v${number}.${columnNote}`, watermark };
     }
 
     const inputName = (await getDatasetRow(config.projectId, datasetId))?.name ?? "dataset";
@@ -270,8 +270,8 @@ export const newRowsAdapter: OperationAdapter<NewRowsAdapterConfig> = {
     };
     const rows = df.rowCount.toLocaleString();
     const note = why
-      ? `${why} — every row (${rows}) is new. The data is at v${number}.${columnNote}`
-      : `${rows} new row${df.rowCount === 1 ? "" : "s"}${counts.changedCount > 0 ? ` (${counts.newCount} added, ${counts.changedCount} changed)` : ""} since v${mark?.versionNumber ?? "?"} — the data is now at v${number}.${columnNote}`;
+      ? `${why}, every row (${rows}) is new. The data is at v${number}.${columnNote}`
+      : `${rows} new row${df.rowCount === 1 ? "" : "s"}${counts.changedCount > 0 ? ` (${counts.newCount} added, ${counts.changedCount} changed)` : ""} since v${mark?.versionNumber ?? "?"}, the data is now at v${number}.${columnNote}`;
     return { ok: true, outputs: { output }, diagnostics: [note], note, watermark };
   },
 };

@@ -68,9 +68,9 @@ export function readCodeOutputs(result: CodeResult, extraOutputs: string[]): Cod
   if (extraOutputs.length === 0) {
     if (Array.isArray(result)) return { ok: true, tables: { output: result }, ignored: [] };
     if (Array.isArray((result as Record<string, unknown>).output)) return { ok: true, tables: { output: (result as Record<string, Rows>).output }, ignored: Object.keys(result).filter((k) => k !== "output") };
-    return { ok: false, message: "The code returned nothing usable — return an array of row objects." };
+    return { ok: false, message: "The code returned nothing usable, return an array of row objects." };
   }
-  if (Array.isArray(result)) return { ok: false, message: `This step has ${all.length} outputs (${all.join(", ")}), so the code must return an object with one array of rows per output — for example { ${all.map((n) => `${n}: rows`).join(", ")} } — not a single array.` };
+  if (Array.isArray(result)) return { ok: false, message: `This step has ${all.length} outputs (${all.join(", ")}), so the code must return an object with one array of rows per output, for example { ${all.map((n) => `${n}: rows`).join(", ")} }, not a single array.` };
   const missing = all.filter((name) => !Array.isArray((result as Record<string, unknown>)[name]));
   if (missing.length > 0) return { ok: false, message: `The code didn't return rows for ${missing.map((n) => `"${n}"`).join(", ")}. Return an object with an array of rows for each of ${all.join(", ")}.` };
   return { ok: true, tables: Object.fromEntries(all.map((name) => [name, (result as Record<string, Rows>)[name]])), ignored: Object.keys(result).filter((k) => !all.includes(k)) };
@@ -104,9 +104,9 @@ export const runCodeAdapter: OperationAdapter<RunCodeAdapterConfig> = {
     }
     const packages = packageProblems(parsed.data.runtime, parsed.data.packages);
     if (packages.length > 0) return { ok: false, issues: packages.map((message) => ({ severity: "error" as const, message })) };
-    const lock = parsed.data.runtime === "javascript" ? lockProblems(parsed.data.packages, parsed.data.packageLock) : parsed.data.packageLock ? ["A package lock only applies to JavaScript packages — remove it."] : [];
+    const lock = parsed.data.runtime === "javascript" ? lockProblems(parsed.data.packages, parsed.data.packageLock) : parsed.data.packageLock ? ["A package lock only applies to JavaScript packages, remove it."] : [];
     if (lock.length > 0) return { ok: false, issues: lock.map((message) => ({ severity: "error" as const, message })) };
-    const pythonLock = parsed.data.runtime === "python" ? pythonLockProblems(parsed.data.pythonLock) : parsed.data.pythonLock ? ["A Python lock only applies to Python steps — remove it."] : [];
+    const pythonLock = parsed.data.runtime === "python" ? pythonLockProblems(parsed.data.pythonLock) : parsed.data.pythonLock ? ["A Python lock only applies to Python steps, remove it."] : [];
     if (pythonLock.length > 0) return { ok: false, issues: pythonLock.map((message) => ({ severity: "error" as const, message })) };
     if (!(await isCodeTrusted(parsed.data, parsed.data.trust))) return { ok: false, issues: [{ severity: "error", message: UNTRUSTED_MESSAGE }] };
     return { ok: true, issues: [] };
@@ -205,7 +205,7 @@ export const runCodeAdapter: OperationAdapter<RunCodeAdapterConfig> = {
       const rows = read.tables[name];
       const where = many ? ` of the "${name}" output` : " of the output";
       const invalid = rows.findIndex((row) => row === null || typeof row !== "object" || Array.isArray(row));
-      if (invalid >= 0) return fail(`Row ${invalid + 1}${where} isn't an object — return an array of row objects (one object per row).`);
+      if (invalid >= 0) return fail(`Row ${invalid + 1}${where} isn't an object, return an array of row objects (one object per row).`);
       if (rows.length === 0) return fail(`The code returned no rows${many ? ` for "${name}"` : ""}, so there is nothing to publish. Return at least one row.`);
       if (rows.length > MAX_OUTPUT_ROWS) return fail(`The code returned ${rows.length.toLocaleString()} rows${many ? ` for "${name}"` : ""}; the limit is ${MAX_OUTPUT_ROWS.toLocaleString()}.`);
     }

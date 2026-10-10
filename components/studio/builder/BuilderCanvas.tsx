@@ -378,7 +378,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
     // On a canvas that cannot be edited, a cut is still a copy.
     const removing = cut && !readOnly;
     if (removing) remove(selected);
-    toast.success(`${removing ? "Cut" : "Copied"} ${plural(copied.layers, "layer")} as JSON — paste with ${MOD_KEY} V.`);
+    toast.success(`${removing ? "Cut" : "Copied"} ${plural(copied.layers, "layer")} as JSON, paste with ${MOD_KEY} V.`);
     return copied.json;
   };
   useCanvasClipboard(canvas, {
@@ -394,7 +394,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
   const copyLayers = useCallback(async () => {
     const copied = copySelection();
     if (!copied) return;
-    if (await writeClipboardText(copied.json)) toast.success(`Copied ${plural(copied.layers, "layer")} as JSON — paste with ${MOD_KEY} V.`);
+    if (await writeClipboardText(copied.json)) toast.success(`Copied ${plural(copied.layers, "layer")} as JSON, paste with ${MOD_KEY} V.`);
     else toast.error(`The browser did not let the page write to the clipboard. Click the canvas and press ${MOD_KEY} C instead.`);
   }, [copySelection]);
 
@@ -404,7 +404,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
   const layerCount = nodes.filter((node) => !isAnnotation(node.type)).length;
   const lastEpoch = training.run.epochs[training.run.epochs.length - 1];
   const whyReadOnly = pinned
-    ? "Pinned by Research — shown here, edited there."
+    ? "Pinned by Research, shown here, edited there."
     : training.active
       ? "The canvas is locked while this model trains."
       : b.userLocked

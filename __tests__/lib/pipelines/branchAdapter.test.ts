@@ -45,13 +45,13 @@ describe("branch: counting rows", () => {
     const result = await branchAdapter.execute(context(rowCount(">=", 100), { value: dataset() }, engineCounting(250)));
     expect(result.ok).toBe(true);
     expect(Object.keys(result.outputs)).toEqual(["then"]);
-    expect(result.note).toBe('Took the "then" path — 250 rows; "rows >= 100" is met.');
+    expect(result.note).toBe('Took the "then" path: 250 rows; "rows >= 100" is met.');
   });
 
   it("takes else when it does not", async () => {
     const result = await branchAdapter.execute(context(rowCount(">=", 100), { value: dataset() }, engineCounting(42)));
     expect(Object.keys(result.outputs)).toEqual(["else"]);
-    expect(result.note).toBe('Took the "else" path — 42 rows; "rows >= 100" is not met.');
+    expect(result.note).toBe('Took the "else" path: 42 rows; "rows >= 100" is not met.');
   });
 
   it("reads a count the engine returns as a bigint or a string", async () => {

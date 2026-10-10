@@ -74,7 +74,7 @@ export function TableNode({ data, selected: tableSelected }: NodeProps & { data:
             {role}
           </span>
         )}
-        {suggestedOnly && <span className="font-mono text-[9.5px] text-primary">✨</span>}
+        {suggestedOnly && <span className="font-mono text-[9.5px] text-primary">suggested</span>}
         <button type="button" onClick={onRemove} title="Remove from model" className="nodrag hidden text-muted-foreground hover:text-hub-danger group-hover:block">
           <X className="h-3 w-3" />
         </button>

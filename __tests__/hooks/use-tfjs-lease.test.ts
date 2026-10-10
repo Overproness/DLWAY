@@ -105,7 +105,7 @@ describe("running code in the Code editor / Fine-Tune while pipelines use Tensor
     expect(again.onError).not.toHaveBeenCalled();
   });
 
-  it("lets a pipeline step wait for it — and be served — while a run is in flight", async () => {
+  it("lets a pipeline step wait for it, and be served, while a run is in flight", async () => {
     const { acquireTfjsForPipeline } = await import("../../lib/runtime/tfjsLease");
     mount();
     const cb = callbacks();

@@ -49,10 +49,10 @@ function checkAggregateTarget(fn: AggregateFn, tableName: string, columnName: st
   const column = findColumn(table, columnName);
   if (!column) return `"${tableName}" has no column named "${columnName}"`;
   if ((fn === "SUM" || fn === "AVG") && !NUMERIC_TYPES.has(column.type)) {
-    return `${fn}(${tableName}.${columnName}) needs a numeric column — "${columnName}" is ${column.type}`;
+    return `${fn}(${tableName}.${columnName}) needs a numeric column, "${columnName}" is ${column.type}`;
   }
   if ((fn === "MIN" || fn === "MAX") && !ORDERABLE_TYPES.has(column.type)) {
-    return `${fn}(${tableName}.${columnName}) needs an orderable column (number/string/boolean/datetime) — "${columnName}" is ${column.type}`;
+    return `${fn}(${tableName}.${columnName}) needs an orderable column (number/string/boolean/datetime), "${columnName}" is ${column.type}`;
   }
   return null;
 }
@@ -70,7 +70,7 @@ function checkNode(node: FormulaNode, tables: MeasureTable[]): string | null {
       const rightErr = checkNode(node.right, tables);
       if (rightErr) return rightErr;
       if (node.op === "/" && node.right.kind === "number" && node.right.value === 0) {
-        return "Division by a literal 0 — this formula can never produce a real value";
+        return "Division by a literal 0. This formula can never produce a real value";
       }
       return null;
     }
@@ -89,7 +89,7 @@ function checkNode(node: FormulaNode, tables: MeasureTable[]): string | null {
         // flagged directly. The reverse (a numeric literal against a text column) is left alone;
         // DuckDB's own comparison semantics decide that case, not a guess made here.
         if (NUMERIC_TYPES.has(column.type) && typeof f.value === "string") {
-          return `CALCULATE filter: ${f.table}.${f.column} is ${column.type}, but "${f.value}" is a text value — did you mean a number?`;
+          return `CALCULATE filter: ${f.table}.${f.column} is ${column.type}, but "${f.value}" is a text value, did you mean a number?`;
         }
       }
       return null;

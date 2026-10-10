@@ -175,7 +175,7 @@ export function detectTemplates(paths: string[]): TemplateDetectionResult[] {
       templateId: "coco",
       templateName: "COCO",
       confidence: 0.55,
-      reason: `Found ${annotationsFile} alongside image files — a common COCO-style layout, not content-verified.`,
+      reason: `Found ${annotationsFile} alongside image files, a common COCO-style layout, not content-verified.`,
       suggestedRules: [
         { id: "coco-json", role: "annotation", pattern: jsonFiles.length === 1 ? annotationsFile : "**/*.json" },
         ...imageExtensions.map((ext, i) => ({ id: `coco-image-${i}`, role: "image", pattern: `**/*.${ext}` })),
@@ -238,7 +238,7 @@ export function detectTemplates(paths: string[]): TemplateDetectionResult[] {
         templateId: "huggingface",
         templateName: "HuggingFace",
         confidence: Math.round((hfMatched.length / hfCandidates.length) * 100) / 100,
-        reason: `${hfMatched.length} of ${hfCandidates.length} data/ parquet/arrow files are named for a recognized split (${splitNames.join(", ")}) — the Hub's own auto-converted-parquet convention. Per-file split isn't assigned automatically as a Roles split; applying this also adds a "split" Manifest column extracted from the filename.`,
+        reason: `${hfMatched.length} of ${hfCandidates.length} data/ parquet/arrow files are named for a recognized split (${splitNames.join(", ")}), the Hub's own auto-converted-parquet convention. Per-file split isn't assigned automatically as a Roles split; applying this also adds a "split" Manifest column extracted from the filename.`,
         suggestedRules: extensions.map((ext, i) => ({ id: `huggingface-data-${i}`, role: "data", pattern: `**/*.${ext}` })),
         // Matches HF_SPLIT_FILENAME_RE's own recognized-split-name logic against the basename,
         // but as a regex meant to run against the FULL PATH (extractColumnValue's own contract) —
@@ -257,7 +257,7 @@ export function detectTemplates(paths: string[]): TemplateDetectionResult[] {
       templateId: "hive-partition",
       templateName: "Hive-partitioned",
       confidence: Math.round((hiveMatchedPaths.length / paths.length) * 100) / 100,
-      reason: `${hiveMatchedPaths.length} of ${paths.length} files sit under key=value partition folders (${partitionKeys.slice(0, 3).join(", ")}) — a role tag can't capture a per-directory partition value; applying this also adds one Manifest column per partition key found.`,
+      reason: `${hiveMatchedPaths.length} of ${paths.length} files sit under key=value partition folders (${partitionKeys.slice(0, 3).join(", ")}), a role tag can't capture a per-directory partition value; applying this also adds one Manifest column per partition key found.`,
       suggestedRules: extensions.map((ext, i) => ({ id: `hive-data-${i}`, role: "data", pattern: `**/*.${ext}` })),
       suggestedExtractedColumns: partitionKeys.map((key) => ({ name: key, regex: `${key}=([^/]+)` })),
     });

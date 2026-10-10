@@ -38,10 +38,10 @@ function brief(text: string): string {
 
 /** What to tell someone about a finished run, or null for a run that is not worth an alert (still going, cancelled). */
 export function runAlertFor(run: PipelineRun, pipelineName: string): RunAlert | null {
-  const summary = run.failureSummary ? ` — ${run.failureSummary}` : "";
+  const summary = run.failureSummary ? `: ${run.failureSummary}` : "";
   switch (run.status) {
     case "failed":
-      return { title: "Pipeline failed", body: brief(`${pipelineName}${summary || " — a step failed"}`), needsAttention: true };
+      return { title: "Pipeline failed", body: brief(`${pipelineName}${summary || ", a step failed"}`), needsAttention: true };
     case "interrupted":
       return { title: "Pipeline interrupted", body: brief(`${pipelineName}${summary}`), needsAttention: true };
     case "blocked":

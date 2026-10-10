@@ -27,7 +27,7 @@ async function sha256Hex(value: string): Promise<string> {
 
 async function hashColumns(df: DataFrame, params: Params): Promise<TransformResult> {
   const targetNames = new Set(params.columns ?? []);
-  if (targetNames.size === 0) return { df, diagnostics: ["No columns selected — nothing hashed"] };
+  if (targetNames.size === 0) return { df, diagnostics: ["No columns selected, nothing hashed"] };
 
   let hashedCount = 0;
   const foundNames = new Set<string>();
@@ -57,7 +57,7 @@ const hashColumn: Transform<Params, State> = {
   name: "Hash Column",
   category: "structural",
   priority: 6,
-  description: "Replace each value with its SHA-256 hash — one-way anonymization for PII/sensitive columns. Nulls stay null.",
+  description: "Replace each value with its SHA-256 hash, one-way anonymization for PII/sensitive columns. Nulls stay null.",
   workerRequired: false,
   mainThreadOnly: true,
   trainingOnly: false,
@@ -83,7 +83,7 @@ const hashColumn: Transform<Params, State> = {
     return {};
   },
   transform(df: DataFrame): TransformResult {
-    return { df, diagnostics: ["skipped — mainThreadOnly transform, use fitAsync/transformAsync"] };
+    return { df, diagnostics: ["skipped, mainThreadOnly transform, use fitAsync/transformAsync"] };
   },
   fitTransform(df: DataFrame, params: Params) {
     const state = this.fit(df, params);
@@ -99,7 +99,7 @@ const hashColumn: Transform<Params, State> = {
   },
 
   describeFit() {
-    return "Hashes at every execute (not cached — deterministic, so re-hashing is idempotent per value)";
+    return "Hashes at every execute (not cached, deterministic, so re-hashing is idempotent per value)";
   },
 };
 

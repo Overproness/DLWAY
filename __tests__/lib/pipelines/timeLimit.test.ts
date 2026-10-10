@@ -126,7 +126,7 @@ describe("a step's time limit", () => {
     return { ok: true as const, runId: started.runId, run: finished, nodeRun: (id: string) => nodeRuns.find((n) => n.nodeId === id)! };
   }
 
-  it("stops a step that overruns it, and the step FAILS with the reason — it is not a cancellation", async () => {
+  it("stops a step that overruns it, and the step FAILS with the reason. It is not a cancellation", async () => {
     const { env, stop } = await setup();
     try {
       const revision = await publish(env, [node("slow", "test.cancellable", 10_000, 80)]);

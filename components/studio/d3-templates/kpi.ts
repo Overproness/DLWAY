@@ -6,7 +6,7 @@ const value = hubData.length>0
   ? d3.sum(hubData,d=>+Object.values(d)[1]||0)
   : 42_817;
 const label = hubData.length>0 ? Object.keys(hubData[0])[1] || "Total" : "Total Revenue";
-const change = 12.4; // percent change — wire to your data
+const change = 12.4; // percent change, wire to your data
 
 const fmt = new Intl.NumberFormat("en",{notation:"compact",maximumFractionDigits:1});
 const s=d3.select(svg);
@@ -73,7 +73,7 @@ kpis.forEach((k,i)=>{
 });
 `;
 
-export const kpi = `// KPI — value vs target with delta
+export const kpi = `// KPI, value vs target with delta
 const kpis = hubData.length>0
   ? hubData.slice(0,4).map(d=>{
       const v=Object.values(d);

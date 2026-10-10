@@ -94,7 +94,7 @@ export const CopilotProviderCard = memo(function CopilotProviderCard({ aiSetting
             />
             {aiSettings.provider === "anthropic-compatible" && (
               <p className="mt-1 text-[10px] leading-snug text-muted-foreground">
-                A service that answers Anthropic&rsquo;s Messages API at its own address — the same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has
+                A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has
                 the OpenAI value from before until you change it.
               </p>
             )}

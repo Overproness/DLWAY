@@ -35,7 +35,7 @@ export async function deliverUnchanged(
     const kept = await resolveDatasetVersion(config.projectId, mark.datasetId, { policy: "pinned", versionId: mark.versionId });
     if (kept.ok) {
       const output: ArtifactReference = { kind: "Dataset", projectId: config.projectId, assetId: mark.datasetId, versionId: mark.versionId, producedByOperationId: input.operationId, completeness: "full", label: `unchanged · v${kept.version.versionNumber}` };
-      const note = `${source} hasn't changed since the last successful run — handing on v${kept.version.versionNumber}.`;
+      const note = `${source} hasn't changed since the last successful run, handing on v${kept.version.versionNumber}.`;
       return { ok: true, outputs: { output }, diagnostics: [note], note, watermark: mark };
     }
   }
@@ -145,6 +145,6 @@ export async function deliverFrame(
     completeness: input.completeness ?? "full",
     label: `${df.rowCount} rows · ${df.columns.length} columns`,
   };
-  const note = `${input.why}: ${df.rowCount.toLocaleString()} rows × ${df.columns.length} columns from ${input.source}${input.detail ? ` (${input.detail})` : ""} — ${name} is now at v${version.versionNumber}.`;
+  const note = `${input.why}: ${df.rowCount.toLocaleString()} rows × ${df.columns.length} columns from ${input.source}${input.detail ? ` (${input.detail})` : ""}: ${name} is now at v${version.versionNumber}.`;
   return { ok: true, outputs: { output }, diagnostics: [note, ...(input.diagnostics ?? [])], note, watermark: { ...input.watermark, datasetId, versionId: version.id, versionNumber: version.versionNumber, rows: df.rowCount } };
 }

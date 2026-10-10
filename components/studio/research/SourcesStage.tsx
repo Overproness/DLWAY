@@ -103,7 +103,7 @@ export function SourcesStage({ r }: { r: ResearchController }) {
                     <span className="min-w-0 break-words">
                       <span className="font-medium text-foreground">{outcome.filename}</span>
                       <span className={outcome.error ? "text-hub-danger" : "text-muted-foreground"}>
-                        {" — "}
+                        {": "}
                         {outcome.error ?? importNote(outcome, r.documents.find((item) => item.id === outcome.document?.id))}
                       </span>
                     </span>
@@ -155,7 +155,7 @@ export function SourcesStage({ r }: { r: ResearchController }) {
               <CheckItem
                 state={primaries.length === 1 ? "done" : included.length ? "warn" : "todo"}
                 title="Exactly one primary paper"
-                detail={primaries.length === 1 ? (primary?.title ?? "Selected") : primaries.length ? `${primaries.length} are marked primary — keep one` : "None selected yet"}
+                detail={primaries.length === 1 ? (primary?.title ?? "Selected") : primaries.length ? `${primaries.length} are marked primary, keep one` : "None selected yet"}
               />
               {reading.length > 0 && (
                 <CheckItem
@@ -181,7 +181,7 @@ export function SourcesStage({ r }: { r: ResearchController }) {
                 title="AI provider"
                 detail={
                   r.provider.currencyBudget
-                    ? "A currency budget is set. Research cannot price this connection — remove the ceiling and rely on the request and token caps."
+                    ? "A currency budget is set. Research cannot price this connection, remove the ceiling and rely on the request and token caps."
                     : r.provider.ready
                       ? `${r.provider.label} · ${r.provider.model}`
                       : "No model or key is configured. Saved stage results can still be reused."
@@ -530,7 +530,7 @@ function SourceRow({
           )}
         </SelectField>
         {unlinked ? (
-          <Caution className="mt-1 text-[11px]">Not linked yet — choose the primary paper.</Caution>
+          <Caution className="mt-1 text-[11px]">Not linked yet, choose the primary paper.</Caution>
         ) : (
           <p className="mt-1 text-[11px] leading-snug text-muted-foreground">{roleNote}</p>
         )}

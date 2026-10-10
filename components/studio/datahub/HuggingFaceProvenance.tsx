@@ -31,7 +31,7 @@ export function HuggingFaceProvenance({ hfRef }: { hfRef: NonNullable<DatasetVer
       <Tag className="px-2 text-foreground/65" title={`huggingface.co/datasets/${hfRef.repo} @ ${hfRef.revision}`}>
         {hfRef.licenseName ?? "Licence not listed"}
       </Tag>
-      <Tag tone={hfRef.mode === "live" ? "accent" : "neutral"} title={hfRef.mode === "live" ? "Read over HTTP from the Hub — needs a connection" : "Parquet copied into this browser"}>
+      <Tag tone={hfRef.mode === "live" ? "accent" : "neutral"} title={hfRef.mode === "live" ? "Read over HTTP from the Hub, needs a connection" : "Parquet copied into this browser"}>
         {hfRef.mode === "live" ? "queried in place" : "downloaded"}
       </Tag>
       <button

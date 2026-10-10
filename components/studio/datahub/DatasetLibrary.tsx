@@ -817,7 +817,7 @@ export function DatasetLibrary({
                 ? "Trash is empty."
                 : "No trashed datasets match this filter."
               : activeIds.length === 0
-                ? "No datasets yet — add data to get started."
+                ? "No datasets yet, add data to get started."
                 : "No datasets match this filter."}
           </div>
         ) : (
@@ -867,7 +867,7 @@ export function DatasetLibrary({
                             {isStructureManaged && (
                               <span
                                 className="shrink-0 rounded-full border border-primary/30 px-1.5 py-0 text-[9px] text-primary"
-                                title="A multi-file dataset — click to open the Structure Manager"
+                                title="A multi-file dataset, click to open the Structure Manager"
                               >
                                 structure
                               </span>
@@ -906,7 +906,7 @@ export function DatasetLibrary({
                                 return (
                                   <span
                                     key={scId}
-                                    title="Smart collection — computed live from its saved filter, not a stored membership"
+                                    title="Smart collection, computed live from its saved filter, not a stored membership"
                                     className="inline-flex items-center gap-1 rounded-full border border-primary/25 bg-primary/5 px-1.5 py-0 text-[9.5px] text-primary/80"
                                   >
                                     <Sparkles className="h-2 w-2" /> {sc.name}
@@ -955,7 +955,7 @@ export function DatasetLibrary({
                           Profile
                         </button>
                       ) : (
-                        <span className="text-muted-foreground/60">—</span>
+                        <span className="text-muted-foreground/60">-</span>
                       )}
                     </td>
                     <td className="px-2 py-2">
@@ -986,7 +986,7 @@ export function DatasetLibrary({
                             return (
                               <span className="flex items-center gap-1.5">
                                 <span title={status.reason} className="rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-0 text-[9.5px] text-amber-600 dark:text-amber-400">
-                                  ⬆ update available
+                                 update available
                                 </span>
                                 <button
                                   type="button"
@@ -1056,8 +1056,8 @@ export function DatasetLibrary({
           <AlertDialogHeader>
             <AlertDialogTitle>Permanently delete {selected.size} dataset{selected.size === 1 ? "" : "s"}?</AlertDialogTitle>
             <AlertDialogDescription>
-              This permanently deletes the selected dataset{selected.size === 1 ? "" : "s"} and all of their versions —
-              there is no undo once deleted from trash. Anything still referencing them (PrepFlow, models) will break.
+              This permanently deletes the selected dataset{selected.size === 1 ? "" : "s"} and all of their versions.
+              There is no undo once deleted from trash. Anything still referencing them (PrepFlow, models) will break.
               <PipelineUsageNotice dependents={pipelinesUsingSelected} />
             </AlertDialogDescription>
           </AlertDialogHeader>

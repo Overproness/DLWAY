@@ -15,7 +15,7 @@ export function RunSqlForm({ config, upstreamDatasetId, update }: { config: RunS
   return (
     <>
       <p className="text-xs text-muted-foreground">
-        Runs one SQL query over the datasets connected to this step and publishes the result as the next version of a dataset — a view you can schedule. The query is saved in the pipeline, so each revision records exactly which SQL ran.
+        Runs one SQL query over the datasets connected to this step and publishes the result as the next version of a dataset, a view you can schedule. The query is saved in the pipeline, so each revision records exactly which SQL ran.
       </p>
 
       <div className="space-y-1">
@@ -33,7 +33,7 @@ export function RunSqlForm({ config, upstreamDatasetId, update }: { config: RunS
         />
         {problem && <p className="text-[11px] text-destructive">{problem}</p>}
         <p className="text-[10px] text-muted-foreground">
-          The connected datasets are the tables <code>{SQL_TABLES[0]}</code> (the first input, required), <code>{SQL_TABLES[1]}</code> and <code>{SQL_TABLES[2]}</code> (optional — connect a dataset to use them, for a join). It runs in your browser with DuckDB&rsquo;s
+          The connected datasets are the tables <code>{SQL_TABLES[0]}</code> (the first input, required), <code>{SQL_TABLES[1]}</code> and <code>{SQL_TABLES[2]}</code> (optional, connect a dataset to use them, for a join). It runs in your browser with DuckDB&rsquo;s
           SQL. One read-only query only: no creating, changing or deleting, and no reading files or addresses. A query that uses <code>random()</code> or <code>now()</code> gives a different table each run.
         </p>
       </div>
@@ -55,7 +55,7 @@ export function RunSqlForm({ config, upstreamDatasetId, update }: { config: RunS
           className="h-8 text-xs"
         />
         <p className="text-[10px] text-muted-foreground">
-          A result with more rows fails the step instead of publishing part of it, and so does one with no rows. The rows stay inside the engine and are saved as a Parquet file, so a result can be far larger than a table the other steps hold in memory — up to {MAX_SQL_ROWS.toLocaleString()} — but very large
+          A result with more rows fails the step instead of publishing part of it, and so does one with no rows. The rows stay inside the engine and are saved as a Parquet file, so a result can be far larger than a table the other steps hold in memory, up to {MAX_SQL_ROWS.toLocaleString()}, but very large
           ones depend on how much memory the browser gives the page.
         </p>
       </div>

@@ -51,7 +51,7 @@ describe.skipIf(!ENABLED)("the HTTP adapter against a real public API", { timeou
   it("explains an object where a list was expected, and a missing endpoint", async () => {
     const a = await adapter();
     const object = await a.queryBatch(connection({ baseUrl: `${HOST}/users/1` }), ref, { limit: 5 }).catch((err: Error) => err);
-    expect((object as Error).message).toMatch(/not a JSON array — set a records path/);
+    expect((object as Error).message).toMatch(/not a JSON array(?:, |: |\. | - )set a records path/);
     const missing = await a.queryBatch(connection({ baseUrl: `${HOST}/no-such-endpoint-for-dlway` }), ref, { limit: 5 }).catch((err: Error) => err);
     expect((missing as Error).message).toMatch(/failed: 404/);
   });

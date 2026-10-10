@@ -82,7 +82,7 @@ export async function searchHubModels(query: string, { token, fetcher = fetch }:
       const response = await fetcher(`/api/studio/huggingface/models/search?q=${encodeURIComponent(query)}`, { headers: { Authorization: `Bearer ${token}` } });
       if (response.ok) return ((await response.json()) as { models: HubModelSummary[] }).models;
       // Over the rate limit: asking the Hub directly would only hide that from the person, who can wait.
-      if (response.status === 429) throw new Error("Too many searches in a minute — try again shortly.");
+      if (response.status === 429) throw new Error("Too many searches in a minute, try again shortly.");
     } catch (error) {
       if (error instanceof Error && error.message.startsWith("Too many")) throw error;
       // The route is unreachable: the Hub itself will do.

@@ -23,10 +23,10 @@ async function sha256(buffer: ArrayBuffer): Promise<string> {
 
 /** Records a hash for every file kept now. */
 export async function lockPythonCopy(): Promise<{ ok: true; lock: PythonLock; files: number; bytes: number } | { ok: false; message: string }> {
-  if (typeof caches === "undefined" || !(await caches.has(PYTHON_CACHE))) return { ok: false, message: "Nothing is kept on this device yet — keep Python for offline use first." };
+  if (typeof caches === "undefined" || !(await caches.has(PYTHON_CACHE))) return { ok: false, message: "Nothing is kept on this device yet, keep Python for offline use first." };
   const cache = await caches.open(PYTHON_CACHE);
   const keys = await cache.keys();
-  if (keys.length === 0) return { ok: false, message: "Nothing is kept on this device yet — keep Python for offline use first." };
+  if (keys.length === 0) return { ok: false, message: "Nothing is kept on this device yet, keep Python for offline use first." };
   if (keys.length > MAX_PYTHON_LOCK_FILES) return { ok: false, message: `${keys.length} files are kept, which is more than a lock can hold (${MAX_PYTHON_LOCK_FILES}). Remove the offline copy and keep it again for just this step.` };
   const lock: PythonLock = {};
   let bytes = 0;
@@ -56,7 +56,7 @@ export async function verifyPythonLock(lock: PythonLock): Promise<{ ok: true; fi
   for (const [key, expected] of Object.entries(lock)) {
     const response = await cache.match(key);
     if (!response) return { ok: false, message: `${short(key)} is covered by this step's lock but isn't kept on this device. Keep Python for offline use here (online) to fetch it, and it is checked against the lock.` };
-    if ((await sha256(await response.arrayBuffer())) !== expected) return { ok: false, message: `${short(key)} is not what this step was locked to — its contents changed, so the step was not run. Lock the step again if you have reviewed the change.` };
+    if ((await sha256(await response.arrayBuffer())) !== expected) return { ok: false, message: `${short(key)} is not what this step was locked to. Its contents changed, so the step was not run. Lock the step again if you have reviewed the change.` };
   }
   return { ok: true, files: Object.keys(lock).length };
 }

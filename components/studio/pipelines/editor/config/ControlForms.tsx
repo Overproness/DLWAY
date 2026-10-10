@@ -138,7 +138,7 @@ export function BranchForm({ config, testConnected, update }: { config: BranchAd
                 </div>
                 <p className="text-[10px] text-muted-foreground">
                   {option ? `${option.label}: ${option.better} is better.` : "Unknown metric."}
-                  {option?.fraction ? " Enter a fraction — 0.9 means 90%." : ""}
+                  {option?.fraction ? " Enter a fraction, 0.9 means 90%." : ""}
                 </p>
               </div>
             );
@@ -157,7 +157,7 @@ export function BranchForm({ config, testConnected, update }: { config: BranchAd
         <p className="text-[10px] text-muted-foreground">
           {testConnected
             ? `The ${condition.kind === "rowCount" ? "dataset" : "evaluation"} connected to “test” is what gets checked; the value on “route” is what continues.`
-            : `Nothing is connected to “test”, so the value on “route” is what gets checked — it must be ${condition.kind === "rowCount" ? "a dataset" : "an evaluation"}. To route something else (a model, say) connect the ${condition.kind === "rowCount" ? "dataset" : "evaluation"} to “test”.`}
+            : `Nothing is connected to “test”, so the value on “route” is what gets checked. It must be ${condition.kind === "rowCount" ? "a dataset" : "an evaluation"}. To route something else (a model, say) connect the ${condition.kind === "rowCount" ? "dataset" : "evaluation"} to “test”.`}
         </p>
       )}
     </>
@@ -173,8 +173,8 @@ export function StopForm({ config, update }: { config: StopAdapterConfig; update
       <div className="space-y-1.5">
         <FieldLabel htmlFor="stop-outcome">End the run as</FieldLabel>
         <select id="stop-outcome" className={`${hubSelectClass} w-full`} value={config.outcome} onChange={(e) => update({ ...config, outcome: e.target.value as StopAdapterConfig["outcome"] })}>
-          <option value="succeeded">Succeeded — nothing more to do</option>
-          <option value="failed">Failed — something is wrong</option>
+          <option value="succeeded">Succeeded, nothing more to do</option>
+          <option value="failed">Failed, something is wrong</option>
         </select>
       </div>
       <div className="space-y-1.5">

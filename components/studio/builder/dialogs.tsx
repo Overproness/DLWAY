@@ -98,7 +98,7 @@ function trainingPlan(training: TrainingSettings, dataset: SharedDataset | null,
 
   if (classical) {
     const plan = [`${classical} is a classical algorithm: it is fitted once, with the settings on its own layer. Epochs, batch size, shuffling, early stopping and checkpoints do not apply to it.`];
-    if (!dataset) plan.push("No dataset is bound yet — it needs one to fit.");
+    if (!dataset) plan.push("No dataset is bound yet. It needs one to fit.");
     else if (split) plan.push(`${dataset.name} has a split column: the “train” rows are fitted, and every other row evaluates the result.`);
     return plan;
   }
@@ -142,7 +142,7 @@ function trainingPlan(training: TrainingSettings, dataset: SharedDataset | null,
     plan.push(remote ? `Saves the weights to ${name}.checkpoint.weights.h5 ${every}, on the kernel.` : `Writes a rolling checkpoint for “${name}” ${every}.`);
   }
   if (training.resume) {
-    plan.push(remote ? `Loads ${name}.checkpoint.weights.h5 first, when it exists.` : `Starts from the last checkpoint of “${name}” when one exists. Only the weights come back — the optimizer starts fresh, so this is a warm start.`);
+    plan.push(remote ? `Loads ${name}.checkpoint.weights.h5 first, when it exists.` : `Starts from the last checkpoint of “${name}” when one exists. Only the weights come back. The optimizer starts fresh, so this is a warm start.`);
   }
   plan.push(
     remote
@@ -208,7 +208,7 @@ function StartFrom({ training, setTraining, models, start, nodes, runtimeTarget,
                 <span className={cn("w-[74px] shrink-0 font-mono text-[10.5px]", row.status === "warm" ? "text-hub-success" : "text-hub-warn")}>{row.status === "warm" ? "weights" : "fresh"}</span>
                 <span className="min-w-0 flex-1 truncate" title={row.reason ?? undefined}>
                   <span className="text-foreground/90">{titles.get(row.nodeId) ?? row.layer}</span>
-                  {row.reason && <span className="text-muted-foreground"> — {row.reason}</span>}
+                  {row.reason && <span className="text-muted-foreground">: {row.reason}</span>}
                 </span>
               </li>
             ))}
@@ -573,7 +573,7 @@ function PreTrainBody({ onOpenChange, nodes, estimate, memory, memoryCheck, prob
             <span>
               {runtimeTarget === "remote"
                 ? "Without a dataset the generated script stops with an error."
-                : "Without a dataset the generated code trains on 500 random samples in two classes — a smoke test that only fits a model with a flat Input and a 2-unit output."}{" "}
+                : "Without a dataset the generated code trains on 500 random samples in two classes, a smoke test that only fits a model with a flat Input and a 2-unit output."}{" "}
               Choose a dataset in the header to train on real data.
             </span>
           </p>

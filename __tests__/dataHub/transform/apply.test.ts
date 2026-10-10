@@ -235,7 +235,7 @@ describe("executeRecipe", () => {
   });
 });
 
-describe("executeRecipe — join/union SQL folding (compileStepsWithMultiInput)", () => {
+describe("executeRecipe, join/union SQL folding (compileStepsWithMultiInput)", () => {
   it("folds a join step to SQL when projectId is supplied and a secondary dataset is picked", async () => {
     loadDatasetSourceMock.mockReset().mockResolvedValue({
       sampleDf: makeDf(0),
@@ -689,7 +689,7 @@ describe("applyRecipe", () => {
     expect(dropFile).toHaveBeenCalledWith("profile-dsv_5-data.parquet");
   });
 
-  it("still succeeds when profiling throws — profiling is best-effort, not a precondition", async () => {
+  it("still succeeds when profiling throws, profiling is best-effort, not a precondition", async () => {
     putBlobMock.mockReset().mockResolvedValue({ hash: "sha256-abc", opfsKey: "k1", size: 42, deduped: false });
     addVersionMock.mockReset().mockResolvedValue({ id: "dsv_6" } as DatasetVersion);
     saveTransformRecipeMock.mockReset().mockResolvedValue(undefined);

@@ -89,7 +89,7 @@ describe("lib/pipelines/runs/store.ts", () => {
     expect(nodeRun.status).toBe("succeeded");
   });
 
-  it("commitNodeResult REFUSES to write when the fencing token is stale — the core 'no duplicate outputs from an expired owner' guarantee", async () => {
+  it("commitNodeResult REFUSES to write when the fencing token is stale. The core 'no duplicate outputs from an expired owner' guarantee", async () => {
     await createRun(makeRun({ fencingToken: 7 }), [makeNodeRun("n1")]);
 
     // Simulate another tab having taken over: a legitimate commit (authorized by the CURRENT

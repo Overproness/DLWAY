@@ -17,21 +17,21 @@ export interface SampleDefinition {
 }
 
 export const SAMPLES: SampleDefinition[] = [
-  { id: "iris", tag: "tabular · 150 rows", tone: "accent", name: "Iris", description: "the tiny classic — preview instantly, profile when ready" },
+  { id: "iris", tag: "tabular · 150 rows", tone: "accent", name: "Iris", description: "the tiny classic, preview instantly, profile when ready" },
   { id: "titanic", tag: "tabular · messy", tone: "accent", name: "Titanic", description: "missing values to fix in Transform" },
   {
     id: "coco-shapes",
     tag: "images + labels",
     tone: "magenta",
     name: "COCO sample",
-    description: "synthetic shapes with COCO annotations — try the structure manager",
+    description: "synthetic shapes with COCO annotations, try the structure manager",
   },
   {
     id: "retail",
     tag: "multi-CSV",
     tone: "magenta",
     name: "Retail dump",
-    description: "synthetic orders, customers and products — relational modelling + measures",
+    description: "synthetic orders, customers and products, relational modelling + measures",
   },
 ];
 
@@ -163,7 +163,7 @@ export async function buildCocoShapesSample(): Promise<{ datasetName: string; fi
     images.push({ id: i + 1, file_name: fileName, width, height });
   }
 
-  const json = JSON.stringify({ info: { description: "Synthetic shapes — DLWAY sample dataset" }, images, annotations, categories }, null, 2);
+  const json = JSON.stringify({ info: { description: "Synthetic shapes: DLWAY sample dataset" }, images, annotations, categories }, null, 2);
   files.push({ file: new File([json], "annotations.json", { type: "application/json" }), relativePath: "coco-shapes/annotations.json" });
   return { datasetName: "coco-shapes", files };
 }

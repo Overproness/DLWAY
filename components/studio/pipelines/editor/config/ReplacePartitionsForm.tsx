@@ -20,7 +20,7 @@ export function ReplacePartitionsForm({ config, upstreamDatasetId, update }: { c
           Partition column
         </Label>
         <Input id={`${id}-column`} value={config.partitionColumn} onChange={(e) => update({ ...config, partitionColumn: e.target.value })} placeholder="month" className="h-8 text-xs" />
-        <p className="text-[10px] text-muted-foreground">A column such as a month, a day or a region. Every incoming row needs a value in it — a row without one can&rsquo;t say which partition to replace, so the step fails rather than guess.</p>
+        <p className="text-[10px] text-muted-foreground">A column such as a month, a day or a region. Every incoming row needs a value in it, a row without one can&rsquo;t say which partition to replace, so the step fails rather than guess.</p>
         {!config.partitionColumn.trim() && <p className="text-[11px] text-destructive">Name the partition column.</p>}
       </div>
 

@@ -75,7 +75,11 @@ export function StepInspector({
     () => (loadedRightSchema && loadedRightSchema.datasetId === secondaryDatasetId ? dataFrameToSchema(loadedRightSchema.df) : null),
     [loadedRightSchema, secondaryDatasetId],
   );
-  const value = useMemo<SchemaContextValue>(() => ({ inputSchema: schema, inputSchemaRight: rightSchema }), [schema, rightSchema]);
+  const previewRows = useMemo(() => {
+    if (!previewDf) return undefined;
+    return Array.from({ length: Math.min(3, previewDf.rowCount) }, (_, i) => Object.fromEntries(previewDf.columns.map((c) => [c.name, c.values[i] ?? null])));
+  }, [previewDf]);
+  const value = useMemo<SchemaContextValue>(() => ({ inputSchema: schema, inputSchemaRight: rightSchema, previewRows }), [schema, rightSchema, previewRows]);
 
   if (!step) {
     return <Panel className="px-3.5 py-3 text-xs text-muted-foreground">Select a step on the right to edit it, or add one from the ribbon above.</Panel>;

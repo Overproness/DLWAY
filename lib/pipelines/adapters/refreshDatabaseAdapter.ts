@@ -105,7 +105,7 @@ export const refreshDatabaseAdapter: OperationAdapter<RefreshDatabaseAdapterConf
     const signal = ctx.cancellationSignal;
     const getToken = (ctx.runtimeServices?.getAccountToken as (() => Promise<string | null>) | undefined) ?? defaultToken;
     const account = await getToken();
-    if (!account) return fail("Sign in to DLWAY to read from a database — it uses the connection saved under your account.");
+    if (!account) return fail("Sign in to DLWAY to read from a database. It uses the connection saved under your account.");
 
     const label = tableLabel(config.table);
     const source = `${config.connectionName?.trim() || "The database"}: ${label}`;
@@ -199,7 +199,7 @@ export const refreshDatabaseAdapter: OperationAdapter<RefreshDatabaseAdapterConf
       const canReadInOrder = KEY_ORDER_ENGINES.has(config.table.engine);
       warnings.push(
         canReadInOrder
-          ? `${label} was read by position: it has no primary key. Rows written while it was being read can be missed or read twice${keyColumns ? "" : " — choose key columns in this step's settings to read in order"}.`
+          ? `${label} was read by position: it has no primary key. Rows written while it was being read can be missed or read twice${keyColumns ? "" : ", choose key columns in this step's settings to read in order"}.`
           : `${label} was read by position, which is all a ${config.table.engine} connection offers here. Rows written while it was being read can be missed or read twice.`,
       );
     }

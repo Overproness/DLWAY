@@ -37,7 +37,7 @@ const deduplicateRows: Transform<Params, State> = {
   name: "Record Deduplication",
   category: "cleaning",
   priority: 10,
-  description: "Remove duplicate rows based on selected columns — exact match, or fuzzy (near-duplicate) match.",
+  description: "Remove duplicate rows based on selected columns, exact match, or fuzzy (near-duplicate) match.",
   workerRequired: false,
   trainingOnly: false,
   paramsSchema: {
@@ -78,7 +78,7 @@ const deduplicateRows: Transform<Params, State> = {
     const kept = mask.filter(Boolean).length;
     const columns = df.columns.map(c => ({ ...c, values: c.values.filter((_, i) => mask[i]) }));
     const diagnostics = [`Removed ${df.rowCount - kept} duplicate rows${params.fuzzy ? " (fuzzy)" : ""}`];
-    if (skippedFuzzy) diagnostics.push(`⚠ Too many distinct values for fuzzy grouping — fell back to exact match`);
+    if (skippedFuzzy) diagnostics.push(`Too many distinct values for fuzzy grouping, fell back to exact match`);
     return { df: { ...df, columns, rowCount: kept }, diagnostics };
   },
 

@@ -93,7 +93,7 @@ describe("duplicateDefinition and deleteDefinition", () => {
     resetStudioDbHandle();
   });
 
-  it("copies the draft — steps, connections and layout — as a new unpublished pipeline", async () => {
+  it("copies the draft, steps, connections and layout, as a new unpublished pipeline", async () => {
     const source = await saveDraft({
       projectId: "proj-1", name: "Sales", nodes: [node("a"), node("b")],
       edges: [{ sourceNodeId: "a", sourcePort: "output", targetNodeId: "b", targetPort: "primary", kind: "data" }], layout: { a: { x: 1, y: 2 }, b: { x: 3, y: 4 } },
@@ -140,7 +140,7 @@ describe("duplicateDefinition and deleteDefinition", () => {
   });
 });
 
-describe("planRunPrune — the preview of cleaning up", () => {
+describe("planRunPrune, the preview of cleaning up", () => {
   beforeEach(() => {
     (globalThis as unknown as { indexedDB: IDBFactory }).indexedDB = new IDBFactory();
     resetStudioDbHandle();

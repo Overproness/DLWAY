@@ -13,7 +13,7 @@ async function freshStores() {
   return { projectStore, legacyDataRegistryFromProject, storage };
 }
 
-describe("legacyDataRegistryFromProject — end-to-end, real ingest through to DataRegistry", () => {
+describe("legacyDataRegistryFromProject, end-to-end, real ingest through to DataRegistry", () => {
   beforeEach(() => {
     installLocalStorageShim();
     installOpfsShim();
@@ -106,7 +106,7 @@ describe("legacyDataRegistryFromProject — end-to-end, real ingest through to D
     expect(registry2.sources.map((s) => s.id)).toContain(registry2.activeId);
   });
 
-  it("sorts sources by addedAt (createdAt) descending — matching the old dataRegistryFromProject exactly, not the newer updatedAt-based datasetOrder", async () => {
+  it("sorts sources by addedAt (createdAt) descending, matching the old dataRegistryFromProject exactly, not the newer updatedAt-based datasetOrder", async () => {
     const { projectStore, legacyDataRegistryFromProject, storage } = await freshStores();
     await projectStore.initProjectStore();
     projectStore.setActiveProjectId("proj-1");
@@ -140,7 +140,7 @@ describe("legacyDataRegistryFromProject — end-to-end, real ingest through to D
     expect(registry.sources.map((s) => s.id)).toEqual(["new", "old"]); // addedAt order, not updatedAt order
   });
 
-  it("marks a legacy database preview as query-backed without guessing its table — and keeps the authenticated live binding", async () => {
+  it("marks a legacy database preview as query-backed without guessing its table, and keeps the authenticated live binding", async () => {
     const { projectStore, legacyDataRegistryFromProject, storage } = await freshStores();
     const { mergeDataRegistry } = await import("../../../lib/dataHub/model/mergeDataRegistry");
     await projectStore.initProjectStore();
@@ -218,7 +218,7 @@ describe("legacyDataRegistryFromProject — end-to-end, real ingest through to D
   });
 });
 
-describe("legacyDataRegistryFromProject — a project change fires it again and again", () => {
+describe("legacyDataRegistryFromProject, a project change fires it again and again", () => {
   beforeEach(() => {
     installLocalStorageShim();
     installOpfsShim();

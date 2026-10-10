@@ -264,7 +264,7 @@ export function HuggingFaceSource({ onImport, onUserChange }: { onImport: (input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && void search()}
-              placeholder="search Hugging Face datasets — press ↵"
+              placeholder="search Hugging Face datasets, press ↵"
               className="min-w-0 flex-1 bg-transparent text-[12.5px] outline-none placeholder:text-muted-foreground"
             />
             {searching && <span className="font-mono text-[10.5px] text-muted-foreground">searching…</span>}
@@ -290,7 +290,7 @@ export function HuggingFaceSource({ onImport, onUserChange }: { onImport: (input
                     {(r.private || r.gated) && <span className="shrink-0 text-[10px] font-semibold text-hub-warn">{r.private ? "private" : "gated"}</span>}
                   </span>
                   <span className="truncate font-mono text-[11px] text-muted-foreground">
-                    ⬇ {formatCompact(r.downloads)} · ♥ {formatCompact(r.likes)}
+                    {formatCompact(r.downloads)} downloads · {formatCompact(r.likes)} likes
                     {r.licenseName ? ` · ${r.licenseName}` : ""}
                     {r.lastModified ? ` · ${formatShortDate(Date.parse(r.lastModified))}` : ""}
                   </span>
@@ -316,7 +316,7 @@ export function HuggingFaceSource({ onImport, onUserChange }: { onImport: (input
                 </Tag>
                 {data.private && <Tag tone="warn">private</Tag>}
                 {data.gated && <Tag tone="warn">gated</Tag>}
-                <Tag>⬇ {formatCompact(data.downloads)}</Tag>
+                <Tag>{formatCompact(data.downloads)} downloads</Tag>
                 {data.lastModified && <Tag>updated {formatShortDate(Date.parse(data.lastModified))}</Tag>}
                 {data.sha && <Tag title={data.sha}>@{data.sha.slice(0, 7)}</Tag>}
               </div>

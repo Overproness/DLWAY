@@ -2,12 +2,13 @@
 // Tableau-style "Create Calculated Field" popover — a name + formula bar with
 // live validation/type-inference, plus a clickable list of available fields
 // to insert bracket-references without typing field names by hand.
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { FunctionSquare, Trash2 } from "lucide-react";
+import { FormulaEditor } from "@/components/studio/formula/FormulaEditor";
 import type { CalculatedField, Field } from "./types";
 import { inferResultType } from "./calculatedFields";
 
@@ -35,6 +36,7 @@ export function CalculatedFieldEditor({
     existing?.resultType ?? null,
   );
 
+  const fieldColumns = useMemo(() => availableFields.map((f) => ({ name: f.name, type: f.type })), [availableFields]);
   const validation = expression.trim() ? inferResultType(expression, sampleRows) : null;
   const resultType = resultTypeOverride ?? (validation?.ok ? validation.resultType : "measure");
   const canSave = name.trim().length > 0 && expression.trim().length > 0 && (!validation || validation.ok);
@@ -58,7 +60,14 @@ export function CalculatedFieldEditor({
       }}
     >
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PopoverContent className="w-80 p-3 space-y-2.5" align="start">
+      <PopoverContent
+        className="w-80 p-3 space-y-2.5"
+        align="start"
+        // The Formulas window opens from inside this popover. Clicking in it is not "outside".
+        onInteractOutside={(e) => {
+          if ((e.target as HTMLElement | null)?.closest('[role="dialog"]')) e.preventDefault();
+        }}
+      >
         <div className="flex items-center justify-between">
           <div className="text-xs font-semibold flex items-center gap-1.5">
             <FunctionSquare className="h-3.5 w-3.5 text-primary" />
@@ -83,13 +92,14 @@ export function CalculatedFieldEditor({
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
-        <textarea
-          className="w-full h-20 text-xs font-mono rounded border border-studio-border bg-studio-bg px-2 py-1.5 resize-none focus:outline-none focus:ring-1 focus:ring-primary"
-          placeholder={'e.g. [Sales] - [Discount]\nor IF [Sales] > 5000 THEN "Outlier" ELSE "Normal" END'}
+        <FormulaEditor
           value={expression}
-          onChange={(e) => setExpression(e.target.value)}
+          onChange={setExpression}
+          columns={fieldColumns}
+          sampleRows={sampleRows.slice(0, 3)}
+          placeholder={'e.g. [Sales] - [Discount]\nor IF [Sales] > 5000 THEN "Outlier" ELSE "Normal" END'}
+          rows={4}
         />
-        {validation && !validation.ok && <div className="text-[10px] text-destructive">{validation.error}</div>}
         <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
           <span>Result:</span>
           {(["measure", "dimension"] as const).map((rt) => (

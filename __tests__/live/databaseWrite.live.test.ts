@@ -395,7 +395,7 @@ describe.each(specs)("writing to a real $engine", (spec) => {
       expect(await count("orders")).toBe(1);
     });
 
-    it("refuses a view, a missing table, a column the table lacks and a system schema — before touching anything", async () => {
+    it("refuses a view, a missing table, a column the table lacks and a system schema, before touching anything", async () => {
       await clear();
       const named = (name: string, schema = spec.schema) => ({ ...(schema ? { schema } : {}), name });
       expect((await refusal(write({ table: named("v_orders"), columns: ["id", "name"], rows: [[1, "x"]] }, POLICY({ mode: "ask", tables: [] })))).extra.code).toBe("not_a_table");

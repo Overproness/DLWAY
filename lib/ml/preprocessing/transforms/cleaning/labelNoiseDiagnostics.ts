@@ -46,7 +46,7 @@ const labelNoiseDiagnostics: Transform<Params, State> = {
   },
 
   transform(df: DataFrame, params: Params, state: State): TransformResult {
-    if (state.classes.length === 0) return { df, diagnostics: ["No classes found — skipped"] };
+    if (state.classes.length === 0) return { df, diagnostics: ["No classes found, skipped"] };
     const labelCol = df.columns.find(c => c.name === params.labelColumn);
     if (!labelCol) return { df, diagnostics: [`Label column "${params.labelColumn}" not found`] };
     const qualityScores: (number | null)[] = [];

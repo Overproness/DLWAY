@@ -17,7 +17,7 @@ ${showTooltip ? tooltipDiv : "const showTip=()=>{}; const hideTip=()=>{}; const 
 
 const data = ${JSON.stringify(data)};
 const key = ${JSON.stringify(key)};
-// Stages keep the dimension's incoming order — this reads as sequential
+// Stages keep the dimension's incoming order. This reads as sequential
 // flow (stage[i] -> stage[i+1]), the closest honest analog to a Sankey
 // diagram we can build from a single dimension + one measure.
 const stages = data.map(d => ({ name: d.name, v: Math.max(0, +d[key] || 0) }));

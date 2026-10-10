@@ -43,8 +43,8 @@ export const PACKAGE_NOTICE =
 export const PACKAGE_README = `This is a DLWAY pipeline package (${PACKAGE_EXTENSION}).
 
 It holds a pipeline and what its steps read: datasets (with their files), models, fitted preprocessing, recipes and saved workflows.
-Open DLWAY, go to Pipelines, choose Import, and pick this file. It is imported as a new draft — nothing is published,
-scheduled or run — and the datasets, models and workflows are added to the project as copies.
+Open DLWAY, go to Pipelines, choose Import, and pick this file. It is imported as a new draft, nothing is published,
+scheduled or run, and the datasets, models and workflows are added to the project as copies.
 
 It is a zip archive, and its datasets are a standard .dlway bundle, so the Data Hub can open it too:
 manifest.json describes the contents, pipeline.json is the pipeline, datasets/ and blobs/ hold the data,
@@ -207,7 +207,7 @@ export async function planPackage(projectId: string, definition: PipelineDefinit
     const dataset = store.datasets[datasetId];
     if (!dataset) return false;
     if (dataset.archive) {
-      skip(slot, "dataset", `"${dataset.name}" is archived to disk — restore it first`);
+      skip(slot, "dataset", `"${dataset.name}" is archived to disk, restore it first`);
       return false;
     }
     const versions = datasetVersions.get(dataset.id) ?? new Set<string>([dataset.currentVersionId]);

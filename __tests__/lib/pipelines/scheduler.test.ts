@@ -132,7 +132,7 @@ describe("interval schedules", () => {
     const result = await schedulerTick(h.deps);
     expect(result.started).toEqual([]);
     expect(h.startRun).not.toHaveBeenCalled();
-    expect(h.saved.get("a")).toMatchObject({ lastMessage: "Not run — publish the pipeline first.", nextDueAt: NOW + MINUTE });
+    expect(h.saved.get("a")).toMatchObject({ lastMessage: "Not run, publish the pipeline first.", nextDueAt: NOW + MINUTE });
   });
 
   it("records why a start was refused, and still moves on to the next interval", async () => {
@@ -140,7 +140,7 @@ describe("interval schedules", () => {
     const result = await schedulerTick(h.deps);
     expect(result.started).toEqual([]);
     expect(result.skipped[0]).toEqual({ definitionId: "a", reason: "Nothing to run" });
-    expect(h.saved.get("a")).toMatchObject({ lastMessage: "Could not start — Nothing to run", nextDueAt: NOW + MINUTE });
+    expect(h.saved.get("a")).toMatchObject({ lastMessage: "Could not start: Nothing to run", nextDueAt: NOW + MINUTE });
   });
 });
 
@@ -321,7 +321,7 @@ describe("what to do about times missed while nothing was running", () => {
     expect((await schedulerTick(h.deps)).started).toEqual(["a"]);
   });
 
-  it("with skip, a time that passed long ago doesn't run — the schedule moves to its next time", async () => {
+  it("with skip, a time that passed long ago doesn't run. The schedule moves to its next time", async () => {
     const trigger: PipelineTriggerConfig = { kind: "interval", everyMinutes: 60, enabled: true, catchUp: "skip", nextDueAt: NOW - 3 * 60 * MIN };
     const h = harness([definition("a", { trigger })]);
     const result = await schedulerTick(h.deps);
@@ -334,7 +334,7 @@ describe("what to do about times missed while nothing was running", () => {
     expect(saved.lastMessage).toContain("Skipped");
   });
 
-  it("with skip, a time only a little late still runs — that is on time, not missed", async () => {
+  it("with skip, a time only a little late still runs. That is on time, not missed", async () => {
     const trigger: PipelineTriggerConfig = { kind: "interval", everyMinutes: 60, enabled: true, catchUp: "skip", nextDueAt: NOW - 2 * MIN };
     const h = harness([definition("a", { trigger })]);
     expect((await schedulerTick(h.deps)).started).toEqual(["a"]);

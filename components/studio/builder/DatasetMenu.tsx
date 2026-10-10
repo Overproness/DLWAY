@@ -93,7 +93,7 @@ export function DatasetMenu({ sources, activeId, onChange, onOpenDataHub }: Data
                     <span className="block truncate text-[12.5px] font-medium text-foreground">{source.name}</span>
                     <span className="mt-0.5 block font-mono text-[10.5px] text-muted-foreground">{sizeOf(source)}</span>
                   </span>
-                  <Tag tone={source.access === "cursor" ? "warn" : "success"} title={source.access === "cursor" ? "Read in pages — materialize a sample to train on it" : "Held in memory — trainable as it is"}>
+                  <Tag tone={source.access === "cursor" ? "warn" : "success"} title={source.access === "cursor" ? "Read in pages, materialize a sample to train on it" : "Held in memory, trainable as it is"}>
                     {source.access}
                   </Tag>
                   {current && <Check aria-hidden className="h-3.5 w-3.5 shrink-0 text-primary" />}
@@ -145,7 +145,7 @@ export function RuntimeMenu({ target, remoteAttached, remoteStatus, onChange, on
         <button
           type="button"
           aria-label={`Training runtime: ${remote ? "Jupyter, Python" : "Browser, TF.js"}`}
-          title={remote ? `Trains on the attached Jupyter kernel — ${remoteStatus}` : "Trains in this browser, on TF.js"}
+          title={remote ? `Trains on the attached Jupyter kernel: ${remoteStatus}` : "Trains in this browser, on TF.js"}
           className={cn(PILL, "shrink-0")}
         >
           <Dot tone={!remote ? "success" : remoteStatus === "ready" ? "success" : remoteStatus === "error" ? "danger" : "warn"} />
@@ -166,7 +166,7 @@ export function RuntimeMenu({ target, remoteAttached, remoteStatus, onChange, on
           <Check aria-hidden className={cn("mt-0.5 h-3.5 w-3.5 shrink-0 text-primary", !remote && "invisible")} />
           <span>
             <span className="block text-[12.5px] font-medium">Jupyter · Python</span>
-            <span className="block text-[11.5px] text-muted-foreground">{remoteAttached ? `Keras on the attached kernel — ${remoteStatus}.` : "No kernel is attached."}</span>
+            <span className="block text-[11.5px] text-muted-foreground">{remoteAttached ? `Keras on the attached kernel: ${remoteStatus}.` : "No kernel is attached."}</span>
           </span>
         </DropdownMenuItem>
         <DropdownMenuSeparator />

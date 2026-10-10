@@ -26,8 +26,8 @@ export function FolderMirrorButton({ projectId, onChanged }: { projectId: string
           <DialogHeader>
             <DialogTitle>Pipelines in the project folder</DialogTitle>
             <DialogDescription>
-              Pipelines live in this browser. With the project&rsquo;s folder open they are also copied into it as plain files under <span className="font-mono">.dlway/pipelines/</span> — definitions, published revisions and small run
-              summaries — so they can be kept in git or brought back later.
+              Pipelines live in this browser. With the project&rsquo;s folder open they are also copied into it as plain files under <span className="font-mono">.dlway/pipelines/</span>, definitions, published revisions and small run
+              summaries, so they can be kept in git or brought back later.
             </DialogDescription>
           </DialogHeader>
           {open && <MirrorBody projectId={projectId} onChanged={onChanged} />}

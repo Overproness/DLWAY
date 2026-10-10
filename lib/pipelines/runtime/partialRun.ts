@@ -142,8 +142,8 @@ export async function planPartialRun(input: { projectId: string; definitionId: s
       ok: false,
       issues: issues.map((id) =>
         nested.has(id)
-          ? `Step "${id}" runs another pipeline, or depends on one that does. That pipeline can change without this one changing, so its result is never reused — run the whole pipeline first.`
-          : `Step "${id}" has no earlier result to reuse — its settings, or what feeds it, changed since it last ran, or its outputs were removed. Run the whole pipeline first.`,
+          ? `Step "${id}" runs another pipeline, or depends on one that does. That pipeline can change without this one changing, so its result is never reused, run the whole pipeline first.`
+          : `Step "${id}" has no earlier result to reuse. Its settings, or what feeds it, changed since it last ran, or its outputs were removed. Run the whole pipeline first.`,
       ),
     };
   }
@@ -165,7 +165,7 @@ export async function planReplay(input: { projectId: string; run: PipelineRun; r
   const sources = revision.nodes.filter((n) => !fed.has(n.id)).map((n) => n.id);
   const inScope = new Set(revision.nodes.map((n) => n.id).filter((id) => !sources.includes(id)));
   if (inScope.size === 0) {
-    return { ok: false, issues: ["Every step of this pipeline is a source — nothing reads from another step — so there is no processing to replay. Run it again to read the data as it is now."] };
+    return { ok: false, issues: ["Every step of this pipeline is a source, nothing reads from another step, so there is no processing to replay. Run it again to read the data as it is now."] };
   }
   const nodeRuns = await getNodeRuns(run.id);
   const reused = new Map<string, ReusedResult>();

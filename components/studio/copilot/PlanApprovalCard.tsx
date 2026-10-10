@@ -22,7 +22,7 @@ export function PlanApprovalCard({
       <div className="flex items-center gap-2 border-b border-primary/20 px-3 py-2">
         <ClipboardCheck aria-hidden className="h-3.5 w-3.5 shrink-0 text-primary" />
         <span className="text-[12.5px] font-medium text-foreground">The plan</span>
-        <span className="text-[11px] text-muted-foreground">— nothing changes until you approve it</span>
+        <span className="text-[11px] text-muted-foreground">, nothing changes until you approve it</span>
       </div>
 
       <div className="max-h-72 overflow-y-auto px-3 py-2">

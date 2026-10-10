@@ -29,8 +29,8 @@ export const SEQUENTIAL_PALETTES: PalettePreset[] = [
 ];
 
 export const DIVERGING_PALETTES: PalettePreset[] = [
-  { id: "redblue", label: "Red – Blue", kind: "diverging", colors: ["#b91c1c", "#f4f4f5", "#1d4ed8"] },
-  { id: "redgreen", label: "Red – Green", kind: "diverging", colors: ["#b91c1c", "#f4f4f5", "#15803d"] },
+  { id: "redblue", label: "Red: Blue", kind: "diverging", colors: ["#b91c1c", "#f4f4f5", "#1d4ed8"] },
+  { id: "redgreen", label: "Red: Green", kind: "diverging", colors: ["#b91c1c", "#f4f4f5", "#15803d"] },
 ];
 
 export const ALL_PALETTES: PalettePreset[] = [...CATEGORICAL_PALETTES, ...SEQUENTIAL_PALETTES, ...DIVERGING_PALETTES];

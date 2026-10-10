@@ -178,7 +178,7 @@ export function SchemaEditor({
       try {
         const resolvedSchema = await resolveTableSchema(projectId, current.id, current.name, engine, 2000);
         if (cancelled) return;
-        if (!resolvedSchema) return finish("This file's format can't be read directly — it isn't a table DuckDB can read.");
+        if (!resolvedSchema) return finish("This file's format can't be read directly. It isn't a table DuckDB can read.");
         const { source, schema, raw } = resolvedSchema;
 
         let profs = (await getCachedProfile(currentVersion.id, currentVersion.primaryAssetPath))?.profiles ?? null;
@@ -340,7 +340,7 @@ export function SchemaEditor({
         <Spacer />
         {rows && (
           <span className="text-xs text-primary">
-            ✨ {autoInferred} of {rows.length} types auto-inferred
+           {autoInferred} of {rows.length} types auto-inferred
           </span>
         )}
         <HubButton
@@ -406,15 +406,15 @@ export function SchemaEditor({
                         isPii ? "border-hub-danger/50 text-hub-danger" : "border-border text-muted-foreground",
                       )}
                     >
-                      {meta.semanticType ?? "—"}
-                      {isPii && " · PII ⚠"}
+                      {meta.semanticType ?? "-"}
+                      {isPii && " · PII"}
                     </span>
                     <span className={cn("font-mono text-[11px]", missingPct > 0 ? "text-foreground/65" : "text-muted-foreground/50")} title={`${formatPercent(missingPct)} of values are missing`}>
                       {missingPct > 0 ? `✓ ${formatPercent(missingPct)}` : "✗"}
                     </span>
                     <label className={cn("relative inline-flex items-center justify-self-start rounded-full border pl-[11px] pr-6 text-[11px] font-semibold", roleTone(role, leaking))}>
                       <span className="pointer-events-none whitespace-nowrap py-[3px]">
-                        {leaking ? "leakage? ⚠" : ML_ROLE_LABEL[role]}
+                        {leaking ? "leakage?" : ML_ROLE_LABEL[role]}
                       </span>
                       <span className="pointer-events-none absolute right-2 text-[9px] opacity-70">▾</span>
                       <select value={role} onChange={(e) => setRole(meta.name, e.target.value as MLRole)} className="absolute inset-0 cursor-pointer opacity-0" aria-label={`ML role for ${meta.name}`}>
@@ -430,12 +430,12 @@ export function SchemaEditor({
               })}
             </div>
             <Hint className="mt-1 shrink-0">
-              Role summary —{" "}
+              Role summary:{" "}
               {ML_ROLES.filter((r) => summary.counts[r] > 0)
                 .map((r) => `${summary.counts[r]} ${ML_ROLE_LABEL[r].toLowerCase()}`)
                 .join(" · ")}
-              {summary.noTarget && <span className="text-hub-warn"> · no target ⚠</span>}
-              {summary.multipleTargets && <span className="text-hub-warn"> · more than one target ⚠</span>}
+              {summary.noTarget && <span className="text-hub-warn"> · no target</span>}
+              {summary.multipleTargets && <span className="text-hub-warn"> · more than one target</span>}
             </Hint>
           </div>
 
@@ -458,7 +458,7 @@ export function SchemaEditor({
                 ) : shownPreview === null ? (
                   <span className="text-[12.5px] text-hub-danger">Couldn&apos;t preview this conversion.</span>
                 ) : shownPreview.unavailable ? (
-                  <span className="text-[12.5px] text-muted-foreground">No live preview for a datetime target — the conversion still runs correctly in Transform.</span>
+                  <span className="text-[12.5px] text-muted-foreground">No live preview for a datetime target. The conversion still runs correctly in Transform.</span>
                 ) : (
                   <>
                     <span className="flex items-center gap-2 text-[12.5px] text-foreground/75">
@@ -468,8 +468,8 @@ export function SchemaEditor({
                     {shownPreview.failCount > 0 && (
                       <>
                         <span className="flex items-center gap-2 text-[12.5px] text-foreground/75">
-                          <span className="text-hub-warn">⚠</span>
-                          <span className="font-mono text-[11.5px] text-foreground/90">{shownPreview.failCount.toLocaleString()}</span> won&apos;t convert — on conflict:
+                          <span className="text-hub-warn">!</span>
+                          <span className="font-mono text-[11.5px] text-foreground/90">{shownPreview.failCount.toLocaleString()}</span> won&apos;t convert, on conflict:
                         </span>
                         <div className="flex flex-wrap gap-[5px] pl-[21px]">
                           {(
@@ -515,7 +515,7 @@ export function SchemaEditor({
               Constraints
             </SectionLabel>
             <div className="flex flex-col gap-1.5">
-              {constraints.length === 0 && <span className="text-xs text-muted-foreground">No constraints yet — they&apos;re re-checked against every new version.</span>}
+              {constraints.length === 0 && <span className="text-xs text-muted-foreground">No constraints yet, they&apos;re re-checked against every new version.</span>}
               {constraints.map((c) => {
                 const count = activeConstraints.find((v) => v.constraint.id === c.id)?.count ?? null;
                 return (
@@ -526,12 +526,12 @@ export function SchemaEditor({
                     <span className="truncate font-mono text-[11.5px] text-foreground/90">{describeConstraint(c)}</span>
                     <Spacer />
                     {count === null ? (
-                      <span className="font-mono text-[11px] text-muted-foreground/60">—</span>
+                      <span className="font-mono text-[11px] text-muted-foreground/60">-</span>
                     ) : count === 0 ? (
                       <span className="font-mono text-[11px] text-hub-success">✓ 0 violations</span>
                     ) : (
                       <span className="font-mono text-[11px] text-hub-warn">
-                        ⚠ {count.toLocaleString()} violation{count === 1 ? "" : "s"}
+                       {count.toLocaleString()} violation{count === 1 ? "" : "s"}
                       </span>
                     )}
                     <button
@@ -578,7 +578,7 @@ export function SchemaEditor({
                 {newConstraintKind === "range" && (
                   <>
                     <input type="number" value={newConstraintMin} onChange={(e) => setNewConstraintMin(e.target.value)} placeholder="min" className={cn(hubSelectClass, "w-20")} />
-                    <span className="text-muted-foreground">–</span>
+                    <span className="text-muted-foreground">-</span>
                     <input type="number" value={newConstraintMax} onChange={(e) => setNewConstraintMax(e.target.value)} placeholder="max" className={cn(hubSelectClass, "w-20")} />
                   </>
                 )}
@@ -610,15 +610,15 @@ export function SchemaEditor({
                 <Panel key={f.column} tone="danger" className="flex flex-col gap-[9px] px-[13px] py-[11px]">
                   <span className="text-[12.5px] leading-normal text-foreground/90">
                     <span className="font-semibold text-hub-danger">
-                      ⚠ <span className="font-mono">{f.column}</span>{" "}
+                     <span className="font-mono">{f.column}</span>{" "}
                       {f.method === "majority-accuracy" ? `predicts the target with ${f.score.toFixed(2)} accuracy` : `correlates with the target at r = ${f.score.toFixed(3)}`}
                     </span>{" "}
-                    — likely derived from <span className="font-mono text-[11.5px]">{targetColumn}</span> after the fact. Training on it would leak.
+, likely derived from <span className="font-mono text-[11.5px]">{targetColumn}</span> after the fact. Training on it would leak.
                   </span>
                   {whyOpen === f.column && (
                     <span className="text-[11.5px] leading-relaxed text-muted-foreground">
                       {f.method === "majority-accuracy"
-                        ? `Grouping rows by ${f.column} and predicting each group's most common ${targetColumn} gets ${(f.score * 100).toFixed(1)}% right — no honest feature is that informative on its own.`
+                        ? `Grouping rows by ${f.column} and predicting each group's most common ${targetColumn} gets ${(f.score * 100).toFixed(1)}% right, no honest feature is that informative on its own.`
                         : `The linear correlation between ${f.column} and ${targetColumn} is almost perfect, which usually means one was computed from the other.`}
                     </span>
                   )}
@@ -642,7 +642,7 @@ export function SchemaEditor({
                 <SectionLabel className="mt-1">PII · {meta.name}</SectionLabel>
                 <Panel className="flex flex-wrap items-center gap-[9px] px-3 py-[9px]">
                   <span className="text-xs text-foreground/75">
-                    Detected as {meta.semanticType} — role{" "}
+                    Detected as {meta.semanticType}, role{" "}
                     <span className="font-semibold text-foreground">{ML_ROLE_LABEL[roles.find((r) => r.name === meta.name)?.role ?? "unresolved"].toLowerCase()}</span>.
                   </span>
                   <Spacer />

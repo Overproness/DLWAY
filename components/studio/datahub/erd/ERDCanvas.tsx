@@ -359,10 +359,10 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
       } else {
         setModel((prev) => (prev ? suggestions.reduce((acc, s) => addRelationship(acc, s), prev) : prev));
         setSaved(false);
-        setDetectMessage(`${suggestions.length} suggestion${suggestions.length === 1 ? "" : "s"} — dashed until accepted.`);
+        setDetectMessage(`${suggestions.length} suggestion${suggestions.length === 1 ? "" : "s"}, dashed until accepted.`);
       }
     } catch {
-      setDetectMessage("Auto-detect failed — try again.");
+      setDetectMessage("Auto-detect failed, try again.");
     } finally {
       setDetecting(false);
     }
@@ -559,7 +559,7 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
         sourceHandle: `${r.left.column}__source`,
         target: r.right.datasetId,
         targetHandle: `${r.right.column}__target`,
-        label: r.suggested ? "suggested ✨" : CARDINALITY_EDGE_LABEL[r.cardinality],
+        label: r.suggested ? "suggested" : CARDINALITY_EDGE_LABEL[r.cardinality],
         labelStyle: { fontSize: 10.5, fontFamily: "var(--font-jetbrains-mono), monospace", fill: r.suggested ? "hsl(var(--muted-foreground))" : "hsl(var(--primary))" },
         labelShowBg: true,
         labelBgPadding: [7, 3] as [number, number],
@@ -642,7 +642,7 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
               </PopoverContent>
             </Popover>
             <HubButton variant="gradient" busy={detecting} disabled={detecting} onClick={() => void runAutoDetect()}>
-              {!detecting && "✨"} Auto-detect relations
+              Auto-detect relations
             </HubButton>
             <HubButton variant="ghost" disabled={!exportConfig || exportConfig.tables.length === 0} onClick={() => setExportOpen(true)}>
               Export
@@ -698,7 +698,7 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
             {tableCount === 0 ? (
               <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
                 <span className="font-display text-lg font-semibold">Model relationships across datasets</span>
-                <span className="max-w-sm text-xs text-muted-foreground">Add tables, then drag from one field to another to join them — or let auto-detect suggest keys.</span>
+                <span className="max-w-sm text-xs text-muted-foreground">Add tables, then drag from one field to another to join them, or let auto-detect suggest keys.</span>
                 <HubButton variant="gradient" onClick={() => setAddTableOpen(true)}>
                   ＋ Add table
                 </HubButton>
@@ -758,7 +758,7 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
                 />
                 {selectedRelationship.suggested ? (
                   <div className="flex flex-col gap-1.5">
-                    <span className="font-mono text-[10.5px] text-muted-foreground">✨ suggested — key names + value overlap</span>
+                    <span className="font-mono text-[10.5px] text-muted-foreground">suggested, key names + value overlap</span>
                     <div className="flex gap-[5px]">
                       <HubButton variant="solid" size="xs" onClick={() => acceptSuggestion(selectedRelationship.id)}>
                         <Check className="h-3 w-3" /> Accept
@@ -820,7 +820,7 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
                     </div>
                     {preview?.status === "loading" && <span className="text-[10.5px] text-muted-foreground">computing…</span>}
                     {preview?.status === "value" && <span className="text-[11px] font-semibold text-hub-success">= {formatFieldValue(preview.value, m.format ?? "none")}</span>}
-                    {preview?.status === "error" && <span className="font-sans text-[10.5px] text-hub-danger">⚠ {preview.message}</span>}
+                    {preview?.status === "error" && <span className="font-sans text-[10.5px] text-hub-danger">{preview.message}</span>}
                   </div>
                 );
               })}
@@ -829,7 +829,7 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
               ＋ New measure
             </HubButton>
 
-            <Hint className="mt-auto">Measures compile to DuckDB SQL over these tables — ▶ previews any of them against live data.</Hint>
+            <Hint className="mt-auto">Measures compile to DuckDB SQL over these tables, ▶ previews any of them against live data.</Hint>
           </aside>
         </div>
       )}
@@ -841,7 +841,7 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
               <DialogTitle className="font-display">Export model</DialogTitle>
             </DialogHeader>
             {model?.relationships.some((r) => r.suggested) && (
-              <span className="text-[11px] text-muted-foreground">Unaccepted suggestions are left out — accept a dashed relationship to include it.</span>
+              <span className="text-[11px] text-muted-foreground">Unaccepted suggestions are left out, accept a dashed relationship to include it.</span>
             )}
             <div className="flex items-center gap-1.5">
               {EXPORT_FORMAT_TABS.map((fmt) => (
@@ -867,7 +867,7 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
             <DialogHeader>
               <DialogTitle className="font-display">New measure</DialogTitle>
             </DialogHeader>
-            <input value={newMeasureName} onChange={(e) => setNewMeasureName(e.target.value)} placeholder="name — e.g. revenue" className={hubInputClass} />
+            <input value={newMeasureName} onChange={(e) => setNewMeasureName(e.target.value)} placeholder="name, e.g. revenue" className={hubInputClass} />
             <Textarea value={newMeasureFormula} onChange={(e) => setNewMeasureFormula(e.target.value)} placeholder="SUM(orders.amount)" rows={3} className="font-mono text-xs" />
             <div className="flex flex-wrap items-center gap-[5px]">
               <span className="mr-0.5 text-[11.5px] text-muted-foreground">format</span>
@@ -877,10 +877,10 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
                 </Pill>
               ))}
             </div>
-            {newMeasureValidation?.ok === false && <span className="text-[11.5px] text-hub-danger">⚠ {newMeasureValidation.message}</span>}
+            {newMeasureValidation?.ok === false && <span className="text-[11.5px] text-hub-danger">{newMeasureValidation.message}</span>}
             {newMeasureValidation?.ok === true && <span className="text-[11.5px] text-hub-success">✓ valid against {measureTables.length} table{measureTables.length === 1 ? "" : "s"}</span>}
             <p className="text-[11px] leading-relaxed text-muted-foreground">
-              SUM / AVG / MIN / MAX / COUNT over table.column, arithmetic, and CALCULATE(expr, table.column op value, …). A CALCULATE filter only applies to aggregates over the table it names — it doesn&apos;t propagate across relationships the way DAX filter context does.
+              SUM / AVG / MIN / MAX / COUNT over table.column, arithmetic, and CALCULATE(expr, table.column op value, …). A CALCULATE filter only applies to aggregates over the table it names. It doesn&apos;t propagate across relationships the way DAX filter context does.
               {" Quote names containing spaces or dots with backticks: AVG(`iris.csv`.`sepal length`)."}
             </p>
             <div className="flex justify-end gap-2">
@@ -910,7 +910,7 @@ function IntegrityLine({
   manyLabel: string;
 }) {
   if (relationship.cardinality === "many-to-many") {
-    return <span className="text-[11px] text-muted-foreground">Referential integrity isn&apos;t checked for many-to-many — there&apos;s no single key direction.</span>;
+    return <span className="text-[11px] text-muted-foreground">Referential integrity isn&apos;t checked for many-to-many. There&apos;s no single key direction.</span>;
   }
   if (integrity?.checking) {
     return (
@@ -922,10 +922,10 @@ function IntegrityLine({
   if (integrity?.orphanCount == null) return null;
   const line = (count: number, table: string, prefix: string) =>
     count === 0 ? (
-      <span className="text-[11px] text-hub-success">✓ {prefix} — 0 orphan rows in {table}</span>
+      <span className="text-[11px] text-hub-success">✓ {prefix}, 0 orphan rows in {table}</span>
     ) : (
       <span className="text-[11px] text-hub-danger">
-        ⚠ {prefix} — {count.toLocaleString()} orphan row{count === 1 ? "" : "s"} in {table}
+       {prefix}: {count.toLocaleString()} orphan row{count === 1 ? "" : "s"} in {table}
       </span>
     );
   return (
@@ -944,10 +944,10 @@ const EXPORT_FORMAT_TABS: { id: "json" | "sql" | "pandera" | "pydantic"; label: 
 ];
 
 const EXPORT_FORMAT_NOTE: Record<"json" | "sql" | "pandera" | "pydantic", string> = {
-  json: "A structural snapshot — table/column names, types, and relationships.",
+  json: "A structural snapshot, table/column names, types, and relationships.",
   sql: "Foreign keys are inline table constraints in dependency order (DuckDB has no ALTER TABLE ADD FOREIGN KEY).",
-  pandera: "A saved “unique” constraint isn't mapped — pandera's uniqueness check only covers one DataFrame.",
-  pydantic: "A saved “unique” constraint isn't mapped — Pydantic validates one record at a time.",
+  pandera: "A saved “unique” constraint isn't mapped, pandera's uniqueness check only covers one DataFrame.",
+  pydantic: "A saved “unique” constraint isn't mapped. Pydantic validates one record at a time.",
 };
 
 export function ERDCanvas({ onClose }: { onClose: () => void }) {

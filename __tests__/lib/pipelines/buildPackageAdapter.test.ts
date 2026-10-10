@@ -244,7 +244,7 @@ describe("deploy.buildPackage", () => {
     const env = await freshEnv();
     const { ref, assetId } = await registerModel(env, classifier);
     const rejected = await env.buildPackageAdapter.execute(
-      ctxFor(base, { model: ref, decision: decisionRef(env, { approved: false, summary: "Accuracy 40.0% — needs >= 90.0%: not met.", modelAssetId: assetId }) }),
+      ctxFor(base, { model: ref, decision: decisionRef(env, { approved: false, summary: "Accuracy 40.0%, needs >= 90.0%: not met.", modelAssetId: assetId }) }),
     );
     expect(rejected.ok).toBe(false);
     expect(rejected.reason).toContain("rejected this model");

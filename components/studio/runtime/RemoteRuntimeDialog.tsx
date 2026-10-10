@@ -266,7 +266,7 @@ export function RemoteRuntimeDialog({ open, onOpenChange }: RemoteRuntimeDialogP
             </div>
 
             <p className="text-[10px] leading-relaxed text-muted-foreground">
-              The secret is stored only for this browser tab. Relay mode sends it, code, and synced files through DLWΛY&apos;s server in transit. A remote kernel can execute arbitrary code and read its filesystem—only connect servers you trust.
+              The secret is stored only for this browser tab. Relay mode sends it, code, and synced files through DLWΛY&apos;s server in transit. A remote kernel can execute arbitrary code and read its filesystem. Only connect servers you trust.
             </p>
           </div>
         )}

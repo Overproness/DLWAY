@@ -64,7 +64,7 @@ export function ConnectionCards({
   if (connections.length === 0) {
     return (
       <div className="rounded-md border border-dashed border-studio-border p-4 text-center text-[11px] text-muted-foreground">
-        No database connections yet — fill in the form below to add one.
+        No database connections yet, fill in the form below to add one.
       </div>
     );
   }

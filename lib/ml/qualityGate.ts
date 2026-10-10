@@ -166,11 +166,11 @@ export function evaluateGate(input: GateInput): GateOutcome {
         passed,
         actual,
         baselineActual,
-        detail: `${label} ${formatValue(actual, fraction)} vs baseline ${formatValue(baselineActual, fraction)} (${change}) — needs ${condition.op} ${formatValue(condition.value, fraction)}${passed ? "" : ": not met"}.`,
+        detail: `${label} ${formatValue(actual, fraction)} vs baseline ${formatValue(baselineActual, fraction)} (${change}), needs ${condition.op} ${formatValue(condition.value, fraction)}${passed ? "" : ": not met"}.`,
       };
     }
     const passed = compare(actual, condition.op, condition.value);
-    return { condition, passed, actual, detail: `${label} ${formatValue(actual, fraction)} — needs ${condition.op} ${formatValue(condition.value, fraction)}${passed ? "" : ": not met"}.` };
+    return { condition, passed, actual, detail: `${label} ${formatValue(actual, fraction)}, needs ${condition.op} ${formatValue(condition.value, fraction)}${passed ? "" : ": not met"}.` };
   });
 
   const failed = results.filter((r) => !r.passed);
@@ -182,6 +182,6 @@ export function evaluateGate(input: GateInput): GateOutcome {
         ? "The gate has no conditions."
         : failed.length === 0
           ? `All ${results.length} condition${results.length === 1 ? "" : "s"} met.`
-          : `${failed.length} of ${results.length} condition${results.length === 1 ? "" : "s"} not met — ${failed[0].detail}`,
+          : `${failed.length} of ${results.length} condition${results.length === 1 ? "" : "s"} not met: ${failed[0].detail}`,
   };
 }

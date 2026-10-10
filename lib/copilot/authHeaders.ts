@@ -9,4 +9,4 @@ export async function copilotAuthHeaders(): Promise<Record<string, string>> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-export const SIGN_IN_MESSAGE = "Sign in to DLWAY to use Copilot — its requests go through your DLWAY account.";
+export const SIGN_IN_MESSAGE = "Sign in to DLWAY to use Copilot. Its requests go through your DLWAY account.";

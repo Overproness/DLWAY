@@ -33,7 +33,7 @@ export const WRITE_KIND_HELP: Record<WriteKind, string> = {
   upsert:
     "A row whose key is already in the table replaces it; the others are added. The key has to be the table's primary key or a unique index. Writing the same rows twice changes nothing the second time.",
   replace:
-    "Every existing row is removed and these rows put in their place, in one transaction — if anything fails, the old rows are still there. The one write that can't be undone by writing again.",
+    "Every existing row is removed and these rows put in their place, in one transaction, if anything fails, the old rows are still there. The one write that can't be undone by writing again.",
 };
 
 /** How the table is written to a person, and what is typed to confirm a write to it. */

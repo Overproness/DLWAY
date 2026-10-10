@@ -23,7 +23,7 @@ export function scientificCode(kind: 'line' | 'scatter' | 'heatmap', rows: Chart
       "data.forEach(r=>keys.forEach(k=>{const defined=valid(r[k]),value=defined?Number(r[k]):null;",
       "const cell=g.append('rect').attr('x',x(k)).attr('y',y(r.name)).attr('width',x.bandwidth()).attr('height',y.bandwidth()).attr('stroke','#666').attr('fill',defined?color(value):'#999').attr('opacity',opacity);",
       "cell.append('title').text(r.name+' → '+(labels[k]??k)+': '+(defined?value:'undefined denominator'));",
-      cfg.showLabels ? "label(x(k)+x.bandwidth()/2,y(r.name)+y.bandwidth()/2,defined?d3.format('.3~g')(value):'—');" : '',
+      cfg.showLabels ? "label(x(k)+x.bandwidth()/2,y(r.name)+y.bandwidth()/2,defined?d3.format('.3~g')(value):', ');" : '',
       '}));',
     );
   } else {

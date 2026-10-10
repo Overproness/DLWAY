@@ -68,7 +68,7 @@ function MarkEditor({ spec, onSave }: { spec: ReferenceLineSpec; onSave: (s: Ref
           )}
           <Input
             className="h-7 text-xs"
-            placeholder='Label — e.g. "Avg: {value}"'
+            placeholder='Label, e.g. "Avg: {value}"'
             value={local.label ?? ""}
             onChange={(e) => set({ label: e.target.value })}
           />

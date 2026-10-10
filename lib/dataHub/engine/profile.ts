@@ -63,7 +63,7 @@ async function profileNumericColumn(
     histogram = counts.map((count, i) => {
       const bucketLo = lo + i * width;
       const bucketHi = lo + (i + 1) * width;
-      return { bucket: `${formatNum(bucketLo)}–${formatNum(bucketHi)}`, count };
+      return { bucket: `${formatNum(bucketLo)}-${formatNum(bucketHi)}`, count };
     });
   }
 

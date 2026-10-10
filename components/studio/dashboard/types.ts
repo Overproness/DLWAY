@@ -6,6 +6,7 @@ import type { TrendLineModel, ForecastModel } from "./chartGenerators/shared/tre
 import type { GeoScope } from "./chartGenerators/shared/geo";
 import type { DisplayUnit, NumberFormatKind } from "./chartGenerators/shared/format";
 import type { ConditionalFormatConfig } from "./chartGenerators/shared/conditionalFormat";
+import { DEFAULT_CANVAS } from "./canvasView";
 
 export type ChartType = ChartTypeMeta["key"]; // union of all registry keys
 
@@ -203,6 +204,10 @@ export interface MarksConfig {
   /** Histogram: overlay a fitted Gaussian (normal) PDF curve, scaled so its area matches the
    *  histogram's total count — the standard "does this look normally distributed" EDA check. */
   showGaussianOverlay?: boolean;
+  /** Histogram: draw a kernel density estimate (KDE) curve over the bars. */
+  showKde?: boolean;
+  /** Histogram: multiplier on the KDE's automatic bandwidth (1 = Silverman's rule). */
+  kdeBandwidth?: number;
 }
 
 export interface DashboardWidget {
@@ -273,6 +278,8 @@ export interface DashboardPage {
    *  fields — other pages' marks offer "Drill through to <page.name>" when
    *  the clicked field matches one of them. */
   drillthroughFields?: string[];
+  /** Size of the page in pixels. Pages saved before this existed have none, see canvasSizeFor(). */
+  canvas?: { width: number; height: number };
 }
 
 export interface DrillthroughContext {
@@ -347,6 +354,7 @@ export function createDashboardPage(name: string): DashboardPage {
     filterConditions: [],
     crossFilter: null,
     drillthroughFields: [],
+    canvas: { ...DEFAULT_CANVAS },
   };
 }
 

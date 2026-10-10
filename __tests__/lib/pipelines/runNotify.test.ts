@@ -16,9 +16,9 @@ const prefs = (patch: Partial<NotificationPrefs> = {}): NotificationPrefs => ({ 
 
 describe("runAlertFor", () => {
   it("says what happened, with the pipeline's name and the run's own summary", () => {
-    expect(runAlertFor(runWith("failed", { failureSummary: 'Node "train": out of memory' }), "Churn")).toEqual({ title: "Pipeline failed", body: 'Churn — Node "train": out of memory', needsAttention: true });
-    expect(runAlertFor(runWith("gated", { failureSummary: "Quality gate rejected — accuracy 0.61 < 0.8" }), "Churn")).toMatchObject({ title: "Pipeline held at a quality gate", needsAttention: true });
-    expect(runAlertFor(runWith("succeeded_with_warnings", { failureSummary: "Finished with a warning — 3 rows dropped" }), "Churn")).toMatchObject({ title: "Pipeline finished with a warning", needsAttention: true });
+    expect(runAlertFor(runWith("failed", { failureSummary: 'Node "train": out of memory' }), "Churn")).toEqual({ title: "Pipeline failed", body: 'Churn: Node "train": out of memory', needsAttention: true });
+    expect(runAlertFor(runWith("gated", { failureSummary: "Quality gate rejected, accuracy 0.61 < 0.8" }), "Churn")).toMatchObject({ title: "Pipeline held at a quality gate", needsAttention: true });
+    expect(runAlertFor(runWith("succeeded_with_warnings", { failureSummary: "Finished with a warning, 3 rows dropped" }), "Churn")).toMatchObject({ title: "Pipeline finished with a warning", needsAttention: true });
     expect(runAlertFor(runWith("succeeded"), "Churn")).toEqual({ title: "Pipeline finished", body: "Churn · took 42 s", needsAttention: false });
   });
 
@@ -32,7 +32,7 @@ describe("runAlertFor", () => {
     const alert = runAlertFor(run, "Churn")!;
     expect(alert.body.length).toBeLessThanOrEqual(240);
     expect(alert.body.endsWith("…")).toBe(true);
-    expect(alert.body.startsWith("Churn — xxx")).toBe(true);
+    expect(alert.body.startsWith("Churn: xxx")).toBe(true);
     expect(runWebhookPayload(run, "Churn", alert).run.summary).toBe(long);
   });
 
@@ -77,7 +77,7 @@ describe("shouldNotifyRun", () => {
 });
 
 describe("runWebhookPayload", () => {
-  it("carries the pipeline, the run's status and timing, and its summary — nothing else", () => {
+  it("carries the pipeline, the run's status and timing, and its summary. Nothing else", () => {
     const run = runWith("failed", { failureSummary: "boom", parameterValues: { secret: "x" } });
     const payload = runWebhookPayload(run, "Churn", runAlertFor(run, "Churn")!);
     expect(payload).toEqual({

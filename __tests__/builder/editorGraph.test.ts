@@ -32,7 +32,7 @@ const iris = dataset(
   ],
 );
 
-describe("graph.ts — connection rules", () => {
+describe("graph.ts, connection rules", () => {
   it("refuses a self-loop, a duplicate pair and an occupied input port", () => {
     expect(canConnect(chain.connections, "d1", "d1", 0)).toBe(false);
     expect(canConnect(chain.connections, "in", "d1", 1)).toBe(false);
@@ -46,7 +46,7 @@ describe("graph.ts — connection rules", () => {
   });
 });
 
-describe("graph.ts — where a new layer goes", () => {
+describe("graph.ts, where a new layer goes", () => {
   it("finds the one layer that still has nowhere to send its output", () => {
     expect(findTail(chain)?.id).toBe("d2");
     expect(findTail(EMPTY_GRAPH)).toBeNull();
@@ -68,7 +68,7 @@ describe("graph.ts — where a new layer goes", () => {
   });
 });
 
-describe("graph.ts — auto-layout", () => {
+describe("graph.ts, auto-layout", () => {
   it("puts a chain in one column, a row per layer", () => {
     const scattered: ModelGraph = { nodes: [node("in", "input", 500, {}, 40), node("d1", "dense", 10, {}, 900), node("d2", "dense", 300, {}, 300)], connections: chain.connections };
     const laid = autoLayout(scattered);
@@ -105,7 +105,7 @@ describe("graph.ts — auto-layout", () => {
   });
 });
 
-describe("graph.ts — editing", () => {
+describe("graph.ts, editing", () => {
   it("duplicates layers with the connections between them", () => {
     const { graph, copies } = duplicateNodes(chain, new Set(["d1", "d2"]), "seed");
     expect(copies).toEqual(["seed_0", "seed_1"]);
@@ -178,7 +178,7 @@ describe("graph.ts — editing", () => {
   });
 });
 
-describe("graph.ts — JSON", () => {
+describe("graph.ts: JSON", () => {
   it("round-trips an exported model", () => {
     const parsed = parseGraphJson(serializeGraph(chain));
     expect(parsed.ok && parsed.graph).toEqual(chain);
@@ -198,7 +198,7 @@ describe("graph.ts — JSON", () => {
   });
 });
 
-describe("editorState.ts — the reducer", () => {
+describe("editorState.ts, the reducer", () => {
   const start = initialEditorState(chain);
   const add = (state: EditorState, id: string, layer = "dense", extra: object = {}) =>
     editorReducer(state, { type: "add", items: [{ layer, id, connectionId: `c-${id}`, ...extra }], center: { x: 900, y: 900 } });
@@ -465,7 +465,7 @@ describe("nodeMeta.ts", () => {
   });
 });
 
-describe("search.ts — quick add's ranking", () => {
+describe("search.ts, quick add's ranking", () => {
   const order = (query: string) => ranked(LAYER_REGISTRY, (layer) => matchScore(query, layer.label, layer.type, [layer.category, layer.description])).map((layer) => layer.type);
 
   it("puts the layer whose name was typed first, whichever category it is in", () => {
@@ -507,7 +507,7 @@ describe("templates.ts", () => {
   });
 });
 
-describe("runConsole.ts — epochs read out of a log", () => {
+describe("runConsole.ts, epochs read out of a log", () => {
   it("reads what Keras prints, a header line and then the values", () => {
     expect(epochsFromLog(["Epoch 1/3", "12/12 - 1s - loss: 1.0986 - accuracy: 0.3300 - val_loss: 1.05 - val_accuracy: 0.4", "Epoch 2/3\n12/12 - 0s - loss: 0.9 - accuracy: 0.5"])).toEqual([
       { epoch: 1, totalEpochs: 3, loss: 1.0986, accuracy: 0.33, valLoss: 1.05, valAccuracy: 0.4 },

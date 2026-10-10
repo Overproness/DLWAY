@@ -10,7 +10,7 @@ const TONE: Record<TableState, "success" | "warn" | "danger" | "neutral"> = { fr
 const LABEL: Record<TableState, string> = { fresh: "Fresh", ok: "Refreshed", stale: "Stale", failed: "Refresh failed", never: "Not filled yet" };
 
 function formatBytes(bytes: number | null): string {
-  if (bytes === null) return "—";
+  if (bytes === null) return "-";
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -107,8 +107,8 @@ function TablesBody({ projectId, onOpen }: { projectId: string; onOpen: (definit
                   {t.schedule ? ` · runs ${t.schedule}` : ""}
                 </div>
               </td>
-              <td className="px-2.5 py-1.5 text-muted-foreground">{t.keyColumns.length > 0 ? t.keyColumns.join(", ") : "—"}</td>
-              <td className="px-2.5 py-1.5 text-right tabular-nums">{t.rows === null ? "—" : t.rows.toLocaleString()}</td>
+              <td className="px-2.5 py-1.5 text-muted-foreground">{t.keyColumns.length > 0 ? t.keyColumns.join(", ") : "-"}</td>
+              <td className="px-2.5 py-1.5 text-right tabular-nums">{t.rows === null ? "-" : t.rows.toLocaleString()}</td>
               <td className="px-2.5 py-1.5 text-right tabular-nums">{formatBytes(t.bytes)}</td>
               <td className="px-2.5 py-1.5 text-right tabular-nums">{t.versions}</td>
               <td className="px-2.5 py-1.5 text-muted-foreground">{t.lastRefreshedAt ? formatRelativeTime(t.lastRefreshedAt) : "never"}</td>

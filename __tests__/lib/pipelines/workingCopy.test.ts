@@ -97,7 +97,7 @@ describe("applyDefinitionText", () => {
     if (applied.ok) expect(applied.notes.join(" ")).toMatch(/error:.*(input|data)/i);
   });
 
-  it("keeps a code step's trust when its code is unchanged — and the trust stops applying by itself when the code is edited", async () => {
+  it("keeps a code step's trust when its code is unchanged, and the trust stops applying by itself when the code is edited", async () => {
     const { workingCopy, codeSnapshot } = await freshEnv();
     const content = { runtime: "javascript" as const, code: "return data;", files: {}, packages: [] };
     const trust = { codeHash: await codeSnapshot.codeContentHash(content), trustedAt: 1 };

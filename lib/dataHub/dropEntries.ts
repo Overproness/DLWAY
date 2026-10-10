@@ -110,7 +110,7 @@ export async function readDroppedEntries(dataTransfer: DataTransfer): Promise<Dr
   await Promise.all(tasks);
   if (truncated.hit) {
     toast.warning(`Stopped after ${MAX_FILES.toLocaleString()} files`, {
-      description: "This drop contained more files than that — only the first batch was imported.",
+      description: "This drop contained more files than that. Only the first batch was imported.",
     });
   }
   return out;

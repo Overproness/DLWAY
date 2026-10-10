@@ -215,7 +215,7 @@ async function readSnapshot(projectId: string): Promise<DatasetSnapshot> {
         {
           id: result.version.id,
           type: "datasetVersion",
-          name: `${asset.name} — v${result.version.versionNumber}`,
+          name: `${asset.name}, v${result.version.versionNumber}`,
           module: "dataHub",
           status: "ready",
           metadata: { datasetId: result.dataset.id, versionNumber: result.version.versionNumber },
@@ -276,7 +276,7 @@ async function readSnapshot(projectId: string): Promise<DatasetSnapshot> {
       {
         id: newVersion.id,
         type: "datasetVersion",
-        name: `${asset.name} — v${versionNumber}`,
+        name: `${asset.name}, v${versionNumber}`,
         module: "dataHub",
         status: "ready",
         metadata: { datasetId: existing.id, versionNumber },
@@ -356,7 +356,7 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
 
   async addDataset(input: NewDatasetInput) {
     const { projectId } = get();
-    if (!projectId) throw new Error("datasetStore.addDataset: no project loaded — call load() first");
+    if (!projectId) throw new Error("datasetStore.addDataset: no project loaded, call load() first");
     const db = await openStudioDb();
 
     const datasetId = input.id ?? newId("dataset");
@@ -432,7 +432,7 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
       {
         id: versionId,
         type: "datasetVersion",
-        name: `${input.name} — v1`,
+        name: `${input.name}, v1`,
         module: "dataHub",
         status: "ready",
         metadata: { datasetId, versionNumber: 1 },
@@ -455,7 +455,7 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
 
   async addVersion(datasetId: string, input: NewVersionInput) {
     const { projectId } = get();
-    if (!projectId) throw new Error("datasetStore.addVersion: no project loaded — call load() first");
+    if (!projectId) throw new Error("datasetStore.addVersion: no project loaded, call load() first");
 
     const db = await openStudioDb();
     const versionId = newId("dsv");
@@ -527,7 +527,7 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
       {
         id: versionId,
         type: "datasetVersion",
-        name: `${updatedDataset.name} — v${versionNumber}`,
+        name: `${updatedDataset.name}, v${versionNumber}`,
         module: "dataHub",
         status: "ready",
         metadata: { datasetId, versionNumber },
@@ -571,7 +571,7 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
     upsertAsset({ id, type: "dataSource", name, module: "dataHub", status: "ready", metadata: {} }, existing.projectId);
     for (const asset of getProjectAssets(existing.projectId)) {
       if (asset.type === "datasetVersion" && asset.metadata.datasetId === id) {
-        upsertAsset({ id: asset.id, type: asset.type, name: `${name} — v${asset.metadata.versionNumber}`, module: asset.module, status: asset.status, metadata: {} }, existing.projectId);
+        upsertAsset({ id: asset.id, type: asset.type, name: `${name}, v${asset.metadata.versionNumber}`, module: asset.module, status: asset.status, metadata: {} }, existing.projectId);
       }
     }
     set((state) => ({ datasets: { ...state.datasets, [id]: updated } }));
@@ -623,7 +623,7 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
 
   async importDatasetRecords(entry) {
     const { projectId } = get();
-    if (!projectId) throw new Error("datasetStore.importDatasetRecords: no project loaded — call load() first");
+    if (!projectId) throw new Error("datasetStore.importDatasetRecords: no project loaded, call load() first");
     const db = await openStudioDb();
     const { dataset } = entry;
     const versions = [...entry.versions].sort((a, b) => a.versionNumber - b.versionNumber);
@@ -644,7 +644,7 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
       const versionAsset = upsertAsset({
         id: v.id,
         type: "datasetVersion",
-        name: `${dataset.name} — v${v.versionNumber}`,
+        name: `${dataset.name}, v${v.versionNumber}`,
         module: "dataHub",
         status: "ready",
         metadata: { datasetId: dataset.id, versionNumber: v.versionNumber },
@@ -903,7 +903,7 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
 
   async removeVersions(datasetId: string, versionIds: string[]) {
     const { projectId } = get();
-    if (!projectId) throw new Error("datasetStore.removeVersions: no project loaded — call load() first");
+    if (!projectId) throw new Error("datasetStore.removeVersions: no project loaded, call load() first");
     const db = await openStudioDb();
     const dataset = await idbGet<Dataset>(db, "datasets", datasetId);
     if (!dataset || dataset.projectId !== projectId) throw new Error(`datasetStore.removeVersions: unknown dataset "${datasetId}"`);

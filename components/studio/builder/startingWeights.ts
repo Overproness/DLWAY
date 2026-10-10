@@ -101,7 +101,7 @@ export function planWarmStart(graph: ModelGraph, estimate: ModelEstimate | null,
     const match = byName.get(name);
     const cold = (reason: string): WarmStartRow => ({ nodeId: node.id, layer: name, status: "cold", reason });
     if (!match) {
-      rows.push(cold("a new layer — the saved model has none by this name"));
+      rows.push(cold("a new layer, the saved model has none by this name"));
       continue;
     }
     used.add(name);

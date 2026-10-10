@@ -86,7 +86,7 @@ export async function readMongoByKey(input: {
   if (!keyset.after && upTo === undefined) {
     const top = await collection.findOne(filters.length > 0 ? { $and: filters } : {}, { projection: { _id: 1 }, sort: { _id: -1 } });
     const wire = idToWire(top?._id);
-    if (wire === null) throw new Error("The _id of a document can't be used to read the collection in order — it isn't an ObjectId, a number, a date or text.");
+    if (wire === null) throw new Error("The _id of a document can't be used to read the collection in order. It isn't an ObjectId, a number, a date or text.");
     upTo = wire;
   }
   const bounds: Record<string, unknown>[] = [...filters];
@@ -104,7 +104,7 @@ export async function readMongoByKey(input: {
   let nextAfter: PagingValue[] | null = null;
   if (page.length >= limit) {
     const wire = idToWire(page[page.length - 1]._id);
-    if (wire === null) throw new Error("The _id of a document can't be used to read the collection in order — it isn't an ObjectId, a number, a date or text.");
+    if (wire === null) throw new Error("The _id of a document can't be used to read the collection in order. It isn't an ObjectId, a number, a date or text.");
     nextAfter = [wire];
   }
   result.paging = { consistency: "key", keyColumns: ["_id"], nextAfter, upTo: upTo === undefined ? null : [upTo] };

@@ -308,7 +308,7 @@ Help the user understand, improve, or extend their code. Format code in markdown
             </span>
           </>
         ) : (
-          <span className="min-w-0 truncate">{readsFile ? "No file is open" : "The open file is not sent — "}</span>
+          <span className="min-w-0 truncate">{readsFile ? "No file is open" : "The open file is not sent: "}</span>
         )}
         {!readsFile && (
           <button type="button" onClick={() => requestOpenView({ view: "settings", tab: "copilot" })} className="shrink-0 font-medium text-primary hover:underline">

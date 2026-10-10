@@ -36,23 +36,23 @@ const COLUMN_WIDTH = 360;
 const ROW_HEIGHT = 140;
 
 const TYPE_GLYPH: Partial<Record<ProjectAssetType, string>> = {
-  sourceFile: "📤",
+  sourceFile: "▤",
   dataSource: "⛁",
   dataset: "▦",
   datasetVersion: "⑂",
   transformRecipe: "⇄",
   prepFlow: "⇄",
   semanticModel: "⧉",
-  visualReport: "📊",
-  visualPage: "📊",
-  visualTile: "📊",
+  visualReport: "▥",
+  visualPage: "▥",
+  visualTile: "▥",
   modelGraph: "◇",
-  generatedCode: "📓",
-  trainingRun: "🏃",
+  generatedCode: "{ }",
+  trainingRun: "▶",
   modelArtifact: "◆",
   evaluationRun: "✓",
   predictionDataset: "▦",
-  deploymentConfig: "🚀",
+  deploymentConfig: "◈",
 };
 
 interface CardData extends Record<string, unknown> {
@@ -72,7 +72,7 @@ function subtitleFor(node: LineageNode): string {
   if (node.kind === "target") return `this dataset · ${node.status}`;
   const hops = Math.abs(node.depth);
   if (node.kind === "ancestor") return hops === 1 ? `direct input · ${node.status}` : `${hops} hops upstream`;
-  if (node.status === "stale") return "📌 built from an earlier version";
+  if (node.status === "stale") return "built from an earlier version";
   return hops === 1 ? `reads this dataset · ${node.status}` : `${hops} hops downstream`;
 }
 
@@ -240,7 +240,7 @@ function LineageCanvas({ datasetId }: { datasetId: string }) {
         </ReactFlow>
         {lonely && (
           <div className="pointer-events-none absolute inset-x-0 top-[62%] text-center text-[11.5px] text-muted-foreground">
-            No inputs or consumers recorded yet — PrepFlow flows, model graphs and training runs that read this dataset show up here.
+            No inputs or consumers recorded yet. PrepFlow flows, model graphs and training runs that read this dataset show up here.
           </div>
         )}
         <span className="pointer-events-none absolute bottom-3.5 left-5 font-mono text-[10.5px] text-muted-foreground/70">
@@ -251,7 +251,7 @@ function LineageCanvas({ datasetId }: { datasetId: string }) {
       <aside className="flex w-[300px] shrink-0 flex-col gap-[9px] overflow-y-auto border-l border-border/70 p-3.5">
         <SectionLabel>Impact · if this dataset changes</SectionLabel>
         {impactTotal === 0 ? (
-          <Panel className="px-[13px] py-[11px] text-[12px] text-muted-foreground">Nothing depends on this dataset yet — changing it breaks nothing downstream.</Panel>
+          <Panel className="px-[13px] py-[11px] text-[12px] text-muted-foreground">Nothing depends on this dataset yet, changing it breaks nothing downstream.</Panel>
         ) : (
           <Panel tone="danger" className="flex flex-col gap-2 px-[13px] py-[11px]">
             <span className="text-[12.5px] font-semibold text-hub-danger">
@@ -297,7 +297,7 @@ function LineageCanvas({ datasetId }: { datasetId: string }) {
             <SectionLabel className="mt-2">Stale dependents</SectionLabel>
             <Panel tone="warn" className="flex flex-col gap-2 px-[13px] py-[11px] text-[12.5px] text-foreground/90">
               <span>
-                {graph.staleDescendantNames.length} built from an earlier version — re-run {graph.staleDescendantNames.length === 1 ? "it" : "them"} to pick up the current data.
+                {graph.staleDescendantNames.length} built from an earlier version, re-run {graph.staleDescendantNames.length === 1 ? "it" : "them"} to pick up the current data.
               </span>
               <span className="font-mono text-[11px] text-hub-warn">{graph.staleDescendantNames.join(", ")}</span>
             </Panel>

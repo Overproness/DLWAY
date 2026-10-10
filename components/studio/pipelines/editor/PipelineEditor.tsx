@@ -344,7 +344,7 @@ export function PipelineEditor({ projectId, definitionId, focusRunId, addStep, o
       setEdges((prev) => prev.filter((e) => !gone.has(e.source) && !gone.has(e.target)));
       setConfigNodeId((current) => (current && gone.has(current) ? null : current));
     }
-    toast.success(`${cut ? "Cut" : "Copied"} ${ids.length} step${ids.length === 1 ? "" : "s"} — paste here, in another pipeline or in another project.`);
+    toast.success(`${cut ? "Cut" : "Copied"} ${ids.length} step${ids.length === 1 ? "" : "s"}, paste here, in another pipeline or in another project.`);
     return text;
   };
   const pasteSteps = async (text: string, place: { center: { x: number; y: number }; within: Area }) => {

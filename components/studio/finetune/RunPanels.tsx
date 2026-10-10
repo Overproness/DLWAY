@@ -90,10 +90,10 @@ export function ProgressPanel({ view, waiting, onStop }: { view: RunView; waitin
                     {epoch.epoch}
                     {view.result?.bestEpoch === epoch.epoch && <span className="ml-1.5 text-[10px] text-hub-success">best</span>}
                   </td>
-                  <td className="px-3 py-1">{epoch.loss === undefined ? "—" : formatMetric(epoch.loss)}</td>
-                  <td className="px-3 py-1">{epoch.valLoss === undefined ? "—" : formatMetric(epoch.valLoss)}</td>
-                  <td className="px-3 py-1">{epoch.accuracy === undefined ? "—" : percent(epoch.accuracy)}</td>
-                  <td className="px-3 py-1">{epoch.valAccuracy === undefined ? "—" : percent(epoch.valAccuracy)}</td>
+                  <td className="px-3 py-1">{epoch.loss === undefined ? "-" : formatMetric(epoch.loss)}</td>
+                  <td className="px-3 py-1">{epoch.valLoss === undefined ? "-" : formatMetric(epoch.valLoss)}</td>
+                  <td className="px-3 py-1">{epoch.accuracy === undefined ? "-" : percent(epoch.accuracy)}</td>
+                  <td className="px-3 py-1">{epoch.valAccuracy === undefined ? "-" : percent(epoch.valAccuracy)}</td>
                 </tr>
               ))}
             </tbody>

@@ -36,7 +36,7 @@ export function RefreshHuggingFaceForm({ config, update }: { config: RefreshHugg
         </Label>
         <Input id={`${id}-file`} value={config.file ?? ""} onChange={(e) => update({ ...config, file: e.target.value || undefined })} placeholder="data/train.csv" className="h-8 text-xs" />
         {fileProblem && <p className="text-[11px] text-destructive">{fileProblem}</p>}
-        <p className="text-[10px] text-muted-foreground">Leave it empty when the dataset holds one table file. When it holds several, say which one — the step lists them if you don&rsquo;t.</p>
+        <p className="text-[10px] text-muted-foreground">Leave it empty when the dataset holds one table file. When it holds several, say which one. The step lists them if you don&rsquo;t.</p>
       </div>
 
       <div className="space-y-1">
@@ -54,7 +54,7 @@ export function RefreshHuggingFaceForm({ config, update }: { config: RefreshHugg
           <span>Use my Hugging Face token (private or gated dataset)</span>
         </label>
         <p className="text-[10px] leading-snug text-muted-foreground">
-          Reads with the token saved in this browser (Data Hub → Add data → Hugging Face). It is sent to huggingface.co and nowhere else, and is never kept in this step, the saved pipeline or an export — only this choice is. A gated dataset also needs its terms accepted on
+          Reads with the token saved in this browser (Data Hub → Add data → Hugging Face). It is sent to huggingface.co and nowhere else, and is never kept in this step, the saved pipeline or an export. Only this choice is. A gated dataset also needs its terms accepted on
           huggingface.co with the account that owns the token. Leave it off for a public dataset.
         </p>
       </div>
@@ -80,7 +80,7 @@ export function RefreshHuggingFaceForm({ config, update }: { config: RefreshHugg
         <button type="button" className="rounded-md border border-border px-2 py-1 text-xs hover:bg-muted/50" onClick={() => update({ ...config, restartToken: (config.restartToken ?? 0) + 1 })}>
           Publish again on the next run, even if nothing changed
         </button>
-        {(config.restartToken ?? 0) > 0 && <p className="text-[10px] text-muted-foreground">Requested — it takes effect on the next run.</p>}
+        {(config.restartToken ?? 0) > 0 && <p className="text-[10px] text-muted-foreground">Requested, it takes effect on the next run.</p>}
       </div>
 
       <OutputDatasetSection value={config.output} onChange={(output) => update({ ...config, output })} excludeDatasetIds={[]} defaultNameHint="<file name in the dataset>" />

@@ -321,7 +321,7 @@ export function parseGraphJson(text: string): ParsedGraph {
   try {
     parsed = JSON.parse(text);
   } catch {
-    return { ok: false, error: "That is not valid JSON — check for a missing bracket, comma or quote." };
+    return { ok: false, error: "That is not valid JSON, check for a missing bracket, comma or quote." };
   }
   if (!isRecord(parsed) || !Array.isArray(parsed.nodes) || !Array.isArray(parsed.connections)) {
     return { ok: false, error: "A model needs a “nodes” array and a “connections” array." };

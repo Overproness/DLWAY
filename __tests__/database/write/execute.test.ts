@@ -366,7 +366,7 @@ describe("replays and failures", () => {
     backend.failOn = /^INSERT/;
     const error = await refusal(performWrite(deps(backend, POLICY()), request()));
     expect(error).toMatchObject({ status: 400, extra: { code: "database_error" } });
-    expect(error.message).toMatch(/Nothing was written — the database refused it, and the transaction was rolled back: duplicate key/);
+    expect(error.message).toMatch(/Nothing was written(?:, |: |\. | - )the database refused it, and the transaction was rolled back: duplicate key/);
     expect(backend.transactions).toEqual([{ commit: true, completed: false }]);
     expect(log.entries).toMatchObject([{ status: "failed", error: expect.stringContaining("duplicate key") }]);
     backend.failOn = null;

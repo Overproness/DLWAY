@@ -168,7 +168,7 @@ describe("ml.trainClassical", () => {
 
     const asset = env.projectStore.getAsset(ref.assetId!, "proj-1")!;
     expect(asset.type).toBe("evaluationRun");
-    expect(asset.name).toBe("Iris tree — test evaluation");
+    expect(asset.name).toBe("Iris tree: test evaluation");
     expect(asset.metadata).toMatchObject({ classical: true, partition: "test", taskType: "classification", targetColumn: "species", algorithm: "decision_tree_id3", rows: { trainedOn: 21, scored: 3 } });
     const metrics = asset.metadata.metrics as { kind: string; accuracy: number; total: number; confusion: number[][] };
     expect(metrics).toMatchObject({ kind: "classification", total: 3, confusion: [[1, 0, 0], [0, 0, 1], [0, 0, 1]] });
@@ -214,7 +214,7 @@ describe("ml.trainClassical", () => {
     expect(asset.metadata.details).toMatchObject({ intercept: 1.5, coefficients: [0.5] });
   });
 
-  it("takes the target from the Schema Editor when the graph has no Output node — and never guesses the last column", async () => {
+  it("takes the target from the Schema Editor when the graph has no Output node, and never guesses the last column", async () => {
     const env = await freshEnv();
     const fromSchema = await setup(env, treeGraph(null), { roles: [{ name: "species", role: "target" }], version: 1 });
     const { factory, workers } = fakeWorkerFactory(reporting());
@@ -302,7 +302,7 @@ describe("ml.trainClassical", () => {
     expect(workers[0].terminated).toBe(true);
   });
 
-  it("is what dropping a classical graph on the canvas makes — and a neural-network graph still makes Train Model", async () => {
+  it("is what dropping a classical graph on the canvas makes, and a neural-network graph still makes Train Model", async () => {
     const env = await freshEnv();
     const classical = env.projectStore.upsertAsset({ type: "modelGraph", name: "tree", module: "modelBuilder", status: "ready", metadata: { graph: treeGraph() } }, "proj-1")!;
     const nn = env.projectStore.upsertAsset({ type: "modelGraph", name: "net", module: "modelBuilder", status: "ready", metadata: { graph: { nodes: [{ id: "d", type: "dense", x: 0, y: 0, config: {} }], connections: [] } } }, "proj-1")!;

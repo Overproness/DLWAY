@@ -31,7 +31,7 @@ export function SaveFilesForm({ config, connectedPorts, update }: { config: Save
       <div className="space-y-1.5">
         <FieldLabel htmlFor="save-existing">If a file with the same name is already there</FieldLabel>
         <select id="save-existing" className={`${hubSelectClass} w-full`} value={config.onExisting} onChange={(e) => update({ ...config, onExisting: e.target.value as SaveFilesAdapterConfig["onExisting"] })}>
-          <option value="rename">Keep it — add a number to the new file</option>
+          <option value="rename">Keep it, add a number to the new file</option>
           <option value="replace">Replace it</option>
         </select>
       </div>
@@ -47,7 +47,7 @@ export function SaveFilesForm({ config, connectedPorts, update }: { config: Save
       )}
 
       <p className="text-[10px] text-muted-foreground">
-        A dataset is saved as one file; an export&rsquo;s files go into a folder named after it; a model as a .dlway-model.json file; metrics as a .metrics.json file. Connect any of them — none is required, but at least
+        A dataset is saved as one file; an export&rsquo;s files go into a folder named after it; a model as a .dlway-model.json file; metrics as a .metrics.json file. Connect any of them, none is required, but at least
         one is.
       </p>
     </>

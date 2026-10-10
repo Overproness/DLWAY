@@ -94,7 +94,7 @@ export function StandardizeNodeForm({ draftParams, onChange, inputDfs }: NodeFor
               {result.entries.length === 0 && <p className="p-2 text-xs text-muted-foreground">No values match.</p>}
             </div>
           </ScrollArea>
-          {result.limitHit && <p className="text-[10px] text-warning">Limit of 1000 values reached — refine your search.</p>}
+          {result.limitHit && <p className="text-[10px] text-warning">Limit of 1000 values reached, refine your search.</p>}
 
           <div className="flex items-center gap-1.5">
             <Input

@@ -44,7 +44,7 @@ const SignUp = () => {
         Create your account
       </h1>
       <p className="text-muted-foreground mb-8">
-        Start building models in your browser, free.
+        Start building models in your browser.
       </p>
 
       {error && (

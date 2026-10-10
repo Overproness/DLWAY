@@ -124,7 +124,7 @@ describe("data.upsertRows merging in the engine", () => {
     expect(version.stats).toMatchObject({ rowCount: 300_010, columnCount: 2 });
     const asset = await env.useDatasetStore.getState().getAsset(version.treeId, version.primaryAssetPath!);
     expect(asset).toMatchObject({ formatId: "parquet", headers: ["id", "name"] });
-    expect(out.note).toMatch(/^10 added, 5 updated — the table now has 300,010 rows \(v\d+\)\. \(merged in the engine, the table being too big to hold as rows\)$/);
+    expect(out.note).toMatch(/^10 added, 5 updated(?:, |: |\. | - )the table now has 300,010 rows \(v\d+\)\. \(merged in the engine, the table being too big to hold as rows\)$/);
     expect(env.projectStore.getAsset(published.versionId!, "proj-1")?.inputs).toContain(data.versionId!);
     expect(merge.cleanups).toBe(1); // the views it made are dropped
   });
@@ -155,7 +155,7 @@ describe("data.upsertRows merging in the engine", () => {
     const out = await env.upsertRowsAdapter.execute(ctx);
     expect(out.ok, out.reason).toBe(true);
     expect(out.outputs.output.versionId).toBe(existing.id);
-    expect(out.note).toMatch(/^Nothing to change — the table already has these rows \(5,000 rows, v\d+\)\./);
+    expect(out.note).toMatch(/^Nothing to change(?:, |: |\. | - )the table already has these rows \(5,000 rows, v\d+\)\./);
     expect(env.useDatasetStore.getState().datasets[destination.datasetId].versionCount).toBe(2); // the seed and the one the test added: nothing new
   });
 

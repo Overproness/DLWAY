@@ -652,7 +652,7 @@ export function CodeEditorView({
         if (permission === "granted") {
           if (cancelled) return;
           attachFolder(handle);
-          toast.success(`Reconnected to "${handle.name}" — changes will save to disk again.`);
+          toast.success(`Reconnected to "${handle.name}", changes will save to disk again.`);
           return;
         }
       } catch {
@@ -672,9 +672,9 @@ export function CodeEditorView({
       const granted = await (handle as PermissionedDirectoryHandle).requestPermission?.({ mode: "readwrite" });
       if (granted === "granted") {
         attachFolder(handle);
-        toast.success(`Reconnected to "${handle.name}" — changes will save to disk again.`);
+        toast.success(`Reconnected to "${handle.name}", changes will save to disk again.`);
       } else {
-        toast.info("Permission not granted — this project will stay browser-only for now.");
+        toast.info("Permission not granted, this project will stay browser-only for now.");
       }
     } catch (error) {
       toast.error("Couldn't reconnect to this project's folder", { description: error instanceof Error ? error.message : String(error) });
@@ -796,7 +796,7 @@ export function CodeEditorView({
       } else {
         // An empty folder gets starter files, shown as unsaved.
         showProject({ id: projectId, name: dir.name, tree: EMPTY_BOILERPLATE_TREE, contents: EMPTY_BOILERPLATE_CONTENTS, originals: {}, activeFile: "index.js", openTabs: ["index.js"], expanded: [] });
-        toast.info(`Empty folder "${dir.name}" — starter files added (unsaved)`);
+        toast.info(`Empty folder "${dir.name}", starter files added (unsaved)`);
       }
       // After the project is made active: activating names a new project after its saved session,
       // which does not exist yet, and this gives it the folder's name.
@@ -849,7 +849,7 @@ export function CodeEditorView({
       toast.success(`Opened ${Object.keys(contents).length} file(s)`);
     } else {
       showProject({ id: projectId, name: uploadedRootName, tree: EMPTY_BOILERPLATE_TREE, contents: EMPTY_BOILERPLATE_CONTENTS, originals: {}, activeFile: "index.js", openTabs: ["index.js"], expanded: [] });
-      toast.info("No readable files found — starter files added (unsaved)");
+      toast.info("No readable files found, starter files added (unsaved)");
     }
     event.target.value = "";
   };
@@ -885,7 +885,7 @@ export function CodeEditorView({
       // so the folder watcher doesn't close it again straight away.
       void deleteDiskHandle(projectId).catch(() => {});
       setProjectFolderMissing(projectId, false);
-      toast.info(`"${saved.projectName}" was deleted from your computer — opened from its browser copy.`);
+      toast.info(`"${saved.projectName}" was deleted from your computer, opened from its browser copy.`);
     }
     showProject({
       id: saved.id || projectId,
@@ -934,7 +934,7 @@ export function CodeEditorView({
         attachFolder(projectDir);
         void putDiskHandle(projectId, projectDir).catch(() => {});
       } catch (error) {
-        if ((error as { name?: string })?.name !== "AbortError") toast.error("Couldn't access the chosen folder — project will only be saved in the browser.");
+        if ((error as { name?: string })?.name !== "AbortError") toast.error("Couldn't access the chosen folder, project will only be saved in the browser.");
         else browserOnlyNotice(`"${name}" is saved in this browser only`, "You skipped choosing a folder, so there are no files on your computer yet. You can save the project to a folder at any time.");
       }
     }
@@ -985,10 +985,10 @@ export function CodeEditorView({
       for (const [path, content] of Object.entries(contents)) if (await writeFileToDisk(path, content)) written++;
       void putDiskHandle(currentProjectId, dir).catch(() => {});
       setOriginalContents({ ...contents });
-      toast.success(`Kept in the folder "${dir.name}" — ${written} file${written === 1 ? "" : "s"} written. Saving now writes there.`);
+      toast.success(`Kept in the folder "${dir.name}": ${written} file${written === 1 ? "" : "s"} written. Saving now writes there.`);
       logActivity(`Kept ${projectName} in the folder ${dir.name}`);
     } catch (error) {
-      if ((error as { name?: string })?.name !== "AbortError") toast.error("Couldn't write to that folder — the project stays in this browser.", { description: error instanceof Error ? error.message : undefined });
+      if ((error as { name?: string })?.name !== "AbortError") toast.error("Couldn't write to that folder. The project stays in this browser.", { description: error instanceof Error ? error.message : undefined });
     }
   };
 
@@ -1023,7 +1023,7 @@ export function CodeEditorView({
     if (currentProjectId) enqueueGcJob({ projectId: currentProjectId, kind: "gc", title: "Reconcile transform storage on close", input: {} });
     setActiveProjectId(null);
     resetToNoProject();
-    toast.info("Project closed — recent projects preserved");
+    toast.info("Project closed, recent projects preserved");
   }, [activeFile, currentProjectId, enqueueGcJob, expandedFolders, fileTree, openTabs, projectName, syncEditorBuffers, resetToNoProject]);
 
   // Closing the project stops a pipeline running in it, so that is asked about first.
@@ -1225,7 +1225,7 @@ export function CodeEditorView({
           setOriginalContents((prev) => ({ ...prev, [fullPath]: "" }));
           toast.success(`Created ${fullPath}`);
         } else {
-          toast.info(`Created ${fullPath} (in this browser — keep the project in a folder to save it to disk)`);
+          toast.info(`Created ${fullPath} (in this browser, keep the project in a folder to save it to disk)`);
         }
       });
       // Saved at once rather than after the usual pause.
@@ -1240,7 +1240,7 @@ export function CodeEditorView({
     const tree = insertIntoFolder(fileTree, parent, { name: fullPath, type: "folder", children: [] });
     setFileTree(tree);
     void createFolderOnDisk(fullPath).then((wrote) => {
-      toast[wrote ? "success" : "info"](wrote ? `Created folder ${fullPath}` : `Created folder ${fullPath} (in this browser — keep the project in a folder to save it to disk)`);
+      toast[wrote ? "success" : "info"](wrote ? `Created folder ${fullPath}` : `Created folder ${fullPath} (in this browser, keep the project in a folder to save it to disk)`);
     });
     persistSession({ id: currentProjectId || undefined, projectName, fileTree: tree, fileContents: fileContentsRef.current, openTabs, activeFile, expandedFolders: [...expandedFolders, fullPath] });
     logActivity(`Created folder ${fullPath}`);
@@ -1378,7 +1378,7 @@ export function CodeEditorView({
     async (code: string, cmd: string, options: { isTS?: boolean; filename?: string; runDataset?: RunDataset | null; runExtras?: RunExtras; source?: "run" | "terminal" } = {}) => {
       const { isTS = false, filename = "script.js", runDataset, runExtras, source = "run" } = options;
       if (tfjsStatus === "loading") {
-        answerTerminal(cmd, "⏳ TF.js worker is loading, please wait…");
+        answerTerminal(cmd, "TF.js worker is loading, please wait…");
         showDock("terminal");
         return;
       }
@@ -1407,7 +1407,7 @@ export function CodeEditorView({
       const activeProjectId = getActiveProjectId() ?? "";
       const preamble = data
         ? [
-            `// === hubData preamble — Data Hub: ${data.name} ===`,
+            `// === hubData preamble: Data Hub: ${data.name} ===`,
             `const hubData = ${JSON.stringify(data.records)};`,
             `const dataHeaders = ${JSON.stringify(data.headers)};`,
             `const dataName = ${JSON.stringify(data.name)};`,
@@ -1456,12 +1456,12 @@ export function CodeEditorView({
                 logActivity(`Kept model "${name}" in this browser`);
                 toast.success(`Model "${name}" saved in this browser`, {
                   description: canSaveToFolder()
-                    ? "Studio keeps it in your browser's storage, and it appears in Fine-Tune and Deployment. It isn't a file on your computer yet — keep the project in a folder (Explorer) to get files."
+                    ? "Studio keeps it in your browser's storage, and it appears in Fine-Tune and Deployment. It isn't a file on your computer yet, keep the project in a folder (Explorer) to get files."
                     : "Studio keeps it in your browser's storage, and it appears in Fine-Tune and Deployment. This browser can't write files to a folder; export the model from Deployment to download it.",
                   duration: 10000,
                 });
               } else {
-                toast.error(`Model "${name}" could not be kept — no project is open.`);
+                toast.error(`Model "${name}" could not be kept. No project is open.`);
               }
             });
           },
@@ -1584,7 +1584,7 @@ export function CodeEditorView({
         },
         onImage: (base64) => {
           appendOutput({ kind: "figure", data: base64, mime: "image/png" });
-          appendTerminal("[image] a figure was drawn — it is in the Output tab");
+          appendTerminal("[image] a figure was drawn. It is in the Output tab");
         },
         onDone: () => {
           setIsRunning(false);
@@ -1616,7 +1616,7 @@ export function CodeEditorView({
           // Asked for outside the terminal, the outcome is said where the person is.
           if (from === "packages") {
             if (result.installed.length > 0) toast.success(`Installed ${result.installed.join(", ")}`, { description: "Run the file again to use them." });
-            else toast.error("No packages were installed — the terminal says why.");
+            else toast.error("No packages were installed. The terminal says why.");
           }
         })
         .catch((reason) => {
@@ -1719,7 +1719,7 @@ export function CodeEditorView({
   const runActiveFile = () => {
     if (isRunning) {
       // A shortcut while pip installs: the button says so, and so does this.
-      if (activeRunnerRef.current === null) toast.info("Packages are installing — run again when they finish.");
+      if (activeRunnerRef.current === null) toast.info("Packages are installing, run again when they finish.");
       return;
     }
     bumpCounter("runs");
@@ -1838,19 +1838,19 @@ export function CodeEditorView({
       answerTerminal(
         c,
         "Available commands:",
-        "  node <file>     — Run a JavaScript file",
-        "  ts-node <file>  — Run a TypeScript file (auto-transpiled)",
-        "  npm install     — Install packages from package.json",
-        "  npm install <pkg> — Install a specific package",
-        "  npm run <script> — Run a package.json script",
-        `  python          — Start Python REPL (${pythonRuntimeKind === "remote" ? pythonRuntimeLabel : "Pyodide"})`,
-        "  python <file>   — Run a Python file",
-        `  pip install <pkg> — Install into ${pythonRuntimeKind === "remote" ? "the remote kernel" : "Pyodide"}`,
-        "  pip install -r <file> — Install Python requirements",
-        "  ls              — List files",
-        "  cat <file>      — Show file contents",
-        "  pwd             — Show current directory",
-        "  clear           — Clear terminal",
+        "  node <file>: Run a JavaScript file",
+        "  ts-node <file>: Run a TypeScript file (auto-transpiled)",
+        "  npm install: Install packages from package.json",
+        "  npm install <pkg>: Install a specific package",
+        "  npm run <script>: Run a package.json script",
+        `  python: Start Python REPL (${pythonRuntimeKind === "remote" ? pythonRuntimeLabel : "Pyodide"})`,
+        "  python <file>: Run a Python file",
+        `  pip install <pkg>: Install into ${pythonRuntimeKind === "remote" ? "the remote kernel" : "Pyodide"}`,
+        "  pip install -r <file>. Install Python requirements",
+        "  ls: List files",
+        "  cat <file>: Show file contents",
+        "  pwd: Show current directory",
+        "  clear: Clear terminal",
       );
     } else if (c === "version" || c === "node --version" || c === "node -v") {
       answerTerminal(c, "v20.11.0 (browser sandbox)");
@@ -1968,7 +1968,7 @@ export function CodeEditorView({
     if (editor && position) {
       editor.executeEdits("insert-data-snippet", [{ range: { startLineNumber: position.lineNumber, startColumn: position.column, endLineNumber: position.lineNumber, endColumn: position.column }, text: snippet }]);
       editor.focus();
-      toast.success(`Snippet inserted — every run declares ${dataset.name} as hubData`);
+      toast.success(`Snippet inserted, every run declares ${dataset.name} as hubData`);
     } else {
       void navigator.clipboard?.writeText(snippet);
       toast.success("Snippet copied to the clipboard");
@@ -2475,9 +2475,9 @@ export function CodeEditorView({
   const runBlocked = !activeFile
     ? "Open a file to run it"
     : !runner
-      ? `No runner for .${extensionOf(activeFile) || baseName(activeFile)} files — Run takes .js, .ts, .py and .ipynb`
+      ? `No runner for .${extensionOf(activeFile) || baseName(activeFile)} files: Run takes .js, .ts, .py and .ipynb`
       : isRunning && activeRunner === null
-        ? "Packages are installing — Run is available when they finish"
+        ? "Packages are installing: Run is available when they finish"
         : null;
   const problemCounts = { errors: problems.filter((p) => p.severity === "error").length, warnings: problems.filter((p) => p.severity === "warning").length };
   const fileProblems = (path: string) => ({ errors: problems.filter((p) => p.path === path && p.severity === "error").length, warnings: problems.filter((p) => p.path === path && p.severity === "warning").length });
@@ -2485,7 +2485,7 @@ export function CodeEditorView({
   const running = isRunning && activeRunner !== null;
   const snippet =
     activeSource && snippetFor
-      ? { label: "hubData", title: `Insert a snippet that reads ${activeSource.name} — every run declares it as hubData`, onInsert: () => void insertDataSnippet() }
+      ? { label: "hubData", title: `Insert a snippet that reads ${activeSource.name}, every run declares it as hubData`, onInsert: () => void insertDataSnippet() }
       : null;
   const requirements = fileContents["requirements.txt"];
   const tabSize = editorSettings?.tabSize ?? 4;
@@ -2601,7 +2601,7 @@ export function CodeEditorView({
             python={{
               ...pythonInstall,
               ready: pyodideStatus === "ready",
-              unavailable: pyodideStatus === "loading" ? "Python is starting — packages can be installed once it is ready." : pyodideStatus === "error" ? `${pythonRuntimeLabel} is unavailable.` : null,
+              unavailable: pyodideStatus === "loading" ? "Python is starting, packages can be installed once it is ready." : pyodideStatus === "error" ? `${pythonRuntimeLabel} is unavailable.` : null,
               packages: pipPackages,
             }}
             npm={{
@@ -2678,7 +2678,7 @@ export function CodeEditorView({
                       onOpenMatch={(match: SearchMatch) => revealInEditor(match.fileName, match.lineNumber, match.matchStart + 1)}
                       onReplace={(changed, count, files) => {
                         setFileContents((prev) => ({ ...prev, ...changed }));
-                        toast.success(`Replaced ${count} occurrence${count === 1 ? "" : "s"} in ${files} file${files === 1 ? "" : "s"} — save to keep them`);
+                        toast.success(`Replaced ${count} occurrence${count === 1 ? "" : "s"} in ${files} file${files === 1 ? "" : "s"}, save to keep them`);
                       }}
                       onHidePanel={hidePanel}
                     />

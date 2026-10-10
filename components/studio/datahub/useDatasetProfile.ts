@@ -5,7 +5,7 @@ import type { DatasetVersion } from "@/lib/dataHub/model/types";
 import type { DataFrame } from "@/lib/ml/preprocessing/types";
 import type { ColumnProfile } from "@/lib/dataHub/eda";
 import { profileDataset } from "@/lib/dataHub/profile";
-import { detectQualityIssues, type QualityIssue } from "@/lib/dataHub/profile/qualityIssues";
+import { ANALYSIS_REVISION, detectQualityIssues, type QualityIssue } from "@/lib/dataHub/profile/qualityIssues";
 import { computeCorrelations } from "@/lib/dataHub/profile/correlations";
 import { getCachedProfile, putCachedProfile, type CachedProfile } from "@/lib/dataHub/profile/profileStore";
 import { openProfileSession, readProfileIssueRows, type ProfileSession } from "@/lib/dataHub/profile/session";
@@ -100,7 +100,7 @@ export function useDatasetProfile(projectId: string | undefined, version: Datase
       setActivity({ key, stage: "Computing correlations…" });
       const correlations = await computeCorrelations(session.source, profiles);
       controller.signal.throwIfAborted();
-      const analysis = { qualityIssues, correlations };
+      const analysis = { qualityIssues, correlations, revision: ANALYSIS_REVISION };
       // Bound durable previews for unusually wide tables. Complete statistics are always saved.
       const cachedPreview = session.sampleDf.columns.length * session.sampleDf.rowCount <= 50_000 ? session.sampleDf : undefined;
       await putCachedProfile(key, version.primaryAssetPath, profiles, { analysis, preview: cachedPreview });

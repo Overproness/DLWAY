@@ -187,7 +187,7 @@ function tfLayerCore(node: BuilderNodeData, isFirst: boolean, inputShape?: numbe
     // ── Attention / Transformer ────────────────────────────────────────────────
     case "multi_head_attention":
     case "self_attention":
-      return `// MultiHeadAttention — use tf.layers.multiHeadAttention if available\ntf.layers.dense({ units: ${c.embed_dim || 64}${shapeStr} }) /* placeholder */`;
+      return `// MultiHeadAttention, use tf.layers.multiHeadAttention if available\ntf.layers.dense({ units: ${c.embed_dim || 64}${shapeStr} }) /* placeholder */`;
 
     // ── Merge layers ───────────────────────────────────────────────────────────
     case "add":      return `tf.layers.add()`;
@@ -203,7 +203,7 @@ function tfLayerCore(node: BuilderNodeData, isFirst: boolean, inputShape?: numbe
       return "";
 
     default:
-      return `/* ${node.type} — no TF.js mapping */`;
+      return `/* ${node.type}, no TF.js mapping */`;
   }
 }
 
@@ -266,7 +266,7 @@ class AdamW extends tf.Optimizer {
         const biasCorrectedSecondMoment = tf.div(newSecondMoment, oneMinusAccBeta2);
         firstMoment.assign(newFirstMoment);
         secondMoment.assign(newSecondMoment);
-        // Decoupled weight decay — subtracted directly from the parameter, separate from the
+        // Decoupled weight decay, subtracted directly from the parameter, separate from the
         // Adam gradient step. This is what distinguishes AdamW from Adam + L2-regularized grads.
         const adamStep = tf.div(biasCorrectedFirstMoment, tf.add(tf.sqrt(biasCorrectedSecondMoment), this.epsilon));
         const decay = tf.mul(value, this.learningRate * this.weightDecay);
@@ -367,7 +367,7 @@ const TFJS_LOSS_NAMES: Record<string, string> = {
 };
 
 const HUBER_LOSS_HELPER = `
-// TF.js has no built-in string identifier for Huber loss (unlike Keras) — standard smooth-L1
+// TF.js has no built-in string identifier for Huber loss (unlike Keras), standard smooth-L1
 // formulation (delta=1), referenced by function identity in model.compile() below.
 function huberLoss(yTrue, yPred) {
   return tf.tidy(() => {
@@ -629,7 +629,7 @@ export function generateTFJSCode(
     lines.push(`${modelDecl} model = tf.model({ inputs: __input, outputs: [${outputHeads.map((h) => `__out_${h.name}`).join(", ")}] });`);
     lines.push("");
   } else if (moduleNodes.length === 0) {
-    lines.push("// ─── Empty model — drag layers onto the canvas to generate code ─────────────");
+    lines.push("// ─── Empty model, drag layers onto the canvas to generate code ─────────────");
     lines.push(`${modelDecl} model = tf.sequential();`);
   } else {
     lines.push(`${modelDecl} model = tf.sequential({`);
@@ -653,12 +653,12 @@ export function generateTFJSCode(
   lines.push("");
   if (options?.startFrom) lines.push(...startingWeightsLines(options.startFrom.name));
   lines.push("// dlway.saveModel/saveCheckpoint/loadCheckpoint are available to any TF.js");
-  lines.push("// run, not just Model Builder — they no-op with a warning if no project");
+  lines.push("// run, not just Model Builder. They no-op with a warning if no project");
   lines.push("// folder is open (saving requires real disk access, not browser storage).");
   lines.push("let __startEpoch = 0;");
   if (resume) {
     lines.push(`// Resume from the last checkpoint saved for ${modelNameLiteral}, if one exists.`);
-    lines.push("// Only weights + topology are restored — the optimizer (Adam/SGD moments)");
+    lines.push("// Only weights + topology are restored. The optimizer (Adam/SGD moments)");
     lines.push("// always starts fresh on resume, so this is a warm start, not a bit-exact one.");
     lines.push(`const __resumed = await dlway.loadCheckpoint(${modelNameLiteral});`);
     lines.push("if (__resumed) {");
@@ -714,7 +714,7 @@ export function generateTFJSCode(
       // it here would throw "Identifier has already been declared" (both are top-level `const` in
       // the same generated script scope).
       lines.push("");
-      lines.push("// Image dataset — each row's media_ref is an OPFS key; dlway.loadImageTensor decodes");
+      lines.push("// Image dataset, each row's media_ref is an OPFS key; dlway.loadImageTensor decodes");
       lines.push("// + resizes it to the configured input shape inside this worker.");
       lines.push(`const IMG_HEIGHT = ${inputShape[0] || 224};`);
       lines.push(`const IMG_WIDTH = ${inputShape[1] || 224};`);
@@ -786,10 +786,10 @@ export function generateTFJSCode(
       }
       lines.push("}");
     } else if (dataset.queryBacked) {
-      lines.push("// Query-backed database dataset — streams pages via dlway.datasetBatches() rather");
+      lines.push("// Query-backed database dataset, streams pages via dlway.datasetBatches() rather");
       lines.push("// than relying on hubData (which only holds the preview, not the full table).");
       if (multiOutput) {
-        lines.push("// Multi-output isn't supported for query-backed streaming yet — training on the");
+        lines.push("// Multi-output isn't supported for query-backed streaming yet, training on the");
         lines.push(`// first configured target ("${outputHeads[0].targetColumn}") only. Materialize this`);
         lines.push("// dataset via PrepFlow first if you need the full multi-head model.");
       }
@@ -836,9 +836,9 @@ export function generateTFJSCode(
       lines.push(`const featureHeaders = ${JSON.stringify(featureHeaders)};`);
       lines.push("");
       lines.push("// Honors a \"split\" column (from PrepFlow's Dataset Split step, or a Structure Manager");
-      lines.push("// manifest export's own split assignment — both use the same \"train\"/\"val\"/\"test\"");
+      lines.push("// manifest export's own split assignment. Both use the same \"train\"/\"val\"/\"test\"");
       lines.push("// string values) when present: trains on \"train\" rows, validates on \"val\" rows during");
-      lines.push("// fit(), and holds \"test\" rows out entirely for the one-time evaluate() call below —");
+      lines.push("// fit(), and holds \"test\" rows out entirely for the one-time evaluate() call below:");
       lines.push("// otherwise falls back to a plain validationSplit fraction so training never silently");
       lines.push("// uses 100% of the data with nothing held out for a final check.");
       lines.push('const __hasSplit = dataHeaders.includes("split");');

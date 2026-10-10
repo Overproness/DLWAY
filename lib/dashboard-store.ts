@@ -19,6 +19,7 @@ import type {
   CalculatedField,
 } from "@/components/studio/dashboard/types";
 import { createShelfState } from "@/components/studio/dashboard/types";
+import { withCanvasSize } from "@/components/studio/dashboard/canvasView";
 import { getActiveProjectId, getAsset, upsertAsset } from "@/lib/project-store";
 import { mergeResearchWidget } from '@/lib/research/figures/widgetMerge';
 
@@ -101,13 +102,15 @@ function isDashboardDocument(value: unknown): value is DashboardDocument {
 function normalizeDashboardDocument(doc: DashboardDocument): DashboardDocument {
   return {
     ...doc,
-    pages: doc.pages.map((page) => ({
-      ...page,
-      widgets: page.widgets.map((widget) => ({
-        ...widget,
-        shelves: { ...createShelfState(), ...widget.shelves },
-      })),
-    })),
+    pages: doc.pages.map((page) =>
+      withCanvasSize({
+        ...page,
+        widgets: page.widgets.map((widget) => ({
+          ...widget,
+          shelves: { ...createShelfState(), ...widget.shelves },
+        })),
+      }),
+    ),
   };
 }
 

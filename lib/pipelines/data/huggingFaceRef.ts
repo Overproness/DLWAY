@@ -40,7 +40,7 @@ export function huggingFaceDatasetProblem(raw: string): string | null {
 export function repoPathProblem(path: string | undefined): string | null {
   const value = path?.trim();
   if (!value) return null;
-  if (value.startsWith("/") || value.includes("\\") || value.split("/").some((part) => part === ".." || part === "." || part === "")) return "Write the file's path inside the dataset, such as data/train.csv — no leading slash and no .. parts.";
+  if (value.startsWith("/") || value.includes("\\") || value.split("/").some((part) => part === ".." || part === "." || part === "")) return "Write the file's path inside the dataset, such as data/train.csv. No leading slash and no .. parts.";
   return null;
 }
 

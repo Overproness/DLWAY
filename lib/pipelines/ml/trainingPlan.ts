@@ -82,7 +82,7 @@ export function checkNumericFeatures(
 /** What the saved graph says without any data: is it something this step can train at all. `head` is the first output; `heads` is all of them. */
 export async function checkGraphTrainable(graph: SavedModelGraph | undefined): Promise<{ ok: true; head: OutputHeadConfig; heads: OutputHeadConfig[] } | { ok: false; message: string }> {
   if (!graph || !Array.isArray(graph.nodes) || !Array.isArray(graph.connections) || graph.nodes.length === 0) {
-    return { ok: false, message: "The model graph is empty — build it in Model Builder and save it." };
+    return { ok: false, message: "The model graph is empty, build it in Model Builder and save it." };
   }
   const [{ collectOutputHeads, topoSort }, { isClassicalGraph }] = await Promise.all([
     import("@/components/studio/builder/tfCodeGenerator"),
@@ -95,13 +95,13 @@ export async function checkGraphTrainable(graph: SavedModelGraph | undefined): P
   // about the heads lines up with the model's outputs whichever order the nodes were drawn in.
   const heads = collectOutputHeads(topoSort(graph.nodes, graph.connections));
   if (heads.length === 0) {
-    return { ok: false, message: "Set the target column on the graph's Output node in Model Builder — without one it would train on the last column of the data." };
+    return { ok: false, message: "Set the target column on the graph's Output node in Model Builder, without one it would train on the last column of the data." };
   }
   if (new Set(heads.map((h) => h.name)).size !== heads.length) {
-    return { ok: false, message: "Two Output nodes have the same name — give each Output node its own name in Model Builder." };
+    return { ok: false, message: "Two Output nodes have the same name, give each Output node its own name in Model Builder." };
   }
   if (new Set(heads.map((h) => h.targetColumn)).size !== heads.length) {
-    return { ok: false, message: "Two Output nodes predict the same column — each Output node needs its own target column." };
+    return { ok: false, message: "Two Output nodes predict the same column. Each Output node needs its own target column." };
   }
   return { ok: true, head: heads[0], heads };
 }
@@ -136,7 +136,7 @@ export async function planTraining(input: { graph: SavedModelGraph; dataset: Bou
     if (!input.projectId) return { ok: false, message: "Training on images needs to know which project their files are in." };
     for (const h of heads) {
       if (h.targetColumn === "media_ref" || h.targetColumn === "sample_id") {
-        return { ok: false, message: `"${h.targetColumn}" names each image, so it can't be what the model predicts — set the Output node's target to a column that describes the image, such as "label".` };
+        return { ok: false, message: `"${h.targetColumn}" names each image, so it can't be what the model predicts, set the Output node's target to a column that describes the image, such as "label".` };
       }
     }
   } else {
