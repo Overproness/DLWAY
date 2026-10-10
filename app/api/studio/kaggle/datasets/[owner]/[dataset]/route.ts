@@ -25,7 +25,7 @@ export async function GET(
 
   try {
     const credential = await loadCredentialForUse(auth.user.id, "kaggle");
-    if (!credential) return notFound("No Kaggle credential saved — add one first");
+    if (!credential) return notFound("No Kaggle credential saved, add one first");
 
     const detail = await getKaggleDatasetDetail(
       { username: credential.username, key: credential.secret },

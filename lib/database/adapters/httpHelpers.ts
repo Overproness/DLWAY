@@ -18,7 +18,7 @@ export function extractRecordsAtPath(json: unknown, path?: string): Record<strin
     throw new Error(
       path
         ? `Records path "${path}" did not resolve to an array.`
-        : "Response body is not a JSON array — set a records path.",
+        : "Response body is not a JSON array, set a records path.",
     );
   }
   return cursor as Record<string, unknown>[];

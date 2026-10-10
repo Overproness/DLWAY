@@ -93,7 +93,7 @@ const points = data.map((d, i) => ({
   raw: d,
 }));
 
-// ── Play Axis (Gapminder-style animation) — group points into frames by the
+// ── Play Axis (Gapminder-style animation), group points into frames by the
 // play field's distinct values, sorted numerically when every value parses
 // as a number (e.g. Year), lexicographically otherwise.
 const frameValues = playKey
@@ -173,14 +173,14 @@ ${yAxisLabel ? `
 yAxisG.append("text").attr("transform", "rotate(-90)").attr("x", -h / 2).attr("y", -42)
   .attr("text-anchor", "middle").style("font-size", "${fontSize}px").style("fill", "${TEXT_DIM}").text(${JSON.stringify(yAxisLabel)});` : ""}
 
-// Reference lines/bands (e.g. a y=0 residual line) — drawn against the Y scale (horizontal
+// Reference lines/bands (e.g. a y=0 residual line), drawn against the Y scale (horizontal
 // lines spanning the plot width), before the points so marks paint on top.
 const valScale = y;
 const horizontal = false;
 ${referenceMarksSnippet(refMarks)}
 
 // A prior render() pass's Play Axis interval must be stopped before this pass builds a new
-// one — render() re-runs this whole script on resize/data-change without reloading the iframe,
+// one, render() re-runs this whole script on resize/data-change without reloading the iframe,
 // so a stale window-scoped timer would otherwise keep firing against detached DOM/closures.
 if (window.__dlwayPlayTimer) { clearInterval(window.__dlwayPlayTimer); window.__dlwayPlayTimer = null; }
 
@@ -286,7 +286,7 @@ function renderFrame(idx) {
 renderFrame(0);
 svg_.on("click.deselect", () => { selectedName = null; dots.attr("fill-opacity", ${op}); });
 
-// ── K-Means centroid markers — a bold "X" per cluster center, drawn once (centroids don't
+// ── K-Means centroid markers, a bold "X" per cluster center, drawn once (centroids don't
 // change per Play Axis frame, unlike the points themselves) and kept above the dots.
 if (clusterCentroids) {
   const centroidG = g.append("g").attr("class", "cluster-centroids");
@@ -305,7 +305,7 @@ if (clusterCentroids) {
   });
 }
 
-// ── Play Axis controls — play/pause + scrubber, an HTML overlay pinned to the
+// ── Play Axis controls, play/pause + scrubber, an HTML overlay pinned to the
 // bottom of the chart tile (siblings of the svg aren't cleared between
 // render() passes, so it's explicitly removed-and-rebuilt each time).
 if (playKey && frameValues.length > 1) {

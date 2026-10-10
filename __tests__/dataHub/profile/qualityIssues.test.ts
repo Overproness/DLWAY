@@ -2,6 +2,9 @@ import { describe, it, expect, vi } from "vitest";
 import {
   detectOutliersSql,
   detectOutliersJs,
+  detectIqrOutliersSql,
+  detectIqrOutliersJs,
+  iqrFences,
   detectConstantColumns,
   detectMixedTypesSql,
   detectMixedTypesJs,
@@ -25,7 +28,7 @@ function makeEngine(rows: unknown[][]): EngineHandle {
   };
 }
 
-/** Routes each query by inspecting its SQL — the dispatcher fires several distinct queries. */
+/** Routes each query by inspecting its SQL(?:, |: |\. | - )the dispatcher fires several distinct queries. */
 function makeRoutingEngine(handler: (sql: string) => unknown[][]): EngineHandle {
   const query = vi.fn(async (sql: string): Promise<EngineQueryResult> => {
     const rows = handler(sql);
@@ -264,5 +267,82 @@ describe("detectQualityIssues", () => {
     expect(issues).toContainEqual({ kind: "duplicate-rows", count: 1 });
     expect(issues).toContainEqual({ kind: "outliers", column: "age", count: 1 });
     expect(issues).toContainEqual({ kind: "mixed-type", column: "zip", count: 1 });
+  });
+});
+
+describe("iqrFences", () => {
+  it("builds Tukey fences at 1.5 x IQR from the quartiles", () => {
+    expect(iqrFences(10, 20)).toEqual({ q1: 10, q3: 20, lower: -5, upper: 35 });
+  });
+
+  it("returns null when the quartiles coincide, because the fences would collapse", () => {
+    expect(iqrFences(5, 5)).toBeNull();
+  });
+
+  it("returns null for non-finite quartiles (an all-null column)", () => {
+    expect(iqrFences(Number.NaN, 3)).toBeNull();
+  });
+});
+
+describe("detectIqrOutliersJs", () => {
+  const headers = ["price"];
+  const profile: ColumnProfile = { header: "price", kind: "numeric", count: 11, missing: 0, distinct: 11, numeric: { min: 1, max: 1000, mean: 100, median: 6, std: 300, histogram: [] } };
+
+  it("flags values outside the fences and splits them into below and above", () => {
+    const rows = [[-500], [1], [2], [3], [4], [5], [6], [7], [8], [9], [1000]];
+    const issues = detectIqrOutliersJs(headers, rows, [profile]);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({ kind: "outliers-iqr", column: "price", count: 2, below: 1, above: 1, q1: 2.5, q3: 7.5, lower: -5, upper: 15 });
+  });
+
+  it("uses the quartiles, not the mean, so a skewed column is judged by where its bulk sits", () => {
+    const rows = Array.from({ length: 20 }, (_, i) => [i + 1]).concat([[400]]);
+    const issues = detectIqrOutliersJs(headers, rows, [profile]);
+    expect(issues[0]).toMatchObject({ above: 1, below: 0 });
+  });
+
+  it("reports nothing when every value is inside the fences", () => {
+    expect(detectIqrOutliersJs(headers, [[1], [2], [3], [4], [5], [6]], [profile])).toEqual([]);
+  });
+
+  it("skips a column whose quartiles coincide", () => {
+    expect(detectIqrOutliersJs(headers, [[7], [7], [7], [7], [7], [900]], [profile])).toEqual([]);
+  });
+
+  it("ignores missing and non-numeric cells and tiny samples", () => {
+    expect(detectIqrOutliersJs(headers, [[null], ["n/a"], [3]], [profile])).toEqual([]);
+  });
+
+  it("ignores a profile whose header is not in the rows, and non-numeric profiles", () => {
+    expect(detectIqrOutliersJs(["other"], [[1], [2], [3], [4], [100]], [profile])).toEqual([]);
+    expect(detectIqrOutliersJs(["name"], [["a"], ["b"]], [categoricalProfile("name", 2, 0, 2)])).toEqual([]);
+  });
+});
+
+describe("detectIqrOutliersSql", () => {
+  const profiles = [numericProfile("price", 100, 20)];
+
+  it("skips the queries entirely when there are no numeric columns", async () => {
+    const engine = makeEngine([]);
+    expect(await detectIqrOutliersSql(engine, "t", [categoricalProfile("name", 5, 0, 3)])).toEqual([]);
+    expect(engine.query).not.toHaveBeenCalled();
+  });
+
+  it("gets the quartiles in one query, then counts below and above the fences in a second", async () => {
+    const engine = makeRoutingEngine((sql) => (sql.includes("quantile_cont") ? [[10, 20]] : [[1, 3]]));
+    const issues = await detectIqrOutliersSql(engine, "t", profiles);
+    expect(engine.query).toHaveBeenCalledTimes(2);
+    expect(issues).toEqual([{ kind: "outliers-iqr", column: "price", count: 4, below: 1, above: 3, q1: 10, q3: 20, lower: -5, upper: 35 }]);
+  });
+
+  it("makes no second query when the quartiles have no spread", async () => {
+    const engine = makeRoutingEngine(() => [[5, 5]]);
+    expect(await detectIqrOutliersSql(engine, "t", profiles)).toEqual([]);
+    expect(engine.query).toHaveBeenCalledTimes(1);
+  });
+
+  it("omits a column with nothing outside the fences", async () => {
+    const engine = makeRoutingEngine((sql) => (sql.includes("quantile_cont") ? [[10, 20]] : [[0, 0]]));
+    expect(await detectIqrOutliersSql(engine, "t", profiles)).toEqual([]);
   });
 });

@@ -221,7 +221,7 @@ export async function runCodeInWorker(input: CodeRunInput): Promise<CodeResult> 
           if (m.id !== id) return;
           finish(() => {
             if (errorText !== null) reject(new Error(errorText));
-            else if (result === null) reject(new Error(input.runtime === "javascript" ? "The code returned nothing — end it with `return rows;` (an array of row objects)." : "The code left `df` unset — assign the output rows (a list of dicts) to `df`."));
+            else if (result === null) reject(new Error(input.runtime === "javascript" ? "The code returned nothing, end it with `return rows;` (an array of row objects)." : "The code left `df` unset, assign the output rows (a list of dicts) to `df`."));
             else resolve(result);
           });
           return;

@@ -82,7 +82,7 @@ ${leafletCss}
 <style>
   /* Declared so the frame's colour scheme matches the page's (app/globals.css sets the page's from
      the theme). When the two differ the browser paints a frame transparent-by-CSS as an opaque
-     white canvas — a white chart on a dark card. */
+     white canvas, a white chart on a dark card. */
   :root { color-scheme:${isDark ? "dark" : "light"}; ${themeVars} }
   * { margin:0; padding:0; box-sizing:border-box; }
   html, body { width:100%; height:100%; background:transparent; overflow:hidden; }
@@ -154,12 +154,12 @@ ${needsLeaflet ? `<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/l
   }
 
   // Dashboard PNG export (Dashboard.tsx's exportCanvas): each chart lives in
-  // a sandboxed, cross-origin iframe (deliberately — see the sandbox attr on
+  // a sandboxed, cross-origin iframe (deliberately, see the sandbox attr on
   // the <iframe> below) so html-to-image can never reach in and rasterize it
-  // directly. Instead, on request, this iframe hands back its OWN content —
+  // directly. Instead, on request, this iframe hands back its OWN content,
   // the <svg> for SVG-based charts, or (for the ~6 HTML-based ones: table,
   // matrix, highlight-table, card, kpi, multi-row-card) the #html-root div
-  // wrapped in an SVG <foreignObject> — as a self-contained SVG data URL the
+  // wrapped in an SVG <foreignObject>, as a self-contained SVG data URL the
   // parent can draw onto a canvas at this iframe's on-page position. A
   // <style> clone of the theme vars/axis-text rules is embedded since the
   // serialized markup no longer has this document's <html><style> around it.
@@ -311,6 +311,8 @@ export function ChartArea({
       showClusterCentroids: marks.showClusterCentroids,
       outlierStdev: marks.outlierStdev,
       showGaussianOverlay: marks.showGaussianOverlay,
+      showKde: marks.showKde,
+      kdeBandwidth: marks.kdeBandwidth,
       geoScope: marks.geoScope,
       azureMapLayer: marks.azureMapLayer,
     };

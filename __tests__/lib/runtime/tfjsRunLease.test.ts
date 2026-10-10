@@ -66,7 +66,7 @@ describe("a pipeline step's TF.js run and the lease", () => {
     expect(currentHolders()).toEqual([]);
   });
 
-  it("waits behind an interactive run — no worker is even started — then goes when it ends", async () => {
+  it("waits behind an interactive run, no worker is even started, then goes when it ends", async () => {
     const holder = tryAcquireTfjs("interactive", "Code editor");
     if (!holder.ok) throw new Error("expected a lease");
     const log: string[] = [];
@@ -116,7 +116,7 @@ describe("a pipeline step's TF.js run and the lease", () => {
     expect(currentHolders()).toEqual([]);
   });
 
-  it("fails with a reason — not a retry — when its turn never comes", async () => {
+  it("fails with a reason, not a retry, when its turn never comes", async () => {
     const holder = tryAcquireTfjs("interactive", "Code editor");
     if (!holder.ok) throw new Error("expected a lease");
     const failed = await runInTfjsWorker({ code: "", workerFactory: makeWorkerFactory([], "a").factory, leaseTimeoutMs: 30 }).catch((e) => e);

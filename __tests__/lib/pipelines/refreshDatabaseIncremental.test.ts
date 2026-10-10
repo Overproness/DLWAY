@@ -57,7 +57,7 @@ type Row = { id: number; updated: number; name: string };
 
 interface Remote {
   rows: Row[];
-  /** False: a table with no primary key — the server answers by position and says nothing about paging. */
+  /** False: a table with no primary key(?:, |: |\. | - )the server answers by position and says nothing about paging. */
   keyed: boolean;
   /** Runs just before each batch is answered (1-based), so a test can write to the table while it is being read. */
   beforeBatch?: (call: number) => void;
@@ -324,7 +324,7 @@ describe("reading only what changed", () => {
 
     const env2 = await freshEnv();
     const unsupported = await setup(env2, rowsOf(5), { incremental });
-    unsupported.remote.failWith = { status: 400, error: "Reading only the rows that changed isn't supported for mongodb connections yet — read the whole table instead." };
+    unsupported.remote.failWith = { status: 400, error: "Reading only the rows that changed isn't supported for mongodb connections yet, read the whole table instead." };
     try {
       const { run: finished, step } = await unsupported.run();
       expect(finished?.status).toBe("failed");

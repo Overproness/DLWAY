@@ -13,6 +13,8 @@ import type { DataFrame } from "@/lib/ml/preprocessing/types";
 export interface ProfileAnalysis {
   qualityIssues: QualityIssue[];
   correlations: CorrelationPair[];
+  /** ANALYSIS_REVISION when computed. Missing or older means a check has been added since. */
+  revision?: number;
 }
 
 const listeners = new Set<() => void>();

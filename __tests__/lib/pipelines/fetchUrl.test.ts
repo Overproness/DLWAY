@@ -133,7 +133,7 @@ describe("data.fetchUrl in runs", () => {
       const first = await s.run();
       expect(first.run.status).toBe("succeeded");
       expect(s.requested).toEqual(["https://data.example.org/orders/latest.csv"]);
-      expect(first.fetchRun.note).toMatch(/^First fetch: 2 rows × 2 columns from data\.example\.org \(\d+ bytes\) — latest\.csv is now at v\d+\.$/);
+      expect(first.fetchRun.note).toMatch(/^First fetch: 2 rows × 2 columns from data\.example\.org \(\d+ bytes\)(?:, |: |\. | - )latest\.csv is now at v\d+\.$/);
       expect(first.fetchRun.outputsByPort?.output.label).toBe("2 rows · 2 columns");
       const dataset = env.projectStore.getAsset(first.fetchRun.outputsByPort!.output.assetId!, "proj-1")!;
       expect(dataset.name).toBe("latest.csv");

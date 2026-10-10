@@ -23,19 +23,19 @@ export function parseFolderPath(input: string): FolderPathResult {
   const trimmed = input.trim();
   if (trimmed === "") return { ok: true, segments: [] };
   if (/^[\\/]/.test(trimmed) || /^[a-zA-Z]:/.test(trimmed)) {
-    return { ok: false, message: "Give a folder inside the project folder — not an absolute path or a drive." };
+    return { ok: false, message: "Give a folder inside the project folder, not an absolute path or a drive." };
   }
   const segments = trimmed.split(/[\\/]+/).filter((s) => s !== "");
   if (segments.length > MAX_FOLDER_DEPTH) return { ok: false, message: `Use at most ${MAX_FOLDER_DEPTH} levels of folders.` };
   for (const segment of segments) {
-    if (segment === "." || segment === "..") return { ok: false, message: 'A folder path can\'t contain "." or ".." — it must stay inside the project folder.' };
+    if (segment === "." || segment === "..") return { ok: false, message: 'A folder path can\'t contain "." or "..". It must stay inside the project folder.' };
     if (segment.length > MAX_SEGMENT_LENGTH) return { ok: false, message: `A folder name is too long (${MAX_SEGMENT_LENGTH} characters at most).` };
     if (ILLEGAL_CHARACTERS.test(segment)) return { ok: false, message: `"${segment}" has a character that can't be in a folder name (< > : " | ? * or a control character).` };
     if (/[. ]$/.test(segment)) return { ok: false, message: `"${segment}" ends with a dot or a space, which some systems don't allow.` };
     if (WINDOWS_RESERVED.test(segment)) return { ok: false, message: `"${segment}" is a name Windows reserves.` };
   }
   if (segments.length > 0 && RESERVED_TOP_LEVEL.has(segments[0].toLowerCase())) {
-    return { ok: false, message: `"${segments[0]}" belongs to git or DLWAY — pick another folder.` };
+    return { ok: false, message: `"${segments[0]}" belongs to git or DLWAY, pick another folder.` };
   }
   return { ok: true, segments };
 }

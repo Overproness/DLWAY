@@ -313,7 +313,7 @@ async function runRevision(env: Env, revisionId: string, extra: { reuseResults?:
     const nodeRuns = await env.runsStore.getNodeRuns(started.runId);
     const node = (id: string) => nodeRuns.find((n) => n.nodeId === id);
     // What each step did, for the message of a failed assertion about the run.
-    const why = `${run.status}${run.failureSummary ? ` — ${run.failureSummary}` : ""} | ${nodeRuns.map((n) => `${n.nodeId}: ${n.status}${n.errorMessage ? ` (${n.errorMessage})` : ""}`).join("; ")}`;
+    const why = `${run.status}${run.failureSummary ? `: ${run.failureSummary}` : ""} | ${nodeRuns.map((n) => `${n.nodeId}: ${n.status}${n.errorMessage ? ` (${n.errorMessage})` : ""}`).join("; ")}`;
     return { run, nodeRuns, node, why };
   } finally {
     stop();
@@ -538,7 +538,7 @@ describe("the five example journeys", () => {
     expect(run.outputRefs.some((ref) => ref.versionId === output.versionId)).toBe(true);
   });
 
-  it("4.2 refresh a business report: clean, check, refresh — and a failed check leaves the last good report in place", async () => {
+  it("4.2 refresh a business report: clean, check, refresh, and a failed check leaves the last good report in place", async () => {
     const env = await freshEnv();
     const { dataset: orders, version: ordersVersion } = await addDataset(env, "orders", "order_id,region,currency,revenue\n1,east,USD,10\n2,west,USD,20\n3,north,USD,30");
     const { dataset: report } = await addDataset(env, "Sales report data", "region,revenue\neast,1");

@@ -58,7 +58,7 @@ export const LANDING_MODULES: LandingModule[] = [
     href: "/docs/research",
     icon: "book",
     summary:
-      "Start from a research paper. DLWΛY reads the PDF, shows you what it found, and generates an editable project with code, runs and figures.",
+      "Start from a research paper. DLWAY reads the PDF, shows you what it found, and generates an editable project with code, runs and figures.",
   },
   {
     name: "Fine-Tune",
@@ -119,17 +119,18 @@ export const LANDING_FAQ: { question: string; answer: string }[] = [
   {
     question: "What is DLWAY?",
     answer:
-      "DLWAY (written DLWΛY, short for Deep Learning, Your Way) is a machine learning and data workspace that runs in your web browser. It brings a code editor, a visual neural network builder, a data hub, data preparation, pipelines, dashboards and model export together in one tab.",
+      "DLWAY (written DLWAY, short for Deep Learning, Your Way) is a machine learning and data workspace that runs in your web browser. It brings a code editor, a visual neural network builder, a data hub, data preparation, pipelines, dashboards and model export together in one tab.",
   },
   {
     question: "Do I need to install anything?",
     answer:
       "No. DLWAY runs in a current desktop browser. Python runs through Pyodide, which is CPython compiled to WebAssembly, and models train with TensorFlow.js, so there is no environment, driver or package to install.",
   },
-  {
-    question: "Is DLWAY free?",
-    answer: "Yes. Everything in DLWAY is free to use, with no paid plans and no credit card. That may change in the future; if it does, the pricing page will say so. Services you connect, such as an AI provider with your own API key, set their own prices.",
-  },
+  // Switched off with the rest of pricing, until it is decided what to say:
+  // {
+  //   question: "Is DLWAY free?",
+  //   answer: "Yes. Everything in DLWAY is free to use, with no paid plans and no credit card. That may change in the future; if it does, the pricing page will say so. Services you connect, such as an AI provider with your own API key, set their own prices.",
+  // },
   {
     question: "Is my data uploaded to your servers?",
     answer:

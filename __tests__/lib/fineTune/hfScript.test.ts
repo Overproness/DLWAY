@@ -31,7 +31,7 @@ if (dump) {
   writeFileSync(`${dump}/notebook.json`, generateHFFineTuneNotebook(generateHFFineTuneScript(classify, options), { modelId: classify.modelId, task: classify.task, datasetFileName: "dataset.csv" }));
 }
 
-describe("hfFineTuneCodeGenerator — a classifier", () => {
+describe("hfFineTuneCodeGenerator, a classifier", () => {
   const script = generateHFFineTuneScript(classify, { ...options, modelType: "distilbert", maxLength: 128 });
 
   it("adapts the attention layers of the model's own architecture", () => {
@@ -82,7 +82,7 @@ describe("hfFineTuneCodeGenerator — a classifier", () => {
   });
 });
 
-describe("hfFineTuneCodeGenerator — language modelling", () => {
+describe("hfFineTuneCodeGenerator, language modelling", () => {
   const script = generateHFFineTuneScript(generate, { ...options, labelColumn: undefined, classNames: undefined, modelType: "gpt2" });
 
   it("is a causal-LM script with no labels, validated on loss", () => {
@@ -136,7 +136,7 @@ describe("csvText", () => {
   });
 });
 
-describe("hubSearch — the Hub, asked directly", () => {
+describe("hubSearch, the Hub, asked directly", () => {
   const reply = (body: unknown, status = 200) => async () => new Response(JSON.stringify(body), { status });
 
   it("reads a model's size, licence and architecture", async () => {

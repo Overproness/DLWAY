@@ -89,7 +89,7 @@ describe("lib/ml/browserModels.ts", () => {
   });
 });
 
-describe("lib/workspace-store.ts — saved-model registry", () => {
+describe("lib/workspace-store.ts, saved-model registry", () => {
   beforeEach(() => {
     installLocalStorageShim();
     installOpfsShim();

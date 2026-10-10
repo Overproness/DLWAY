@@ -284,7 +284,7 @@ export function KaggleSource({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && void search()}
-              placeholder="search Kaggle datasets — press ↵"
+              placeholder="search Kaggle datasets, press ↵"
               className="min-w-0 flex-1 bg-transparent text-[12.5px] outline-none placeholder:text-muted-foreground"
             />
             {searching && <span className="font-mono text-[10.5px] text-muted-foreground">searching…</span>}
@@ -319,7 +319,7 @@ export function KaggleSource({
                   </span>
                   <span className="truncate font-mono text-[11px] text-muted-foreground">
                     @{r.ownerSlug} · {formatBytes(r.totalBytes)}
-                    {r.usabilityRating != null ? ` · usability ${(r.usabilityRating * 10).toFixed(1)}` : ""} · ⬇ {formatCompact(r.downloadCount)}
+                    {r.usabilityRating != null ? ` · usability ${(r.usabilityRating * 10).toFixed(1)}` : ""} · {formatCompact(r.downloadCount)} downloads
                   </span>
                 </button>
               );
@@ -348,7 +348,7 @@ export function KaggleSource({
                 </span>
                 {data.usabilityRating != null && <Tag tone={data.usabilityRating >= 0.8 ? "success" : "neutral"}>usability {(data.usabilityRating * 10).toFixed(1)}</Tag>}
                 {formatUpdated(data.lastUpdated) && <Tag>updated {formatUpdated(data.lastUpdated)}</Tag>}
-                <Tag>⬇ {formatCompact(data.downloadCount)}</Tag>
+                <Tag>{formatCompact(data.downloadCount)} downloads</Tag>
                 {data.voteCount != null && <Tag>▲ {formatCompact(data.voteCount)}</Tag>}
                 {data.currentVersionNumber != null && <Tag tone="accent">version {data.currentVersionNumber}</Tag>}
               </div>
@@ -359,7 +359,7 @@ export function KaggleSource({
               <div className="flex min-h-0 flex-1 flex-col overflow-y-auto font-mono text-[11.5px] leading-[1.9]">
                 {data.files.slice(0, 40).map((f) => (
                   <span key={f.name} className="truncate">
-                    <span className="text-foreground/90">· {f.name}</span> <span className="text-muted-foreground">— {formatBytes(f.totalBytes)}</span>
+                    <span className="text-foreground/90">· {f.name}</span> <span className="text-muted-foreground">- {formatBytes(f.totalBytes)}</span>
                   </span>
                 ))}
                 {data.files.length > 40 && <span className="text-muted-foreground">+ {data.files.length - 40} more files</span>}

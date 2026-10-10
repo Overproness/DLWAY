@@ -58,7 +58,7 @@ export async function validateNodeConfigs(nodes: PipelineNode[], edges: Pipeline
         issues.push({ severity: "error", nodeId: node.id, message: `Node "${node.id}" failed validation.` });
       }
     } catch (err) {
-      issues.push({ severity: "error", nodeId: node.id, message: `Node "${node.id}": validation failed — ${err instanceof Error ? err.message : String(err)}` });
+      issues.push({ severity: "error", nodeId: node.id, message: `Node "${node.id}": validation failed: ${err instanceof Error ? err.message : String(err)}` });
     }
   }
   return issues;

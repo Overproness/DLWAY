@@ -158,7 +158,7 @@ function buildHFStandaloneHtml(selection: HFModelSelection): string {
     "<head>",
     '<meta charset="UTF-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    `<title>${selection.modelId} — DLWAY Deployment</title>`,
+    `<title>${selection.modelId}: DLWAY Deployment</title>`,
     "<style>",
     "body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;margin:0;background:#0f1117;color:#f8fafc}",
     "main{max-width:720px;margin:0 auto;padding:32px}",
@@ -446,8 +446,8 @@ export const DeploymentView = memo(function DeploymentView() {
       if (result.ok) {
         bumpCounter("modelsDeployed");
         const name = deployed.kind === "dlway-tfjs" ? deployed.artifact.modelName : deployed.selection.modelId;
-        logActivity(`Deployed "${name}" — validated and live`);
-        toast.success("Deployment is live — try it in the playground below.");
+        logActivity(`Deployed "${name}", validated and live`);
+        toast.success("Deployment is live, try it in the playground below.");
       } else {
         toast.error(result.message);
       }
@@ -550,7 +550,7 @@ export const DeploymentView = memo(function DeploymentView() {
                   <h3 className="text-sm font-semibold">Open a project folder to deploy a trained model</h3>
                   <p className="text-xs text-muted-foreground">
                     Trained models and checkpoints are saved to the project&apos;s <code className="bg-muted px-1 rounded">models/</code> folder
-                    on disk. Open a folder from the Explorer to deploy one — or train a model in a pipeline, which keeps it in this browser.
+                    on disk. Open a folder from the Explorer to deploy one, or train a model in a pipeline, which keeps it in this browser.
                   </p>
                 </Card>
               ) : savedModels.length === 0 && !scanningModels ? (
@@ -558,7 +558,7 @@ export const DeploymentView = memo(function DeploymentView() {
                   <Boxes className="h-8 w-8 text-muted-foreground/40 mx-auto" />
                   <h3 className="text-sm font-semibold">No trained models found in this project</h3>
                   <p className="text-xs text-muted-foreground">
-                    Train and save a model first — in the Model Builder, click Train, or run a TF.js script
+                    Train and save a model first, in the Model Builder, click Train, or run a TF.js script
                     that calls <code className="bg-muted px-1 rounded">dlway.saveModel(...)</code>.
                   </p>
                   <Button size="sm" variant="outline" className="h-7 text-xs gap-1.5" onClick={() => requestSavedModels()}>
@@ -662,12 +662,12 @@ export const DeploymentView = memo(function DeploymentView() {
                 </Button>
                 {hfProgress && (
                   <p className="text-[10px] text-muted-foreground">
-                    {hfProgress.status}{hfProgress.file ? ` — ${hfProgress.file}` : ""}
+                    {hfProgress.status}{hfProgress.file ? `: ${hfProgress.file}` : ""}
                     {typeof hfProgress.progress === "number" ? ` (${Math.round(hfProgress.progress)}%)` : ""}
                   </p>
                 )}
                 <p className="text-[10px] text-muted-foreground">
-                  Runs entirely in your browser via transformers.js — the model is downloaded once and cached.
+                  Runs entirely in your browser via transformers.js. The model is downloaded once and cached.
                   Larger models can take a while on first load.
                 </p>
               </Card>
@@ -746,7 +746,7 @@ export const DeploymentView = memo(function DeploymentView() {
                 </div>
                 {deployed.kind === "dlway-tfjs" && (
                   <p className="text-[10px] text-muted-foreground">
-                    Detected automatically from the model&apos;s layer graph — this is a best-effort guess, not a
+                    Detected automatically from the model&apos;s layer graph. This is a best-effort guess, not a
                     guarantee. Change it above if it&apos;s wrong.
                   </p>
                 )}
@@ -790,7 +790,7 @@ export const DeploymentView = memo(function DeploymentView() {
                     )}
                     {effectiveModality.input === "audio" && deployed.kind === "dlway-tfjs" && (
                       <p className="text-xs text-muted-foreground">
-                        Audio input isn&apos;t supported for models trained in DLWAY yet — deploy a pretrained
+                        Audio input isn&apos;t supported for models trained in DLWAY yet, deploy a pretrained
                         Hugging Face audio model instead.
                       </p>
                     )}
@@ -836,7 +836,7 @@ export const DeploymentView = memo(function DeploymentView() {
                     )}
                     {effectiveModality.input === "unknown" && (
                       <p className="text-xs text-destructive">
-                        Unknown input modality — this shouldn&apos;t be reachable once validated.
+                        Unknown input modality, this shouldn&apos;t be reachable once validated.
                       </p>
                     )}
 
@@ -875,8 +875,7 @@ export const DeploymentView = memo(function DeploymentView() {
                     </Button>
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    Downloads a self-contained HTML file that runs this exact deployment in any modern browser —
-                    {deployed.kind === "dlway-tfjs"
+                    Downloads a self-contained HTML file that runs this exact deployment in any modern browser: {deployed.kind === "dlway-tfjs"
                       ? " the model artifact is embedded directly, loaded via TensorFlow.js from a CDN."
                       : ` it fetches "${deployed.selection.modelId}" from the Hugging Face Hub via transformers.js the first time it's opened.`}
                   </p>
@@ -891,7 +890,7 @@ export const DeploymentView = memo(function DeploymentView() {
                       </p>
                     )}
                     {deployed.kind === "dlway-tfjs" && effectiveModality.output === "text" && (
-                      <p>Note: text output shows raw token IDs — no learned vocabulary is available to decode them into words.</p>
+                      <p>Note: text output shows raw token IDs. No learned vocabulary is available to decode them into words.</p>
                     )}
                   </div>
                 </Card>

@@ -8,7 +8,7 @@ const PREVIEW_ROWS = 15;
  *  grid's header dropdowns/type badges (this is a preview pane, not the editable grid). */
 export function MiniGridPreview({ df }: { df: DataFrame | null }) {
   if (!df) {
-    return <p className="p-3 text-xs text-muted-foreground">No preview yet — connect this node&apos;s inputs and click Apply.</p>;
+    return <p className="p-3 text-xs text-muted-foreground">No preview yet, connect this node&apos;s inputs and click Apply.</p>;
   }
   const rows = Math.min(df.rowCount, PREVIEW_ROWS);
   return (
@@ -37,7 +37,7 @@ export function MiniGridPreview({ df }: { df: DataFrame | null }) {
         </tbody>
       </table>
       <p className="border-t border-studio-border px-2 py-1 text-center text-[10px] text-muted-foreground">
-        {df.rowCount.toLocaleString()} row(s) total — showing {rows}
+        {df.rowCount.toLocaleString()} row(s) total, showing {rows}
       </p>
     </div>
   );

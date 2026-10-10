@@ -85,7 +85,7 @@ describe("tokenizeDelimited quoteChar override", () => {
     expect(tokenizeDelimited('a,"b",c', ",", "'")).toEqual([["a", '"b"', "c"]]);
   });
 
-  it("quoteChar: null disables quote-handling entirely — a literal \" is plain content", () => {
+  it("quoteChar: null disables quote-handling entirely, a literal \" is plain content", () => {
     expect(tokenizeDelimited('a,"b,c",d', ",", null)).toEqual([["a", '"b', 'c"', "d"]]);
   });
 
@@ -132,7 +132,7 @@ describe("parseDelimited real overrides (the Add Data wizard's parse-options -> 
     expect(rows).toEqual([[1, "x,y"]]);
   });
 
-  it("quoteChar: null reaches parseDelimited too — a literal \" stays in the cell", () => {
+  it("quoteChar: null reaches parseDelimited too, a literal \" stays in the cell", () => {
     const { rows } = parseDelimited('a\n"x"\n', ",", { quoteChar: null });
     expect(rows).toEqual([['"x"']]);
   });

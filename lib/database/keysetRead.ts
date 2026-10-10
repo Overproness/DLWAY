@@ -62,7 +62,7 @@ export async function readByKey(input: {
       return empty;
     }
     const top = keyOfRow(bound[0], keyColumns);
-    if (!top) throw new Error(`The key (${keyColumns.join(", ")}) has a value that can't be used to read in order — an empty or binary key. Choose a different key column.`);
+    if (!top) throw new Error(`The key (${keyColumns.join(", ")}) has a value that can't be used to read in order, an empty or binary key. Choose a different key column.`);
     upTo = top;
   }
 
@@ -72,7 +72,7 @@ export async function readByKey(input: {
   let nextAfter: ReturnType<typeof keyOfRow> = null;
   if (page.length >= limit) {
     nextAfter = keyOfRow(page[page.length - 1], keyColumns);
-    if (!nextAfter) throw new Error(`The key (${keyColumns.join(", ")}) has a value that can't be used to read in order — an empty or binary key. Choose a different key column.`);
+    if (!nextAfter) throw new Error(`The key (${keyColumns.join(", ")}) has a value that can't be used to read in order, an empty or binary key. Choose a different key column.`);
   }
   result.paging = { consistency: "key", keyColumns, nextAfter, upTo: upTo ?? null };
   return result;

@@ -72,7 +72,7 @@ export function RemoteComputeButton() {
             </DropdownMenuTrigger>
           </TooltipTrigger>
           <TooltipContent side="bottom" className="text-xs">
-            {connected ? `Python runs on ${label}` : "Python runs in the browser — click to add other compute"}
+            {connected ? `Python runs on ${label}` : "Python runs in the browser, click to add other compute"}
           </TooltipContent>
         </Tooltip>
 

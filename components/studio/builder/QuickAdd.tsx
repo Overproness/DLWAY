@@ -96,7 +96,7 @@ function QuickAddList({ target, onClose, onChoose, onLoadTemplate }: Omit<QuickA
   return (
     // The list is filtered and ordered above; cmdk supplies the keyboard and the selection.
     <Command shouldFilter={false} loop value={selected} onValueChange={(value) => setMoved({ query, value })} className="rounded-none bg-popover">
-      <CommandInput value={query} onValueChange={setQuery} placeholder={`Add layer — type to search ${layers.length} layers`} className="h-12 text-[13.5px]" />
+      <CommandInput value={query} onValueChange={setQuery} placeholder={`Add layer, type to search ${layers.length} layers`} className="h-12 text-[13.5px]" />
       <CommandList className="max-h-[min(52vh,420px)] p-1.5">
         <CommandEmpty className="py-8 text-center text-[12.5px] text-muted-foreground">No layer matches “{query.trim()}”.</CommandEmpty>
         {searching ? (
@@ -109,7 +109,7 @@ function QuickAddList({ target, onClose, onChoose, onLoadTemplate }: Omit<QuickA
               </CommandGroup>
             )}
             {templateItems.length > 0 && (
-              <CommandGroup heading="Templates — replace the canvas" className={HEADING_CLASS}>
+              <CommandGroup heading="Templates, replace the canvas" className={HEADING_CLASS}>
                 {templateItems}
               </CommandGroup>
             )}
@@ -128,7 +128,7 @@ function QuickAddList({ target, onClose, onChoose, onLoadTemplate }: Omit<QuickA
               );
             })}
             {templateItems.length > 0 && (
-              <CommandGroup heading="Templates — replace the canvas" className={HEADING_CLASS}>
+              <CommandGroup heading="Templates, replace the canvas" className={HEADING_CLASS}>
                 {templateItems}
               </CommandGroup>
             )}

@@ -62,7 +62,7 @@ type LoadedGraph =
 function loadSavedGraph(projectId: string, prepFlowAssetId: string, pinned?: Record<string, unknown>): LoadedGraph {
   const asset = getAsset(prepFlowAssetId, projectId);
   const raw = (pinned?.[prepFlowAssetId] ?? asset?.metadata?.graph) as SavedPrepFlowGraph | undefined;
-  if (!raw) return { ok: false, message: `PrepFlow asset "${prepFlowAssetId}" has no saved graph — re-save it from the PrepFlow editor.` };
+  if (!raw) return { ok: false, message: `PrepFlow asset "${prepFlowAssetId}" has no saved graph, re-save it from the PrepFlow editor.` };
   if (!raw.outputNodeId) return { ok: false, message: `PrepFlow asset "${prepFlowAssetId}"'s saved graph has no designated output node.` };
   const deserialized = deserializeGraph(raw);
   if (!deserialized) return { ok: false, message: `PrepFlow asset "${prepFlowAssetId}"'s saved graph is invalid.` };
@@ -181,7 +181,7 @@ export const prepFlowGraphAdapter: OperationAdapter<PrepFlowGraphAdapterConfig> 
       return fail(
         outputResult?.status === "error"
           ? outputResult.error
-          : `PrepFlow graph's output node "${raw.outputNodeId}" never produced a result — check its inputs are all connected and configured.`,
+          : `PrepFlow graph's output node "${raw.outputNodeId}" never produced a result, check its inputs are all connected and configured.`,
       );
     }
 

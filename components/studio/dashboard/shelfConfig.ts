@@ -137,7 +137,7 @@ export function getShelfSlots(chartType: string | undefined): ShelfSlot[] {
       { role: "shape", label: "Shape", acceptType: "dimension", hint: "Marker shape by category" },
       { role: "detail", label: "Detail", acceptType: "dimension", hint: "Point label / extra granularity" },
       { role: "tooltip", label: "Tooltip", acceptType: "any" },
-      { role: "playAxis", label: "Play Axis", acceptType: "dimension", hint: "Animate over this field's values (e.g. Year) — adds a Play button" },
+      { role: "playAxis", label: "Play Axis", acceptType: "dimension", hint: "Animate over this field's values (e.g. Year), adds a Play button" },
     ];
   }
 
@@ -200,6 +200,15 @@ export function getShelfSlots(chartType: string | undefined): ShelfSlot[] {
       { role: "columns", label: "Label", acceptType: "dimension", hint: "Optional point label" },
       { role: "rows", label: "Location", acceptType: "measure", hint: "1st = longitude, 2nd = latitude" },
       { role: "size", label: "Size", acceptType: "measure", hint: "Marker size" },
+    ];
+  }
+
+  // Counts rows, so there is no measure well at all: Columns is the category being counted and
+  // Split by optionally breaks each category's count down by a second field.
+  if (chartType === "count-plot") {
+    return [
+      { role: "columns", label: "Category", acceptType: "dimension", hint: "Counts the rows in each value of this field" },
+      { role: "color", label: "Split by", acceptType: "dimension", hint: "Optional: draw a bar per value of this field in each category" },
     ];
   }
 

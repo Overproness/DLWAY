@@ -163,7 +163,7 @@ const join: Transform<Params, State> = {
     };
   },
   transform(df: DataFrame): TransformResult {
-    return { df, diagnostics: ["skipped — multiInput transform, use fitMulti/transformMulti"] };
+    return { df, diagnostics: ["skipped, multiInput transform, use fitMulti/transformMulti"] };
   },
   fitTransform(df: DataFrame, params: Params) {
     const state = this.fit(df, params);
@@ -264,7 +264,7 @@ const join: Transform<Params, State> = {
       `Joined ${df.rowCount} × ${state.rightRowCount} rows → ${rowCount} rows (${matchedLeftCount} left rows matched)`,
       `row_count_delta_pct: ${leftDelta}% vs left, ${rightDelta}% vs right`,
     ];
-    if (leftDelta > 50 || rightDelta > 50) diagnostics.push("⚠ Large row-count fan-out — check for duplicate keys.");
+    if (leftDelta > 50 || rightDelta > 50) diagnostics.push("Large row-count fan-out, check for duplicate keys.");
 
     return { df: { columns: outColumns, rowCount }, diagnostics };
   },

@@ -195,7 +195,7 @@ export function LearningCurve({ rows, metric, className }: { rows: Observation[]
                   </th>
                   {series.map(({ split, byEpoch }) => (
                     <td key={split} className="px-3 py-1 text-right text-foreground/90">
-                      {byEpoch.has(epoch) ? formatValue(byEpoch.get(epoch)!) : "—"}
+                      {byEpoch.has(epoch) ? formatValue(byEpoch.get(epoch)!) : "-"}
                     </td>
                   ))}
                 </tr>
@@ -270,7 +270,7 @@ export function LearningCurve({ rows, metric, className }: { rows: Observation[]
                 {series.map(({ split, byEpoch }) => (
                   <li key={split} className="flex items-center gap-2 text-[11.5px]">
                     <span aria-hidden className="h-[2px] w-3 rounded-full" style={{ background: SPLIT_COLOR[split] }} />
-                    <span className="font-mono font-semibold tabular-nums text-foreground">{byEpoch.has(hover) ? formatValue(byEpoch.get(hover)!) : "—"}</span>
+                    <span className="font-mono font-semibold tabular-nums text-foreground">{byEpoch.has(hover) ? formatValue(byEpoch.get(hover)!) : "-"}</span>
                     <span className="text-muted-foreground">{split}</span>
                   </li>
                 ))}

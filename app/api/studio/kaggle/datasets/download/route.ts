@@ -48,7 +48,7 @@ export async function POST(req: NextRequest) {
     const { ownerSlug, datasetSlug } = parsed.data;
 
     const credential = await loadCredentialForUse(auth.user.id, "kaggle");
-    if (!credential) return notFound("No Kaggle credential saved — add one first");
+    if (!credential) return notFound("No Kaggle credential saved, add one first");
 
     const upstream = await downloadKaggleDatasetArchive(
       { username: credential.username, key: credential.secret },

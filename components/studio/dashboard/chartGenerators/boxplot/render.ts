@@ -135,7 +135,7 @@ const boxX = d => catScale(d.name) + d.subIndex * subBw + subBw / 2;
 ${degenerate ? `
 g.append("text").attr("x", w / 2).attr("y", -6).attr("text-anchor", "middle")
   .style("font-size", "9px").style("fill", "${TEXT_DIM}")
-  .text("Showing per-category totals only — load the raw dataset for true quartiles");` : ""}
+  .text("Showing per-category totals only, load the raw dataset for true quartiles");` : ""}
 
 const boxG = seriesG.selectAll(".box").data(stats).join("g").attr("class", "box interactive-mark");
 

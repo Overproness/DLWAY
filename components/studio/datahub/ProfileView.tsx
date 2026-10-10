@@ -18,7 +18,7 @@ import { AddToPipelineMenu } from "@/components/studio/pipelines/AddToPipelineMe
 import { stepForAsset, suggestedPipelineName } from "@/lib/pipelines/operations/addToPipeline";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { getCachedProfile } from "@/lib/dataHub/profile/profileStore";
-import type { QualityIssue } from "@/lib/dataHub/profile/qualityIssues";
+import { ANALYSIS_REVISION, type QualityIssue } from "@/lib/dataHub/profile/qualityIssues";
 import { seedStepsForIssue } from "@/lib/dataHub/profile/quickFix";
 import type { StepSpec } from "@/lib/dataHub/transform/session";
 import type { ColumnProfile } from "@/lib/dataHub/eda";
@@ -92,6 +92,11 @@ function issueCopy(issue: QualityIssue): { headline: string; detail: string } {
   switch (issue.kind) {
     case "outliers":
       return { headline: `${issue.count.toLocaleString()} value${issue.count === 1 ? "" : "s"} > 3σ`, detail: "likely data-entry errors" };
+    case "outliers-iqr":
+      return {
+        headline: `${issue.count.toLocaleString()} value${issue.count === 1 ? "" : "s"} outside 1.5 × IQR`,
+        detail: `normal range ${formatNumber(issue.lower)} to ${formatNumber(issue.upper)} (Q1 ${formatNumber(issue.q1)}, Q3 ${formatNumber(issue.q3)}); ${issue.below.toLocaleString()} below, ${issue.above.toLocaleString()} above. Nothing is removed unless you apply the fix.`,
+      };
     case "constant-column":
       return { headline: "every non-null value is identical", detail: "carries no information for a model" };
     case "mixed-type":
@@ -110,7 +115,7 @@ function QualityRing({ value }: { value: number | null }) {
           value === null ? "hsl(var(--foreground) / 0.08)" : `conic-gradient(hsl(var(--primary)) 0 ${value}%, hsl(var(--foreground) / 0.08) ${value}% 100%)`,
       }}
     >
-      <span className="grid h-[34px] w-[34px] place-items-center rounded-full bg-background font-display text-sm font-bold">{value ?? "—"}</span>
+      <span className="grid h-[34px] w-[34px] place-items-center rounded-full bg-background font-display text-sm font-bold">{value ?? "-"}</span>
     </span>
   );
 }
@@ -241,8 +246,9 @@ export function ProfileView({
   }, [selectedProfile, correlations]);
 
   const qualityPct = useMemo(() => (profiles ? qualityFromProfiles(profiles) : null), [profiles]);
-  const outlierColumnCount = qualityIssues.filter((q) => q.kind === "outliers").length;
-  const otherIssueCount = qualityIssues.length - outlierColumnCount;
+  const outlierColumnCount = new Set(qualityIssues.filter((q) => q.kind === "outliers" || q.kind === "outliers-iqr").map((q) => (q as { column: string }).column)).size;
+  const otherIssueCount = qualityIssues.filter((q) => q.kind !== "outliers" && q.kind !== "outliers-iqr").length;
+  const analysisIsStale = !!result?.analysis && result.analysis.revision !== ANALYSIS_REVISION;
 
   const previewSource = useMemo(() => (preview && versionId ? dataFrameSource(`profile-preview-${versionId}`, preview) : null), [preview, versionId]);
   const shownRows = rowsView && rowsResult?.sql === rowsView.sql ? rowsResult : null;
@@ -346,7 +352,7 @@ export function ProfileView({
           </span>
           <span className="h-[30px] w-px bg-border" />
           {rowCount !== null && <StripTag>{formatCompact(rowCount)} {liveDatabase ? "preview rows" : "rows"}</StripTag>}
-          <StripTag>{version.stats.columnCount ?? profiles?.length ?? "—"} columns</StripTag>
+          <StripTag>{version.stats.columnCount ?? profiles?.length ?? "-"} columns</StripTag>
           <StripTag>{formatBytes(version.stats.totalBytes)}</StripTag>
           {qualityPct !== null && qualityPct < 100 && <StripTag warn>{formatPercent(100 - qualityPct)} missing</StripTag>}
           {outlierColumnCount > 0 && <StripTag warn>{outlierColumnCount} outlier col{outlierColumnCount === 1 ? "" : "s"}</StripTag>}
@@ -437,9 +443,9 @@ export function ProfileView({
                       {a.path === version.primaryAssetPath && <span className="ml-2 text-primary">primary</span>}
                     </span>
                     <span className="text-primary">{a.role}</span>
-                    <span className="text-foreground/65">{a.formatId || "—"}</span>
+                    <span className="text-foreground/65">{a.formatId || "-"}</span>
                     <span className="text-foreground/65">{formatBytes(a.blob?.size ?? 0)}</span>
-                    <span className="text-foreground/65">{a.rowCount != null ? formatCompact(a.rowCount) : "—"}</span>
+                    <span className="text-foreground/65">{a.rowCount != null ? formatCompact(a.rowCount) : "-"}</span>
                   </div>
                 ))}
             </div>
@@ -451,7 +457,7 @@ export function ProfileView({
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="min-h-0 flex-1">{previewSource && <DataGrid source={previewSource} />}</div>
           <div className="flex items-center gap-3 border-t border-border/70 px-[18px] py-2 font-mono text-[11px] text-muted-foreground">
-            first {preview?.rowCount.toLocaleString() ?? "—"} rows{rowCount !== null ? ` of ${rowCount.toLocaleString()}` : ""} · read-only sample
+            first {preview?.rowCount.toLocaleString() ?? "-"} rows{rowCount !== null ? ` of ${rowCount.toLocaleString()}` : ""} · read-only sample
             <Spacer />
             <HubButton variant="text" onClick={() => onOpenTransform(dataset.id)}>
               Edit in Transform →
@@ -475,6 +481,13 @@ export function ProfileView({
               <Callout tone="neutral">This profile describes the saved preview{version.databaseRef?.rowCountEstimate != null ? ` of approximately ${version.databaseRef.rowCountEstimate.toLocaleString()} source rows` : ""}. Import a snapshot in Connections to profile or transform a complete copy.</Callout>
             </div>
           )}
+          {analysisIsStale && (
+            <div className="shrink-0 border-b border-border/70 px-[18px] py-2.5">
+              <Callout tone="neutral" actions={<HubButton variant="outline" size="sm" disabled={reprofiling} onClick={() => requestProfile(true)}>Re-profile</HubButton>}>
+                This profile was saved before IQR outlier detection was added. Re-profile to check every numeric column against the 1.5 × IQR rule.
+              </Callout>
+            </div>
+          )}
           {duplicateRowsIssue && (
             <div className="shrink-0 border-b border-border/70 px-[18px] py-2.5">
               <Callout
@@ -490,7 +503,7 @@ export function ProfileView({
                   </>
                 }
               >
-                <span className="font-semibold">{issueCopy(duplicateRowsIssue).headline}</span> — {issueCopy(duplicateRowsIssue).detail}
+                <span className="font-semibold">{issueCopy(duplicateRowsIssue).headline}</span>: {issueCopy(duplicateRowsIssue).detail}
               </Callout>
             </div>
           )}
@@ -534,7 +547,7 @@ export function ProfileView({
                     <span className="truncate font-mono text-[10.5px] text-primary">{p.kind}</span>
                     <span className={cn("font-mono text-[11px]", pct >= 5 || hasIssue ? "text-hub-warn" : "text-muted-foreground")}>
                       {formatPercent(pct)}
-                      {hasIssue && " ⚠"}
+                      {hasIssue && " !"}
                     </span>
                     <span className="flex h-[18px] items-end gap-0.5">
                       {bars.length === 0 ? (
@@ -636,12 +649,12 @@ export function ProfileView({
                               </HubButton>
                             )}
                             <HubButton variant="solid" size="sm" onClick={() => onOpenTransform(dataset.id, seedStepsForIssue(issue, selectedProfile))}>
-                              Fix in Transform
+                              {issue.kind === "outliers-iqr" ? "Review removal in Transform" : "Fix in Transform"}
                             </HubButton>
                           </>
                         }
                       >
-                        <span className="font-semibold">{copy.headline}</span> — {copy.detail}
+                        <span className="font-semibold">{copy.headline}</span>: {copy.detail}
                       </Callout>
                     );
                   })}

@@ -34,7 +34,7 @@ export default function TutorialsPage() {
           <header className="mb-10 max-w-2xl">
             <h1 className="mb-3 font-display text-4xl font-bold tracking-tight">Tutorials</h1>
             <p className="text-muted-foreground">
-              Step-by-step guides to building real machine learning projects in DLWΛY, from a first classifier trained in your browser to
+              Step-by-step guides to building real machine learning projects in DLWAY, from a first classifier trained in your browser to
               fine-tuning language models.
             </p>
           </header>

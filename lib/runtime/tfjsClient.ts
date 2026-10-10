@@ -199,7 +199,7 @@ export class TfjsClient {
    *  wrapped in a Promise since there's no React re-render loop here to key off `status`. */
   run(request: TfjsRunRequest, handlers: TfjsRunHandlers = {}): Promise<void> {
     if (!this.worker) {
-      return Promise.reject(new Error("TfjsClient.run: worker not spawned — call spawn() first."));
+      return Promise.reject(new Error("TfjsClient.run: worker not spawned, call spawn() first."));
     }
     const id = String(++this.runIdCounter);
     const worker = this.worker;

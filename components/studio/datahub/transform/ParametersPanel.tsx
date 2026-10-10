@@ -54,7 +54,7 @@ function ValueInput({
     const options = param.type === "enum" ? (param.options ?? []) : columns;
     return (
       <select id={id} className={cn(hubSelectClass, "w-full")} value={value === undefined ? "" : String(value)} onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)}>
-        <option value="">{placeholder ?? "—"}</option>
+        <option value="">{placeholder ?? "-"}</option>
         {options.map((o) => (
           <option key={o} value={o}>
             {o}

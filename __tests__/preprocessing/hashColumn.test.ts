@@ -22,7 +22,7 @@ describe("hash-column", () => {
     ]);
   });
 
-  it("nulls stay null — never hashed", async () => {
+  it("nulls stay null, never hashed", async () => {
     const df = dfFromRecords([{ id: 1, email: "a@x.com" }, { id: 2, email: null }]);
     const { result } = await t.fitAsync!(df, { columns: ["email"] });
     const emails = result.df.columns.find((c) => c.name === "email")!.values;
@@ -61,7 +61,7 @@ describe("hash-column", () => {
     expect(t.validateParams!({ columns: ["email"] })).toBeNull();
   });
 
-  it("is registered as mainThreadOnly — the synchronous transform() is a deliberate no-op stub", () => {
+  it("is registered as mainThreadOnly. The synchronous transform() is a deliberate no-op stub", () => {
     expect(t.mainThreadOnly).toBe(true);
     const df = dfFromRecords([{ id: 1, email: "a@x.com" }]);
     const state = t.fit(df, { columns: ["email"] });

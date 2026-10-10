@@ -71,7 +71,7 @@ describe("lib/pipelines/adapters/readModelAdapter.ts", () => {
   });
 });
 
-describe("tfFineTuneCodeGenerator.ts — saved model metadata", () => {
+describe("tfFineTuneCodeGenerator.ts, saved model metadata", () => {
   const base = { ...artifact, modelName: "base" };
   const dataset = { headers: ["a", "b", "y"], rows: [[1, 2, "x"]] };
 

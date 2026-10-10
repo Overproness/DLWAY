@@ -73,7 +73,7 @@ export const evaluateModelAdapter: OperationAdapter<EvaluateModelAdapterConfig> 
     const hash = modelAsset.metadata?.hash as string | undefined;
     if (!hash) return fail(`Model "${modelAsset.name}" wasn't trained by a pipeline, so it has no stored copy this step can load.`);
     const artifact = await loadModelArtifact(config.projectId, hash);
-    if (!artifact) return fail(`The stored copy of model "${modelAsset.name}" is missing or damaged — train it again.`);
+    if (!artifact) return fail(`The stored copy of model "${modelAsset.name}" is missing or damaged, train it again.`);
 
     // A model that reads images is fed from the manifest's `media_ref` column; any other from the columns it was trained on.
     const images = modelReadsImages(artifact);
@@ -84,7 +84,7 @@ export const evaluateModelAdapter: OperationAdapter<EvaluateModelAdapterConfig> 
     if (!resolved.ok) return fail(resolved.message);
     const { head } = resolved;
     const targetColumn = head.targetColumn;
-    if (!targetColumn) return fail(`Model "${modelAsset.name}" doesn't record what it predicts — set the target column in this step's settings.`);
+    if (!targetColumn) return fail(`Model "${modelAsset.name}" doesn't record what it predicts, set the target column in this step's settings.`);
     const taskType = head.taskType;
     const classNames = head.classNames;
     const isRegression = taskType === "regression";
@@ -102,14 +102,14 @@ export const evaluateModelAdapter: OperationAdapter<EvaluateModelAdapterConfig> 
     if (df.rowCount > ML_MAX_ROWS) return fail(`The data has ${df.rowCount.toLocaleString()} rows; evaluating in the browser is limited to ${ML_MAX_ROWS.toLocaleString()}.`);
 
     const splitColumn = columnOf(df, "split");
-    if (!splitColumn) return fail('The data has no "split" column — connect this step to a Split Dataset step.');
+    if (!splitColumn) return fail('The data has no "split" column, connect this step to a Split Dataset step.');
     const target = columnOf(df, targetColumn);
     if (!target) return fail(`The data has no "${targetColumn}" column, which model "${modelAsset.name}" was trained to predict.`);
     const featureColumns = (featureNames ?? []).map((name) => columnOf(df, name));
     const missingFeatures = (featureNames ?? []).filter((_, i) => !featureColumns[i]);
     if (missingFeatures.length > 0) return fail(`The data is missing the model's feature column(s): ${missingFeatures.join(", ")}.`);
     const mediaColumn = images ? columnOf(df, "media_ref") : undefined;
-    if (images && !mediaColumn) return fail('The model reads images, but the data has no "media_ref" column — connect it to a dataset of images (a manifest with one row per image).');
+    if (images && !mediaColumn) return fail('The model reads images, but the data has no "media_ref" column, connect it to a dataset of images (a manifest with one row per image).');
 
     let excludedMissingTarget = 0;
     let excludedUnknownLabel = 0;
@@ -182,7 +182,7 @@ export const evaluateModelAdapter: OperationAdapter<EvaluateModelAdapterConfig> 
     const evaluation = upsertStepAsset(
       {
         type: "evaluationRun",
-        name: `${modelAsset.name}${head.multi ? ` [${head.name}]` : ""} — ${config.partition} evaluation`,
+        name: `${modelAsset.name}${head.multi ? ` [${head.name}]` : ""}: ${config.partition} evaluation`,
         status: "ready",
         module: "modelBuilder",
         inputs: inputAssetIds,

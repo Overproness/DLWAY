@@ -55,7 +55,7 @@ export const validateDatasetAdapter: OperationAdapter<ValidateDatasetAdapterConf
     }
     const c = parsed.data;
     if (!c.useDatasetConstraints && c.requiredColumns.length === 0 && c.minRows === undefined && c.extraConstraints.length === 0) {
-      return { ok: false, issues: [{ severity: "error", message: "This step has nothing to check — turn on the dataset's constraints or add a rule." }] };
+      return { ok: false, issues: [{ severity: "error", message: "This step has nothing to check, turn on the dataset's constraints or add a rule." }] };
     }
     return { ok: true, issues: [] };
   },
@@ -87,7 +87,7 @@ export const validateDatasetAdapter: OperationAdapter<ValidateDatasetAdapterConf
     const report = upsertStepAsset(
       {
         type: "validationReport",
-        name: `Validation — ${getAsset(ctx.inputs.data.assetId ?? "", config.projectId)?.name ?? "dataset"} ${outcome.passed ? "passed" : "failed"}`,
+        name: `Validation: ${getAsset(ctx.inputs.data.assetId ?? "", config.projectId)?.name ?? "dataset"} ${outcome.passed ? "passed" : "failed"}`,
         status: "ready",
         module: "dataHub",
         inputs: [version.id].filter((id) => !!getAsset(id, config.projectId)),
@@ -121,7 +121,7 @@ export const validateDatasetAdapter: OperationAdapter<ValidateDatasetAdapterConf
 
     if (!outcome.passed && config.onViolation === "fail") {
       // The report is kept as evidence, but the step fails so nothing downstream runs on this data.
-      return { ok: false, outputs: {}, diagnostics: [summary], reason: `Validation failed — ${summary}` };
+      return { ok: false, outputs: {}, diagnostics: [summary], reason: `Validation failed: ${summary}` };
     }
     return { ok: true, outputs, diagnostics: [summary], warnings: outcome.passed ? undefined : [summary] };
   },

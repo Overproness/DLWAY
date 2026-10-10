@@ -129,7 +129,7 @@ export function Dock({ state, onChange, status, running, onStop, onPrompt, probl
         <button
           type="button"
           onClick={() => onChange({ ...state, open: true, tab: "output" })}
-          title={`${status.text} — show the output`}
+          title={`${status.text}, show the output`}
           className="flex min-w-0 flex-1 items-center gap-2 self-stretch text-left font-mono text-[11.5px] text-muted-foreground transition-colors hover:text-foreground"
         >
           {status.tone === "busy" && <Loader2 aria-hidden className="h-3 w-3 shrink-0 animate-spin text-primary" />}

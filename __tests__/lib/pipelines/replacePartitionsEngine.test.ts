@@ -119,7 +119,7 @@ describe("data.replacePartitions in the engine", () => {
     const version = env.useDatasetStore.getState().versions[published.versionId!];
     expect(version.stats).toMatchObject({ rowCount: 940_000, columnCount: 2 });
     expect(await env.useDatasetStore.getState().getAsset(version.treeId, version.primaryAssetPath!)).toMatchObject({ formatId: "parquet" });
-    expect(out.note).toMatch(/^3 partitions replaced \(90,000 rows out\), 1 added — 30,000 rows in; the table now has 940,000 rows \(v\d+\)\. \(merged in the engine, the table being too big to hold as rows\)$/);
+    expect(out.note).toMatch(/^3 partitions replaced \(90,000 rows out\), 1 added(?:, |: |\. | - )30,000 rows in; the table now has 940,000 rows \(v\d+\)\. \(merged in the engine, the table being too big to hold as rows\)$/);
     expect(env.projectStore.getAsset(published.versionId!, "proj-1")?.inputs).toEqual(expect.arrayContaining([batch.versionId!, existing.id]));
     expect(replacer.cleanups).toBe(1);
   });
@@ -144,7 +144,7 @@ describe("data.replacePartitions in the engine", () => {
     const out = await env.replacePartitionsAdapter.execute(ctx);
     expect(out.ok, out.reason).toBe(true);
     expect(out.outputs.output.versionId).toBe(existing.id);
-    expect(out.note).toMatch(/^Nothing to change — 2 partitions already held exactly these rows \(5,000 rows, v\d+\)\.$/);
+    expect(out.note).toMatch(/^Nothing to change(?:, |: |\. | - )2 partitions already held exactly these rows \(5,000 rows, v\d+\)\.$/);
     expect(env.useDatasetStore.getState().datasets[destination.datasetId].versionCount).toBe(2);
   });
 

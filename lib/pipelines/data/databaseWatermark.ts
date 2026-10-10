@@ -82,7 +82,7 @@ export function maxWatermark(records: Record<string, unknown>[], column: string)
       skipped += 1;
       continue;
     }
-    if (typeof value !== "number" && typeof value !== "string") return { ok: false, message: `The column “${column}” holds values that can't mark a position — use a date, a timestamp or a number.` };
+    if (typeof value !== "number" && typeof value !== "string") return { ok: false, message: `The column “${column}” holds values that can't mark a position, use a date, a timestamp or a number.` };
     best = laterWatermark(best, value);
   }
   return { ok: true, value: best, skipped };

@@ -111,7 +111,7 @@ describe("data.runSql", () => {
     expect(published.kind).toBe("Dataset");
     expect(published.label).toBe("2 rows · 2 columns");
     expect(env.useDatasetStore.getState().datasets[published.assetId!].name).toBe("orders (query)");
-    expect(out.note).toMatch(/^The query returned 2 rows × 2 columns from data, other — published as v\d+\.$/);
+    expect(out.note).toMatch(/^The query returned 2 rows × 2 columns from data, other(?:, |: |\. | - )published as v\d+\.$/);
     // The version is a Parquet file, recorded like any other: its columns, its rows, its bytes.
     const version = env.useDatasetStore.getState().versions[published.versionId!];
     expect(version.stats).toMatchObject({ rowCount: 2, columnCount: 2, totalBytes: PARQUET_BYTES.length });
@@ -174,7 +174,7 @@ describe("data.runSql", () => {
     expect(engine.statements.at(-1)).toBe('DROP VIEW IF EXISTS "data"');
   });
 
-  it("fails rather than clip a result over the limit, and rather than publish nothing — before a dataset is made or a file written", async () => {
+  it("fails rather than clip a result over the limit, and rather than publish nothing, before a dataset is made or a file written", async () => {
     const env = await freshEnv();
     const data = await addDataset(env, "orders");
     const datasetsBefore = Object.keys(env.useDatasetStore.getState().datasets).length;

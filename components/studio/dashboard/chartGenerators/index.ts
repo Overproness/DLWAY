@@ -52,6 +52,9 @@ import { choropleth } from "./choropleth";
 // (true geographic renders need bundled boundary/topology data; see _stubs.ts)
 import * as stubs from "./_stubs";
 
+// A count plot is plain bars of row counts; split by a second field it becomes side-by-side bars.
+const countPlot: ChartGenerator = (data, raw, cfg) => (cfg.measureKeys.length > 1 ? clusteredColumn(data, raw, cfg) : column(data, raw, cfg));
+
 const generatorMap: Record<string, ChartGenerator> = {
   "line": line,
   "column": column,
@@ -75,6 +78,7 @@ const generatorMap: Record<string, ChartGenerator> = {
   "scatter": scatter,
   "scatter-plot": scatter,
   "histogram": histogram,
+  "count-plot": countPlot,
   "boxplot": boxplot,
   "violin": violin,
   "packed-bubble": packedBubble,

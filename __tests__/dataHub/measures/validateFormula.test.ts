@@ -28,7 +28,7 @@ function validate(text: string) {
   return validateFormula(parsed.node, tables);
 }
 
-describe("validateFormula — real, resolvable formulas", () => {
+describe("validateFormula, real, resolvable formulas", () => {
   it("accepts a plain aggregate over a real numeric column", () => {
     expect(validate("SUM(orders.amount)")).toEqual({ ok: true });
     expect(validate("AVG(orders.amount)")).toEqual({ ok: true });
@@ -60,7 +60,7 @@ describe("validateFormula — real, resolvable formulas", () => {
   });
 });
 
-describe("validateFormula — unresolvable references", () => {
+describe("validateFormula, unresolvable references", () => {
   it("rejects a table that doesn't exist on the canvas", () => {
     const r = validate("SUM(invoices.total)");
     expect(r.ok).toBe(false);
@@ -81,7 +81,7 @@ describe("validateFormula — unresolvable references", () => {
   });
 });
 
-describe("validateFormula — type checks", () => {
+describe("validateFormula, type checks", () => {
   it("rejects SUM/AVG over a non-numeric column", () => {
     const r1 = validate("SUM(orders.status)");
     expect(r1.ok).toBe(false);
@@ -107,7 +107,7 @@ describe("validateFormula — type checks", () => {
   });
 });
 
-describe("validateFormula — structural checks beyond pure parsing", () => {
+describe("validateFormula, structural checks beyond pure parsing", () => {
   it("rejects division by a literal zero", () => {
     const r = validate("SUM(orders.amount) / 0");
     expect(r.ok).toBe(false);

@@ -100,10 +100,10 @@ export const runSqlAdapter: OperationAdapter<RunSqlAdapterConfig> = {
         rowCount = await countQueryRows(engine, config.sql);
       } catch (err) {
         const detail = err instanceof Error ? err.message : String(err);
-        return fail(`The query failed: ${detail}${/does not exist|not found|catalog/i.test(detail) ? ` — the tables it can read are ${connected.join(", ")}${connected.length < SQL_TABLES.length ? " (connect a dataset to \"other\" or \"third\" to use more)" : ""}` : ""}`);
+        return fail(`The query failed: ${detail}${/does not exist|not found|catalog/i.test(detail) ? `, the tables it can read are ${connected.join(", ")}${connected.length < SQL_TABLES.length ? " (connect a dataset to \"other\" or \"third\" to use more)" : ""}` : ""}`);
       }
       if (rowCount > maxRows) return fail(`The query returns ${rowCount.toLocaleString()} rows, more than the limit of ${maxRows.toLocaleString()}, so it was not published (a partial table would look complete). Narrow it, or raise the row limit (up to ${MAX_SQL_ROWS.toLocaleString()}).`);
-      if (rowCount === 0) return fail("The query returned no rows. Nothing was published — check its WHERE and JOIN conditions.");
+      if (rowCount === 0) return fail("The query returned no rows. Nothing was published, check its WHERE and JOIN conditions.");
 
       let datasetId: string;
       try {
@@ -134,7 +134,7 @@ export const runSqlAdapter: OperationAdapter<RunSqlAdapterConfig> = {
         commit: { runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId },
         maxRows,
       });
-      if (!published.ok) return fail(published.reason === "empty" ? "The query returned no rows. Nothing was published — check its WHERE and JOIN conditions." : `The query returns more than ${maxRows.toLocaleString()} rows, so it was not published.`);
+      if (!published.ok) return fail(published.reason === "empty" ? "The query returned no rows. Nothing was published, check its WHERE and JOIN conditions." : `The query returns more than ${maxRows.toLocaleString()} rows, so it was not published.`);
       const { version } = published;
       const output: ArtifactReference = {
         kind: "Dataset",
@@ -145,7 +145,7 @@ export const runSqlAdapter: OperationAdapter<RunSqlAdapterConfig> = {
         completeness: "full",
         label: `${published.rowCount} rows · ${published.columns.length} columns`,
       };
-      const note = `The query returned ${published.rowCount.toLocaleString()} rows × ${published.columns.length} columns from ${connected.join(", ")} — published as v${version.versionNumber}.`;
+      const note = `The query returned ${published.rowCount.toLocaleString()} rows × ${published.columns.length} columns from ${connected.join(", ")}, published as v${version.versionNumber}.`;
       return { ok: true, outputs: { output }, diagnostics: [note], note };
     } finally {
       for (const view of views) await engine.query(`DROP VIEW IF EXISTS ${quoteIdent(view)}`).catch(() => {});

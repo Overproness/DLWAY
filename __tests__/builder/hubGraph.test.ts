@@ -124,7 +124,7 @@ describe("what is wrong with a graph of the blocks", () => {
 describe("the script a graph is written as", () => {
   const data = dataset();
 
-  it("is the script the Fine-Tune form writes for the same settings — one path, not two", () => {
+  it("is the script the Fine-Tune form writes for the same settings, one path, not two", () => {
     const fromGraph = hubScriptFromGraph(hubGraphFromSettings(settings), run, data, { modelType: "distilbert" });
     expect(fromGraph.ok).toBe(true);
     const direct = generateHFFineTuneScript(

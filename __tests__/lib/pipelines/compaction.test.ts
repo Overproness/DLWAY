@@ -63,7 +63,7 @@ describe("datasetStore.removeVersions", () => {
     uninstallOpfsShim();
   });
 
-  it("removes the versions asked for — their rows, file lists, graph entries and bytes — and nothing else", async () => {
+  it("removes the versions asked for, their rows, file lists, graph entries and bytes, and nothing else", async () => {
     const env = await freshEnv();
     const { dataset, added } = await tableWith(env, 4); // v2..v5 (v1 is the empty first version)
     const [v2, v3, v4, v5] = added;
@@ -241,7 +241,7 @@ describe("planning a compaction", () => {
     expect(reasonsOf(plan, trainedOn)).toEqual(["used by the model artifact “churn-net”"]);
     expect(reasonsOf(plan, scoredOn)).toEqual(["used by the evaluation run “churn eval”"]);
     expect(reasonsOf(plan, dashboardPin)).toEqual(["pinned by the dashboard"]);
-    expect(reasonsOf(plan, derivedFrom)).toEqual(["used by the dataset version “summary — v2”"]);
+    expect(reasonsOf(plan, derivedFrom)).toEqual(["used by the dataset version “summary, v2”"]);
     expect(plan.removable.map((v) => v.versionNumber).sort()).toEqual([1, 6, 7].sort()); // v1 (empty), and v6/v7 that nothing needs
   });
 

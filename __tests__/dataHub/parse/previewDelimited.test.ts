@@ -75,7 +75,7 @@ describe("lib/dataHub/parse/previewDelimited.ts", () => {
     expect(result.rows).toEqual([[1, "x,y"]]);
   });
 
-  it("quoteChar: null disables quote-handling — a literal \" stays in the cell verbatim", () => {
+  it("quoteChar: null disables quote-handling, a literal \" stays in the cell verbatim", () => {
     const text = 'a\n"x"\n';
     const result = previewDelimited(text, { delimiter: ",", hasHeaderRow: true, inferTypes: false, quoteChar: null });
     expect(result.rows).toEqual([['"x"']]);

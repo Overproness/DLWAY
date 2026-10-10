@@ -31,6 +31,48 @@ const ROW_LEVEL_CHART_TYPES = new Set([
 const NO_DIMENSION_CHART_TYPES = new Set(["card", "kpi", "gauge"]);
 export const ROW_LEVEL_SAMPLE_SIZE = 5000;
 
+/** The one value a count plot draws: how many rows each category has. */
+export const COUNT_PLOT_MEASURE = "Count";
+const COUNT_PLOT_MAX_CATEGORIES = 200;
+const COUNT_PLOT_MAX_SPLITS = 10;
+
+const countLabel = (value: unknown): string => {
+  const text = value === null || value === undefined ? "" : String(value).trim();
+  return text === "" ? "(missing)" : text;
+};
+
+/** Rows per category, largest first. With a `splitKey`, each category gets one count per value of
+ *  that second field (the ten most common values, like the Color shelf elsewhere), so the bars
+ *  can be drawn side by side. */
+export function countByCategory(
+  records: Record<string, unknown>[],
+  categoryKey: string,
+  splitKey?: string,
+): { chartData: { name: string; [key: string]: number | string }[]; measureKeys: string[] } {
+  const totals = new Map<string, number>();
+  const splitTotals = new Map<string, number>();
+  const cells = new Map<string, Map<string, number>>();
+  for (const row of records) {
+    const category = countLabel(row[categoryKey]);
+    totals.set(category, (totals.get(category) ?? 0) + 1);
+    if (!splitKey) continue;
+    const split = countLabel(row[splitKey]);
+    splitTotals.set(split, (splitTotals.get(split) ?? 0) + 1);
+    const perSplit = cells.get(category) ?? new Map<string, number>();
+    perSplit.set(split, (perSplit.get(split) ?? 0) + 1);
+    cells.set(category, perSplit);
+  }
+  const categories = [...totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, COUNT_PLOT_MAX_CATEGORIES);
+  if (!splitKey) {
+    return { chartData: categories.map(([name, count]) => ({ name, [COUNT_PLOT_MEASURE]: count })), measureKeys: [COUNT_PLOT_MEASURE] };
+  }
+  const splits = [...splitTotals.entries()].sort((a, b) => b[1] - a[1]).slice(0, COUNT_PLOT_MAX_SPLITS).map(([name]) => name);
+  return {
+    chartData: categories.map(([name]) => ({ name, ...Object.fromEntries(splits.map((split) => [split, cells.get(name)?.get(split) ?? 0])) })),
+    measureKeys: splits,
+  };
+}
+
 // Resolves any shelf field bound to a list-kind parameter (Field.paramId) to that parameter's
 // current value before data is read — a "Measure" parameter listing Sales/Profit/Quantity lets
 // the user swap which column drives a chart without re-dragging fields. Applied once, at the
@@ -148,6 +190,22 @@ export function computeWidgetChartData(rawWidget: DashboardWidget, ctx: WidgetCh
   ];
   const measureFields = measureFieldObjs.map((f) => f.id);
   const aggFor = (id: string): AggFn => measureFieldObjs.find((f) => f.id === id)?.agg ?? "sum";
+
+  // A count plot needs no measure: it counts the rows in each category of the Columns dimension.
+  if (widget.chartType === "count-plot") {
+    const dataset = widget.datasetId ? datasetCache[widget.datasetId] : null;
+    if (!groupByField || !dataset) return { chartData: [], measureKeys: [], hasConfig: false };
+    const rows = applyRowFilters(
+      augmentRecordsWithCalculatedFields(dataset.records, calculatedFields.filter((cf) => cf.datasetId === widget.datasetId)),
+      [
+        ...effectiveConditionsFor(widget),
+        ...drillPath.slice(0, activeLevel).map((value, i): FilterCondition => ({ id: `__drilldown_${i}__`, field: hierarchyDims[i].id, fieldType: "dimension", op: "in", values: [value], scope: "visual" })),
+      ],
+    );
+    const splitField = widget.shelves.color[0];
+    const counted = countByCategory(rows, groupByField, splitField?.type === "dimension" ? splitField.id : undefined);
+    return { ...counted, chartData: applyTopNFilters(counted.chartData, effectiveConditionsFor(widget)), hasConfig: true };
+  }
 
   if (measureFields.length === 0) {
     return { chartData: [], measureKeys: measureFields, hasConfig: false };

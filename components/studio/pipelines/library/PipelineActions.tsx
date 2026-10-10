@@ -122,7 +122,7 @@ export function CleanUpHistoryButton({ projectId, onChanged }: CleanUpHistoryPro
   const cleanUp = async () => {
     const { pruneRunHistory } = await import("@/lib/pipelines/runs/store");
     const removed = await pruneRunHistory(projectId, { keepPerPipeline: keep });
-    toast.success(removed === 0 ? `Nothing to remove — every pipeline has ${keep} runs or fewer.` : `Removed ${removed} old run${removed === 1 ? "" : "s"}.`);
+    toast.success(removed === 0 ? `Nothing to remove, every pipeline has ${keep} runs or fewer.` : `Removed ${removed} old run${removed === 1 ? "" : "s"}.`);
     onChanged();
   };
 

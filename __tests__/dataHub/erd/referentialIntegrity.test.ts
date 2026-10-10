@@ -54,14 +54,14 @@ describe("checkReferentialIntegrity", () => {
     expect(result.orphanCount).toBe(0);
   });
 
-  it("never runs a reverse check for one-to-many — a 'one' row with nothing referencing it is expected, not broken", async () => {
+  it("never runs a reverse check for one-to-many, a 'one' row with nothing referencing it is expected, not broken", async () => {
     const engine = makeEngine([[0]]);
     const result = await checkReferentialIntegrity(engine, "customers_t", "orders_t", oneToMany);
     expect(engine.query).toHaveBeenCalledTimes(1); // only the forward direction, ever
     expect(result.reverseOrphanCount).toBeNull();
   });
 
-  it("skips many-to-many entirely — no FK direction to check, and no query issued", async () => {
+  it("skips many-to-many entirely, no FK direction to check, and no query issued", async () => {
     const engine = makeEngine([[999]]); // would be wrong if this ever got read
     const rel: Relationship = { ...oneToMany, cardinality: "many-to-many" };
     const result = await checkReferentialIntegrity(engine, "customers_t", "orders_t", rel);
@@ -69,7 +69,7 @@ describe("checkReferentialIntegrity", () => {
     expect(result).toEqual({ relationshipId: "r1", orphanCount: null, reverseOrphanCount: null });
   });
 
-  describe("one-to-one — a genuine bidirectional check", () => {
+  describe("one-to-one, a genuine bidirectional check", () => {
     it("checks the forward direction (right not in left) the same as one-to-many", async () => {
       const engine = makeEngine([[2]], [[0]]);
       const rel: Relationship = { ...oneToMany, cardinality: "one-to-one" };

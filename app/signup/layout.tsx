@@ -3,9 +3,9 @@ import { pageMetadata } from "@/lib/seo";
 
 // The page itself is a client component, which cannot export metadata; this layout carries it.
 export const metadata = pageMetadata({
-  title: "Create Your Free Account",
+  title: "Create Your Account",
   description:
-    "Create a free DLWAY account and start building machine learning projects in your browser. No credit card and nothing to install.",
+    "Create a DLWAY account and start building machine learning projects in your browser. Nothing to install.",
   path: "/signup",
 });
 

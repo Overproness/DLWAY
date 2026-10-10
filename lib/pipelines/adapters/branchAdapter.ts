@@ -91,7 +91,7 @@ export const branchAdapter: OperationAdapter<BranchAdapterConfig> = {
     const { condition } = ctx.config;
     const fail = (reason: string): ExecuteResult => ({ ok: false, outputs: {}, diagnostics: [], reason });
     const value = ctx.inputs.value;
-    if (!value) return fail('The branch has nothing to route — connect the step whose result should continue to its "route" input.');
+    if (!value) return fail('The branch has nothing to route, connect the step whose result should continue to its "route" input.');
     const subject = ctx.inputs.check ?? value;
 
     let takeThen: boolean;
@@ -117,7 +117,7 @@ export const branchAdapter: OperationAdapter<BranchAdapterConfig> = {
     }
 
     const port = takeThen ? "then" : "else";
-    const note = `Took the "${port}" path — ${why}`;
+    const note = `Took the "${port}" path: ${why}`;
     return { ok: true, outputs: { [port]: value }, diagnostics: [note], note };
   },
 };

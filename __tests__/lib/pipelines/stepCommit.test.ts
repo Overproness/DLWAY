@@ -157,7 +157,7 @@ describe("through a run", () => {
     return { behaviour, run, stop };
   }
 
-  it("confirms what a step registered once the step's outcome is recorded — exactly one copy per run", async () => {
+  it("confirms what a step registered once the step's outcome is recorded, exactly one copy per run", async () => {
     const env = await freshEnv();
     const s = await setup(env);
     try {

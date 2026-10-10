@@ -111,10 +111,10 @@ const DELIMITERS: { value: string; label: string }[] = [
 ];
 
 const SOURCES: { id: AddDataSource | "database" | "huggingface" | "cloud"; label: string; glyph: string; description: string; disabled?: string }[] = [
-  { id: "computer", label: "My computer", glyph: "⌁", description: "files or whole folders — zip / tar auto-extracted, .dlway bundles imported whole" },
+  { id: "computer", label: "My computer", glyph: "⌁", description: "files or whole folders, zip / tar auto-extracted, .dlway bundles imported whole" },
   { id: "url", label: "From URL", glyph: "⌗", description: "a direct link to a file on a CORS-friendly host" },
-  { id: "kaggle", label: "Kaggle", glyph: "K", description: "search or paste a dataset — pulled through the Kaggle API" },
-  { id: "huggingface", label: "Hugging Face", glyph: "HF", description: "Hub datasets — download Parquet or query it in place" },
+  { id: "kaggle", label: "Kaggle", glyph: "K", description: "search or paste a dataset, pulled through the Kaggle API" },
+  { id: "huggingface", label: "Hugging Face", glyph: "HF", description: "Hub datasets, download Parquet or query it in place" },
   { id: "cloud", label: "S3 / GCS / Azure", glyph: "☁", description: "object storage buckets", disabled: "Cloud bucket import isn't available yet" },
   { id: "database", label: "Database", glyph: "⛁", description: "Postgres, Snowflake, BigQuery… tables become datasets" },
   { id: "paste", label: "Paste table", glyph: "⎘", description: "CSV or TSV text copied from anywhere" },
@@ -269,7 +269,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
             .catch(() => {})));
         }
       } else {
-        updateRow(key, { status: "error", errorMessage: "Import failed — the Jobs screen has the details." });
+        updateRow(key, { status: "error", errorMessage: "Import failed, the Jobs screen has the details." });
       }
     },
     [addFile],
@@ -287,7 +287,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
           updateRow(key, { status: "done", datasetId: imported.datasetIds[0] });
           setCreatedDatasets((prev) => [...prev, ...imported.datasetIds.map((id, i) => ({ id, name: imported.names[i] }))]);
         } else {
-          updateRow(key, { status: "error", errorMessage: "The bundle couldn't be imported — the Jobs screen has the details." });
+          updateRow(key, { status: "error", errorMessage: "The bundle couldn't be imported. The Jobs screen has the details." });
         }
         return;
       }
@@ -328,7 +328,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
         setCreatedDatasets((prev) => [...prev, { id: result.datasetId, name: root }]);
         setFolderDatasetId(result.datasetId);
       } else {
-        updateRow(key, { status: "error", errorMessage: "Adding the folder failed — the Jobs screen has the details." });
+        updateRow(key, { status: "error", errorMessage: "Adding the folder failed. The Jobs screen has the details." });
       }
     },
     [addFolderDataset],
@@ -400,7 +400,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
     } catch (err) {
       setUrlError(
         err instanceof TypeError
-          ? "The browser couldn't fetch that link — usually the host doesn't allow cross-origin downloads. Raw-file hosts like raw.githubusercontent.com work; for others, download the file and drop it here."
+          ? "The browser couldn't fetch that link, usually the host doesn't allow cross-origin downloads. Raw-file hosts like raw.githubusercontent.com work; for others, download the file and drop it here."
           : err instanceof Error
             ? err.message
             : String(err),
@@ -514,7 +514,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
     {
       n: 3,
       label: "Structure",
-      sub: folderDatasetId || folderIngestPaths ? (topDetection ? <>will open — {topDetection.templateName} detected ({Math.round(topDetection.confidence * 100)}%)</> : "folder — map roles by hand") : step > 2 ? "skipped — flat files" : "if a complex layout is detected",
+      sub: folderDatasetId || folderIngestPaths ? (topDetection ? <>will open: {topDetection.templateName} detected ({Math.round(topDetection.confidence * 100)}%)</> : "folder, map roles by hand") : step > 2 ? "skipped, flat files" : "if a complex layout is detected",
       accent: !!topDetection && step <= 2,
       skipped: !folderIngestPaths && step > 2,
     },
@@ -541,9 +541,9 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
         ? "nothing added yet"
         : pendingRow && preview
           ? `${preview.sampledDataRowCount.toLocaleString()}+ rows sampled · ${preview.headers.length} columns · ${preview.rowErrors.length} parse error${preview.rowErrors.length === 1 ? "" : "s"} in the preview`
-          : `${uploadRows.length} item${uploadRows.length === 1 ? "" : "s"} · ${formatBytes(totalBytes)} · ${readyCount} ready${uploadingCount > 0 ? " — you can continue while the rest finish" : ""}`
+          : `${uploadRows.length} item${uploadRows.length === 1 ? "" : "s"} · ${formatBytes(totalBytes)} · ${readyCount} ready${uploadingCount > 0 ? ", you can continue while the rest finish" : ""}`
       : step === 3
-        ? "the structure manager opens on top — close it to come back here"
+        ? "the structure manager opens on top, close it to come back here"
         : step === 4
           ? `${createdDatasets.length} dataset${createdDatasets.length === 1 ? "" : "s"} in the library`
           : "or drop files anywhere on this page";
@@ -578,7 +578,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
         }}
       />
 
-      <HubTopBar size="xl" crumbs={[{ label: "DataHub", onClick: onClose }, { label: "Add data", strong: true }]} onClose={onClose} closeTitle="Close — imports already started keep running">
+      <HubTopBar size="xl" crumbs={[{ label: "DataHub", onClick: onClose }, { label: "Add data", strong: true }]} onClose={onClose} closeTitle="Close this screen. Imports already started keep running while this tab stays open.">
         <Spacer />
         {source === "huggingface" && hfUser ? (
           <span className="flex items-center gap-[7px] rounded-full border border-border px-3 py-1 text-[11.5px] text-muted-foreground">
@@ -591,7 +591,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
             Kaggle · connected as <span className="font-semibold text-foreground/90">@{kaggleUser}</span>
           </span>
         ) : (
-          <span className="text-[12.5px] text-muted-foreground">imports keep running if you close</span>
+          <span className="text-[12.5px] text-muted-foreground">you can leave this screen, but keep this tab open until imports finish</span>
         )}
       </HubTopBar>
 
@@ -647,7 +647,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
               <>
                 <div className="flex flex-col gap-2">
                   <h2 className="font-display text-[26px] font-semibold tracking-[-0.01em]">Where is your data?</h2>
-                  <span className="text-[13px] text-muted-foreground">Everything you add becomes a versioned dataset in the library — or drop files anywhere on this page.</span>
+                  <span className="text-[13px] text-muted-foreground">Everything you add becomes a versioned dataset in the library, or drop files anywhere on this page.</span>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   {SOURCES.map((s) => (
@@ -694,7 +694,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
                           updateRow(key, { status: "done", datasetId: result.datasetId });
                           setCreatedDatasets((prev) => [...prev, { id: result.datasetId, name: input.datasetName }]);
                         } else {
-                          updateRow(key, { status: "error", errorMessage: "The Hugging Face import failed — the Jobs screen has the details." });
+                          updateRow(key, { status: "error", errorMessage: "The Hugging Face import failed. The Jobs screen has the details." });
                         }
                       }}
                     />
@@ -825,7 +825,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
                       <div className="flex items-center gap-[9px] bg-primary/[0.05] px-[18px] py-[11px]">
                         <span className="text-[13px] text-primary">◈</span>
                         <span className="text-[12.5px] text-foreground/85">
-                          Looks like <span className="font-semibold text-primary">{topDetection.templateName}</span> — {topDetection.reason}. The structure step opens pre-configured.
+                          Looks like <span className="font-semibold text-primary">{topDetection.templateName}</span>: {topDetection.reason}. The structure step opens pre-configured.
                         </span>
                       </div>
                     )}
@@ -864,7 +864,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
                       <SectionLabel>Parse options</SectionLabel>
                       <span className="font-mono text-xs text-muted-foreground">{soleFileRow.name}</span>
                       <Spacer />
-                      <span className="text-[11.5px] text-muted-foreground">{soleFileRow.status === "pending-options" ? "detected — override freely before importing" : "these settings were used for the import"}</span>
+                      <span className="text-[11.5px] text-muted-foreground">{soleFileRow.status === "pending-options" ? "detected, override freely before importing" : "these settings were used for the import"}</span>
                       <HubButton variant="outline" size="sm" onClick={resetToDetected} disabled={soleFileRow.status !== "pending-options"}>
                         Reset to detected
                       </HubButton>
@@ -940,7 +940,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
                           {preview.rowErrors.length > 0 && (
                             <button type="button" onClick={() => setShowOnlyErrors((v) => !v)} className="flex items-center gap-1.5 text-[11.5px] text-hub-danger">
                               <span className="h-1.5 w-1.5 rounded-full bg-hub-danger" />
-                              {preview.rowErrors.length} row{preview.rowErrors.length === 1 ? "" : "s"} can&apos;t parse —{" "}
+                              {preview.rowErrors.length} row{preview.rowErrors.length === 1 ? "" : "s"} can&apos;t parse:{" "}
                               <span className="border-b border-hub-danger/50">{showOnlyErrors ? "show all rows" : "show only errors"}</span>
                             </button>
                           )}
@@ -969,7 +969,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
                                 <span className="px-3 py-[5px] font-mono text-[11px] text-muted-foreground/70">{ri + (parseHasHeaderRow ? 2 : 1)}</span>
                                 {cells.map((cell, ci) => (
                                   <span key={ci} className={cn("truncate border-l border-border/45 px-3 py-[5px] font-mono text-[11.5px]", error ? "text-hub-danger" : ci === 0 ? "text-foreground/90" : "text-foreground/70")}>
-                                    {cell === undefined ? "—" : String(cell)}
+                                    {cell === undefined ? "-" : String(cell)}
                                   </span>
                                 ))}
                               </div>
@@ -977,9 +977,9 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
                           })}
                           {preview.rowErrors[0] && (
                             <div className="flex items-center gap-[9px] bg-hub-danger/[0.07] px-3.5 py-[9px]">
-                              <span className="text-xs text-hub-danger">⚠</span>
+                              <span className="text-xs text-hub-danger">!</span>
                               <span className="text-xs text-foreground/85">
-                                <span className="font-mono text-[11px] font-semibold">row {preview.rowErrors[0].rowIndex + (parseHasHeaderRow ? 2 : 1)}</span> — {preview.rowErrors[0].actualColumns} columns, expected {preview.rowErrors[0].expectedColumns} · usually the delimiter or an unescaped quote
+                                <span className="font-mono text-[11px] font-semibold">row {preview.rowErrors[0].rowIndex + (parseHasHeaderRow ? 2 : 1)}</span>: {preview.rowErrors[0].actualColumns} columns, expected {preview.rowErrors[0].expectedColumns} · usually the delimiter or an unescaped quote
                               </span>
                             </div>
                           )}
@@ -995,7 +995,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
               <>
                 <div className="flex flex-col gap-2">
                   <h2 className="font-display text-[26px] font-semibold tracking-[-0.01em]">Structure</h2>
-                  <span className="text-[13px] text-muted-foreground">Give the folder&apos;s files roles — images, labels, splits — so training can read it.</span>
+                  <span className="text-[13px] text-muted-foreground">Give the folder&apos;s files roles, images, labels, splits, so training can read it.</span>
                 </div>
                 {topDetection ? (
                   <Panel tone="accent" className="flex flex-col gap-3 p-4">
@@ -1014,9 +1014,9 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
                     </div>
                   </Panel>
                 ) : (
-                  <Panel className="p-4 text-[12.5px] text-muted-foreground">No known layout (COCO, YOLO, ImageFolder, VOC…) was recognized — map roles by hand in the structure manager.</Panel>
+                  <Panel className="p-4 text-[12.5px] text-muted-foreground">No known layout (COCO, YOLO, ImageFolder, VOC…) was recognized, map roles by hand in the structure manager.</Panel>
                 )}
-                {!folderDatasetId && <Callout tone="neutral">The folder is still importing — the structure manager opens once it lands.</Callout>}
+                {!folderDatasetId && <Callout tone="neutral">The folder is still importing. The structure manager opens once it lands.</Callout>}
               </>
             )}
 
@@ -1024,10 +1024,10 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
               <>
                 <div className="flex flex-col gap-2">
                   <h2 className="font-display text-[26px] font-semibold tracking-[-0.01em]">Confirm</h2>
-                  <span className="text-[13px] text-muted-foreground">Everything is already imported — rename, file it into a collection, and pick where to use it.</span>
+                  <span className="text-[13px] text-muted-foreground">Everything is already imported, rename, file it into a collection, and pick where to use it.</span>
                 </div>
                 {createdDatasets.length === 0 ? (
-                  <Panel className="p-4 text-[12.5px] text-muted-foreground">{uploadingCount > 0 ? "Still importing — datasets appear here as they land." : "Nothing was imported in this session."}</Panel>
+                  <Panel className="p-4 text-[12.5px] text-muted-foreground">{uploadingCount > 0 ? "Still importing, datasets appear here as they land." : "Nothing was imported in this session."}</Panel>
                 ) : (
                   <div className="overflow-hidden rounded-[13px] border border-border bg-card/55">
                     {createdDatasets.map((d) => (

@@ -156,7 +156,7 @@ export function summarizeNode(data: OperationNodeData, connectedPorts: string[] 
     case "ml.trainModelGraph":
       return [config.modelName || nameOf(config.modelGraphAssetId) || "unknown model graph", "trains on the train partition"];
     case "ml.trainClassical":
-      return [nameOf(config.modelGraphAssetId) || "unknown model graph", `fits on train rows, scored on ${config.evaluateOn === "val" ? "validation" : "test"} rows`, "metrics only — no model kept"];
+      return [nameOf(config.modelGraphAssetId) || "unknown model graph", `fits on train rows, scored on ${config.evaluateOn === "val" ? "validation" : "test"} rows`, "metrics only, no model kept"];
     case "ml.evaluateModel":
       return [`Score on ${config.partition === "val" ? "validation" : "test"} rows`, config.head ? `output "${config.head}"` : "accuracy · F1 · confusion matrix, or MAE · RMSE · R²"];
     case "ml.batchPredict":
@@ -252,10 +252,10 @@ export function summarizeNode(data: OperationNodeData, connectedPorts: string[] 
       const language = config.runtime === "python" ? "Python" : "JavaScript";
       const origin = config.source?.origin === "project-file" ? `from ${config.source.path}` : "written here";
       const extras = (config.inputNames?.length ?? 0) + (config.outputNames?.length ?? 0);
-      return [`${language} · ${origin}`, config.trust ? "trusted" : "not trusted yet — set it in the settings", extras > 0 ? `+${config.inputNames?.length ?? 0} in · +${config.outputNames?.length ?? 0} out` : outputLine()];
+      return [`${language} · ${origin}`, config.trust ? "trusted" : "not trusted yet, set it in the settings", extras > 0 ? `+${config.inputNames?.length ?? 0} in · +${config.outputNames?.length ?? 0} out` : outputLine()];
     }
     case "ml.exportFineTuneScript":
-      return [config.hfModelId || "pick a model", `${config.task ?? "?"} · text in ${config.textColumn || "?"}`, "export — not run by DLWAY"];
+      return [config.hfModelId || "pick a model", `${config.task ?? "?"} · text in ${config.textColumn || "?"}`, "export, not run by DLWAY"];
     case "deploy.buildPackage": {
       const names: Record<string, string> = { browserDemo: "browser demo", modelFile: "model file" };
       return [config.packageName || "Package the model", (config.targets ?? []).map((t) => names[t] ?? t).join(" + ") || "nothing selected", config.smokeCheck === false ? "no smoke check" : "smoke-checked first"];

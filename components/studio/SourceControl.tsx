@@ -323,7 +323,7 @@ export function SourceControlView({ onOpenDiff, onHidePanel, openDiffPath = null
               Clone into this project
             </HubButton>
             <p className="pt-1 text-[11px] leading-snug text-muted-foreground">
-              Cloning replaces the project&apos;s files with the repository&apos;s. Private repositories need a token —{" "}
+              Cloning replaces the project&apos;s files with the repository&apos;s. Private repositories need a token:{" "}
               <button type="button" onClick={openGitSettings} className="font-medium text-primary hover:underline">
                 Settings › Source control
               </button>

@@ -76,7 +76,7 @@ function buildHistogram(values: number[], bins = 8): { bucket: string; count: nu
   return counts.map((count, i) => {
     const lo = min + i * width;
     const hi = min + (i + 1) * width;
-    return { bucket: `${formatNum(lo)}–${formatNum(hi)}`, count };
+    return { bucket: `${formatNum(lo)}-${formatNum(hi)}`, count };
   });
 }
 

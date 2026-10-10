@@ -81,7 +81,7 @@ export async function recordFineTune(input: FineTuneRecordInput, projectId = get
   const trainingRun = upsertAsset(
     {
       type: "trainingRun",
-      name: `${input.outputName} — fine-tuning`,
+      name: `${input.outputName}, fine-tuning`,
       status: outcome.error ? "failed" : "ready",
       module: "fineTune",
       inputs,
@@ -130,7 +130,7 @@ export function recordScriptExport(input: ScriptExportInput, projectId = getActi
     {
       id: `trainingRun_script_${keyOf(`${input.modelId}|${input.outputName}|${inputs[0] ?? ""}`)}`,
       type: "trainingRun",
-      name: `${input.outputName} — script`,
+      name: `${input.outputName}, script`,
       status: "ready",
       module: "fineTune",
       inputs,

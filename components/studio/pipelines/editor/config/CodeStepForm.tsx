@@ -115,11 +115,11 @@ function OfflinePython({ packages, lock, applyPythonLock }: { packages: string[]
     <div className="space-y-1 rounded-md border border-border/70 p-2">
       {kept ? (
         <p className="text-[11px] font-medium text-hub-success">
-          Kept for offline use — {state.saved.files} file{state.saved.files === 1 ? "" : "s"} ({(state.saved.bytes / (1024 * 1024)).toFixed(1)} MB) on this device{state.registered ? "" : ", but the worker that serves them is not registered in this browser"}. Python and the packages it has
+          Kept for offline use: {state.saved.files} file{state.saved.files === 1 ? "" : "s"} ({(state.saved.bytes / (1024 * 1024)).toFixed(1)} MB) on this device{state.registered ? "" : ", but the worker that serves them is not registered in this browser"}. Python and the packages it has
           used start with no network.
         </p>
       ) : (
-        <p className="text-[11px] text-muted-foreground">Not kept — Python downloads its runtime (about 10 MB) and packages on the first run of a session, so a run needs network access.</p>
+        <p className="text-[11px] text-muted-foreground">Not kept: Python downloads its runtime (about 10 MB) and packages on the first run of a session, so a run needs network access.</p>
       )}
       <div className="flex flex-wrap gap-1.5">
         <button type="button" onClick={() => void keep()} disabled={busy} className="rounded-md border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50">
@@ -135,16 +135,16 @@ function OfflinePython({ packages, lock, applyPythonLock }: { packages: string[]
         <div className="space-y-1 border-t border-border/60 pt-1.5">
           {lock && lockValid && !kept ? (
             <p className="text-[11px] font-medium text-hub-warn">
-              This step is locked to {lockFiles} file{lockFiles === 1 ? "" : "s"} that aren&rsquo;t kept on this device, so it won&rsquo;t run here yet. Keep Python for offline use (online) to fetch them — they are checked against the lock — or remove the lock.
+              This step is locked to {lockFiles} file{lockFiles === 1 ? "" : "s"} that aren&rsquo;t kept on this device, so it won&rsquo;t run here yet. Keep Python for offline use (online) to fetch them, they are checked against the lock, or remove the lock.
             </p>
           ) : lock && lockValid ? (
             <p className="text-[11px] font-medium text-hub-success">
-              Locked — {lockFiles} file{lockFiles === 1 ? "" : "s"}, each checked against its SHA-256 before every run. While this step runs, nothing outside the lock can be loaded, and it won&rsquo;t run if a file changed or is missing.
+              Locked: {lockFiles} file{lockFiles === 1 ? "" : "s"}, each checked against its SHA-256 before every run. While this step runs, nothing outside the lock can be loaded, and it won&rsquo;t run if a file changed or is missing.
             </p>
           ) : lock ? (
             <p className="text-[11px] font-medium text-destructive">This step&rsquo;s Python lock isn&rsquo;t valid, so it won&rsquo;t run. Remove it and lock again.</p>
           ) : (
-            <p className="text-[11px] text-muted-foreground">Not locked — what is kept is used as it is, without being checked against anything.</p>
+            <p className="text-[11px] text-muted-foreground">Not locked, what is kept is used as it is, without being checked against anything.</p>
           )}
           <div className="flex flex-wrap gap-1.5">
             <button type="button" onClick={() => void lockCopy()} disabled={busy} className="rounded-md border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50">
@@ -168,7 +168,7 @@ function OfflinePython({ packages, lock, applyPythonLock }: { packages: string[]
       )}
       {note && <p className="text-[11px] text-muted-foreground">{note}</p>}
       <p className="text-[10px] leading-snug text-muted-foreground">
-        Registers a small worker on this site that keeps what a run fetches — Pyodide&rsquo;s runtime and packages, and PyPI wheels — and answers for it from then on. It runs the step&rsquo;s libraries once now (online) to fill the copy. Packages Pyodide ships are
+        Registers a small worker on this site that keeps what a run fetches, Pyodide&rsquo;s runtime and packages, and PyPI wheels, and answers for it from then on. It runs the step&rsquo;s libraries once now (online) to fill the copy. Packages Pyodide ships are
         checked by Pyodide itself; a PyPI wheel is kept as it came and is not checked further unless you lock the step. A lock pins these files, not what your script does with them.
       </p>
     </div>
@@ -208,7 +208,7 @@ function Libraries({
     const result = await lockPackages(specs);
     setLocking(false);
     if (!result.ok) return setLockNote(result.message);
-    if (!applyLock(result.lock, specs)) return setLockNote("The packages changed while they were being locked — lock them again.");
+    if (!applyLock(result.lock, specs)) return setLockNote("The packages changed while they were being locked, lock them again.");
     setLockNote(`Locked ${result.files} file${result.files === 1 ? "" : "s"} (${Math.max(1, Math.round(result.bytes / 1024))} KB) and saved a copy on this device.`);
   };
 
@@ -238,10 +238,10 @@ function Libraries({
         <div className="space-y-1 rounded-md border border-border/70 p-2">
           {lock && !lockStale ? (
             <p className="text-[11px] font-medium text-hub-success">
-              Locked — {lockModules} module{lockModules === 1 ? "" : "s"}, each checked against its SHA-256 before it runs. It runs from the copy saved on this device, so no network is needed once that is there.
+              Locked: {lockModules} module{lockModules === 1 ? "" : "s"}, each checked against its SHA-256 before it runs. It runs from the copy saved on this device, so no network is needed once that is there.
             </p>
           ) : (
-            <p className="text-[11px] text-muted-foreground">Not locked — the CDN&rsquo;s current code is loaded on every run, and a run needs network access.</p>
+            <p className="text-[11px] text-muted-foreground">Not locked, the CDN&rsquo;s current code is loaded on every run, and a run needs network access.</p>
           )}
           <div className="flex flex-wrap gap-1.5">
             <button type="button" onClick={() => void lockNow()} disabled={locking} className="rounded-md border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50">
@@ -326,7 +326,7 @@ function ExtraPorts({ config, changeContent }: { config: RunCodeAdapterConfig; c
       {field("inputNames", "Extra inputs", "lookup, regions")}
       {field("outputNames", "Extra outputs", "summary, rejects")}
       <p className="text-[10px] leading-snug text-muted-foreground">
-        Each name becomes a connection point on the step (up to {MAX_EXTRA_CODE_PORTS} of each). The script reads them as <code>inputs.name</code> — <code>{js ? "data" : "df"}</code> stays the main input.
+        Each name becomes a connection point on the step (up to {MAX_EXTRA_CODE_PORTS} of each). The script reads them as <code>inputs.name</code>: <code>{js ? "data" : "df"}</code> stays the main input.
         {outputs.length > 0 ? (
           <>
             {" "}
@@ -400,8 +400,8 @@ export function CodeStepForm({ config, upstreamDatasetId, update }: { config: Ru
     changeContent({ code, source: { origin: "project-file", path: importPath, importedAt: Date.now() }, files: count > 0 ? deps.files : undefined });
     setImportNote(
       `Copied "${importPath}" ${source === "editor" ? "as it is in the Code editor now" : "as saved in the project"}${count > 0 ? ` with ${count} local file${count === 1 ? "" : "s"} it requires` : ""}. Later edits to the file do not change this step.` +
-        (unsavedCopied.length > 0 ? ` It includes changes not saved to the file yet (${unsavedCopied.join(", ")}) — save them in the editor too, or the file will differ from this copy.` : "") +
-        (deps.unresolved.length > 0 ? ` Not found: ${deps.unresolved.join(", ")} — the script would fail on ${deps.unresolved.length === 1 ? "it" : "them"}.` : ""),
+        (unsavedCopied.length > 0 ? ` It includes changes not saved to the file yet (${unsavedCopied.join(", ")}), save them in the editor too, or the file will differ from this copy.` : "") +
+        (deps.unresolved.length > 0 ? ` Not found: ${deps.unresolved.join(", ")}, the script would fail on ${deps.unresolved.length === 1 ? "it" : "them"}.` : ""),
     );
   };
 
@@ -441,11 +441,11 @@ export function CodeStepForm({ config, upstreamDatasetId, update }: { config: Ru
       <p className="text-[11px] text-muted-foreground">
         {config.runtime === "javascript" ? (
           <>
-            Your script gets <code>data</code> (the rows as objects) and <code>params</code>. <strong>Return</strong> the rows this step should output — an array of objects. <code>console.log</code> goes to the job log.
+            Your script gets <code>data</code> (the rows as objects) and <code>params</code>. <strong>Return</strong> the rows this step should output, an array of objects. <code>console.log</code> goes to the job log.
           </>
         ) : (
           <>
-            Your script gets <code>df</code> (the rows as a list of dicts) and <code>params</code>. <strong>Assign</strong> the output rows — a list of dicts — back to <code>df</code>. <code>print</code> goes to the job log.
+            Your script gets <code>df</code> (the rows as a list of dicts) and <code>params</code>. <strong>Assign</strong> the output rows, a list of dicts, back to <code>df</code>. <code>print</code> goes to the job log.
           </>
         )}
         {datasetName ? ` The rows come from ${datasetName}.` : ""}
@@ -517,15 +517,15 @@ export function CodeStepForm({ config, upstreamDatasetId, update }: { config: Ru
         <p className="text-[11px] leading-snug text-muted-foreground">
           {config.runtime === "python" && remoteAttached
             ? <>This code runs on the attached Jupyter kernel and can access everything available to that kernel. It is <strong>not a security boundary</strong>.</>
-            : <>This code runs in a browser worker: separate from the page, but <strong>not a security boundary</strong> — it can make network requests and use as much CPU and memory as the browser allows.</>}
+            : <>This code runs in a browser worker: separate from the page, but <strong>not a security boundary</strong>, it can make network requests and use as much CPU and memory as the browser allows.</>}
           {" "}
           It runs only after you trust this exact code; any edit to the script, its files or its packages asks again.
         </p>
         {trusted ? (
-          <p className="text-[11px] font-medium text-hub-success">Trusted{config.trust ? ` on ${new Date(config.trust.trustedAt).toLocaleString()}` : ""} — this exact code will run.</p>
+          <p className="text-[11px] font-medium text-hub-success">Trusted{config.trust ? ` on ${new Date(config.trust.trustedAt).toLocaleString()}` : ""}, this exact code will run.</p>
         ) : (
           <>
-            <p className="text-[11px] font-medium text-hub-warn">Not trusted — the step will not run yet.</p>
+            <p className="text-[11px] font-medium text-hub-warn">Not trusted, the step will not run yet.</p>
             <button type="button" onClick={() => void trust()} disabled={!config.code.trim()} className="rounded-md border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50">
               I have read this code and trust it
             </button>

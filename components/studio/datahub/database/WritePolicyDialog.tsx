@@ -80,9 +80,9 @@ function WritePolicyBody({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Pipeline writes — {connection.name}</DialogTitle>
+        <DialogTitle>Pipeline writes: {connection.name}</DialogTitle>
         <DialogDescription>
-          A pipeline can always read from this connection. Whether it may also change it is up to you, and it is off until you turn it on. The DLWAY server enforces this — a pipeline can&rsquo;t write
+          A pipeline can always read from this connection. Whether it may also change it is up to you, and it is off until you turn it on. The DLWAY server enforces this, a pipeline can&rsquo;t write
           any other way than the one you pick here.
         </DialogDescription>
       </DialogHeader>

@@ -46,7 +46,7 @@ describe("lib/dataHub/lineageGraph.ts", () => {
     await projectStore.initProjectStore();
     projectStore.setActiveProjectId("proj-1");
     const ds = projectStore.upsertAsset({ id: "ds1", type: "dataSource", name: "orders", module: "dataHub", status: "ready", metadata: {} })!;
-    const v1 = projectStore.upsertAsset({ id: "dsv1", type: "datasetVersion", name: "orders — v1", module: "dataHub", status: "ready", metadata: {} })!;
+    const v1 = projectStore.upsertAsset({ id: "dsv1", type: "datasetVersion", name: "orders, v1", module: "dataHub", status: "ready", metadata: {} })!;
     projectStore.recordLineage([ds.id], v1.id);
 
     const graph = lineageGraph.buildLineageGraph(v1.id)!;
@@ -99,7 +99,7 @@ describe("lib/dataHub/lineageGraph.ts", () => {
     expect(graph.impact).toEqual([{ type: "trainingRun", label: "Training run", count: 2, names: ["run-1", "run-2"] }]);
   });
 
-  it("excludes an archived descendant from both the node list and impact — matching markDependentsStale's own convention", async () => {
+  it("excludes an archived descendant from both the node list and impact, matching markDependentsStale's own convention", async () => {
     const { projectStore, lineageGraph } = await freshStores();
     await projectStore.initProjectStore();
     projectStore.setActiveProjectId("proj-1");

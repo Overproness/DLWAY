@@ -31,7 +31,7 @@ describe("matchesPipelineSearch", () => {
     expect(matchesPipelineSearch("invoices", churn, ["orders.csv"])).toBe(false);
   });
 
-  it("tag: needs a tag exactly, and uses: needs part of an asset's name — and neither matches on prose", () => {
+  it("tag: needs a tag exactly, and uses: needs part of an asset's name, and neither matches on prose", () => {
     expect(matchesPipelineSearch("tag:weekly", churn, [])).toBe(true);
     expect(matchesPipelineSearch("tag:week", churn, [])).toBe(false);
     expect(matchesPipelineSearch("tag:crm", churn, [])).toBe(false); // it is in the description, not a tag

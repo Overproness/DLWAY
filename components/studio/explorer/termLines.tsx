@@ -36,7 +36,7 @@ export function lineTone(line: string): string {
   if (line.includes("Stopped by user")) return "text-hub-warn";
   if (line.includes("Python 3.") || line.startsWith('Type "help"') || line.startsWith("Python (remote")) return "italic text-muted-foreground";
   if (line.includes("✓") || line.includes("Training complete") || line.startsWith("Successfully installed")) return "text-hub-success";
-  if (line.includes("⚠") || /^\[warn\]/i.test(line)) return "text-hub-warn";
+  if (/^\s*\[warn\]/i.test(line)) return "text-hub-warn";
   if (line.startsWith("[info]") || line.startsWith("[image]")) return "text-primary";
   if (line.startsWith("  + ")) return "text-hub-success";
   if (/^─── |^--- |^■ /.test(line)) return "text-muted-foreground";

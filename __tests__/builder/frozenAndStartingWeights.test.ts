@@ -156,7 +156,7 @@ describe("generated code: starting weights", () => {
   });
 });
 
-describe("planWarmStart — what would start from the saved model, before anything runs", () => {
+describe("planWarmStart, what would start from the saved model, before anything runs", () => {
   it("tells warm layers from fresh ones, and names the reason", async () => {
     const data = dataset();
     const base = await run(generateTFJSCode(network().nodes, network().connections, data, options), data);
@@ -236,7 +236,7 @@ describe("freezing from the canvas", () => {
     expect(unfreezeAll(frozen).nodes.some(isFrozen)).toBe(false);
   });
 
-  it("treats a layer whose setting was never made — a graph from before it existed — as trainable", () => {
+  it("treats a layer whose setting was never made, a graph from before it existed, as trainable", () => {
     const old = { id: "d", type: "dense", x: 0, y: 0, config: { units: 4 } } as BuilderNodeData;
     expect(isFrozen(old)).toBe(false);
   });

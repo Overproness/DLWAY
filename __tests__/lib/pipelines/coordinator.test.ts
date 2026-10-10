@@ -171,7 +171,7 @@ async function setupTwoNodeFixture(env: Env, engine: EngineHandle) {
   return { dataset, vA, revision, stopScheduler };
 }
 
-describe("lib/pipelines/runtime/coordinator.ts — fixture DAG", () => {
+describe("lib/pipelines/runtime/coordinator.ts, fixture DAG", () => {
   beforeEach(() => {
     installLocalStorageShim();
     installOpfsShim();
@@ -312,7 +312,7 @@ describe("lib/pipelines/runtime/coordinator.ts — fixture DAG", () => {
   });
 });
 
-describe("lib/pipelines/runtime/coordinator.ts — run timeline", () => {
+describe("lib/pipelines/runtime/coordinator.ts, run timeline", () => {
   beforeEach(() => {
     installLocalStorageShim();
     installOpfsShim();
@@ -411,7 +411,7 @@ describe("lib/pipelines/runtime/coordinator.ts — run timeline", () => {
   });
 });
 
-describe("lib/pipelines/runtime/recovery.ts — run timeline", () => {
+describe("lib/pipelines/runtime/recovery.ts, run timeline", () => {
   beforeEach(() => {
     installLocalStorageShim();
     installOpfsShim();
@@ -444,7 +444,7 @@ describe("lib/pipelines/runtime/recovery.ts — run timeline", () => {
   });
 });
 
-describe("lib/pipelines/runtime/coordinator.ts — history limit", () => {
+describe("lib/pipelines/runtime/coordinator.ts, history limit", () => {
   beforeEach(() => {
     installLocalStorageShim();
     installOpfsShim();

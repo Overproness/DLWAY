@@ -80,5 +80,5 @@ export function evaluateRules(headers: string[], rows: DataHubCell[][], rules: R
 export function summarizeOutcome(outcome: ValidationOutcome): string {
   if (outcome.checks.length === 0) return "No rules to check.";
   if (outcome.passed) return `All ${outcome.checks.length} check${outcome.checks.length === 1 ? "" : "s"} passed on ${outcome.rows.toLocaleString()} rows.`;
-  return `${outcome.failed.length} of ${outcome.checks.length} check${outcome.checks.length === 1 ? "" : "s"} failed — ${outcome.failed[0].name}: ${outcome.failed[0].detail}`;
+  return `${outcome.failed.length} of ${outcome.checks.length} check${outcome.checks.length === 1 ? "" : "s"} failed: ${outcome.failed[0].name}: ${outcome.failed[0].detail}`;
 }

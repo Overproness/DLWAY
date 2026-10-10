@@ -12,13 +12,13 @@ import type { ProfileSession } from "@/lib/dataHub/profile/session";
 vi.mock("@/lib/dataHub/profile/profileStore", () => ({ getCachedProfile: vi.fn(), putCachedProfile: vi.fn(), getProfileCacheRevision: () => 0, subscribeProfileCache: () => () => {} }));
 vi.mock("@/lib/dataHub/profile/session", () => ({ openProfileSession: vi.fn(), readProfileIssueRows: vi.fn() }));
 vi.mock("@/lib/dataHub/profile", () => ({ profileDataset: vi.fn() }));
-vi.mock("@/lib/dataHub/profile/qualityIssues", () => ({ detectQualityIssues: vi.fn().mockResolvedValue([]) }));
+vi.mock("@/lib/dataHub/profile/qualityIssues", () => ({ detectQualityIssues: vi.fn().mockResolvedValue([]), ANALYSIS_REVISION: 2 }));
 vi.mock("@/lib/dataHub/profile/correlations", () => ({ computeCorrelations: vi.fn().mockResolvedValue([]) }));
 
 const version = { id: "v1", treeId: "tree1", primaryAssetPath: "iris.csv" } as DatasetVersion;
 const df = { rowCount: 2, columns: [{ name: "a", type: "float64" as const, values: [1, 2] }] };
 const profiles = [{ header: "a", kind: "numeric" as const, count: 2, missing: 0, distinct: 2 }];
-const cached = { versionId: "v1", assetPath: "iris.csv", computedAt: 1, profiles, analysis: { qualityIssues: [], correlations: [] }, preview: df };
+const cached = { versionId: "v1", assetPath: "iris.csv", computedAt: 1, profiles, analysis: { qualityIssues: [], correlations: [], revision: 2 }, preview: df };
 const session = (): ProfileSession => ({ sampleDf: df, source: { kind: "js", headers: ["a"], rows: [[1], [2]] }, close: vi.fn().mockResolvedValue(undefined) });
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -84,8 +84,8 @@ describe("dataset preview and requested analysis", () => {
     expect(result.current.preview).toEqual(df);
     await act(async () => { await result.current.runProfile(); });
     expect(result.current.error).toBeNull();
-    expect(result.current.result?.analysis).toEqual({ qualityIssues: [], correlations: [] });
-    expect(putCachedProfile).toHaveBeenCalledWith("v1", "iris.csv", profiles, expect.objectContaining({ preview: df, analysis: { qualityIssues: [], correlations: [] } }));
+    expect(result.current.result?.analysis).toEqual({ qualityIssues: [], correlations: [], revision: 2 });
+    expect(putCachedProfile).toHaveBeenCalledWith("v1", "iris.csv", profiles, expect.objectContaining({ preview: df, analysis: { qualityIssues: [], correlations: [], revision: 2 } }));
   });
 
   it("discards an in-flight result after changing versions", async () => {

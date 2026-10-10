@@ -58,7 +58,7 @@ export function DatasetVersionPicker({ datasetId, policy, onChange }: DatasetVer
           {versions.map((v) => (
             <option key={v.id} value={v.id}>
               v{v.versionNumber}
-              {v.label ? ` — ${v.label}` : ""}
+              {v.label ? `: ${v.label}` : ""}
             </option>
           ))}
         </select>

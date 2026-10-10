@@ -42,6 +42,6 @@ export const stopAdapter: OperationAdapter<StopAdapterConfig> = {
   async execute(ctx: ExecuteContext<StopAdapterConfig>): Promise<ExecuteResult> {
     const { outcome, message } = ctx.config;
     if (outcome === "failed") return { ok: false, outputs: {}, diagnostics: [], reason: message };
-    return { ok: true, outputs: {}, diagnostics: [message], note: `Stopped the run here — ${message}`, stopRun: { outcome, message } };
+    return { ok: true, outputs: {}, diagnostics: [message], note: `Stopped the run here: ${message}`, stopRun: { outcome, message } };
   },
 };

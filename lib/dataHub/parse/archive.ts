@@ -131,7 +131,7 @@ export function extractZip(
         if (limitHit) {
           reject(
             new ArchiveLimitError(
-              `Archive exceeds the import limit (${maxEntries.toLocaleString()} entries / ${Math.round(maxTotalBytes / (1024 * 1024))}MB decompressed). This is a browser memory-safety limit, not an arbitrary one — everything runs locally in this tab with no server to offload decompression to, and holding more than this in memory risks crashing the tab. Extract it locally and import the files you need, or use "Add dataset folder…" to import an already-extracted folder directly.`,
+              `Archive exceeds the import limit (${maxEntries.toLocaleString()} entries / ${Math.round(maxTotalBytes / (1024 * 1024))}MB decompressed). This is a browser memory-safety limit, not an arbitrary one, everything runs locally in this tab with no server to offload decompression to, and holding more than this in memory risks crashing the tab. Extract it locally and import the files you need, or use "Add dataset folder…" to import an already-extracted folder directly.`,
             ),
           );
           return;
@@ -168,7 +168,7 @@ export function extractGzip(
     total += chunk.length;
     if (total > maxBytes) {
       throw new ArchiveLimitError(
-        `Decompressed file exceeds the import limit (${Math.round(maxBytes / (1024 * 1024))}MB) — a browser memory-safety limit, since everything runs locally in this tab.`,
+        `Decompressed file exceeds the import limit (${Math.round(maxBytes / (1024 * 1024))}MB), a browser memory-safety limit, since everything runs locally in this tab.`,
       );
     }
     chunks.push(chunk);

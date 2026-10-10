@@ -104,7 +104,7 @@ export const qualityGateAdapter: OperationAdapter<QualityGateAdapterConfig> = {
     const decision = upsertStepAsset(
       {
         type: "gateDecision",
-        name: `${modelName ?? subject.value.asset.name} — quality gate ${outcome.approved ? "approved" : "rejected"}`,
+        name: `${modelName ?? subject.value.asset.name}, quality gate ${outcome.approved ? "approved" : "rejected"}`,
         status: "ready",
         module: "modelBuilder",
         inputs: inputAssetIds,

@@ -23,7 +23,7 @@ export function BinaryFilePreview({
       <FileText className="h-12 w-12 text-muted-foreground/30" />
       <p className="text-sm font-medium">{name}</p>
       <p className="text-xs">
-        {sizeLabel} — {label}
+        {sizeLabel}: {label}
       </p>
       <p className="text-xs text-center max-w-sm">{note}</p>
     </div>

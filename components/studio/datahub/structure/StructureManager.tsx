@@ -926,7 +926,7 @@ export function StructureManager({ datasetId, initialDetection, onClose }: { dat
     setManifestExportResult(null);
     try {
       await saveDataFrameAsFileDataset(projectId, manifestFileName, manifestDf, "csv");
-      setManifestExportResult({ ok: true, message: `Saved as "${manifestFileName}" — ${manifestDf.rowCount.toLocaleString()} rows.` });
+      setManifestExportResult({ ok: true, message: `Saved as "${manifestFileName}": ${manifestDf.rowCount.toLocaleString()} rows.` });
     } catch (err) {
       setManifestExportResult({ ok: false, message: err instanceof Error ? err.message : String(err) });
     } finally {
@@ -947,7 +947,7 @@ export function StructureManager({ datasetId, initialDetection, onClose }: { dat
     try {
       const fileName = manifestFileName.replace(/\.csv$/, ".jsonl");
       await saveDataFrameAsFileDataset(projectId, fileName, manifestDf, "jsonl");
-      setManifestExportResult({ ok: true, message: `Saved as "${fileName}" — ${manifestDf.rowCount.toLocaleString()} rows.` });
+      setManifestExportResult({ ok: true, message: `Saved as "${fileName}": ${manifestDf.rowCount.toLocaleString()} rows.` });
     } catch (err) {
       setManifestExportResult({ ok: false, message: err instanceof Error ? err.message : String(err) });
     } finally {
@@ -994,7 +994,7 @@ export function StructureManager({ datasetId, initialDetection, onClose }: { dat
         rowCount,
         manifestDf.columns.length,
       );
-      setManifestExportResult({ ok: true, message: `Saved as "${fileName}" — ${rowCount.toLocaleString()} rows.` });
+      setManifestExportResult({ ok: true, message: `Saved as "${fileName}": ${rowCount.toLocaleString()} rows.` });
     } catch (err) {
       setManifestExportResult({ ok: false, message: err instanceof Error ? err.message : String(err) });
     } finally {
@@ -1019,7 +1019,7 @@ export function StructureManager({ datasetId, initialDetection, onClose }: { dat
       const df = buildCocoAnnotationTable(parsedCoco, imagePaths);
       const fileName = `${dataset?.name ?? "dataset"}-annotations.csv`;
       await saveDataFrameAsFileDataset(projectId, fileName, df, "csv");
-      setAnnotationTableExportResult({ ok: true, message: `Saved as "${fileName}" — ${df.rowCount.toLocaleString()} rows.` });
+      setAnnotationTableExportResult({ ok: true, message: `Saved as "${fileName}": ${df.rowCount.toLocaleString()} rows.` });
     } catch (err) {
       setAnnotationTableExportResult({ ok: false, message: err instanceof Error ? err.message : String(err) });
     } finally {
@@ -1051,7 +1051,7 @@ export function StructureManager({ datasetId, initialDetection, onClose }: { dat
       const df = await buildVocAnnotationTable(files.filter((f): f is { annotationPath: string; xmlText: string } => f !== null), imagePaths);
       const fileName = `${dataset?.name ?? "dataset"}-annotations.csv`;
       await saveDataFrameAsFileDataset(projectId, fileName, df, "csv");
-      setVocAnnotationTableExportResult({ ok: true, message: `Saved as "${fileName}" — ${df.rowCount.toLocaleString()} rows.` });
+      setVocAnnotationTableExportResult({ ok: true, message: `Saved as "${fileName}": ${df.rowCount.toLocaleString()} rows.` });
     } catch (err) {
       setVocAnnotationTableExportResult({ ok: false, message: err instanceof Error ? err.message : String(err) });
     } finally {
@@ -1181,7 +1181,7 @@ export function StructureManager({ datasetId, initialDetection, onClose }: { dat
     }
     const summary = dirSummary.get(node.path);
     if (!summary || summary.files === 0) return null;
-    if (summary.unmatched === summary.files) return { label: "unmapped ⚠", tone: "danger" };
+    if (summary.unmatched === summary.files) return { label: "unmapped", tone: "danger" };
     if (summary.splits.size === 1 && splitStats.length > 1 && node.depth > 0) return { label: `split:${[...summary.splits][0]}`, tone: "neutral" };
     if (summary.roles.size === 1 && summary.unmatched === 0) {
       const role = [...summary.roles][0];
@@ -1194,7 +1194,7 @@ export function StructureManager({ datasetId, initialDetection, onClose }: { dat
     {
       key: "folder",
       title: "By folder rule",
-      description: splitConfig.folderRules.length > 0 ? `${splitConfig.folderRules.map((r) => r.pattern || "…").join(" · ")} — deterministic` : "train/ · val/ — deterministic",
+      description: splitConfig.folderRules.length > 0 ? `${splitConfig.folderRules.map((r) => r.pattern || "…").join(" · ")}, deterministic` : "train/ · val/, deterministic",
       active: splitConfig.strategy === "folder_rule",
       onSelect: () => setStrategy("folder_rule"),
     },
@@ -1220,7 +1220,7 @@ export function StructureManager({ datasetId, initialDetection, onClose }: { dat
     {
       key: "regex",
       title: "By column / regex",
-      description: "e.g. group by scene_id — no leakage",
+      description: "e.g. group by scene_id, no leakage",
       active: groupRegexActive,
       onSelect: () => {
         setStrategy("random");
@@ -1452,7 +1452,7 @@ export function StructureManager({ datasetId, initialDetection, onClose }: { dat
           <div className="flex min-w-0 flex-1 flex-col gap-2.5 overflow-y-auto px-4 py-3.5">
             <SectionLabel right="rules and tree edits stay in sync">Roles &amp; rules</SectionLabel>
             {rules.length === 0 && (
-              <Panel className="px-3 py-2.5 text-xs text-muted-foreground">No rules yet — apply a detected template from the chip above, or add a rule (a role name + a glob like images/**/*.jpg).</Panel>
+              <Panel className="px-3 py-2.5 text-xs text-muted-foreground">No rules yet, apply a detected template from the chip above, or add a rule (a role name + a glob like images/**/*.jpg).</Panel>
             )}
             {rules.map((rule) => {
               const count = roleSummary.matchCountByRuleId[rule.id] ?? 0;
@@ -1488,7 +1488,7 @@ export function StructureManager({ datasetId, initialDetection, onClose }: { dat
                   <span className="flex-1" />
                   <span className={cn("shrink-0 whitespace-nowrap font-mono text-[11px]", count > 0 ? "text-hub-success" : "text-muted-foreground/60")}>{count.toLocaleString()} matched</span>
                   <button type="button" onClick={() => setEditingRuleId(editing ? null : rule.id)} title={editing ? "Done" : "Edit rule"} className={cn("shrink-0 text-xs", editing ? "text-primary" : "text-muted-foreground hover:text-foreground")}>
-                    {editing ? "✓" : "⚙"}
+                    {editing ? "✓" : "Edit"}
                   </button>
                   <button type="button" onClick={() => removeRule(rule.id)} title="Remove rule" className="hidden shrink-0 text-muted-foreground hover:text-hub-danger group-hover:block">
                     <X className="h-3 w-3" />
@@ -1520,12 +1520,12 @@ export function StructureManager({ datasetId, initialDetection, onClose }: { dat
                 {unmatchedHotspot ? (
                   <>
                     {" "}
-                    — mostly <span className="font-mono text-[11.5px]">{unmatchedHotspot}</span>
+, mostly <span className="font-mono text-[11.5px]">{unmatchedHotspot}</span>
                   </>
                 ) : (
                   <>
                     {" "}
-                    — e.g. <span className="font-mono text-[11.5px]">{roleSummary.unmatchedPaths[0]}</span>
+, e.g. <span className="font-mono text-[11.5px]">{roleSummary.unmatchedPaths[0]}</span>
                   </>
                 )}
               </Callout>
@@ -1534,7 +1534,7 @@ export function StructureManager({ datasetId, initialDetection, onClose }: { dat
             <Hint className="mt-auto">
               {appliedDetection ? (
                 <>
-                  {appliedDetection.templateName} template applied with {confidenceOf(appliedDetection)}% confidence — {cocoCandidatePath(appliedDetection) && cocoVerification ? cocoVerification.reason : appliedDetection.reason}. Change it from the template chip above.
+                  {appliedDetection.templateName} template applied with {confidenceOf(appliedDetection)}% confidence: {cocoCandidatePath(appliedDetection) && cocoVerification ? cocoVerification.reason : appliedDetection.reason}. Change it from the template chip above.
                   {cocoCandidatePath(appliedDetection) && !cocoVerification && (
                     <>
                       {" "}
@@ -1546,10 +1546,10 @@ export function StructureManager({ datasetId, initialDetection, onClose }: { dat
                 </>
               ) : detections.length > 0 ? (
                 <>
-                  Detected <span className="text-primary">{detections[0].templateName}</span> with {confidenceOf(detections[0])}% confidence — apply it from the template chip above, or map roles by hand.
+                  Detected <span className="text-primary">{detections[0].templateName}</span> with {confidenceOf(detections[0])}% confidence, apply it from the template chip above, or map roles by hand.
                 </>
               ) : (
-                <>No known layout recognized — add rules to give files roles (images, labels, metadata…).</>
+                <>No known layout recognized, add rules to give files roles (images, labels, metadata…).</>
               )}
             </Hint>
           </div>
@@ -1620,14 +1620,13 @@ export function StructureManager({ datasetId, initialDetection, onClose }: { dat
                 <input type="number" value={splitConfig.random.seed} onChange={(e) => updateRandomConfig({ seed: Number(e.target.value) || 0 })} className="w-16 bg-transparent text-foreground outline-none" />
               )}
               <span className="flex-1" />
-              {splitConfig.strategy === "folder_rule" && <span className="text-muted-foreground/60">unused — folder rule</span>}
+              {splitConfig.strategy === "folder_rule" && <span className="text-muted-foreground/60">unused, folder rule</span>}
             </div>
             <HubButton variant="ghost" className="self-start" disabled={hasTestSplit || (splitConfig.strategy !== "folder_rule" && splitConfig.random.buckets.length >= 3)} onClick={addTestSplit}>
               ＋ Add test split
             </HubButton>
 
             <div className="mt-auto flex items-center gap-[9px] rounded-[9px] border border-border bg-foreground/[0.03] px-3 py-2.5">
-              <span className="text-[13px]">🔒</span>
               <span className="text-[11.5px] leading-snug text-muted-foreground">
                 Lock test split until final evaluation
                 <br />
@@ -1672,8 +1671,8 @@ export function StructureManager({ datasetId, initialDetection, onClose }: { dat
                     <div className="grid grid-cols-2 gap-x-3.5 gap-y-2">
                       <SplitStat label="files" value={s.fileCount.toLocaleString()} />
                       <SplitStat label="size" value={formatBytes(s.totalBytes)} />
-                      <SplitStat label="classes present" value={classStats ? `${classStats.classesPresent.length} / ${allClassCount}` : "—"} title={classStats?.classesPresent.join(", ")} />
-                      <SplitStat label="avg objects / image" value={classStats ? String(classStats.avgObjectsPerImage) : "—"} />
+                      <SplitStat label="classes present" value={classStats ? `${classStats.classesPresent.length} / ${allClassCount}` : "-"} title={classStats?.classesPresent.join(", ")} />
+                      <SplitStat label="avg objects / image" value={classStats ? String(classStats.avgObjectsPerImage) : "-"} />
                     </div>
                   </div>
                 );
@@ -1697,7 +1696,7 @@ export function StructureManager({ datasetId, initialDetection, onClose }: { dat
                   <span className="font-semibold">
                     {c.split} is missing {c.missingClasses.length} class{c.missingClasses.length === 1 ? "" : "es"}
                   </span>{" "}
-                  present in other splits — <span className="font-mono text-[11.5px]">{c.missingClasses.slice(0, 4).join(", ")}{c.missingClasses.length > 4 ? ", …" : ""}</span>
+                  present in other splits: <span className="font-mono text-[11.5px]">{c.missingClasses.slice(0, 4).join(", ")}{c.missingClasses.length > 4 ? ", …" : ""}</span>
                 </Callout>
               ))}
             {splitAssignment.unassignedPaths.length > 0 && (
@@ -1705,16 +1704,16 @@ export function StructureManager({ datasetId, initialDetection, onClose }: { dat
                 <span className="font-semibold">
                   {splitAssignment.unassignedPaths.length.toLocaleString()} file{splitAssignment.unassignedPaths.length === 1 ? "" : "s"} not in any split
                 </span>{" "}
-                — e.g. <span className="font-mono text-[11.5px]">{splitAssignment.unassignedPaths[0]}</span>
+, e.g. <span className="font-mono text-[11.5px]">{splitAssignment.unassignedPaths[0]}</span>
               </Callout>
             )}
             <div className="text-[11.5px] text-muted-foreground">
               {groupRegexActive ? (
                 <>
-                  Group-aware: files whose path matches <span className="font-mono text-[10.5px]">{splitConfig.random.groupByRegex}</span> with the same captured value always share a split — switch to Random % to shuffle files individually.
+                  Group-aware: files whose path matches <span className="font-mono text-[10.5px]">{splitConfig.random.groupByRegex}</span> with the same captured value always share a split, switch to Random % to shuffle files individually.
                 </>
               ) : (
-                <>Frames from the same scene can leak across splits when shuffled individually — switch to &quot;By column / regex&quot; to group them.</>
+                <>Frames from the same scene can leak across splits when shuffled individually, switch to &quot;By column / regex&quot; to group them.</>
               )}
             </div>
           </div>
@@ -1727,34 +1726,34 @@ export function StructureManager({ datasetId, initialDetection, onClose }: { dat
               <>
                 <LinkRuleCard label="images → labels" tone="accent" count={`${yoloLinkReport.linkedCount.toLocaleString()} linked`} from="images/**/x.jpg" to="labels/**/x.txt" note="YOLO · derived path" />
                 <SectionLabel className="mt-2">Integrity checks · live</SectionLabel>
-                <CheckLine ok={yoloLinkReport.imagesWithoutLabels.length === 0} text={`every image has a label file${yoloLinkReport.imagesWithoutLabels.length ? ` — ${yoloLinkReport.imagesWithoutLabels.length} don't` : ""}`} />
-                <CheckLine ok={yoloLinkReport.labelsWithoutImages.length === 0} soft text={`every label file has an image${yoloLinkReport.labelsWithoutImages.length ? ` — ${yoloLinkReport.labelsWithoutImages.length} don't` : ""}`} />
+                <CheckLine ok={yoloLinkReport.imagesWithoutLabels.length === 0} text={`every image has a label file${yoloLinkReport.imagesWithoutLabels.length ? `: ${yoloLinkReport.imagesWithoutLabels.length} don't` : ""}`} />
+                <CheckLine ok={yoloLinkReport.labelsWithoutImages.length === 0} soft text={`every label file has an image${yoloLinkReport.labelsWithoutImages.length ? `: ${yoloLinkReport.labelsWithoutImages.length} don't` : ""}`} />
                 <span className="text-[11.5px] text-muted-foreground">YOLO labels have no shared ids, so there&apos;s no single annotation table to export.</span>
               </>
             ) : vocLinkReport ? (
               <>
                 <LinkRuleCard label="images → annotations" tone="accent" count={`${vocLinkReport.linkedCount.toLocaleString()} linked`} from="JPEGImages/**/x.jpg" to="Annotations/**/x.xml" note="Pascal VOC · by basename" />
                 <SectionLabel className="mt-2">Integrity checks · live</SectionLabel>
-                <CheckLine ok={vocLinkReport.imagesWithoutAnnotations.length === 0} text={`every image has an annotation file${vocLinkReport.imagesWithoutAnnotations.length ? ` — ${vocLinkReport.imagesWithoutAnnotations.length} don't` : ""}`} />
-                <CheckLine ok={vocLinkReport.annotationsWithoutImages.length === 0} soft text={`every annotation file has an image${vocLinkReport.annotationsWithoutImages.length ? ` — ${vocLinkReport.annotationsWithoutImages.length} don't` : ""}`} />
+                <CheckLine ok={vocLinkReport.imagesWithoutAnnotations.length === 0} text={`every image has an annotation file${vocLinkReport.imagesWithoutAnnotations.length ? `: ${vocLinkReport.imagesWithoutAnnotations.length} don't` : ""}`} />
+                <CheckLine ok={vocLinkReport.annotationsWithoutImages.length === 0} soft text={`every annotation file has an image${vocLinkReport.annotationsWithoutImages.length ? `: ${vocLinkReport.annotationsWithoutImages.length} don't` : ""}`} />
                 <ExportRow
                   busy={exportingVocAnnotationTable}
                   disabled={annotationRolePaths.length === 0}
                   onExport={() => void handleExportVocAnnotationTable()}
                   result={vocAnnotationTableExportResult}
-                  caption="one row per <object> — image, category, bbox"
+                  caption="one row per <object>, image, category, bbox"
                 />
               </>
             ) : !annotationPath ? (
               <Panel className="px-3.5 py-3 text-xs leading-relaxed text-muted-foreground">
-                Nothing to check yet — tag an <span className="font-mono text-foreground">annotation</span> file (a COCO JSON, or per-image VOC .xml files) or{" "}
+                Nothing to check yet, tag an <span className="font-mono text-foreground">annotation</span> file (a COCO JSON, or per-image VOC .xml files) or{" "}
                 <span className="font-mono text-foreground">label</span> files (YOLO) on the Roles tab, or apply a detected template.
               </Panel>
             ) : isLinkReportStale ? (
               <LoadingMessage>Checking {annotationPath}…</LoadingMessage>
             ) : linkError ? (
               <Callout tone="danger">
-                <span className="font-mono text-[11.5px]">{annotationPath}</span> — {linkError}
+                <span className="font-mono text-[11.5px]">{annotationPath}</span>: {linkError}
               </Callout>
             ) : linkReport ? (
               <>
@@ -1769,16 +1768,16 @@ export function StructureManager({ datasetId, initialDetection, onClose }: { dat
                   note="foreign key inside the annotation file"
                 />
                 <SectionLabel className="mt-2">Integrity checks · live</SectionLabel>
-                <CheckLine ok={linkReport.unresolvedAnnotationIds.length === 0} text={`every annotation points to an existing image${linkReport.unresolvedAnnotationIds.length ? ` — ${linkReport.unresolvedAnnotationIds.length} don't` : ""}`} />
-                <CheckLine ok={linkReport.duplicateImageIds.length === 0} text={`no duplicate image ids${linkReport.duplicateImageIds.length ? ` — ${linkReport.duplicateImageIds.length} found` : ""}`} />
-                <CheckLine ok={linkReport.unmatchedCocoFileNames.length === 0} soft text={`every images[] entry resolves to a file${linkReport.unmatchedCocoFileNames.length ? ` — ${linkReport.unmatchedCocoFileNames.length} don't` : ""}`} />
+                <CheckLine ok={linkReport.unresolvedAnnotationIds.length === 0} text={`every annotation points to an existing image${linkReport.unresolvedAnnotationIds.length ? `: ${linkReport.unresolvedAnnotationIds.length} don't` : ""}`} />
+                <CheckLine ok={linkReport.duplicateImageIds.length === 0} text={`no duplicate image ids${linkReport.duplicateImageIds.length ? `: ${linkReport.duplicateImageIds.length} found` : ""}`} />
+                <CheckLine ok={linkReport.unmatchedCocoFileNames.length === 0} soft text={`every images[] entry resolves to a file${linkReport.unmatchedCocoFileNames.length ? `: ${linkReport.unmatchedCocoFileNames.length} don't` : ""}`} />
                 {linkReport.imagesWithoutAnnotations.length > 0 && <CheckLine ok={false} soft text={`${linkReport.imagesWithoutAnnotations.length.toLocaleString()} images have no annotations`} />}
                 <ExportRow
                   busy={exportingAnnotationTable}
                   disabled={!parsedCoco?.rawAnnotations?.length}
                   onExport={() => void handleExportAnnotationTable()}
                   result={annotationTableExportResult}
-                  caption="one row per annotation — id, image, category, bbox, segmentation"
+                  caption="one row per annotation, id, image, category, bbox, segmentation"
                 />
               </>
             ) : null}
@@ -1807,7 +1806,7 @@ export function StructureManager({ datasetId, initialDetection, onClose }: { dat
               <div className="text-[11.5px] leading-normal text-muted-foreground">Kept images stay in the dataset with an empty label set; excluded ones get an &quot;excluded&quot; rule on the Roles tab (save the mapping to keep it).</div>
             )}
             <Hint className="mt-auto" icon="✓" iconClassName="text-hub-success">
-              Link checks re-run live as roles change — nothing to schedule.
+              Link checks re-run live as roles change. Nothing to schedule.
             </Hint>
           </div>
         </div>
@@ -1815,11 +1814,11 @@ export function StructureManager({ datasetId, initialDetection, onClose }: { dat
         <div className="flex min-h-0 flex-1 flex-col gap-[11px] overflow-y-auto px-4 py-3.5">
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="text-[12.5px] text-muted-foreground">
-              One row per asset — the manifest itself becomes a <span className="font-semibold text-foreground">tabular asset</span> you can query and transform.
+              One row per asset. The manifest itself becomes a <span className="font-semibold text-foreground">tabular asset</span> you can query and transform.
             </span>
             <Spacer />
             {imagePaths.length > 0 && (
-              <label className={cn("flex items-center gap-1.5 text-[11.5px]", dimensionsAvailable ? "text-foreground/85" : "text-muted-foreground/60")} title={dimensionsAvailable ? undefined : `Too many images (${imagePaths.length.toLocaleString()}) to decode — capped at ${DIMENSIONS_MAX_IMAGES}`}>
+              <label className={cn("flex items-center gap-1.5 text-[11.5px]", dimensionsAvailable ? "text-foreground/85" : "text-muted-foreground/60")} title={dimensionsAvailable ? undefined : `Too many images (${imagePaths.length.toLocaleString()}) to decode, capped at ${DIMENSIONS_MAX_IMAGES}`}>
                 <Toggle checked={dimensionsRequested} disabled={!dimensionsAvailable} onChange={() => void handleToggleDimensions()} label="Include image dimensions" />
                 dimensions
                 {dimensionsRequested && dimensionsProgress && dimensionsProgress.done < dimensionsProgress.total && (
@@ -1871,7 +1870,7 @@ export function StructureManager({ datasetId, initialDetection, onClose }: { dat
                   const value = c.values[i];
                   return (
                     <span key={c.name} className={cn("truncate", ci === 0 ? "text-foreground/90" : c.name === "role" ? "text-primary" : "text-foreground/65")} title={value == null ? undefined : String(value)}>
-                      {value === null || value === undefined || value === "" ? "—" : String(value)}
+                      {value === null || value === undefined || value === "" ? "-" : String(value)}
                     </span>
                   );
                 })}
@@ -1994,7 +1993,7 @@ function LinkRuleCard({
 function CheckLine({ ok, soft, text }: { ok: boolean; soft?: boolean; text: string }) {
   return (
     <span className="flex items-center gap-2 text-[12.5px] text-foreground/75">
-      <span className={ok ? "text-hub-success" : soft ? "text-hub-warn" : "text-hub-danger"}>{ok ? "✓" : soft ? "◦" : "⚠"}</span>
+      <span className={ok ? "text-hub-success" : soft ? "text-hub-warn" : "text-hub-danger"}>{ok ? "✓" : soft ? "◦" : "!"}</span>
       {text}
     </span>
   );

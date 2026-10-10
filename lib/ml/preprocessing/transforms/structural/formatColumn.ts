@@ -68,7 +68,7 @@ const formatColumn: Transform<Params, State> = {
     const prevFormats = (df.metadata?.columnFormats as Record<string, ColumnFormatSpec> | undefined) ?? {};
     return {
       df: { ...df, metadata: { ...df.metadata, columnFormats: { ...prevFormats, [params.column]: spec } } },
-      diagnostics: [`Applied "${params.formatKind}" format to "${params.column}" (display only — values unchanged)`],
+      diagnostics: [`Applied "${params.formatKind}" format to "${params.column}" (display only, values unchanged)`],
     };
   },
 
@@ -78,7 +78,7 @@ const formatColumn: Transform<Params, State> = {
   },
 
   describeFit() {
-    return "Display-only — re-applies its format spec every run";
+    return "Display-only, re-applies its format spec every run";
   },
 };
 

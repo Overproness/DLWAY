@@ -20,7 +20,7 @@ export function FetchUrlForm({ config, update }: { config: FetchUrlAdapterConfig
   return (
     <>
       <p className="text-xs text-muted-foreground">
-        Downloads a file from a public address each run and publishes it as the next version of a dataset — but only when its content changed since the last successful run. It reads any table format
+        Downloads a file from a public address each run and publishes it as the next version of a dataset, but only when its content changed since the last successful run. It reads any table format
         Data Hub reads (CSV, JSON, Parquet, Excel…).
       </p>
 
@@ -32,7 +32,7 @@ export function FetchUrlForm({ config, update }: { config: FetchUrlAdapterConfig
         {problem && <p className="text-[11px] text-destructive">{problem}</p>}
         {hasQuery && <p className="text-[11px] text-hub-warn">This address has a query string. The address is saved in the pipeline and in anything exported from it, so don&rsquo;t put a secret in it.</p>}
         <p className="text-[10px] text-muted-foreground">
-          It runs in your browser, so the server has to allow cross-origin reads — raw file hosts do; sites that need a login don&rsquo;t. Files up to 100 MB. Nothing is fetched while Studio is closed.
+          It runs in your browser, so the server has to allow cross-origin reads, raw file hosts do; sites that need a login don&rsquo;t. Files up to 100 MB. Nothing is fetched while Studio is closed.
         </p>
       </div>
 
@@ -55,7 +55,7 @@ export function FetchUrlForm({ config, update }: { config: FetchUrlAdapterConfig
         <button type="button" className="rounded-md border border-border px-2 py-1 text-xs hover:bg-muted/50" onClick={() => update({ ...config, restartToken: (config.restartToken ?? 0) + 1 })}>
           Publish again on the next run, even if unchanged
         </button>
-        {(config.restartToken ?? 0) > 0 && <p className="text-[10px] text-muted-foreground">Requested — it takes effect on the next run.</p>}
+        {(config.restartToken ?? 0) > 0 && <p className="text-[10px] text-muted-foreground">Requested, it takes effect on the next run.</p>}
       </div>
 
       <OutputDatasetSection value={config.output} onChange={(output) => update({ ...config, output })} excludeDatasetIds={[]} defaultNameHint="<file name from the address>" />

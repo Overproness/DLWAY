@@ -28,7 +28,7 @@ const numProfile = (header: string, mean: number, std: number): ColumnProfile =>
   numeric: { min: 0, max: 1000, mean, median: mean, std, histogram: [] },
 });
 
-describe("checkLeakageSql — categorical target (majority-accuracy)", () => {
+describe("checkLeakageSql, categorical target (majority-accuracy)", () => {
   it("flags a feature whose per-value majority class matches the target almost every time", async () => {
     const engine = makeRoutingEngine(() => [[98, 100]]); // 98/100 correct
     const findings = await checkLeakageSql(engine, "t", "outcome", true, [{ name: "leaky_code", uniqueRatio: 0.3, isNumeric: false }], []);
@@ -41,7 +41,7 @@ describe("checkLeakageSql — categorical target (majority-accuracy)", () => {
     expect(findings).toEqual([]);
   });
 
-  it("skips a near-unique feature entirely — no query issued for it", async () => {
+  it("skips a near-unique feature entirely. No query issued for it", async () => {
     const engine = makeRoutingEngine(() => [[100, 100]]);
     const findings = await checkLeakageSql(engine, "t", "outcome", true, [{ name: "row_uuid", uniqueRatio: 0.99, isNumeric: false }], []);
     expect(engine.query).not.toHaveBeenCalled();
@@ -70,7 +70,7 @@ describe("checkLeakageSql — categorical target (majority-accuracy)", () => {
   });
 });
 
-describe("checkLeakageSql — numeric target (correlation)", () => {
+describe("checkLeakageSql, numeric target (correlation)", () => {
   it("flags a feature whose correlation with the target exceeds the threshold, via correlations.ts", async () => {
     const engine = makeRoutingEngine((sql) => (sql.includes("corr(") ? [[0.995]] : []));
     const profiles = [numProfile("target", 50, 10), numProfile("almost_the_target", 50, 10)];
@@ -85,7 +85,7 @@ describe("checkLeakageSql — numeric target (correlation)", () => {
     expect(findings).toEqual([]);
   });
 
-  it("skips a non-numeric target entirely — no correlation query", async () => {
+  it("skips a non-numeric target entirely. No correlation query", async () => {
     const engine = makeRoutingEngine(() => [[0.99]]);
     const findings = await checkLeakageSql(engine, "t", "target", false, [{ name: "x", uniqueRatio: 0.5, isNumeric: true }], []);
     expect(engine.query).not.toHaveBeenCalled();

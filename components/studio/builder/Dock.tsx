@@ -256,7 +256,7 @@ function ResourcesPane({ nodes, estimate, warmStart, memory, memoryBudget, runti
           </div>
         )}
         <StatBox label="Training memory" value={`~${formatBytes(memory ? memory.totalBytes : estimate.estimatedVRAMBytes)}`} />
-        <StatBox label="Largest layer" value={heaviest ? `${nodeTitle(heaviest.node)} · ${formatCompact(heaviest.layer.params)}` : "—"} />
+        <StatBox label="Largest layer" value={heaviest ? `${nodeTitle(heaviest.node)} · ${formatCompact(heaviest.layer.params)}` : "-"} />
         {memory && (
           <p className="px-0.5 text-[11px] leading-snug text-muted-foreground">
             At batch {memory.batchSize}: {formatBytes(memory.parameterBytes)} for parameters (weights, gradients, optimizer state) and {formatBytes(memory.activationBytes)} for the activations kept for the backward pass. An
@@ -308,8 +308,8 @@ function ResourcesPane({ nodes, estimate, warmStart, memory, memoryBudget, runti
                       )}
                     </button>
                   </td>
-                  <td className="px-3 py-[5px] font-mono text-[11px]">{reached ? formatShape(layer.outputShape) : "—"}</td>
-                  <td className={cn("px-3 py-[5px] text-right font-mono text-[11px] tabular-nums", share >= 0.5 && "font-semibold text-hub-warn")}>{reached ? layer.params.toLocaleString() : "—"}</td>
+                  <td className="px-3 py-[5px] font-mono text-[11px]">{reached ? formatShape(layer.outputShape) : "-"}</td>
+                  <td className={cn("px-3 py-[5px] text-right font-mono text-[11px] tabular-nums", share >= 0.5 && "font-semibold text-hub-warn")}>{reached ? layer.params.toLocaleString() : "-"}</td>
                   <td className="w-[26%] min-w-[110px] px-3 py-[5px]">
                     {share > 0 && (
                       <span className="flex items-center gap-2">
@@ -423,7 +423,7 @@ function CodePane({ code, pinned, empty, hub, modelName }: { code: Generated | n
         <Tag tone="neutral">{code.filename}</Tag>
         <span className="font-mono text-[10.5px] text-muted-foreground">{plural(code.code.split("\n").length, "line")}</span>
         {code.requirementsFilename && <Tag tone="neutral">+ {code.requirementsFilename}</Tag>}
-        <span className="min-w-0 flex-1 truncate text-[11.5px] text-muted-foreground">Regenerated from the graph as you edit — change the graph, not this file.</span>
+        <span className="min-w-0 flex-1 truncate text-[11.5px] text-muted-foreground">Regenerated from the graph as you edit, change the graph, not this file.</span>
         <CopyButton text={code.code} label="Copy code" />
         <HubButton size="xs" variant="outline" onClick={() => requestOpenView({ view: "code" })}>
           <ExternalLink aria-hidden className="h-3 w-3" />
@@ -441,7 +441,7 @@ function CodePane({ code, pinned, empty, hub, modelName }: { code: Generated | n
 
 function statusLine(training: TrainingRun, epochs: RunEpoch[], codeFilename: string, pinned: boolean, kept: KeptModel | null, hub: boolean): { text: string; tone: "idle" | "busy" | "bad" } {
   const { run } = training;
-  if (hub) return { text: "Hugging Face fine-tune — a script to run elsewhere; it is in the Code tab", tone: "idle" };
+  if (hub) return { text: "Hugging Face fine-tune, a script to run elsewhere; it is in the Code tab", tone: "idle" };
   if (training.starting) return { text: "starting the runtime…", tone: "busy" };
   if (run.running) {
     const latest = epochs[epochs.length - 1];
@@ -460,8 +460,8 @@ function statusLine(training: TrainingRun, epochs: RunEpoch[], codeFilename: str
     if (run.lines.some(isErrorLine)) return { text: `ended with an error${took}`, tone: "bad" };
     return { text: `run complete${took}${kept && kept.runId === run.runId ? ` · kept ${kept.name} ${kept.location === "browser" ? "in this browser" : "in the project folder"}` : ""}`, tone: "idle" };
   }
-  if (pinned) return { text: "pinned architecture — run it from Research", tone: "idle" };
-  return { text: `ready — Train generates ${codeFilename} and runs it here`, tone: "idle" };
+  if (pinned) return { text: "pinned architecture, run it from Research", tone: "idle" };
+  return { text: `ready: Train generates ${codeFilename} and runs it here`, tone: "idle" };
 }
 
 export function Dock(props: DockProps) {

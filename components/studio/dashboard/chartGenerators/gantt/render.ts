@@ -133,7 +133,7 @@ bars
   .on("mouseover", function(event, t) {
     d3.select(this).attr("opacity", 1).attr("stroke", "${TEXT_BRIGHT}").attr("stroke-width", 1);
     bars.filter(function() { return this !== event.currentTarget; }).attr("opacity", 0.25);
-    showTip(\`<div style="font-weight:600;margin-bottom:4px;color:${TEXT_BRIGHT};border-bottom:1px solid ${BORDER};padding-bottom:4px">\${t.lane}</div>\${t.label}<br/><span style="color:${TEXT_DIM}">Span</span>: <span style="color:${TEXT_BRIGHT};font-weight:600">\${fmt(t.start)} – \${fmt(t.end)}</span>\`, event);
+    showTip(\`<div style="font-weight:600;margin-bottom:4px;color:${TEXT_BRIGHT};border-bottom:1px solid ${BORDER};padding-bottom:4px">\${t.lane}</div>\${t.label}<br/><span style="color:${TEXT_DIM}">Span</span>: <span style="color:${TEXT_BRIGHT};font-weight:600">\${fmt(t.start)}, \${fmt(t.end)}</span>\`, event);
   })
   .on("mousemove", event => tip.style("left", (event.clientX + 14) + "px").style("top", (event.clientY - 32) + "px"))
   .on("mouseout", function() {
@@ -144,7 +144,7 @@ bars
 if (degenerate) {
   g.append("text").attr("x", w / 2).attr("y", -8).attr("text-anchor", "middle")
     .style("font-size", "9px").style("fill", "${TEXT_DIM}")
-    .text("Add a second measure (end) plus a loaded dataset for per-task bars — showing one bar per category for now");
+    .text("Add a second measure (end) plus a loaded dataset for per-task bars, showing one bar per category for now");
 }
 
 window.addEventListener("message", function(e) {

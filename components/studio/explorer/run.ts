@@ -112,7 +112,7 @@ export function dockStatus({
     if (outcome === "error") return { text: `ended with an error · ${run.command}${took}`, tone: "bad" };
     return { text: `run complete · ${run.command}${took}`, tone: "idle" };
   }
-  if (!next.file) return { text: "ready — open a file, and Run executes it here", tone: "idle" };
-  if (!next.runtime) return { text: `ready — Run takes .js, .ts, .py and .ipynb files; type a command for anything else`, tone: "idle" };
-  return { text: `ready — Run executes ${next.file} on ${next.runtime}`, tone: "idle" };
+  if (!next.file) return { text: "ready, open a file, and Run executes it here", tone: "idle" };
+  if (!next.runtime) return { text: `ready: Run takes .js, .ts, .py and .ipynb files; type a command for anything else`, tone: "idle" };
+  return { text: `ready: Run executes ${next.file} on ${next.runtime}`, tone: "idle" };
 }

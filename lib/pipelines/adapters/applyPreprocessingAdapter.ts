@@ -67,7 +67,7 @@ export const applyPreprocessingAdapter: OperationAdapter<ApplyPreprocessingAdapt
     const hash = fittedRef?.contentHash ?? (fittedAsset && isFittedPreprocessingAsset(fittedAsset) ? (fittedAsset.metadata.hash as string) : undefined);
     if (!hash) return fail('The "fitted" input isn\'t connected to a step that produced fitted preprocessing.');
     const file = await loadFittedPreprocessing(config.projectId, hash);
-    if (!file) return fail("The stored fitted preprocessing is missing or damaged — fit it again.");
+    if (!file) return fail("The stored fitted preprocessing is missing or damaged, fit it again.");
 
     // ── The rows ─────────────────────────────────────────────────────────────
     const loaded = await loadVersionFrame({

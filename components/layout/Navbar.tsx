@@ -13,7 +13,7 @@ const navLinks = [
   { label: "Features", href: "/#features" },
   { label: "Docs", href: "/docs" },
   { label: "Tutorials", href: "/tutorials" },
-  { label: "Pricing", href: "/pricing" },
+  // { label: "Pricing", href: "/pricing" }, // Pricing is switched off for now.
   { label: "Blog", href: "/blog" },
   { label: "About", href: "/about" },
 ];
@@ -77,7 +77,7 @@ export function Navbar() {
       data-open={mobileOpen}
     >
       <nav className="container mx-auto flex h-16 items-center justify-between gap-4 px-6" aria-label="Main">
-        <Link href="/" aria-label="DLWΛY home" className="shrink-0">
+        <Link href="/" aria-label="DLWAY home" className="shrink-0">
           <Logo />
         </Link>
 

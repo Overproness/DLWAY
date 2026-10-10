@@ -1,7 +1,8 @@
 // dashboard/calculatedFields.ts
 // A small Tableau-style calculated-field expression language: arithmetic,
-// comparisons, boolean logic, IF/THEN/ELSEIF/ELSE/END, and a handful of
-// scalar functions. Fields are referenced as [Field Name] (or a bare
+// comparisons, boolean logic, IF/THEN/ELSEIF/ELSE/END, a library of
+// scalar functions (see lib/formula/catalog.ts for the documented list), and
+// whole-column aggregates (SUM, AVG, ...) when the caller supplies the column. Fields are referenced as [Field Name] (or a bare
 // identifier when the name has no spaces/keywords). Evaluated per-row
 // against the raw dataset record — no external parser dependency.
 import type { CalculatedField } from "./types";
@@ -26,7 +27,7 @@ function tokenize(src: string): Token[] {
     }
     if (c === "[") {
       const end = src.indexOf("]", i);
-      if (end === -1) throw new Error("Unterminated field reference — missing ]");
+      if (end === -1) throw new Error("Unterminated field reference, missing ]");
       tokens.push({ type: "field", value: src.slice(i + 1, end) });
       i = end + 1;
       continue;
@@ -294,6 +295,9 @@ function isNumeric(v: unknown): boolean {
   return typeof v === "number" || (typeof v === "string" && v.trim() !== "" && !isNaN(Number(v)));
 }
 
+const toText = (v: unknown): string => (v === null || v === undefined ? "" : String(v));
+const isEmpty = (v: unknown): boolean => v === null || v === undefined || v === "";
+
 const FUNCTIONS: Record<string, (args: unknown[]) => unknown> = {
   ABS: (a) => Math.abs(toNum(a[0])),
   ROUND: (a) => {
@@ -302,18 +306,102 @@ const FUNCTIONS: Record<string, (args: unknown[]) => unknown> = {
     const f = Math.pow(10, d);
     return Math.round(num * f) / f;
   },
+  FLOOR: (a) => Math.floor(toNum(a[0])),
+  CEIL: (a) => Math.ceil(toNum(a[0])),
   SQRT: (a) => Math.sqrt(toNum(a[0])),
+  POWER: (a) => Math.pow(toNum(a[0]), toNum(a[1])),
+  EXP: (a) => Math.exp(toNum(a[0])),
+  LN: (a) => (toNum(a[0]) > 0 ? Math.log(toNum(a[0])) : null),
+  SIGN: (a) => Math.sign(toNum(a[0])),
   LEN: (a) => String(a[0] ?? "").length,
   UPPER: (a) => String(a[0] ?? "").toUpperCase(),
   LOWER: (a) => String(a[0] ?? "").toLowerCase(),
+  TRIM: (a) => toText(a[0]).trim(),
+  LEFT: (a) => toText(a[0]).slice(0, Math.max(0, toNum(a[1]))),
+  RIGHT: (a) => {
+    const n = Math.max(0, toNum(a[1]));
+    const text = toText(a[0]);
+    return n === 0 ? "" : text.slice(-n);
+  },
+  // 1-based start, like Excel and Tableau.
+  SUBSTRING: (a) => {
+    const start = Math.max(1, toNum(a[1])) - 1;
+    const text = toText(a[0]);
+    return a[2] === undefined ? text.slice(start) : text.slice(start, start + Math.max(0, toNum(a[2])));
+  },
+  REPLACE: (a) => toText(a[0]).split(toText(a[1])).join(toText(a[2])),
+  CONCAT: (a) => a.map(toText).join(""),
   CONTAINS: (a) => String(a[0] ?? "").toLowerCase().includes(String(a[1] ?? "").toLowerCase()),
+  STARTSWITH: (a) => toText(a[0]).toLowerCase().startsWith(toText(a[1]).toLowerCase()),
+  ENDSWITH: (a) => toText(a[0]).toLowerCase().endsWith(toText(a[1]).toLowerCase()),
   ISNULL: (a) => a[0] === null || a[0] === undefined || a[0] === "",
   IFNULL: (a) => (a[0] === null || a[0] === undefined || a[0] === "" ? a[1] : a[0]),
+  COALESCE: (a) => a.find((v) => !isEmpty(v)) ?? null,
+  IIF: (a) => (toBool(a[0]) ? a[1] : a[2]),
   MIN: (a) => Math.min(...a.map(toNum)),
   MAX: (a) => Math.max(...a.map(toNum)),
 };
 
-export function evalNode(node: ExprNode, row: Record<string, unknown>): unknown {
+/** Functions that summarise a whole column. They need every row, so they only work where the caller
+ *  hands evalNode an AggregateContext. MIN and MAX are also here: with a single column argument they
+ *  mean the column's smallest/largest value, with several arguments they stay the per-row versions. */
+export type AggregateName = "SUM" | "AVG" | "AVERAGE" | "COUNT" | "MEDIAN" | "STDEV" | "MIN" | "MAX";
+const AGGREGATE_NAMES = new Set<string>(["SUM", "AVG", "AVERAGE", "COUNT", "MEDIAN", "STDEV", "MIN", "MAX"]);
+
+export interface AggregateContext {
+  aggregate(fn: AggregateName, field: string): number | null;
+}
+
+/** Whether `name` is something a formula can call, scalar or aggregate. */
+export function isKnownFunction(name: string): boolean {
+  const upper = name.toUpperCase();
+  return upper in FUNCTIONS || AGGREGATE_NAMES.has(upper);
+}
+
+function numbersIn(rows: Record<string, unknown>[], field: string): number[] {
+  const out: number[] = [];
+  for (const row of rows) {
+    const v = row[field];
+    if (v === null || v === undefined || v === "" || typeof v === "boolean") continue;
+    const n = typeof v === "number" ? v : Number(v);
+    if (Number.isFinite(n)) out.push(n);
+  }
+  return out;
+}
+
+/** Whole-column aggregates over `rows`, each worked out once per (function, column). */
+export function aggregateContextFor(rows: Record<string, unknown>[]): AggregateContext {
+  const cache = new Map<string, number | null>();
+  return {
+    aggregate(fn, field) {
+      const key = `${fn}\u0000${field}`;
+      if (cache.has(key)) return cache.get(key) ?? null;
+      let result: number | null;
+      if (fn === "COUNT") {
+        result = rows.reduce((n, row) => (isEmpty(row[field]) ? n : n + 1), 0);
+      } else {
+        const values = numbersIn(rows, field);
+        if (values.length === 0) result = null;
+        else if (fn === "SUM") result = values.reduce((s, v) => s + v, 0);
+        else if (fn === "AVG" || fn === "AVERAGE") result = values.reduce((s, v) => s + v, 0) / values.length;
+        else if (fn === "MIN") result = values.reduce((m, v) => (v < m ? v : m), Infinity);
+        else if (fn === "MAX") result = values.reduce((m, v) => (v > m ? v : m), -Infinity);
+        else if (fn === "MEDIAN") {
+          const sorted = [...values].sort((a, b) => a - b);
+          const mid = Math.floor(sorted.length / 2);
+          result = sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+        } else {
+          const mean = values.reduce((s, v) => s + v, 0) / values.length;
+          result = values.length > 1 ? Math.sqrt(values.reduce((s, v) => s + (v - mean) ** 2, 0) / (values.length - 1)) : 0;
+        }
+      }
+      cache.set(key, result);
+      return result;
+    },
+  };
+}
+
+export function evalNode(node: ExprNode, row: Record<string, unknown>, ctx?: AggregateContext): unknown {
   switch (node.t) {
     case "num":
       return node.v;
@@ -324,13 +412,13 @@ export function evalNode(node: ExprNode, row: Record<string, unknown>): unknown 
     case "field":
       return row[node.name];
     case "unary":
-      if (node.op === "-") return -toNum(evalNode(node.a, row));
-      return !toBool(evalNode(node.a, row));
+      if (node.op === "-") return -toNum(evalNode(node.a, row, ctx));
+      return !toBool(evalNode(node.a, row, ctx));
     case "bin": {
-      if (node.op === "and") return toBool(evalNode(node.a, row)) && toBool(evalNode(node.b, row));
-      if (node.op === "or") return toBool(evalNode(node.a, row)) || toBool(evalNode(node.b, row));
-      const a = evalNode(node.a, row);
-      const b = evalNode(node.b, row);
+      if (node.op === "and") return toBool(evalNode(node.a, row, ctx)) && toBool(evalNode(node.b, row, ctx));
+      if (node.op === "or") return toBool(evalNode(node.a, row, ctx)) || toBool(evalNode(node.b, row, ctx));
+      const a = evalNode(node.a, row, ctx);
+      const b = evalNode(node.b, row, ctx);
       switch (node.op) {
         case "+":
           if (typeof a === "string" && !isNumeric(a)) return a + String(b);
@@ -366,14 +454,21 @@ export function evalNode(node: ExprNode, row: Record<string, unknown>): unknown 
     }
     case "if": {
       for (const br of node.branches) {
-        if (toBool(evalNode(br.cond, row))) return evalNode(br.then, row);
+        if (toBool(evalNode(br.cond, row, ctx))) return evalNode(br.then, row, ctx);
       }
-      return node.else ? evalNode(node.else, row) : null;
+      return node.else ? evalNode(node.else, row, ctx) : null;
     }
     case "call": {
+      const wholeColumn = AGGREGATE_NAMES.has(node.name) && (node.name !== "MIN" && node.name !== "MAX" ? true : node.args.length === 1 && node.args[0].t === "field");
+      if (wholeColumn) {
+        const arg = node.args[0];
+        if (node.args.length !== 1 || arg.t !== "field") throw new Error(`${node.name}() takes one column, like ${node.name}([Column])`);
+        if (!ctx) throw new Error(`${node.name}() summarises a whole column, which isn't available here`);
+        return ctx.aggregate(node.name as AggregateName, arg.name);
+      }
       const fn = FUNCTIONS[node.name];
       if (!fn) throw new Error(`Unknown function "${node.name}"`);
-      return fn(node.args.map((a) => evalNode(a, row)));
+      return fn(node.args.map((a) => evalNode(a, row, ctx)));
     }
   }
 }
@@ -397,10 +492,11 @@ export function inferResultType(expr: string, sampleRows: Record<string, unknown
   }
   const sample = sampleRows.slice(0, 25);
   if (sample.length === 0) return { ok: true, resultType: "measure" };
+  const aggregates = aggregateContextFor(sampleRows);
   let numericCount = 0;
   for (const row of sample) {
     try {
-      const v = evalNode(ast, row);
+      const v = evalNode(ast, row, aggregates);
       if (typeof v === "number" || typeof v === "boolean") numericCount++;
     } catch (e) {
       return { ok: false, error: e instanceof Error ? e.message : String(e) };
@@ -451,13 +547,14 @@ export function augmentRecordsWithCalculatedFields(
       return { cf, ast: null as ExprNode | null };
     }
   });
+  const aggregates = aggregateContextFor(records);
   return records.map((row) => {
     const merged: Record<string, unknown> = { ...row };
     for (const { cf, ast } of compiled) {
       let value: unknown = null;
       if (ast) {
         try {
-          value = evalNode(ast, merged);
+          value = evalNode(ast, merged, aggregates);
         } catch {
           value = null;
         }

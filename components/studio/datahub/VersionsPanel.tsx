@@ -132,7 +132,7 @@ export function VersionsPanel({
         className={cn(isPinned && "border-hub-warn/45 text-hub-warn")}
         title="Record this version as the one training should use"
       >
-        📌 {isPinned ? `Unpin v${toVersion?.versionNumber}` : "Pin for training"}
+       {isPinned ? `Unpin v${toVersion?.versionNumber}` : "Pin for training"}
       </HubButton>
       <HubButton variant="ghost" disabled={busy || !toVersion || isToCurrent || !isNewer} onClick={() => void run(() => promoteVersion(dataset.id, toVersion!))} title={isNewer ? `Make v${toVersion?.versionNumber} current` : "Select a version newer than the current one"}>
         Promote
@@ -212,7 +212,7 @@ export function VersionsPanel({
                     )}
                     {dataset.pinnedVersionId === v.id && (
                       <Tag tone="warn" filled className="border-transparent">
-                        📌 pinned for training
+                       pinned for training
                       </Tag>
                     )}
                     {v.status === "failed" && <Tag tone="danger">failed</Tag>}
@@ -224,7 +224,7 @@ export function VersionsPanel({
           );
         })}
         <div className="mt-auto pt-6 text-[11.5px] leading-relaxed text-muted-foreground/80">
-          Versions are immutable. Unchanged files are shared across versions — content-addressed, nothing is duplicated.
+          Versions are immutable. Unchanged files are shared across versions, content-addressed, nothing is duplicated.
         </div>
       </div>
 
@@ -285,7 +285,7 @@ export function VersionsPanel({
         <div className="mt-[22px] h-px bg-border" />
 
         {sortedHistory.length === 1 ? (
-          <CenterMessage>Only one version so far — Transform, a structure change or a re-import creates the next one.</CenterMessage>
+          <CenterMessage>Only one version so far. Transform, a structure change or a re-import creates the next one.</CenterMessage>
         ) : diffLoading ? (
           <CenterMessage>Computing diff…</CenterMessage>
         ) : !shownDiff ? (
@@ -321,7 +321,7 @@ export function VersionsPanel({
             </LedgerRow>
             <LedgerRow label="stats drift">
               {!shownDiff.statsDriftAvailable ? (
-                <Muted>needs a cached profile of both v{shownDiff.from.versionNumber} and v{shownDiff.to.versionNumber} — profile each (Re-profile) to compare</Muted>
+                <Muted>needs a cached profile of both v{shownDiff.from.versionNumber} and v{shownDiff.to.versionNumber}, profile each (Re-profile) to compare</Muted>
               ) : shownDiff.statsDrift.length === 0 ? (
                 <Muted>no meaningful drift</Muted>
               ) : (
@@ -330,7 +330,7 @@ export function VersionsPanel({
                   const drifted = s.meanBefore !== undefined && s.meanAfter !== undefined && Math.abs((s.meanAfter - s.meanBefore) / (s.meanBefore || 1)) > 0.05;
                   return (
                     <span key={s.column} className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
-                      <span className={cn("w-3 shrink-0", drifted ? "text-hub-warn" : "text-hub-success")}>{drifted ? "⚠" : "✓"}</span>
+                      <span className={cn("w-3 shrink-0", drifted ? "text-hub-warn" : "text-hub-success")}>{drifted ? "!" : "✓"}</span>
                       <span className="text-foreground/90">{s.column}</span>
                       {s.meanBefore !== undefined && s.meanAfter !== undefined && (
                         <span className="text-muted-foreground">
@@ -369,7 +369,7 @@ export function VersionsPanel({
 
         <div className="mt-auto flex items-center gap-2.5 pt-4">
           <span className="text-primary">◈</span>
-          <span className="text-xs text-muted-foreground">Pin the version training should read — new versions never replace a pin silently.</span>
+          <span className="text-xs text-muted-foreground">Pin the version training should read, new versions never replace a pin silently.</span>
           <div className="flex-1" />
           {isToCurrent && onOpenColumns && (
             <HubButton variant="text" onClick={onOpenColumns}>

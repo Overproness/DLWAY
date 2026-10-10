@@ -26,7 +26,7 @@ const data = ${JSON.stringify(data)};
 const key = ${JSON.stringify(key)};
 const allSlices = data.map(d => ({ name: d.name, v: Math.max(0, +d[key] || 0) })).filter(d => d.v > 0);
 
-// Cap to the top ${MAX_SLICES} categories + one "Other" slice — a donut with
+// Cap to the top ${MAX_SLICES} categories + one "Other" slice, a donut with
 // hundreds of hairline slivers (and a legend running off-screen) reads as
 // noise, not a chart. \`data\` is already sorted by value, so this keeps the
 // biggest contributors and folds the long tail together.
@@ -130,7 +130,7 @@ g.selectAll(".pct-label").data(arcs.filter(d => (d.data.v/total) > 0.04)).join("
   .style("font-size", "9px").style("fill", "#0f1117").style("font-weight", "600")
   .text(d => ((d.data.v / total) * 100).toFixed(0) + "%");` : ""}
 
-// HTML legend (scrollable — an SVG text list runs off-canvas past a
+// HTML legend (scrollable, an SVG text list runs off-canvas past a
 // handful of entries, which is exactly what made this unreadable before).
 let legendRoot = document.getElementById("donut-legend");
 if (!legendRoot) {

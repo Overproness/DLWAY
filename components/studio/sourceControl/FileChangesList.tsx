@@ -47,8 +47,8 @@ export const FileChangesList = memo(function FileChangesList({ title, files, isS
                       onOpenDiff(file);
                     }
                   }}
-                  title={`${file.path} — show the changes`}
-                  aria-label={`${file.path}, ${GIT_LABEL[file.status].toLowerCase()} — show the changes`}
+                  title={`${file.path}, show the changes`}
+                  aria-label={`${file.path}, ${GIT_LABEL[file.status].toLowerCase()}, show the changes`}
                   className={cn(
                     "group/row flex h-[26px] cursor-pointer items-center gap-1.5 rounded-md pl-6 pr-1 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary/40",
                     open ? "bg-primary/[0.1]" : "hover:bg-foreground/[0.05]",

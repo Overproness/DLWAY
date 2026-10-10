@@ -11,12 +11,12 @@ import type { JoinType, ConflictStrategy, FuzzyMethod } from "../../../../../lib
 import type { NodeFormProps } from "./types";
 
 const JOIN_TYPES: { value: JoinType; label: string }[] = [
-  { value: "inner", label: "Inner — only matching rows" },
-  { value: "left", label: "Left — all left rows, matched right" },
-  { value: "right", label: "Right — all right rows, matched left" },
-  { value: "outer", label: "Outer — all rows from both" },
-  { value: "anti_left", label: "Anti-left — left rows with no right match" },
-  { value: "anti_right", label: "Anti-right — right rows with no left match" },
+  { value: "inner", label: "Inner, only matching rows" },
+  { value: "left", label: "Left, all left rows, matched right" },
+  { value: "right", label: "Right, all right rows, matched left" },
+  { value: "outer", label: "Outer, all rows from both" },
+  { value: "anti_left", label: "Anti-left, left rows with no right match" },
+  { value: "anti_right", label: "Anti-right, right rows with no left match" },
 ];
 
 const CONFLICT_OPTIONS: { value: ConflictStrategy; label: string; description: string }[] = [
@@ -170,7 +170,7 @@ export function JoinNodeForm({ draftParams, onChange, inputDfs, previewDf }: Nod
           Estimated result: <span className="font-medium text-foreground">{previewDf.rowCount.toLocaleString()} rows</span>
           {leftDelta != null && <> ({leftDelta >= 0 ? "+" : ""}{leftDelta}% vs left</>}
           {rightDelta != null && <>, {rightDelta >= 0 ? "+" : ""}{rightDelta}% vs right)</>}
-          {bigFanOut && " — large fan-out, check for duplicate keys."}
+          {bigFanOut && ", large fan-out, check for duplicate keys."}
         </p>
       )}
     </div>

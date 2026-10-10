@@ -27,7 +27,7 @@ const NON_TERMINAL_RUN_STATUSES = new Set<PipelineRunStatus>(["queued", "validat
 function describeWritten(names: string[], unconfirmed = 0): string {
   const shown = names.slice(0, 3).join(", ");
   const never = unconfirmed > 0 ? ` ${unconfirmed === names.length && unconfirmed > 1 ? "All" : unconfirmed} of them ${unconfirmed === 1 ? "was" : "were"} never confirmed by the run, because the step hadn't finished.` : "";
-  return `It had already recorded ${names.length} item${names.length === 1 ? "" : "s"} in the project (${shown}${names.length > 3 ? ", …" : ""}); they stay where they are — check them before running again.${never}`;
+  return `It had already recorded ${names.length} item${names.length === 1 ? "" : "s"} in the project (${shown}${names.length > 3 ? ", …" : ""}); they stay where they are, check them before running again.${never}`;
 }
 
 export async function recoverInterruptedRuns(projectId: string): Promise<void> {
@@ -51,7 +51,7 @@ export async function recoverInterruptedRuns(projectId: string): Promise<void> {
         reconcile++;
         const unconfirmed = markStepAssetsUnconfirmed(projectId, run.id, nodeRun.nodeId).map((a) => a.name);
         const written = findStepOutputs(projectId, run.id, nodeRun.nodeId).map((a) => a.name);
-        errorMessage = `Stopped while running — the tab was closed or reloaded. ${written.length > 0 ? describeWritten(written, unconfirmed.length) : "Nothing it wrote was found in the project."}`;
+        errorMessage = `Stopped while running, the tab was closed or reloaded. ${written.length > 0 ? describeWritten(written, unconfirmed.length) : "Nothing it wrote was found in the project."}`;
         log.add("node.interrupted", { reason: errorMessage }, { nodeId: nodeRun.nodeId });
       } else if (nodeRun.status === "succeeded") {
         // Its outcome was recorded but the run was cut off before the assets were confirmed.
@@ -60,11 +60,11 @@ export async function recoverInterruptedRuns(projectId: string): Promise<void> {
         rollBackStepAssets(projectId, run.id, nodeRun.nodeId);
       } else if (nodeRun.status === "pending" || nodeRun.status === "ready") {
         nextStatus = "cancelled";
-        errorMessage = "Never started — the run was interrupted first.";
+        errorMessage = "Never started, the run was interrupted first.";
       }
       if (nextStatus) await idbPut(db, "nodeRuns", { ...nodeRun, status: nextStatus, errorMessage: errorMessage ?? nodeRun.errorMessage, endedAt: Date.now() });
     }
-    const failureSummary = run.failureSummary ?? `Interrupted — the tab was closed or reloaded while this run was in progress${reconcile > 0 ? `; ${reconcile} step${reconcile === 1 ? " needs" : "s need"} checking` : ""}.`;
+    const failureSummary = run.failureSummary ?? `Interrupted, the tab was closed or reloaded while this run was in progress${reconcile > 0 ? `; ${reconcile} step${reconcile === 1 ? " needs" : "s need"} checking` : ""}.`;
     await idbPut(db, "pipelineRuns", { ...run, status: "interrupted", updatedAt: Date.now(), failureSummary });
     log.add("run.ended", { status: "interrupted", summary: failureSummary });
     await log.flush();

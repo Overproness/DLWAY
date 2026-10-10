@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { classificationMetrics, classificationMetricsFromConfusion, regressionMetrics } from "../../../lib/ml/metrics";
 
-describe("lib/ml/metrics.ts — classification", () => {
+describe("lib/ml/metrics.ts, classification", () => {
   it("scores a binary problem: accuracy, per-class precision/recall/F1 and the confusion matrix", () => {
     // actual:    0 0 0 0 1 1 1 1 1 1
     // predicted: 0 0 0 1 1 1 1 1 0 0
@@ -53,7 +53,7 @@ describe("lib/ml/metrics.ts — classification", () => {
   });
 });
 
-describe("lib/ml/metrics.ts — regression", () => {
+describe("lib/ml/metrics.ts, regression", () => {
   it("computes MAE, MSE, RMSE and R²", () => {
     const m = regressionMetrics([3, -0.5, 2, 7], [2.5, 0, 2, 8]);
     expect(m.mae).toBeCloseTo(0.5);
@@ -76,7 +76,7 @@ describe("lib/ml/metrics.ts — regression", () => {
   });
 });
 
-describe("lib/ml/metrics.ts — from a confusion matrix", () => {
+describe("lib/ml/metrics.ts, from a confusion matrix", () => {
   it("gives exactly what scoring the same predictions would", () => {
     const actual = [0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2];
     const predicted = [0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 2, 1];

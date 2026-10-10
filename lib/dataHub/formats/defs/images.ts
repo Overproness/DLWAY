@@ -43,7 +43,7 @@ export const tiffFormat: FormatDescriptor = {
   parserLocation: "worker",
   workerCategory: "media",
   capabilities: { preview: true, fullParse: true, streaming: false },
-  securityNotes: "Large TIFF/GeoTIFF files aren't previewed above the size limit yet — reading metadata requires loading the full file into memory, which isn't safe for very large rasters.",
+  securityNotes: "Large TIFF/GeoTIFF files aren't previewed above the size limit yet, reading metadata requires loading the full file into memory, which isn't safe for very large rasters.",
 };
 
 // HEIC/HEIF pixel decode isn't broadly supported by createImageBitmap yet — this is
@@ -59,7 +59,7 @@ export const heicFormat: FormatDescriptor = {
   parserLocation: "worker",
   workerCategory: "media",
   capabilities: { preview: false, fullParse: true, streaming: false },
-  securityNotes: "HEIC pixel preview isn't supported yet — only file metadata (EXIF) is read.",
+  securityNotes: "HEIC pixel preview isn't supported yet. Only file metadata (EXIF) is read.",
 };
 
 registerFormat(imageFormat);

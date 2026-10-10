@@ -1,5 +1,6 @@
 import { paletteSnippet, fmtSnippet, tooltipDiv, titleSnippet, TEXT_DIM, TEXT_BRIGHT, GRID_DASH, BORDER } from "../shared/theme";
 import { resolveReferenceMarks, referenceMarksSnippet } from "../shared/referenceLines";
+import { gaussianKde } from "../shared/kde";
 import type { HistogramChartConfig } from "./types";
 
 export function buildHistogramCode(rawRecords: Record<string, unknown>[], cfg: HistogramChartConfig): string {
@@ -29,6 +30,8 @@ export function buildHistogramCode(rawRecords: Record<string, unknown>[], cfg: H
   );
 
   const showGaussianOverlay = cfg.showGaussianOverlay ?? false;
+  // The density curve is computed here (see shared/kde.ts) and the chart only scales and draws it.
+  const kdePoints = cfg.showKde ? gaussianKde(values, cfg.kdeBandwidth ?? 1) : [];
   const mean = values.length ? values.reduce((s, v) => s + v, 0) / values.length : 0;
   const variance = values.length ? values.reduce((s, v) => s + (v - mean) ** 2, 0) / values.length : 0;
   const std = Math.sqrt(variance);
@@ -62,7 +65,7 @@ if (values.length === 0) {
   const binGen = d3.bin().domain(x.domain()).thresholds(${binCount});
   const bins = binGen(values);
 
-  // Gaussian PDF overlay — scaled by N*binWidth so its area matches the histogram's total count
+  // Gaussian PDF overlay, scaled by N*binWidth so its area matches the histogram's total count
   // (the standard way to compare a fitted normal curve against actual bin heights). Computed
   // before the y-domain below so the curve's peak doesn't get clipped by an axis sized only to
   // the tallest bar.
@@ -74,15 +77,20 @@ if (values.length === 0) {
         .map(v => ({ v, density: (1 / (std * Math.sqrt(2 * Math.PI))) * Math.exp(-0.5 * ((v - mean) / std) ** 2) * values.length * binWidth }))
     : [];
 
+  // KDE curve: a density (area 1), scaled the same way as the Gaussian curve so it reads against
+  // the bar heights, which are counts.
+  const kdePoints = ${JSON.stringify(kdePoints)}
+    .map(p => ({ v: p.v, density: p.density * values.length * binWidth }));
+
   const y = d3.scaleLinear()
-    .domain([0, Math.max(d3.max(bins, b => b.length) || 1, d3.max(gaussianPdfPoints, d => d.density) || 0)])
+    .domain([0, Math.max(d3.max(bins, b => b.length) || 1, d3.max(gaussianPdfPoints, d => d.density) || 0, d3.max(kdePoints, d => d.density) || 0)])
     .nice().range([h, 0]);
 
   g.append("g").attr("class", "grid")
     .call(d3.axisLeft(y).ticks(5).tickSize(-w).tickFormat(() => ""))
     .call(a => { a.select(".domain").remove(); a.selectAll("line").style("stroke", "${GRID_DASH}").style("stroke-dasharray", "3,3"); });
 
-  // Reference lines (mean/median/min/max of the raw measure) — drawn against the X scale
+  // Reference lines (mean/median/min/max of the raw measure), drawn against the X scale
   // (vertical lines spanning the plot height), before the bars so bars paint on top.
   const valScale = x;
   const horizontal = true;
@@ -121,13 +129,21 @@ if (values.length === 0) {
       .attr("d", gaussLine);
   }
 
+  if (kdePoints.length > 0) {
+    const kdeLine = d3.line().x(d => x(d.v)).y(d => y(d.density)).curve(d3.curveMonotoneX);
+    g.append("path").datum(kdePoints).attr("class", "kde-curve")
+      .attr("fill", "none").attr("stroke", COLORS[1] || "${TEXT_BRIGHT}").attr("stroke-width", 2.25)
+      .attr("pointer-events", "none")
+      .attr("d", kdeLine);
+  }
+
   ${showTooltip ? `
   bars
     .on("mouseover", function(event, b) {
       d3.select(this).attr("opacity", 1).attr("stroke", "${TEXT_BRIGHT}").attr("stroke-width", 1);
       bars.filter(function() { return this !== event.currentTarget; }).attr("opacity", 0.25);
       const pct = ((b.length / values.length) * 100).toFixed(1);
-      showTip(\`<div style="font-weight:600;margin-bottom:4px;color:${TEXT_BRIGHT};border-bottom:1px solid ${BORDER};padding-bottom:4px">\${fmt(b.x0)} – \${fmt(b.x1)}</div><span style="color:${TEXT_BRIGHT};font-weight:600">\${b.length}</span> <span style="color:${TEXT_DIM}">rows (\${pct}%)</span>\`, event);
+      showTip(\`<div style="font-weight:600;margin-bottom:4px;color:${TEXT_BRIGHT};border-bottom:1px solid ${BORDER};padding-bottom:4px">\${fmt(b.x0)}, \${fmt(b.x1)}</div><span style="color:${TEXT_BRIGHT};font-weight:600">\${b.length}</span> <span style="color:${TEXT_DIM}">rows (\${pct}%)</span>\`, event);
     })
     .on("mousemove", event => tip.style("left", (event.clientX + 14) + "px").style("top", (event.clientY - 32) + "px"))
     .on("mouseout", function() {

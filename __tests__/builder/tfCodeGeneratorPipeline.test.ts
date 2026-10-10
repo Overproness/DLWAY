@@ -33,7 +33,7 @@ const headers = ["f1", "f2", "label", "split"];
 
 const parses = (code: string) => expect(() => new Function(`return (async () => {\n${code}\n})`)).not.toThrow();
 
-describe("tfCodeGenerator.ts — pipeline training support", () => {
+describe("tfCodeGenerator.ts, pipeline training support", () => {
   it("reports structured per-epoch metrics from every fit() callback, alongside the console line", () => {
     const { nodes, connections } = graph({ targetColumn: "label", taskType: "classification" });
     const code = generateTFJSCode(nodes, connections, dataset(headers, rows));
@@ -66,7 +66,7 @@ describe("tfCodeGenerator.ts — pipeline training support", () => {
     expect(code).not.toContain("labelValues"); // regression declares none; a reference would throw at runtime
   });
 
-  it("records feature names and each head — its target, task and classes, in output order — for a multi-output model, but no single class list", () => {
+  it("records feature names and each head, its target, task and classes, in output order, for a multi-output model, but no single class list", () => {
     const { nodes, connections } = graph({ name: "a", targetColumn: "label", taskType: "classification" }, [{ name: "b", targetColumn: "f2", taskType: "regression" }]);
     const code = generateTFJSCode(nodes, connections, dataset(headers, rows));
     expect(code).toMatch(/dlway\.saveModel\(model, "my-model", [^\n]*, \{ featureNames: featureHeaders, heads: \[/);
@@ -76,7 +76,7 @@ describe("tfCodeGenerator.ts — pipeline training support", () => {
     expect(code).not.toMatch(/classNames: labelValues \}/);
   });
 
-  it("resolveFeatureHeaders drops the target, the split column and non-feature ML roles — the same columns the generated code uses", () => {
+  it("resolveFeatureHeaders drops the target, the split column and non-feature ML roles. The same columns the generated code uses", () => {
     const { nodes } = graph({ targetColumn: "label", taskType: "classification" });
     const heads = collectOutputHeads(nodes);
     const ds = dataset(["id", "f1", "f2", "label", "split"], [[1, 1, 2, "a", "train"]], {
@@ -93,7 +93,7 @@ describe("tfCodeGenerator.ts — pipeline training support", () => {
   });
 });
 
-describe("tfCodeGenerator.ts — training on a manifest of images", () => {
+describe("tfCodeGenerator.ts, training on a manifest of images", () => {
   const imageHeaders = ["sample_id", "media_ref", "width", "height", "label", "age", "split"];
   const imageRows = [
     ["a-1", "ref-a-1", 16, 16, "a", 3, "train"],

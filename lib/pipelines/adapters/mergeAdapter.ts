@@ -50,7 +50,7 @@ export const mergeAdapter: OperationAdapter<MergeAdapterConfig> = {
     if (second && ctx.inputs[first].kind !== ctx.inputs[second].kind) {
       return { ok: false, outputs: {}, diagnostics: [], reason: `The two merged paths carry different kinds of artifact (${ctx.inputs[first].kind} and ${ctx.inputs[second].kind}).` };
     }
-    const note = second ? `Both paths produced a result; continued with "${first}".` : `Continued with "${first}" — the other path was not taken.`;
+    const note = second ? `Both paths produced a result; continued with "${first}".` : `Continued with "${first}", the other path was not taken.`;
     return { ok: true, outputs: { value: ctx.inputs[first] }, diagnostics: [note], note, ...(second ? { warnings: [`Both merged paths produced a result; only "${first}" was passed on.`] } : {}) };
   },
 };

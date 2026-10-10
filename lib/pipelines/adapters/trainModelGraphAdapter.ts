@@ -84,7 +84,7 @@ export const trainModelGraphAdapter: OperationAdapter<TrainModelGraphAdapterConf
     }
     const loaded = loadGraph(config.projectId, config.modelGraphAssetId);
     if (!loaded) {
-      return { ok: false, issues: [{ severity: "error", message: `Model graph "${config.modelGraphAssetId}" has no saved graph — open it in Model Builder and save it.` }] };
+      return { ok: false, issues: [{ severity: "error", message: `Model graph "${config.modelGraphAssetId}" has no saved graph, open it in Model Builder and save it.` }] };
     }
     const trainable = await checkGraphTrainable(loaded.graph);
     if (!trainable.ok) return { ok: false, issues: [{ severity: "error", message: `"${loaded.name}": ${trainable.message}` }] };
@@ -98,7 +98,7 @@ export const trainModelGraphAdapter: OperationAdapter<TrainModelGraphAdapterConf
     if (!engine) return fail("trainModelGraphAdapter requires ctx.runtimeServices.engine (an EngineHandle).");
 
     const loadedGraph = loadGraph(config.projectId, config.modelGraphAssetId, ctx.pinnedAssets);
-    if (!loadedGraph) return fail(`Model graph "${config.modelGraphAssetId}" has no saved graph — open it in Model Builder and save it.`);
+    if (!loadedGraph) return fail(`Model graph "${config.modelGraphAssetId}" has no saved graph, open it in Model Builder and save it.`);
 
     const loadedData = await loadVersionFrame({
       projectId: config.projectId,
@@ -112,7 +112,7 @@ export const trainModelGraphAdapter: OperationAdapter<TrainModelGraphAdapterConf
     if (df.rowCount > ML_MAX_ROWS) return fail(`The training data has ${df.rowCount.toLocaleString()} rows; training in the browser is limited to ${ML_MAX_ROWS.toLocaleString()}.`);
 
     const splitColumn = columnOf(df, "split");
-    if (!splitColumn) return fail('The data has no "split" column — connect this step to a Split Dataset step.');
+    if (!splitColumn) return fail('The data has no "split" column, connect this step to a Split Dataset step.');
     const partitionCounts = { train: 0, val: 0, test: 0 };
     for (const value of splitColumn.values) {
       if (value === "train" || value === "val" || value === "test") partitionCounts[value]++;
@@ -183,10 +183,10 @@ export const trainModelGraphAdapter: OperationAdapter<TrainModelGraphAdapterConf
       if (err instanceof TfjsRunCancelled) return fail("Cancelled.");
       return fail(`Training failed: ${err instanceof Error ? err.message : String(err)}`, isTransientTfjsFailure(err));
     }
-    if (!result.artifact) return fail("Training finished without producing a model — the script never saved one.");
+    if (!result.artifact) return fail("Training finished without producing a model. The script never saved one.");
     // The generator can't always tell from the layers that a model reads pictures (Flatten and Dense say nothing): the data does.
     if (plan.images && result.artifact.modality.input !== "image") result.artifact = { ...result.artifact, modality: { ...result.artifact.modality, input: "image" } };
-    if (plan.heads.length > 1 && (result.artifact.heads?.length ?? 0) !== plan.heads.length) return fail("The trained model didn't record its outputs, so it can't be scored or applied later — train it again.");
+    if (plan.heads.length > 1 && (result.artifact.heads?.length ?? 0) !== plan.heads.length) return fail("The trained model didn't record its outputs, so it can't be scored or applied later, train it again.");
 
     const finalMetrics = result.lastEpoch;
     const epochsCompleted = finalMetrics?.epoch ?? plan.epochs;
@@ -195,7 +195,7 @@ export const trainModelGraphAdapter: OperationAdapter<TrainModelGraphAdapterConf
     const trainingRun = upsertStepAsset(
       {
         type: "trainingRun",
-        name: `${plan.modelName} — training`,
+        name: `${plan.modelName}, training`,
         status: "ready",
         module: "modelBuilder",
         inputs: inputAssetIds,

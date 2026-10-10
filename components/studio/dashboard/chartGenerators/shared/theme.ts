@@ -85,7 +85,7 @@ function __dlwayEmit(kind, value) {
   }` : ""}
   ${rawGroupByField ? `
   window.parent.postMessage({ source: "dlway-chart", type: kind, field: ${JSON.stringify(rawGroupByField)}, value, widgetId: ${JSON.stringify(widgetId ?? null)} }, "*");
-  ` : "/* no bound dimension — cross-filter/drill-through unavailable */"}
+  ` : "/* no bound dimension, cross-filter/drill-through unavailable */"}
 }`.trim();
 }
 

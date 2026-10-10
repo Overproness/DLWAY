@@ -65,7 +65,7 @@ export async function POST(req: NextRequest) {
     } catch (err: unknown) {
       const isDuplicateKey = typeof err === "object" && err !== null && "code" in err && (err as { code: unknown }).code === 11000;
       if (isDuplicateKey) {
-        logger.info({ eventId: event.id, eventType: event.type }, "Duplicate Stripe webhook delivery — already processed");
+        logger.info({ eventId: event.id, eventType: event.type }, "Duplicate Stripe webhook delivery, already processed");
         return NextResponse.json({ received: true, duplicate: true });
       }
       throw err;
@@ -120,7 +120,7 @@ export async function POST(req: NextRequest) {
         if (!planType) {
           logger.error(
             { customerId, priceId, userId: user.userId },
-            "Stripe subscription.updated with an unrecognized price ID — leaving plan unchanged, only syncing status",
+            "Stripe subscription.updated with an unrecognized price ID, leaving plan unchanged, only syncing status",
           );
         }
 
@@ -151,7 +151,7 @@ export async function POST(req: NextRequest) {
 
         logger.info(
           { userId: user.userId },
-          "Subscription canceled — downgraded to free",
+          "Subscription canceled, downgraded to free",
         );
         break;
       }

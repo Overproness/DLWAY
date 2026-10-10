@@ -180,7 +180,7 @@ export function PipelinesLibrary({ projectId, onOpen }: PipelinesLibraryProps) {
       <div className="min-h-0 flex-1 overflow-y-auto px-[18px] py-4">
         {rows.length === 0 ? (
           <CenterMessage>
-            {definitions.length === 0 ? (showArchived ? "No archived pipelines." : "No pipelines yet — create one to orchestrate datasets, recipes, and PrepFlow workflows.") : "No pipelines match these filters."}
+            {definitions.length === 0 ? (showArchived ? "No archived pipelines." : "No pipelines yet, create one to orchestrate datasets, recipes, and PrepFlow workflows.") : "No pipelines match these filters."}
           </CenterMessage>
         ) : layout === "grid" ? (
           <div className="grid auto-rows-min grid-cols-[repeat(auto-fill,minmax(236px,1fr))] gap-3">

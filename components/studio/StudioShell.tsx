@@ -19,6 +19,7 @@ import {
   FolderKanban,
   GitBranch,
   Loader2,
+  MessageSquareWarning,
   Monitor,
   Moon,
   Plug,
@@ -45,6 +46,7 @@ import { legacyDataRegistryFromProject } from "@/lib/dataHub/model/legacyDataReg
 import { mergeDataRegistry } from "@/lib/dataHub/model/mergeDataRegistry";
 import { JobToasts } from "@/components/studio/jobs/JobToasts";
 import { useFolderWatch } from "@/components/studio/useFolderWatch";
+import { useJobLeaveGuard } from "@/components/studio/useJobLeaveGuard";
 // Asks before the open project is switched or closed while a pipeline is running in it. Loaded on its own, like the other pipeline services.
 const RunGuardDialog = dynamic(() => import("@/components/studio/pipelines/RunGuardDialog").then((m) => m.RunGuardDialog), { ssr: false });
 // Asks before a pipeline writes to a database (what it will do, and — by the connection's write mode — a click, the table's name, or the dry run's rows).
@@ -60,6 +62,7 @@ import { registerJobHandler } from "@/lib/jobs/runner";
 import { OPEN_JOBS_EVENT, startJobNotifier } from "@/lib/jobs/notify";
 import { OPEN_VIEW_EVENT, type OpenViewRequest } from "@/lib/studioNavigation";
 import { REQUEST_RUNNER_EVENT } from "@/lib/studio/runConsole";
+import { feedbackModuleForView } from "@/lib/feedback";
 import { PROJECT_REQUEST_EVENT, useProjectRequestActive } from "@/lib/studio/projectRequests";
 import {
   VIEW_TITLES,
@@ -386,6 +389,8 @@ interface SidebarItem {
   id: StudioView;
   icon: typeof Code;
   label: string;
+  /** Shown beside the label while the sidebar is open, and read out with it. */
+  shortcut?: string;
 }
 
 interface SidebarModule extends SidebarItem {
@@ -398,12 +403,13 @@ const sidebarModules: SidebarModule[] = [
   {
     id: "code",
     icon: Code,
-    label: `Explorer (${cmdKey}⇧E)`,
+    label: "Explorer",
+    shortcut: `${cmdKey}⇧E`,
     tools: [
-      { id: "search", icon: Search, label: `Search (${cmdKey}⇧F)` },
-      { id: "git", icon: GitBranch, label: `Source Control (${cmdKey}⇧G)` },
-      // { id: "extensions", icon: Puzzle, label: `Extensions (${cmdKey}⇧X)` }, // Extensions module disabled
-      { id: "copilot", icon: Sparkles, label: `AI Copilot (${cmdKey}⇧A)` },
+      { id: "search", icon: Search, label: "Search", shortcut: `${cmdKey}⇧F` },
+      { id: "git", icon: GitBranch, label: "Source Control", shortcut: `${cmdKey}⇧G` },
+      // { id: "extensions", icon: Puzzle, label: "Extensions", shortcut: `${cmdKey}⇧X` }, // Extensions module disabled
+      { id: "copilot", icon: Sparkles, label: "AI Copilot", shortcut: `${cmdKey}⇧A` },
     ],
   },
   { id: "model", icon: Boxes, label: "Model Builder" },
@@ -423,7 +429,7 @@ const sidebarModules: SidebarModule[] = [
   { id: "finetune", icon: BrainCircuit, label: "Fine-Tune" },
 ];
 
-const settingsItem: SidebarItem = { id: "settings", icon: Settings, label: `Settings and account (${cmdKey},)` };
+const settingsItem: SidebarItem = { id: "settings", icon: Settings, label: "Settings and account", shortcut: `${cmdKey},` };
 
 // Every view is project-scoped except these two — Projects (how you open/create one) and
 // Settings (which holds the account) are usable with no project open. Everything else needs
@@ -438,6 +444,12 @@ const UNGATED_VIEWS = new Set<StudioView>(["projects", "settings"]);
 // hand-reconstructing DataSource fields from ProjectAsset.metadata. See that file's header
 // comment for why this is a "minimal, behavior-preserving swap" rather than a bigger rewrite.
 
+/**
+ * One row of the sidebar. The sidebar is a narrow strip of icons that opens into a full list when the
+ * pointer is over it (or keyboard focus is in it); this row's label is what the open list shows, so
+ * there are no per-icon tooltips. Opening is done in CSS by the `group/rail` on the <aside>, so
+ * nothing here re-renders on hover.
+ */
 function SidebarButton({
   item,
   active,
@@ -455,45 +467,76 @@ function SidebarButton({
   onSelect: (id: StudioView) => void;
 }) {
   const disabled = disabledReason !== null;
+  const spoken = item.shortcut ? `${item.label} (${item.shortcut})` : item.label;
   return (
-    <Tooltip delayDuration={300}>
-      <TooltipTrigger asChild>
-        {/* aria-disabled, not disabled: a disabled button gets no hover or focus, so the tooltip
-            saying why it is unavailable would never show. */}
-        <button
-          type="button"
-          onClick={() => {
-            if (!disabled) onSelect(item.id);
-          }}
-          aria-disabled={disabled}
-          aria-current={active ? "page" : undefined}
-          aria-label={disabledReason ?? item.label}
-          className={`relative flex shrink-0 items-center justify-center rounded-lg transition-colors ${
-            compact
-              ? "h-9 w-9 [@media(max-height:800px)]:h-8 [@media(max-height:800px)]:w-8"
-              : "h-11 w-11 [@media(max-height:800px)]:h-9 [@media(max-height:800px)]:w-9"
-          } ${
-            active
-              ? "text-studio-icon-active"
-              : disabled
-                ? "text-studio-icon/40 cursor-not-allowed"
-                : `${within ? "text-foreground" : "text-studio-icon hover:text-foreground"} hover:bg-muted active:scale-95`
-          }`}
-        >
-          {active && (
-            <motion.div
-              layoutId="studio-sidebar-active"
-              className="absolute inset-0 rounded-lg bg-primary/10 border-l-2 border-primary"
-              transition={{ type: "spring", bounce: 0.15, duration: 0.4 }}
-            />
-          )}
-          <item.icon className={`relative z-10 ${compact ? "h-[18px] w-[18px]" : "h-[22px] w-[22px]"}`} />
-        </button>
-      </TooltipTrigger>
-      <TooltipContent side="right" className="text-xs">
-        {disabledReason ?? item.label}
-      </TooltipContent>
-    </Tooltip>
+    // aria-disabled, not disabled: a disabled button can't be focused, and the reason it is
+    // unavailable is part of what the open sidebar shows.
+    <button
+      type="button"
+      onClick={() => {
+        if (!disabled) onSelect(item.id);
+      }}
+      aria-disabled={disabled}
+      aria-current={active ? "page" : undefined}
+      aria-label={disabledReason ?? spoken}
+      className={`relative flex w-full shrink-0 items-center overflow-hidden rounded-lg text-left transition-colors ${
+        compact
+          ? "h-9 [@media(max-height:800px)]:h-8"
+          : "h-11 [@media(max-height:800px)]:h-9"
+      } ${
+        active
+          ? "text-studio-icon-active"
+          : disabled
+            ? "text-studio-icon/40 cursor-not-allowed"
+            : `${within ? "text-foreground" : "text-studio-icon hover:text-foreground"} hover:bg-muted active:scale-[0.98]`
+      }`}
+    >
+      {active && (
+        <motion.div
+          layoutId="studio-sidebar-active"
+          className="absolute inset-0 rounded-lg bg-primary/10 border-l-2 border-primary"
+          transition={{ type: "spring", bounce: 0.15, duration: 0.4 }}
+        />
+      )}
+      <span className={`relative z-10 grid shrink-0 place-items-center ${compact ? "w-[38px]" : "w-11"}`}>
+        <item.icon className={compact ? "h-[18px] w-[18px]" : "h-[22px] w-[22px]"} />
+      </span>
+      <span
+        className="relative z-10 flex min-w-0 flex-1 items-center gap-2 pr-3 text-sm opacity-0 transition-opacity duration-150 group-hover/rail:opacity-100 group-has-[:focus-visible]/rail:opacity-100 motion-reduce:transition-none"
+        aria-hidden="true"
+      >
+        <span className="flex min-w-0 flex-col leading-tight">
+          <span className="truncate">{item.label}</span>
+          {disabled && <span className="truncate text-[11px] font-normal text-muted-foreground">{disabledReason}</span>}
+        </span>
+        {item.shortcut && !disabled && (
+          <kbd className="ml-auto shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">{item.shortcut}</kbd>
+        )}
+      </span>
+    </button>
+  );
+}
+
+/** A sidebar row that goes to a page instead of a view (the bug report form). Same look as SidebarButton. */
+function SidebarLink({ label, icon: Icon, href }: { label: string; icon: typeof Code; href: string }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener"
+      aria-label={`${label} (opens in a new tab)`}
+      className="relative flex h-11 w-full shrink-0 items-center overflow-hidden rounded-lg text-left text-studio-icon transition-colors hover:bg-muted hover:text-foreground active:scale-[0.98] [@media(max-height:800px)]:h-9"
+    >
+      <span className="relative z-10 grid w-11 shrink-0 place-items-center">
+        <Icon className="h-[22px] w-[22px]" />
+      </span>
+      <span
+        className="relative z-10 min-w-0 flex-1 truncate pr-3 text-sm opacity-0 transition-opacity duration-150 group-hover/rail:opacity-100 group-has-[:focus-visible]/rail:opacity-100 motion-reduce:transition-none"
+        aria-hidden="true"
+      >
+        {label}
+      </span>
+    </a>
   );
 }
 
@@ -786,6 +829,8 @@ export function Studio() {
   // Closes the project if its folder is deleted from disk, and trashes datasets whose files are —
   // pushed by the browser where it can (Chromium), otherwise found by a check on every module switch.
   useFolderWatch({ projectId: activeProjectId, activeView, enabled: mounted && projectOpen });
+  // Imports run in this tab, so leaving it while one is running asks first.
+  useJobLeaveGuard();
   const activeDataset = useMemo<DataSource | null>(
     () =>
       dataRegistry.sources.find((s) => s.id === dataRegistry.activeId) ?? null,
@@ -1194,7 +1239,7 @@ export function Studio() {
   const activeModule = moduleOf(activeView);
   const disabledReason = (view: StudioView): string | null => {
     if (mounted && !projectOpen && !UNGATED_VIEWS.has(view)) return "Open a project first";
-    if (view === "prepflow" && !activeDataset) return "PrepFlow (Preprocessing) — load data in Data Hub first";
+    if (view === "prepflow" && !activeDataset) return "PrepFlow (Preprocessing), load data in Data Hub first";
     return null;
   };
 
@@ -1217,7 +1262,7 @@ export function Studio() {
           <Link
             href="/"
             className="flex items-center gap-2"
-            aria-label="DLWΛY home"
+            aria-label="DLWAY home"
           >
             <LogoMark className="h-8 w-8" />
           </Link>
@@ -1273,7 +1318,7 @@ export function Studio() {
                 </button>
               </TooltipTrigger>
               <TooltipContent side="bottom" className="text-xs">
-                Active dataset — click to open Data Hub
+                Active dataset, click to open Data Hub
               </TooltipContent>
             </Tooltip>
           )}
@@ -1309,16 +1354,19 @@ export function Studio() {
         {/* Icon Sidebar. Nine modules; Explorer's and Data Hub's own tools sit under their module
             and only while it is open. The list scrolls when the window is too short for it (a small
             screen, or a high display scale), with Settings pinned below. */}
-        <aside className="w-16 bg-studio-sidebar border-r border-studio-border flex flex-col items-center shrink-0 min-h-0">
+        <aside className="group/rail relative z-40 w-16 shrink-0 min-h-0">
+          {/* The strip keeps its 64px of layout; the panel inside grows over the view beside it, so
+              opening the sidebar never moves or re-lays-out what is on screen. */}
+          <div className="absolute inset-y-0 left-0 flex w-16 flex-col overflow-hidden border-r border-studio-border bg-studio-sidebar transition-[width,box-shadow] duration-200 motion-reduce:transition-none hover:w-64 hover:shadow-[8px_0_24px_-12px_rgb(0_0_0/0.45)] group-has-[:focus-visible]/rail:w-64 [@media(hover:hover)]:hover:delay-100">
           <nav
             ref={railRef}
             aria-label="Studio modules"
-            className="studio-rail flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden py-3 flex flex-col items-center gap-1.5 [@media(max-height:800px)]:gap-1 [@media(max-height:800px)]:py-2"
+            className="studio-rail flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden px-[10px] py-3 flex flex-col items-stretch gap-1.5 [@media(max-height:800px)]:gap-1 [@media(max-height:800px)]:py-2"
           >
             {sidebarModules.map((module) => {
               const open = activeModule === module.id;
               return (
-                <div key={module.id} className="flex shrink-0 flex-col items-center">
+                <div key={module.id} className="flex shrink-0 flex-col items-stretch">
                   <SidebarButton
                     item={module}
                     active={activeView === module.id}
@@ -1330,7 +1378,7 @@ export function Studio() {
                     <div
                       role="group"
                       aria-label={`${VIEW_TITLES[module.id]} tools`}
-                      className="studio-rail-tools mt-1 flex flex-col items-center gap-0.5 rounded-[10px] bg-studio-bg p-[3px] ring-1 ring-inset ring-studio-border"
+                      className="studio-rail-tools mt-1 flex flex-col items-stretch gap-0.5 rounded-[10px] bg-studio-bg p-[3px] ring-1 ring-inset ring-studio-border"
                     >
                       {module.tools.map((tool) => (
                         <SidebarButton
@@ -1349,7 +1397,12 @@ export function Studio() {
               );
             })}
           </nav>
-          <div className="w-full shrink-0 border-t border-studio-border py-2 flex justify-center">
+          <div className="flex w-full shrink-0 flex-col gap-1 border-t border-studio-border px-[10px] py-2">
+            <SidebarLink
+              label="Report a bug or idea"
+              icon={MessageSquareWarning}
+              href={`/feedback?module=${feedbackModuleForView(activeView)}&from=${encodeURIComponent(studioPath(activeView, activeView === "settings" ? settingsSection : null))}`}
+            />
             <SidebarButton
               item={settingsItem}
               active={activeView === "settings"}
@@ -1357,6 +1410,7 @@ export function Studio() {
               // A second click returns to whatever was open before Settings.
               onSelect={() => setActiveView((previous) => (previous === "settings" ? lastWorkViewRef.current : "settings"))}
             />
+          </div>
           </div>
         </aside>
 

@@ -170,7 +170,7 @@ export function ScheduleSection({ definitionId, reloadKey }: { definitionId?: st
     return (
       <div>
         <SectionLabel>Schedule</SectionLabel>
-        <p className="mt-2 text-xs text-muted-foreground">Run this pipeline once to publish it — then it can run on a schedule.</p>
+        <p className="mt-2 text-xs text-muted-foreground">Run this pipeline once to publish it, then it can run on a schedule.</p>
       </div>
     );
   }
@@ -212,7 +212,7 @@ export function ScheduleSection({ definitionId, reloadKey }: { definitionId?: st
               {cronPreview?.ok === false && <p className="text-[11px] text-destructive">{cronPreview.message}</p>}
               {cronPreview?.ok && <p className="text-[10px] text-muted-foreground">Next: {cronPreview.text}</p>}
               <p className="text-[10px] leading-snug text-muted-foreground">
-                Five parts — minute, hour, day of month, month, day of week — in your local time. <span className="font-mono">*/15 * * * *</span> is every 15 minutes; <span className="font-mono">30 8 * * 1-5</span> is
+                Five parts, minute, hour, day of month, month, day of week, in your local time. <span className="font-mono">*/15 * * * *</span> is every 15 minutes; <span className="font-mono">30 8 * * 1-5</span> is
                 08:30 on weekdays.
               </p>
             </div>
@@ -277,7 +277,7 @@ export function ScheduleSection({ definitionId, reloadKey }: { definitionId?: st
           {trigger.lastTriggeredAt !== undefined && (
             <p>
               Last automatic run: {formatRelativeTime(trigger.lastTriggeredAt)}
-              {trigger.lastMessage ? ` — ${trigger.lastMessage}` : ""}
+              {trigger.lastMessage ? `: ${trigger.lastMessage}` : ""}
             </p>
           )}
           {trigger.lastTriggeredAt === undefined && trigger.lastMessage && <p>{trigger.lastMessage}</p>}
@@ -287,7 +287,7 @@ export function ScheduleSection({ definitionId, reloadKey }: { definitionId?: st
 
       {form.mode !== "off" && (
         <p className="mt-2 text-[10px] leading-snug text-muted-foreground">
-          Runs only while DLWAY is open in this browser tab &mdash; nothing runs while the browser is closed. It always runs the last published version, one run at a time.
+          Runs only while DLWAY is open in this browser tab. Nothing runs while the browser is closed. It always runs the last published version, one run at a time.
         </p>
       )}
       {form.mode !== "off" && stale && <Callout tone="warn">This pipeline has unpublished changes. Automatic runs use the last published version until you Publish &amp; Run.</Callout>}

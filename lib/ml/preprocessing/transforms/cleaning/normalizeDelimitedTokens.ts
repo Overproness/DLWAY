@@ -27,7 +27,7 @@ const normalizeDelimitedTokens: Transform<Params, State> = {
   name: "Normalize Values Within a Delimited Cell",
   category: "cleaning",
   priority: 9,
-  description: "Split a multi-value cell by delimiter, standardize each token via a from->to mapping, dedupe, and rejoin — without changing row count.",
+  description: "Split a multi-value cell by delimiter, standardize each token via a from->to mapping, dedupe, and rejoin, without changing row count.",
   workerRequired: false,
   trainingOnly: false,
   paramsSchema: {

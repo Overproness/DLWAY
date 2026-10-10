@@ -731,8 +731,8 @@ export const DataHubView = memo(function DataHubView({
           title: mode === "snapshot" ? "Table snapshotted" : "Table imported (live)",
           description:
             mode === "snapshot"
-              ? `${name} — copied ${preview.rows.length.toLocaleString()} rows${snapshotTruncated ? " (truncated at 25,000 rows)" : ""}.${snapshotConsistency === "offset" ? " Read by position; changes at the source during import can affect the copy." : ""}`
-              : `${name} added to your files — streams live from the source.`,
+              ? `${name}, copied ${preview.rows.length.toLocaleString()} rows${snapshotTruncated ? " (truncated at 25,000 rows)" : ""}.${snapshotConsistency === "offset" ? " Read by position; changes at the source during import can affect the copy." : ""}`
+              : `${name} added to your files, streams live from the source.`,
         });
         return assetId;
       } catch (err) {
@@ -1635,7 +1635,7 @@ export const DataHubView = memo(function DataHubView({
         | { bundleImport: true; file: File };
       if ("bundleImport" in rawInput) {
         const projectId = getActiveProject()?.id;
-        if (!projectId) throw new Error("No active project — open a project before importing a bundle.");
+        if (!projectId) throw new Error("No active project, open a project before importing a bundle.");
         const { importBundle } = await import("@/lib/dataHub/bundle/importBundle");
         let report: ((bytes: number) => void) | null = null;
         const result = await importBundle(projectId, rawInput.file, {
@@ -1651,7 +1651,7 @@ export const DataHubView = memo(function DataHubView({
       }
       if ("hfImport" in rawInput) {
         const projectId = getActiveProject()?.id;
-        if (!projectId) throw new Error("No active project — open a project before importing from Hugging Face.");
+        if (!projectId) throw new Error("No active project, open a project before importing from Hugging Face.");
         const { runHuggingFaceImport } = await import("@/lib/huggingface/importJob");
         const result = await runHuggingFaceImport(ctx, rawInput, {
           projectId,
@@ -1734,7 +1734,7 @@ export const DataHubView = memo(function DataHubView({
         // different shape entirely from the single-file addFile path above: every file becomes
         // one row of a real multi-asset tree under ONE Dataset, not N separate Datasets.
         const projectId = getActiveProject()?.id;
-        if (!projectId) throw new Error("No active project — open a project before adding a dataset folder.");
+        if (!projectId) throw new Error("No active project, open a project before adding a dataset folder.");
         const result = await ingestFolderAsDataset(
           projectId,
           rawInput.datasetName,
@@ -2281,7 +2281,7 @@ export const DataHubView = memo(function DataHubView({
             loaded.parsed = { headers: result.headers, rows: result.rows };
             if (result.truncated) {
               toast({
-                title: "Large file — showing a partial import",
+                title: "Large file, showing a partial import",
                 description: `${file.name} was too large to read in full; only the first rows were imported.`,
               });
             }
@@ -2475,7 +2475,7 @@ export const DataHubView = memo(function DataHubView({
         toast({ title: "Failed to add dataset folder", description: "See the job history for details." });
         return;
       }
-      toast({ title: "Dataset folder added", description: `${datasetName} — ${files.length} files, browsable in the dataset library.` });
+      toast({ title: "Dataset folder added", description: `${datasetName}: ${files.length} files, browsable in the dataset library.` });
     },
     [addFolderDataset, toast],
   );
@@ -2581,7 +2581,7 @@ export const DataHubView = memo(function DataHubView({
         if (truncated) {
           toast({
             title: `Stopped after ${FOLDER_MAX_FILES.toLocaleString()} files`,
-            description: "This folder contained more files than that — only the first batch was imported.",
+            description: "This folder contained more files than that. Only the first batch was imported.",
           });
         }
 
@@ -2654,19 +2654,19 @@ export const DataHubView = memo(function DataHubView({
       try {
         if (sampleId === "iris" || sampleId === "titanic") {
           const { id } = await addFile(await fetchPublicSampleCsv(sampleId));
-          if (!id) throw new Error("The import failed — see Jobs for details.");
+          if (!id) throw new Error("The import failed, see Jobs for details.");
           setProfileViewTab("preview");
           setProfileViewDatasetId(id);
         } else if (sampleId === "retail") {
           for (const file of buildRetailSample()) {
             const { id } = await addFile(file);
-            if (!id) throw new Error(`Importing ${file.name} failed — see Jobs for details.`);
+            if (!id) throw new Error(`Importing ${file.name} failed, see Jobs for details.`);
           }
           setErdCanvasOpen(true);
         } else {
           const { datasetName, files } = await buildCocoShapesSample();
           const result = await addFolderDataset(datasetName, files);
-          if (!result) throw new Error("The import failed — see Jobs for details.");
+          if (!result) throw new Error("The import failed, see Jobs for details.");
           openStructureManager(result.datasetId);
         }
       } catch (err) {
@@ -2800,7 +2800,7 @@ export const DataHubView = memo(function DataHubView({
     } else {
       toast({
         title: "Not loaded in this session yet",
-        description: "Re-add the file to preview it — this format has no profile or structure view.",
+        description: "Re-add the file to preview it. This format has no profile or structure view.",
       });
     }
   };
@@ -3004,7 +3004,7 @@ export const DataHubView = memo(function DataHubView({
   // re-runs when the active dataset actually changes, not on every render
   // triggered by unrelated state elsewhere in the Studio shell.
   const dtypes = useMemo(() => {
-    if (!activeHeaders.length) return "—";
+    if (!activeHeaders.length) return "-";
     return [
       ...new Set(
         activeHeaders.map((_, colIdx) => detectDtype(activeRows.map((r) => r[colIdx]))),
@@ -3359,7 +3359,7 @@ export const DataHubView = memo(function DataHubView({
                 {selectedSource?.access === "cursor"
                   ? selectedSource.totalRows.toLocaleString()
                   : activeRows.length}{" "}
-                × {activeHeaders.length || "—"}
+                × {activeHeaders.length || "-"}
               </span>
             </div>
             <div className="flex items-center justify-between text-xs">
@@ -3431,10 +3431,10 @@ export const DataHubView = memo(function DataHubView({
                       <td className="py-1 max-w-[90px] truncate">{col}</td>
                       <td className="py-1 text-muted-foreground">{dtype}</td>
                       <td className="py-1 text-right">
-                        {min !== null ? min.toLocaleString() : "—"}
+                        {min !== null ? min.toLocaleString() : "-"}
                       </td>
                       <td className="py-1 text-right">
-                        {max !== null ? max.toLocaleString() : "—"}
+                        {max !== null ? max.toLocaleString() : "-"}
                       </td>
                     </tr>
                   ))}

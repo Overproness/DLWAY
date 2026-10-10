@@ -45,7 +45,7 @@ export function openDatabase(name: string, version: number, stores: IdbStoreDef[
     };
     req.onerror = () => reject(req.error ?? new Error(`Failed to open IndexedDB database "${name}"`));
     req.onblocked = () =>
-      reject(new Error(`IndexedDB "${name}" open blocked — another tab may be holding an older version open.`));
+      reject(new Error(`IndexedDB "${name}" open blocked, another tab may be holding an older version open.`));
   });
 }
 

@@ -14,7 +14,7 @@ import { toCsvText } from "../../../lib/ml/csvText";
 
 type Cell = string | number | null;
 
-/** Returns `table` for every query, whatever the SQL — the adapter only needs its rows. */
+/** Returns `table` for every query, whatever the SQL(?:, |: |\. | - )the adapter only needs its rows. */
 function tableEngine(headers: string[], rows: Cell[][]): EngineHandle {
   return {
     query: async (): Promise<EngineQueryResult> => ({ columns: headers.map((n) => ({ name: n, type: "Utf8" })), rowCount: rows.length, rows }),

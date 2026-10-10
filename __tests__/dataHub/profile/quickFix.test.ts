@@ -56,3 +56,17 @@ describe("seedStepsForIssue", () => {
     expect(cond.valueTo).toBe("94.6");
   });
 });
+
+describe("seedStepsForIssue, IQR outliers", () => {
+  const issue = { kind: "outliers-iqr" as const, column: "price", count: 4, below: 1, above: 3, q1: 10, q3: 20, lower: -5, upper: 35 };
+
+  it("seeds a filter-rows step that keeps rows inside the fences, for the user to review", () => {
+    expect(seedStepsForIssue(issue, undefined)).toEqual([
+      {
+        transformId: "filter-rows",
+        params: { conditions: [{ column: "price", operator: "between", value: "-5", valueTo: "35" }] },
+        label: "Remove price outliers (1.5 x IQR)",
+      },
+    ]);
+  });
+});

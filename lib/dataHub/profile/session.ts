@@ -78,8 +78,18 @@ export async function openProfileSession(
   }
 }
 
-export function sqlForIssue(kind: "outliers" | "mixed-type" | "duplicate-rows", column: string | undefined, tableSql: string, mean = 0, std = 0): string {
+export function sqlForIssue(
+  kind: "outliers" | "outliers-iqr" | "mixed-type" | "duplicate-rows",
+  column: string | undefined,
+  tableSql: string,
+  mean = 0,
+  std = 0,
+  fences?: { lower: number; upper: number },
+): string {
   const ident = quoteIdent(column ?? "");
+  if (kind === "outliers-iqr" && fences) {
+    return `SELECT * FROM ${tableSql} WHERE ${ident} IS NOT NULL AND (CAST(${ident} AS DOUBLE) < ${fences.lower} OR CAST(${ident} AS DOUBLE) > ${fences.upper}) LIMIT 200`;
+  }
   if (kind === "outliers") return `SELECT * FROM ${tableSql} WHERE ${ident} IS NOT NULL AND ABS(CAST(${ident} AS DOUBLE) - ${mean}) > ${3 * std} LIMIT 200`;
   if (kind === "mixed-type") return `SELECT * FROM ${tableSql} WHERE ${ident} IS NOT NULL AND TRY_CAST(CAST(${ident} AS VARCHAR) AS DOUBLE) IS NULL LIMIT 200`;
   return `SELECT *, COUNT(*) AS ${quoteIdent("copies")} FROM ${tableSql} GROUP BY ALL HAVING COUNT(*) > 1 LIMIT 200`;
@@ -88,7 +98,7 @@ export function sqlForIssue(kind: "outliers" | "mixed-type" | "duplicate-rows", 
 export async function readProfileIssueRows(source: ProfileSource, issue: QualityIssue, profile: ColumnProfile | null): Promise<DataFrame> {
   if (issue.kind === "constant-column") throw new Error("This issue has no individual rows to inspect.");
   if (source.kind === "duckdb") {
-    return engineResultToDataFrame(await source.engine.query(sqlForIssue(issue.kind, "column" in issue ? issue.column : undefined, source.tableSql, profile?.numeric?.mean, profile?.numeric?.std)));
+    return engineResultToDataFrame(await source.engine.query(sqlForIssue(issue.kind, "column" in issue ? issue.column : undefined, source.tableSql, profile?.numeric?.mean, profile?.numeric?.std, issue.kind === "outliers-iqr" ? issue : undefined)));
   }
   if (issue.kind === "duplicate-rows") {
     const groups = new Map<string, { row: typeof source.rows[number]; count: number }>();
@@ -105,7 +115,9 @@ export async function readProfileIssueRows(source: ProfileSource, issue: Quality
     const value = row[index];
     if (value === null || value === undefined) return false;
     const numeric = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
-    return issue.kind === "mixed-type" ? !Number.isFinite(numeric) : !!profile?.numeric && Number.isFinite(numeric) && Math.abs(numeric - profile.numeric.mean) > 3 * profile.numeric.std;
+    if (issue.kind === "mixed-type") return !Number.isFinite(numeric);
+    if (issue.kind === "outliers-iqr") return Number.isFinite(numeric) && (numeric < issue.lower || numeric > issue.upper);
+    return !!profile?.numeric && Number.isFinite(numeric) && Math.abs(numeric - profile.numeric.mean) > 3 * profile.numeric.std;
   }).slice(0, 200);
   return tableDataFrame(source.headers, rows, source.columns);
 }

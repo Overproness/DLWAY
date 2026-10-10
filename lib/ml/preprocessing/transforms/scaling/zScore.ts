@@ -58,7 +58,7 @@ const zScore: Transform<Params, State> = {
     const columns = df.columns.map(col => {
       const p = state.params[col.name];
       if (!p) return col;
-      if (p.zeroVariance) diagnostics.push(`"${col.name}": zero variance — std set to 1`);
+      if (p.zeroVariance) diagnostics.push(`"${col.name}": zero variance, std set to 1`);
       const values = col.values.map(v => {
         if (v == null || typeof v !== "number") return v;
         return (v - p.mean) / p.std;

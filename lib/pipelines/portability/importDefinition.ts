@@ -22,7 +22,7 @@ const MAX_CONFIG_DEPTH = 40;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const MAX_REPORTED_ISSUES = 20;
 
-const idSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, "must be 1–64 letters, digits, _ or -");
+const idSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, "must be 1-64 letters, digits, _ or -");
 const portSchema = z.string().min(1).max(64);
 
 const parameterSchema = z.object({
@@ -132,7 +132,7 @@ export async function readPipelineFile(text: string): Promise<{ ok: true; file: 
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     const where = issue.path.length > 0 ? `${issue.path.join(".")}: ` : "";
-    return refuse(`This isn't a readable pipeline file — ${where}${issue.message}.`);
+    return refuse(`This isn't a readable pipeline file: ${where}${issue.message}.`);
   }
   const file = parsed.data;
   if (file.formatVersion > PIPELINE_EXPORT_VERSION) {
@@ -171,7 +171,7 @@ export function nodesFromFile(file: PipelineFile, projectId: string, notes: stri
     const adapter = getOperationAdapter(n.operationId)!;
     if (n.operationVersion !== adapter.operationVersion) {
       notes.push(
-        `"${n.id}" (${operationLabel(n.operationId)}) was made for version ${n.operationVersion} of this step and this DLWAY has version ${adapter.operationVersion} — check its settings before running.`,
+        `"${n.id}" (${operationLabel(n.operationId)}) was made for version ${n.operationVersion} of this step and this DLWAY has version ${adapter.operationVersion}, check its settings before running.`,
       );
     }
     return {

@@ -141,7 +141,7 @@ export async function removeFolderIn(root: FileSystemDirectoryHandle, parentSegm
 export function describeFolderError(err: unknown): string {
   if (err instanceof DOMException) {
     if (err.name === "NotAllowedError" || err.name === "SecurityError") return FOLDER_NEEDS_PERMISSION;
-    if (err.name === "NotFoundError") return "The project folder can't be found any more — it may have been moved or deleted. Reopen it in the Code view.";
+    if (err.name === "NotFoundError") return "The project folder can't be found any more. It may have been moved or deleted. Reopen it in the Code view.";
     if (err.name === "QuotaExceededError") return "The disk is full.";
     if (err.name === "InvalidStateError") return "The file is in use by another program.";
   }

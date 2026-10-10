@@ -55,7 +55,7 @@ async function savedDraft(env: Env, name: string) {
   return all.find((d) => d.name === name);
 }
 
-describe("Copilot pipeline tools — reading", () => {
+describe("Copilot pipeline tools, reading", () => {
   beforeEach(() => {
     installLocalStorageShim();
     installOpfsShim();
@@ -131,7 +131,7 @@ describe("Copilot pipeline tools — reading", () => {
   });
 });
 
-describe("Copilot pipeline tools — pipelines_save_draft", () => {
+describe("Copilot pipeline tools, pipelines_save_draft", () => {
   beforeEach(() => {
     installLocalStorageShim();
     installOpfsShim();
@@ -151,7 +151,7 @@ describe("Copilot pipeline tools — pipelines_save_draft", () => {
     connections: [{ from: "read", to: "split" }],
   };
 
-  it("asks first, then saves only a draft — never a published revision", async () => {
+  it("asks first, then saves only a draft, never a published revision", async () => {
     const env = await freshEnv();
     const requestPermission = allow();
     const r = await env.tools.pipelinesSaveDraftTool.execute(twoSteps, makeMockContext({ requestPermission }));
@@ -190,7 +190,7 @@ describe("Copilot pipeline tools — pipelines_save_draft", () => {
     expect(await savedDraft(env, "Copilot split")).toBeUndefined();
   });
 
-  it("saves nothing — and doesn't even ask — when a step or connection can't be built", async () => {
+  it("saves nothing, and doesn't even ask, when a step or connection can't be built", async () => {
     const env = await freshEnv();
     const requestPermission = allow();
     const r = await env.tools.pipelinesSaveDraftTool.execute(
@@ -487,7 +487,7 @@ async function publishedPipeline(env: Env) {
   return { revision, stop };
 }
 
-describe("Copilot pipeline tools — running", () => {
+describe("Copilot pipeline tools, running", () => {
   beforeEach(() => {
     installLocalStorageShim();
     installOpfsShim();
@@ -574,7 +574,7 @@ describe("Copilot tool registry", () => {
   });
 });
 
-describe("Copilot pipeline tools — parameters", () => {
+describe("Copilot pipeline tools, parameters", () => {
   beforeEach(() => {
     installLocalStorageShim();
     installOpfsShim();

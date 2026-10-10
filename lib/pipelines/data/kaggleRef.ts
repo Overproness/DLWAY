@@ -49,6 +49,6 @@ export function chooseTableFile(names: string[], wanted: string | undefined): { 
     return { ok: false, message: `The download has no file called "${want}". Its table files are: ${tables.slice(0, 10).join(", ") || "none"}${tables.length > 10 ? ", …" : ""}.` };
   }
   if (tables.length === 1) return { ok: true, name: tables[0] };
-  if (tables.length === 0) return { ok: false, message: `The download has no table file (CSV, JSON, Parquet or Excel) to read — it holds ${files.slice(0, 6).join(", ") || "nothing"}${files.length > 6 ? ", …" : ""}.` };
+  if (tables.length === 0) return { ok: false, message: `The download has no table file (CSV, JSON, Parquet or Excel) to read. It holds ${files.slice(0, 6).join(", ") || "nothing"}${files.length > 6 ? ", …" : ""}.` };
   return { ok: false, message: `The download has ${tables.length} table files: ${tables.slice(0, 10).join(", ")}${tables.length > 10 ? ", …" : ""}. Name the one to read in this step's settings.` };
 }

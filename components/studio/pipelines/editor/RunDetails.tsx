@@ -142,7 +142,7 @@ export function RunDetails({ run, live, onRerun, rerunDisabled }: RunDetailsProp
       })}
       {finished && onRerun && (
         <div className="flex flex-wrap gap-1 border-t border-border/60 pt-1.5" data-testid="run-actions">
-          <button type="button" disabled={rerunDisabled} onClick={() => onRerun("replay")} title="This revision again, with the same settings, on exactly the data its source steps read in this run — however much newer data there is now." className="rounded border border-border px-1.5 py-0.5 text-[10px] text-foreground hover:bg-muted disabled:opacity-50">
+          <button type="button" disabled={rerunDisabled} onClick={() => onRerun("replay")} title="This revision again, with the same settings, on exactly the data its source steps read in this run, however much newer data there is now." className="rounded border border-border px-1.5 py-0.5 text-[10px] text-foreground hover:bg-muted disabled:opacity-50">
             Replay on the same data
           </button>
           <button type="button" disabled={rerunDisabled} onClick={() => onRerun("current")} title="This revision again, with the same settings, reading the data as it is now." className="rounded border border-border px-1.5 py-0.5 text-[10px] text-foreground hover:bg-muted disabled:opacity-50">
@@ -172,7 +172,7 @@ function NodeRow({ index, projectId, node, nodeRun, names }: { index: number; pr
     <div className="rounded-md bg-foreground/[0.03] px-2 py-1.5">
       <div className="flex items-center gap-1.5">
         <Dot tone={NODE_TONE[nodeRun.status]} glow={running} />
-        <span className="min-w-0 flex-1 truncate text-[11px] font-medium" title={summary ? `${label} — ${summary}` : label}>
+        <span className="min-w-0 flex-1 truncate text-[11px] font-medium" title={summary ? `${label}: ${summary}` : label}>
           {index}. {label}
           {summary && <span className="font-normal text-muted-foreground"> · {summary}</span>}
         </span>
@@ -202,7 +202,7 @@ function NodeRow({ index, projectId, node, nodeRun, names }: { index: number; pr
 
       {nodeRun.warnings?.map((warning, i) => (
         <p key={i} className="ml-3.5 mt-1 text-[11px] leading-snug text-hub-warn">
-          Warning — {humanizeNodeIds(warning, names)}
+          Warning: {humanizeNodeIds(warning, names)}
         </p>
       ))}
 
@@ -252,7 +252,7 @@ function FilesBlock({ view, projectId, assetId }: { view: Extract<OutputView, { 
       <p className="text-muted-foreground">
         <span className="text-foreground/90">{view.title}</span> · {view.detail}
       </p>
-      <p className="font-medium text-hub-warn">Export — DLWAY does not run these files.</p>
+      <p className="font-medium text-hub-warn">Export: DLWAY does not run these files.</p>
       {view.note && <p className="leading-snug text-muted-foreground">{view.note}</p>}
       <div className="flex flex-wrap gap-1">
         <button type="button" className="rounded border border-border px-1.5 py-0.5 text-foreground hover:bg-muted" onClick={() => void downloadZip()}>
@@ -279,7 +279,7 @@ function ValidationBlock({ view }: { view: Extract<OutputView, { type: "validati
             <span aria-hidden className={check.passed ? "text-hub-success" : "text-hub-warn"}>
               {check.passed ? "✓" : "✗"}
             </span>{" "}
-            {check.name} — {check.detail}
+            {check.name}: {check.detail}
           </li>
         ))}
       </ul>
@@ -449,7 +449,7 @@ function ClassificationBlock({ metrics }: { metrics: ClassificationMetrics }) {
           </table>
         </div>
       ) : (
-        <p className="text-muted-foreground">Confusion matrix not shown — {classCount} classes is too many to read here.</p>
+        <p className="text-muted-foreground">Confusion matrix not shown: {classCount} classes is too many to read here.</p>
       )}
     </>
   );
