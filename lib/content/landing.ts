@@ -119,7 +119,7 @@ export const LANDING_FAQ: { question: string; answer: string }[] = [
   {
     question: "What is DLWAY?",
     answer:
-      "DLWAY (written DLWAY, short for Deep Learning, Your Way) is a machine learning and data workspace that runs in your web browser. It brings a code editor, a visual neural network builder, a data hub, data preparation, pipelines, dashboards and model export together in one tab.",
+      "DLWAY (the logo draws the A as a Λ, short for Deep Learning, Your Way) is a machine learning and data workspace that runs in your web browser. It brings a code editor, a visual neural network builder, a data hub, data preparation, pipelines, dashboards and model export together in one tab.",
   },
   {
     question: "Do I need to install anything?",

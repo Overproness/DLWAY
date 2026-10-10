@@ -16,6 +16,11 @@ export interface EncryptedPayload {
   ciphertext: string;
 }
 
+/** The error for a key that is not set. Says how to make one, because the person reading it is the one running the server. */
+export function missingKeyError(envVarName: string): Error {
+  return new Error(`Missing env var: ${envVarName}. Set it to 32 random bytes in .env.local (for example the output of "openssl rand -hex 32") and restart the server.`);
+}
+
 export function decodeSymmetricKey(raw: string, envVarName: string): Buffer {
   const trimmed = raw.trim();
   if (/^[a-f0-9]{64}$/i.test(trimmed)) return Buffer.from(trimmed, "hex");

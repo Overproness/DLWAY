@@ -226,7 +226,8 @@ Create `.env.local` in the project root. The Studio's local features work withou
 | Group | Variables |
 |---|---|
 | App | `NEXT_PUBLIC_APP_URL` |
-| Auth & storage | `MONGODB_URI`, `JWT_SECRET`, `DATASET_TOKEN_SECRET` |
+| Auth & storage | `MONGODB_URI`, `JWT_SECRET`, `JWT_REFRESH_SECRET`, `DATASET_TOKEN_SECRET` |
+| Encryption keys | `DB_CONNECTION_ENCRYPTION_KEY` (saved database connections), `EXTERNAL_CREDENTIAL_ENCRYPTION_KEY` (saved Kaggle and Hugging Face keys), `APP_ENCRYPTION_KEY` (two-factor secrets) |
 | OAuth (GitHub) | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` |
 | Firebase | `NEXT_PUBLIC_FIREBASE_API_KEY`, `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`, `NEXT_PUBLIC_FIREBASE_PROJECT_ID`, `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET`, `NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID`, `NEXT_PUBLIC_FIREBASE_APP_ID`, `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` |
 | Email | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `CONTACT_INBOX`, `FEEDBACK_INBOX` (bug reports and suggestions, defaults to `support@dlway.org`) |
@@ -235,6 +236,18 @@ Create `.env.local` in the project root. The Studio's local features work withou
 | Database connectors | `DB_CONNECT_ALLOW_PRIVATE_HOSTS` (opt in to private-network hosts) |
 
 Never commit `.env.local`.
+
+#### Encryption keys
+
+Saved database connections, saved Kaggle and Hugging Face keys, and two-factor secrets are encrypted on the server before they are stored, each with its own key. Without the key, saving fails with "Missing env var: DB_CONNECTION_ENCRYPTION_KEY" (or one of the other two). Make a key for each with:
+
+```bash
+openssl rand -hex 32
+# or, without openssl:
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
+
+Put each result in `.env.local` (and in your host's environment settings in production), then restart the server. Use a different key for each variable. Keep a copy somewhere safe: if a key is lost or changed, what was saved with it can no longer be read, and people have to enter those connections or keys again.
 
 #### Usage analytics
 

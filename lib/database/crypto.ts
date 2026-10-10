@@ -1,5 +1,5 @@
 import type { DatabaseConnectionSecret, EncryptedSecretPayload } from "./types";
-import { decodeSymmetricKey, encryptString, decryptString } from "@/lib/crypto/secretBox";
+import { decodeSymmetricKey, encryptString, decryptString, missingKeyError } from "@/lib/crypto/secretBox";
 
 const CURRENT_KEY_VERSION = 1;
 const ALG = "aes-256-gcm" as const;
@@ -7,9 +7,7 @@ const ENV_VAR = "DB_CONNECTION_ENCRYPTION_KEY";
 
 function getEncryptionKey(): Buffer {
   const configured = process.env[ENV_VAR];
-  if (!configured) {
-    throw new Error(`Missing env var: ${ENV_VAR}`);
-  }
+  if (!configured) throw missingKeyError(ENV_VAR);
   return decodeSymmetricKey(configured, ENV_VAR);
 }
 
