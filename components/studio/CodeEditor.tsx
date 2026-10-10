@@ -59,6 +59,7 @@ import {
 } from "@/lib/studio/runConsole";
 import { PROJECT_REQUEST_EVENT, takeProjectRequest } from "@/lib/studio/projectRequests";
 import { PROJECT_FOLDER_MISSING_EVENT } from "@/lib/studio/folderWatch";
+import { NO_FOLDER_SUPPORT_EXPLANATION, canSaveToFolder } from "@/lib/studio/folderSupport";
 import { requestOpenView } from "@/lib/studioNavigation";
 import {
   type SavedSession,
@@ -906,6 +907,10 @@ export function CodeEditorView({
     });
   }, []);
 
+  // The "Choose folder" button of the notice a new browser-only project makes. The notice outlives the
+  // render that made it, so it calls the latest keepInFolder through this.
+  const keepInFolderRef = useRef<((notice?: { id: string; name: string }) => Promise<void>) | null>(null);
+
   const loadTemplate = async (key: TemplateKey, preferredName?: string) => {
     const template = TEMPLATES[key];
     detachFolder();
@@ -914,11 +919,14 @@ export function CodeEditorView({
     const projectId = createProjectId(name);
 
     // Ask where to keep the project on disk, as Open a folder does. Cancelling is fine: the project
-    // is still made, kept in the browser. The prompt needs the click that asked for the project; a
-    // request that waited for this editor to load has outlived it, and is made in the browser.
+    // is still made, kept in the browser — and the notice says so, with a way to a folder a click away.
+    // The prompt needs the click that asked for the project; a request that waited for this editor to
+    // load has outlived it, and is made in the browser.
+    const browserOnlyNotice = (title: string, description: string) =>
+      toast.info(title, { description, duration: 12000, action: { label: "Choose folder", onClick: () => void keepInFolderRef.current?.({ id: projectId, name }) } });
     const mayAskForFolder = navigator.userActivation?.isActive ?? true;
-    if ("showDirectoryPicker" in window && !mayAskForFolder) toast.info(`"${name}" is kept in this browser — the folder prompt could not be shown.`);
-    if ("showDirectoryPicker" in window && mayAskForFolder) {
+    if (canSaveToFolder() && !mayAskForFolder) browserOnlyNotice(`"${name}" is saved in this browser only`, "The folder prompt could not be shown. You can save the project to a folder at any time.");
+    if (canSaveToFolder() && mayAskForFolder) {
       try {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see rootDirHandleRef
         const parentDir = await (window as any).showDirectoryPicker({ mode: "readwrite" });
@@ -927,6 +935,7 @@ export function CodeEditorView({
         void putDiskHandle(projectId, projectDir).catch(() => {});
       } catch (error) {
         if ((error as { name?: string })?.name !== "AbortError") toast.error("Couldn't access the chosen folder — project will only be saved in the browser.");
+        else browserOnlyNotice(`"${name}" is saved in this browser only`, "You skipped choosing a folder, so there are no files on your computer yet. You can save the project to a folder at any time.");
       }
     }
 
@@ -944,18 +953,32 @@ export function CodeEditorView({
     }
   };
 
-  /** A project kept in the browser gets a folder: everything is written there, and saving goes on to it. */
-  const keepInFolder = async () => {
-    if (!("showDirectoryPicker" in window)) {
-      toast.error("This browser can't write to folders on your computer. Chrome and Edge can.");
+  /** A project kept in the browser gets a folder: everything is written there, and saving goes on to it.
+   *  `notice` is set when this is asked for from the notice made as a project was created: that notice
+   *  can outlive the project, and then there is nothing of it here to write. */
+  const keepInFolder = async (notice?: { id: string; name: string }) => {
+    if (!canSaveToFolder()) {
+      toast.info("This browser can't save to a folder", { description: NO_FOLDER_SUPPORT_EXPLANATION });
       return;
     }
     if (!currentProjectId) return;
+    if (notice && notice.id !== currentProjectId) {
+      toast.info(`Open "${notice.name}" to save it to a folder.`);
+      return;
+    }
     try {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see rootDirHandleRef
       const picked = await (window as any).showDirectoryPicker({ mode: "readwrite" });
       // A folder named after the project is used as it is; elsewhere one is made for it.
       const dir = picked.name.toLowerCase() === projectName.toLowerCase() ? picked : await picked.getDirectoryHandle(projectName, { create: true });
+      // Never write into a folder that already has things in it: its files could be overwritten.
+      if (!(await dir.values().next()).done) {
+        toast.error(`"${dir.name}" already has files in it`, {
+          description: "Nothing was written. Choose a different location, or open that folder with Open folder instead.",
+          duration: 12000,
+        });
+        return;
+      }
       const contents = syncEditorBuffers();
       attachFolder(dir);
       let written = 0;
@@ -968,6 +991,13 @@ export function CodeEditorView({
       if ((error as { name?: string })?.name !== "AbortError") toast.error("Couldn't write to that folder — the project stays in this browser.", { description: error instanceof Error ? error.message : undefined });
     }
   };
+
+  useEffect(() => {
+    keepInFolderRef.current = keepInFolder;
+    return () => {
+      keepInFolderRef.current = null;
+    };
+  });
 
   const resetToNoProject = useCallback(() => {
     setProjectOpened(false);
@@ -1398,7 +1428,7 @@ export function CodeEditorView({
       const wantsModelPersistence = /dlway\.(saveModel|saveCheckpoint)\(/.test(code);
       // With no folder, a model the code saves is handed back and kept in the browser (lib/ml/modelSaving.ts); only checkpoints need the folder.
       const keepInBrowser = !diskHandles;
-      if (keepInBrowser && wantsModelPersistence) appendTerminal("[info] No project folder open — a trained model is kept in this browser. Checkpoints need a project folder.");
+      if (keepInBrowser && wantsModelPersistence) appendTerminal("[info] This project isn't saved to a folder, so the trained model is stored in this browser (see Fine-Tune and Deployment). Checkpoints are only written to a project folder.");
       const datasetName = data?.name ?? null;
 
       let sawTraining = false;
@@ -1424,7 +1454,12 @@ export function CodeEditorView({
             void keepTrainedModel(artifact, { filename, datasetName, module: /^generated_model\./.test(filename) ? "modelBuilder" : "code" }).then((kept) => {
               if (kept) {
                 logActivity(`Kept model "${name}" in this browser`);
-                toast.success(`Model "${name}" kept in this browser`, { description: "It is in Fine-Tune and Deployment. Keep the project in a folder to have a copy on disk too." });
+                toast.success(`Model "${name}" saved in this browser`, {
+                  description: canSaveToFolder()
+                    ? "Studio keeps it in your browser's storage, and it appears in Fine-Tune and Deployment. It isn't a file on your computer yet — keep the project in a folder (Explorer) to get files."
+                    : "Studio keeps it in your browser's storage, and it appears in Fine-Tune and Deployment. This browser can't write files to a folder; export the model from Deployment to download it.",
+                  duration: 10000,
+                });
               } else {
                 toast.error(`Model "${name}" could not be kept — no project is open.`);
               }

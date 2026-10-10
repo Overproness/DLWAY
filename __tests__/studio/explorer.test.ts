@@ -227,6 +227,26 @@ describe("Explorer bundler", () => {
     expect(needsTFJS(files["index.js"], "index.js", files)).toBe(true);
     expect(needsTFJS(files["plain.js"], "plain.js", files)).toBe(false);
   });
+
+  it("makes require.main the file being run, not the modules it requires", () => {
+    const modules = {
+      "main.js": "require('./dep');\nif (require.main === module) log('main');",
+      "dep.js": "log(require.main === module ? 'dep run directly' : 'dep required');\nmodule.exports = {};",
+    };
+    const logged: string[] = [];
+    new Function("module", "log", bundleForWorker(modules["main.js"], "main.js", modules))({ exports: {} }, (line: string) => logged.push(line));
+    expect(logged).toEqual(["dep required", "main"]);
+  });
+
+  it("bundles the starter project without a top-level await in a required module", () => {
+    // A required module is a plain function, so an `await` at its top level is a syntax error:
+    // src/train.js trains only when it is the file being run, and returns the promise.
+    const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (...args: string[]) => unknown;
+    const starter = defaultFileContents;
+    expect(starter["src/train.js"]).toContain("require.main === module");
+    expect(() => new AsyncFunction("module", bundleForWorker(starter["index.js"], "index.js", starter))).not.toThrow();
+    expect(() => new AsyncFunction("module", bundleForWorker(starter["src/train.js"], "src/train.js", starter))).not.toThrow();
+  });
 });
 
 describe("Explorer terminal lines", () => {

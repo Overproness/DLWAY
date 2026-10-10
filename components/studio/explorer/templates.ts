@@ -163,10 +163,14 @@ async function train() {
   console.log(\`\\nMemory: \${JSON.stringify(tf.memory())}\`);
 }
 
-// Auto-run when executed directly
-await train();
-
 module.exports = { train };
+
+// Train when this file is the one being run (node src/train.js), but not when another file
+// requires it — index.js requires it and starts training itself. A file that is only required
+// can't use top-level await, which is why this returns the promise instead of awaiting it.
+if (require.main === module) {
+  return train();
+}
 `,
 
   "package.json": `{

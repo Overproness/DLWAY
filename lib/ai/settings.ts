@@ -48,10 +48,31 @@ export function saveProviderFacade(settings: AISettings): void {
   setCredential(next.credentialRef, settings.apiKey, next.rememberKey);
   writeProviderSettings({ ...current, activeProfileId: next.id, profiles: current.profiles.map(p => p.id === next.id ? next : p), preferences: nonSecretPreferences(settings) });
 }
+/** "Anthropic connection", then "Anthropic connection 2", 3, … — so two connections are never told apart only by position. */
+export function uniqueConnectionName(base: string, existing: readonly string[]): string {
+  if (!existing.includes(base)) return base;
+  for (let n = 2; ; n++) { const candidate = `${base} ${n}`; if (!existing.includes(candidate)) return candidate; }
+}
 export function createProviderProfile(provider: ProviderId): ProviderProfile {
   const current = readProviderSettings(); if (!current) throw new Error("Open provider settings first.");
-  const id = crypto.randomUUID(); const profile: ProviderProfile = { id, name: `${PROVIDERS[provider].label} connection`, provider, endpoint: PROVIDERS[provider].endpoint, model: "", credentialRef: id, rememberKey: false, testedAt: null };
+  const id = crypto.randomUUID(); const profile: ProviderProfile = { id, name: uniqueConnectionName(`${PROVIDERS[provider].label} connection`, current.profiles.map(p => p.name)), provider, endpoint: PROVIDERS[provider].endpoint, model: "", credentialRef: id, rememberKey: false, testedAt: null };
   writeProviderSettings({ ...current, activeProfileId: id, profiles: [...current.profiles, profile] }); return profile;
 }
 export function selectProviderProfile(id: string): void { const current = readProviderSettings(); if (!current?.profiles.some(p => p.id === id)) throw new Error("Unknown connection."); writeProviderSettings({ ...current, activeProfileId: id }); }
 export function removeProviderProfile(id: string): void { const current = readProviderSettings(); if (!current || current.profiles.length < 2) throw new Error("Keep at least one connection."); const profile = current.profiles.find(p => p.id === id); const profiles = current.profiles.filter(p => p.id !== id); writeProviderSettings({ ...current, profiles, activeProfileId: current.activeProfileId === id ? profiles[0].id : current.activeProfileId }); if (profile && !profiles.some(p => p.credentialRef === profile.credentialRef)) deleteCredential(profile.credentialRef); }
+
+/** Renames a connection. An empty name is ignored, and a name another connection has gets a number. */
+export function renameProviderProfile(id: string, name: string): void {
+  const current = readProviderSettings(); const trimmed = name.trim().slice(0, 80);
+  if (!current || !trimmed || !current.profiles.some(p => p.id === id)) return;
+  if (current.profiles.find(p => p.id === id)?.name === trimmed) return;
+  const others = current.profiles.filter(p => p.id !== id).map(p => p.name);
+  writeProviderSettings({ ...current, profiles: current.profiles.map(p => p.id === id ? { ...p, name: uniqueConnectionName(trimmed, others) } : p) });
+}
+/** Clears a connection's key and model but keeps the connection: what "remove" means for the last one, since at least one must exist. */
+export function resetProviderProfile(id: string): void {
+  const current = readProviderSettings(); const profile = current?.profiles.find(p => p.id === id);
+  if (!current || !profile) return;
+  deleteCredential(profile.credentialRef);
+  writeProviderSettings({ ...current, profiles: current.profiles.map(p => p.id === id ? { ...p, endpoint: PROVIDERS[p.provider].endpoint, model: "", rememberKey: false, testedAt: null } : p) });
+}

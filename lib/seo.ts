@@ -105,7 +105,7 @@ export function softwareApplication(features: string[]) {
     operatingSystem: "Any",
     browserRequirements: "A current desktop browser with JavaScript. WebGPU is used when available, with WebGL as the fallback.",
     featureList: features,
-    offers: { "@type": "Offer", price: "0", priceCurrency: "USD", description: "Free plan" },
+    offers: { "@type": "Offer", price: "0", priceCurrency: "USD", description: "Free to use" },
     publisher: { "@id": ORGANIZATION_ID() },
     isPartOf: { "@id": WEBSITE_ID() },
   };

@@ -13,7 +13,8 @@ import {
 import type { AISettings } from "@/lib/account-store";
 import { getAISettings, saveAISettings } from "@/lib/account-store";
 import { PROVIDER_IDS, PROVIDERS, type ProviderId } from "@/lib/ai/providers/registry";
-import { createProviderProfile, selectProviderProfile, readProviderSettings, writeProviderSettings, removeProviderProfile } from "@/lib/ai/settings";
+import { createProviderProfile, selectProviderProfile, readProviderSettings, writeProviderSettings, removeProviderProfile, renameProviderProfile, resetProviderProfile } from "@/lib/ai/settings";
+import { ProviderConnectionList } from "./ProviderConnectionList";
 import { authenticatedPost } from "@/lib/ai/client";
 
 interface CopilotProviderCardProps {
@@ -35,11 +36,14 @@ export const CopilotProviderCard = memo(function CopilotProviderCard({ aiSetting
         {saved && <span className="text-[10px] text-primary">Saved</span>}
       </div>
       <div className="grid gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="text-xs">Saved connection <select aria-label="Saved provider connection" className="ml-2 rounded border bg-muted p-2" value={aiSettings.profileId ?? ""} onChange={event => { saveAISettings(aiSettings); selectProviderProfile(event.target.value); reload(); }}>{profiles?.profiles.map(profile => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select></label>
-          <Button size="sm" variant="outline" onClick={() => { saveAISettings(aiSettings); createProviderProfile(aiSettings.provider); reload(); }}>New connection</Button>
-          {profiles && profiles.profiles.length > 1 && <Button size="sm" variant="ghost" onClick={() => {removeProviderProfile(aiSettings.profileId!); reload();}}>Remove connection</Button>}
-        </div>
+        <ProviderConnectionList
+          profiles={profiles?.profiles ?? []}
+          activeId={aiSettings.profileId}
+          onUse={(id) => { saveAISettings(aiSettings); selectProviderProfile(id); reload(); }}
+          onRename={(id, name) => { renameProviderProfile(id, name); reload(); }}
+          onRemove={(id, isLast) => { if (isLast) resetProviderProfile(id); else removeProviderProfile(id); reload(); }}
+          onNew={() => { saveAISettings(aiSettings); createProviderProfile(aiSettings.provider); reload(); }}
+        />
         <div className="grid sm:grid-cols-2 gap-3">
           <div>
             <label className="text-[10px] text-muted-foreground uppercase tracking-wider">Provider</label>

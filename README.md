@@ -106,9 +106,30 @@ A coding **agent**, not a bolted-on chat box. Chat mode proxies to an OpenAI-com
 A real git client that runs entirely client-side (`isomorphic-git` on an in-browser filesystem): status, diff, stage, commit, and branches — no server-side git process.
 
 ### Projects, Accounts & Billing
-Durable projects with a tab lock so one project isn't edited from two tabs at once. JWT auth with refresh rotation, GitHub/Google sign-in, TOTP two-factor, and password reset by email. Free / Pro / Max plans via Stripe gate feature limits (see [`lib/plans.ts`](lib/plans.ts)).
+Durable projects with a tab lock so one project isn't edited from two tabs at once. JWT auth with refresh rotation, GitHub/Google sign-in, TOTP two-factor, and password reset by email. Everything is free today and says so on the pricing page; the Stripe checkout and plan-limit code ([`lib/plans.ts`](lib/plans.ts)) is kept for if that changes, and its limits are not enforced.
 
 > The Extensions marketplace exists in the codebase but is currently disabled in the sidebar.
+
+---
+
+## Documentation and tutorials
+
+Every module has a reference page under [`/docs`](/docs) and at least one step-by-step guide under [`/tutorials`](/tutorials). Both are written as plain content modules that the site renders, so they are versioned with the code:
+
+| Module | Docs | Tutorials |
+|---|---|---|
+| Getting started | `introduction`, `quick-start`, `studio-tour`, `projects`, `jobs-and-notifications`, `keyboard-shortcuts` | Train a Classifier in Your Browser |
+| Code Editor, Source Control, Remote compute | `code-editor`, `source-control`, `remote-compute` | Run Python and Training on a Remote Kernel |
+| Data Hub | `data-hub`, `importing-data`, `database-connections`, `kaggle-and-huggingface`, `profile-versions-lineage`, `transform-window`, `folders-and-structure`, `data-model` | Explore and Profile a Dataset; Clean a Dataset with the Transform Window; Import Datasets from Kaggle and Hugging Face; Connect a Database and Control Writes; Organise an Image and Annotation Folder; Model Relationships Between Datasets |
+| PrepFlow | `prepflow`, `prepflow-transforms` | Prepare Training Data with PrepFlow |
+| Model Builder | `model-builder` | From Template to Trained Model in the Model Builder |
+| Pipelines | `pipelines`, `pipeline-steps`, `pipeline-runs-and-schedules` | Build Your First Pipeline; Schedule an Incremental Data Refresh |
+| Dashboard | `dashboard`, `dashboard-charts`, `dashboard-calculations` | Build an Interactive Dashboard |
+| Train, Fine-Tune, Deploy | `training-metrics`, `fine-tuning`, `deployment`, `deployment-packages` | Fine-Tune a Model You Trained; Deploy and Export a Model |
+| AI Copilot, Research | `ai-copilot`, `copilot-agent`, `research`, `research-guide` | Work with the AI Copilot Agent; Turn a Paper into a Running Experiment |
+| Account and support | `privacy-and-storage`, `settings-and-account`, `troubleshooting` | |
+
+To add or change a page, edit [`lib/content/docs.ts`](lib/content/docs.ts) and [`lib/content/docPages.ts`](lib/content/docPages.ts) (docs) or [`lib/content/tutorials.ts`](lib/content/tutorials.ts) and [`lib/content/tutorialPages.ts`](lib/content/tutorialPages.ts) (tutorials). A page's `content` uses the small Markdown subset rendered by [`components/marketing/content/Prose.tsx`](components/marketing/content/Prose.tsx): `##` and `###` headings, flat `-` and `1.` lists, fenced code, and paragraphs on a single line with `**bold**`, `` `code` `` and `[links](/path)`. It has no tables, nested lists, blockquotes or italics.
 
 ---
 
@@ -235,7 +256,7 @@ Never commit `.env.local`.
 |---|---|
 | `/` | Landing page (scroll-driven 3D narrative) |
 | `/studio` | The Studio |
-| `/pricing` | Free / Pro / Max plans |
+| `/pricing` | "Everything is free" (may change in the future) |
 | `/docs`, `/tutorials`, `/blog` | Documentation, guides, release notes |
 | `/about`, `/contact`, `/privacy` | Company pages |
 | `/login`, `/signup`, `/forgot-password`, `/reset-password` | Authentication |

@@ -18,6 +18,7 @@ import { buttonVariants } from "@/components/ui/button";
 import type { GitStatusCode } from "@/lib/git-service";
 import { cn } from "@/lib/utils";
 import { plural } from "../datahub/ui/format";
+import { BROWSER_ONLY_EXPLANATION, NO_FOLDER_SUPPORT_EXPLANATION, canSaveToFolder } from "@/lib/studio/folderSupport";
 import { Dot, HubButton } from "../datahub/ui/hub";
 import { MicroLabel } from "../builder/ui";
 import { baseName, filterTree, flattenFileTree, parentPath, type FileItem } from "./files";
@@ -463,7 +464,7 @@ function StorageFooter({
       ? { tone: "success" as const, text: `On disk · ${storage.folder}`, title: `Saving writes to the folder “${storage.folder}” on this computer.` }
       : storage.kind === "reconnect"
         ? { tone: "warn" as const, text: `${storage.folder} · not connected`, title: "This project was opened from a folder. This browser session needs your permission to write to it again." }
-        : { tone: "neutral" as const, text: "In this browser", title: "The project is kept in this browser’s storage only. Keep it in a folder to have a copy on disk." };
+        : { tone: "neutral" as const, text: "In this browser", title: canSaveToFolder() ? BROWSER_ONLY_EXPLANATION : `${BROWSER_ONLY_EXPLANATION} ${NO_FOLDER_SUPPORT_EXPLANATION}` };
   return (
     <div className="shrink-0 border-t border-border/70 px-3.5 py-2">
       <div className="flex items-center gap-2">
@@ -484,7 +485,7 @@ function StorageFooter({
           {plural(fileCount, "file")}
           {unsaved > 0 && <span className="text-primary"> · {unsaved} unsaved</span>}
         </span>
-        {storage.kind !== "disk" && (
+        {storage.kind !== "disk" && (storage.kind === "reconnect" || canSaveToFolder()) && (
           <button type="button" onClick={onStorageAction} className="text-left text-[11px] font-medium text-primary hover:underline @[13rem]:shrink-0 @[13rem]:whitespace-nowrap">
             {storage.kind === "reconnect" ? "Reconnect" : "Keep in a folder…"}
           </button>

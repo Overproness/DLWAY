@@ -44,6 +44,9 @@ export function bundleForWorker(entryCode: string, entryFile: string, files: Rec
     "  __modules[id](mod, mod.exports, require);",
     "  return mod.exports;",
     "}",
+    // The file being run is `require.main`, so `if (require.main === module)` is true there and false
+    // in every module it requires — the usual way to say "only when run directly".
+    "require.main = typeof module !== 'undefined' ? module : undefined;",
     "",
   ];
   for (const [moduleId, moduleCode] of resolved) out.push(`__modules['${moduleId}'] = function(module, exports, require) {`, moduleCode, "};", "");
