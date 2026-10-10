@@ -11,6 +11,7 @@ import type { GPUKind } from "@/hooks/use-gpu-adapter";
 import type { TFJSStatus } from "@/hooks/use-tfjs";
 import type { PyodideStatus } from "@/hooks/use-pyodide";
 import { cn } from "@/lib/utils";
+import { BROWSER_ONLY_EXPLANATION, NO_FOLDER_SUPPORT_EXPLANATION, canSaveToFolder } from "@/lib/studio/folderSupport";
 import { Dot, HubButton, Tag, type HubTone } from "../datahub/ui/hub";
 import { MOD_KEY } from "../builder/ui";
 import type { RunnerKind } from "./files";
@@ -172,11 +173,13 @@ export function ExplorerHeader(props: ExplorerHeaderProps) {
                   ? "Saving writes each file to the folder. Trained models go to its models/ folder."
                   : storage.kind === "reconnect"
                     ? "The project came from a folder. Reconnect to let saves reach it again; until then they stay in this browser."
-                    : "Nothing is written to your computer. Keep the project in a folder to have a copy there, with trained models beside it."}
+                    : canSaveToFolder()
+                      ? `${BROWSER_ONLY_EXPLANATION} Keep it in a folder to have the files on your computer, with trained models beside them.`
+                      : `${BROWSER_ONLY_EXPLANATION} ${NO_FOLDER_SUPPORT_EXPLANATION}`}
               </span>
             </span>
           </div>
-          {storage.kind === "browser" && (
+          {storage.kind === "browser" && canSaveToFolder() && (
             <DropdownMenuItem onSelect={props.onKeepInFolder} className="gap-2 text-[12.5px]">
               <FolderInput aria-hidden className="h-3.5 w-3.5 text-muted-foreground" />
               Keep in a folder…

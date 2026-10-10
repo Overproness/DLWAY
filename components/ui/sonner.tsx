@@ -10,6 +10,17 @@ const Toaster = ({ ...props }: ToasterProps) => {
     <Sonner
       theme={resolvedTheme}
       duration={5_000}
+      // Every notification can be dismissed, including the ones that stay until you act on them.
+      closeButton
+      // Sonner puts the cross on the toast's top-left corner; it belongs at the right, where the
+      // other toast system (components/ui/toast.tsx) puts it.
+      style={
+        {
+          "--toast-close-button-start": "unset",
+          "--toast-close-button-end": "0",
+          "--toast-close-button-transform": "translate(35%, -35%)",
+        } as React.CSSProperties
+      }
       className="toaster group"
       toastOptions={{
         classNames: {
