@@ -105,7 +105,7 @@ export function DocArticle({ slug }: { slug: string }) {
         </main>
 
         {toc.length > 0 && (
-          <aside className="hidden w-56 border-l border-border p-6 pt-8 xl:block">
+          <aside aria-label="Page contents" className="hidden w-56 border-l border-border p-6 pt-8 xl:block">
             <h2 className="mb-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground">On This Page</h2>
             <nav aria-label="On this page" className="space-y-2">
               {toc.map((heading) => (
