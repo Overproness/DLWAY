@@ -19,6 +19,9 @@ const SECURITY_HEADERS = [
 ];
 
 const nextConfig: NextConfig = {
+  // Source maps for the browser bundles, so an error in production points at the code that wrote it
+  // and PageSpeed can read the large scripts. The site is open about how it works, so they are public.
+  productionBrowserSourceMaps: true,
   env: {
     NEXT_PUBLIC_BUILD_TIME: new Date().toISOString(),
     NEXT_PUBLIC_GIT_COMMIT: process.env.GIT_COMMIT || "unknown",

@@ -35,7 +35,7 @@ const ICONS: Record<LandingModule["icon"], LucideIcon> = {
   sparkles: Sparkles,
 };
 
-const EYEBROW = "mb-3 font-display text-[12.5px] font-semibold uppercase tracking-[0.15em] text-accent";
+const EYEBROW = "mb-3 font-display text-[12.5px] font-semibold uppercase tracking-[0.15em] text-accent-text";
 const H2 = "font-display text-3xl font-bold tracking-tight md:text-[2.6rem] md:leading-[1.08]";
 const SECTION = "border-t border-border px-6 py-20 md:py-28";
 const WRAP = "container mx-auto max-w-6xl";

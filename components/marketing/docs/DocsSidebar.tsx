@@ -33,12 +33,13 @@ export function DocsSidebar({ activeSlug }: { activeSlug: string }) {
   const toggle = (title: string) => setCollapsed((prev) => (prev.includes(title) ? prev.filter((g) => g !== title) : [...prev, title]));
 
   return (
-    <aside className="hidden min-h-0 w-72 shrink-0 flex-col border-r border-border bg-card lg:flex">
+    <aside aria-label="Documentation menu" className="hidden min-h-0 w-72 shrink-0 flex-col border-r border-border bg-card lg:flex">
       <div className="border-b border-border p-4">
         <div className="relative">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
           <Input
             type="search"
+            name="docs-search"
             aria-label="Search the documentation"
             placeholder="Search docs..."
             value={search}

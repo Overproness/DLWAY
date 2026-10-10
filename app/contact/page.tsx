@@ -58,8 +58,11 @@ export default function Contact() {
                 <form onSubmit={handleSubmit} className="space-y-4">
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-medium mb-1.5">Name <span className="text-destructive">*</span></label>
+                      <label htmlFor="contact-name" className="block text-xs font-medium mb-1.5">Name <span className="text-destructive">*</span></label>
                       <input
+                        id="contact-name"
+                        name="name"
+                        autoComplete="name"
                         value={form.name}
                         onChange={e => setForm(p => ({ ...p, name: e.target.value }))}
                         placeholder="Your name"
@@ -67,8 +70,11 @@ export default function Contact() {
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium mb-1.5">Email <span className="text-destructive">*</span></label>
+                      <label htmlFor="contact-email" className="block text-xs font-medium mb-1.5">Email <span className="text-destructive">*</span></label>
                       <input
+                        id="contact-email"
+                        name="email"
+                        autoComplete="email"
                         type="email"
                         value={form.email}
                         onChange={e => setForm(p => ({ ...p, email: e.target.value }))}
@@ -78,8 +84,10 @@ export default function Contact() {
                     </div>
                   </div>
                   <div>
-                    <label className="block text-xs font-medium mb-1.5">Subject</label>
+                    <label htmlFor="contact-subject" className="block text-xs font-medium mb-1.5">Subject</label>
                     <select
+                      id="contact-subject"
+                      name="subject"
                       value={form.subject}
                       onChange={e => setForm(p => ({ ...p, subject: e.target.value }))}
                       className="w-full px-3 py-2 text-sm border border-border rounded-md bg-background outline-none focus:border-primary transition-colors"
@@ -88,8 +96,10 @@ export default function Contact() {
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-medium mb-1.5">Message <span className="text-destructive">*</span></label>
+                    <label htmlFor="contact-message" className="block text-xs font-medium mb-1.5">Message <span className="text-destructive">*</span></label>
                     <textarea
+                      id="contact-message"
+                      name="message"
                       value={form.message}
                       onChange={e => setForm(p => ({ ...p, message: e.target.value }))}
                       placeholder="Tell us what's on your mind..."
@@ -153,11 +163,11 @@ export default function Contact() {
               <div className="border border-border rounded-xl p-5">
                 <p className="text-xs font-semibold mb-3">Follow Us</p>
                 <div className="flex gap-3">
-                  <a href="https://twitter.com" target="_blank" rel="noreferrer" className="h-8 w-8 rounded-lg border border-border flex items-center justify-center hover:border-primary hover:text-primary text-muted-foreground transition-colors">
-                    <Twitter className="h-3.5 w-3.5" />
+                  <a href="https://twitter.com" target="_blank" rel="noreferrer" aria-label="Twitter" className="h-8 w-8 rounded-lg border border-border flex items-center justify-center hover:border-primary hover:text-primary text-muted-foreground transition-colors">
+                    <Twitter className="h-3.5 w-3.5" aria-hidden="true" />
                   </a>
-                  <a href="https://github.com" target="_blank" rel="noreferrer" className="h-8 w-8 rounded-lg border border-border flex items-center justify-center hover:border-primary hover:text-primary text-muted-foreground transition-colors">
-                    <Github className="h-3.5 w-3.5" />
+                  <a href="https://github.com" target="_blank" rel="noreferrer" aria-label="GitHub" className="h-8 w-8 rounded-lg border border-border flex items-center justify-center hover:border-primary hover:text-primary text-muted-foreground transition-colors">
+                    <Github className="h-3.5 w-3.5" aria-hidden="true" />
                   </a>
                 </div>
               </div>
