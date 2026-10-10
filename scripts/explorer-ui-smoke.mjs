@@ -3,8 +3,8 @@
 // It makes a project from the TensorFlow.js template the way a person would and works in it: the
 // header, the file tree (filter, new file, rename, delete with its confirmation), tabs and the split,
 // the terminal, a TF.js run with its output and metrics, the problems list, search, Source Control
-// (init, stage, commit, a diff in the editor area), the dock's other tabs and Copilot. It reloads
-// once to see the project come back.
+// (init, stage, commit, a diff in the editor area), the dock's other tabs, Copilot, and a colour
+// theme with an icon pack. It reloads once to see the project come back.
 //
 //   node scripts/explorer-ui-smoke.mjs
 //
@@ -39,6 +39,13 @@ const tree = () => page.getByRole('tree', { name: 'Project files' });
 const row = name => tree().locator(`[data-tree-row][data-path="${name}"]`);
 const dockTab = name => page.getByRole('tablist', { name: 'Dock' }).getByRole('tab', { name });
 const tabs = () => page.getByRole('tablist', { name: 'Open files', exact: true });
+// A tool in the Studio's sidebar. The sidebar widens over the page while the pointer is on it, so the
+// pointer leaves it afterwards, as a person's would, before anything under it is used.
+const railTool = async name => {
+  await page.getByRole('button', { name }).click();
+  await page.mouse.move(820, 420);
+  await page.waitForTimeout(500);
+};
 /** Puts text into an open file the way typing would: through its Monaco model, which the editor listens to. */
 const setFileText = (path, text) => page.evaluate(([file, value]) => {
   const model = (window.monaco?.editor?.getModels?.() ?? []).find(m => m.uri.path.replace(/^\//, '') === file);
@@ -146,7 +153,7 @@ try {
 
   // ── Search, from the Explorer's tools ──────────────────────────────────
   step('search');
-  await page.getByRole('button', { name: /^Search \(/ }).click();
+  await railTool(/^Search \(/);
   await page.getByLabel('Search in files', { exact: true }).fill('createModel');
   await page.getByText(/results? in \d+ files?/).waitFor();
   await page.getByRole('region', { name: 'src/model.js' }).getByRole('listitem').getByRole('button').first().click();
@@ -157,7 +164,7 @@ try {
 
   // ── Source Control: init, stage, commit, a change opened as a diff ─────
   step('source control');
-  await page.getByRole('button', { name: /^Source Control \(/ }).click();
+  await railTool(/^Source Control \(/);
   await page.getByRole('button', { name: 'Initialize repository', exact: true }).click();
   await page.getByRole('region', { name: 'Changes' }).getByText('model.js').first().waitFor({ timeout: 30000 });
   await page.getByRole('region', { name: 'Changes' }).hover();
@@ -167,13 +174,13 @@ try {
   await page.getByRole('button', { name: /^Commit \d+ files?$/ }).click();
   await page.getByRole('region', { name: 'History' }).getByText('Start the project').waitFor({ timeout: 20000 });
   // A change after the commit, shown where the editor is.
-  await page.getByRole('button', { name: /^Explorer/ }).click();
+  await railTool(/^Explorer/);
   await tabs().getByRole('tab', { name: /model\.js/ }).click();
   await page.waitForTimeout(300);
   await setFileText('src/model.js', '// changed\nmodule.exports = {};\n');
   await page.keyboard.press('Control+s');
-  await page.getByRole('button', { name: /^Source Control \(/ }).click();
-  await page.getByRole('region', { name: 'Changes' }).getByRole('button', { name: /^src\/model\.js, modified — show the changes$/ }).click({ timeout: 20000 });
+  await railTool(/^Source Control \(/);
+  await page.getByRole('region', { name: 'Changes' }).getByRole('button', { name: /^src\/model\.js, modified, show the changes$/ }).click({ timeout: 20000 });
   await page.getByRole('region', { name: /^Changes in src\/model\.js/ }).waitFor();
   await page.locator('.monaco-diff-editor').first().waitFor();
   await shot('diff');
@@ -181,7 +188,7 @@ try {
 
   // ── The dock's other tabs ──────────────────────────────────────────────
   step('dock');
-  await page.getByRole('button', { name: /^Explorer/ }).click();
+  await railTool(/^Explorer/);
   await dockTab('Resources').click();
   await page.getByText('Page memory').first().waitFor();
   await dockTab('Packages').click();
@@ -197,11 +204,43 @@ try {
 
   // ── Copilot opens beside the editor and closes ─────────────────────────
   step('copilot');
-  await page.getByRole('button', { name: /^AI Copilot/ }).click();
+  await railTool(/^AI Copilot/);
   await page.getByRole('complementary', { name: 'Copilot' }).waitFor();
   await shot('copilot');
   await page.getByRole('button', { name: 'Close Copilot', exact: true }).click();
   await page.getByRole('complementary', { name: 'Copilot' }).waitFor({ state: 'detached' });
+
+  // ── A colour theme and an icon pack repaint the Explorer, and only it ──
+  step('appearance');
+  const explorerTheme = () => page.locator('[data-explorer-theme]:not([data-explorer-popups])');
+  const editorBackground = () => page.evaluate(() => getComputedStyle(document.querySelector('.monaco-editor .monaco-editor-background')).backgroundColor);
+  const studioBackground = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  expectThat((await explorerTheme().count()) === 0, 'Until a theme is chosen the Explorer should carry none of its own.');
+  await page.getByRole('button', { name: 'Appearance', exact: true }).click();
+  await page.getByRole('radiogroup', { name: 'Colour theme' }).getByRole('radio', { name: /^Dracula/ }).click();
+  await explorerTheme().waitFor();
+  expectThat((await explorerTheme().getAttribute('data-explorer-theme')) === 'dracula', 'Choosing Dracula should put it on the Explorer.');
+  expectThat((await explorerTheme().evaluate(el => getComputedStyle(el).backgroundColor)) === 'rgb(40, 42, 54)', "The Explorer should take Dracula's background.");
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.monaco-editor .monaco-editor-background')).backgroundColor === 'rgb(40, 42, 54)', null, { timeout: 5000 });
+  expectThat((await page.evaluate(() => getComputedStyle(document.body).backgroundColor)) === studioBackground, 'The Studio around the Explorer should keep its own colours.');
+  // The picker is itself a popover the Explorer opened: it has to follow the theme too.
+  expectThat(await page.getByRole('radiogroup', { name: 'Colour theme' }).evaluate(el => !!el.closest('[data-explorer-popups]')), "The Explorer's menus should open inside the themed element.");
+  await page.getByRole('tab', { name: 'File icons', exact: true }).click();
+  await page.getByRole('radiogroup', { name: 'File icons' }).getByRole('radio', { name: /^Material Icon Theme/ }).click();
+  await page.keyboard.press('Escape');
+  await row('src/model.js').locator('img').waitFor({ timeout: 15000 });
+  expectThat((await tabs().locator('img').count()) > 0, 'An icon pack should draw the tabs as well as the tree.');
+  expectThat((await page.getByRole('tree', { name: 'Project files' }).locator('img').evaluateAll(list => list.filter(img => !img.complete || img.naturalWidth === 0).length)) === 0, 'Every icon of the pack should load.');
+  await shot('appearance');
+  // Back to the Studio's own look, the way it is undone by hand.
+  await page.getByRole('button', { name: 'Appearance', exact: true }).click();
+  await page.getByRole('radiogroup', { name: 'File icons' }).getByRole('radio', { name: /^DLWAY Badges/ }).click();
+  await page.getByRole('tab', { name: 'Colour theme', exact: true }).click();
+  await page.getByRole('radiogroup', { name: 'Colour theme' }).getByRole('radio', { name: /^Match Studio/ }).click();
+  await page.keyboard.press('Escape');
+  await explorerTheme().waitFor({ state: 'detached' });
+  expectThat((await page.getByRole('tree', { name: 'Project files' }).locator('img').count()) === 0, "The Studio's badges should be back.");
+  expectThat((await editorBackground()) !== 'rgb(40, 42, 54)', "The editor should be back in the Studio's colours.");
 
   // ── A reload brings the project back ───────────────────────────────────
   step('reload');
@@ -213,7 +252,7 @@ try {
   await tabs().getByRole('tab', { name: /tiny\.js/ }).waitFor();
   await shot('reloaded');
 
-  console.log('Explorer template → files (filter, new, rename, delete) → save → TF.js run with output and metrics → problems → split → search → source control (init, stage, commit, diff) → dock → copilot → reload passed.');
+  console.log('Explorer template → files (filter, new, rename, delete) → save → TF.js run with output and metrics → problems → split → search → source control (init, stage, commit, diff) → dock → copilot → appearance (theme, icon pack) → reload passed.');
   console.log('Page errors: ' + JSON.stringify(failures));
   if (failures.length) throw new Error(failures.join('\n'));
 } catch (error) {

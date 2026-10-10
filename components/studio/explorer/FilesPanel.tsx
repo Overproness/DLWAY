@@ -9,7 +9,7 @@
 // a folder on this computer, or kept in this browser only.
 
 import { Fragment, memo, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ChevronRight, Copy, FilePlus2, Files, FolderClosed, FolderOpen, FolderPlus, GitBranch, ListCollapse, MoreHorizontal, PanelLeftClose, Pencil, Search, SplitSquareHorizontal, Trash2, X } from "lucide-react";
+import { ChevronRight, Copy, FilePlus2, Files, FolderPlus, GitBranch, ListCollapse, MoreHorizontal, PanelLeftClose, Pencil, Search, SplitSquareHorizontal, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -22,7 +22,8 @@ import { BROWSER_ONLY_EXPLANATION, NO_FOLDER_SUPPORT_EXPLANATION, canSaveToFolde
 import { Dot, HubButton } from "../datahub/ui/hub";
 import { MicroLabel } from "../builder/ui";
 import { baseName, filterTree, flattenFileTree, parentPath, type FileItem } from "./files";
-import { FileBadge, GitLetter, PaneMessage, QuietIconButton } from "./ui";
+import { FileIcon, FolderIcon } from "./FileIcon";
+import { GitLetter, PaneMessage, QuietIconButton } from "./ui";
 
 export type StorageState =
   | { kind: "disk"; folder: string }
@@ -183,7 +184,7 @@ export const FilesPanel = memo(function FilesPanel(props: FilesPanelProps) {
 
   const editField = (depth: number, placeholder: string, kind: "file" | "folder") => (
     <div className="flex h-[26px] items-center gap-1.5 pr-2" style={{ paddingLeft: 10 + depth * 14 + 14 }}>
-      {kind === "folder" ? <FolderClosed aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /> : <FileBadge path={draft || "x.txt"} size={16} />}
+      {kind === "folder" ? <FolderIcon path={draft || "folder"} open={false} /> : <FileIcon path={draft || "x.txt"} />}
       <input
         autoFocus
         value={draft}
@@ -247,12 +248,12 @@ export const FilesPanel = memo(function FilesPanel(props: FilesPanelProps) {
           {isFolder ? (
             <>
               <ChevronRight aria-hidden className={cn("h-3 w-3 shrink-0 text-muted-foreground transition-transform", isOpen && "rotate-90")} />
-              {isOpen ? <FolderOpen aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /> : <FolderClosed aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
+              <FolderIcon path={item.name} open={isOpen} />
             </>
           ) : (
             <>
               <span aria-hidden className="w-3 shrink-0" />
-              <FileBadge path={item.name} size={16} />
+              <FileIcon path={item.name} />
             </>
           )}
           <span className={cn("min-w-0 flex-1 truncate", active && "font-medium")}>{name}</span>

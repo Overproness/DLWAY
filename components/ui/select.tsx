@@ -3,6 +3,7 @@ import * as SelectPrimitive from "@radix-ui/react-select";
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { usePortalContainer } from "@/components/ui/portal-container";
 
 const Select = SelectPrimitive.Root;
 
@@ -58,11 +59,16 @@ const SelectScrollDownButton = React.forwardRef<
 ));
 SelectScrollDownButton.displayName = SelectPrimitive.ScrollDownButton.displayName;
 
+// Mounted where the surrounding subtree says (see portal-container): <body> unless it names an element.
+function ScopedPortal(props: SelectPrimitive.SelectPortalProps) {
+  return <SelectPrimitive.Portal container={usePortalContainer()} {...props} />;
+}
+
 const SelectContent = React.forwardRef<
   React.ElementRef<typeof SelectPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof SelectPrimitive.Content>
 >(({ className, children, position = "popper", ...props }, ref) => (
-  <SelectPrimitive.Portal>
+  <ScopedPortal>
     <SelectPrimitive.Content
       ref={ref}
       className={cn(
@@ -86,7 +92,7 @@ const SelectContent = React.forwardRef<
       </SelectPrimitive.Viewport>
       <SelectScrollDownButton />
     </SelectPrimitive.Content>
-  </SelectPrimitive.Portal>
+  </ScopedPortal>
 ));
 SelectContent.displayName = SelectPrimitive.Content.displayName;
 

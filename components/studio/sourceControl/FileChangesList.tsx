@@ -3,7 +3,8 @@ import { Minus, Plus, Undo2 } from "lucide-react";
 import type { GitFileStatus } from "@/lib/git-service";
 import { cn } from "@/lib/utils";
 import { baseName, parentPath } from "../explorer/files";
-import { FileBadge, GIT_LABEL, GitLetter } from "../explorer/ui";
+import { FileIcon } from "../explorer/FileIcon";
+import { GIT_LABEL, GitLetter } from "../explorer/ui";
 import { RowIconButton, Section } from "./Section";
 
 interface FileChangesListProps {
@@ -54,7 +55,7 @@ export const FileChangesList = memo(function FileChangesList({ title, files, isS
                     open ? "bg-primary/[0.1]" : "hover:bg-foreground/[0.05]",
                   )}
                 >
-                  <FileBadge path={file.path} size={16} />
+                  <FileIcon path={file.path} />
                   <span className={cn("truncate text-[12.5px]", file.status === "D" ? "text-muted-foreground line-through" : "text-foreground/90")}>{baseName(file.path)}</span>
                   {folder && <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground/70">{folder}</span>}
                   {!folder && <span className="flex-1" />}

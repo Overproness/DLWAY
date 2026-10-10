@@ -15,6 +15,7 @@ import { useAccountStore } from "@/lib/account-store";
 import { signInWithGoogle } from "@/lib/firebase";
 import { verifyTwoFactor, userFromToken, fetchWithTimeout } from "@/lib/auth";
 import { toast } from "sonner";
+import posthog from "posthog-js";
 
 const Login = () => {
   const [email, setEmail] = useState("");
@@ -44,6 +45,8 @@ const Login = () => {
         setLoading(false);
         return;
       }
+
+      posthog.capture("login_completed", { method: "password" });
 
       // Hard navigation, not router.push: the refresh-token cookie was just
       // set by the login response, and proxy.ts's redirect-when-authenticated
@@ -84,6 +87,7 @@ const Login = () => {
       // in lib/account-store.ts's signIn().
       void useAccountStore.getState().fetchProfile();
 
+      posthog.capture("login_completed", { method: "two_factor" });
       toast.success("Signed in successfully");
       window.location.href = "/studio";
     } catch (err) {

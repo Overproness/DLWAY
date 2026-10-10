@@ -146,6 +146,13 @@ The Files panel shows the project's tree. A dot marks unsaved changes and a lett
 ## Search, source control and Copilot
 While the Explorer is open, the sidebar shows its own tools: search across files, [source control](/docs/source-control), and the [AI Copilot](/docs/ai-copilot).
 
+## Themes and file icons
+The palette button in the Explorer's header opens **Appearance**, with two lists. A choice applies as you make it, and the arrow keys move through a list, so the Explorer itself is the preview.
+- **Colour theme**: Dracula, One Dark, Tokyo Night, Nord, GitHub Dark and Light, Monokai, Catppuccin Mocha and Latte, Night Owl, Gruvbox Dark, Solarized Light, and DLWAY's own dark and light. A theme colours the code and everything around it in the Explorer: the panels, tabs, dock, menus and Copilot. The rest of the Studio keeps its own light or dark mode, and **Match Studio**, the default, makes the Explorer follow it.
+- **File icons**: DLWAY's language badges, plain line icons, or one of three icon packs from VS Code: Material Icon Theme, Catppuccin Icons and Symbols. A pack gives files and named folders (\`src\`, \`data\`, \`tests\`…) their own icons in the tree, on tabs, and wherever else a file is named.
+
+The same lists are in **Settings → Appearance**, and in the command palette as **Explorer: Color Theme…** and **Explorer: File Icon Theme…**. The choice is kept in this browser. The icon packs are their authors' work, used under the MIT licence.
+
 ## More
 See [Keyboard shortcuts](/docs/keyboard-shortcuts) for every key binding, and [Remote compute](/docs/remote-compute) to run Python on a Jupyter or Kaggle kernel instead of in the browser.`,
       },

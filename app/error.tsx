@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import Link from "next/link";
+import posthog from "posthog-js";
 import { Button } from "@/components/ui/button";
 import { Navbar } from "@/components/layout/Navbar";
 import { AlertTriangle, ArrowLeft, RotateCcw } from "lucide-react";
@@ -14,6 +15,7 @@ export default function Error({
   reset: () => void;
 }) {
   useEffect(() => {
+    posthog.captureException(error);
     console.error("Runtime error:", error);
   }, [error]);
 
