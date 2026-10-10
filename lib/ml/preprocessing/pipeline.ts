@@ -151,7 +151,7 @@ export class PipelineRunner {
         };
         log.push(`[${step.label ?? t.name}] ${result.diagnostics.join("; ") || "ok"}`);
         if (result.assertionPassed === false) {
-          log.push(`  ⚠ Assertion failed`);
+          log.push(`  [warn] Assertion failed`);
         }
         currentDf = result.df;
       } catch (err) {
@@ -200,7 +200,7 @@ export class PipelineRunner {
         }
         const fittedState = pipeline.fittedStates[step.id];
         if (!fittedState) {
-          log.push(`[${step.label ?? t.name}] WARNING: no fitted state — step skipped`);
+          log.push(`[${step.label ?? t.name}] WARNING: no fitted state, step skipped`);
           continue;
         }
         const result = await transformStep(
@@ -212,7 +212,7 @@ export class PipelineRunner {
         );
         log.push(`[${step.label ?? t.name}] ${result.diagnostics.join("; ") || "ok"}`);
         if (result.assertionPassed === false) {
-          log.push(`  ⚠ Assertion failed`);
+          log.push(`  [warn] Assertion failed`);
         }
         currentDf = result.df;
       } catch (err) {

@@ -66,7 +66,7 @@ export const refreshDashboardAdapter: OperationAdapter<RefreshDashboardAdapterCo
       return { ok: false, issues: parsed.error.issues.map((issue) => ({ severity: "error" as const, message: issue.message })) };
     }
     const doc = loadDashboardDocument(config.projectId);
-    if (!doc) return { ok: false, issues: [{ severity: "error", message: "This project has no saved dashboard to refresh — build one in the Dashboard view first." }] };
+    if (!doc) return { ok: false, issues: [{ severity: "error", message: "This project has no saved dashboard to refresh, build one in the Dashboard view first." }] };
     if (collectDashboardFieldRefs(doc, config.datasetId).widgetCount === 0) {
       const name = getAsset(config.datasetId, config.projectId)?.name ?? config.datasetId;
       return { ok: false, issues: [{ severity: "error", message: `No widget of the dashboard reads "${name}".` }] };
@@ -81,7 +81,7 @@ export const refreshDashboardAdapter: OperationAdapter<RefreshDashboardAdapterCo
     if (!engine) return fail("refreshDashboardAdapter requires ctx.runtimeServices.engine (an EngineHandle).");
 
     const doc = loadDashboardDocument(config.projectId);
-    if (!doc) return fail("This project has no saved dashboard to refresh — build one in the Dashboard view first.");
+    if (!doc) return fail("This project has no saved dashboard to refresh, build one in the Dashboard view first.");
     const slot = await getDatasetRow(config.projectId, config.datasetId);
     if (!slot) return fail("The dataset the dashboard reads no longer exists.");
     const refs = collectDashboardFieldRefs(doc, config.datasetId);
@@ -176,7 +176,7 @@ export const refreshDashboardAdapter: OperationAdapter<RefreshDashboardAdapterCo
     const snapshot = upsertStepAsset(
       {
         type: "reportSnapshot",
-        name: `Dashboard refresh — ${slot.name}${versionNumber ? ` v${versionNumber}` : ""}`,
+        name: `Dashboard refresh: ${slot.name}${versionNumber ? ` v${versionNumber}` : ""}`,
         status: "ready",
         module: "visuals",
         inputs: [versionId, getAsset(DASHBOARD_ASSET_ID, config.projectId) ? DASHBOARD_ASSET_ID : undefined].filter((id): id is string => !!id && !!getAsset(id, config.projectId)),

@@ -32,16 +32,16 @@ export interface CocoVerificationResult {
 export function verifyCocoDetectionFromText(text: string, treePaths: string[]): CocoVerificationResult {
   const parsed = parseCocoJson(text);
   if (!parsed) {
-    return { verified: false, confidence: 0, reason: "Not valid COCO JSON — missing or malformed images[]/annotations[] arrays." };
+    return { verified: false, confidence: 0, reason: "Not valid COCO JSON, missing or malformed images[]/annotations[] arrays." };
   }
   if (parsed.images.length === 0) {
-    return { verified: true, confidence: 0, reason: "Valid COCO JSON, but its images[] array is empty — nothing to cross-reference." };
+    return { verified: true, confidence: 0, reason: "Valid COCO JSON, but its images[] array is empty. Nothing to cross-reference." };
   }
   const report = checkCocoLinks(parsed, treePaths);
   const confidence = Math.round((report.matchedImagePaths.length / report.totalImages) * 100) / 100;
   return {
     verified: true,
     confidence,
-    reason: `Verified real COCO structure — ${report.matchedImagePaths.length} of ${report.totalImages} declared images[] entries resolve to a real file in this tree by basename.`,
+    reason: `Verified real COCO structure: ${report.matchedImagePaths.length} of ${report.totalImages} declared images[] entries resolve to a real file in this tree by basename.`,
   };
 }

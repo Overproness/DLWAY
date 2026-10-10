@@ -44,7 +44,7 @@ describe("lib/dataHub/transform/recipeStore.ts", () => {
     const baseVersion = projectStore.upsertAsset({
       id: "dsv_1",
       type: "datasetVersion",
-      name: "orders — v1",
+      name: "orders, v1",
       module: "dataHub",
       status: "ready",
       metadata: {},

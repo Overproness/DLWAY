@@ -67,7 +67,7 @@ describe.skipIf(!DUCKDB_ENABLED)("data.runSql publishing Parquet from a real Duc
     expect(result.rows[0]).toEqual(["BIGINT", "VARCHAR", expect.stringMatching(/^DECIMAL/), "BOOLEAN"]); // DuckDB typed id * 1.5 as a decimal, and the file keeps that
   });
 
-  it("publishes a three-million-row result — fifteen times what the DataFrame steps accept — without the rows becoming JavaScript values", async () => {
+  it("publishes a three-million-row result, fifteen times what the DataFrame steps accept, without the rows becoming JavaScript values", async () => {
     const { add, readBack, runSqlAdapter } = await setup();
     const t = await add("seed", "a\n1");
     const engine = await realEngine();

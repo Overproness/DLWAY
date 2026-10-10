@@ -45,7 +45,7 @@ export function WriteApprovalDialog() {
                 A pipeline is about to change <strong>{request?.table}</strong> on <strong>{request?.connectionName}</strong>.
               </p>
               <p>
-                {request?.preview ? "The dry run — this same write inside a transaction that was rolled back, so nothing changed — found: " : "What it will do: "}
+                {request?.preview ? "The dry run, this same write inside a transaction that was rolled back, so nothing changed, found: " : "What it will do: "}
                 <strong>{sentence}</strong>
               </p>
               {request?.kind === "replace" && <p className="text-destructive">This empties the table first. If the write fails, the old rows are still there; if it succeeds, they are gone.</p>}

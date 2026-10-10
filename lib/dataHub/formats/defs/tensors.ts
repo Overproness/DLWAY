@@ -40,7 +40,7 @@ export const safetensorsFormat: FormatDescriptor = {
   parserLocation: "worker",
   workerCategory: "science",
   capabilities: { preview: true, fullParse: true, streaming: false },
-  securityNotes: "Lists tensors (name/dtype/shape/bytes) from the file header only — tensor data isn't decoded.",
+  securityNotes: "Lists tensors (name/dtype/shape/bytes) from the file header only, tensor data isn't decoded.",
 };
 
 export const onnxFormat: FormatDescriptor = {
@@ -54,7 +54,7 @@ export const onnxFormat: FormatDescriptor = {
   parserLocation: "worker",
   workerCategory: "science",
   capabilities: { preview: true, fullParse: false, streaming: false },
-  securityNotes: "Reads model metadata only (IR version, opset, graph inputs/outputs) — no inference or weight import.",
+  securityNotes: "Reads model metadata only (IR version, opset, graph inputs/outputs). No inference or weight import.",
 };
 
 export const tfrecordFormat: FormatDescriptor = {
@@ -79,7 +79,7 @@ const meshDefaults = {
   parserLocation: "worker" as const,
   workerCategory: "science" as const,
   capabilities: { preview: true, fullParse: false, streaming: false },
-  securityNotes: "Reads vertex/face counts only — no 3D viewer or geometry decode.",
+  securityNotes: "Reads vertex/face counts only. No 3D viewer or geometry decode.",
 };
 
 export const plyFormat: FormatDescriptor = {

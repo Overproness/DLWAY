@@ -133,7 +133,7 @@ export function ProfileSection({ account, onOpenSection }: { account: Account; o
   const [signingOut, setSigningOut] = useState(false);
 
   const facts: { label: string; value: ReactNode; section?: string }[] = [
-    { label: "Cost", value: "Everything is free", section: "plan" },
+    // { label: "Cost", value: "Everything is free", section: "plan" }, // Pricing is switched off for now.
     { label: "Signs in with", value: PROVIDER_NAMES[account.provider] ?? account.provider },
     {
       label: "Two-factor sign-in",
@@ -257,6 +257,7 @@ export function SecuritySection({ account }: { account: Account }) {
 
 /* ─── Plan and usage ──────────────────────────────────────────────────────── */
 
+// Not shown for now: pricing is switched off (see SettingsView). Kept to bring back.
 export function PlanSection({ account }: { account: Account }) {
   // Nothing is capped, so these are plain counts rather than meters against a plan's limits.
   const stats: { label: string; icon: LucideIcon; value: string }[] = [

@@ -34,7 +34,7 @@ describe("lib/dataHub/structure/splits.ts", () => {
       { split: "val", percent: 20 },
     ];
 
-    it("is deterministic — the same seed and file list always produce the same assignment", () => {
+    it("is deterministic, the same seed and file list always produce the same assignment", () => {
       const paths = Array.from({ length: 50 }, (_, i) => `img${i}.jpg`);
       const a = computeRandomSplits(paths, { seed: 42, buckets });
       const b = computeRandomSplits(paths, { seed: 42, buckets });
@@ -67,7 +67,7 @@ describe("lib/dataHub/structure/splits.ts", () => {
       expect(trainPct).toBeLessThan(0.85);
     });
 
-    it("group-by-regex keeps every file sharing a captured key in the SAME split — leak-proof by construction", () => {
+    it("group-by-regex keeps every file sharing a captured key in the SAME split, leak-proof by construction", () => {
       const paths = [
         "scene_01/frame_001.jpg", "scene_01/frame_002.jpg", "scene_01/frame_003.jpg",
         "scene_02/frame_001.jpg", "scene_02/frame_002.jpg",

@@ -95,7 +95,7 @@ export const fitPreprocessingAdapter: OperationAdapter<FitPreprocessingAdapterCo
     if (df.rowCount > ML_MAX_ROWS) return fail(`The data has ${df.rowCount.toLocaleString()} rows; preprocessing in the browser is limited to ${ML_MAX_ROWS.toLocaleString()}.`);
 
     const splitColumn = columnOf(df, "split");
-    if (!splitColumn) return fail('The data has no "split" column — connect this step to a Split Dataset step.');
+    if (!splitColumn) return fail('The data has no "split" column, connect this step to a Split Dataset step.');
     const indexes: Record<Partition, number[]> = { train: [], val: [], test: [] };
     let other = 0;
     splitColumn.values.forEach((value, i) => {
@@ -139,7 +139,7 @@ export const fitPreprocessingAdapter: OperationAdapter<FitPreprocessingAdapterCo
     };
     const registered = await registerFittedPreprocessing(config.projectId, file, {
       assetId: commitAssetId("fittedPreprocessing", ctx),
-      name: `${workflow.assetName} — fitted`,
+      name: `${workflow.assetName}, fitted`,
       inputs: [dataVersion.id, config.prepFlowAssetId],
       metadata: { source: "pipeline", ...stepStamp({ runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId }), prepFlowAssetId: config.prepFlowAssetId },
     });

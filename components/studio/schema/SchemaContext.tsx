@@ -12,6 +12,8 @@ import type { DatasetSchema } from "../../../lib/ml/preprocessing/columnSchema";
 export interface SchemaContextValue {
   inputSchema: DatasetSchema | null;
   inputSchemaRight: DatasetSchema | null;
+  /** A few real rows of the input, one record per row, for showing what a formula gives. */
+  previewRows?: Record<string, unknown>[];
   /**
    * Replaces ParamsForm's former direct `window.confirm` call for the fuzzy-matching
    * guardrail. Defaults to a `window.confirm`-backed implementation when a host
@@ -69,4 +71,22 @@ export function useSchemaColumnNames(): string[] {
 export function useSchemaRightColumnNames(): string[] {
   const { inputSchemaRight } = useSchemaContext();
   return useMemo(() => inputSchemaRight?.columns.map((c) => c.name) ?? EMPTY_COLUMNS, [inputSchemaRight]);
+}
+
+/** The input's columns with their types, for the formula editor's suggestions. */
+export function useSchemaColumnInfo(): { name: string; type: string }[] {
+  const { inputSchema } = useSchemaContext();
+  return useMemo(() => inputSchema?.columns.map((c) => ({ name: c.name, type: c.type })) ?? [], [inputSchema]);
+}
+
+/** Rows to try a formula on: the real preview rows when the host supplies them, otherwise rows put
+ *  together from each column's sample values (which are distinct values, so only roughly realistic). */
+export function useSchemaSampleRows(): Record<string, unknown>[] {
+  const { inputSchema, previewRows } = useSchemaContext();
+  return useMemo(() => {
+    if (previewRows && previewRows.length > 0) return previewRows;
+    if (!inputSchema) return [];
+    const count = Math.min(3, Math.max(0, ...inputSchema.columns.map((c) => c.sampleValues.length)));
+    return Array.from({ length: count }, (_, i) => Object.fromEntries(inputSchema.columns.map((c) => [c.name, c.sampleValues[i] ?? null])));
+  }, [inputSchema, previewRows]);
 }

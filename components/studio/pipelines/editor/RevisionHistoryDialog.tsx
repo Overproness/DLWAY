@@ -81,7 +81,7 @@ export function RevisionHistoryDialog({ open, onOpenChange, projectId, definitio
 
         {!definitionId && <p className="text-xs text-muted-foreground">Save and run this pipeline once to start its history.</p>}
         {definitionId && revisions === null && <p className="text-xs text-muted-foreground">Loading…</p>}
-        {revisions && revisions.length === 0 && <p className="text-xs text-muted-foreground">This pipeline has no published revision yet — Publish &amp; Run creates the first.</p>}
+        {revisions && revisions.length === 0 && <p className="text-xs text-muted-foreground">This pipeline has no published revision yet. Publish &amp; Run creates the first.</p>}
 
         {revisions && revisions.length > 0 && (
           <div className="grid min-h-[16rem] grid-cols-[13rem_1fr] gap-4">
@@ -127,7 +127,7 @@ export function RevisionHistoryDialog({ open, onOpenChange, projectId, definitio
                         empty={showingPrevious ? "Nothing differs from the revision before it." : "The canvas matches this revision."}
                       />
                     )}
-                    {!previous && against === "previous" && <p className="mb-2 text-[11px] text-muted-foreground">This is the first revision, so there is nothing before it — showing it against the canvas.</p>}
+                    {!previous && against === "previous" && <p className="mb-2 text-[11px] text-muted-foreground">This is the first revision, so there is nothing before it, showing it against the canvas.</p>}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     {!confirmRestore ? (

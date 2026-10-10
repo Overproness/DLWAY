@@ -91,7 +91,7 @@ describe("lib/dataHub/structure/deriveClassLabels.ts", () => {
 });
 
 describe("lib/dataHub/structure/deriveClassLabels.ts computeSplitClassStats", () => {
-  it("reports every distinct class present in a split — not just each image's dominant class", () => {
+  it("reports every distinct class present in a split, not just each image's dominant class", () => {
     const parsed = parseCocoJson(JSON.stringify({
       images: [{ id: 1, file_name: "a.jpg" }],
       annotations: [
@@ -127,7 +127,7 @@ describe("lib/dataHub/structure/deriveClassLabels.ts computeSplitClassStats", ()
     expect(stats[0].classesPresent).toEqual([]);
   });
 
-  it("computes a real 'missing classes' list — classes present elsewhere but absent from this split", () => {
+  it("computes a real 'missing classes' list, classes present elsewhere but absent from this split", () => {
     const parsed = parseCocoJson(JSON.stringify({
       images: [{ id: 1, file_name: "a.jpg" }, { id: 2, file_name: "b.jpg" }],
       annotations: [

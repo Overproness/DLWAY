@@ -68,7 +68,7 @@ async function mergeInEngine(
   try {
     const { counts } = merged;
     if (config.deletes?.mode === "missing" && counts.existingRows > 0 && counts.rows === 0) {
-      return fail(`Every one of the table's ${counts.existingRows.toLocaleString()} rows is missing from the rows coming in, so deleting them would empty the table. Nothing was changed — check what the step before it read.`);
+      return fail(`Every one of the table's ${counts.existingRows.toLocaleString()} rows is missing from the rows coming in, so deleting them would empty the table. Nothing was changed, check what the step before it read.`);
     }
     const extras = [
       counts.deletesNotFound > 0 ? `${counts.deletesNotFound.toLocaleString()} marked as deleted but not in the table` : "",
@@ -88,7 +88,7 @@ async function mergeInEngine(
         completeness: "full",
         label: `${counts.existingRows} rows · ${merged.columns.length} columns`,
       };
-      const note = `Nothing to change — the table already has these rows (${counts.existingRows.toLocaleString()} rows, v${existingVersion.versionNumber}).${suffix}`;
+      const note = `Nothing to change, the table already has these rows (${counts.existingRows.toLocaleString()} rows, v${existingVersion.versionNumber}).${suffix}`;
       return { ok: true, outputs: { output: ref }, diagnostics: [note], note };
     }
     if (counts.rows === 0) return fail("There are no rows to merge in and the table is empty, so there is nothing to keep.");
@@ -113,7 +113,7 @@ async function mergeInEngine(
       completeness: "full",
       label: `${published.rowCount} rows · ${published.columns.length} columns`,
     };
-    const note = `${counts.added.toLocaleString()} added, ${counts.updated.toLocaleString()} updated${counts.deleted > 0 ? `, ${counts.deleted.toLocaleString()} deleted` : ""} — the table now has ${published.rowCount.toLocaleString()} rows (v${published.version.versionNumber}).${suffix}`;
+    const note = `${counts.added.toLocaleString()} added, ${counts.updated.toLocaleString()} updated${counts.deleted > 0 ? `, ${counts.deleted.toLocaleString()} deleted` : ""}, the table now has ${published.rowCount.toLocaleString()} rows (v${published.version.versionNumber}).${suffix}`;
     return { ok: true, outputs: { output }, diagnostics: [note], note };
   } finally {
     await merged.cleanup();
@@ -224,7 +224,7 @@ export const upsertRowsAdapter: OperationAdapter<UpsertRowsAdapterConfig> = {
     if (!merged.ok) return fail(merged.message);
     // A "missing" merge that empties a table that had rows is a mistake (an empty read, a wrong table), not a deletion anyone meant.
     if (config.deletes?.mode === "missing" && existing && existing.rowCount > 0 && merged.df.rowCount === 0) {
-      return fail(`Every one of the table's ${existing.rowCount.toLocaleString()} rows is missing from the rows coming in, so deleting them would empty the table. Nothing was changed — check what the step before it read.`);
+      return fail(`Every one of the table's ${existing.rowCount.toLocaleString()} rows is missing from the rows coming in, so deleting them would empty the table. Nothing was changed, check what the step before it read.`);
     }
     if (merged.df.rowCount > MAX_TABLE_ROWS) return fail(`The table would have ${merged.df.rowCount.toLocaleString()} rows; updating it in the browser is limited to ${MAX_TABLE_ROWS.toLocaleString()}.`);
 
@@ -246,7 +246,7 @@ export const upsertRowsAdapter: OperationAdapter<UpsertRowsAdapterConfig> = {
         completeness: "full",
         label: `${existing.rowCount} rows · ${existing.columns.length} columns`,
       };
-      const note = `Nothing to change — the table already has these rows (${existing.rowCount.toLocaleString()} rows, v${current.version.versionNumber}).${suffix}`;
+      const note = `Nothing to change, the table already has these rows (${existing.rowCount.toLocaleString()} rows, v${current.version.versionNumber}).${suffix}`;
       return { ok: true, outputs: { output: ref }, diagnostics: [note], note };
     }
     if (merged.df.rowCount === 0) return fail("There are no rows to merge in and the table is empty, so there is nothing to keep.");
@@ -269,7 +269,7 @@ export const upsertRowsAdapter: OperationAdapter<UpsertRowsAdapterConfig> = {
       completeness: "full",
       label: `${merged.df.rowCount} rows · ${merged.df.columns.length} columns`,
     };
-    const note = `${merged.added.toLocaleString()} added, ${merged.updated.toLocaleString()} updated${merged.deleted > 0 ? `, ${merged.deleted.toLocaleString()} deleted` : ""} — the table now has ${merged.df.rowCount.toLocaleString()} rows (v${version.versionNumber}).${suffix}`;
+    const note = `${merged.added.toLocaleString()} added, ${merged.updated.toLocaleString()} updated${merged.deleted > 0 ? `, ${merged.deleted.toLocaleString()} deleted` : ""}, the table now has ${merged.df.rowCount.toLocaleString()} rows (v${version.versionNumber}).${suffix}`;
     return { ok: true, outputs: { output }, diagnostics: [note], note };
   },
 };

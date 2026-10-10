@@ -146,7 +146,7 @@ export function TrainModelForm({ config, update }: { config: TrainModelGraphAdap
   const nameId = useId();
 
   if (!asset) {
-    return <p className="text-xs text-muted-foreground">This node&rsquo;s model graph no longer exists — drag a model graph from the &ldquo;Existing work&rdquo; tab to replace it.</p>;
+    return <p className="text-xs text-muted-foreground">This node&rsquo;s model graph no longer exists, drag a model graph from the &ldquo;Existing work&rdquo; tab to replace it.</p>;
   }
   return (
     <>
@@ -157,7 +157,7 @@ export function TrainModelForm({ config, update }: { config: TrainModelGraphAdap
         </p>
       </div>
       <p className="text-[11px] text-muted-foreground">
-        Layers, the target column, epochs and batch size come from this graph as it was when the pipeline was last published — change them in Model Builder, save, then Publish &amp; Run
+        Layers, the target column, epochs and batch size come from this graph as it was when the pipeline was last published, change them in Model Builder, save, then Publish &amp; Run
         again to train the new version. Training uses the rows marked &ldquo;train&rdquo; by the connected Split step.
       </p>
       <div className="space-y-1">
@@ -176,7 +176,7 @@ export function TrainClassicalForm({ config, update }: { config: TrainClassicalA
   const selectId = useId();
 
   if (!asset) {
-    return <p className="text-xs text-muted-foreground">This node&rsquo;s model graph no longer exists — drag a model graph from the &ldquo;Existing work&rdquo; tab to replace it.</p>;
+    return <p className="text-xs text-muted-foreground">This node&rsquo;s model graph no longer exists, drag a model graph from the &ldquo;Existing work&rdquo; tab to replace it.</p>;
   }
   return (
     <>
@@ -187,7 +187,7 @@ export function TrainClassicalForm({ config, update }: { config: TrainClassicalA
         </p>
       </div>
       <p className="text-[11px] text-muted-foreground">
-        Fits the algorithm on the rows marked &ldquo;train&rdquo; by the connected Split step and scores it on the rows you choose below. It hands on the metrics (accuracy and F1, or MAE and R²) — a
+        Fits the algorithm on the rows marked &ldquo;train&rdquo; by the connected Split step and scores it on the rows you choose below. It hands on the metrics (accuracy and F1, or MAE and R²), a
         classical model isn&rsquo;t kept, so there is nothing to evaluate or package afterwards. The target comes from the graph&rsquo;s Output node or the Schema Editor.
       </p>
       <div className="space-y-1">
@@ -229,7 +229,7 @@ export function EvaluateModelForm({ config, update }: { config: EvaluateModelAda
           placeholder="only for a model with several outputs"
           className="h-8 text-xs"
         />
-        <p className="text-[10px] text-muted-foreground">A model with several outputs is scored one at a time, by the output&rsquo;s name (the first when this is empty) — add a step per output to score them all.</p>
+        <p className="text-[10px] text-muted-foreground">A model with several outputs is scored one at a time, by the output&rsquo;s name (the first when this is empty), add a step per output to score them all.</p>
       </div>
       <div className="space-y-1">
         <FieldLabel htmlFor={`${groupId}-target`}>Target column (optional)</FieldLabel>
@@ -346,13 +346,13 @@ export function FitPreprocessingForm({
           {workflows.map((w) => (
             <option key={w.id} value={w.id} disabled={!w.chain.ok}>
               {w.name}
-              {w.chain.ok ? ` · ${w.chain.stepCount} step${w.chain.stepCount === 1 ? "" : "s"}` : ` — ${w.chain.reason}, can't be fitted`}
+              {w.chain.ok ? ` · ${w.chain.stepCount} step${w.chain.stepCount === 1 ? "" : "s"}` : `: ${w.chain.reason}, can't be fitted`}
             </option>
           ))}
           {config.prepFlowAssetId && !workflows.some((w) => w.id === config.prepFlowAssetId) && <option value={config.prepFlowAssetId}>Unavailable workflow</option>}
         </select>
         <p className="text-[10px] text-muted-foreground">
-          The workflow&rsquo;s steps are fitted on the rows marked &ldquo;train&rdquo; and then applied, unchanged, to the validation and test rows — so held-out data can&rsquo;t leak into
+          The workflow&rsquo;s steps are fitted on the rows marked &ldquo;train&rdquo; and then applied, unchanged, to the validation and test rows, so held-out data can&rsquo;t leak into
           means, encodings or scaling. Steps that only make sense while training (oversampling) run on the train rows alone. Only a single chain of steps can be fitted.
         </p>
       </div>
@@ -401,7 +401,7 @@ export function QualityGateForm({ config, baselineConnected, update }: { config:
     <>
       <p className="text-xs text-muted-foreground">
         Every condition must hold for the gate to approve. A metric that is missing or has no value counts as not met. When the gate rejects, the steps connected to its <em>decision</em> output are
-        withheld and the run ends as &ldquo;gated&rdquo; — not failed.
+        withheld and the run ends as &ldquo;gated&rdquo; not failed.
       </p>
       <div className="space-y-2">
         {config.conditions.map((condition, index) => {
@@ -459,7 +459,7 @@ export function QualityGateForm({ config, baselineConnected, update }: { config:
               </div>
               <p className="text-[10px] text-muted-foreground">
                 {option ? `${option.label}: ${option.better} is better.` : "Unknown metric."}
-                {fraction ? " Enter a fraction — 0.9 means 90%." : ""}
+                {fraction ? " Enter a fraction, 0.9 means 90%." : ""}
                 {condition.against === "baseline" ? " The value is the change from the baseline (0 = no worse, for a higher-is-better metric)." : ""}
               </p>
             </div>
@@ -561,7 +561,7 @@ export function FineTuneModelForm({ config, update }: { config: FineTuneModelAda
     <>
       <p className="text-xs text-muted-foreground">
         Continues training the model connected to <em>model</em> on the rows marked &ldquo;train&rdquo; in the partitions connected to <em>data</em>. The &ldquo;val&rdquo; rows, if any, are used
-        to watch progress. The result is a <strong>new</strong> model &mdash; the model you started from is never changed. Only tabular models can be fine-tuned here.
+        to watch progress. The result is a <strong>new</strong> model, the model you started from is never changed. Only tabular models can be fine-tuned here.
       </p>
 
       <div className="grid grid-cols-2 gap-2">
@@ -606,7 +606,7 @@ export function FineTuneModelForm({ config, update }: { config: FineTuneModelAda
             Save recipe
           </button>
         </div>
-        {saved && <p className="text-[10px] text-hub-success">Saved &ldquo;{saved}&rdquo; — find it under Existing work.</p>}
+        {saved && <p className="text-[10px] text-hub-success">Saved &ldquo;{saved}&rdquo; find it under Existing work.</p>}
       </div>
     </>
   );
@@ -630,7 +630,7 @@ export function ExportFineTuneScriptForm({
   return (
     <>
       <p className="rounded-md border border-border bg-card/55 p-2.5 text-xs text-muted-foreground">
-        <strong className="text-foreground">Export — DLWAY does not run this.</strong> A transformer can&rsquo;t be trained in the browser, so this step writes a Python fine-tuning script (transformers + PEFT/LoRA), the
+        <strong className="text-foreground">Export: DLWAY does not run this.</strong> A transformer can&rsquo;t be trained in the browser, so this step writes a Python fine-tuning script (transformers + PEFT/LoRA), the
         dataset it reads, a requirements file and a README. Download them from the run details and run them yourself.
       </p>
 

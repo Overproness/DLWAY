@@ -28,14 +28,14 @@ const artifact = (extra: Partial<ModelArtifactFile> = {}): ModelArtifactFile => 
 const entry = (input = "tabular"): ModelRegistryEntry => ({ name: "flower-net", path: "browser:m1", kind: "model", modality: { input, output: "classification" } as ModelRegistryEntry["modality"], framework: "tfjs", savedAt: "2026-01-01", sizeBytes: 4, storage: "browser", assetId: "m1" });
 const base = (extra: Partial<Extract<BaseChoice, { source: "project" }>> = {}): BaseChoice => ({ source: "project", entry: entry(), artifact: artifact(), recorded: { targetColumn: "species" }, ...extra });
 
-/** `perClass` rows of each class, sorted by class — the way a CSV usually arrives. */
+/** `perClass` rows of each class, sorted by class(?:, |: |\. | - )the way a CSV usually arrives. */
 function sortedRows(perClass: number): Row[] {
   return classes.flatMap((name, c) => Array.from({ length: perClass }, (_, i) => ({ sepal_length: 4 + c + i / 100, sepal_width: 3, species: name })));
 }
 const dataset = (records: Row[], headers = ["sepal_length", "sepal_width", "species"]): DatasetChoice => ({ name: "flowers", headers, records });
 const heads = describeProjectModel(artifact(), { targetColumn: "species" }).heads;
 
-describe("rows.ts — what is trained on and what is validated on", () => {
+describe("rows.ts, what is trained on and what is validated on", () => {
   it("holds out a share from every class, so sorted data is not validated on its last class", () => {
     const split = holdOut(sortedRows(20), heads[0], 0.2, 1);
     expect(split.val).toHaveLength(12);
@@ -96,7 +96,7 @@ describe("rows.ts — what is trained on and what is validated on", () => {
   });
 });
 
-describe("plan.ts — what is said before a run", () => {
+describe("plan.ts, what is said before a run", () => {
   const ids = (plan: ReturnType<typeof planFineTune>) => plan.findings.map((f) => f.id);
 
   it("waits for a model, then for a dataset", () => {
@@ -160,7 +160,7 @@ describe("plan.ts — what is said before a run", () => {
   });
 });
 
-describe("datasets.ts — which datasets are offered", () => {
+describe("datasets.ts, which datasets are offered", () => {
   const inline = (name: string, extra: Record<string, unknown> = {}) => ({ id: name, name, access: "inline", headers: ["a"], rows: [], records: [], addedAt: 0, ...extra }) as unknown as DataSource;
   const cursor = (name: string) => ({ id: name, name, access: "cursor", headers: ["a"], blobKey: "k", rowIndex: { offsets: [], totalRows: 0 }, totalRows: 0, addedAt: 0 }) as unknown as DataSource;
 
@@ -190,7 +190,7 @@ describe("datasets.ts — which datasets are offered", () => {
   });
 });
 
-describe("tfFineTuneCodeGenerator — early stopping and evaluation", () => {
+describe("tfFineTuneCodeGenerator, early stopping and evaluation", () => {
   const options = { featureNames: ["a", "b"], targetColumn: "y", classNames: ["p", "q", "r"], epochs: 5, batchSize: 4, learningRate: 0.01, trainableLayers: 0, validationSplit: 0, outputModelName: "out", fromPayload: true };
   const syntaxOk = (code: string) => expect(() => new Function(`return (async () => {\n${code}\n})`)).not.toThrow();
 
@@ -257,7 +257,7 @@ function fakeWorker(onRun: (message: Record<string, unknown>) => Reply[] | "hang
   return { factory, workers };
 }
 
-describe("run.ts — running a fine-tune", () => {
+describe("run.ts, running a fine-tune", () => {
   beforeEach(() => {
     installLocalStorageShim();
     installOpfsShim();

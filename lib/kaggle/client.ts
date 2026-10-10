@@ -111,7 +111,7 @@ function toSummary(raw: Record<string, unknown>): KaggleDatasetSummary {
 export async function verifyKaggleCredential(cred: KaggleCredentialInput): Promise<void> {
   const res = await kaggleFetch(cred, "/datasets/list?page=1&pageSize=1");
   if (res.status === 401 || res.status === 403) {
-    throw new Error("Kaggle rejected these credentials — check your username and API key.");
+    throw new Error("Kaggle rejected these credentials, check your username and API key.");
   }
   if (!res.ok) {
     throw new Error(`Kaggle API returned ${res.status} ${res.statusText}`);
@@ -130,7 +130,7 @@ export async function searchKaggleDatasets(
   });
   const res = await kaggleFetch(cred, `/datasets/list?${params.toString()}`);
   if (res.status === 401 || res.status === 403) {
-    throw new Error("Kaggle rejected these credentials — check your username and API key.");
+    throw new Error("Kaggle rejected these credentials, check your username and API key.");
   }
   if (!res.ok) {
     throw new Error(`Kaggle search failed: ${res.status} ${res.statusText}`);
@@ -147,7 +147,7 @@ export async function getKaggleDatasetDetail(
   const res = await kaggleFetch(cred, `/datasets/view/${ownerSlug}/${datasetSlug}`);
   if (res.status === 404) throw new Error("Dataset not found.");
   if (res.status === 401 || res.status === 403) {
-    throw new Error("Kaggle rejected these credentials — check your username and API key.");
+    throw new Error("Kaggle rejected these credentials, check your username and API key.");
   }
   if (!res.ok) {
     throw new Error(`Kaggle dataset lookup failed: ${res.status} ${res.statusText}`);
@@ -202,7 +202,7 @@ export async function downloadKaggleDatasetArchive(
     55_000,
   );
   if (res.status === 401 || res.status === 403) {
-    throw new Error("Kaggle rejected these credentials — check your username and API key.");
+    throw new Error("Kaggle rejected these credentials, check your username and API key.");
   }
   if (res.status === 404) throw new Error("Dataset not found.");
   if (!res.ok) {

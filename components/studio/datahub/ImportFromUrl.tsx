@@ -68,7 +68,7 @@ export function ImportFromUrl({ open, onClose, onImport }: ImportFromUrlProps) {
       // browser requests — those still need a manual download + drag-in, which this app already
       // handles fine.
       setError(
-        "Couldn't fetch that URL from the browser — this is usually a CORS restriction on the server, not a bug here. Public raw-file mirrors (e.g. raw.githubusercontent.com) work; sites like Kaggle that require a login won't. Try downloading the file and dragging it in instead.",
+        "Couldn't fetch that URL from the browser. This is usually a CORS restriction on the server, not a bug here. Public raw-file mirrors (e.g. raw.githubusercontent.com) work; sites like Kaggle that require a login won't. Try downloading the file and dragging it in instead.",
       );
     } finally {
       setIsLoading(false);
@@ -91,7 +91,7 @@ export function ImportFromUrl({ open, onClose, onImport }: ImportFromUrlProps) {
         <div className="flex flex-col gap-3 p-4">
           <p className="text-xs text-muted-foreground">
             Paste a direct link to a CSV, JSON, or other supported file. Works for public,
-            CORS-friendly hosts (e.g. raw.githubusercontent.com) — not for sites like Kaggle that
+            CORS-friendly hosts (e.g. raw.githubusercontent.com), not for sites like Kaggle that
             require a login.
           </p>
           <input

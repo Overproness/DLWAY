@@ -2,7 +2,7 @@
 // "214 MB", "1.2M × 48", "2 h ago", "Aug 19".
 
 export function formatBytes(bytes: number | null | undefined): string {
-  if (bytes == null || !Number.isFinite(bytes)) return "—";
+  if (bytes == null || !Number.isFinite(bytes)) return "-";
   if (bytes < 1024) return `${bytes} B`;
   const units = ["KB", "MB", "GB", "TB"];
   let value = bytes;
@@ -16,7 +16,7 @@ export function formatBytes(bytes: number | null | undefined): string {
 
 /** 1,180,000 → "1.18M", 340,210 → "340k", 812 → "812". */
 export function formatCompact(n: number | null | undefined): string {
-  if (n == null || !Number.isFinite(n)) return "—";
+  if (n == null || !Number.isFinite(n)) return "-";
   const abs = Math.abs(n);
   if (abs >= 1e9) return `${trimZeros((n / 1e9).toFixed(abs >= 1e10 ? 1 : 2))}B`;
   if (abs >= 1e6) return `${trimZeros((n / 1e6).toFixed(abs >= 1e7 ? 1 : 2))}M`;

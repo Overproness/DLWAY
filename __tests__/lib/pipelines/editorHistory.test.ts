@@ -80,7 +80,7 @@ describe("EditorHistory", () => {
     expect(DEFAULT_HISTORY_LIMIT).toBe(100);
   });
 
-  it("reset forgets everything — a pipeline that has just been loaded can't be undone into the one before", () => {
+  it("reset forgets everything, a pipeline that has just been loaded can't be undone into the one before", () => {
     const h = new EditorHistory<ReturnType<typeof state>>();
     h.reset(state(1), "a");
     h.record(state(2), "b");

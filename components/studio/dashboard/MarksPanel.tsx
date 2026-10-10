@@ -86,24 +86,24 @@ function moveItem<T>(arr: T[], from: number, to: number): T[] {
 // Chart-type families driving which "unique" controls show up — mirrors how
 // Tableau/Power BI only surface a control when it actually does something.
 const BAR_SIZE_TYPES = new Set([
-  "column", "bar", "clustered-column", "clustered-bar",
+  "column", "bar", "count-plot", "clustered-column", "clustered-bar",
   "stacked-column", "stacked-bar-100", "stacked-column-100",
   "waterfall", "combo", "boxplot", "violin",
 ]);
 const AXIS_TITLE_TYPES = new Set([
-  "column", "bar", "clustered-column", "clustered-bar",
+  "column", "bar", "count-plot", "clustered-column", "clustered-bar",
   "stacked-column", "stacked-bar-100", "stacked-column-100",
   "waterfall", "line", "dual-line", "combo", "stacked-area",
   "scatter", "scatter-plot", "histogram", "boxplot", "violin",
 ]);
 const LEGEND_TYPES = new Set([
-  "clustered-column", "clustered-bar", "stacked-column",
+  "count-plot", "clustered-column", "clustered-bar", "stacked-column",
   "stacked-bar-100", "stacked-column-100", "stacked-area",
   "dual-line", "combo", "line", "donut",
   "scatter", "scatter-plot", "packed-bubble",
 ]);
 const SORT_ORDER_TYPES = new Set([
-  "column", "bar", "clustered-column", "clustered-bar",
+  "column", "bar", "count-plot", "clustered-column", "clustered-bar",
   "stacked-column", "stacked-bar-100", "stacked-column-100",
   "donut", "treemap", "funnel", "packed-bubble", "bullet",
   "line", "dual-line", "combo", "stacked-area", "waterfall",
@@ -115,7 +115,7 @@ const SMOOTHING_TYPES = new Set(["line", "dual-line", "combo", "stacked-area"]);
 // frame — the only ones wired for axis min/max override, display units, and
 // the zoom slider (see cartesian.ts's CartesianFrameOptions).
 const CARTESIAN_FRAME_TYPES = new Set([
-  "column", "bar", "clustered-column", "clustered-bar",
+  "column", "bar", "count-plot", "clustered-column", "clustered-bar",
   "stacked-column", "stacked-bar-100", "waterfall", "stacked-area", "boxplot", "violin",
 ]);
 // Reference lines/bands specifically: CARTESIAN_FRAME_TYPES above, plus histogram (vertical
@@ -381,7 +381,7 @@ export function MarksPanel({
             </div>
 
             {chartType === "histogram" && (
-              <Section title={`Bins — ${marks.bins ?? 12}`}>
+              <Section title={`Bins: ${marks.bins ?? 12}`}>
                 {numberParameters.length > 0 && (
                   <Select
                     value={marks.binsParamId ?? "__none__"}
@@ -415,6 +415,28 @@ export function MarksPanel({
                   />
                   <span className="text-xs ml-2">Gaussian (normal) curve overlay</span>
                 </div>
+                <label className="flex items-center mt-2 cursor-pointer">
+                  <Checkbox
+                    checked={marks.showKde ?? false}
+                    onCheckedChange={(c) => onMarksChange({ ...marks, showKde: !!c })}
+                  />
+                  <span className="text-xs ml-2">Density curve (KDE)</span>
+                </label>
+                {marks.showKde && (
+                  <div className="mt-2">
+                    <div className="mb-2 flex items-center justify-between text-[11px] text-muted-foreground">
+                      <span>KDE smoothing</span>
+                      <span className="tabular-nums">{(marks.kdeBandwidth ?? 1).toFixed(2)}x</span>
+                    </div>
+                    <Slider
+                      value={[marks.kdeBandwidth ?? 1]}
+                      onValueChange={([v]) => onMarksChange({ ...marks, kdeBandwidth: v })}
+                      min={0.25}
+                      max={3}
+                      step={0.05}
+                    />
+                  </div>
+                )}
               </Section>
             )}
 
@@ -712,7 +734,7 @@ export function MarksPanel({
               )}
 
               {SMOOTHING_TYPES.has(chartType) && (
-                <Section title={`Smoothing — ${((marks.smoothing ?? 0.5) * 100).toFixed(0)}%`}>
+                <Section title={`Smoothing: ${((marks.smoothing ?? 0.5) * 100).toFixed(0)}%`}>
                   <Slider
                     value={[Math.round((marks.smoothing ?? 0.5) * 100)]}
                     onValueChange={([v]) => onMarksChange({ ...marks, smoothing: v / 100 })}
@@ -947,8 +969,8 @@ export function MarksPanel({
                       {(marks.conditionalFormat?.thresholdBasis ?? "fixed") !== "fixed" && (
                         <p className="text-[9px] text-muted-foreground/60">
                           {(marks.conditionalFormat?.thresholdScope ?? "table") === "table"
-                            ? `Every cell is compared against the ${marks.conditionalFormat?.thresholdBasis} of the whole Values field — e.g. "above the average Life Expectancy overall".`
-                            : `Each cell is compared against the ${marks.conditionalFormat?.thresholdBasis} of its own ${marks.conditionalFormat?.thresholdScope} — useful when columns/rows are on different scales (e.g. a matrix pivoted by Year).`}
+                            ? `Every cell is compared against the ${marks.conditionalFormat?.thresholdBasis} of the whole Values field, e.g. "above the average Life Expectancy overall".`
+                            : `Each cell is compared against the ${marks.conditionalFormat?.thresholdBasis} of its own ${marks.conditionalFormat?.thresholdScope}, useful when columns/rows are on different scales (e.g. a matrix pivoted by Year).`}
                         </p>
                       )}
                     </div>

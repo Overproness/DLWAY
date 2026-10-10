@@ -90,7 +90,7 @@ export const BUILTIN_COMMANDS: SlashCommand[] = [
     description: "Generate a DLWAY.md project memory file",
     execute: async () =>
       agentPrompt(
-        "Create a DLWAY.md file at the project root summarizing this project's structure, conventions, build/run commands, and key files — so future agent sessions have useful context. Read the file tree first with list_files/glob.",
+        "Create a DLWAY.md file at the project root summarizing this project's structure, conventions, build/run commands, and key files, so future agent sessions have useful context. Read the file tree first with list_files/glob.",
       ),
   },
   {
@@ -145,7 +145,7 @@ export const BUILTIN_COMMANDS: SlashCommand[] = [
     aliases: [],
     description: "Resume a previous session",
     args: "[session_id]",
-    execute: async () => display("Session resume isn't wired into the UI in this build — sessions aren't persisted across reloads yet."),
+    execute: async () => display("Session resume isn't wired into the UI in this build, sessions aren't persisted across reloads yet."),
   },
   {
     name: "todo",
@@ -233,9 +233,9 @@ export const BUILTIN_COMMANDS: SlashCommand[] = [
 
 function formatHelp(ctx: SlashCommandContext): string {
   const custom = discoverCustomCommands(ctx.getFiles());
-  const builtins = BUILTIN_COMMANDS.map((c) => `/${c.name}${c.args ? ` ${c.args}` : ""} — ${c.description}`).join("\n");
+  const builtins = BUILTIN_COMMANDS.map((c) => `/${c.name}${c.args ? ` ${c.args}` : ""}: ${c.description}`).join("\n");
   const customList =
-    custom.length > 0 ? `\n\nCustom commands (.dlway/commands/):\n${custom.map((c) => `/${c.name} — ${c.description || "(no description)"}`).join("\n")}` : "";
+    custom.length > 0 ? `\n\nCustom commands (.dlway/commands/):\n${custom.map((c) => `/${c.name}: ${c.description || "(no description)"}`).join("\n")}` : "";
   return `${builtins}${customList}`;
 }
 

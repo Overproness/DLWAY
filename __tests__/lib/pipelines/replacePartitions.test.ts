@@ -37,7 +37,7 @@ describe("replacePartitions", () => {
     expect(result).toMatchObject({ replaced: 1, added: 0, rowsRemoved: 1, rowsAdded: 2, unchanged: false });
   });
 
-  it("drops a row that is gone from the source — the partition holds exactly what came in", () => {
+  it("drops a row that is gone from the source. The partition holds exactly what came in", () => {
     const result = replacePartitions(table(march), table([{ month: "2026-01", day: 1, n: 1 }]), "month");
     expect(rowsOf(result).filter((r) => r.month === "2026-01")).toEqual([{ month: "2026-01", day: 1, n: 1 }]);
     expect(result).toMatchObject({ rowsRemoved: 2, rowsAdded: 1 });

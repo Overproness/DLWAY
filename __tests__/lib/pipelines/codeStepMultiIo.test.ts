@@ -211,7 +211,7 @@ describe("how the script sees its inputs", () => {
     expect(withPreamble("python", "df = df", {})).not.toContain("inputs = df");
   });
 
-  it("sends the worker the keyed object and reads a keyed result back — for both runtimes", async () => {
+  it("sends the worker the keyed object and reads a keyed result back, for both runtimes", async () => {
     const js = fakeCodeWorker(returns({ output: [{ a: 1 }], other: [{ b: 2 }] }));
     const result = await runCodeInWorker({ runtime: "javascript", code: "x", rows: { data: [{ a: 0 }], lookup: [{ k: 1 }] }, timeoutMs: 1000, workerFactory: js.factory });
     expect(result).toEqual({ output: [{ a: 1 }], other: [{ b: 2 }] });

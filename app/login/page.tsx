@@ -167,7 +167,7 @@ const Login = () => {
         Welcome back
       </h1>
       <p className="text-muted-foreground mb-8">
-        Sign in to continue to DLWΛY.
+        Sign in to continue to DLWAY.
       </p>
 
       {error && (
@@ -280,7 +280,7 @@ const Login = () => {
       </div>
 
       <p className="text-center text-sm text-muted-foreground mt-8">
-        New to DLWΛY?{" "}
+        New to DLWAY?{" "}
         <Link
           href="/signup"
           className="text-primary hover:underline font-medium"

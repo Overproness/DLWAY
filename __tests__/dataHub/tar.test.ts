@@ -13,7 +13,7 @@ function writeOctal(block: Uint8Array, offset: number, length: number, value: nu
   writeString(block.subarray(offset, offset + length), 0, str);
 }
 
-/** Builds a minimal (non-checksum-verified — readTar doesn't check it) ustar entry. */
+/** Builds a minimal (non-checksum-verified(?:, |: |\. | - )readTar doesn't check it) ustar entry. */
 function buildTarEntry(name: string, content: string): Uint8Array {
   const contentBytes = new TextEncoder().encode(content);
   const paddedContentSize = Math.ceil(contentBytes.length / BLOCK_SIZE) * BLOCK_SIZE;

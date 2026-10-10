@@ -81,7 +81,7 @@ export function CopilotPanel({ editorRef, activeFile, fileContent, onClose }: Co
 
       {!agentAvailable && (
         <div className="shrink-0 border-b border-border/60 px-3 py-2 text-[11.5px] leading-snug text-muted-foreground">
-          Agent mode — reading, editing and running files — needs an Anthropic-compatible provider.{" "}
+          Agent mode, reading, editing and running files, needs an Anthropic-compatible provider.{" "}
           <button type="button" onClick={() => requestOpenView({ view: "settings", tab: "copilot" })} className="font-medium text-primary hover:underline">
             Set it in Settings
           </button>

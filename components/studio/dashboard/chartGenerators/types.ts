@@ -95,6 +95,10 @@ export interface VisualChartConfig {
   /** Histogram: overlay a fitted Gaussian (normal) PDF curve, scaled so its area matches the
    *  histogram's total count — the standard "does this look normally distributed" EDA check. */
   showGaussianOverlay?: boolean;
+  /** Histogram: draw a kernel density estimate (KDE) curve over the bars. */
+  showKde?: boolean;
+  /** Histogram: multiplier on the KDE's automatic bandwidth (1 = Silverman's rule). */
+  kdeBandwidth?: number;
   /** Choropleth/symbol-map basemap — which bundled topology to render regions/outlines from. */
   geoScope?: GeoScope;
   /** Azure Map: "bubble" (sized/colored markers) or "heatmap" (weighted density) layer. */

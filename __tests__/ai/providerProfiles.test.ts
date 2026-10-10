@@ -59,7 +59,7 @@ describe("Copilot provider connections", () => {
     expect(getCredential("first")).toBe("sk-first");
   });
 
-  it("refuses to remove the last connection — Copilot and Research always need one to read", () => {
+  it("refuses to remove the last connection. Copilot and Research always need one to read", () => {
     expect(() => removeProviderProfile("first")).toThrow(/at least one/i);
     expect(readProviderSettings()!.profiles).toHaveLength(1);
   });

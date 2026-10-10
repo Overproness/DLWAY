@@ -106,7 +106,7 @@ A coding **agent**, not a bolted-on chat box. Chat mode proxies to an OpenAI-com
 A real git client that runs entirely client-side (`isomorphic-git` on an in-browser filesystem): status, diff, stage, commit, and branches — no server-side git process.
 
 ### Projects, Accounts & Billing
-Durable projects with a tab lock so one project isn't edited from two tabs at once. JWT auth with refresh rotation, GitHub/Google sign-in, TOTP two-factor, and password reset by email. Everything is free today and says so on the pricing page; the Stripe checkout and plan-limit code ([`lib/plans.ts`](lib/plans.ts)) is kept for if that changes, and its limits are not enforced.
+Durable projects with a tab lock so one project isn't edited from two tabs at once. JWT auth with refresh rotation, GitHub/Google sign-in, TOTP two-factor, and password reset by email. Stripe checkout and plan-limit code ([`lib/plans.ts`](lib/plans.ts)) exists but is not wired to anything user-facing right now.
 
 > The Extensions marketplace exists in the codebase but is currently disabled in the sidebar.
 
@@ -229,11 +229,18 @@ Create `.env.local` in the project root. The Studio's local features work withou
 | Auth & storage | `MONGODB_URI`, `JWT_SECRET`, `DATASET_TOKEN_SECRET` |
 | OAuth (GitHub) | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` |
 | Firebase | `NEXT_PUBLIC_FIREBASE_API_KEY`, `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`, `NEXT_PUBLIC_FIREBASE_PROJECT_ID`, `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET`, `NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID`, `NEXT_PUBLIC_FIREBASE_APP_ID`, `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` |
-| Email | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `CONTACT_INBOX` |
+| Email | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `CONTACT_INBOX`, `FEEDBACK_INBOX` (bug reports and suggestions, defaults to `support@dlway.org`) |
+| Usage analytics (optional) | `POSTHOG_API_KEY` (a PostHog project API key; analytics is off without it), `POSTHOG_HOST` (defaults to `https://eu.i.posthog.com`), `ANALYTICS_EXCLUDED_ACCOUNTS` (accounts to leave out, see below) |
 | Billing | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRO_PRICE_ID`, `STRIPE_MAX_PRICE_ID` |
 | Database connectors | `DB_CONNECT_ALLOW_PRIVATE_HOSTS` (opt in to private-network hosts) |
 
 Never commit `.env.local`.
+
+#### Usage analytics
+
+DLWAY can record which Studio modules are used, how long, which buttons are clicked, where clicks repeat in frustration and which errors appear. The browser sends these to `/api/analytics` on this site, and the server forwards only the events and details listed in `lib/analytics/events.ts` to PostHog, without IP addresses or account details. File contents, file names, code, prompts and keys are never part of an event. Turn it on by setting `POSTHOG_API_KEY`.
+
+To leave out your own admin and testing accounts, set `ANALYTICS_EXCLUDED_ACCOUNTS` to a comma separated list of emails (`you@example.com`), whole domains (`*@yourcompany.com`) or account ids (`uid:abc123`). The check runs on the server each time someone signs in. A browser can also be switched off before anyone signs in by opening any page with `?analytics=off` on the end, or in Settings under Privacy. Visitors who send Do Not Track or Global Privacy Control are left out unless they turn it on themselves.
 
 ### Scripts
 
@@ -256,7 +263,7 @@ Never commit `.env.local`.
 |---|---|
 | `/` | Landing page (scroll-driven 3D narrative) |
 | `/studio` | The Studio |
-| `/pricing` | "Everything is free" (may change in the future) |
+<!-- | `/pricing` | Switched off for now | -->
 | `/docs`, `/tutorials`, `/blog` | Documentation, guides, release notes |
 | `/about`, `/contact`, `/privacy` | Company pages |
 | `/login`, `/signup`, `/forgot-password`, `/reset-password` | Authentication |

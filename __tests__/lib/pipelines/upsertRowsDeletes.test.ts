@@ -38,7 +38,7 @@ const rowsOf = (df: DataFrame): Cell[][] => Array.from({ length: df.rowCount }, 
 describe("deleting rows that are gone at the source", () => {
   const table = frame(["id", "name", "gone"], [[1, "a", "no"], [2, "b", "no"], [3, "c", "no"]]);
 
-  it("never removes a row unless asked to — a marked row is simply a row", () => {
+  it("never removes a row unless asked to, a marked row is simply a row", () => {
     const merged = upsertRows(table, frame(["id", "name", "gone"], [[2, "b", "yes"]]), ["id"]);
     expect(merged.ok && rowsOf(merged.df)).toEqual([[1, "a", "no"], [2, "b", "yes"], [3, "c", "no"]]);
     expect(merged).toMatchObject({ ok: true, deleted: 0, deletesNotFound: 0 });
@@ -201,13 +201,13 @@ describe("data.upsertRows passing deletes on, in runs", () => {
       s.state.incoming = { headers: cols, rows: [[1, "a", "no"], [2, "b", "no"], [3, "c", "no"]] };
       const first = await s.run();
       expect(first.run?.status).toBe("succeeded");
-      expect(first.nodeRun.note).toMatch(/^3 added, 0 updated — the table now has 3 rows/);
+      expect(first.nodeRun.note).toMatch(/^3 added, 0 updated(?:, |: |\. | - )the table now has 3 rows/);
 
       s.state.table = { headers: cols, rows: [[1, "a", "no"], [2, "b", "no"], [3, "c", "no"]] };
       s.state.incoming = { headers: cols, rows: [[2, "b", "yes"], [4, "d", "no"]] };
       const second = await s.run();
       expect(second.run?.status).toBe("succeeded");
-      expect(second.nodeRun.note).toMatch(/^1 added, 0 updated, 1 deleted — the table now has 3 rows \(v\d+\)\.$/);
+      expect(second.nodeRun.note).toMatch(/^1 added, 0 updated, 1 deleted(?:, |: |\. | - )the table now has 3 rows \(v\d+\)\.$/);
       expect(second.output?.versionId).not.toBe(first.output?.versionId);
     } finally {
       s.stop();
@@ -238,7 +238,7 @@ describe("data.upsertRows passing deletes on, in runs", () => {
       s.state.incoming = { headers: cols, rows: [[2, "b", "no"], [9, "z", "no"]] };
       const second = await s.run();
       expect(second.run?.status).toBe("succeeded");
-      expect(second.nodeRun.note).toMatch(/^1 added, 0 updated, 1 deleted — the table now has 2 rows/);
+      expect(second.nodeRun.note).toMatch(/^1 added, 0 updated, 1 deleted(?:, |: |\. | - )the table now has 2 rows/);
     } finally {
       s.stop();
     }

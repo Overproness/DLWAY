@@ -160,11 +160,11 @@ export function formatShapeText(value: unknown): string {
     .split(",")
     .map((part) => part.trim())
     .filter(Boolean);
-  return parts.length ? parts.join("×") : "—";
+  return parts.length ? parts.join("×") : "-";
 }
 
 export function formatShape(shape: number[] | undefined | null): string {
-  if (!shape || shape.length === 0) return "—";
+  if (!shape || shape.length === 0) return "-";
   return shape.join("×");
 }
 

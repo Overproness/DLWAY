@@ -76,7 +76,7 @@ describe.skipIf(!URL_ENV)("Qdrant, for real: the vector adapter", { timeout: 120
     expect(await a.estimatedCount(ctx, ref("dlway_live_docs"))).toBe(POINTS);
   });
 
-  it("reads every point once, in id order, a page at a time — and the values keep their shape", async () => {
+  it("reads every point once, in id order, a page at a time, and the values keep their shape", async () => {
     const a = await adapter();
     const ids: number[] = [];
     let first: Record<string, unknown> | undefined;

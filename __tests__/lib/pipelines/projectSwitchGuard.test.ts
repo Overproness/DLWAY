@@ -37,13 +37,13 @@ describe("confirmLeaveProject", () => {
     expect(await guard.confirmLeaveProject(undefined)).toBe(true);
   });
 
-  it("goes ahead when nobody is there to ask — the run then stops by itself, as before", async () => {
+  it("goes ahead when nobody is there to ask. The run then stops by itself, as before", async () => {
     const { guard, cancelRun } = await setup([{ runId: "r1", projectId: "p1", definitionId: "d1" }]);
     expect(await guard.confirmLeaveProject("p1")).toBe(true);
     expect(cancelRun).not.toHaveBeenCalled();
   });
 
-  it("asks with the pipelines' names, and stays put when the answer is no — nothing is cancelled", async () => {
+  it("asks with the pipelines' names, and stays put when the answer is no. Nothing is cancelled", async () => {
     const { guard, cancelRun } = await setup([{ runId: "r1", projectId: "p1", definitionId: "d1" }, { runId: "r2", projectId: "p1", definitionId: "d2" }], { d1: "Churn" });
     const seen: unknown[] = [];
     guard.setLeaveProjectHandler(async (runs) => {

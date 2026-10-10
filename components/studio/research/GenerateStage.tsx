@@ -98,7 +98,7 @@ export function GenerateStage({ r }: { r: ResearchController }) {
         <div className="min-w-0 space-y-4">
           {r.staged && <FileConflicts r={r} conflicts={r.staged.conflicts} />}
 
-          <Step number={1} title="Editable project" summary="Concrete files in this project — configuration, model, runtime and entry points. Static validation reads them; it does not run them.">
+          <Step number={1} title="Editable project" summary="Concrete files in this project, configuration, model, runtime and entry points. Static validation reads them; it does not run them.">
             {!generation ? (
               <EmptyState icon={<Sparkles className="h-5 w-5" />} title="No project generated yet" className="border-0 py-6">
                 Generates {TARGET_LABEL[target]} files for “{experiment.title || experiment.id}” from specification r{spec.revision}. Files you have edited are never
@@ -154,7 +154,7 @@ export function GenerateStage({ r }: { r: ResearchController }) {
               )}
             </div>
             <div className="mt-4 flex items-center gap-2 border-t border-border pt-3">
-              <p className="min-w-0 flex-1 text-[11.5px] leading-snug text-muted-foreground">After binding, set the feature columns, target column and class order — they are never guessed from the data.</p>
+              <p className="min-w-0 flex-1 text-[11.5px] leading-snug text-muted-foreground">After binding, set the feature columns, target column and class order. They are never guessed from the data.</p>
               <HubButton size="sm" onClick={() => r.setStage("Configuration")}>
                 <SlidersHorizontal aria-hidden className="h-3 w-3" />
                 Data settings
@@ -239,7 +239,7 @@ function GeneratedProject({
       )}
       {displaced && (
         <Callout tone="warn">
-          The files now in this project come from a different generation — another research session published after this one. Generate again to bring this
+          The files now in this project come from a different generation, another research session published after this one. Generate again to bring this
           session&apos;s project back before running it.
         </Callout>
       )}
@@ -534,7 +534,7 @@ function Ladder({ r }: { r: ResearchController }) {
     {
       state: progress.openDecisions ? "warn" : "done",
       title: "Specification reviewed",
-      detail: progress.openDecisions ? `${plural(progress.openDecisions, "decision")} still open — generation is blocked` : `Revision r${spec.revision}, no open decisions`,
+      detail: progress.openDecisions ? `${plural(progress.openDecisions, "decision")} still open, generation is blocked` : `Revision r${spec.revision}, no open decisions`,
     },
     {
       state: !generation ? "todo" : progress.current ? "done" : "warn",
@@ -570,7 +570,7 @@ function Ladder({ r }: { r: ResearchController }) {
           <CheckItem key={rung.title} state={rung.state} title={rung.title} detail={rung.detail} />
         ))}
       </ol>
-      <Hint className={cn("mt-4")}>Each rung is its own claim. A completed run measures this project on this data — whether it matches the paper is a comparison you make in Results.</Hint>
+      <Hint className={cn("mt-4")}>Each rung is its own claim. A completed run measures this project on this data, whether it matches the paper is a comparison you make in Results.</Hint>
     </Card>
   );
 }

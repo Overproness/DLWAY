@@ -4,7 +4,7 @@ import type { ChartDataRow } from "../types";
 import type { SmartNarrativeChartConfig } from "./types";
 
 function fmtNum(n: number): string {
-  if (!isFinite(n)) return "—";
+  if (!isFinite(n)) return "-";
   const abs = Math.abs(n);
   if (abs >= 1e9) return (n / 1e9).toFixed(1) + "B";
   if (abs >= 1e6) return (n / 1e6).toFixed(1) + "M";

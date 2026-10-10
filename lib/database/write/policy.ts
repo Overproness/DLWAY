@@ -55,7 +55,7 @@ export const WRITE_MODE_INFO: Record<WriteMode, { label: string; summary: string
     label: "Dry run first",
     summary: "The write is tried inside a transaction and rolled back, and you see exactly what it would add, change and remove. Only those rows can then be applied.",
   },
-  auto: { label: "Auto", summary: "Writes without asking — only to the tables you list, only up to the row limit. For scheduled runs that nobody is watching." },
+  auto: { label: "Auto", summary: "Writes without asking, only to the tables you list, only up to the row limit. For scheduled runs that nobody is watching." },
 };
 
 /** Whatever arrives as a policy (a database document, a request body) as one that can be trusted to have the right shape. */
@@ -137,7 +137,7 @@ export function approvalProblem(requirement: WriteRequirement, approval: WriteAp
       // A stronger approval covers a weaker requirement.
       return approval.kind === "ask" || typedOk || dryRunOk ? null : "This write needs an approval.";
     case "typed":
-      return typedOk ? null : `The table's name wasn't typed correctly — it is "${confirmationText(check.target)}".`;
+      return typedOk ? null : `The table's name wasn't typed correctly. It is "${confirmationText(check.target)}".`;
     case "dryrun":
       if (approval.kind !== "dryrun") return "This connection needs a dry run first: the exact rows have to be previewed before they can be applied.";
       if (approval.fingerprint !== check.fingerprint) return "These rows aren't the ones that were previewed. Run the dry run again.";

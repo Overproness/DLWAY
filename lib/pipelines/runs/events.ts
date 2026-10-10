@@ -63,25 +63,25 @@ export function describeRunEvent(event: RunEvent, nameOf: (nodeId: string) => st
     case "run.cancel_requested":
       return "Cancel requested";
     case "run.ended":
-      return `Run ${text("status").replace(/_/g, " ") || "ended"}${text("summary") ? ` — ${text("summary")}` : ""}`;
+      return `Run ${text("status").replace(/_/g, " ") || "ended"}${text("summary") ? `: ${text("summary")}` : ""}`;
     case "node.started":
       return `${step} started${typeof p.attempt === "number" && p.attempt > 1 ? ` (attempt ${p.attempt})` : ""}`;
     case "node.retry_wait":
-      return `${step} failed in a way that may pass — trying again${typeof p.waitMs === "number" ? ` in ${p.waitMs < 1000 ? `${p.waitMs} ms` : `${Math.round(p.waitMs / 1000)} s`}` : ""}${text("error") ? `: ${text("error")}` : ""}`;
+      return `${step} failed in a way that may pass, trying again${typeof p.waitMs === "number" ? ` in ${p.waitMs < 1000 ? `${p.waitMs} ms` : `${Math.round(p.waitMs / 1000)} s`}` : ""}${text("error") ? `: ${text("error")}` : ""}`;
     case "node.succeeded":
       return `${step} succeeded${typeof p.durationMs === "number" ? ` in ${p.durationMs < 1000 ? `${p.durationMs} ms` : `${(p.durationMs / 1000).toFixed(1)} s`}` : ""}${p.committed === true ? " · its results were kept" : ""}`;
     case "node.cached":
       return `${step} reused an earlier result`;
     case "node.skipped":
-      return `${step} skipped${text("reason") ? ` — ${text("reason")}` : ""}`;
+      return `${step} skipped${text("reason") ? `: ${text("reason")}` : ""}`;
     case "node.blocked":
-      return `${step} blocked${text("reason") ? ` — ${text("reason")}` : ""}`;
+      return `${step} blocked${text("reason") ? `: ${text("reason")}` : ""}`;
     case "node.failed":
-      return `${step} failed${text("reason") ? ` — ${text("reason")}` : ""}${p.rolledBack === true ? " · what it had written was taken back" : ""}`;
+      return `${step} failed${text("reason") ? `: ${text("reason")}` : ""}${p.rolledBack === true ? " · what it had written was taken back" : ""}`;
     case "node.cancelled":
       return `${step} cancelled${p.rolledBack === true ? " · what it had written was taken back" : ""}`;
     case "node.interrupted":
-      return `${step} interrupted${text("reason") ? ` — ${text("reason")}` : ""}`;
+      return `${step} interrupted${text("reason") ? `: ${text("reason")}` : ""}`;
     default:
       return event.type;
   }

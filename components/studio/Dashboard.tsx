@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, useEffect, useRef } from "react";
+import { useState, useCallback, useMemo, useEffect, useLayoutEffect, useRef } from "react";
 import { Download, Copy, X, Plus,Pencil,Link2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -33,6 +33,10 @@ import { Shelf } from "./dashboard/Shelf";
 import { MarksPanel } from "./dashboard/MarksPanel";
 import { ChartTypePalette } from "./dashboard/ChartTypePalette";
 import { CanvasWidget } from "./dashboard/CanvasWidget";
+import { CanvasControls, type ZoomMode } from "./dashboard/CanvasControls";
+import { CanvasMinimap, type ViewportMetrics } from "./dashboard/CanvasMinimap";
+import { CANVAS_PADDING, clampCanvasSize, clampZoom, fitWidgetsToCanvas, fitZoom, withCanvasSize, type CanvasSize } from "./dashboard/canvasView";
+import { toast } from "sonner";
 import { openCursorForSource } from "@/lib/dataHub/cursor";
 import { useTheme } from "@/hooks/use-theme";
 import type { DataSource, SharedDataset } from "@/lib/dataHub/types";
@@ -161,7 +165,7 @@ interface ChartCapture {
   height: number;
 }
 
-function requestChartCapture(iframe: HTMLIFrameElement, canvasRect: DOMRect, scrollLeft = 0, scrollTop = 0): Promise<ChartCapture | null> {
+function requestChartCapture(iframe: HTMLIFrameElement, canvasRect: DOMRect, zoom = 1): Promise<ChartCapture | null> {
   const win = iframe.contentWindow;
   if (!win) return Promise.resolve(null);
   const rect = iframe.getBoundingClientRect();
@@ -174,7 +178,7 @@ function requestChartCapture(iframe: HTMLIFrameElement, canvasRect: DOMRect, scr
       window.removeEventListener("message", onMessage);
       resolve(
         data.dataUrl
-          ? { dataUrl: data.dataUrl, x: rect.left - canvasRect.left + scrollLeft, y: rect.top - canvasRect.top + scrollTop, width: rect.width, height: rect.height }
+          ? { dataUrl: data.dataUrl, x: (rect.left - canvasRect.left) / zoom, y: (rect.top - canvasRect.top) / zoom, width: rect.width / zoom, height: rect.height / zoom }
           : null,
       );
     };
@@ -215,6 +219,7 @@ async function compositeChartCaptures(
 }
 
 const CANVAS_ID = "dashboard-canvas";
+const MINIMAP_PREF_KEY = "dlway:dashboard:minimap";
 
 interface DashboardViewProps {
   dataRegistry: DataRegistry;
@@ -257,6 +262,128 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   const activePage = pages.find((p) => p.id === activePageId) ?? pages[0];
   const widgets = activePage.widgets;
   const filters = activePage.filters;
+
+  // ── Page canvas: fixed page size, zoom and minimap ───────────────────────────
+  const canvasSize = useMemo(() => withCanvasSize(activePage).canvas, [activePage]);
+  const [zoomMode, setZoomMode] = useState<ZoomMode>("fit");
+  const [showMinimap, setShowMinimap] = useState(false);
+  const [viewport, setViewport] = useState<ViewportMetrics>({ scrollLeft: 0, scrollTop: 0, clientWidth: 0, clientHeight: 0, originLeft: CANVAS_PADDING, originTop: CANVAS_PADDING });
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const pageBoxRef = useRef<HTMLDivElement>(null);
+  const zoom = zoomMode === "fit" ? fitZoom({ width: viewport.clientWidth, height: viewport.clientHeight }, canvasSize) : clampZoom(zoomMode);
+  const zoomRef = useRef(zoom);
+  // Where to keep the page steady after a zoom: the page point that was under (clientX, clientY).
+  const zoomAnchor = useRef<{ pageX: number; pageY: number; viewX: number; viewY: number } | null>(null);
+
+  // The minimap preference is per browser, and off until the user turns it on. Read after mount
+  // because localStorage does not exist on the server render.
+  useEffect(() => {
+    try {
+      /* eslint-disable-next-line react-hooks/set-state-in-effect -- restoring a client-only preference post-mount */
+      setShowMinimap(localStorage.getItem(MINIMAP_PREF_KEY) === "1");
+    } catch {
+      /* storage blocked: stay off */
+    }
+  }, []);
+  const changeMinimap = useCallback((on: boolean) => {
+    setShowMinimap(on);
+    try {
+      localStorage.setItem(MINIMAP_PREF_KEY, on ? "1" : "0");
+    } catch {
+      /* the choice still applies for this visit */
+    }
+  }, []);
+
+  const measureViewport = useCallback(() => {
+    const el = viewportRef.current;
+    const box = pageBoxRef.current;
+    if (!el) return;
+    setViewport((prev) => {
+      const next = {
+        scrollLeft: el.scrollLeft,
+        scrollTop: el.scrollTop,
+        clientWidth: el.clientWidth,
+        clientHeight: el.clientHeight,
+        originLeft: box?.offsetLeft ?? CANVAS_PADDING,
+        originTop: box?.offsetTop ?? CANVAS_PADDING,
+      };
+      return Object.keys(next).every((k) => next[k as keyof ViewportMetrics] === prev[k as keyof ViewportMetrics]) ? prev : next;
+    });
+  }, []);
+
+  const changeZoom = useCallback(
+    (mode: ZoomMode, anchor?: { viewX: number; viewY: number }) => {
+      const el = viewportRef.current;
+      const box = pageBoxRef.current;
+      if (el && box && mode !== "fit") {
+        const viewX = anchor?.viewX ?? el.clientWidth / 2;
+        const viewY = anchor?.viewY ?? el.clientHeight / 2;
+        zoomAnchor.current = {
+          pageX: (el.scrollLeft + viewX - box.offsetLeft) / zoomRef.current,
+          pageY: (el.scrollTop + viewY - box.offsetTop) / zoomRef.current,
+          viewX,
+          viewY,
+        };
+      }
+      setZoomMode(mode === "fit" ? "fit" : clampZoom(mode));
+    },
+    [],
+  );
+
+  useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
+
+  // After the page has been laid out at the new zoom, scroll so the anchored point has not moved.
+  useLayoutEffect(() => {
+    const el = viewportRef.current;
+    const box = pageBoxRef.current;
+    const anchor = zoomAnchor.current;
+    zoomAnchor.current = null;
+    if (el && box && anchor) {
+      el.scrollLeft = box.offsetLeft + anchor.pageX * zoom - anchor.viewX;
+      el.scrollTop = box.offsetTop + anchor.pageY * zoom - anchor.viewY;
+    }
+    measureViewport();
+  }, [zoom, canvasSize, measureViewport]);
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    measureViewport();
+    const observer = new ResizeObserver(measureViewport);
+    observer.observe(el);
+    el.addEventListener("scroll", measureViewport, { passive: true });
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      changeZoom(zoomRef.current * (e.deltaY < 0 ? 1.1 : 1 / 1.1), { viewX: e.clientX - rect.left, viewY: e.clientY - rect.top });
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      observer.disconnect();
+      el.removeEventListener("scroll", measureViewport);
+      el.removeEventListener("wheel", onWheel);
+    };
+  }, [measureViewport, changeZoom]);
+
+  const changeCanvasSize = useCallback(
+    (requested: CanvasSize) => {
+      const size = clampCanvasSize(requested);
+      const { widgets: fitted, moved } = fitWidgetsToCanvas(widgets, size);
+      setPages((prev) => prev.map((p) => (p.id === activePageId ? { ...p, canvas: size, widgets: fitted } : p)));
+      if (moved > 0) toast.info(`${moved} chart${moved === 1 ? " was" : "s were"} moved to fit the smaller page`);
+    },
+    [widgets, activePageId],
+  );
+
+  const navigateMinimap = useCallback((pageX: number, pageY: number) => {
+    const el = viewportRef.current;
+    const box = pageBoxRef.current;
+    if (!el || !box) return;
+    el.scrollTo({ left: box.offsetLeft + pageX * zoomRef.current - el.clientWidth / 2, top: box.offsetTop + pageY * zoomRef.current - el.clientHeight / 2 });
+  }, []);
 
   const setWidgets = useCallback(
     (updater: DashboardWidget[] | ((prev: DashboardWidget[]) => DashboardWidget[])) => {
@@ -624,7 +751,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       const detail = (event as CustomEvent<{ projectId: string; document: DashboardDocument }>).detail;
       if (detail.projectId !== projectId) return;
       const doc = detail.document;
-      setPages(doc.pages); setActivePageId(doc.activePageId);
+      setPages(doc.pages.map(withCanvasSize)); setActivePageId(doc.activePageId);
       setGlobalFilters(doc.globalFilters); setBookmarks(doc.bookmarks); setStories(doc.stories ?? []);
       setParameters(doc.parameters); setCalculatedFields(doc.calculatedFields); setFieldTypeOverrides(doc.fieldTypeOverrides);
     };
@@ -888,6 +1015,8 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   // ── Widget manipulation ──────────────────────────────────────────────────────
   const addWidget = useCallback(
     (chartType: string, x: number, y: number) => {
+      const width = Math.min(320, canvasSize.width);
+      const height = Math.min(280, canvasSize.height);
       const newWidget: DashboardWidget = {
         id: crypto.randomUUID(),
         chartType: chartType as DashboardWidget["chartType"],
@@ -895,15 +1024,15 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         marks: { ...DEFAULT_MARKS },
         customPalette: undefined,
         datasetId: dataRegistry.activeId, // default to currently active dataset
-        x,
-        y,
-        width: 320,
-        height: 280,
+        x: Math.min(Math.max(0, x), canvasSize.width - width),
+        y: Math.min(Math.max(0, y), canvasSize.height - height),
+        width,
+        height,
       };
       setWidgets((prev) => [...prev, newWidget]);
       setSelectedId(newWidget.id);
     },
-    [dataRegistry.activeId, setWidgets],
+    [dataRegistry.activeId, setWidgets, canvasSize.width, canvasSize.height],
   );
 
   const removeWidget = useCallback(
@@ -944,9 +1073,10 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     if (!chartKey) return;
     const canvas = document.getElementById(CANVAS_ID);
     if (!canvas) return;
+    // The page is drawn scaled by the zoom, so convert the pointer from screen pixels to page pixels.
     const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left - 160;
-    const y = e.clientY - rect.top - 30;
+    const x = (e.clientX - rect.left) / zoom - 160;
+    const y = (e.clientY - rect.top) / zoom - 30;
     addWidget(chartKey, Math.max(0, x), Math.max(0, y));
   };
 
@@ -1197,11 +1327,12 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       // Capture frames before html-to-image's expensive DOM cloning, which can
       // delay their message delivery beyond the capture deadline.
       const iframes = Array.from(node.querySelectorAll("iframe"));
-      const captureResults = await Promise.all(iframes.map((iframe) => requestChartCapture(iframe, canvasRect, node.scrollLeft, node.scrollTop)));
+      const captureResults = await Promise.all(iframes.map((iframe) => requestChartCapture(iframe, canvasRect, zoom)));
       const captures = captureResults.filter((c): c is ChartCapture => c !== null);
       if (captures.length !== iframes.length) throw new Error('A chart did not respond. Wait for the charts to render and try exporting again.');
-      const width = Math.max(node.clientWidth, node.scrollWidth), height = Math.max(node.clientHeight, node.scrollHeight);
-      const baseDataUrl = await toPng(node, { backgroundColor, skipFonts: true, width, height, style: { overflow: 'visible', width: width + 'px', height: height + 'px' } });
+      // The export is the page itself at its real size, whatever the zoom on screen is.
+      const width = canvasSize.width, height = canvasSize.height;
+      const baseDataUrl = await toPng(node, { backgroundColor, skipFonts: true, width, height, style: { overflow: 'visible', width: width + 'px', height: height + 'px', transform: 'none' } });
 
       const base = await loadImageElement(baseDataUrl);
       // toPng renders at devicePixelRatio by default, so its output pixel
@@ -1384,18 +1515,28 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           </div>
         </div>
 
-        {/* Canvas */}
-        <div
-          id={CANVAS_ID}
-          className="flex-1 relative overflow-auto bg-studio-bg"
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={handleCanvasDrop}
-          onClick={() => {
-            setSelectedId(null);
-            setDrillthroughMenu(null);
-          }}
-          style={{ minHeight: 400 }}
-        >
+        {/* Canvas: a fixed-size page inside a scrolling, zoomable viewport */}
+        <div className="relative flex-1 min-h-0" style={{ minHeight: 400 }}>
+          <div
+            ref={viewportRef}
+            className="absolute inset-0 flex overflow-auto bg-foreground/[0.05]"
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={handleCanvasDrop}
+            onClick={() => {
+              setSelectedId(null);
+              setDrillthroughMenu(null);
+            }}
+          >
+            <div
+              className="m-auto shrink-0"
+              style={{ padding: CANVAS_PADDING, width: canvasSize.width * zoom + CANVAS_PADDING * 2, height: canvasSize.height * zoom + CANVAS_PADDING * 2 }}
+            >
+              <div ref={pageBoxRef} className="relative" style={{ width: canvasSize.width * zoom, height: canvasSize.height * zoom }}>
+                <div
+                  id={CANVAS_ID}
+                  className="absolute left-0 top-0 bg-studio-bg shadow-lg ring-1 ring-foreground/15"
+                  style={{ width: canvasSize.width, height: canvasSize.height, transform: `scale(${zoom})`, transformOrigin: "0 0" }}
+                >
           {widgets.length === 0 && (
             <div className="absolute inset-0 flex items-center justify-center text-muted-foreground pointer-events-none">
               <div className="text-center">
@@ -1470,6 +1611,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                 onApplyBookmark={applyBookmark}
                 parameters={parameters}
                 onDrillUp={handleDrillUp}
+                zoom={zoom}
               />
             );
           })}
@@ -1504,6 +1646,20 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
               </div>
             );
           })()}
+                </div>
+              </div>
+            </div>
+          </div>
+          {showMinimap && (
+            <CanvasMinimap
+              size={canvasSize}
+              widgets={widgets}
+              zoom={zoom}
+              metrics={viewport}
+              selectedId={selectedId}
+              onNavigate={navigateMinimap}
+            />
+          )}
         </div>
 
         {/* Dashboard page tabs — Tableau/Excel-style strip for multiple dashboards */}
@@ -1604,6 +1760,15 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           >
             <Plus className="h-3 w-3" /> New dashboard
           </button>
+          <CanvasControls
+            size={canvasSize}
+            onSizeChange={changeCanvasSize}
+            zoom={zoom}
+            zoomMode={zoomMode}
+            onZoomModeChange={(mode) => changeZoom(mode)}
+            minimap={showMinimap}
+            onMinimapChange={changeMinimap}
+          />
         </div>
       </div>
 
@@ -1653,7 +1818,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>
-              Drill-through target — &quot;{drillthroughTarget?.name}&quot;
+              Drill-through target, &quot;{drillthroughTarget?.name}&quot;
             </DialogTitle>
           </DialogHeader>
           <p className="text-xs text-muted-foreground">

@@ -9,7 +9,7 @@ export function RawTextPreview({ text }: { text?: string }) {
         <FileText className="h-12 w-12 text-muted-foreground/30" />
         <p className="text-sm font-medium">No content to preview</p>
         <p className="text-xs text-center max-w-sm">
-          This file&apos;s text wasn&apos;t loaded — reopen it from Data Hub to preview it again.
+          This file&apos;s text wasn&apos;t loaded, reopen it from Data Hub to preview it again.
         </p>
       </div>
     );

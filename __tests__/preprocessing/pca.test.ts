@@ -51,7 +51,7 @@ describe("pca", () => {
     }
   });
 
-  it("transform-only uses stored state — produces same output as fitTransform", () => {
+  it("transform-only uses stored state, produces same output as fitTransform", () => {
     const records = Array.from({ length: 20 }, (_, i) => ({ p: i, q: i * 3 }));
     const df = dfFromRecords(records);
     const { result: r1, state } = t.fitTransform(df, { nComponents: 1, whiten: false });

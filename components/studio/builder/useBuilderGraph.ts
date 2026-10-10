@@ -516,7 +516,7 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
       dispatch({ type: "replace", graph: parsed.graph });
       const notes = loadNotes(parsed);
       const summary = `Loaded ${parsed.graph.nodes.length} layers and ${parsed.graph.connections.length} connections`;
-      if (notes.length > 0) toast.warning(`${summary} — ${notes.join("; ")}.`);
+      if (notes.length > 0) toast.warning(`${summary}: ${notes.join("; ")}.`);
       else toast.success(`${summary}.`);
       return null;
     },
@@ -558,7 +558,7 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
       const notes = loadNotes(parsed);
       const links = parsed.graph.connections.length;
       const summary = `Pasted ${count(parsed.graph.nodes.length, "layer")}${links > 0 ? ` and ${count(links, "connection")}` : ""}`;
-      if (notes.length > 0) toast.warning(`${summary} — ${notes.join("; ")}.`);
+      if (notes.length > 0) toast.warning(`${summary}: ${notes.join("; ")}.`);
       else toast.success(`${summary}.`);
       return null;
     },

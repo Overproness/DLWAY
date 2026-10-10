@@ -121,7 +121,7 @@ function ChoiceField({ field, value, options, disabled, onChange }: { field: Fie
 function HubFacts({ hub }: { hub: HubSummary }) {
   const detail = hub.info?.detail;
   if (hub.info === undefined) return <p className="text-[11px] text-muted-foreground">Reading what the Hub says about it…</p>;
-  if (!detail) return <p className="text-[11px] leading-snug text-muted-foreground">The Hub did not answer for this model — check its id. The script is written without its architecture&apos;s attention layers.</p>;
+  if (!detail) return <p className="text-[11px] leading-snug text-muted-foreground">The Hub did not answer for this model, check its id. The script is written without its architecture&apos;s attention layers.</p>;
   const facts = [detail.parameters ? formatCompact(detail.parameters) + " parameters" : null, detail.license, detail.modelType].filter(Boolean);
   return (
     <div className="space-y-1">
@@ -280,14 +280,14 @@ function Fields({ node, dataset, hub, claimedTargets, disabled, onUpdate }: Fiel
                   onChange={(event) => set({ [field.key]: Number(event.target.value) })}
                   className="h-1 min-w-0 flex-1 cursor-pointer accent-primary disabled:cursor-not-allowed disabled:opacity-50"
                 />
-                <span className="w-10 shrink-0 text-right font-mono text-[12px] tabular-nums text-foreground/90">{Number.isFinite(numeric) ? numeric.toFixed(2) : "—"}</span>
+                <span className="w-10 shrink-0 text-right font-mono text-[12px] tabular-nums text-foreground/90">{Number.isFinite(numeric) ? numeric.toFixed(2) : "-"}</span>
               </span>
             </Field>
           );
         }
 
         if (field.type === "number") {
-          const range = field.min !== undefined && field.max !== undefined ? `${field.min} – ${field.max.toLocaleString()}` : undefined;
+          const range = field.min !== undefined && field.max !== undefined ? `${field.min} - ${field.max.toLocaleString()}` : undefined;
           return (
             <Field key={field.key} label={field.label} hint={field.description ?? range} mono={!field.description} wide={!!field.description}>
               <NumberInput key={node.id} field={field} value={value} disabled={disabled} onCommit={(next) => set({ [field.key]: next })} />
@@ -353,7 +353,7 @@ export function Inspector({ nodes, selected, inputShape, estimate, reached, prob
 
   const actions = (
     <span className="flex shrink-0 items-center gap-0.5">
-      <button type="button" className={ICON_BUTTON} onClick={onCopy} title={`Copy as JSON (${MOD_KEY} C) — paste it here or in another project with ${MOD_KEY} V`} aria-label="Copy as JSON">
+      <button type="button" className={ICON_BUTTON} onClick={onCopy} title={`Copy as JSON (${MOD_KEY} C), paste it here or in another project with ${MOD_KEY} V`} aria-label="Copy as JSON">
         <Copy className="h-3.5 w-3.5" />
       </button>
       <button type="button" className={ICON_BUTTON} disabled={disabled} onClick={onDuplicate} title={`Duplicate (${MOD_KEY} D)`} aria-label="Duplicate">

@@ -383,7 +383,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<RunAgent
     if (iterations >= maxIterations && status === "done") {
       messages.push({
         role: "assistant",
-        content: [{ type: "text", text: "\n\n[Reached the iteration limit for this turn — say \"continue\" to keep going.]" }],
+        content: [{ type: "text", text: "\n\n[Reached the iteration limit for this turn, say \"continue\" to keep going.]" }],
       });
     }
   } catch (err) {

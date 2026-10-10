@@ -326,7 +326,7 @@ export async function discardChanges(path: string): Promise<string | null> {
 export async function ensureRemote(): Promise<string> {
   const lfs = getLfs();
   const creds = getGitHubCredentials();
-  if (!creds.remoteUrl) throw new Error("No remote URL configured — set it in the Account view.");
+  if (!creds.remoteUrl) throw new Error("No remote URL configured, set it in the Account view.");
   const dir = repoDir();
   try {
     await git.addRemote({ fs: lfs, dir, remote: "origin", url: creds.remoteUrl, force: true });
@@ -337,7 +337,7 @@ export async function ensureRemote(): Promise<string> {
 export async function pushToRemote(): Promise<string> {
   const lfs = getLfs();
   const creds = getGitHubCredentials();
-  if (!creds.token) throw new Error("No GitHub token configured — add one in the Account view.");
+  if (!creds.token) throw new Error("No GitHub token configured, add one in the Account view.");
   await ensureRemote();
   const dir = repoDir();
   const branch = (await git.currentBranch({ fs: lfs, dir, fullname: false })) || "main";

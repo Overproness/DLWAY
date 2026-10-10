@@ -51,11 +51,11 @@ export function LambdaGlyph({ className }: { className?: string }) {
   );
 }
 
-/** "DLWΛY" with the drawn Λ. Reads as "DLWΛY" to assistive tech. */
+/** The wordmark with the drawn Λ. Reads as "DLWAY" to assistive tech and search engines. */
 export function Wordmark({ className }: { className?: string }) {
   return (
     <span className={className}>
-      <span className="sr-only">DLWΛY</span>
+      <span className="sr-only">DLWAY</span>
       <span aria-hidden="true">
         DLW
         <LambdaGlyph />

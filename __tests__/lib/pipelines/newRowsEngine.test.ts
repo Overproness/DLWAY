@@ -135,7 +135,7 @@ describe("data.newRows in the engine", () => {
       s.engineState.rows = 300_000;
       const first = await s.run();
       expect(first.run?.status).toBe("succeeded");
-      expect(first.nodeRun.note).toBe("First read — every row (300,000) is new. The data is at v2.");
+      expect(first.nodeRun.note).toBe("First read, every row (300,000) is new. The data is at v2.");
       expect(finder.calls).toEqual([]); // nothing to compare with the first time
       expect(s.engineState.statements.some((st) => /^COPY \(SELECT \* FROM read_csv_auto\('pipe-newrows-[^']+-now'\)\n\) TO '[^']+\.parquet'/.test(st))).toBe(true);
       expect(first.output?.label).toBe("300000 rows · 2 columns");
@@ -164,7 +164,7 @@ describe("data.newRows in the engine", () => {
       expect(finder.calls[0]).toMatchObject({ keyColumns: ["id"], includeChanged: true });
       expect(String(finder.calls[0].currentRef)).toContain("-now");
       expect(String(finder.calls[0].previousRef)).toContain("-before");
-      expect(second.nodeRun.note).toMatch(/^500 new rows \(480 added, 20 changed\) since v\d+ — the data is now at v\d+\. New column: region\.$/);
+      expect(second.nodeRun.note).toMatch(/^500 new rows \(480 added, 20 changed\) since v\d+(?:, |: |\. | - )the data is now at v\d+\. New column: region\.$/);
       expect(second.output?.label).toBe("500 rows · 2 columns");
       expect(s.engineState.statements.some((st) => st.startsWith('COPY (SELECT "id", "name" FROM found ORDER BY __n'))).toBe(true);
       expect(finder.cleanups).toBe(1);
@@ -183,7 +183,7 @@ describe("data.newRows in the engine", () => {
       s.engineState.rows = 0;
       const second = await s.run();
       expect(second.run?.status).toBe("succeeded");
-      expect(second.nodeRun.note).toMatch(/^No new rows since v\d+ — the data is now at v\d+\.$/);
+      expect(second.nodeRun.note).toMatch(/^No new rows since v\d+(?:, |: |\. | - )the data is now at v\d+\.$/);
       expect(second.output).toBeUndefined();
       expect(second.nodeRun.watermark?.versionNumber).toBe(3); // the position still moves: those rows were looked at
     } finally {

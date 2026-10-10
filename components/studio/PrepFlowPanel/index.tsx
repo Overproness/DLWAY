@@ -258,7 +258,7 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
       // fatal to Save: serializedGraph above already lets this workflow run headlessly from
       // Pipelines even without it, so only the legacy artifact (and Model Builder's inference-
       // replay path, which consumes it) is skipped, not the whole save.
-      console.warn("PrepFlow Save: legacy flatten skipped —", err instanceof Error ? err.message : err);
+      console.warn("PrepFlow Save: legacy flatten skipped:", err instanceof Error ? err.message : err);
     }
 
     const asset = upsertAsset({
@@ -312,7 +312,7 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
     const targetNodeId = resolveDisplayNodeId(graph, selectedNodeId, freshResults);
     const freshResult = targetNodeId ? freshResults[targetNodeId] : undefined;
     if (!targetNodeId || freshResult?.status !== "ok") {
-      appendLog("Nothing to materialize — select a node with a successful result first.");
+      appendLog("Nothing to materialize, select a node with a successful result first.");
       return;
     }
 
@@ -376,7 +376,7 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
         },
       });
       if (asset) recordLineage(attachedDatasetIds, asset.id);
-      appendLog(`Materialized "${name}" — ${freshResult.df.rowCount.toLocaleString()} row(s).`);
+      appendLog(`Materialized "${name}": ${freshResult.df.rowCount.toLocaleString()} row(s).`);
     } catch (err) {
       appendLog(`Error materializing "${name}": ${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -438,7 +438,7 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
                 size="sm"
                 variant="outline"
                 className="gap-1.5"
-                title="Mark the prediction target column(s) — feeds stratified split, SMOTE, target encoding, and Model Builder's Output node(s)"
+                title="Mark the prediction target column(s), feeds stratified split, SMOTE, target encoding, and Model Builder's Output node(s)"
               >
                 <Crosshair className="w-3.5 h-3.5" />
                 {targetColumns.length === 0
@@ -453,7 +453,7 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
               <DropdownMenuSeparator />
               {availableColumns.length === 0 ? (
                 <div className="px-2 py-1.5 text-xs text-muted-foreground">
-                  No columns resolved yet — attach or run a dataset first.
+                  No columns resolved yet, attach or run a dataset first.
                 </div>
               ) : (
                 availableColumns.map((column) => (

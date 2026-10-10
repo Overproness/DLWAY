@@ -74,7 +74,7 @@ function parseField(text: string, def: FieldDef): number[] | string {
       from = single;
       to = stepText !== undefined ? (def.max === 7 ? 6 : def.max) : single; // "5/15" means from 5 up in steps of 15
     }
-    if (from < def.min || to > def.max || from > to) return `The ${def.name} "${part}" is out of range (${def.min}–${def.max}).`;
+    if (from < def.min || to > def.max || from > to) return `The ${def.name} "${part}" is out of range (${def.min}-${def.max}).`;
     for (let v = from; v <= to; v += step) values.add(def.max === 7 && v === 7 ? 0 : v);
   }
   return [...values].sort((x, y) => x - y);
@@ -82,7 +82,7 @@ function parseField(text: string, def: FieldDef): number[] | string {
 
 export function parseCron(text: string): CronParse {
   const fields = text.trim().split(/\s+/);
-  if (fields.length !== 5) return { ok: false, message: "A schedule has five parts: minute, hour, day of month, month and day of week — for example 30 8 * * 1-5." };
+  if (fields.length !== 5) return { ok: false, message: "A schedule has five parts: minute, hour, day of month, month and day of week, for example 30 8 * * 1-5." };
   const parsed: number[][] = [];
   for (let i = 0; i < 5; i++) {
     const result = parseField(fields[i], FIELDS[i]);

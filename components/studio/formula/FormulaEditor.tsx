@@ -1,0 +1,292 @@
+"use client";
+
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { FunctionSquare } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { activeCallAt, applyCompletion, completionsAt, type ColumnInfo, type Completion } from "@/lib/formula/autocomplete";
+import { signatureOf } from "@/lib/formula/catalog";
+import { validateFormula } from "@/lib/formula/validate";
+import { aggregateContextFor, evalNode, parseExpression } from "@/components/studio/dashboard/calculatedFields";
+import { FormulaBrowser } from "./FormulaBrowser";
+
+interface FormulaEditorProps {
+  value: string;
+  onChange: (value: string) => void;
+  columns: ColumnInfo[];
+  /** A few real rows, to show what the formula gives. */
+  sampleRows?: Record<string, unknown>[];
+  placeholder?: string;
+  rows?: number;
+  className?: string;
+  /** Matches the labelled field it sits in. */
+  id?: string;
+}
+
+const WHOLE_COLUMN_CALL = /\b(SUM|AVG|AVERAGE|COUNT|MEDIAN|STDEV)\s*\(|\b(MIN|MAX)\s*\(\s*\[[^\]]*\]\s*\)/i;
+
+function useDebounced<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return settled;
+}
+
+/** Under the box when there is room, above it when there is not. `pointerEvents` is set because an open
+ *  modal dialog turns pointer events off for everything drawn outside it. */
+function listStyle(anchor: { left: number; top: number; bottom: number; width: number }): React.CSSProperties {
+  const below = window.innerHeight - anchor.bottom - 8;
+  const above = anchor.top - 8;
+  const placeAbove = below < 200 && above > below;
+  const maxHeight = Math.max(120, Math.min(256, placeAbove ? above : below));
+  return {
+    left: anchor.left,
+    width: Math.max(anchor.width, 280),
+    maxHeight,
+    pointerEvents: "auto",
+    ...(placeAbove ? { bottom: window.innerHeight - anchor.top + 4 } : { top: anchor.bottom + 4 }),
+  };
+}
+
+function showValue(v: unknown): string {
+  if (v === null || v === undefined || v === "") return "empty";
+  if (typeof v === "number") return String(Number(v.toFixed(4)));
+  return String(v);
+}
+
+/** What the formula gives for each sample row, or null when it cannot be shown. */
+function previewFor(text: string, rows: Record<string, unknown>[]): string[] | null {
+  if (!text.trim() || rows.length === 0 || WHOLE_COLUMN_CALL.test(text)) return null;
+  try {
+    const ast = parseExpression(text);
+    const ctx = aggregateContextFor(rows);
+    return rows.map((row) => showValue(evalNode(ast, row, ctx)));
+  } catch {
+    return null;
+  }
+}
+
+/** A formula box that completes [column names] as you type, lists the functions available, shows
+ *  the shape of the function you are inside, checks the formula as you go and opens a Formulas
+ *  window for browsing functions. */
+export function FormulaEditor({ value, onChange, columns, sampleRows = [], placeholder, rows = 3, className, id }: FormulaEditorProps) {
+  const listId = useId();
+  const field = useRef<HTMLTextAreaElement>(null);
+  const pendingCaret = useRef<number | null>(null);
+  const [caret, setCaret] = useState(value.length);
+  const [focused, setFocused] = useState(false);
+  const [forced, setForced] = useState(false);
+  const [active, setActive] = useState(0);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [browserOpen, setBrowserOpen] = useState(false);
+  const [anchor, setAnchor] = useState<{ left: number; top: number; bottom: number; width: number } | null>(null);
+
+  // Where the box is on screen. The suggestion list is drawn on the page itself, not inside the panel,
+  // so a panel that scrolls or clips cannot cut it off.
+  const measure = useCallback(() => {
+    const rect = field.current?.getBoundingClientRect();
+    if (rect) setAnchor({ left: rect.left, top: rect.top, bottom: rect.bottom, width: rect.width });
+  }, []);
+
+  const columnNames = useMemo(() => columns.map((c) => c.name), [columns]);
+  const position = `${value}\u0000${caret}`;
+  const completion = useMemo(
+    () => (focused && dismissed !== position ? completionsAt(value, caret, columns, forced) : null),
+    [focused, dismissed, position, value, caret, columns, forced],
+  );
+  const call = useMemo(() => activeCallAt(value, caret), [value, caret]);
+
+  // Errors wait until typing pauses, so half a formula is not shouted at.
+  const settled = useDebounced(value, 600);
+  const issues = useMemo(() => validateFormula(settled, columnNames), [settled, columnNames]);
+  const preview = useMemo(() => (issues.length === 0 && settled === value ? previewFor(settled, sampleRows.slice(0, 3)) : null), [issues, settled, value, sampleRows]);
+
+  // After an edit that moves the caret (picking a suggestion, inserting a function) put it back.
+  useLayoutEffect(() => {
+    if (pendingCaret.current !== null && field.current) {
+      field.current.setSelectionRange(pendingCaret.current, pendingCaret.current);
+      pendingCaret.current = null;
+    }
+  });
+
+  const listOpen = !!completion;
+  useEffect(() => {
+    if (!listOpen) return;
+    window.addEventListener("scroll", measure, true);
+    window.addEventListener("resize", measure);
+    return () => {
+      window.removeEventListener("scroll", measure, true);
+      window.removeEventListener("resize", measure);
+    };
+  }, [listOpen, measure]);
+
+  const accept = (item: Completion) => {
+    if (!completion) return;
+    const next = applyCompletion(value, completion, item);
+    pendingCaret.current = next.caret;
+    setCaret(next.caret);
+    setForced(false);
+    setActive(0);
+    onChange(next.text);
+    field.current?.focus();
+  };
+
+  const insertAtCaret = (text: string) => {
+    const el = field.current;
+    const from = el?.selectionStart ?? value.length;
+    const to = el?.selectionEnd ?? value.length;
+    const next = value.slice(0, from) + text + value.slice(to);
+    // Land inside the brackets of an inserted call that has nothing in it yet.
+    const empty = text.endsWith("()");
+    const at = from + (empty ? text.length - 1 : text.length);
+    pendingCaret.current = at;
+    setCaret(at);
+    onChange(next);
+    requestAnimationFrame(() => field.current?.focus());
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if ((e.ctrlKey || e.metaKey) && e.code === "Space") {
+      e.preventDefault();
+      setDismissed(null);
+      setForced(true);
+      return;
+    }
+    if (!completion) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActive((i) => (i + 1) % completion.items.length);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActive((i) => (i - 1 + completion.items.length) % completion.items.length);
+    } else if (e.key === "Enter" || e.key === "Tab") {
+      e.preventDefault();
+      accept(completion.items[Math.min(active, completion.items.length - 1)]);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      setDismissed(position);
+      setForced(false);
+    }
+  };
+
+  const activeIndex = completion ? Math.min(active, completion.items.length - 1) : -1;
+  const shownIssues = issues.slice(0, 2);
+  const argIndex = call ? Math.min(call.argIndex, call.fn.args.length - 1) : -1;
+  const currentArg = call && argIndex >= 0 ? call.fn.args[argIndex] : null;
+
+  return (
+    <div className={cn("flex flex-col gap-1.5", className)}>
+      <div className="relative">
+        <textarea
+          ref={field}
+          id={id}
+          rows={rows}
+          spellCheck={false}
+          autoComplete="off"
+          autoCapitalize="off"
+          value={value}
+          placeholder={placeholder}
+          role="combobox"
+          aria-expanded={!!completion}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          aria-activedescendant={completion ? `${listId}-${activeIndex}` : undefined}
+          aria-invalid={shownIssues.some((i) => i.level === "error") || undefined}
+          className="block w-full resize-y rounded-md border border-input bg-background px-2.5 py-2 font-mono text-xs leading-relaxed outline-none placeholder:text-muted-foreground/70 focus-visible:border-primary/60 focus-visible:ring-2 focus-visible:ring-primary/20"
+          onChange={(e) => {
+            setCaret(e.target.selectionStart);
+            setForced(false);
+            setActive(0);
+            measure();
+            onChange(e.target.value);
+          }}
+          onSelect={(e) => {
+            setCaret(e.currentTarget.selectionStart);
+            measure();
+          }}
+          onKeyDown={onKeyDown}
+          onFocus={() => {
+            setFocused(true);
+            measure();
+          }}
+          onBlur={() => {
+            setFocused(false);
+            setForced(false);
+          }}
+        />
+        {completion && anchor && typeof document !== "undefined" &&
+          createPortal(
+            <ul
+              id={listId}
+              role="listbox"
+              aria-label="Suggestions"
+              className="fixed z-[100] overflow-auto rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+              style={listStyle(anchor)}
+            >
+              {completion.items.map((item, i) => (
+                <li
+                  key={`${item.kind}:${item.label}`}
+                  id={`${listId}-${i}`}
+                  role="option"
+                  aria-selected={i === activeIndex}
+                  // Mouse down, not click: the editor keeps focus, so the list does not vanish before the pick lands.
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    accept(item);
+                  }}
+                  onMouseEnter={() => setActive(i)}
+                  className={cn("flex cursor-pointer items-baseline gap-2 rounded px-2 py-1 text-xs", i === activeIndex && "bg-primary/10 text-primary")}
+                >
+                  <span className="w-14 shrink-0 text-[9.5px] font-medium uppercase tracking-wider text-muted-foreground">
+                    {item.kind === "column" ? "column" : item.kind === "function" ? "function" : "keyword"}
+                  </span>
+                  <span className="shrink-0 font-mono">{item.kind === "column" ? `[${item.label}]` : item.label}</span>
+                  {item.detail && <span className="min-w-0 truncate text-[11px] text-muted-foreground">{item.detail}</span>}
+                </li>
+              ))}
+            </ul>,
+            document.body,
+          )}
+      </div>
+
+      <div className="flex min-h-[18px] items-start justify-between gap-2">
+        <div className="min-w-0 text-[11px] leading-snug text-muted-foreground">
+          {call ? (
+            <span>
+              <span className="font-mono text-foreground/80">{signatureOf(call.fn)}</span>
+              {currentArg?.hint ? <span>{`  ${currentArg.hint}`}</span> : <span>{`  ${call.fn.summary}`}</span>}
+            </span>
+          ) : (
+            <span>
+              Type <span className="font-mono">[</span> for a column, or a letter for a function. Press Ctrl+Space to list everything.
+            </span>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={() => setBrowserOpen(true)}
+          className="flex shrink-0 items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+        >
+          <FunctionSquare className="h-3 w-3" aria-hidden="true" />
+          Formulas
+        </button>
+      </div>
+
+      {shownIssues.map((issue) => (
+        <div key={issue.message} role={issue.level === "error" ? "alert" : "status"} className={cn("text-[11px] leading-snug", issue.level === "error" ? "text-destructive" : "text-warning")}>
+          {issue.message}
+        </div>
+      ))}
+      {preview && (
+        <div className="text-[11px] leading-snug text-muted-foreground">
+          On sample rows: <span className="font-mono text-foreground/80">{preview.join(", ")}</span>
+        </div>
+      )}
+
+      <FormulaBrowser open={browserOpen} onOpenChange={setBrowserOpen} columns={columns} sampleRows={sampleRows} onInsert={insertAtCaret} />
+    </div>
+  );
+}

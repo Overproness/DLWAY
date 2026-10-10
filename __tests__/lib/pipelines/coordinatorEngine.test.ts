@@ -90,7 +90,7 @@ async function setup(adapters: OperationAdapter[]) {
   return { projectStore, coordinator, runsStore, stopScheduler, start };
 }
 
-describe("lib/pipelines/runtime/coordinator.ts — engine behaviour", () => {
+describe("lib/pipelines/runtime/coordinator.ts, engine behaviour", () => {
   beforeEach(() => {
     installLocalStorageShim();
     installOpfsShim();

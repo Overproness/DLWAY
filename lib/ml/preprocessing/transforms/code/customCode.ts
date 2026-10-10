@@ -32,7 +32,7 @@ const customCode: Transform<Params, State> = {
   name: "Custom Code",
   category: "code",
   priority: 5,
-  description: "Run manual Python or JavaScript against the current table — no AI/LLM call happens here.",
+  description: "Run manual Python or JavaScript against the current table. No AI/LLM call happens here.",
   workerRequired: false,
   mainThreadOnly: true,
   trainingOnly: false,
@@ -56,7 +56,7 @@ const customCode: Transform<Params, State> = {
     return {};
   },
   transform(df: DataFrame): TransformResult {
-    return { df, diagnostics: ["skipped — mainThreadOnly transform, use fitAsync/transformAsync"] };
+    return { df, diagnostics: ["skipped, mainThreadOnly transform, use fitAsync/transformAsync"] };
   },
   fitTransform(df: DataFrame, params: Params) {
     const state = this.fit(df, params);

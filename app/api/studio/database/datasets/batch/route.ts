@@ -41,7 +41,7 @@ export async function POST(req: NextRequest) {
     if (!connection) return notFound();
     // Only these engines read in key order (SQL tables by key, MongoDB by _id); an engine that ignored the filter would hand back everything as if it were what changed.
     if (parsed.data.incremental && !KEY_PAGING_ENGINES.has(connection.engine)) {
-      return badRequest(`Reading only the rows that changed isn't supported for ${connection.engine} connections yet — read the whole table instead.`);
+      return badRequest(`Reading only the rows that changed isn't supported for ${connection.engine} connections yet, read the whole table instead.`);
     }
     const adapter = getDatabaseAdapter(connection.engine);
     const result = await adapter.queryBatch(

@@ -30,7 +30,7 @@ describe("metricValue", () => {
   });
 });
 
-describe("evaluateGate — thresholds", () => {
+describe("evaluateGate, thresholds", () => {
   it("approves when every condition holds", () => {
     const outcome = evaluateGate({ conditions: [threshold("accuracy", ">=", 0.7), threshold("macroF1", ">", 0.5)], metrics: cls(6) });
     expect(outcome.approved).toBe(true);
@@ -61,7 +61,7 @@ describe("evaluateGate — thresholds", () => {
     expect(evaluateGate({ conditions: [threshold("rmse", "<=", 0.4)], metrics: reg }).approved).toBe(false);
   });
 
-  it("fails a condition whose metric is missing, undefined or not defined for the task — never passes by default", () => {
+  it("fails a condition whose metric is missing, undefined or not defined for the task, never passes by default", () => {
     const wrongTask = evaluateGate({ conditions: [threshold("rmse", "<=", 100)], metrics: cls(6) });
     expect(wrongTask.approved).toBe(false);
     expect(wrongTask.results[0].actual).toBeNull();
@@ -78,7 +78,7 @@ describe("evaluateGate — thresholds", () => {
   });
 });
 
-describe("evaluateGate — baseline comparison", () => {
+describe("evaluateGate, baseline comparison", () => {
   const cohort = { partition: "test", dataVersionId: "v1" };
 
   it("compares the change from the baseline", () => {

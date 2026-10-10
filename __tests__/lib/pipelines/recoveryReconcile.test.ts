@@ -58,8 +58,8 @@ describe("interrupted-run recovery with output reconciliation", () => {
 
   it("marks a step that was running as needing reconciliation and names what it had already recorded", async () => {
     const env = await freshEnv();
-    stampedAsset(env, "iris-net — training", "run-1", "train");
-    stampedAsset(env, "iris-net — test evaluation", "run-1", "train", "evaluationRun");
+    stampedAsset(env, "iris-net, training", "run-1", "train");
+    stampedAsset(env, "iris-net, test evaluation", "run-1", "train", "evaluationRun");
     stampedAsset(env, "someone else's model", "run-1", "other-node");
     stampedAsset(env, "an earlier run's model", "run-0", "train");
     await env.runs.createRun(makeRun(), [makeNodeRun("run-1", "train", { status: "running" }), makeNodeRun("run-1", "evaluate")]);
@@ -73,7 +73,7 @@ describe("interrupted-run recovery with output reconciliation", () => {
     const train = nodes.find((n) => n.nodeId === "train")!;
     expect(train.status).toBe("needs_reconciliation");
     expect(train.errorMessage).toContain("It had already recorded 2 items");
-    expect(train.errorMessage).toContain("iris-net — training");
+    expect(train.errorMessage).toContain("iris-net, training");
     expect(train.errorMessage).not.toContain("someone else's model");
     expect(train.errorMessage).not.toContain("an earlier run's model");
     const evaluate = nodes.find((n) => n.nodeId === "evaluate")!;

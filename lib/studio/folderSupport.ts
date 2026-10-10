@@ -9,7 +9,7 @@ export function canSaveToFolder(): boolean {
 
 /** One sentence for the places that need to say where a browser-only project lives. */
 export const BROWSER_ONLY_EXPLANATION =
-  "The project is saved in this browser's own storage — it comes back when you reopen Studio in this browser, but it isn't a folder you can see in your file manager.";
+  "The project is saved in this browser's own storage. It comes back when you reopen Studio in this browser, but it isn't a folder you can see in your file manager.";
 
 export const NO_FOLDER_SUPPORT_EXPLANATION =
   "This browser can't save to a folder on your computer. Use Chrome, Edge or another Chromium-based browser if you want your project as real files.";

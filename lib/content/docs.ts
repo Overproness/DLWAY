@@ -28,10 +28,10 @@ export const DOC_GROUPS: DocGroup[] = [
         slug: "introduction",
         title: "Introduction",
         description:
-          "What DLWAY (DLWΛY) is: a machine learning workspace in your browser, with a code editor, a visual model builder, a data hub, dashboards and model export.",
+          "What DLWAY (DLWAY) is: a machine learning workspace in your browser, with a code editor, a visual model builder, a data hub, dashboards and model export.",
         readTime: "3 min read",
-        content: `## What is DLWΛY?
-DLWΛY (typed DLWAY, short for "Deep Learning, Your Way") is a browser-based development environment for machine learning and data work. It combines a Monaco-powered code editor, a visual model builder, a data hub, a preparation and pipeline engine, dashboards, and deployment tooling in a single tab. There is nothing to install.
+        content: `## What is DLWAY?
+DLWAY (typed DLWAY, short for "Deep Learning, Your Way") is a browser-based development environment for machine learning and data work. It combines a Monaco-powered code editor, a visual model builder, a data hub, a preparation and pipeline engine, dashboards, and deployment tooling in a single tab. There is nothing to install.
 
 ## Key features
 - **Code Editor:** Monaco-powered editor with Python and JavaScript runtimes, multi-file workspaces, and an integrated terminal
@@ -43,7 +43,7 @@ DLWΛY (typed DLWAY, short for "Deep Learning, Your Way") is a browser-based dev
 - **AI Copilot:** an assistant that can read, write and run code inside your project
 
 ## Browser-based execution
-Python uses Pyodide (a full CPython build compiled to WebAssembly) by default, and local models train using TensorFlow.js with WebGL or WebGPU acceleration. You can explicitly attach a trusted Kaggle or Jupyter server for remote Python compute; remote runs send code—and, when enabled, changed project text files—to that server. JavaScript and TensorFlow.js remain in the browser, while Model Builder lets you choose browser TF.js or native TensorFlow/scikit-learn on the attached kernel.
+Python uses Pyodide (a full CPython build compiled to WebAssembly) by default, and local models train using TensorFlow.js with WebGL or WebGPU acceleration. You can explicitly attach a trusted Kaggle or Jupyter server for remote Python compute; remote runs send code, and, when enabled, changed project text files, to that server. JavaScript and TensorFlow.js remain in the browser, while Model Builder lets you choose browser TF.js or native TensorFlow/scikit-learn on the attached kernel.
 
 ## Private by default
 Datasets, code and trained models are stored on your own device. Nothing is uploaded unless you choose to import from a hub, connect a database, attach a remote kernel, or call an AI provider. See [Privacy and storage](/docs/privacy-and-storage).
@@ -99,7 +99,7 @@ Open the Deployment panel to export a quantized model, a browser bundle, or a se
         description: "Which browsers DLWAY runs best in, what WebGPU adds, and what happens on machines without a dedicated GPU.",
         readTime: "2 min read",
         content: `## Recommended browsers
-DLWΛY works best on browsers with WebGPU support:
+DLWAY works best on browsers with WebGPU support:
 - Chrome 113+ (recommended)
 - Edge 113+
 - Firefox Nightly (WebGPU experimental)
@@ -141,7 +141,7 @@ Under the editor, one line says what the runner is doing: the epoch and loss whi
 - **Packages**: Python packages installed with pip, into Pyodide or the attached kernel. npm packages are recorded but not downloaded: the browser sandbox gives \`require()\` TensorFlow.js and the project's own files.
 
 ## Working with files
-The Files panel shows the project's tree. A dot marks unsaved changes and a letter marks what git sees since the last commit. You can filter the tree, make files and folders, rename with **F2**, and delete (it asks first). Open a folder from your computer and saving writes back to it. A project kept in the browser can move to a folder with **Keep in a folder…**, and from then on saving writes there and trained models go to its \`models/\` folder. DLWΛY mirrors the project to a \`.dlway/project.json\` manifest so its state survives a refresh.
+The Files panel shows the project's tree. A dot marks unsaved changes and a letter marks what git sees since the last commit. You can filter the tree, make files and folders, rename with **F2**, and delete (it asks first). Open a folder from your computer and saving writes back to it. A project kept in the browser can move to a folder with **Keep in a folder…**, and from then on saving writes there and trained models go to its \`models/\` folder. DLWAY mirrors the project to a \`.dlway/project.json\` manifest so its state survives a refresh.
 
 ## Search, source control and Copilot
 While the Explorer is open, the sidebar shows its own tools: search across files, [source control](/docs/source-control), and the [AI Copilot](/docs/ai-copilot).
@@ -166,7 +166,7 @@ The canvas toolbar has two pointer tools. With **Select** (**V**), dragging on e
 **Ctrl C** copies the selected layers, with the connections between them, as JSON, in the format **JSON** exports. **Ctrl V** pastes them where the pointer is, **Ctrl X** cuts, and **Ctrl D** duplicates in place. A copy is plain text, so it can be pasted into another project, kept in a file or sent to someone, and pasting an exported model onto an empty canvas builds that model.
 
 ## Live feedback
-As you edit, DLWΛY infers tensor shapes, counts parameters and checks the graph. The status line at the bottom of the canvas says how many problems there are. The **Problems** tab lists them (a layer with no input, a final layer that does not match the target column, an Input that does not match the dataset's feature columns) and offers a one-click fix where there is one. **Resources** shows every layer's output shape, its parameters and its share of the total, so architecture mistakes surface before you train.
+As you edit, DLWAY infers tensor shapes, counts parameters and checks the graph. The status line at the bottom of the canvas says how many problems there are. The **Problems** tab lists them (a layer with no input, a final layer that does not match the target column, an Input that does not match the dataset's feature columns) and offers a one-click fix where there is one. **Resources** shows every layer's output shape, its parameters and its share of the total, so architecture mistakes surface before you train.
 
 ## Memory
 The builder estimates what a training run needs in memory: the parameters, held three times over while training (weights, gradients, optimizer state), and the activations every layer keeps for the backward pass, which grow with the batch size. It is an estimate from the layers' shapes, not a measurement. It is compared with a memory budget. A browser does not report how much memory the GPU has, so the budget starts as an assumption, half of the memory the browser reports for the device, and you can replace it with your GPU's real figure in **Resources**. For an attached kernel there is no budget until you enter one.
@@ -344,8 +344,8 @@ See [Remote compute](/docs/remote-compute) for what runs on the kernel and what 
 Fine-Tune lists the models you have trained. Every model a run produces is kept in the project automatically, in the project folder when one is open and in the browser otherwise, so there is nothing to export first. You can also search the Hugging Face Hub; the search works without signing in.
 
 ## Two ways to tune
-- **A model you trained:** it is tuned in the browser, on your own GPU, with a live view of every epoch. DLWΛY holds out validation rows (an even share of every class, or the table's own train / val column), stops when the validation loss stops improving, and keeps the best epoch rather than the last. The result is a new model; the one you started from is never changed.
-- **A Hugging Face model:** DLWΛY writes a LoRA fine-tuning script, with its requirements and your dataset, as a script or a Jupyter notebook for Colab. It adapts the attention layers of the model's own architecture, pads each batch to its longest text, and reports accuracy and macro-F1 every epoch. DLWΛY does not run it, and no model comes back to the project. **Open as a graph** draws the same fine-tune in the [Model Builder](/docs/model-builder) as blocks (a pretrained model, an adapter and a head), where editing a block changes the script.
+- **A model you trained:** it is tuned in the browser, on your own GPU, with a live view of every epoch. DLWAY holds out validation rows (an even share of every class, or the table's own train / val column), stops when the validation loss stops improving, and keeps the best epoch rather than the last. The result is a new model; the one you started from is never changed.
+- **A Hugging Face model:** DLWAY writes a LoRA fine-tuning script, with its requirements and your dataset, as a script or a Jupyter notebook for Colab. It adapts the attention layers of the model's own architecture, pads each batch to its longest text, and reports accuracy and macro-F1 every epoch. DLWAY does not run it, and no model comes back to the project. **Open as a graph** draws the same fine-tune in the [Model Builder](/docs/model-builder) as blocks (a pretrained model, an adapter and a head), where editing a block changes the script.
 
 ## Did it help?
 A finished run sets the tuned model against the base model on the same validation rows: loss, accuracy, and a confusion matrix of the classes. Use the tuned model in [Deployment](/docs/deployment) from the same screen, or tune it again with different settings.
@@ -430,7 +430,7 @@ The [Research Guide](/docs/research-guide) covers every stage, supported models,
         description: "Where DLWAY keeps your projects and data, what stays on your device, and the specific actions that send anything elsewhere.",
         readTime: "3 min read",
         content: `## Where projects live
-A project is stored either in your browser's own storage or in a folder you open from disk, where DLWΛY keeps a \`.dlway/project.json\` manifest alongside your files.
+A project is stored either in your browser's own storage or in a folder you open from disk, where DLWAY keeps a \`.dlway/project.json\` manifest alongside your files.
 
 ## What stays on your device
 Parsing, SQL, data preparation, in-browser training and charting all run locally, in Web Workers and WebAssembly. Datasets you load are not uploaded.
@@ -442,7 +442,7 @@ Parsing, SQL, data preparation, in-browser training and charting all run locally
 - **AI features:** the text sent to the AI provider you configure
 
 ## Your account
-Signing in stores your profile and plan. It does not store your datasets.
+Signing in stores your profile. It does not store your datasets.
 
 See [Settings and account](/docs/settings-and-account) for every preference, and [Troubleshooting](/docs/troubleshooting) if something does not behave as described.`,
       },

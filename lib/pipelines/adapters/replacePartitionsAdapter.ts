@@ -67,7 +67,7 @@ async function replaceInEngine(
         completeness: "full",
         label: `${counts.existingRows} rows · ${merged.columns.length} columns`,
       };
-      const note = `Nothing to change — ${counts.replaced.toLocaleString()} partition${counts.replaced === 1 ? "" : "s"} already held exactly these rows (${counts.existingRows.toLocaleString()} rows, v${existingVersion.versionNumber}).`;
+      const note = `Nothing to change: ${counts.replaced.toLocaleString()} partition${counts.replaced === 1 ? "" : "s"} already held exactly these rows (${counts.existingRows.toLocaleString()} rows, v${existingVersion.versionNumber}).`;
       return { ok: true, outputs: { output: ref }, diagnostics: [note], note };
     }
     const published = await publishQueryAsVersion({
@@ -90,7 +90,7 @@ async function replaceInEngine(
       completeness: "full",
       label: `${published.rowCount} rows · ${published.columns.length} columns`,
     };
-    const note = `${counts.replaced.toLocaleString()} partition${counts.replaced === 1 ? "" : "s"} replaced (${counts.rowsRemoved.toLocaleString()} rows out), ${counts.added.toLocaleString()} added — ${counts.rowsAdded.toLocaleString()} rows in; the table now has ${published.rowCount.toLocaleString()} rows (v${published.version.versionNumber}).${suffix}`;
+    const note = `${counts.replaced.toLocaleString()} partition${counts.replaced === 1 ? "" : "s"} replaced (${counts.rowsRemoved.toLocaleString()} rows out), ${counts.added.toLocaleString()} added: ${counts.rowsAdded.toLocaleString()} rows in; the table now has ${published.rowCount.toLocaleString()} rows (v${published.version.versionNumber}).${suffix}`;
     return { ok: true, outputs: { output }, diagnostics: [note], note };
   } finally {
     await merged.cleanup();
@@ -206,7 +206,7 @@ export const replacePartitionsAdapter: OperationAdapter<ReplacePartitionsAdapter
         completeness: "full",
         label: `${existing.rowCount} rows · ${existing.columns.length} columns`,
       };
-      const note = `Nothing to change — ${merged.replaced.toLocaleString()} partition${merged.replaced === 1 ? "" : "s"} already held exactly these rows (${existing.rowCount.toLocaleString()} rows, v${current.version.versionNumber}).`;
+      const note = `Nothing to change: ${merged.replaced.toLocaleString()} partition${merged.replaced === 1 ? "" : "s"} already held exactly these rows (${existing.rowCount.toLocaleString()} rows, v${current.version.versionNumber}).`;
       return { ok: true, outputs: { output: ref }, diagnostics: [note], note };
     }
 
@@ -228,7 +228,7 @@ export const replacePartitionsAdapter: OperationAdapter<ReplacePartitionsAdapter
       completeness: "full",
       label: `${merged.df.rowCount} rows · ${merged.df.columns.length} columns`,
     };
-    const note = `${merged.replaced.toLocaleString()} partition${merged.replaced === 1 ? "" : "s"} replaced (${merged.rowsRemoved.toLocaleString()} rows out), ${merged.added.toLocaleString()} added — ${merged.rowsAdded.toLocaleString()} rows in; the table now has ${merged.df.rowCount.toLocaleString()} rows (v${version.versionNumber}).${extras}`;
+    const note = `${merged.replaced.toLocaleString()} partition${merged.replaced === 1 ? "" : "s"} replaced (${merged.rowsRemoved.toLocaleString()} rows out), ${merged.added.toLocaleString()} added: ${merged.rowsAdded.toLocaleString()} rows in; the table now has ${merged.df.rowCount.toLocaleString()} rows (v${version.versionNumber}).${extras}`;
     return { ok: true, outputs: { output }, diagnostics: [note], note };
   },
 };

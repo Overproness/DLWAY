@@ -103,7 +103,7 @@ def _dh_cast_int(v):
 def _dh_cast_bool(v):
     if pd.isna(v):
         return None
-    return v == "true" or v == "1" or v == 1 or v == True  # noqa: E712 — mirrors JS's === set
+    return v == "true" or v == "1" or v == 1 or v == True  # noqa: E712, mirrors JS's === set
 
 
 def _dh_cast_str(v):

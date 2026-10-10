@@ -99,7 +99,7 @@ export async function schedulerTick(deps: SchedulerDeps): Promise<TickResult> {
 
     if (!definition.publishedRevisionId) {
       result.skipped.push({ definitionId: definition.id, reason: "It has not been published yet." });
-      await deps.saveTrigger(definition.id, advance(nextTrigger, now, "Not run — publish the pipeline first."));
+      await deps.saveTrigger(definition.id, advance(nextTrigger, now, "Not run, publish the pipeline first."));
       continue;
     }
     if (busy.has(definition.id)) {
@@ -120,7 +120,7 @@ export async function schedulerTick(deps: SchedulerDeps): Promise<TickResult> {
       break;
     }
     result.skipped.push({ definitionId: definition.id, reason: started.issues[0]?.message ?? "It could not start." });
-    await deps.saveTrigger(definition.id, advance(nextTrigger, now, `Could not start — ${started.issues[0]?.message ?? "validation failed"}`));
+    await deps.saveTrigger(definition.id, advance(nextTrigger, now, `Could not start: ${started.issues[0]?.message ?? "validation failed"}`));
   }
   return result;
 }
@@ -137,8 +137,8 @@ function nextTime(trigger: Exclude<PipelineTriggerConfig, { kind: "datasetVersio
 function skipMissed(trigger: Exclude<PipelineTriggerConfig, { kind: "datasetVersion" }>, now: number): PipelineTriggerConfig {
   const next = nextTime(trigger, now);
   return next === null
-    ? { ...trigger, enabled: false, lastMessage: "Stopped — this schedule never comes due again." }
-    : { ...trigger, nextDueAt: next, lastMessage: "Skipped — its time passed while DLWAY wasn't running." };
+    ? { ...trigger, enabled: false, lastMessage: "Stopped, this schedule never comes due again." }
+    : { ...trigger, nextDueAt: next, lastMessage: "Skipped, its time passed while DLWAY wasn't running." };
 }
 
 /** The trigger after an attempt: a schedule moves to its next time, and the outcome is remembered. */

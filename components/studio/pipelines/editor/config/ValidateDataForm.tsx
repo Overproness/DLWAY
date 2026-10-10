@@ -49,7 +49,7 @@ export function ValidateDataForm({
           Enforce the constraints saved on the dataset
           <span className="block text-[10px] text-muted-foreground">
             The range, unique and not-null rules from Data Hub&rsquo;s Schema Editor
-            {typeof savedCount === "number" ? ` — ${savedCount === 0 ? "none saved on this dataset yet" : `${savedCount} saved on this dataset`}` : ""}.
+            {typeof savedCount === "number" ? `: ${savedCount === 0 ? "none saved on this dataset yet" : `${savedCount} saved on this dataset`}` : ""}.
           </span>
         </span>
       </label>
@@ -107,7 +107,7 @@ export function ValidateDataForm({
           <div className="flex items-center gap-2">
             <RadioGroupItem value="fail" id={`${id}-fail`} />
             <Label htmlFor={`${id}-fail`} className="text-xs font-normal">
-              Stop here — steps after it don&rsquo;t run
+              Stop here, steps after it don&rsquo;t run
             </Label>
           </div>
           <div className="flex items-center gap-2">

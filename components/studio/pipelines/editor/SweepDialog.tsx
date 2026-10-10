@@ -187,12 +187,12 @@ function SweepForm({ projectId, parameters, start, onClose }: Pick<SweepDialogPr
               <Callout tone="warn">
                 {period.kind === "dates" ? (
                   <>
-                    A backfill over dates needs two text parameters — one that receives where each window starts and one where it ends (for example <code>from_date</code> and <code>to_date</code>) — and a step whose settings use them. Add them
+                    A backfill over dates needs two text parameters, one that receives where each window starts and one where it ends (for example <code>from_date</code> and <code>to_date</code>), and a step whose settings use them. Add them
                     under Parameters first.
                   </>
                 ) : (
                   <>
-                    A backfill over numbers needs two number parameters — one that receives where each window starts and one where it ends (for example <code>from_id</code> and <code>to_id</code>) — and a step whose settings use them. Add them
+                    A backfill over numbers needs two number parameters, one that receives where each window starts and one where it ends (for example <code>from_id</code> and <code>to_id</code>), and a step whose settings use them. Add them
                     under Parameters first.
                   </>
                 )}
@@ -332,7 +332,7 @@ function SweepForm({ projectId, parameters, start, onClose }: Pick<SweepDialogPr
         {mode === "windows" ? (
           <p className="text-[10px] leading-snug text-muted-foreground">
             The pipeline runs once for each window (at most {MAX_BACKFILL_WINDOWS}), oldest first, one after another, using the other parameters as they are in the Run panel. Each window includes its first {period.kind === "dates" ? "date" : "value"} and stops
-            before its last, with the two ends placed in the parameters above. A step has to use those parameters — for example a filter on a {period.kind === "dates" ? "date" : "number"} column — for a window to mean anything. Each run stays in the history.
+            before its last, with the two ends placed in the parameters above. A step has to use those parameters, for example a filter on a {period.kind === "dates" ? "date" : "number"} column, for a window to mean anything. Each run stays in the history.
           </p>
         ) : (
           <p className="text-[10px] leading-snug text-muted-foreground">
@@ -362,7 +362,7 @@ function SweepForm({ projectId, parameters, start, onClose }: Pick<SweepDialogPr
             <li key={i} className="flex items-center gap-2">
               <Dot tone={result?.status ? (STATUS_TONE[result.status] ?? "neutral") : result?.issues ? "danger" : active === i ? "accent" : "neutral"} glow={active === i} />
               <span className="font-mono">{describeValues(values)}</span>
-              <span className="text-muted-foreground capitalize">— {label}</span>
+              <span className="text-muted-foreground capitalize">- {label}</span>
               {result?.issues && <span className="truncate text-destructive">{result.issues[0]}</span>}
             </li>
           );

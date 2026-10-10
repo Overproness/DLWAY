@@ -85,7 +85,7 @@ function ScriptRecord({ view }: { view: RunView }) {
       <Facts
         items={[
           { label: "Fine-tunes", value: view.baseModelName },
-          { label: "Settings", value: Object.entries(settings).map(([key, value]) => `${key} ${String(value)}`).join(" · ") || "—", mono: true },
+          { label: "Settings", value: Object.entries(settings).map(([key, value]) => `${key} ${String(value)}`).join(" · ") || "-", mono: true },
         ]}
       />
     </Card>

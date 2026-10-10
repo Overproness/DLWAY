@@ -9,8 +9,8 @@ import { cn } from "@/lib/utils";
 import { setCanvasTool, useCanvasTool, useCanvasToolShortcuts, type CanvasTool } from "./canvasTool";
 
 const TOOLS: { id: CanvasTool; label: string; hint: string; Icon: typeof Hand }[] = [
-  { id: "select", label: "Select tool", hint: "Select (V) — drag on the canvas to select what the box touches. Hold Space, or use the middle mouse button, to move the canvas.", Icon: MousePointer2 },
-  { id: "pan", label: "Hand tool", hint: "Hand (H) — drag to move the canvas. Shift-drag still draws a selection box.", Icon: Hand },
+  { id: "select", label: "Select tool", hint: "Select (V), drag on the canvas to select what the box touches. Hold Space, or use the middle mouse button, to move the canvas.", Icon: MousePointer2 },
+  { id: "pan", label: "Hand tool", hint: "Hand (H), drag to move the canvas. Shift-drag still draws a selection box.", Icon: Hand },
 ];
 
 export function CanvasToolSwitch({ className }: { className?: string }) {

@@ -40,7 +40,7 @@ export function urlProblem(raw: string): string | null {
     return "That doesn't look like a valid URL.";
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return "Only http:// and https:// URLs are supported.";
-  if (url.username || url.password) return "Put no user name or password in the URL — it is saved in the pipeline.";
+  if (url.username || url.password) return "Put no user name or password in the URL. It is saved in the pipeline.";
   return null;
 }
 

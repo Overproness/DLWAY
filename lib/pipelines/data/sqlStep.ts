@@ -58,11 +58,11 @@ export function sqlProblem(sql: string): string | null {
   if (text === "") return "Write the query to run.";
   if (text.length > MAX_SQL_CHARS) return `A query is limited to ${MAX_SQL_CHARS.toLocaleString()} characters.`;
   const bare = sqlWithoutQuotes(text).trim().replace(/;+\s*$/, "");
-  if (bare.includes(";")) return "Only one query can run at a time — remove the semicolon in the middle.";
+  if (bare.includes(";")) return "Only one query can run at a time, remove the semicolon in the middle.";
   if (!/^(select|with|from|values|table)\b/i.test(bare)) return "The query has to read: start it with SELECT or WITH.";
   const blocked = BLOCKED_PATTERN.exec(bare)?.[1];
-  if (blocked) return `“${blocked.toUpperCase()}” isn't allowed here — this step only reads the datasets connected to it.`;
+  if (blocked) return `“${blocked.toUpperCase()}” isn't allowed here. This step only reads the datasets connected to it.`;
   const fn = BLOCKED_FUNCTIONS.exec(bare)?.[1];
-  if (fn) return `${fn}() isn't allowed here — a query reads only the tables ${SQL_TABLES.join(", ")} (the datasets connected to the step).`;
+  if (fn) return `${fn}() isn't allowed here, a query reads only the tables ${SQL_TABLES.join(", ")} (the datasets connected to the step).`;
   return null;
 }

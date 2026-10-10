@@ -67,7 +67,7 @@ async function describe(engine: EngineHandle, ref: string): Promise<{ name: stri
 
 export async function upsertInEngine(input: UpsertSqlInput): Promise<UpsertSqlResult> {
   const { engine, existingRef, incomingRef, keyColumns, deletes = {} } = input;
-  if (keyColumns.length === 0) return { ok: false, message: "Pick at least one key column — it says which rows are the same row." };
+  if (keyColumns.length === 0) return { ok: false, message: "Pick at least one key column. It says which rows are the same row." };
 
   const incomingCols = await describe(engine, incomingRef);
   const existingCols = existingRef ? await describe(engine, existingRef) : [];

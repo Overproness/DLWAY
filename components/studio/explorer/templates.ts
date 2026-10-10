@@ -21,7 +21,7 @@ export const INITIAL_FILE_TREE: FileItem[] = [
 ];
 
 export const defaultFileContents: Record<string, string> = {
-  "index.js": `// Entry point — run this with: node index.js
+  "index.js": `// Entry point, run this with: node index.js
 // Make sure to run 'npm install' first
 
 const { train } = require('./src/train');
@@ -33,7 +33,7 @@ await train();
 /**
  * Build a simple dense neural network for MNIST-like classification.
  * Input: 784 features (28x28 pixels flattened)
- * Output: 10 classes (digits 0–9)
+ * Output: 10 classes (digits 0-9)
  */
 function createModel() {
   const model = tf.sequential({
@@ -166,7 +166,7 @@ async function train() {
 module.exports = { train };
 
 // Train when this file is the one being run (node src/train.js), but not when another file
-// requires it — index.js requires it and starts training itself. A file that is only required
+// requires it, index.js requires it and starts training itself. A file that is only required
 // can't use top-level await, which is why this returns the promise instead of awaiting it.
 if (require.main === module) {
   return train();
@@ -199,7 +199,7 @@ A neural network trained in your browser using TensorFlow.js with **WebGPU accel
 ## Quick Start
 
 \`\`\`bash
-# Install dependencies (simulated — TF.js is loaded from CDN at runtime)
+# Install dependencies (simulated. TF.js is loaded from CDN at runtime)
 npm install
 
 # Run the training script

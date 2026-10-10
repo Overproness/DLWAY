@@ -289,7 +289,7 @@ export function RunPanel({ projectId, definitionId, focusRunId, name, nodes, edg
         </label>
         {startFrom && (
           <p className="mt-1 text-[10px] text-muted-foreground">
-            This step and everything after it run again. The steps before it reuse what they produced last time — if their settings haven&rsquo;t changed since; otherwise the run won&rsquo;t start.
+            This step and everything after it run again. The steps before it reuse what they produced last time, if their settings haven&rsquo;t changed since; otherwise the run won&rsquo;t start.
           </p>
         )}
         {followedRunId && !sweeping && (

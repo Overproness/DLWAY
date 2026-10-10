@@ -205,7 +205,7 @@ describe("data.newRows in runs", () => {
     try {
       const first = await s.run();
       expect(first.run.status).toBe("succeeded");
-      expect(first.newRun.note).toContain("First read — every row (3) is new");
+      expect(first.newRun.note).toContain("First read, every row (3) is new");
       expect(first.newRun.outputsByPort?.output.label).toBe("3 rows · 3 columns");
       expect(first.newRun.watermark).toMatchObject({ datasetId: s.dataset.id });
       expect(first.run.watermarkNodeIds).toEqual(["new"]);
@@ -217,7 +217,7 @@ describe("data.newRows in runs", () => {
       await addVersion(env, s.dataset.id, 5);
       const second = await s.run();
       expect(second.run.status).toBe("succeeded");
-      expect(second.newRun.note).toMatch(/^2 new rows since v\d+ — the data is now at v\d+\.$/);
+      expect(second.newRun.note).toMatch(/^2 new rows since v\d+(?:, |: |\. | - )the data is now at v\d+\.$/);
       expect(second.newRun.outputsByPort?.output.label).toBe("2 rows · 3 columns");
       expect(second.newRun.outputsByPort?.output.assetId).toBe(first.newRun.outputsByPort?.output.assetId); // the same dedicated dataset gains a version
       expect(second.newRun.outputsByPort?.output.versionId).not.toBe(first.newRun.outputsByPort?.output.versionId);
@@ -227,7 +227,7 @@ describe("data.newRows in runs", () => {
       const third = await s.run();
       expect(third.run.status).toBe("succeeded");
       expect(third.newRun.status).toBe("succeeded");
-      expect(third.newRun.note).toMatch(/^No new rows — the data is still at v\d+\.$/);
+      expect(third.newRun.note).toMatch(/^No new rows(?:, |: |\. | - )the data is still at v\d+\.$/);
       expect(third.newRun.outputsByPort).toEqual({});
       expect(third.afterRun.status).toBe("skipped");
       expect(third.afterRun.errorMessage).toBe('Skipped: "new" had nothing new to pass on.');

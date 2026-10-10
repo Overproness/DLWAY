@@ -161,7 +161,7 @@ export function CodeDrawer({
                     if (steps) setReplacePending(steps);
                   }}
                 >
-                  {replacePending ? `confirm — replace ${stepCount} step${stepCount === 1 ? "" : "s"} with ${replacePending.length}` : "replace pipeline"}
+                  {replacePending ? `confirm, replace ${stepCount} step${stepCount === 1 ? "" : "s"} with ${replacePending.length}` : "replace pipeline"}
                 </HubButton>
               )}
               {dirty && (
@@ -183,7 +183,7 @@ export function CodeDrawer({
           </div>
         ) : (
           <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-all bg-background px-3.5 py-2.5 font-mono text-[11.5px] leading-relaxed text-foreground/85">
-            {tab === "sql" ? (sql ?? "-- not representable as SQL yet; these steps run in JS") : (pandas.code ?? "# no steps yet — pandas code appears as you add them")}
+            {tab === "sql" ? (sql ?? "-- not representable as SQL yet; these steps run in JS") : (pandas.code ?? "# no steps yet, pandas code appears as you add them")}
           </pre>
         ))}
     </div>

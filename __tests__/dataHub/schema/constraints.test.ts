@@ -44,7 +44,7 @@ const notNull = (column: string): Constraint => ({ id: `n-${column}`, kind: "not
 
 describe("describeConstraint", () => {
   it("describes each kind readably", () => {
-    expect(describeConstraint(range("age", 0, 120))).toBe("age in 0–120");
+    expect(describeConstraint(range("age", 0, 120))).toBe("age in 0-120");
     expect(describeConstraint(range("age", 0))).toBe("age ≥ 0");
     expect(describeConstraint(range("age", undefined, 120))).toBe("age ≤ 120");
     expect(describeConstraint(unique("patient_id"))).toBe("unique(patient_id)");
@@ -52,7 +52,7 @@ describe("describeConstraint", () => {
   });
 
   it("names an unbounded range rather than mislabeling it", () => {
-    expect(describeConstraint(range("age"))).toBe("age (unbounded range — add a min or max)");
+    expect(describeConstraint(range("age"))).toBe("age (unbounded range, add a min or max)");
   });
 });
 

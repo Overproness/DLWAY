@@ -60,7 +60,7 @@ export function DatasetBrowserPanel({ activeDataset, onOpenDataHub }: DatasetBro
           <ScrollArea className="min-h-0 flex-1">
             <div className="p-1.5">
               {availableDatasets.length === 0 && (
-                <p className="p-2 text-xs text-muted-foreground">No datasets loaded yet — use Data Hub to add some.</p>
+                <p className="p-2 text-xs text-muted-foreground">No datasets loaded yet, use Data Hub to add some.</p>
               )}
               {availableDatasets.map((source) => {
                 const attached = attachedSet.has(source.id);

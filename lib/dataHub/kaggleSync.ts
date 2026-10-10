@@ -89,7 +89,7 @@ export async function checkKaggleUpdate(
     ...shared,
     state: "unknown",
     reason: importedVersionNumber == null && !importedLastUpdated
-      ? "This dataset was imported before an upstream version marker was recorded — re-import it to enable update checks."
+      ? "This dataset was imported before an upstream version marker was recorded, re-import it to enable update checks."
       : "Kaggle didn't return a version marker to compare against.",
   };
 }

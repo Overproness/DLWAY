@@ -52,7 +52,7 @@ describe("job persistence", () => {
     stop();
   });
 
-  it("does not persist a done job — removes it from IDB if it was there", async () => {
+  it("does not persist a done job, removes it from IDB if it was there", async () => {
     const { initJobPersistence, flushPendingJobWrites, useJobStore, openStudioDb, idb } = await fresh();
     const stop = await initJobPersistence("p1");
 
@@ -141,7 +141,7 @@ describe("job persistence", () => {
     stop();
   });
 
-  it("stop() from initJobPersistence unsubscribes — further store changes are not persisted", async () => {
+  it("stop() from initJobPersistence unsubscribes, further store changes are not persisted", async () => {
     const { initJobPersistence, flushPendingJobWrites, useJobStore, openStudioDb, idb } = await fresh();
     const stop = await initJobPersistence("p1");
     stop();

@@ -203,7 +203,7 @@ export const editFileTool: ToolModule = {
     if (!ctx.turnReadPaths.has(resolved.path)) {
       return errorResult(`Read the file before editing it: ${resolved.path}`);
     }
-    if (old_string === new_string) return errorResult("old_string and new_string are identical — nothing to change.");
+    if (old_string === new_string) return errorResult("old_string and new_string are identical. Nothing to change.");
 
     const count = countOccurrences(content, old_string);
     if (count === 0) {

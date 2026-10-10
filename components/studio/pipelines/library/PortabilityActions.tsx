@@ -83,7 +83,7 @@ export function PackageDialog({ definition, open, onOpenChange }: { definition: 
     <Dialog open={open} onOpenChange={(next) => !saving && onOpenChange(next)}>
       <DialogContent className="max-w-xl">
         <DialogHeader>
-          <DialogTitle>{definition.name} — package</DialogTitle>
+          <DialogTitle>{definition.name}, package</DialogTitle>
           <DialogDescription>
             A self-contained copy: the pipeline together with the datasets, models and saved graphs its steps read, so it works after being imported somewhere else. Code steps still have to be trusted again there.
           </DialogDescription>
@@ -98,7 +98,7 @@ export function PackageDialog({ definition, open, onOpenChange }: { definition: 
                 <ul className="mt-1 list-disc space-y-0.5 pl-4 text-muted-foreground">
                   {result.plan.datasets.map((d) => (
                     <li key={d.id}>
-                      Dataset &ldquo;{d.name}&rdquo; — {d.versions} version{d.versions === 1 ? "" : "s"}
+                      Dataset &ldquo;{d.name}&rdquo;: {d.versions} version{d.versions === 1 ? "" : "s"}
                     </li>
                   ))}
                   {result.plan.info.models.map((m) => (
@@ -124,7 +124,7 @@ export function PackageDialog({ definition, open, onOpenChange }: { definition: 
                   <ul className="mt-1 list-disc space-y-0.5 pl-4 text-muted-foreground">
                     {result.plan.info.notIncluded.map((n, i) => (
                       <li key={i}>
-                        {n.assetType} &ldquo;{n.name}&rdquo; — {n.reason}
+                        {n.assetType} &ldquo;{n.name}&rdquo;: {n.reason}
                       </li>
                     ))}
                   </ul>
@@ -170,7 +170,7 @@ export function DefinitionDialog({ definition, open, onOpenChange }: { definitio
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-3xl">
         <DialogHeader>
-          <DialogTitle>{definition.name} — definition</DialogTitle>
+          <DialogTitle>{definition.name}, definition</DialogTitle>
           <DialogDescription>
             Read-only. This is exactly what Export writes: the steps, their settings and how they connect. Change a pipeline in the editor; the visual pipeline is the source of truth.
           </DialogDescription>
@@ -189,7 +189,7 @@ export function DefinitionDialog({ definition, open, onOpenChange }: { definitio
                 onClick={() => {
                   void navigator.clipboard.writeText(result.text).then(
                     () => toast.success("Copied."),
-                    () => toast.error("Couldn't copy — select the text instead."),
+                    () => toast.error("Couldn't copy, select the text instead."),
                   );
                 }}
               >
@@ -283,7 +283,7 @@ export function ImportPipelineButton({ projectId, onImported, onOpen }: { projec
                     <ul className="mt-1 list-disc space-y-0.5 pl-4 text-muted-foreground">
                       {report.missing.map((m, i) => (
                         <li key={i}>
-                          Step &ldquo;{m.step}&rdquo; uses {m.assetType === "dataSource" ? "the dataset" : `the ${m.assetType}`} &ldquo;{m.name}&rdquo; — open the pipeline and choose what to use instead under Missing assets.
+                          Step &ldquo;{m.step}&rdquo; uses {m.assetType === "dataSource" ? "the dataset" : `the ${m.assetType}`} &ldquo;{m.name}&rdquo; open the pipeline and choose what to use instead under Missing assets.
                         </li>
                       ))}
                     </ul>

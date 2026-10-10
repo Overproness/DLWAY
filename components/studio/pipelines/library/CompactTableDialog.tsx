@@ -66,7 +66,7 @@ export function CompactTableDialog({ projectId, table, onClose }: Props) {
         <DialogHeader>
           <DialogTitle>Compact “{table.name}”</DialogTitle>
           <DialogDescription>
-            Every run that rewrites this table adds a whole new version. This removes old versions nothing refers to — no pipeline, run in the history, model, evaluation or dashboard — and gives their storage back. The
+            Every run that rewrites this table adds a whole new version. This removes old versions nothing refers to, no pipeline, run in the history, model, evaluation or dashboard, and gives their storage back. The
             table&rsquo;s current version and the newest few always stay. Removing is permanent.
           </DialogDescription>
         </DialogHeader>

@@ -9,7 +9,7 @@ const reorderColumns: Transform<Params, State> = {
   name: "Reorder Columns",
   category: "structural",
   priority: 6,
-  description: "Reorder columns — any column not listed is appended at the end in its original order.",
+  description: "Reorder columns, any column not listed is appended at the end in its original order.",
   workerRequired: false,
   trainingOnly: false,
   paramsSchema: {

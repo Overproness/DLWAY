@@ -269,11 +269,11 @@ class Parser {
       if (upper === "CALCULATE") return this.parseCalculateCall();
       if (AGGREGATE_FNS.has(upper as AggregateFn)) return this.parseAggregateCall(upper as AggregateFn);
       throw new FormulaSyntaxError(
-        `Unknown function or unexpected name "${t.value}" — every column reference must be inside an aggregate like SUM(table.column)`,
+        `Unknown function or unexpected name "${t.value}", every column reference must be inside an aggregate like SUM(table.column)`,
         t.pos,
       );
     }
-    throw new FormulaSyntaxError(`Unexpected "${t.value || "end of formula"}" — expected a number, string, or function call`, t.pos);
+    throw new FormulaSyntaxError(`Unexpected "${t.value || "end of formula"}", expected a number, string, or function call`, t.pos);
   }
 
   /** table "." column, or a bare table name when `allowBareTable` (only COUNT(table) permits this
@@ -286,7 +286,7 @@ class Parser {
       return { table: tableTok.value, column: colTok.value };
     }
     if (!allowBareTable) {
-      throw new FormulaSyntaxError(`${context} needs a column, like ${tableTok.value}.someColumn — a bare table name isn't enough`, tableTok.pos);
+      throw new FormulaSyntaxError(`${context} needs a column, like ${tableTok.value}.someColumn, a bare table name isn't enough`, tableTok.pos);
     }
     return { table: tableTok.value, column: null };
   }

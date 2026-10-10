@@ -281,7 +281,7 @@ export type NewRowsAdapterConfigInput = z.infer<typeof newRowsAdapterConfigSchem
 
 export const upsertRowsAdapterConfigSchema = z.object({
   projectId: z.string().min(1),
-  keyColumns: z.array(z.string().trim().min(1)).min(1, "Pick at least one key column — it says which rows are the same row.").max(10, "Use at most 10 key columns."),
+  keyColumns: z.array(z.string().trim().min(1)).min(1, "Pick at least one key column. It says which rows are the same row.").max(10, "Use at most 10 key columns."),
   /** What happens to a row that has been deleted at the source. Omitted: nothing — rows are never removed from the table. */
   deletes: z
     .discriminatedUnion("mode", [

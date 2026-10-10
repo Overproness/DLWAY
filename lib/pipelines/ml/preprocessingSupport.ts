@@ -26,7 +26,7 @@ export function loadLinearPipeline(projectId: string, prepFlowAssetId: string, p
   const asset = getAsset(prepFlowAssetId, projectId);
   const raw = (pinned?.[prepFlowAssetId] ?? asset?.metadata?.graph) as SavedPrepFlowGraph | undefined;
   if (!asset || asset.type !== "prepFlow") return { ok: false, message: `PrepFlow workflow "${prepFlowAssetId}" no longer exists in this project.` };
-  if (!raw) return { ok: false, message: `PrepFlow workflow "${asset.name}" has no saved graph — open it in PrepFlow and save it again.` };
+  if (!raw) return { ok: false, message: `PrepFlow workflow "${asset.name}" has no saved graph, open it in PrepFlow and save it again.` };
   if (!raw.outputNodeId) return { ok: false, message: `PrepFlow workflow "${asset.name}" has no designated output node.` };
   const graph = deserializeGraph(raw);
   if (!graph) return { ok: false, message: `PrepFlow workflow "${asset.name}"'s saved graph is invalid.` };

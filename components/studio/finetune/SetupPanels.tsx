@@ -85,7 +85,7 @@ export function BaseModelCard({ ft }: { ft: FineTuneController }) {
       {ft.source === "project" ? (
         ft.savedModels.length === 0 ? (
           <p className="rounded-[10px] border border-dashed border-border px-4 py-5 text-[12.5px] leading-relaxed text-muted-foreground">
-            No trained models in this project yet. Train one in the Model Builder — it is kept in this browser, and appears here — or open a project folder that already has models in it.
+            No trained models in this project yet. Train one in the Model Builder, it is kept in this browser, and appears here, or open a project folder that already has models in it.
           </p>
         ) : (
           <ul aria-label="Trained models" className="grid gap-1.5 @2xl:grid-cols-2">
@@ -247,7 +247,7 @@ export function ChecksCard({ ft }: { ft: FineTuneController }) {
         {ordered.map((finding) => (
           <li key={finding.id} className="flex items-start gap-2.5 text-[12.5px] leading-snug">
             <span aria-hidden className={cn("mt-[1px] w-[14px] shrink-0 text-center", SEVERITY_MARK[finding.severity])}>
-              {finding.severity === "info" ? "·" : "⚠"}
+              {finding.severity === "info" ? "·" : "!"}
             </span>
             <span className={cn("min-w-0 flex-1", finding.severity === "info" ? "text-muted-foreground" : "text-foreground/90")}>
               <span className="sr-only">{finding.severity === "blocking" ? "Must fix: " : finding.severity === "warning" ? "Warning: " : ""}</span>
@@ -281,7 +281,7 @@ export function SettingsCard({ ft }: { ft: FineTuneController }) {
                   return (
                     <option key={asset.id} value={asset.id} disabled={!recipe}>
                       {asset.name}
-                      {recipe ? ` — ${describeRecipe(recipe)}` : " — unusable"}
+                      {recipe ? `: ${describeRecipe(recipe)}` : ", unusable"}
                     </option>
                   );
                 })}

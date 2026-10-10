@@ -351,7 +351,7 @@ export async function deleteDefinition(definitionId: string): Promise<{ ok: true
   if (!definition) return { ok: true };
   const runs = (await queryRunsByProject(definition.projectId)).filter((r) => r.definitionId === definitionId);
   if (runs.some((r) => ["queued", "validating", "running", "cancelling"].includes(r.status))) {
-    return { ok: false, reason: "This pipeline has a run in progress — cancel it or wait for it to finish first." };
+    return { ok: false, reason: "This pipeline has a run in progress, cancel it or wait for it to finish first." };
   }
   await deleteRuns(runs.map((r) => r.id));
   await clearResultCache(definition.projectId, definitionId);

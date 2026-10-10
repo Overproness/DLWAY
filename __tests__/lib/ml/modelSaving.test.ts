@@ -46,7 +46,7 @@ async function freshEnv() {
   return { projectStore, saving, browserModels, navigation, dataset, graph };
 }
 
-describe("lib/ml/modelSaving.ts — a run of the builder", () => {
+describe("lib/ml/modelSaving.ts, a run of the builder", () => {
   beforeEach(() => {
     installLocalStorageShim();
     installOpfsShim();

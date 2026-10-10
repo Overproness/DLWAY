@@ -98,9 +98,9 @@ export const fineTuneModelAdapter: OperationAdapter<FineTuneModelAdapterConfig> 
     const baseAsset = baseRef?.assetId ? getAsset(baseRef.assetId, config.projectId) : null;
     if (!baseAsset) return fail('The "model" input isn\'t connected to a step that produced a model.');
     const hash = baseAsset.metadata?.hash as string | undefined;
-    if (!hash) return fail(`Model "${baseAsset.name}" has no stored copy in this browser, so it can't be fine-tuned — import or retrain it first.`);
+    if (!hash) return fail(`Model "${baseAsset.name}" has no stored copy in this browser, so it can't be fine-tuned, import or retrain it first.`);
     const base = await loadModelArtifact(config.projectId, hash);
-    if (!base) return fail(`The stored copy of model "${baseAsset.name}" is missing or damaged — train it again.`);
+    if (!base) return fail(`The stored copy of model "${baseAsset.name}" is missing or damaged, train it again.`);
     if (base.modality.input !== "tabular") {
       return fail(`Model "${baseAsset.name}" takes ${base.modality.input} input. Fine-tuning in a pipeline supports tabular models only.`);
     }
@@ -109,9 +109,9 @@ export const fineTuneModelAdapter: OperationAdapter<FineTuneModelAdapterConfig> 
     // What the model is fitted against: its one target, or — for a model with several outputs — every output's own target.
     const baseHeads = base.heads ?? [];
     const multi = baseHeads.length > 1;
-    if (multi && config.targetColumn?.trim()) return fail(`Model "${baseAsset.name}" has ${baseHeads.length} outputs, each with its own target column, so the target column setting doesn't apply — leave it blank.`);
+    if (multi && config.targetColumn?.trim()) return fail(`Model "${baseAsset.name}" has ${baseHeads.length} outputs, each with its own target column, so the target column setting doesn't apply, leave it blank.`);
     const singleTarget = config.targetColumn?.trim() || (baseAsset.metadata?.targetColumn as string | undefined);
-    if (!multi && !singleTarget) return fail(`Model "${baseAsset.name}" doesn't record what it predicts — set the target column in this step's settings.`);
+    if (!multi && !singleTarget) return fail(`Model "${baseAsset.name}" doesn't record what it predicts, set the target column in this step's settings.`);
     const fitHeads: ProjectModelFacts["heads"] = multi
       ? baseHeads.map((h) => ({ name: h.name, targetColumn: h.targetColumn, regression: h.taskType === "regression", classNames: h.classNames ?? [] }))
       : [{ name: null, targetColumn: singleTarget!, regression: base.modality.output === "regression", classNames: base.classNames ?? (baseAsset.metadata?.classNames as string[] | undefined) ?? [] }];
@@ -134,7 +134,7 @@ export const fineTuneModelAdapter: OperationAdapter<FineTuneModelAdapterConfig> 
     if (df.rowCount > ML_MAX_ROWS) return fail(`The data has ${df.rowCount.toLocaleString()} rows; fine-tuning in the browser is limited to ${ML_MAX_ROWS.toLocaleString()}.`);
 
     const splitColumn = columnOf(df, "split");
-    if (!splitColumn) return fail('The data has no "split" column — connect this step to a Split Dataset step.');
+    if (!splitColumn) return fail('The data has no "split" column, connect this step to a Split Dataset step.');
     const targets = fitHeads.map((h) => columnOf(df, h.targetColumn));
     const noTarget = fitHeads.find((_, i) => !targets[i]);
     if (noTarget) return fail(`The data has no "${noTarget.targetColumn}" column to fit against.`);
@@ -194,8 +194,8 @@ export const fineTuneModelAdapter: OperationAdapter<FineTuneModelAdapterConfig> 
     if (outcome.stopped) return fail("Cancelled.");
     if (outcome.error) return fail(`Fine-tuning failed: ${outcome.error}`, outcome.transient);
     const tunedArtifact = outcome.artifact;
-    if (!tunedArtifact) return fail("Fine-tuning finished without producing a model — the script never saved one.");
-    if (multi && (tunedArtifact.heads?.length ?? 0) !== baseHeads.length) return fail("The fine-tuned model didn't record its outputs, so it can't be scored or applied later — fine-tune it again.");
+    if (!tunedArtifact) return fail("Fine-tuning finished without producing a model. The script never saved one.");
+    if (multi && (tunedArtifact.heads?.length ?? 0) !== baseHeads.length) return fail("The fine-tuned model didn't record its outputs, so it can't be scored or applied later, fine-tune it again.");
 
     // ── The records ──────────────────────────────────────────────────────────
     const last = outcome.epochs[outcome.epochs.length - 1];
@@ -205,7 +205,7 @@ export const fineTuneModelAdapter: OperationAdapter<FineTuneModelAdapterConfig> 
     const trainingRun = upsertStepAsset(
       {
         type: "trainingRun",
-        name: `${outputName} — fine-tuning`,
+        name: `${outputName}, fine-tuning`,
         status: "ready",
         module: "fineTune",
         inputs: inputAssetIds,

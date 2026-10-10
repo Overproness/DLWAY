@@ -139,7 +139,7 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
 
           {connections.length === 0 ? (
             <div className="mt-[22px] rounded-[14px] border border-dashed border-border px-6 py-8 text-center text-[12.5px] text-muted-foreground">
-              {busy ? "Loading connections…" : "No connections yet — pick a connector from the catalog below."}
+              {busy ? "Loading connections…" : "No connections yet, pick a connector from the catalog below."}
             </div>
           ) : (
             <div className="mt-[22px] grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -177,10 +177,10 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
                       </span>
                     </div>
                     <div className="grid grid-cols-2 border-t border-border/80 sm:grid-cols-4">
-                      <CardStat value={tables === null ? "—" : tables.toLocaleString()} label="tables found" />
+                      <CardStat value={tables === null ? "-" : tables.toLocaleString()} label="tables found" />
                       <CardStat value={props.importedCount(c.id).toLocaleString()} label="imported here" accent={props.importedCount(c.id) > 0} />
                       <CardStat value={c.lastTestedAt ? formatRelativeTime(c.lastTestedAt) : "never"} label="last checked" />
-                      <CardStat value={health === "ok" && c.lastTestLatencyMs != null ? `${c.lastTestLatencyMs.toLocaleString()} ms` : "—"} label="latency" title={LATENCY_HINT} />
+                      <CardStat value={health === "ok" && c.lastTestLatencyMs != null ? `${c.lastTestLatencyMs.toLocaleString()} ms` : "-"} label="latency" title={LATENCY_HINT} />
                     </div>
                     {health === "failed" && c.lastTestMessage && (
                       <div className="border-t border-hub-danger/30 bg-hub-danger/[0.06] px-[17px] py-1.5 font-mono text-[10.5px] text-hub-danger">{c.lastTestMessage}</div>
@@ -198,7 +198,7 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
                           disabled={busy}
                           onClick={() => setWritesFor(c.id)}
                           className="text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
-                          title="Let pipelines write to this connection — off until you turn it on"
+                          title="Let pipelines write to this connection, off until you turn it on"
                         >
                           Writes
                         </button>
@@ -441,7 +441,7 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
                 )}
                 {canWriteTo(form.engine) && (
                   <span className="text-[11px] text-muted-foreground">
-                    Pipelines can read from this connection. To let them write too, use the Writes button on the saved connection — it is off until you turn it on.
+                    Pipelines can read from this connection. To let them write too, use the Writes button on the saved connection. It is off until you turn it on.
                   </span>
                 )}
               </div>
@@ -450,8 +450,7 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
                 <FieldLabel>import mode</FieldLabel>
                 <div className="flex gap-[5px]">
                   <Pill size="sm" active={importMode === "live"} onClick={() => setImportMode("live")}>
-                    live · streams from source ⚡
-                  </Pill>
+                    live · streams from source                  </Pill>
                   <Pill size="sm" active={importMode === "snapshot"} onClick={() => setImportMode("snapshot")}>
                     snapshot
                   </Pill>
@@ -470,7 +469,7 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
                 </HubButton>
               </div>
               <span className="text-[10.5px] leading-[1.55] text-muted-foreground">
-                Pick tables after connecting — each becomes a dataset: live (reads stream from the source) or snapshot (rows copied and versioned).
+                Pick tables after connecting. Each becomes a dataset: live (reads stream from the source) or snapshot (rows copied and versioned).
               </span>
             </div>
           </div>
@@ -487,8 +486,7 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
               </span>
               <Spacer />
               <Pill size="sm" active={importMode === "live"} onClick={() => setImportMode("live")}>
-                live ⚡
-              </Pill>
+                live              </Pill>
               <Pill size="sm" active={importMode === "snapshot"} onClick={() => setImportMode("snapshot")}>
                 snapshot
               </Pill>
@@ -517,7 +515,7 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
               <LoadingMessage>Discovering tables…</LoadingMessage>
             ) : !props.schema ? (
               <CenterMessage>
-                No schema loaded yet —{" "}
+                No schema loaded yet:{" "}
                 <button type="button" onClick={() => props.onRefreshSchema(browsing.id)} className="text-primary hover:underline">
                   discover tables
                 </button>

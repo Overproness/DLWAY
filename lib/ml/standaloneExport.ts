@@ -153,7 +153,7 @@ export function buildTrainedStandaloneHtml(artifact: ModelArtifactFile): string 
     "<head>",
     '<meta charset="UTF-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    `<title>${escapeHtml(artifact.modelName)} — DLWAY Deployment</title>`,
+    `<title>${escapeHtml(artifact.modelName)}: DLWAY Deployment</title>`,
     '<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></' + "script>",
     "<style>",
     "body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;margin:0;background:#0f1117;color:#f8fafc}",

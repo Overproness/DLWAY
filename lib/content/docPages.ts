@@ -1082,7 +1082,6 @@ Press Ctrl+, or choose the gear at the bottom of the sidebar. Sections are group
 ## Account
 - **Profile:** who is signed in to DLWAY in this browser.
 - **Security:** two-factor sign-in with an authenticator app (TOTP) and your password.
-- **Cost and usage:** what DLWAY costs and how much you have used. Everything is currently free; the plan limits in the code are not enforced.
 - **Connected accounts:** outside accounts linked to this one, such as GitHub and Google sign-in.
 
 Sign-in uses short-lived access tokens with refresh rotation, and password reset is by email.

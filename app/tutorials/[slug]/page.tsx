@@ -70,7 +70,7 @@ export default async function TutorialPage({ params }: Props) {
           </article>
 
           <div className="mt-12 rounded-xl border border-border bg-muted/30 p-5">
-            <p className="mb-1 text-sm font-medium">Try it in DLWΛY</p>
+            <p className="mb-1 text-sm font-medium">Try it in DLWAY</p>
             <p className="mb-4 text-sm text-muted-foreground">Open the Studio and follow along in a real project. There is nothing to install.</p>
             <Link
               href="/studio"

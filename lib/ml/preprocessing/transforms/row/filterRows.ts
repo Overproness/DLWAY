@@ -78,7 +78,7 @@ const filterRows: Transform<Params, State> = {
 
   transform(df: DataFrame, params: Params): TransformResult {
     const conditions = params.conditions ?? [];
-    if (conditions.length === 0) return { df, diagnostics: ["No conditions — no rows filtered"] };
+    if (conditions.length === 0) return { df, diagnostics: ["No conditions, no rows filtered"] };
     const colByName = new Map(df.columns.map((c) => [c.name, c]));
     const mask: boolean[] = [];
     for (let i = 0; i < df.rowCount; i++) {

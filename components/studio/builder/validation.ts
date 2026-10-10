@@ -57,13 +57,13 @@ export function validateGraph(graph: ModelGraph, dataset?: SharedDataset | null)
   for (const node of nodes) {
     const def = getLayerDef(node.type);
     if (!def) {
-      problems.push({ id: `unknown:${node.id}`, severity: "error", nodeId: node.id, message: `“${node.type}” is not a layer this builder knows — remove or replace it.` });
+      problems.push({ id: `unknown:${node.id}`, severity: "error", nodeId: node.id, message: `“${node.type}” is not a layer this builder knows, remove or replace it.` });
       continue;
     }
     if (def.inputs === 0) continue;
     const incoming = connections.filter((connection) => connection.toNode === node.id).length;
     if (incoming === 0) {
-      problems.push({ id: `unconnected:${node.id}`, severity: "error", nodeId: node.id, message: `${nodeTitle(node)} has no input — connect a layer into it.` });
+      problems.push({ id: `unconnected:${node.id}`, severity: "error", nodeId: node.id, message: `${nodeTitle(node)} has no input, connect a layer into it.` });
     } else if (incoming < def.inputs) {
       problems.push({ id: `partial:${node.id}`, severity: "warning", nodeId: node.id, message: `${nodeTitle(node)} takes ${def.inputs} inputs, but only ${incoming} is connected.` });
     }
@@ -97,7 +97,7 @@ export function validateGraph(graph: ModelGraph, dataset?: SharedDataset | null)
       severity: "warning",
       fails: true,
       nodeId: nodes.find((node) => node.type === "output")?.id,
-      message: `No Output layer names a target, so the code would use the last column of ${dataset.name} as the label — and that is its split column. Add an Output layer and choose its target column.`,
+      message: `No Output layer names a target, so the code would use the last column of ${dataset.name} as the label, and that is its split column. Add an Output layer and choose its target column.`,
     });
   }
 
@@ -113,7 +113,7 @@ export function validateGraph(graph: ModelGraph, dataset?: SharedDataset | null)
         severity: "warning",
         fails: true,
         nodeId: inputs[0].id,
-        message: `Input is [${shape[0]}], but ${dataset.name} feeds ${fed} feature ${fed === 1 ? "column" : "columns"} — training would fail with a shape mismatch.`,
+        message: `Input is [${shape[0]}], but ${dataset.name} feeds ${fed} feature ${fed === 1 ? "column" : "columns"}, training would fail with a shape mismatch.`,
         fix: { label: `Set shape to ${fed}`, nodeId: inputs[0].id, key: "shape", value: String(fed) },
       });
     }
@@ -137,7 +137,7 @@ export function validateGraph(graph: ModelGraph, dataset?: SharedDataset | null)
           severity: "warning",
           fails: true,
           nodeId: layer.id,
-          message: `${label} has ${actualUnits} units, but target “${head.targetColumn}” needs ${expectedUnits} (${head.taskType}) — training would fail with a shape mismatch.`,
+          message: `${label} has ${actualUnits} units, but target “${head.targetColumn}” needs ${expectedUnits} (${head.taskType}), training would fail with a shape mismatch.`,
           fix: { label: `Set units to ${expectedUnits}`, nodeId: layer.id, key: "units", value: expectedUnits },
         });
       }
@@ -155,7 +155,7 @@ export function validateGraph(graph: ModelGraph, dataset?: SharedDataset | null)
           fails: classifier,
           nodeId: layer.id,
           message: classifier
-            ? `${label} ends in ${ends}, but a ${head.taskType} head's loss reads its outputs as probabilities — it needs ${expected}, or training is unlikely to learn the target.`
+            ? `${label} ends in ${ends}, but a ${head.taskType} head's loss reads its outputs as probabilities. It needs ${expected}, or training is unlikely to learn the target.`
             : `${label} ends in ${ends}; regression normally ends in a linear activation.`,
           fix: { label: expected === "none" ? "Use linear" : `Use ${expected}`, nodeId: layer.id, key: "activation", value: expected },
         });

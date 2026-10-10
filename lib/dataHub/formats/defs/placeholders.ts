@@ -16,7 +16,7 @@ function unsupportedPlaceholder(id: string, label: string, extensions: string[])
     sizeStrategy: "blob-reference",
     parserLocation: "worker",
     capabilities: { preview: false, fullParse: false, streaming: false },
-    securityNotes: `${label} support is coming soon — this file will be stored but not parsed yet.`,
+    securityNotes: `${label} support is coming soon. This file will be stored but not parsed yet.`,
   };
 }
 
@@ -24,7 +24,7 @@ export const picklePlaceholderFormat: FormatDescriptor = {
   ...unsupportedPlaceholder("pickle", "Python Pickle", [".pkl", ".pickle", ".pt", ".pth", ".joblib"]),
   securityNotes:
     "Pickle files can execute arbitrary code when loaded and are never parsed here. Convert to " +
-    "SafeTensors or NPZ instead — the file will still be stored, but its contents are not read.",
+    "SafeTensors or NPZ instead. The file will still be stored, but its contents are not read.",
 };
 
 registerFormat(picklePlaceholderFormat);

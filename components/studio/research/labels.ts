@@ -86,7 +86,7 @@ const FIGURE_KIND_LABEL: Record<FigureSpec["kind"], string> = {
   confusion_matrix: "Confusion matrix",
   method_comparison: "Method comparison",
   roc: "ROC curve",
-  pr: "Precision–recall curve",
+  pr: "Precision-recall curve",
   regression_scatter: "Regression scatter",
   residuals: "Residuals",
   ablation: "Ablation",
@@ -152,7 +152,7 @@ export function sourceBadge(source: PaperDocument["source"]): string {
 
 /** Values as the config files write them: `0.001`, `"adam"`, `["a","b"]`, `null`. */
 export function formatScalar(value: Scalar | undefined): string {
-  return value === undefined ? "—" : JSON.stringify(value);
+  return value === undefined ? "-" : JSON.stringify(value);
 }
 
 /** A `structure.*` conflict candidate carries its claim as a JSON string. */

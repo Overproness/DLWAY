@@ -22,7 +22,7 @@ export default function BlogPage() {
         <div className="mx-auto max-w-5xl px-6">
           <header className="mb-10">
             <h1 className="mb-3 font-display text-4xl font-bold tracking-tight">Blog</h1>
-            <p className="text-muted-foreground">Updates, research, and tutorials from the DLWΛY team.</p>
+            <p className="text-muted-foreground">Updates, research, and tutorials from the DLWAY team.</p>
           </header>
           <BlogIndex />
         </div>

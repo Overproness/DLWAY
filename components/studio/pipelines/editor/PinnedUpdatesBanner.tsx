@@ -69,7 +69,7 @@ export function PinnedUpdatesBanner({ projectId, definitionId, onPublish, checkK
         <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-hub-warn" aria-hidden />
         <span>
           {drift.items.length === 1 ? "A graph this pipeline uses has" : `${drift.items.length} graphs this pipeline uses have`} changed since it was published
-          <span className="text-muted-foreground"> — a schedule keeps running the old one until you publish the update.</span>
+          <span className="text-muted-foreground">, a schedule keeps running the old one until you publish the update.</span>
         </span>
         <button type="button" aria-expanded={open} className="flex items-center gap-0.5 text-primary underline-offset-2 hover:underline" onClick={() => setOpen((v) => !v)}>
           {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />} What changed

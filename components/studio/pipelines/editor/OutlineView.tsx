@@ -32,7 +32,7 @@ export function OutlineView({ projectId, nodes, edges, onOpenSettings, onRemove,
   }, [nodes, edges, projectId]);
 
   if (nodes.length === 0) {
-    return <p className="p-6 text-xs text-muted-foreground">No steps yet. Add one from the panel on the left — each item has an Add button.</p>;
+    return <p className="p-6 text-xs text-muted-foreground">No steps yet. Add one from the panel on the left. Each item has an Add button.</p>;
   }
 
   return (

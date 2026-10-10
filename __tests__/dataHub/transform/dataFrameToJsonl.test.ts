@@ -26,7 +26,7 @@ describe("dataFrameToJsonl", () => {
     expect(parsed).toEqual({ a: null, b: null });
   });
 
-  it("needs no escaping logic of its own — JSON.stringify handles commas, quotes, and newlines correctly", () => {
+  it("needs no escaping logic of its own. JSON.stringify handles commas, quotes, and newlines correctly", () => {
     const df: DataFrame = {
       rowCount: 1,
       columns: [{ name: "notes", type: "string", values: ['has, comma and "quotes" and\nnewline'] }],

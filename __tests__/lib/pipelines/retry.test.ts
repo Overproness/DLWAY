@@ -204,7 +204,7 @@ describe("retrying a step that failed in a way that can pass by itself", () => {
         if (nodeRun.status === "retry_wait") seen = nodeRun;
         expect(seen).toBeDefined();
       });
-      expect(seen!.errorMessage).toContain("Attempt 1 of 2 failed — The worker couldn't start.");
+      expect(seen!.errorMessage).toContain("Attempt 1 of 2 failed: The worker couldn't start.");
       expect(seen!.errorMessage).toContain("Trying again in");
       expect(seen!.attempt).toBe(1);
       const finished = await env.coordinator.awaitRunTerminal(started.runId);
@@ -217,7 +217,7 @@ describe("retrying a step that failed in a way that can pass by itself", () => {
     }
   });
 
-  it("stops waiting the moment a person cancels, and the step is cancelled — not failed", async () => {
+  it("stops waiting the moment a person cancels, and the step is cancelled, not failed", async () => {
     const { env, calls, stop } = await setup({ failTimes: Infinity, transient: true });
     try {
       const revision = await env.revisionStore.publishRevision({ projectId: "proj-1", name: "retry", nodes: [node("test.flaky", { maxAttempts: 3, baseDelayMs: 30_000 })], edges: [], requiredCapabilities: ["manualExecution"] });

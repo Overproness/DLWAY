@@ -107,7 +107,7 @@ describe("job runner", () => {
     expect(useJobStore.getState().jobs[job.id].state).toBe("cancelled");
   });
 
-  it("respects the concurrency limit — a third job waits while two are running", async () => {
+  it("respects the concurrency limit, a third job waits while two are running", async () => {
     setMaxConcurrentJobs(2);
     const gates = [deferred<void>(), deferred<void>(), deferred<void>()];
     let started = 0;
@@ -295,7 +295,7 @@ describe("job runner", () => {
     expect(getRunnerStats().running).toBe(0);
   });
 
-  it("startScheduler is idempotent — a second call returns the same stop function without double-subscribing", async () => {
+  it("startScheduler is idempotent, a second call returns the same stop function without double-subscribing", async () => {
     registerJobHandler("import", async () => {});
     const stop1 = startScheduler();
     const stop2 = startScheduler();

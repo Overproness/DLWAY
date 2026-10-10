@@ -16,7 +16,7 @@ import type { SavedModelGraph } from "../../../lib/pipelines/ml/trainingPlan";
 import type { BoundDataset } from "../../../components/studio/builder/tfCodeGenerator";
 import type { BuilderNodeData } from "../../../components/studio/builder/BuilderCanvas";
 
-/** CSV-backed fake engine that keeps text as text (numbers become numbers) — the split column is text. */
+/** CSV-backed fake engine that keeps text as text (numbers become numbers)(?:, |: |\. | - )the split column is text. */
 function makeFakeEngine(): EngineHandle {
   const tables = new Map<string, { headers: string[]; rows: (string | number)[][] }>();
   const cell = (s: string): string | number => (s !== "" && !Number.isNaN(Number(s)) ? Number(s) : s);
@@ -582,7 +582,7 @@ describe("multi-output models: train, evaluate and predict one output at a time"
     expect(first.ok).toBe(true);
     expect((worker.workers[0].runs[0] as { payload: { headIndex: number } }).payload.headIndex).toBe(0);
     const speciesEval = env.projectStore.getAsset(first.outputs.metrics.assetId!, "proj-1")!;
-    expect(speciesEval.name).toBe("iris-multi [species] — test evaluation");
+    expect(speciesEval.name).toBe("iris-multi [species]: test evaluation");
     expect(speciesEval.metadata).toMatchObject({ head: "species", targetColumn: "species" });
     expect((speciesEval.metadata.metrics as { kind: string; accuracy: number }).kind).toBe("classification");
     expect((speciesEval.metadata.metrics as { accuracy: number }).accuracy).toBe(1);
@@ -591,7 +591,7 @@ describe("multi-output models: train, evaluate and predict one output at a time"
     expect(second.ok).toBe(true);
     expect((worker.workers[1].runs[0] as { payload: { headIndex: number } }).payload.headIndex).toBe(1);
     const widthEval = env.projectStore.getAsset(second.outputs.metrics.assetId!, "proj-1")!;
-    expect(widthEval.name).toBe("iris-multi [width] — test evaluation");
+    expect(widthEval.name).toBe("iris-multi [width]: test evaluation");
     expect(widthEval.metadata).toMatchObject({ head: "width", targetColumn: "sepal_width", taskType: "regression" });
     expect((widthEval.metadata.metrics as { kind: string; mae: number }).kind).toBe("regression");
     expect((widthEval.metadata.metrics as { mae: number }).mae).toBe(0);
@@ -603,7 +603,7 @@ describe("multi-output models: train, evaluate and predict one output at a time"
     const runtimeServices = { engine: makeFakeEngine(), tfjsWorkerFactory: fakeWorkerFactory(multiPredictWorker()).factory };
     const unknown = await env.evaluateModelAdapter.execute(ctxFor({ projectId: "proj-1", partition: "test" as const, head: "height" }, { model: trained.outputs.model, data: partitions }, { runtimeServices }));
     expect(unknown.ok).toBe(false);
-    expect(unknown.reason).toBe('Model "iris-multi" has no output called "height" — its outputs are "species", "width".');
+    expect(unknown.reason).toBe('Model "iris-multi" has no output called "height", its outputs are "species", "width".');
 
     const graph = env.projectStore.upsertAsset({ type: "modelGraph", name: "Single", module: "modelBuilder", status: "ready", metadata: { graph: modelGraph } }, "proj-1")!;
     const single = await env.trainModelGraphAdapter.execute(
@@ -1057,7 +1057,7 @@ describe("image models with a number, or several outputs", () => {
     const asNumber = await env.evaluateModelAdapter.execute(ctxFor({ projectId: "proj-1", partition: "test" as const, head: "age" }, { model: trained.outputs.model, data: partitions }, { runtimeServices, nodeId: "eval-age" }));
     expect(asNumber.ok).toBe(true);
     const numberEval = env.projectStore.getAsset(asNumber.outputs.metrics.assetId!, "proj-1")!;
-    expect(numberEval.name).toBe("pets-net [age] — test evaluation");
+    expect(numberEval.name).toBe("pets-net [age]: test evaluation");
     expect((numberEval.metadata.metrics as { kind: string; rmse: number }).rmse).toBeCloseTo(1);
     // each request named the output it wanted, by position in the model
     const asked = worker.workers.map((w) => (w.runs[0] as { payload: { headIndex: number } }).payload.headIndex);

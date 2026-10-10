@@ -18,7 +18,7 @@ export const hdf5Format: FormatDescriptor = {
   capabilities: { preview: true, fullParse: true, streaming: false },
   securityNotes:
     "A file with exactly one 1D/2D dataset opens as a table; files with multiple or higher-dimensional " +
-    "datasets open as a tensor listing (name/dtype/shape) instead — there is no tree-browser yet.",
+    "datasets open as a tensor listing (name/dtype/shape) instead. There is no tree-browser yet.",
 };
 
 // Classic NetCDF-3 ("CDF\\x01" / "CDF\\x02"). NetCDF-4 files are HDF5 containers and
@@ -40,7 +40,7 @@ export const netcdfFormat: FormatDescriptor = {
   capabilities: { preview: true, fullParse: true, streaming: false },
   securityNotes:
     "A file with exactly one 1D/2D variable opens as a table; files with multiple or higher-dimensional " +
-    "variables open as a tensor listing (name/dtype/shape) instead — there is no tree-browser yet.",
+    "variables open as a tensor listing (name/dtype/shape) instead. There is no tree-browser yet.",
 };
 
 registerFormat(hdf5Format);

@@ -488,8 +488,8 @@ const CALLOUT_DEFAULT_ICON: Record<Exclude<HubTone, "magenta">, string> = {
   accent: "◈",
   neutral: "◦",
   success: "✓",
-  warn: "⚠",
-  danger: "⚠",
+  warn: "!",
+  danger: "!",
 };
 
 /** A tinted one-line finding with trailing actions — "14 files match no rule · Review · Exclude all". */

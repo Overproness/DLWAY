@@ -71,7 +71,7 @@ async function buildSource(env: Env) {
   const data = await seedDataset(env);
   const model = await env.browserModels.registerBrowserModel("proj-1", artifact("one"), { metadata: { targetColumn: "species", taskType: "classification", trainingRunId: "run-in-source" } });
   const graph = env.projectStore.upsertAsset({ type: "modelGraph", name: "Small net", status: "ready", module: "modelBuilder", inputs: [], metadata: { graph: { nodes: [{ id: "in" }], edges: [] }, note: "kept" } }, "proj-1")!;
-  const recipe = env.projectStore.upsertAsset({ type: "transformRecipe", name: "Clean — recipe", status: "ready", module: "dataHub", inputs: [], metadata: {} }, "proj-1")!;
+  const recipe = env.projectStore.upsertAsset({ type: "transformRecipe", name: "Clean, recipe", status: "ready", module: "dataHub", inputs: [], metadata: {} }, "proj-1")!;
   const definition = await env.revisionStore.saveDraft({
     projectId: "proj-1",
     name: "Iris flow",
@@ -120,7 +120,7 @@ describe("pipeline packages", () => {
     expect(plan.info.models.map((m) => m.name)).toEqual(["model-one"]);
     expect(plan.info.workflows.map((w) => [w.type, w.name])).toEqual([["modelGraph", "Small net"]]);
     // a recipe can't travel yet, and the package says so instead of silently dropping it
-    expect(plan.info.notIncluded).toEqual([{ name: "Clean — recipe", assetType: "recipe", reason: expect.stringContaining("steps are missing") }]);
+    expect(plan.info.notIncluded).toEqual([{ name: "Clean, recipe", assetType: "recipe", reason: expect.stringContaining("steps are missing") }]);
     expect(plan.file.contents).toBe("package");
     // ids of runs in the source project never leave with the model
     expect(JSON.stringify(plan.info.models[0].metadata)).not.toContain("run-in-source");
@@ -183,7 +183,7 @@ describe("pipeline packages", () => {
     // what could not travel is reported, and is still a missing asset the person can rebind
     expect(report.notIncluded.map((n) => n.assetType)).toEqual(["recipe"]);
     expect(report.missing.map((m) => m.step)).toEqual(["clean"]);
-    expect(report.notes.some((n) => n.includes("Clean — recipe"))).toBe(true);
+    expect(report.notes.some((n) => n.includes("Clean, recipe"))).toBe(true);
   });
 
   it("importing the same package twice reuses the identical model and copies the dataset again", async () => {
@@ -252,7 +252,7 @@ describe("pipeline packages", () => {
         fit: { partition: "train", rowsFitted: 10, sourceVersionId: main.first, prepFlowAssetId: graph.id },
         fittedAt: new Date(0).toISOString(),
       } as never,
-      { name: "Clean flow — fitted" },
+      { name: "Clean flow, fitted" },
     );
     const project = new FakeDirectory();
     await project.put("models/disk-net.json", JSON.stringify(artifact("disk")));
@@ -273,8 +273,8 @@ describe("pipeline packages", () => {
 
     const planned = await env.packer.planPackage("proj-1", (await env.revisionStore.getDefinition(definition.id))!);
     if (!planned.ok) throw new Error(planned.message);
-    expect(planned.plan.info.recipes.map((r) => r.name)).toEqual(["Join lookup — recipe"]);
-    expect(planned.plan.info.fitted.map((f) => f.name)).toEqual(["Clean flow — fitted"]);
+    expect(planned.plan.info.recipes.map((r) => r.name)).toEqual(["Join lookup, recipe"]);
+    expect(planned.plan.info.fitted.map((f) => f.name)).toEqual(["Clean flow, fitted"]);
     expect(planned.plan.info.models.map((m) => [m.name, m.origin])).toEqual([["disk-net", "disk"]]);
     expect(planned.plan.datasets.map((d) => d.name).sort()).toEqual(["iris", "lookup"]); // the join partner comes with the recipe
     expect(planned.plan.info.notIncluded).toEqual([]);
@@ -285,7 +285,7 @@ describe("pipeline packages", () => {
     const result = await env.unpacker.importPipelinePackage("proj-2", blob);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.report).toMatchObject({ recipes: ["Join lookup — recipe"], fitted: ["Clean flow — fitted"], models: ["model-disk"] });
+    expect(result.report).toMatchObject({ recipes: ["Join lookup, recipe"], fitted: ["Clean flow, fitted"], models: ["model-disk"] });
     expect(result.report.datasets.sort()).toEqual(["iris", "lookup"]);
     expect(result.report.missing).toEqual([]);
 

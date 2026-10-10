@@ -82,7 +82,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     name: "Hugging Face text classifier",
-    description: "Fine-tune a pretrained text model with a LoRA adapter — written as a script to run on a GPU machine or in Colab",
+    description: "Fine-tune a pretrained text model with a LoRA adapter, written as a script to run on a GPU machine or in Colab",
     category: "NLP",
     nodes: [
       n("hf_text", 400, 40),

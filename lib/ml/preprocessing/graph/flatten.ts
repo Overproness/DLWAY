@@ -36,7 +36,7 @@ export function flattenGraphToPipeline(graph: PreprocessingGraph, endNodeId: str
     const transform = getTransform(cursor.data.transformId);
     if (transform?.multiInput) {
       throw new Error(
-        `"${transform.name}" combines two datasets and can't be saved for Model Builder yet — remove it from this chain or materialize its output as a new dataset first.`,
+        `"${transform.name}" combines two datasets and can't be saved for Model Builder yet, remove it from this chain or materialize its output as a new dataset first.`,
       );
     }
     steps.unshift({

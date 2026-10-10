@@ -132,8 +132,8 @@ export function RunPipelineForm({ config, definitionId, update }: { config: RunP
             </option>
           ))}
         </select>
-        {loaded && choices.length === 0 && <p className="text-[11px] text-muted-foreground">No other pipeline has been published yet. Publish one first — a nested pipeline always runs a published version.</p>}
-        {chosen && !chosen.publishedRevisionId && <p className="text-[11px] text-destructive">&ldquo;{chosen.name}&rdquo; has no published version — publish it first.</p>}
+        {loaded && choices.length === 0 && <p className="text-[11px] text-muted-foreground">No other pipeline has been published yet. Publish one first, a nested pipeline always runs a published version.</p>}
+        {chosen && !chosen.publishedRevisionId && <p className="text-[11px] text-destructive">&ldquo;{chosen.name}&rdquo; has no published version, publish it first.</p>}
       </div>
 
       {revision && (revision.parameterSchema ?? []).length > 0 && (
@@ -158,7 +158,7 @@ export function RunPipelineForm({ config, definitionId, update }: { config: RunP
               update({ ...config, resultStepId: resultStepId || undefined, resultPort: resultPort || undefined });
             }}
           >
-            <option value="">Nothing — just run it</option>
+            <option value="">Nothing, just run it</option>
             {results.map((r) => (
               <option key={r.value} value={r.value}>
                 {r.label}

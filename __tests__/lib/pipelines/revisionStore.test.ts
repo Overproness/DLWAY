@@ -191,7 +191,7 @@ describe("description, tags and archiving", () => {
     expect(revisionStore.normalizeDescription("   ")).toBeUndefined();
   });
 
-  it("archives and unarchives without touching anything else — the draft, the schedule and the details stay", async () => {
+  it("archives and unarchives without touching anything else. The draft, the schedule and the details stay", async () => {
     const { revisionStore } = await freshStores();
     const created = await revisionStore.saveDraft(draft({ description: "keep me", tags: ["t"] }));
     await revisionStore.setTrigger(created.id, { kind: "interval", everyMinutes: 30, enabled: true });

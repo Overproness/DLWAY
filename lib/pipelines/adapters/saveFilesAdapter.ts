@@ -175,7 +175,7 @@ export const saveFilesAdapter: OperationAdapter<SaveFilesAdapterConfig> = {
         written.push(await writeFileInto(access.root, [...folder.segments, ...(item.subfolder ? [item.subfolder] : [])], item.name, item.data, config.onExisting));
       } catch (err) {
         const saved = written.length > 0 ? ` ${written.length} of ${items.length} file${items.length === 1 ? " was" : "s were"} saved before it stopped: ${written.map((w) => w.path).join(", ")}.` : "";
-        return fail(`Could not save "${item.name}" to the project folder — ${describeFolderError(err)}${saved}`, written.map((w) => w.path));
+        return fail(`Could not save "${item.name}" to the project folder: ${describeFolderError(err)}${saved}`, written.map((w) => w.path));
       }
     }
 

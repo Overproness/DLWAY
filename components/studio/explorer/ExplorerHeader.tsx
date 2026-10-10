@@ -56,9 +56,9 @@ function RuntimeMenu({ info, onConnectKernel, onOpenComputeSettings }: { info: R
     tfjs.gpuKind === "dedicated"
       ? { tone: "success" as const, text: "dedicated GPU" }
       : tfjs.gpuKind === "integrated"
-        ? { tone: "warn" as const, text: "integrated GPU — training is slower" }
+        ? { tone: "warn" as const, text: "integrated GPU, training is slower" }
         : tfjs.gpuKind === "software"
-          ? { tone: "danger" as const, text: "no hardware GPU — runs on the CPU" }
+          ? { tone: "danger" as const, text: "no hardware GPU, runs on the CPU" }
           : null;
   const row = (active: boolean, title: string, detail: ReactNode, status: RuntimeStatus) => (
     <div className="flex items-start gap-2.5 px-2 py-1.5">
@@ -99,7 +99,7 @@ function RuntimeMenu({ info, onConnectKernel, onOpenComputeSettings }: { info: R
           </>,
           tfjs.status,
         )}
-        {row(info.runner === "js", "JavaScript sandbox", "Other .js and .ts — a worker with no TF.js", "ready")}
+        {row(info.runner === "js", "JavaScript sandbox", "Other .js and .ts, a worker with no TF.js", "ready")}
         {row(info.runner === "python" || info.runner === "notebook", python.remote ? `Python · ${python.label}` : "Python · Pyodide", python.remote ? "The attached Jupyter kernel runs .py and .ipynb" : ".py and .ipynb, in this browser", python.status)}
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={onConnectKernel} className="gap-2 text-[12.5px]">

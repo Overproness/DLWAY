@@ -33,7 +33,7 @@ describe("previewTypeConversionJs", () => {
     expect(p).toEqual({ column: "x", targetType: "int64", totalNonNull: 3, cleanCount: 2, failCount: 1, unavailable: false });
   });
 
-  it("boolean: always succeeds (castType.ts's own semantics — no fail concept)", () => {
+  it("boolean: always succeeds (castType.ts's own semantics. No fail concept)", () => {
     const rows = [["true"], ["nonsense"], ["1"], [null]];
     const p = previewTypeConversionJs(["x"], rows as never, "x", "boolean");
     expect(p).toEqual({ column: "x", targetType: "boolean", totalNonNull: 3, cleanCount: 3, failCount: 0, unavailable: false });

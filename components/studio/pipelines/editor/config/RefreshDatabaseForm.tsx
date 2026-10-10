@@ -68,7 +68,7 @@ export function RefreshDatabaseForm({ config, update }: { config: RefreshDatabas
   return (
     <>
       <p className="text-xs text-muted-foreground">
-        Reads a table of one of your saved database connections each run and publishes it as the next version of a dataset — but only when its rows changed since the last successful run. The database password stays on DLWAY&rsquo;s
+        Reads a table of one of your saved database connections each run and publishes it as the next version of a dataset, but only when its rows changed since the last successful run. The database password stays on DLWAY&rsquo;s
         server.
       </p>
 
@@ -96,10 +96,10 @@ export function RefreshDatabaseForm({ config, update }: { config: RefreshDatabas
         {connections.error && <p className="text-[11px] text-destructive">{connections.error}</p>}
         {config.connectionId && connections.list && !connections.error && !connections.list.some((c) => c.id === config.connectionId) && (
           <p className="text-[11px] text-hub-warn">
-            {config.connectionName ? `“${config.connectionName}”` : "This connection"} isn&rsquo;t saved under your account — a pipeline that came from someone else points at their connection. Choose one of yours, or the step fails when it runs.
+            {config.connectionName ? `“${config.connectionName}”` : "This connection"} isn&rsquo;t saved under your account, a pipeline that came from someone else points at their connection. Choose one of yours, or the step fails when it runs.
           </p>
         )}
-        {connections.list && connections.list.length === 0 && !connections.error && <p className="text-[11px] text-muted-foreground">No connections saved yet — add one in Data Hub first.</p>}
+        {connections.list && connections.list.length === 0 && !connections.error && <p className="text-[11px] text-muted-foreground">No connections saved yet, add one in Data Hub first.</p>}
       </div>
 
       <div className="space-y-1">
@@ -216,7 +216,7 @@ export function RefreshDatabaseForm({ config, update }: { config: RefreshDatabas
             </div>
             <p className="text-[10px] text-muted-foreground">
               The first run reads the whole table. After that, each run asks the database only for rows whose column is at least the highest value the last <em>successful</em> run saw, less this much (minutes for a date or timestamp; the column&rsquo;s own units
-              for a number) — so rows that arrive late are still caught. A run that fails leaves the position where it was. Rows read again are the same rows: put <strong>Upsert rows</strong> after this step to merge them. The column must only ever grow
+              for a number), so rows that arrive late are still caught. A run that fails leaves the position where it was. Rows read again are the same rows: put <strong>Upsert rows</strong> after this step to merge them. The column must only ever grow
               (an updated-at, an id); rows where it is empty are only read when the whole table is, and deletions are never passed on. Postgres, MySQL, SQL Server and MongoDB only.
             </p>
           </div>
@@ -242,7 +242,7 @@ export function RefreshDatabaseForm({ config, update }: { config: RefreshDatabas
         <button type="button" className="rounded-md border border-border px-2 py-1 text-xs hover:bg-muted/50" onClick={() => update({ ...config, restartToken: (config.restartToken ?? 0) + 1 })}>
           Publish again on the next run, even if unchanged
         </button>
-        {(config.restartToken ?? 0) > 0 && <p className="text-[10px] text-muted-foreground">Requested — it takes effect on the next run.</p>}
+        {(config.restartToken ?? 0) > 0 && <p className="text-[10px] text-muted-foreground">Requested, it takes effect on the next run.</p>}
       </div>
 
       <OutputDatasetSection value={config.output} onChange={(output) => update({ ...config, output })} excludeDatasetIds={[]} defaultNameHint="<table name>" />

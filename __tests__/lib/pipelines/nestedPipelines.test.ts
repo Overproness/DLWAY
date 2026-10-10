@@ -285,7 +285,7 @@ describe("nested pipelines", () => {
     }
   });
 
-  it("won't run itself — directly, or through another pipeline", async () => {
+  it("won't run itself, directly, or through another pipeline", async () => {
     const { env, stop } = await setup();
     try {
       // A pipeline that runs itself: publish it, then republish with a step pointing at its own id.
@@ -324,7 +324,7 @@ describe("nested pipelines", () => {
     }
   });
 
-  it("does not hold a job slot while it waits — the nested run completes even with a single slot", async () => {
+  it("does not hold a job slot while it waits. The nested run completes even with a single slot", async () => {
     const { env, log, stop } = await setup();
     try {
       env.runner.setMaxConcurrentJobs(1);

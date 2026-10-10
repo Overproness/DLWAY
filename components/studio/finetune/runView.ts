@@ -51,7 +51,7 @@ export function viewFromAsset(asset: ProjectAsset, lookup?: (id: string) => Proj
   const rows = (m.rows ?? null) as RunView["rows"];
   return {
     key: asset.id,
-    title: asset.name.replace(/ — fine-tuning$/, "").replace(/^Fine-tune: /, ""),
+    title: asset.name.replace(/\s*[\u2014,:-]\s*fine-tuning$/, "").replace(/^Fine-tune: /, ""),
     status: asset.status === "failed" ? "failed" : m.stoppedByUser ? "stopped" : "done",
     method: m.method === "export-script" ? "export-script" : "continue",
     baseModelName: typeof m.baseModelName === "string" ? m.baseModelName : typeof m.baseModel === "string" ? m.baseModel : "",

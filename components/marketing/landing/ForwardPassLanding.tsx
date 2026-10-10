@@ -75,7 +75,7 @@ const CHAPTERS: Chapter[] = [
         </h1>
         <p className={LEDE}>
           A professional-grade ML workspace that lives in your browser. Write code, design architectures, train on GPU,
-          ship models &mdash; without ever touching infrastructure.
+          ship models, without ever touching infrastructure.
         </p>
         <div className="flex flex-wrap gap-3">
           <Link href="/studio" className={BTN_PRIMARY}>
@@ -95,14 +95,14 @@ const CHAPTERS: Chapter[] = [
     side: "left",
     content: (
       <>
-        <p className={EYEBROW}>01 &mdash; Ingest</p>
+        <p className={EYEBROW}>01: Ingest</p>
         <h2 className={H2}>
           Everything
           <br />
           starts as noise.
         </h2>
         <p className={COPY}>
-          Pull a dataset from anywhere and it lands in the same workspace &mdash; typed, profiled, and ready to inspect.
+          Pull a dataset from anywhere and it lands in the same workspace, typed, profiled, and ready to inspect.
           No loaders to write, no schemas to hand-roll.
         </p>
         <Chips items={["CSV", "Parquet", "JSONL", "Kaggle", "Hugging Face"]} />
@@ -115,7 +115,7 @@ const CHAPTERS: Chapter[] = [
     side: "right",
     content: (
       <>
-        <p className={EYEBROW}>02 &mdash; Prepare</p>
+        <p className={EYEBROW}>02: Prepare</p>
         <h2 className={H2}>
           Then you
           <br />
@@ -135,7 +135,7 @@ const CHAPTERS: Chapter[] = [
     side: "left",
     content: (
       <>
-        <p className={EYEBROW}>03 &mdash; Architect</p>
+        <p className={EYEBROW}>03: Architect</p>
         <h2 className={H2}>
           Build the
           <br />
@@ -157,7 +157,7 @@ const CHAPTERS: Chapter[] = [
     side: "right",
     content: (
       <>
-        <p className={EYEBROW}>04 &mdash; Train</p>
+        <p className={EYEBROW}>04: Train</p>
         <h2 className={H2}>
           Watch it
           <br />
@@ -177,7 +177,7 @@ const CHAPTERS: Chapter[] = [
     side: "left",
     content: (
       <>
-        <p className={EYEBROW}>05 &mdash; Deploy</p>
+        <p className={EYEBROW}>05: Deploy</p>
         <h2 className={H2}>
           Then send it
           <br />
@@ -185,7 +185,7 @@ const CHAPTERS: Chapter[] = [
         </h2>
         <p className={COPY}>
           One trained model, many destinations. Try it in the playground, then export a quantized artifact, a browser
-          bundle or a server wrapper &mdash; from the same run.
+          bundle or a server wrapper, from the same run.
         </p>
         <EndpointCard />
         <Chips items={["Playground", "Quantized model", "Browser bundle", "Server wrapper"]} />
@@ -509,7 +509,7 @@ export function ForwardPassLanding() {
             <em className="landing-brand-text not-italic">your way.</em>
           </h2>
           <p className={cn(LEDE, "mx-auto mb-[34px]")}>
-            Free to start. No credit card, nothing to install, no infrastructure to babysit.
+            Nothing to install and no infrastructure to babysit.
           </p>
           <div className="flex flex-wrap justify-center gap-3">
             <Link href="/studio" className={cn(BTN_PRIMARY, BTN_LG)}>

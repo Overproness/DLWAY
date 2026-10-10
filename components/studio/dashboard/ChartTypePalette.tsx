@@ -16,6 +16,14 @@ function ChartIcon({ iconName, disabled }: { iconName: string; disabled?: boolea
         <rect x="23" y="8" width="5" height="12" rx="1" fill={accent} fillOpacity="0.65"/>
       </svg>
     ),
+    "count-plot": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="3" y="4" width="6" height="16" rx="1" fill={accent}/>
+        <rect x="11" y="9" width="6" height="11" rx="1" fill={accent} fillOpacity="0.7"/>
+        <rect x="19" y="14" width="6" height="6" rx="1" fill={accent} fillOpacity="0.45"/>
+        <line x1="2" y1="21" x2="26" y2="21" stroke={color} strokeWidth="1"/>
+      </svg>
+    ),
     "bar": (
       <svg viewBox="0 0 28 22" fill="none">
         <rect x="2" y="2" width="14" height="4" rx="1" fill={accent}/>

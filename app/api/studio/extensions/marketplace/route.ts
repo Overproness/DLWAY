@@ -88,7 +88,7 @@ export async function GET(request: NextRequest) {
       kind: "marketplace",
       source: "vscode-marketplace",
       readme:
-        "Installed from the VS Code Marketplace. DLWΛY can manage this listing, but arbitrary VS Code extension code is not executed in the browser unless a compatible adapter exists.",
+        "Installed from the VS Code Marketplace. DLWAY can manage this listing, but arbitrary VS Code extension code is not executed in the browser unless a compatible adapter exists.",
       marketplaceUrl,
       downloadUrl: assetUrl(
         version,

@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { profileColumn, profileTable } from "../../lib/dataHub/eda";
 
-describe("lib/dataHub/eda.ts — DataHubCell widening (null/boolean)", () => {
+describe("lib/dataHub/eda.ts: DataHubCell widening (null/boolean)", () => {
   it("profileColumn treats a real null as missing, not a crash or a numeric zero", () => {
     const profile = profileColumn("amount", [9.99, null, 29.99]);
     expect(profile.kind).toBe("numeric");

@@ -40,7 +40,7 @@ export function ProjectLockOverlay() {
           <AlertDialogDescription>
             Only one tab can actively edit a project at a time, so changes made here and there
             can&apos;t silently overwrite each other. Working here instead will ask the other tab to
-            release it — it&apos;ll see this same choice.
+            release it. It&apos;ll see this same choice.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

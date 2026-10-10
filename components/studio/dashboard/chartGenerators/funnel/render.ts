@@ -59,7 +59,7 @@ stageG.append("path")
   })
   .attr("fill", COLORS[0])
   // one accent color, shaded darker as the funnel narrows (top = 100% opacity,
-  // last stage = ~50%) — reads as a single measure's progression, not N
+  // last stage = ~50%), reads as a single measure's progression, not N
   // unrelated categories each fighting for their own hue.
   .attr("opacity", (d, i) => ${op} * (1 - (i / Math.max(1, stages.length - 1)) * 0.45))
   .attr("stroke", "#0f1117").attr("stroke-width", 1.5);

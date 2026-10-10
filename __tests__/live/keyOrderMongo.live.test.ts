@@ -80,7 +80,7 @@ describe.skipIf(!URL_ENV)("MongoDB, for real: _id-ordered and incremental reads"
     expect(names).toEqual(expect.arrayContaining(["orders", "numbered", "named"]));
   });
 
-  it("reads 12,000 documents by _id (an ObjectId), each exactly once and in order — none lost to an id that reads like a number", async () => {
+  it("reads 12,000 documents by _id (an ObjectId), each exactly once and in order, none lost to an id that reads like a number", async () => {
     const records = await readAll("orders");
     const ids = records.map((r) => String(r._id));
     expect(ids).toHaveLength(12_000);
