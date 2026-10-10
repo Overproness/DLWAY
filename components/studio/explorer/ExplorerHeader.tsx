@@ -16,6 +16,7 @@ import { Dot, HubButton, Tag, type HubTone } from "../datahub/ui/hub";
 import { MOD_KEY } from "../builder/ui";
 import type { RunnerKind } from "./files";
 import type { StorageState } from "./FilesPanel";
+import { AppearanceMenu } from "./AppearancePicker";
 import { ExplorerMark } from "./ui";
 
 const PILL = "flex h-8 min-w-0 shrink items-center gap-2 rounded-[9px] border border-border bg-foreground/[0.03] px-2.5 text-left transition-colors hover:bg-foreground/[0.07]";
@@ -224,6 +225,7 @@ export function ExplorerHeader(props: ExplorerHeaderProps) {
       </span>
       {unsaved > 0 && <span className="hidden shrink-0 font-mono text-[10.5px] text-primary @3xl:inline">{unsaved} unsaved</span>}
       <span className="flex-1" />
+      <AppearanceMenu className={cn(PILL, "w-8 shrink-0 justify-center px-0")} />
       {props.datasetControl}
       <RuntimeMenu info={props.runtime} onConnectKernel={props.onConnectKernel} onOpenComputeSettings={props.onOpenComputeSettings} />
       {props.running ? (

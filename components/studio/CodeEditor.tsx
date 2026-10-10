@@ -60,6 +60,8 @@ import {
 import { PROJECT_REQUEST_EVENT, takeProjectRequest } from "@/lib/studio/projectRequests";
 import { PROJECT_FOLDER_MISSING_EVENT } from "@/lib/studio/folderWatch";
 import { NO_FOLDER_SUPPORT_EXPLANATION, canSaveToFolder } from "@/lib/studio/folderSupport";
+import { useExplorerAppearance } from "@/lib/studio/explorerAppearance";
+import { resolveExplorerTheme } from "@/lib/studio/explorerThemes";
 import { requestOpenView } from "@/lib/studioNavigation";
 import {
   type SavedSession,
@@ -79,7 +81,7 @@ import {
 import { confirmLeaveProject } from "@/lib/pipelines/runtime/projectSwitchGuard";
 import { deleteDiskHandle, getDiskHandle, putDiskHandle, type PermissionedDirectoryHandle } from "@/lib/idb/diskHandles";
 import { bumpCounter, logActivity } from "@/lib/account-store";
-import { applyExtensionEffects, getActiveEditorTheme } from "@/lib/extension-engine";
+import { applyExtensionEffects } from "@/lib/extension-engine";
 import { ensureGitStoreStarted, getGitState, subscribeGitState } from "@/lib/git-store";
 import type { GitStatusCode } from "@/lib/git-service";
 import { DatasetMenu } from "./builder/DatasetMenu";
@@ -112,7 +114,8 @@ import { hubDataSnippet, snippetLanguage } from "./explorer/snippets";
 import { bundleForWorker, needsTFJS } from "./explorer/bundle";
 import { PROMPT_LINE } from "./explorer/termLines";
 import { setCursorPosition, type PaneId } from "./explorer/editorStatus";
-import { defineDlwayThemes, editorThemeFor, quietMonacoCancellations } from "./explorer/monacoThemes";
+import { defineExplorerThemes, quietMonacoCancellations } from "./explorer/monacoThemes";
+import { ExplorerThemeRoot } from "./explorer/ExplorerLook";
 import { dockStatus, outputLines, type LastRun, type OutputEntry, type RunnerId } from "./explorer/run";
 import type { SearchMatch } from "./explorer/search";
 import { ExplorerHeader, runtimeSummary, type RuntimeInfo } from "./explorer/ExplorerHeader";
@@ -270,6 +273,7 @@ export function CodeEditorView({
   onOpenProjectsView,
 }: EditorProps) {
   const { resolvedTheme } = useTheme();
+  const appearance = useExplorerAppearance();
 
   // ── Project ─────────────────────────────────────────────────────────────────
   const [stored] = useState(readStoredSession);
@@ -361,7 +365,6 @@ export function CodeEditorView({
   const primaryEditorRef = useRef<Parameters<OnMount>[0] | null>(null);
   const splitEditorRef = useRef<Parameters<OnMount>[0] | null>(null);
   const markerListenerRef = useRef<{ dispose: () => void } | null>(null);
-  const [extensionTheme, setExtensionTheme] = useState<string | null>(() => getActiveEditorTheme());
 
   // ── Layout ──────────────────────────────────────────────────────────────────
   const [sideOpen, setSideOpen] = useState(() => readStored(SIDE_KEY, true, isBoolean));
@@ -1976,7 +1979,8 @@ export function CodeEditorView({
   };
 
   // ── Monaco ──────────────────────────────────────────────────────────────────
-  const monacoTheme = editorThemeFor(resolvedTheme, extensionTheme);
+  // The colour theme the person chose for the Explorer, or the Studio's own for its light or dark mode.
+  const monacoTheme = resolveExplorerTheme(appearance.theme, resolvedTheme).theme.id;
   const monacoOptions = useMemo(
     () => ({
       fontSize: editorSettings?.fontSize ?? 16,
@@ -2010,7 +2014,7 @@ export function CodeEditorView({
   );
 
   const beforeMount = useCallback<BeforeMount>((monaco) => {
-    defineDlwayThemes(monaco);
+    defineExplorerThemes(monaco);
     quietMonacoCancellations();
   }, []);
 
@@ -2268,8 +2272,6 @@ export function CodeEditorView({
         setOriginalContents({ ...contents });
         return;
       }
-      case "studio:extensionsChanged":
-        return setExtensionTheme(getActiveEditorTheme());
     }
   });
 
@@ -2296,7 +2298,6 @@ export function CodeEditorView({
       "studio:writeDataset",
       "studio:deleteDataset",
       "studio:autoSave",
-      "studio:extensionsChanged",
     ];
     const listeners = names.map((name) => [name, (event: Event) => void onStudioEvent(name, event)] as const);
     for (const [name, listener] of listeners) window.addEventListener(name, listener);
@@ -2617,7 +2618,7 @@ export function CodeEditorView({
   };
 
   return (
-    <div className="hub-surface relative flex h-full min-h-0 flex-1 flex-col overflow-hidden text-foreground">
+    <ExplorerThemeRoot className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden text-foreground">
       {hiddenInputs}
       <ExplorerHeader
         projectName={projectName}
@@ -2737,7 +2738,7 @@ export function CodeEditorView({
       </div>
 
       <RemoteRuntimeDialog open={runtimeDialogOpen} onOpenChange={setRuntimeDialogOpen} />
-    </div>
+    </ExplorerThemeRoot>
   );
 }
 

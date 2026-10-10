@@ -12,7 +12,8 @@ import { HubButton } from "../datahub/ui/hub";
 import { MicroLabel } from "../builder/ui";
 import { baseName, parentPath } from "./files";
 import { groupMatches, replaceInFiles, searchFiles, type SearchMatch, type SearchOptions } from "./search";
-import { FileBadge, QuietIconButton } from "./ui";
+import { FileIcon } from "./FileIcon";
+import { QuietIconButton } from "./ui";
 
 interface SearchPanelProps {
   files: Record<string, string>;
@@ -176,7 +177,7 @@ export const SearchPanel = memo(function SearchPanel({ files, visible, onOpenMat
                   className="flex min-w-0 flex-1 items-center gap-1.5 pl-1.5 text-left"
                 >
                   <ChevronRight aria-hidden className={cn("h-3 w-3 shrink-0 text-muted-foreground transition-transform", !isCollapsed && "rotate-90")} />
-                  <FileBadge path={fileName} size={16} />
+                  <FileIcon path={fileName} />
                   <span className="truncate text-[12.5px] text-foreground/90">{baseName(fileName)}</span>
                   {folder && <span className="truncate font-mono text-[10.5px] text-muted-foreground/70">{folder}</span>}
                 </button>

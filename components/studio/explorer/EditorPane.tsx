@@ -10,7 +10,8 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
 import { cn } from "@/lib/utils";
 import { baseName, displayLanguage } from "./files";
 import { useCursorPosition, type PaneId } from "./editorStatus";
-import { FileBadge, QuietIconButton } from "./ui";
+import { FileIcon } from "./FileIcon";
+import { QuietIconButton } from "./ui";
 
 export interface TabActions {
   select: (path: string) => void;
@@ -122,7 +123,7 @@ export const EditorPane = memo(function EditorPane(props: EditorPaneProps) {
                     )}
                   >
                     {active && <span aria-hidden className={cn("absolute inset-x-0 bottom-0 h-[2px]", props.focused || !props.split ? "hub-gradient" : "bg-foreground/20")} />}
-                    <FileBadge path={tab} size={16} />
+                    <FileIcon path={tab} />
                     <span className="truncate">{baseName(tab)}</span>
                     {folder && <span className="truncate font-mono text-[10px] text-muted-foreground/70">{folder}</span>}
                     <button

@@ -66,6 +66,7 @@ import { PrivacyCard } from "./PrivacyCard";
 import { RemoteComputeCard } from "./RemoteComputeCard";
 import { SourceControlSettingsCard } from "./SourceControlSettingsCard";
 import { ThemeCard } from "./ThemeCard";
+import { ExplorerAppearanceCard } from "./ExplorerAppearanceCard";
 
 interface Section {
   id: string;
@@ -90,7 +91,7 @@ const GROUPS: { label: string; sections: Section[] }[] = [
   {
     label: "Workspace",
     sections: [
-      { id: "appearance", label: "Appearance", icon: Palette, summary: "Light, dark, or whatever your system is set to." },
+      { id: "appearance", label: "Appearance", icon: Palette, summary: "The Studio's light or dark mode, and the Explorer's colour theme and file icons." },
       { id: "editor", label: "Editor", icon: Code2, summary: "How the code editor looks, wraps, formats and completes." },
       { id: "shortcuts", label: "Keyboard shortcuts", icon: Keyboard, summary: "Rebind any Studio shortcut, or put the defaults back." },
       { id: "data", label: "Data and pipelines", icon: Database, summary: "Automatic analysis in Data Hub, and how pipeline runs are kept and retried." },
@@ -324,7 +325,12 @@ export function SettingsView({
       case "connections":
         return <ConnectedAccountsSection account={account!} />;
       case "appearance":
-        return <ThemeCard theme={theme} onSetTheme={setTheme} />;
+        return (
+          <>
+            <ThemeCard theme={theme} onSetTheme={setTheme} />
+            <ExplorerAppearanceCard />
+          </>
+        );
       case "editor":
         return (
           <>

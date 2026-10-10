@@ -9,7 +9,8 @@ import { ExternalLink, Loader2, X } from "lucide-react";
 import type { GitStatusCode } from "@/lib/git-service";
 import { Segmented, HubButton } from "../datahub/ui/hub";
 import { baseName, monacoLanguage, parentPath } from "./files";
-import { FileBadge, GitLetter, GIT_LABEL, QuietIconButton } from "./ui";
+import { FileIcon } from "./FileIcon";
+import { GitLetter, GIT_LABEL, QuietIconButton } from "./ui";
 
 export interface DiffState {
   path: string;
@@ -53,7 +54,7 @@ export function DiffPane({
     <section aria-label={`Changes in ${diff.path}`} className="flex h-full min-h-0 flex-col bg-background">
       <div className="flex h-[38px] shrink-0 items-center gap-2 border-b border-border/70 bg-card/40 px-3">
         <GitLetter status={diff.status} />
-        <FileBadge path={diff.path} size={16} />
+        <FileIcon path={diff.path} />
         <span className="truncate text-[12.5px] font-medium text-foreground">{baseName(diff.path)}</span>
         {folder && <span className="truncate font-mono text-[10.5px] text-muted-foreground">{folder}</span>}
         <span className="hidden shrink-0 font-mono text-[10.5px] text-muted-foreground sm:inline">
