@@ -141,7 +141,6 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
   const turnStartIndicesRef = useRef<number[]>([]);
   const todosRef = useRef<TodoItem[]>([]);
   const sessionAllowlistRef = useRef<Set<string>>(new Set());
-  const aiSessionIdRef = useRef(newId());
   const abortControllerRef = useRef<AbortController | null>(null);
   const checkpointsRef = useRef<Map<string, TurnCheckpoint>>(new Map());
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -219,7 +218,6 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
     todosRef.current = [];
     setTodos([]);
     checkpointsRef.current.clear();
-    aiSessionIdRef.current = newId();
     setCreatedAt(Date.now());
   }, []);
 
@@ -363,7 +361,6 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
         model,
         apiKey: settings.apiKey,
         maxTokens: settings.maxTokens || 8192,
-        aiSessionId: aiSessionIdRef.current,
         ...providerRoute(settings),
         makeChildContext,
         systemPromptParams: { projectName: workspace.projectName, files: workspace.files, activeFile },
@@ -500,7 +497,6 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
           },
           callbacks,
           signal: abortController.signal,
-          aiSessionId: aiSessionIdRef.current,
           ...providerRoute(settings),
         });
 
@@ -517,7 +513,6 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
               apiKey: settings.apiKey,
               maxTokens: settings.maxTokens || 8192,
               ...providerRoute(settings),
-              aiSessionId: aiSessionIdRef.current,
               signal: abortController.signal,
             });
             apiMessagesRef.current = compacted.messages;
