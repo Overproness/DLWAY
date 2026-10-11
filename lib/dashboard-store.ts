@@ -157,6 +157,36 @@ export function saveDashboardDocument(doc: DashboardDocument, projectId?: string
   void writeDashboardToDisk(id).catch(() => { /* The durable browser asset remains available. Research publication reports folder failures. */ });
 }
 
+/** The dashboard's autosave: a save that waits out `delayMs` after the last edit, and can be made early.
+ *
+ *  Leaving the dashboard (switching project, closing the Studio) must not drop an edit that is still
+ *  waiting out its delay, so `flush` writes it now — to the project it was made in, which may no longer
+ *  be the open one. `save` is injectable for tests. */
+export function createDashboardSaver(delayMs = 800, save: (document: DashboardDocument, projectId: string) => void = saveDashboardDocument) {
+  let pending: { document: DashboardDocument; projectId: string } | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const flush = () => {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+    const waiting = pending;
+    pending = null;
+    if (waiting) save(waiting.document, waiting.projectId);
+  };
+  return {
+    /** The latest edit replaces any earlier one still waiting. */
+    schedule(document: DashboardDocument, projectId: string) {
+      pending = { document, projectId };
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(flush, delayMs);
+    },
+    flush,
+    /** Whether an edit is waiting to be saved. */
+    get waiting() {
+      return pending !== null;
+    },
+  };
+}
+
 // ── Dataset version pins ─────────────────────────────────────────────────────────────────────────
 // A dashboard normally draws each dataset's newest version. A pin keeps it on one version: "pinned to
 // v5" means a later version (an upload, a transform, another pipeline) doesn't change what the

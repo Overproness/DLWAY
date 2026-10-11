@@ -6,12 +6,14 @@
 // runtime trains, and turning a paged dataset into a sample small enough to train on. The
 // workspace itself is builder/BuilderCanvas.tsx.
 
-import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { BuilderCanvas, type CursorSource, type SharedDataset as BuilderSharedDataset } from "./builder/BuilderCanvas";
-import { DatasetMenu, RuntimeMenu } from "./builder/DatasetMenu";
+import { DatasetMenu, RuntimeMenu, VersionMenu } from "./builder/DatasetMenu";
 import { RemoteRuntimeDialog } from "./runtime/RemoteRuntimeDialog";
 import { openCursorForSource } from "@/lib/dataHub/cursor";
+import { listDatasetVersions, readDatasetVersionSource, type DatasetVersionChoice } from "@/lib/dataHub/versionSource";
+import { toBuilderDataset, type VersionInfo } from "@/lib/ml/builderDataset";
 import type { DataHubCell, DataSource, DataRegistry } from "@/lib/dataHub/types";
 import { getActiveProjectId, getAsset, setActiveAsset, subscribeProject, upsertAsset } from "@/lib/project-store";
 import { useRemoteRuntimeStore } from "@/lib/runtime/remoteRuntimeStore";
@@ -21,41 +23,20 @@ import { requestOpenView } from "@/lib/studioNavigation";
 // training without pulling an arbitrarily large file fully into memory.
 const MATERIALIZE_SAMPLE_ROWS = 5000;
 
-function toBuilderDataset(source: Extract<DataSource, { access: "inline" }>): BuilderSharedDataset {
-  const normalize = (value: DataHubCell): string | number => {
-    if (value === null) return "";
-    if (typeof value === "boolean") return String(value);
-    return value;
-  };
-  return {
-    name: source.name,
-    headers: source.headers,
-    rows: source.rows.map((row) => row.map(normalize)),
-    records: source.records.map((record) => Object.fromEntries(
-      Object.entries(record).map(([key, value]) => [key, normalize(value)]),
-    )),
-    queryBacked: source.queryBacked,
-    databaseToken: source.databaseToken,
-    serverDatasetId: source.serverDatasetId,
-    modelMeta: source.modelMeta,
-    mlSchema: source.mlSchema,
-  };
-}
-
 /** The canvas dataset for a source, or null for one that cannot be trained on as it is.
  *
  *  The Studio rebuilds its source objects on every project change — a graph autosave is one — but a
  *  dataset that has not changed keeps its row array. So the rows, not the source object, decide
  *  whether the conversion (a walk over every cell) is redone, and the canvas, which regenerates
  *  code whenever its dataset changes, is handed a new one only when there is one. */
-function useBuilderDataset(source: DataSource | null | undefined): BuilderSharedDataset | null {
+function useBuilderDataset(source: DataSource | null | undefined, version?: VersionInfo): BuilderSharedDataset | null {
   const inline = source?.access === "inline" ? source : null;
   const shape = JSON.stringify([inline?.headers ?? null, inline?.modelMeta ?? null, inline?.mlSchema ?? null]);
   return useMemo(
-    () => (inline ? toBuilderDataset(inline) : null),
+    () => (inline ? toBuilderDataset(inline, version) : null),
     // `inline` itself is a new object on every project change; what it holds is listed instead.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [inline?.id, inline?.name, inline?.rows, inline?.queryBacked, inline?.databaseToken, inline?.serverDatasetId, shape],
+    [inline?.id, inline?.versionId, inline?.name, inline?.rows, inline?.queryBacked, inline?.databaseToken, inline?.serverDatasetId, shape, version?.number, version?.current],
   );
 }
 
@@ -89,15 +70,69 @@ export function ModelBuilderView({
   const [unboundIn, setUnboundIn] = useState<string | null>(null);
   const unbound = unboundIn !== null && unboundIn === projectId;
 
-  // Active source from registry, falling back to prop if needed
-  const activeSource = unbound ? null : (dataRegistry.sources.find((s) => s.id === dataRegistry.activeId) ?? null);
+  // The dataset the Studio has chosen, at the version the Studio sees (its current one).
+  const registrySource = unbound ? null : (dataRegistry.sources.find((s) => s.id === dataRegistry.activeId) ?? null);
+
+  // ── Which version to train on ───────────────────────────────────────────────
+  // Training reads the chosen dataset at the version picked here, the current one unless another is
+  // chosen. The choice is this view's own: it never changes the dataset or what the rest of the Studio reads.
+  const [pick, setPick] = useState<{ projectId: string; datasetId: string; versionId: string } | null>(null);
+  const [listed, setListed] = useState<{ key: string; list: DatasetVersionChoice[] }>({ key: "", list: [] });
+  const listKey = projectId && registrySource ? `${projectId}|${registrySource.id}|${registrySource.versionId ?? ""}` : "";
+  useEffect(() => {
+    if (!projectId || !registrySource) return;
+    let cancelled = false;
+    void listDatasetVersions(projectId, registrySource.id)
+      .then((list) => !cancelled && setListed({ key: listKey, list }))
+      .catch(() => !cancelled && setListed({ key: listKey, list: [] }));
+    return () => {
+      cancelled = true;
+    };
+    // Read again when the dataset gains a version (its current one changes), not on every project change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listKey]);
+  const versionChoices = useMemo(() => (listed.key === listKey ? listed.list : []), [listed, listKey]);
+
+  const wanted = pick && pick.projectId === projectId && registrySource && pick.datasetId === registrySource.id && pick.versionId !== registrySource.versionId ? pick : null;
+  const wantedKey = wanted ? `${wanted.projectId}|${wanted.datasetId}|${wanted.versionId}` : "";
+  const [read, setRead] = useState<{ key: string; source: DataSource | null } | null>(null);
+  useEffect(() => {
+    if (!wanted) return;
+    let cancelled = false;
+    void readDatasetVersionSource(wanted.projectId, wanted.datasetId, wanted.versionId)
+      .then((source) => !cancelled && setRead({ key: wantedKey, source }))
+      .catch(() => !cancelled && setRead({ key: wantedKey, source: null }));
+    return () => {
+      cancelled = true;
+    };
+    // `wanted` is a new object each render; its key says whether it is a different choice.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantedKey]);
+  const readNow = wanted && read && read.key === wantedKey ? read : null;
+  const versionLoading = !!wanted && !readNow;
+  const versionUnreadable = !!wanted && !!readNow && readNow.source === null;
+  const activeSource = wanted ? (readNow?.source ?? null) : registrySource;
+
+  const versionInfo = useMemo<VersionInfo>(
+    () => ({ number: versionChoices.find((choice) => choice.id === activeSource?.versionId)?.versionNumber, current: versionChoices.find((choice) => choice.current)?.versionNumber }),
+    [activeSource?.versionId, versionChoices],
+  );
 
   // The canvas takes a dataset whose rows are resolved up front.
-  const canvasDataset = useBuilderDataset(activeSource);
+  const canvasDataset = useBuilderDataset(activeSource, versionInfo);
   const fallbackDataset = useBuilderDataset(unbound ? null : sharedDataset);
+
+  const handleVersionChange = useCallback(
+    (versionId: string) => {
+      if (!projectId || !registrySource) return;
+      setPick(versionId === registrySource.versionId ? null : { projectId, datasetId: registrySource.id, versionId });
+    },
+    [projectId, registrySource],
+  );
 
   const handleDatasetChange = useCallback(
     (id: string | null) => {
+      setPick(null);
       if (id === null) {
         setUnboundIn(getActiveProjectId());
         return;
@@ -199,12 +234,21 @@ export function ModelBuilderView({
         remoteRuntimeStatus={remoteStatus}
         cursorSource={cursorSource}
         datasetControl={
-          <DatasetMenu
-            sources={dataRegistry.sources}
-            activeId={activeSource?.id ?? null}
-            onChange={handleDatasetChange}
-            onOpenDataHub={() => requestOpenView({ view: "data" })}
-          />
+          <>
+            <DatasetMenu
+              sources={dataRegistry.sources}
+              activeId={registrySource?.id ?? null}
+              onChange={handleDatasetChange}
+              onOpenDataHub={() => requestOpenView({ view: "data" })}
+            />
+            <VersionMenu
+              choices={versionChoices}
+              selectedId={wanted ? wanted.versionId : (registrySource?.versionId ?? null)}
+              loading={versionLoading}
+              unreadable={versionUnreadable}
+              onChange={handleVersionChange}
+            />
+          </>
         }
         runtimeControl={
           <RuntimeMenu

@@ -72,7 +72,7 @@ import { computeResultsForDataset } from "@/lib/pipelines/report/chartResults";
 import { FiltersShelf } from "./dashboard/FiltersShelf";
 import { BookmarksPanel } from "./dashboard/BookmarksPanel";
 import { StoryPanel } from "./dashboard/StoryPanel";
-import { loadDashboardDocument, saveDashboardDocument, publishDashboardDraft, clearDashboardDraft, DASHBOARD_EXTERNAL, type DashboardDocument } from "@/lib/dashboard-store";
+import { loadDashboardDocument, createDashboardSaver, publishDashboardDraft, clearDashboardDraft, DASHBOARD_EXTERNAL, type DashboardDocument } from "@/lib/dashboard-store";
 import { getActiveProjectId } from '@/lib/project-store';
 import { PipelineRefreshBanner } from "@/components/studio/dashboard/PipelineRefreshBanner";
 import { DashboardDataVersions } from "@/components/studio/dashboard/DashboardDataVersions";
@@ -759,6 +759,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     return () => { window.removeEventListener(DASHBOARD_EXTERNAL, handle); clearDashboardDraft(projectId); };
   }, []);
   const skipNextAutosaveRef = useRef(true);
+  const saverRef = useRef(createDashboardSaver());
   useEffect(() => {
     if (skipNextAutosaveRef.current) {
       // Skip the save that would otherwise fire immediately on mount, before
@@ -780,9 +781,14 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         fieldTypeOverrides,
       };
     publishDashboardDraft(projectId, document);
-    const timer = setTimeout(() => { saveDashboardDocument(document, projectId); }, 800);
-    return () => clearTimeout(timer);
+    saverRef.current.schedule(document, projectId);
   }, [pages, activePageId, globalFilters, bookmarks, stories, parameters, calculatedFields, fieldTypeOverrides]);
+  // Switching project (or leaving the Studio) removes the dashboard before an edit made just now has been
+  // saved. Write it then, to the project it was made in, instead of dropping it.
+  useEffect(() => {
+    const saver = saverRef.current;
+    return () => saver.flush();
+  }, []);
 
   // ── Multi-dataset cache ──────────────────────────────────────────────────────
   const [datasetCache, setDatasetCache] = useState<

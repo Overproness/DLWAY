@@ -12,7 +12,8 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { useReactFlow } from "@xyflow/react";
 import { toast } from "sonner";
-import { createAssetId, getActiveProject, setActiveAsset, subscribeProject, upsertAsset, type ProjectAsset, type StudioProject } from "@/lib/project-store";
+import { activeGraphIsPinned, saveModelGraph } from "@/lib/ml/modelDesigns";
+import { getActiveProject, peekProject, subscribeProject, upsertAsset, type ProjectAsset, type StudioProject } from "@/lib/project-store";
 import { OPEN_VIEW_EVENT, consumeOpenViewRequest, peekOpenViewRequest } from "@/lib/studioNavigation";
 import { applyFileChanges } from "@/lib/workspace-store";
 import { EMPTY_GRAPH, editorReducer, initialEditorState, type AddItem } from "./editorState";
@@ -40,10 +41,7 @@ export type Generated =
 
 // ─── What the project has stored ────────────────────────────────────────────
 
-function isPinned(project: StudioProject | null): boolean {
-  const id = project?.active.modelGraphId;
-  return !!id && project?.assets[id]?.metadata.researchAuthority === "code";
-}
+const isPinned = activeGraphIsPinned;
 
 const readPinned = () => isPinned(getActiveProject());
 
@@ -171,25 +169,6 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
     return () => observer.disconnect();
   }, [canvas, fitView]);
 
-  useEffect(
-    () =>
-      subscribeProject((project) => {
-        // Every change to the project arrives here; only a different active graph matters.
-        if (saving.current || keyOf(project) === adoptedKey.current) return;
-        const stored = readStored(project);
-        // An active asset with no graph in it yet is left alone until it has one.
-        if (stored.assetId && !stored.valid) return;
-        adoptedKey.current = stored.key;
-        assetIdRef.current = stored.assetId;
-        savedRef.current = { graph: stored.graph, training: stored.training, gridSnap: stored.gridSnap };
-        dispatch({ type: "reset", graph: stored.graph, fit: !stored.viewport });
-        setTrainingState(stored.training);
-        setGridSnap(stored.gridSnap);
-        setSavedAt(stored.savedAt);
-        if (stored.viewport) void setViewport(stored.viewport, { duration: 0 });
-      }),
-    [setViewport],
-  );
 
   // The request is cleared once this view has mounted, and answered as it arrives while it is open.
   useEffect(() => {
@@ -207,30 +186,10 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
   const persist = useCallback((): ProjectAsset | null => {
     const project = getActiveProject();
     if (!project || isPinned(project)) return null;
-    const datasetId = project.active.datasetId;
-    const viewport = getViewport();
-    const id = assetIdRef.current ?? project.active.modelGraphId ?? createAssetId("modelGraph");
     saving.current = true;
     try {
-      const asset = upsertAsset({
-        id,
-        type: "modelGraph",
-        name: training.modelName.trim() || "Untitled model graph",
-        status: "ready",
-        module: "modelBuilder",
-        inputs: datasetId ? [datasetId] : [],
-        metadata: {
-          graph: {
-            nodes: graph.nodes,
-            connections: graph.connections,
-            viewport: { pan: { x: viewport.x, y: viewport.y }, zoom: viewport.zoom, gridSnap },
-            training,
-            datasetId,
-          } satisfies PersistedModelGraph,
-        },
-      });
+      const asset = saveModelGraph(project.id, assetIdRef.current, { graph, training, gridSnap, viewport: getViewport() }, { activate: true });
       if (!asset) return null;
-      if (project.active.modelGraphId !== asset.id) setActiveAsset("modelGraphId", asset.id);
       adoptedKey.current = `${project.id}|${asset.id}`;
       assetIdRef.current = asset.id;
       savedRef.current = { graph, training, gridSnap };
@@ -240,6 +199,54 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
       saving.current = false;
     }
   }, [getViewport, graph, gridSnap, training]);
+
+  // What is on the canvas, for a save that has to happen from an event rather than from a render.
+  const latestRef = useRef({ graph, training, gridSnap });
+  useEffect(() => {
+    latestRef.current = { graph, training, gridSnap };
+  });
+  /** Saves the graph on the canvas into the project and model it came from, if it has edits not yet saved.
+   *  Called as another graph or project is about to take the canvas. */
+  const flushLeaving = useCallback(() => {
+    const latest = latestRef.current;
+    const saved = savedRef.current;
+    if (saved.graph === latest.graph && saved.training === latest.training && saved.gridSnap === latest.gridSnap) return;
+    if (latest.graph.nodes.length === 0 && !assetIdRef.current) return;
+    const [leavingProject] = adoptedKey.current.split("|");
+    if (!leavingProject) return;
+    saving.current = true;
+    try {
+      // Another project's open graph is its own business; a new graph in a project with none becomes that project's.
+      const left = peekProject(leavingProject);
+      const asset = saveModelGraph(leavingProject, assetIdRef.current, { ...latest, viewport: getViewport() }, { activate: !left?.active.modelGraphId });
+      if (asset) savedRef.current = latest;
+    } finally {
+      saving.current = false;
+    }
+  }, [getViewport]);
+
+  useEffect(
+    () =>
+      subscribeProject((project) => {
+        // Every change to the project arrives here; only a different active graph matters.
+        if (saving.current || keyOf(project) === adoptedKey.current) return;
+        // Edits the autosave timer has not written yet belong to the graph being left. Write them to it,
+        // in the project it is in, before another graph takes the canvas.
+        flushLeaving();
+        const stored = readStored(project);
+        // An active asset with no graph in it yet is left alone until it has one.
+        if (stored.assetId && !stored.valid) return;
+        adoptedKey.current = stored.key;
+        assetIdRef.current = stored.assetId;
+        savedRef.current = { graph: stored.graph, training: stored.training, gridSnap: stored.gridSnap };
+        dispatch({ type: "reset", graph: stored.graph, fit: !stored.viewport });
+        setTrainingState(stored.training);
+        setGridSnap(stored.gridSnap);
+        setSavedAt(stored.savedAt);
+        if (stored.viewport) void setViewport(stored.viewport, { duration: 0 });
+      }),
+    [flushLeaving, setViewport],
+  );
 
   // Autosave. An emptied canvas is saved too once the graph has an asset, so clearing it sticks.
   useEffect(() => {
@@ -314,7 +321,8 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
   /** The training code for the graph as it is now, for the chosen runtime. The generators refuse
    *  some graphs (a branch with no single input, a layer with no faithful mapping); that refusal
    *  is returned, not thrown. */
-  const generate = useCallback((): Generated => {
+  const generate = useCallback((overrides?: { modelName?: string }): Generated => {
+    const options = overrides?.modelName ? { ...codegenOptions, modelName: overrides.modelName } : codegenOptions;
     try {
       if (hubScript) {
         return hubScript.ok
@@ -322,10 +330,10 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
           : { ok: false, error: hubScript.error };
       }
       if (runtimeTarget === "remote") {
-        const python = generatePythonModelCode(graph.nodes, graph.connections, dataset, codegenOptions);
+        const python = generatePythonModelCode(graph.nodes, graph.connections, dataset, options);
         return { ok: true, code: python.code, filename: python.filename, requirements: python.requirements, requirementsFilename: python.requirementsFilename };
       }
-      return { ok: true, code: generateTFJSCode(graph.nodes, graph.connections, dataset, codegenOptions), filename: "generated_model.js", requirements: null, requirementsFilename: null };
+      return { ok: true, code: generateTFJSCode(graph.nodes, graph.connections, dataset, options), filename: "generated_model.js", requirements: null, requirementsFilename: null };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
