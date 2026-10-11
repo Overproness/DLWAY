@@ -21,6 +21,12 @@ export interface Connection {
 
 export interface SharedDataset {
   name: string;
+  /** The Data Hub dataset these rows are from, and which version of it. A run records both, so a model says what it was trained on. */
+  datasetId?: string;
+  versionId?: string;
+  versionNumber?: number;
+  /** The number of the dataset's current version (the one the rest of the Studio sees), so a run on any other can be named for it (lib/ml/runContext.ts, modelNameForVersion). */
+  currentVersionNumber?: number;
   headers: string[];
   rows: (string | number)[][];
   records: Record<string, string | number>[];

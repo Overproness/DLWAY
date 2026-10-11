@@ -10,11 +10,13 @@
 // The run shown is the Studio runner's (lib/studio/runConsole.ts) — the same output the Code
 // editor's terminal has — so it is here whether training was started from this view or not.
 
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { AlertTriangle, Check, ChevronDown, ChevronUp, ExternalLink, Loader2, Lock, Play, Square } from "lucide-react";
 import { useKeptModel, type KeptModel } from "@/lib/ml/modelSaving";
+import { getActiveProjectId, subscribeProject } from "@/lib/project-store";
 import { recordScriptExport } from "@/lib/fineTune/records";
 import { epochsFromLog, type RunEpoch } from "@/lib/studio/runConsole";
+import { useTrainingQueue } from "@/lib/studio/trainingQueue";
 import { ScriptGenPanel } from "../finetune/ScriptGenPanel";
 import { requestOpenView } from "@/lib/studioNavigation";
 import { cn } from "@/lib/utils";
@@ -28,14 +30,16 @@ import type { MemoryEstimate } from "./memoryEstimate";
 import { formatShape, isAnnotation, nodeTitle } from "./nodeMeta";
 import type { ModelEstimate } from "./resourceEstimator";
 import type { WarmStartPlan } from "./startingWeights";
-import { RunChart, formatMetric, type ChartSeries } from "./RunChart";
+import { formatMetric } from "./RunChart";
+import { ChartPane, seriesOf } from "./RunCharts";
+import { RunsPane } from "./RunsPane";
 import type { BuilderNodeData, RuntimeTarget } from "./types";
 import { LayerBadge, MicroLabel } from "./ui";
 import type { Generated, HubSummary } from "./useBuilderGraph";
 import type { TrainingRun } from "./useTrainingRun";
 import type { GraphProblem } from "./validation";
 
-export type DockTab = "run" | "resources" | "problems" | "code";
+export type DockTab = "run" | "runs" | "resources" | "problems" | "code";
 
 export interface DockState {
   open: boolean;
@@ -77,32 +81,6 @@ interface DockProps {
 }
 
 // ─── Run ────────────────────────────────────────────────────────────────────
-
-function seriesOf(epochs: RunEpoch[], train: "loss" | "accuracy", validation: "valLoss" | "valAccuracy"): ChartSeries[] {
-  const points = (key: "loss" | "accuracy" | "valLoss" | "valAccuracy") =>
-    epochs.flatMap((epoch) => (epoch[key] === undefined ? [] : [{ epoch: epoch.epoch, value: epoch[key] }])).sort((a, b) => a.epoch - b.epoch);
-  return [
-    { key: "train", points: points(train) },
-    { key: "validation", points: points(validation) },
-  ];
-}
-
-function ChartPane({ title, series, height }: { title: string; series: ChartSeries[]; height: number }) {
-  const lead = series.find((entry) => entry.points.length > 0)?.points ?? [];
-  return (
-    <section aria-label={title} className="min-w-[250px] flex-1 px-4 py-3">
-      <div className="mb-1.5 flex items-baseline justify-between gap-3">
-        <MicroLabel>{title}</MicroLabel>
-        {lead.length > 0 && (
-          <span className="font-mono text-[11px] tabular-nums text-foreground/85" title="First and latest training value">
-            {formatMetric(lead[0].value)} <span className="text-muted-foreground">→</span> {formatMetric(lead[lead.length - 1].value)}
-          </span>
-        )}
-      </div>
-      <RunChart metric={title.toLowerCase()} series={series} height={height} />
-    </section>
-  );
-}
 
 /** The run's flat numeric results, when it reported some that are not per-epoch (a classical model). */
 function resultFigures(result: Record<string, unknown> | null): [string, number][] {
@@ -474,8 +452,12 @@ export function Dock(props: DockProps) {
 
   const errors = problems.filter((problem) => problem.severity === "error").length;
   const warnings = problems.length - errors;
+  // Runs asked for and not yet finished, in this project: the Runs tab says so without being opened.
+  const openProjectId = useSyncExternalStore(subscribeProject, getActiveProjectId, () => null);
+  const queued = useTrainingQueue().filter((entry) => entry.projectId === openProjectId && (entry.status === "queued" || entry.status === "starting" || entry.status === "running")).length;
   const tabs: { id: DockTab; label: string; badge?: ReactNode }[] = [
     { id: "run", label: "Run" },
+    { id: "runs", label: "Runs", badge: queued > 0 ? <span className="font-mono text-[10.5px] tabular-nums text-primary" title="Runs waiting or going">{queued}</span> : undefined },
     { id: "resources", label: "Resources" },
     {
       id: "problems",
@@ -524,6 +506,7 @@ export function Dock(props: DockProps) {
           />
           <div role="tabpanel" aria-label={tabs.find((tab) => tab.id === state.tab)?.label} className="h-full min-h-0 overflow-hidden border-b border-border/70">
             {state.tab === "run" && <RunPane training={training} epochs={epochs} height={height} canTrain={props.canTrain} onTrain={props.onTrain} codeFilename={codeFilename} kept={kept} hub={!!props.hub} />}
+            {state.tab === "runs" && <RunsPane height={height} canEdit={props.canEdit} />}
             {state.tab === "resources" && (
               <ResourcesPane
                 nodes={props.nodes}

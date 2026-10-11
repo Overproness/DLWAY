@@ -13,11 +13,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ReactFlowProvider, useReactFlow, useViewport } from "@xyflow/react";
-import { Boxes, Braces, Code2, Lock, Map as MapIcon, Maximize, Minus, PanelLeftOpen, Play, Plus, Redo2, SlidersHorizontal, Square, Undo2, Unlock } from "lucide-react";
+import { Boxes, Braces, Code2, ListPlus, Lock, Map as MapIcon, Maximize, Minus, PanelLeftOpen, Play, Plus, Redo2, SlidersHorizontal, Square, Undo2, Unlock } from "lucide-react";
 import { toast } from "sonner";
 import { AddToPipelineMenu } from "@/components/studio/pipelines/AddToPipelineMenu";
 import { stepForAsset, suggestedPipelineName } from "@/lib/pipelines/operations/addToPipeline";
 import { readSavedModel } from "@/lib/ml/readSavedModel";
+import { builderRunContext, modelNameForVersion } from "@/lib/ml/runContext";
+import { enqueueTraining } from "@/lib/studio/trainingQueue";
 import { getActiveProject } from "@/lib/project-store";
 import { requestOpenView } from "@/lib/studioNavigation";
 import { cn } from "@/lib/utils";
@@ -29,6 +31,7 @@ import { formatBytes, formatCompact, plural } from "../datahub/ui/format";
 import { Callout, HubButton } from "../datahub/ui/hub";
 import { CLASSICAL_ALGORITHM_TYPES } from "./classicalCodeGenerator";
 import { outputHeadConfig } from "./datasetHints";
+import { DesignMenu } from "./DesignMenu";
 import { DOCK_MAX_HEIGHT, DOCK_MIN_HEIGHT, Dock, type DockState, type DockTab } from "./Dock";
 import { EmptyCanvas } from "./EmptyCanvas";
 import { FlowCanvas, type NodeView } from "./FlowCanvas";
@@ -61,7 +64,7 @@ const DOCK_KEY = "dlway:builder:dock";
 const isBoolean = (value: unknown): value is boolean => typeof value === "boolean";
 const isDockState = (value: unknown): value is DockState => {
   const state = value as Partial<DockState> | null;
-  return !!state && typeof state.open === "boolean" && typeof state.height === "number" && ["run", "resources", "problems", "code"].includes(String(state.tab));
+  return !!state && typeof state.open === "boolean" && typeof state.height === "number" && ["run", "runs", "resources", "problems", "code"].includes(String(state.tab));
 };
 
 interface BuilderCanvasProps {
@@ -256,12 +259,12 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
   const addFromRail = useCallback((layer: string) => addLayer(layer), [addLayer]);
 
   // ── Training ──────────────────────────────────────────────────────────────
-  const { generate, pinned } = b;
+  const { generate, pinned, persist: persistGraph } = b;
   const { start, starting } = training;
   const running = training.run.running;
   // A Hugging Face graph is written as a script and run elsewhere: there is nothing here to train.
   const hubGraph = !!b.hub;
-  const canTrain = !pinned && !empty && !remoteUnavailable && !running && !starting && !hubGraph;
+  const canTrain = !pinned && !empty && !remoteUnavailable && !running && !training.busyElsewhere && !starting && !hubGraph;
 
   const train = useCallback(
     async (confirmed: boolean) => {
@@ -271,7 +274,9 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         setPreTrainOpen(true);
         return;
       }
-      const generated = generate();
+      // Trained on an older version of the dataset, the model is named for it (modelNameForVersion).
+      const runModelName = modelNameForVersion(b.training.modelName, dataset?.versionNumber, dataset?.currentVersionNumber);
+      const generated = generate(runModelName === b.training.modelName ? undefined : { modelName: runModelName });
       if (!generated.ok) {
         toast.error(`Training code cannot be generated: ${generated.error}`);
         openDock("problems");
@@ -290,13 +295,62 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
       if (generated.requirements && generated.requirementsFilename) applyFileChanges({ [generated.requirementsFilename]: generated.requirements });
       onGenerateCode?.(generated.code, generated.filename);
       openDock("run");
-      if (await start(generated.code, generated.filename, dataset, startModel ? { startModel } : undefined)) {
+      // The run is bound now to the project, graph (as it is on the canvas) and dataset version it starts with;
+      // it may end after the person has opened another project or model.
+      const saved = persistGraph();
+      const context = builderRunContext({
+        modelGraphId: saved?.id ?? null,
+        design: { nodes: b.graph.nodes, connections: b.graph.connections, training: { ...b.training, modelName: runModelName } },
+        datasetId: dataset?.datasetId ?? null,
+        datasetName: dataset?.name ?? null,
+        datasetVersionId: dataset?.versionId ?? null,
+        datasetVersionNumber: dataset?.versionNumber ?? null,
+      });
+      if (await start(generated.code, generated.filename, dataset, { ...(startModel ? { startModel } : null), context })) {
         toast.success(runtimeTarget === "remote" ? "Training sent to the attached Python kernel." : "Training started in the browser.");
       }
     },
-    [b.start.artifact, b.start.name, b.training.startFrom, canTrain, dataset, estimate, generate, onGenerateCode, openDock, overBudget, problems, runtimeTarget, start],
+    [b.graph, persistGraph, b.start.artifact, b.start.name, b.training, canTrain, dataset, estimate, generate, onGenerateCode, openDock, overBudget, problems, runtimeTarget, start],
   );
   const trainNow = useCallback(() => void train(false), [train]);
+
+  // ── Queue ─────────────────────────────────────────────────────────────────
+  // While a run is going (here, or in another project) another can be asked for: it is copied now — the
+  // graph as drawn, the settings, the dataset version chosen — and starts when the runner is free.
+  const queueable = !pinned && !empty && !hubGraph && runtimeTarget === "browser" && !!dataset?.datasetId && !!dataset.versionId && (running || training.busyElsewhere);
+  const queueTrain = useCallback(() => {
+    const open = getActiveProject();
+    if (!queueable || !open || !dataset?.datasetId || !dataset.versionId) return;
+    const blocked = problems.some((problem) => problem.severity === "error" || problem.fails) || overBudget;
+    if (blocked) {
+      toast.error("Fix the problems with this model before queueing it.");
+      openDock("problems");
+      return;
+    }
+    const runModelName = modelNameForVersion(b.training.modelName, dataset.versionNumber, dataset.currentVersionNumber);
+    const generated = generate(runModelName === b.training.modelName ? undefined : { modelName: runModelName });
+    if (!generated.ok) {
+      toast.error(`Training code cannot be generated: ${generated.error}`);
+      openDock("problems");
+      return;
+    }
+    const saved = persistGraph();
+    const label = `${runModelName} on ${dataset.name}${dataset.versionNumber ? ` v${dataset.versionNumber}` : ""}`;
+    enqueueTraining({
+      projectId: open.id,
+      label,
+      modelName: runModelName,
+      modelGraphId: saved?.id ?? null,
+      design: structuredClone({ nodes: b.graph.nodes, connections: b.graph.connections, training: { ...b.training, modelName: runModelName } }),
+      datasetId: dataset.datasetId,
+      datasetName: dataset.name,
+      versionId: dataset.versionId,
+      versionNumber: dataset.versionNumber ?? null,
+      currentVersionNumber: dataset.currentVersionNumber ?? null,
+    });
+    openDock("runs");
+    toast.success(`Queued ${label}. It starts when the current run ends.`);
+  }, [b.graph, persistGraph, b.training, dataset, generate, openDock, overBudget, problems, queueable]);
 
   // ── Memory ────────────────────────────────────────────────────────────────
   // When a run needs more than its budget, the check before training shows where the memory goes
@@ -418,6 +472,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
       <header className="@container flex h-[50px] shrink-0 items-center gap-2 border-b border-border/70 px-4">
         <BuilderMark />
         <h1 className="mr-1 shrink-0 font-display text-[14px] font-semibold tracking-tight text-foreground">Model Builder</h1>
+        <DesignMenu locked={training.active} />
         <span className="flex-1" />
         {datasetControl}
         <HubButton aria-label="Training" onClick={() => setTrainingOpen(true)} disabled={pinned} title="Epochs, batch size, early stopping and checkpoints">
@@ -470,10 +525,16 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
             Get the script
           </HubButton>
         ) : running ? (
-          <HubButton variant="danger" onClick={training.stop} title="Stop the run">
-            <Square aria-hidden className="h-2.5 w-2.5 fill-current" />
-            Stop
-          </HubButton>
+          <>
+            <HubButton variant="outline" disabled={!queueable} onClick={queueTrain} title="Add another run to the queue: the model as drawn now, on the dataset version chosen. It starts when this one ends.">
+              <ListPlus aria-hidden className="h-3 w-3" />
+              Queue
+            </HubButton>
+            <HubButton variant="danger" onClick={training.stop} title="Stop the run">
+              <Square aria-hidden className="h-2.5 w-2.5 fill-current" />
+              Stop
+            </HubButton>
+          </>
         ) : (
           <HubButton
             variant="gradient"
@@ -481,7 +542,9 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
             disabled={!canTrain}
             onClick={trainNow}
             title={
-              remoteUnavailable
+              training.busyElsewhere
+                ? `A model is still training in “${training.elsewhere}”. It is saved there when it finishes; train this one after.`
+                : remoteUnavailable
                 ? `The Jupyter kernel is ${remoteRuntimeStatus}. Wait until it is ready.`
                 : pinned
                   ? "A pinned architecture is run from Research."
@@ -494,6 +557,12 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
           >
             {!starting && <Play aria-hidden className="h-3 w-3 fill-current" />}
             Train
+          </HubButton>
+        )}
+        {!running && training.busyElsewhere && !hubGraph && (
+          <HubButton variant="outline" disabled={!queueable} onClick={queueTrain} title="Add this run to the queue. It starts when the run in the other project ends.">
+            <ListPlus aria-hidden className="h-3 w-3" />
+            Queue
           </HubButton>
         )}
       </header>
