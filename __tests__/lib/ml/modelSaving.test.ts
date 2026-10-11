@@ -91,7 +91,7 @@ describe("lib/ml/modelSaving.ts, a run of the builder", () => {
     const stop = saving.subscribeKeptModel(() => seen.push(saving.getKeptModel()));
     const model = await saving.keepTrainedModel(artifact("iris-net"), { filename: "generated_model.js", datasetName: "iris.csv", run: run(2) });
     stop();
-    expect(saving.getKeptModel()).toEqual({ runId: 7, name: "iris-net", location: "browser", path: `browser:${model!.id}`, assetId: model!.id, trainingRunId: expect.any(String), modelGraphId: graph.id });
+    expect(saving.getKeptModel()).toEqual({ runId: 7, projectId: "proj-1", name: "iris-net", location: "browser", path: `browser:${model!.id}`, assetId: model!.id, trainingRunId: expect.any(String), modelGraphId: graph.id });
     expect(seen).toHaveLength(1);
   });
 
