@@ -43,6 +43,7 @@ import {
   takePendingEditorRequests,
 } from "@/lib/workspace-store";
 import { keepTrainedModel, recordFolderModel } from "@/lib/ml/modelSaving";
+import { editorRunContext } from "@/lib/ml/runContext";
 import { listSavedModels, readModelArtifact } from "@/lib/ml/modelRegistry";
 import {
   STOP_RUN_EVENT,
@@ -1394,7 +1395,9 @@ export function CodeEditorView({
       setIsRunning(true);
       setRunner("tfjs");
       startRunRecord("tfjs", cmd, filename, source);
-      beginRun("tfjs", cmd);
+      // What the run belongs to is fixed now, not when it ends: it can outlive a switch to another project.
+      const runContext = runExtras?.context ?? editorRunContext();
+      beginRun("tfjs", cmd, runContext?.projectId ?? getActiveProjectId());
 
       const bundledCode = bundleForWorker(code, filename, fileContentsRef.current);
       // The dataset is declared before the code as hubData. A database dataset's token is for this
@@ -1454,7 +1457,7 @@ export function CodeEditorView({
           },
           captureModelArtifacts: keepInBrowser,
           onModelArtifact: ({ name, artifact }) => {
-            void keepTrainedModel(artifact, { filename, datasetName, module: /^generated_model\./.test(filename) ? "modelBuilder" : "code" }).then((kept) => {
+            void keepTrainedModel(artifact, { filename, datasetName, context: runContext, module: /^generated_model\./.test(filename) ? "modelBuilder" : "code" }).then((kept) => {
               if (kept) {
                 logActivity(`Kept model "${name}" in this browser`);
                 toast.success(`Model "${name}" saved in this browser`, {
@@ -1470,7 +1473,7 @@ export function CodeEditorView({
           },
           onModelSaved: ({ path, kind, name }) => {
             // A builder run's folder model is linked to the graph it came from, as a browser one is.
-            if (kind === "model") recordFolderModel({ name, path }, { filename, datasetName });
+            if (kind === "model") recordFolderModel({ name, path }, { filename, datasetName, context: runContext });
             logActivity(kind === "model" ? `Saved model "${name}" to disk (${path})` : `Saved checkpoint for "${name}" (${path})`);
             toast.success(kind === "model" ? `Model "${name}" saved to disk` : `Checkpoint saved for "${name}"`);
             // Saved models changed: Deployment and the Builder rescan.
@@ -1513,7 +1516,7 @@ export function CodeEditorView({
       setIsRunning(true);
       setRunner("pyodide");
       startRunRecord("python", cmd, filename, source);
-      beginRun("python", cmd);
+      beginRun("python", cmd, getActiveProjectId());
 
       let data: RunDataset | null = null;
       try {
