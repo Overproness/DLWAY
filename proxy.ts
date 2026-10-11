@@ -28,11 +28,10 @@ const SANDBOX_WORKER_PATHS = ["/pyodide-worker.js", "/js-sandbox-worker.js", "/t
 //
 // 'strict-dynamic' lets a script that already carries the nonce load more
 // scripts (Next's chunks, Monaco's loader and its modules, the extra scripts a
-// chart frame asks for, the assets posthog-js loads later) without each needing
-// an allowlisted host. It is why script-src names no hosts: a host allowlist
-// can be bypassed through any script the host serves, and browsers that
-// understand 'strict-dynamic' ignore the list anyway. Workers are governed by
-// worker-src, which stays as is.
+// chart frame asks for) without each needing an allowlisted host. It is why
+// script-src names no hosts: a host allowlist can be bypassed through any
+// script the host serves, and browsers that understand 'strict-dynamic' ignore
+// the list anyway. Workers are governed by worker-src, which stays as is.
 //
 // 'unsafe-eval' is added only in development: React dev mode uses eval() to
 // reconstruct call stacks for its debugging features and warns without it.

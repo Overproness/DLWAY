@@ -12,8 +12,6 @@ export interface SubagentRunnerOptions {
   model: string;
   apiKey: string;
   maxTokens: number;
-  /** The parent conversation whose AI session contains this subagent's traces. */
-  aiSessionId: string;
   /** Which service answers (and where): a sub-agent must ask the same one its parent does. */
   provider?: CopilotProvider;
   baseUrl?: string;
@@ -119,7 +117,6 @@ export function createSubagentRunner(options: SubagentRunnerOptions) {
         systemPromptParams: { ...options.systemPromptParams, customSystemPrompt },
         callbacks: NOOP_LOOP_CALLBACKS,
         signal: childController.signal,
-        aiSessionId: options.aiSessionId,
       });
 
       const finalText = lastAssistantText(result.apiMessages) || "(subagent finished with no text summary)";
