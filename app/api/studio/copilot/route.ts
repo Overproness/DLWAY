@@ -206,7 +206,7 @@ export async function POST(request: NextRequest) {
   }
   if (settings.provider === "gemini") {
     try {
-      const result = await generateStructured({ provider: "gemini", baseUrl: settings.baseUrl, apiKey: settings.apiKey, model: settings.model, maxTokens: settings.maxTokens }, "Answer the chat in the answer field.", JSON.stringify(messages), { type: "object", properties: { answer: { type: "string" } }, required: ["answer"], additionalProperties: false }, request.signal, { distinctId: auth.user.id, traceId: crypto.randomUUID(), sessionId: null });
+      const result = await generateStructured({ provider: "gemini", baseUrl: settings.baseUrl, apiKey: settings.apiKey, model: settings.model, maxTokens: settings.maxTokens }, "Answer the chat in the answer field.", JSON.stringify(messages), { type: "object", properties: { answer: { type: "string" } }, required: ["answer"], additionalProperties: false }, request.signal);
       const answer = (result.data as { answer?: string }).answer; if (typeof answer !== "string") return Response.json({ error: "Gemini returned an invalid chat response." }, { status: 502 });
       return new Response(streamChunk(answer) + streamDone(), { headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" } });
     } catch (error) { return Response.json({ error: errorEnvelope(error).message }, { status: 502 }); }
