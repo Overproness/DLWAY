@@ -39,7 +39,6 @@ import { NO_FOLDER_SUPPORT_EXPLANATION, canSaveToFolder } from "@/lib/studio/fol
 import { confirmLeaveProject } from "@/lib/pipelines/runtime/projectSwitchGuard";
 import { requestProject } from "@/lib/studio/projectRequests";
 import { requestRunner } from "@/lib/studio/runConsole";
-import posthog from "posthog-js";
 
 /** What a project card says about what is in the project: counts, and the datasets by name. The way items
  *  connect (lineage) is not here; it is in Data Hub, on the dataset it belongs to. */
@@ -108,7 +107,6 @@ export function ProjectsView({
   const openProject = async (id: string) => {
     if (!(await mayLeaveForProject(id))) return;
     requestProject({ kind: "open", projectId: id });
-    posthog.capture("project_opened");
     onNavigateToCode();
   };
 
@@ -139,7 +137,6 @@ export function ProjectsView({
     // Deleting the open project closes it, which stops a pipeline running in it.
     if (target.id === getActiveProjectId() && !(await confirmLeaveProject(target.id))) return;
     await deleteProject(target.id);
-    posthog.capture("project_deleted");
     window.dispatchEvent(
       new CustomEvent("studio:projectDeleted", {
         detail: { projectId: target.id },
@@ -152,7 +149,6 @@ export function ProjectsView({
     if (!(await mayLeaveForProject())) return;
     const name = newName.trim() || "my-project";
     requestProject({ kind: "new", template: key, projectName: name });
-    posthog.capture("project_created", { template: key });
     setNewOpen(false);
     setNewName("my-project");
     onNavigateToCode();
