@@ -150,7 +150,8 @@ function simplexStandard(c: number[], rows: { a: number[]; sense: ConstraintSens
     values,
     slack,
     shadowPrices,
-    reducedCosts: c.map((_, j) => (basis.includes(j) ? 0 : t[m][j])),
+    // the change of the objective per unit of a variable forced into the solution: the tableau's value is the shortfall of the dual constraint, so its negative
+    reducedCosts: c.map((_, j) => (basis.includes(j) ? 0 : -t[m][j])),
     binding: slack.map((v) => Math.abs(v) < 1e-7),
     iterations,
   };

@@ -4,9 +4,10 @@
 
 import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from "vitest";
 import { installLocalStorageShim, uninstallLocalStorageShim } from "../../helpers/localStorageShim";
 import { installOpfsShim, uninstallOpfsShim } from "../../helpers/opfsShim";
+import { realModelParts, type RealModelParts } from "../../helpers/realModel";
 import type { EngineHandle, EngineQueryResult } from "../../../lib/dataHub/engine/types";
 import type { DatasetAsset } from "../../../lib/dataHub/model/types";
 import type { ModelArtifactFile } from "../../../lib/ml/modelArtifact";
@@ -512,6 +513,13 @@ describe("ml.trainModelGraph and ml.evaluateModel", () => {
 // ── A model with two outputs ─────────────────────────────────────────────────────────────────
 
 describe("multi-output models: train, evaluate and predict one output at a time", () => {
+  // A package's page is proven to load its model, so the model with two outputs is a real (untrained) one. What it answers is still
+  // faked, by the worker.
+  let multiParts: RealModelParts;
+  beforeAll(async () => {
+    multiParts = await realModelParts({ kind: "multi", inputs: 1, classes: 3 });
+  });
+
   beforeEach(() => {
     installLocalStorageShim();
     installOpfsShim();
@@ -544,7 +552,7 @@ describe("multi-output models: train, evaluate and predict one output at a time"
     formatVersion: 1, kind: "model", modelName: "iris-multi", savedAt: new Date(0).toISOString(), framework: "tfjs",
     modality: { input: "tabular", output: "unknown" }, inputShape: [1], featureNames: ["sepal_length"],
     ...(withHeads ? { heads: twoHeads } : {}),
-    topology: { marker: "multi" }, weightSpecs: [], weightDataBase64: "",
+    topology: multiParts.topology, weightSpecs: multiParts.weightSpecs, weightDataBase64: multiParts.weightDataBase64,
   });
 
   const multiTrainingWorker = (withHeads = true) => (m: Record<string, unknown>): Reply[] => [
@@ -680,8 +688,11 @@ describe("multi-output models: train, evaluate and predict one output at a time"
     const manifest = JSON.parse(await (await readPackageFile("proj-1", manifestEntry as never))!.text());
     expect(manifest.model.heads.map((h: { name: string }) => h.name)).toEqual(["species", "width"]);
     const page = await (await readPackageFile("proj-1", files.find((f) => f.role === "browserDemo") as never))!.text();
-    expect(page).toContain("formatHead(ARTIFACT.heads[h]");
-    expect(page).toContain("2 outputs (species, width)");
+    // The page is the deployment module's web app, and its signature lists both outputs, each read by its own task.
+    expect(page).toContain("DLWAY.mountApp");
+    expect(manifest.page).toMatchObject({ kind: "dlway-web-app" });
+    const bundle = JSON.parse(JSON.parse(page.match(/var files = (\{.*\});\nvar binary/s)![1])["dlway.json"]);
+    expect(bundle.signature.outputs.map((o: { kind: string; name: string }) => [o.name, o.kind])).toEqual([["species", "classes"], ["width", "number"]]);
   });
 
   it("fails the package when one of the outputs gives an answer that isn't a finite number", async () => {
