@@ -17,6 +17,8 @@ import type { ChartType, DashboardBookmark, DashboardFilters, DashboardParameter
 import { getColorMode } from "./colorModes";
 import { CATEGORICAL_PALETTES, SEQUENTIAL_PALETTES, getPreset } from "./chartGenerators/shared/palettes";
 import { ReferenceMarksEditor } from "./ReferenceMarksEditor";
+import { ValueFormatEditor } from "./ValueFormatEditor";
+import { legacyValueFormat } from "./chartGenerators/shared/valueFormat";
 import { AnnotationsEditor } from "./AnnotationsEditor";
 import type { ConditionalFormatRule, ThresholdBasis, ThresholdScope } from "./chartGenerators/shared/conditionalFormat";
 import { CROSSTAB_TYPES } from "./shelfConfig";
@@ -505,6 +507,13 @@ export function MarksPanel({
               )}
             </Section>
 
+            <Section title="Number Format">
+              <ValueFormatEditor
+                value={marks.valueFormat ?? legacyValueFormat(marks.displayUnit, marks.numberFormat) ?? undefined}
+                onChange={(next) => onMarksChange({ ...marks, valueFormat: next, displayUnit: undefined, numberFormat: undefined })}
+              />
+            </Section>
+
             <Section title="Tooltip">
               <div className="flex items-center">
                 <Checkbox
@@ -721,6 +730,15 @@ export function MarksPanel({
                 />
               )}
 
+              {chartType === "matrix" && (
+                <Section title="Totals">
+                  <div className="flex items-center">
+                    <Checkbox checked={marks.showTotals ?? true} onCheckedChange={(c) => onMarksChange({ ...marks, showTotals: !!c })} />
+                    <span className="text-xs ml-2">Show a Total row and column</span>
+                  </div>
+                </Section>
+              )}
+
               {SORT_ORDER_TYPES.has(chartType) && isCrosstab && (
                 <SortControl
                   title="Column Sort"
@@ -780,35 +798,6 @@ export function MarksPanel({
                       value={marks.yAxisMax ?? ""}
                       onChange={(e) => onMarksChange({ ...marks, yAxisMax: e.target.value === "" ? undefined : Number(e.target.value) })}
                     />
-                  </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <Select
-                      value={marks.displayUnit ?? "auto"}
-                      onValueChange={(value) => onMarksChange({ ...marks, displayUnit: value as MarksConfig["displayUnit"] })}
-                    >
-                      <SelectTrigger className="h-7 text-xs">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="auto">Auto (K/M/B)</SelectItem>
-                        <SelectItem value="none">None</SelectItem>
-                        <SelectItem value="K">Thousands</SelectItem>
-                        <SelectItem value="M">Millions</SelectItem>
-                        <SelectItem value="B">Billions</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <Select
-                      value={marks.numberFormat ?? "number"}
-                      onValueChange={(value) => onMarksChange({ ...marks, numberFormat: value as MarksConfig["numberFormat"] })}
-                    >
-                      <SelectTrigger className="h-7 text-xs">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="number">Number</SelectItem>
-                        <SelectItem value="currency">Currency</SelectItem>
-                      </SelectContent>
-                    </Select>
                   </div>
                   <div className="flex items-center mt-2">
                     <Checkbox

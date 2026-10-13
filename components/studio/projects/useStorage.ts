@@ -1,0 +1,183 @@
+"use client";
+
+// State for the Storage view: the scan of one project, what is selected, the delete waiting for a yes, and the encoders the browser
+// has downloaded. Nothing is read until the view opens, and a delete rescans so the numbers on screen are the project's, not a
+// guess at what the delete did.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import { getActiveProjectId, loadSavedProjects, type SavedSession } from "@/lib/project-store";
+import {
+  deleteStorageItems,
+  describeDeletion,
+  scanProjectStorage,
+  type DeletionPlan,
+  type StorageActionId,
+  type StorageItem,
+  type StorageModule,
+  type StorageReport,
+} from "@/lib/storage";
+import { deleteEncoderCache, listEncoderCache, type CachedEncoder } from "@/lib/storage/cacheStorage";
+import { formatBytes, plural } from "../datahub/ui/format";
+
+/** Items under this size are folded away until asked for: a project has many small records and few that matter. */
+export const SMALL_ITEM_BYTES = 1024;
+
+export interface PendingDelete {
+  action: StorageActionId;
+  /** What each chosen item would do, worked out now. */
+  plans: DeletionPlan[];
+}
+
+export function useStorage() {
+  const [projects, setProjects] = useState<SavedSession[]>([]);
+  const [chosenProjectId, setProjectId] = useState<string | null>(null);
+  const [report, setReport] = useState<StorageReport | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [module, setModule] = useState<StorageModule | "all">("all");
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [pending, setPending] = useState<PendingDelete | null>(null);
+  const [working, setWorking] = useState(false);
+  const [encoders, setEncoders] = useState<CachedEncoder[] | null>(null);
+  const scanId = useRef(0);
+  const abort = useRef<AbortController | null>(null);
+
+  // The open project is shown first; the person can look at another.
+  const openProjectId = getActiveProjectId();
+  const projectId = chosenProjectId ?? openProjectId ?? projects[0]?.id ?? null;
+  const isOpenProject = !!projectId && projectId === openProjectId;
+
+  useEffect(() => {
+    const refresh = () => setProjects(loadSavedProjects());
+    refresh();
+    window.addEventListener("studio:projectsChanged", refresh);
+    return () => window.removeEventListener("studio:projectsChanged", refresh);
+  }, []);
+
+  const scan = useCallback(async (id: string | null = projectId): Promise<StorageReport | null> => {
+    if (!id) return null;
+    abort.current?.abort();
+    const controller = new AbortController();
+    abort.current = controller;
+    const mine = ++scanId.current;
+    setScanning(true);
+    setError(null);
+    try {
+      const next = await scanProjectStorage(id, { signal: controller.signal });
+      if (mine !== scanId.current) return null;
+      setReport(next);
+      setSelected(new Set());
+      return next;
+    } catch (cause) {
+      if (controller.signal.aborted) return null;
+      setError(cause instanceof Error ? cause.message : String(cause));
+      return null;
+    } finally {
+      if (mine === scanId.current) setScanning(false);
+    }
+  }, [projectId]);
+
+  const scanEncoders = useCallback(async () => setEncoders(await listEncoderCache()), []);
+
+  useEffect(() => {
+    if (!projectId) return;
+    /* eslint-disable react-hooks/set-state-in-effect -- reading the project's storage is the external system this view mirrors: choosing a project clears what was shown and reads the new one */
+    setReport(null);
+    setModule("all");
+    void scan(projectId);
+    /* eslint-enable react-hooks/set-state-in-effect */
+    return () => abort.current?.abort();
+  }, [projectId, scan]);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Cache Storage is read once the view is open
+    void scanEncoders();
+  }, [scanEncoders]);
+
+  const items = useMemo(() => (report?.items ?? []).filter((item) => module === "all" || item.module === module), [report, module]);
+  const shown = useMemo(() => items.filter((item) => item.bytes >= SMALL_ITEM_BYTES), [items]);
+  const small = useMemo(() => items.filter((item) => item.bytes < SMALL_ITEM_BYTES), [items]);
+
+  const toggle = useCallback((id: string) => {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  /** Works out what a delete would do and asks for a yes. */
+  const ask = useCallback(
+    async (chosen: StorageItem[], action: StorageActionId = "delete") => {
+      if (!projectId || chosen.length === 0) return;
+      setWorking(true);
+      try {
+        const plans: DeletionPlan[] = [];
+        for (const item of chosen) plans.push(await describeDeletion(projectId, item, action));
+        setPending({ action, plans });
+      } catch (cause) {
+        toast.error(cause instanceof Error ? cause.message : "Could not work out what that would do.");
+      } finally {
+        setWorking(false);
+      }
+    },
+    [projectId],
+  );
+
+  const cancel = useCallback(() => setPending(null), []);
+
+  const confirm = useCallback(async () => {
+    if (!projectId || !pending) return;
+    const allowed = pending.plans.filter((plan) => !plan.refusal).map((plan) => plan.item);
+    const before = report?.totalBytes ?? 0;
+    setPending(null);
+    setWorking(true);
+    try {
+      const result = await deleteStorageItems(projectId, allowed, pending.action);
+      const after = await scan(projectId);
+      // The project's own total, before and after, includes records as well as files; the file bytes alone can read 0 for a delete that
+      // only removed records.
+      const freed = Math.max(result.freedBytes, after ? before - after.totalBytes : 0);
+      if (result.ok) toast.success(`Deleted ${plural(result.deleted, "item")}`, { description: freed > 0 ? `Gave back about ${formatBytes(freed)}.` : "Nothing measurable was freed." });
+      else toast.error(result.message ?? "Could not delete that.", result.deleted > 0 ? { description: `${plural(result.deleted, "item")} deleted before it stopped.` } : undefined);
+    } finally {
+      setWorking(false);
+      void scanEncoders();
+    }
+  }, [projectId, pending, report, scan, scanEncoders]);
+
+  const removeEncoder = useCallback(
+    async (group: CachedEncoder) => {
+      setWorking(true);
+      try {
+        const freed = await deleteEncoderCache(group);
+        toast.success(`Removed ${group.id}`, { description: freed > 0 ? `Gave back ${formatBytes(freed)}. It is downloaded again the next time it is needed.` : undefined });
+        await scanEncoders();
+        void scan(projectId);
+      } finally {
+        setWorking(false);
+      }
+    },
+    [projectId, scan, scanEncoders],
+  );
+
+  const keepStorage = useCallback(async () => {
+    try {
+      const granted = (await navigator.storage?.persist?.()) ?? false;
+      toast[granted ? "success" : "info"](granted ? "Storage will be kept" : "The browser did not agree to keep this storage", {
+        description: granted ? "The browser will not clear this site's data when space runs low." : "It decides on its own; installing the app or using the site often can help.",
+      });
+    } finally {
+      void scan(projectId);
+    }
+  }, [projectId, scan]);
+
+  return {
+    projects, projectId, setProjectId, isOpenProject, report, scanning, error, rescan: () => scan(projectId),
+    module, setModule, shown, small, selected, toggle, clearSelection: () => setSelected(new Set()),
+    pending, ask, cancel, confirm, working, encoders, removeEncoder, keepStorage,
+  };
+}
+
+export type StorageController = ReturnType<typeof useStorage>;

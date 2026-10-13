@@ -5,6 +5,11 @@ import type { Edge } from "@xyflow/react";
 import type { PrepFlowNode, NodeResult } from "./graph/types";
 import { inputNodeIdsInOrder, topologicalSort } from "./graph/graphUtils";
 import { dfToRecords } from "./types";
+import { formulaToPandas } from "../../formula/pandas";
+import { FORMULA_PYTHON_RUNTIME } from "../../formula/pythonRuntime";
+import { FORMULA_PYTHON_DATES } from "../../formula/pythonDates";
+import { FORMULA_PYTHON_ROWS } from "../../formula/pythonRows";
+import { FORMULA_PYTHON_TEXT } from "../../formula/pythonText";
 
 export const PREPFLOW_REMOTE_RESULT_MARKER = "__DLWAY_PREPFLOW_GRAPH_RESULT__";
 
@@ -49,7 +54,8 @@ function packageBootstrap(packages: string[]): string {
   ].join("\n");
 }
 
-const PYTHON_RUNTIME = String.raw`
+/** The Python every generated PrepFlow script starts with: the helpers and `_apply_step`, and the formula helpers a Custom column calls. Exported so a test can run a step in a real Python. */
+export const PYTHON_RUNTIME = String.raw`
 import base64
 import hashlib
 import ipaddress
@@ -73,8 +79,65 @@ def _columns(frame, params, key="columns", kind=None):
         return frame.select_dtypes(include=["object", "string"]).columns.tolist()
     return frame.columns.tolist()
 
+def _name_words(name, split_case):
+    # Letters and digits of any language are kept; everything else separates words. With split_case a change of case does too: customerID is customer + ID,
+    # HTTPServer is HTTP + Server. The same rule as the Clean names step in the browser.
+    parts = [part for part in re.split(r"[\W_]+", str(name)) if part]
+    if not split_case:
+        return parts
+    words = []
+    for part in parts:
+        start = 0
+        for i in range(1, len(part)):
+            before, here = part[i - 1], part[i]
+            after = part[i + 1] if i + 1 < len(part) else ""
+            if ((before.islower() or before.isdigit()) and here.isupper()) or (before.isupper() and here.isupper() and after.islower()):
+                words.append(part[start:i])
+                start = i
+        words.append(part[start:])
+    return words
+
+def _is_empty(value):
+    return value is None or (isinstance(value, float) and math.isnan(value)) or value is pd.NA or (isinstance(value, str) and value == "")
+
+def _cell_text(value):
+    if _is_empty(value):
+        return ""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+def _free_name(base, taken):
+    if base not in taken:
+        return base
+    n = 2
+    while base + " " + str(n) in taken:
+        n += 1
+    return base + " " + str(n)
+
+def _numeric_if_all(series):
+    # What the browser does after a header is promoted: a column whose values are all numbers becomes numbers.
+    try:
+        return pd.to_numeric(series)
+    except (ValueError, TypeError):
+        return series
+
 def _target(params, targets):
     return params.get("_targetColumn") or (targets[0] if targets else None)
+
+_TRAIN_WORDS = ("train", "training")
+
+def _train_mask(frame):
+    # The rows a step learns from. A table that has been split (a "split" column with train, val and test, written by Data Hub's Splits or the Split dataset step) is learned
+    # from on its train rows only, so what is in the validation and test rows never reaches a mean, a category or a model; with no split, or nothing but train rows, every row.
+    if "split" not in frame.columns or len(frame) == 0:
+        return None
+    mask = frame["split"].map(lambda value: isinstance(value, str) and value.strip().lower() in _TRAIN_WORDS).astype(bool)
+    return mask if 0 < int(mask.sum()) < len(frame) else None
+
+def _train(frame):
+    mask = _train_mask(frame)
+    return frame if mask is None else frame[mask]
 
 def _soundex(value):
     value = re.sub(r"[^A-Za-z]", "", str(value)).upper()
@@ -265,13 +328,27 @@ def _apply_step(step_id, frames, params, target_columns):
         name = params.get("column")
         mode = params.get("mode", "delimiter")
         names = params.get("resultColumnNames") or []
+        occurrence = params.get("occurrence", "each")
         if mode == "regex":
             pieces = df[name].astype("string").str.extract(params.get("regex", ""), expand=True)
+        elif mode == "everyN":
+            size = max(int(params.get("size") or 0), 1)
+            pieces = df[name].astype("string").str.findall("(?s).{1," + str(size) + "}").apply(lambda parts: pd.Series(parts if isinstance(parts, list) and parts else [None]))
         elif mode == "fixedPositions":
-            cuts = [0] + [int(value) for value in params.get("positions", [])]
+            raw_cuts = params.get("positions", [])
+            if isinstance(raw_cuts, str):
+                raw_cuts = re.findall(r"\d+", raw_cuts)
+            cuts = [0] + sorted({int(value) for value in raw_cuts if int(value) > 0})
             pieces = pd.DataFrame({index: df[name].astype("string").str.slice(cuts[index], cuts[index + 1] if index + 1 < len(cuts) else None) for index in range(len(cuts))})
+        elif occurrence in ("first", "last") and params.get("delimiter", ","):
+            delimiter = params.get("delimiter", ",")
+            pieces = df[name].astype("string").str.split(delimiter, n=1, expand=True) if occurrence == "first" else df[name].astype("string").str.rsplit(delimiter, n=1, expand=True)
         else:
             pieces = df[name].astype("string").str.split(params.get("delimiter", ","), expand=True)
+        if params.get("into") == "rows":
+            target = (names or [str(name) + "_piece"])[0]
+            exploded = df.assign(**{target: pieces.apply(lambda row: [v for v in row.tolist() if v is not None and v is not pd.NA], axis=1)}).explode(target)
+            return exploded.reset_index(drop=True), ["Split column " + str(name) + " into rows"]
         if names:
             pieces.columns = names[:pieces.shape[1]]
         else:
@@ -279,21 +356,36 @@ def _apply_step(step_id, frames, params, target_columns):
         return pd.concat([df, pieces], axis=1), ["Split column " + str(name)]
     if step_id == "merge-columns":
         chosen = _columns(df, params)
-        result_name = params.get("resultColumnName", "merged")
-        df[result_name] = df[chosen].fillna("").astype(str).agg(params.get("separator", " ").join, axis=1)
+        result_name = str(params.get("resultColumnName", "merged")).strip()
+        separator = params.get("separator", " ")
+        skip_empty = params.get("skipEmpty") is True
+        def _merge_row(row):
+            parts = [_cell_text(value) for value in row]
+            return separator.join([part for part in parts if part != ""] if skip_empty else parts)
+        merged = df[chosen].apply(_merge_row, axis=1) if len(df) else pd.Series([], dtype="object")
         if params.get("removeOriginal", False):
-            df = df.drop(columns=chosen)
+            df = df.drop(columns=[name for name in chosen if name != result_name])
+        df[result_name] = merged
         return df, ["Merged " + str(len(chosen)) + " column(s)"]
     if step_id == "sanitize-column-names":
         style = params.get("style", "snake_case")
         def clean(name):
-            words = re.findall(r"[A-Za-z0-9]+", str(name))
-            if style == "camelCase" and words:
-                return words[0].lower() + "".join(word.title() for word in words[1:])
+            if style == "camelCase":
+                words = [word.lower() for word in _name_words(name, True)]
+                return "".join(word if i == 0 else word[:1].upper() + word[1:] for i, word in enumerate(words))
             if style == "lowercase":
-                return "".join(words).lower()
-            return "_".join(words).lower()
-        return df.rename(columns={name: clean(name) for name in df.columns}), ["Sanitized column names"]
+                return "_".join(word.lower() for word in _name_words(name, False))
+            return "_".join(word.lower() for word in _name_words(name, True))
+        taken, mapping = set(), {}
+        for name in df.columns:
+            base = clean(name) or "col"
+            final, n = base, 2
+            while final in taken:
+                final = base + "_" + str(n)
+                n += 1
+            taken.add(final)
+            mapping[name] = final
+        return df.rename(columns=mapping), ["Sanitized column names"]
     if step_id == "hash-column":
         for name in _columns(df, params):
             df[name] = df[name].map(lambda value: None if pd.isna(value) else hashlib.sha256(str(value).encode()).hexdigest())
@@ -307,16 +399,39 @@ def _apply_step(step_id, frames, params, target_columns):
         df[name] = df[name].map(lambda value: value if isinstance(value, list) else str(value).split(delimiter))
         return df.explode(name, ignore_index=True), ["Exploded " + str(name)]
     if step_id == "melt":
-        return pd.melt(df, id_vars=params.get("idColumns", []), value_vars=params.get("valueColumns", []), var_name=params.get("varName", "variable"), value_name=params.get("valueName", "value")), ["Unpivoted columns"]
+        chosen = params.get("valueColumns") or []
+        if not chosen and params.get("idColumns"):
+            chosen = [name for name in df.columns if name not in params.get("idColumns")]  # nothing chosen to turn into rows: every other column
+        values = [name for name in chosen if name in df.columns]
+        ids = [name for name in (params.get("idColumns") or []) if name in df.columns and name not in values]
+        if not values:
+            return df, ["None of the chosen columns is in the table: nothing was melted."]
+        var_name = (str(params.get("varName") or "variable").strip()) or "variable"
+        value_name = (str(params.get("valueName") or "value").strip()) or "value"
+        var_name = _free_name(var_name, set(ids))
+        value_name = _free_name(value_name, set(ids) | {var_name})
+        # One row per original row and chosen column, the rows of one original row together (pd.melt alone stacks column by column).
+        tall = pd.melt(df.assign(__dlway_row=range(len(df))), id_vars=ids + ["__dlway_row"], value_vars=values, var_name=var_name, value_name=value_name)
+        tall = tall.sort_values("__dlway_row", kind="stable").drop(columns="__dlway_row").reset_index(drop=True)
+        return tall, ["Unpivoted columns"]
     if step_id == "pivot":
-        result = df.pivot_table(index=params.get("indexColumn"), columns=params.get("columnsColumn", params.get("pivotColumn")), values=params.get("valueColumn"), aggfunc=params.get("aggregation", "first")).reset_index()
+        result = df.pivot_table(index=params.get("indexColumn"), columns=params.get("columnsColumn", params.get("pivotColumn")), values=params.get("valueColumn"), aggfunc=params.get("aggFn", params.get("aggregation", "first"))).reset_index()
         result.columns = [str(value) for value in result.columns]
         return result, ["Pivoted rows"]
     if step_id == "promote-header":
         index = int(params.get("rowIndex", 0))
-        names = [str(value) for value in df.iloc[index].tolist()]
+        if index >= len(df):
+            return df, ["There is no row " + str(index) + ": nothing was changed."]
+        used, names = {}, []
+        for value in df.iloc[index].tolist():
+            base = _cell_text(value).strip() or "col"
+            count = used.get(base, 0)
+            names.append(base if count == 0 else base + "_" + str(count + 1))
+            used[base] = count + 1
+        # The row and the rows above it (a title, a note) are removed.
         result = df.iloc[index + 1:].reset_index(drop=True)
         result.columns = names
+        result = result.apply(_numeric_if_all)
         return result, ["Promoted row to header"]
     if step_id == "schema-discovery":
         return df, ["Schema: " + json.dumps({name: str(dtype) for name, dtype in df.dtypes.items()})]
@@ -344,9 +459,19 @@ def _apply_step(step_id, frames, params, target_columns):
         df = df.dropna(subset=chosen, how=params.get("how", "any")).reset_index(drop=True)
         return df, ["Removed " + str(before - len(df)) + " row(s) with missing values"]
     if step_id == "drop-empty-records":
-        mask = df.apply(lambda row: any(not pd.isna(value) and str(value).strip() for value in row), axis=1)
-        return df.loc[mask].reset_index(drop=True), ["Dropped empty records"]
+        direction = params.get("direction", "both")
+        threshold = float(params.get("threshold", 1))
+        if direction in ("columns", "both") and len(df):
+            keep = [name for name in df.columns if (df[name].map(_is_empty).sum() / len(df)) < threshold]
+            df = df[keep]
+        if direction in ("rows", "both") and len(df):
+            width = max(len(df.columns), 1)
+            empties = df.apply(lambda row: sum(1 for value in row if _is_empty(value)) / width, axis=1)
+            df = df.loc[empties < threshold]
+        return df.reset_index(drop=True), ["Dropped empty records"]
     if step_id == "drop-constant-columns":
+        if len(df) < 2:
+            return df, ["Fewer than 2 rows: nothing can vary, so nothing was dropped"]
         ignored = set(params.get("ignoreColumns", []))
         drop = [name for name in df.columns if name not in ignored and df[name].nunique(dropna=True) <= 1]
         return df.drop(columns=drop), ["Dropped " + str(len(drop)) + " constant column(s)"]
@@ -357,10 +482,28 @@ def _apply_step(step_id, frames, params, target_columns):
     if step_id == "impute-statistic":
         strategy = params.get("strategy", "mean")
         chosen = _columns(df, params)
+        fit = _train(df)
         for name in chosen:
-            value = df[name].mode(dropna=True).iloc[0] if strategy == "mode" and not df[name].mode(dropna=True).empty else df[name].median() if strategy == "median" else df[name].mean()
+            value = fit[name].mode(dropna=True).iloc[0] if strategy == "mode" and not fit[name].mode(dropna=True).empty else fit[name].median() if strategy == "median" else fit[name].mean()
             df[name] = df[name].fillna(value)
         return df, ["Statistic imputation complete"]
+    if step_id == "keep-rows":
+        part = params.get("part", "top")
+        count = max(0, int(params.get("count", 10)))
+        start = max(0, int(params.get("start", 0)))
+        skip = max(0, int(params.get("skip", 1)))
+        position = np.arange(len(df))
+        if part == "top":
+            chosen = position < count
+        elif part == "bottom":
+            chosen = position >= len(df) - count
+        elif part == "range":
+            chosen = (position >= start) & (position < start + count)
+        else:
+            period = count + skip
+            chosen = (position >= start) & (((position - start) % period) < count) if count > 0 and period > 0 else position < 0
+        keep = params.get("action", "keep") == "keep"
+        return df.loc[chosen if keep else ~chosen].reset_index(drop=True), ["Kept or removed rows by position"]
     if step_id == "fill-forward-backward":
         chosen = _columns(df, params)
         limit = int(params.get("limit", 0)) or None
@@ -378,21 +521,24 @@ def _apply_step(step_id, frames, params, target_columns):
         chosen = _columns(df, params, kind="numeric")
         lower = float(params.get("lowerPercentile", params.get("lower", 1))) / 100.0
         upper = float(params.get("upperPercentile", params.get("upper", 99))) / 100.0
+        fit = _train(df)
         for name in chosen:
-            low, high = df[name].quantile([lower, upper])
+            low, high = fit[name].quantile([lower, upper])
             df[name] = df[name].clip(low, high)
         return df, ["Clipped numeric outliers"]
     if step_id in ("outlier-flag", "percentile-flag"):
         chosen = _columns(df, params, kind="numeric")
         threshold = float(params.get("threshold", 3))
+        fit = _train(df)
         for name in chosen:
             series = pd.to_numeric(df[name], errors="coerce")
+            learned = pd.to_numeric(fit[name], errors="coerce")
             if step_id == "outlier-flag":
-                std = series.std() or 1
-                mask = ((series - series.mean()).abs() / std) > threshold
+                std = learned.std() or 1
+                mask = ((series - learned.mean()).abs() / std) > threshold
             else:
-                low = series.quantile(float(params.get("lowerPercentile", 1)) / 100)
-                high = series.quantile(float(params.get("upperPercentile", 99)) / 100)
+                low = learned.quantile(float(params.get("lowerPercentile", 1)) / 100)
+                high = learned.quantile(float(params.get("upperPercentile", 99)) / 100)
                 mask = (series < low) | (series > high)
             df[str(name) + "_outlier"] = mask
         return df, ["Added outlier flags"]
@@ -434,10 +580,26 @@ def _apply_step(step_id, frames, params, target_columns):
         ascending = [item.get("direction", "asc") != "desc" for item in specs]
         return df.sort_values(names, ascending=ascending, kind="stable").reset_index(drop=True), ["Sorted rows"]
     if step_id == "derive-column":
+        # The formula was translated into helper calls (lib/formula/pandas.ts) when this script was generated; a formula it could not translate says why.
         name = params.get("outputName", "derived")
-        expression = params.get("formulaExpression", params.get("expression", params.get("formula", "0")))
-        df[name] = df.eval(expression, engine="python")
+        if not params.get("pandasExpression"):
+            raise ValueError("Custom column " + str(name) + ": " + str(params.get("pandasError", "there is no formula")) + ". Run this step in the Browser runtime instead.")
+        value = _f_finish(eval(params["pandasExpression"], dict(globals(), df=df)), df)
+        df = df.drop(columns=[name], errors="ignore")
+        df[name] = value
         return df, ["Derived column " + str(name)]
+    if step_id == "aggregate-group-by" and params.get("keepAllRows"):
+        group = params.get("groupByColumns", [])
+        function_names = {"avg": "mean", "count_distinct": "nunique", "std_dev": "std"}
+        added = {}
+        for item in params.get("aggregations", []):
+            requested_fn = item.get("function", "avg")
+            series = df.groupby(group, dropna=False)[item.get("column")].transform(function_names.get(requested_fn, requested_fn))
+            added[item.get("outputName")] = series.fillna(0) if requested_fn == "std_dev" else series
+        df = df.drop(columns=[name for name in added if name in df.columns])
+        for name, series in added.items():
+            df[name] = series
+        return df, ["Added each row's group result"]
     if step_id == "aggregate-group-by":
         group = params.get("groupByColumns", [])
         result = df[group].drop_duplicates().set_index(group)
@@ -455,21 +617,38 @@ def _apply_step(step_id, frames, params, target_columns):
 
     if step_id == "one-hot-encode":
         chosen = _columns(df, params, kind="string")
+        if _train_mask(df) is not None:
+            # The categories are the ones the train rows have; a category only the validation or test rows have is all zeros.
+            fit = _train(df)
+            for name in chosen:
+                df[name] = pd.Categorical(df[name], categories=sorted(fit[name].dropna().unique(), key=str))
         return pd.get_dummies(df, columns=chosen, drop_first=bool(params.get("dropFirst", False)), dtype=float), ["One-hot encoded columns"]
     if step_id == "ordinal-encode":
         chosen = _columns(df, params, kind="string")
+        fit = _train(df)
         for name in chosen:
             categories = params.get("ordered", {}).get(name) if isinstance(params.get("ordered"), dict) else None
-            df[name] = pd.Categorical(df[name], categories=categories).codes if categories else pd.factorize(df[name].astype(str), sort=True)[0]
+            if categories:
+                df[name] = pd.Categorical(df[name], categories=categories).codes
+            elif _train_mask(df) is not None:
+                # Numbered in the order of the train rows' categories; one they do not have is the unknown value.
+                codes = pd.Categorical(df[name].astype(str), categories=sorted(fit[name].dropna().astype(str).unique())).codes
+                df[name] = np.where(codes == -1, int(params.get("unknownValue", -1)), codes)
+            else:
+                df[name] = pd.factorize(df[name].astype(str), sort=True)[0]
         return df, ["Ordinal encoded columns"]
     if step_id == "frequency-encode":
+        fit = _train(df)
         for name in _columns(df, params, kind="string"):
-            df[name] = df[name].map(df[name].value_counts(normalize=bool(params.get("normalize", True))))
+            mapped = df[name].map(fit[name].value_counts(normalize=bool(params.get("normalize", True))))
+            # A value the train rows do not have counts as 0; an empty cell stays empty.
+            df[name] = mapped.where(df[name].isna() | mapped.notna(), 0)
         return df, ["Frequency encoded columns"]
     if step_id == "rare-label-grouping":
         threshold = float(params.get("threshold", .01))
+        fit = _train(df)
         for name in _columns(df, params, kind="string"):
-            counts = df[name].value_counts(normalize=params.get("thresholdType", "fraction") == "fraction")
+            counts = fit[name].value_counts(normalize=params.get("thresholdType", "fraction") == "fraction")
             rare = counts[counts < threshold].index
             df[name] = df[name].where(~df[name].isin(rare), params.get("replacementLabel", "Other"))
         return df, ["Grouped rare labels"]
@@ -487,34 +666,39 @@ def _apply_step(step_id, frames, params, target_columns):
         if not target or target not in df.columns:
             raise ValueError(step_id + " needs a target column selected in PrepFlow")
         chosen = _columns(df, params, kind="string")
-        y = pd.to_numeric(df[target], errors="coerce")
+        fit = _train(df)
+        y = pd.to_numeric(fit[target], errors="coerce")
         for name in chosen:
             if step_id == "target-encode":
-                means = y.groupby(df[name]).mean()
+                means = y.groupby(fit[name]).mean()
                 df[name] = df[name].map(means).fillna(y.mean())
             else:
-                grouped = pd.DataFrame({"cat": df[name], "y": y}).groupby("cat")["y"].agg(["sum", "count"])
+                grouped = pd.DataFrame({"cat": fit[name], "y": y}).groupby("cat")["y"].agg(["sum", "count"])
                 eps = float(params.get("epsilon", .5))
                 woe = np.log((grouped["sum"] + eps) / (grouped["count"] - grouped["sum"] + eps))
                 df[name] = df[name].map(woe).fillna(0)
         return df, [step_id + " complete"]
 
     if step_id == "min-max-scaling":
+        fit = _train(df)
         for name in _columns(df, params, kind="numeric"):
-            low, high = df[name].min(), df[name].max()
+            low, high = fit[name].min(), fit[name].max()
             df[name] = 0.0 if high == low else (df[name] - low) / (high - low)
         return df, ["Min-max scaled numeric columns"]
     if step_id == "z-score-standardization":
+        fit = _train(df)
         for name in _columns(df, params, kind="numeric"):
-            std = df[name].std(ddof=0)
-            df[name] = 0.0 if not std else (df[name] - df[name].mean()) / std
+            std = fit[name].std(ddof=0)
+            df[name] = 0.0 if not std else (df[name] - fit[name].mean()) / std
         return df, ["Z-score standardized numeric columns"]
     if step_id == "pca":
         from sklearn.decomposition import PCA
         chosen = _columns(df, params, kind="numeric")
         count = min(int(params.get("nComponents", params.get("components", 2))), len(chosen))
-        values = df[chosen].fillna(df[chosen].median())
-        transformed = PCA(n_components=count, random_state=42).fit_transform(values)
+        fit = _train(df)
+        fill = fit[chosen].median()
+        # The components are learned from the train rows and applied to every row.
+        transformed = PCA(n_components=count, random_state=42).fit(fit[chosen].fillna(fill)).transform(df[chosen].fillna(fill))
         df = df.drop(columns=chosen)
         for index in range(count):
             df[params.get("outputPrefix", "pca") + "_" + str(index + 1)] = transformed[:, index]
@@ -530,7 +714,7 @@ def _apply_step(step_id, frames, params, target_columns):
         from sklearn.cluster import KMeans
         chosen = _columns(df, params, kind="numeric")
         model = KMeans(n_clusters=int(params.get("k", params.get("numClusters", 3))), n_init=10, random_state=int(params.get("randomSeed", 42)))
-        df[params.get("outputColumn", "cluster")] = model.fit_predict(df[chosen].fillna(0))
+        df[params.get("outputColumn", "cluster")] = model.fit(_train(df)[chosen].fillna(0)).predict(df[chosen].fillna(0))
         return df, ["Added K-means cluster feature"]
     if step_id == "relational-features":
         left, right = params.get("leftColumn"), params.get("rightColumn")
@@ -543,11 +727,32 @@ def _apply_step(step_id, frames, params, target_columns):
         return df, ["Created relational feature"]
 
     if step_id == "extract-date-parts":
-        name = params.get("column")
-        values = pd.to_datetime(df[name], errors="coerce")
-        parts = params.get("parts", ["year", "month", "day", "dayofweek"])
-        for part in parts:
-            df[str(name) + "_" + str(part)] = getattr(values.dt, part)
+        names = params.get("columns") or []
+        if isinstance(names, str):
+            names = [names]
+        names = [name for name in names if name in df.columns]
+        if not names:
+            names = [name for name in df.columns if pd.api.types.is_datetime64_any_dtype(df[name])]
+        components = params.get("components") or ["year", "month", "day"]
+        for name in names:
+            # Read as written: a time with no zone is that time everywhere, and a zone is only used to read the clock it names.
+            values = pd.to_datetime(df[name], errors="coerce", format="mixed")
+            if getattr(values.dt, "tz", None) is not None:
+                values = values.dt.tz_localize(None)
+            for part in components:
+                if part == "weekday":
+                    out = (values.dt.dayofweek + 1) % 7
+                elif part == "quarter":
+                    out = values.dt.quarter
+                elif part == "is_weekend":
+                    out = (values.dt.dayofweek >= 5).astype("Int64").where(values.notna())
+                elif part == "unix_ms":
+                    out = (values - pd.Timestamp("1970-01-01")) // pd.Timedelta(milliseconds=1)
+                else:
+                    out = getattr(values.dt, part)
+                df[str(name) + "_" + part] = out.astype("Int64")
+        if params.get("removeOriginal", False):
+            df = df.drop(columns=names)
         return df, ["Extracted date parts"]
     if step_id == "fill-datetime":
         for name in _columns(df, params):
@@ -568,11 +773,22 @@ def _apply_step(step_id, frames, params, target_columns):
 
     if step_id == "regex-extract":
         name = params.get("column")
-        result_name = params.get("newColumnName", "extracted")
+        result_name = (str(params.get("newColumnName") or "extracted").strip()) or "extracted"
         group = int(params.get("groupIndex", 1))
-        extracted = df[name].astype("string").str.extract(params.get("pattern", r"(\w+)"), expand=True)
-        df[result_name] = extracted.iloc[:, max(0, group - 1)] if group > 0 else df[name].astype("string").str.extract(params.get("pattern"), expand=False)
-        if params.get("removeOriginal", False): df = df.drop(columns=[name])
+        flags = 0
+        for letter, flag in (("i", re.IGNORECASE), ("m", re.MULTILINE), ("s", re.DOTALL)):
+            if letter in str(params.get("flags") or ""):
+                flags |= flag
+        compiled = re.compile(params.get("pattern", r"(\w+)"), flags)
+        def extract(value):
+            if _is_empty(value):
+                return None
+            found = compiled.search(_cell_text(value))
+            return found.group(group) if found else None
+        extracted = df[name].map(extract)
+        if params.get("removeOriginal", False) and name != result_name:
+            df = df.drop(columns=[name])
+        df[result_name] = extracted
         return df, ["Extracted regex matches"]
     if step_id == "tokenize":
         name = params.get("column")
@@ -597,7 +813,7 @@ def _apply_step(step_id, frames, params, target_columns):
         from sklearn.feature_extraction.text import TfidfVectorizer
         name = params.get("column")
         vectorizer = TfidfVectorizer(max_features=int(params.get("maxFeatures", 1000)), sublinear_tf=bool(params.get("sublinearTf", True)), min_df=float(params.get("minDocFreq", 0.0)), max_df=float(params.get("maxDocFreq", 1.0)))
-        matrix = vectorizer.fit_transform(df[name].fillna("").astype(str)).toarray()
+        matrix = vectorizer.fit(_train(df)[name].fillna("").astype(str)).transform(df[name].fillna("").astype(str)).toarray()
         prefix = params.get("outputPrefix", "tfidf")
         generated = pd.DataFrame(matrix, columns=[str(prefix) + "_" + feature for feature in vectorizer.get_feature_names_out()], index=df.index)
         return pd.concat([df.drop(columns=[name]), generated], axis=1), ["Generated TF-IDF features"]
@@ -631,6 +847,11 @@ def _apply_step(step_id, frames, params, target_columns):
         if not target or target not in df.columns:
             raise ValueError(step_id + " needs a target column selected in PrepFlow")
         feature_names = [name for name in df.select_dtypes(include=["number"]).columns if name != target]
+        # A table that has been split is resampled on its train rows only; the validation and test rows are left as they were and follow the new train rows.
+        keep = _train_mask(df)
+        rest = df[~keep] if keep is not None else None
+        original = df
+        df = df[keep] if keep is not None else df
         X, y = df[feature_names].fillna(0), df[target]
         seed = int(params.get("randomSeed", 42))
         samplers = {
@@ -644,6 +865,10 @@ def _apply_step(step_id, frames, params, target_columns):
         Xr, yr = samplers[step_id].fit_resample(X, y)
         result = pd.DataFrame(Xr, columns=feature_names)
         result[target] = np.asarray(yr)
+        if rest is not None:
+            result["split"] = "train"
+            result = pd.concat([result, rest[[name for name in result.columns if name in rest.columns]]], ignore_index=True)
+            return result, [step_id + " resampled the " + str(len(df)) + " train rows (of " + str(len(original)) + ") → " + str(int((result["split"] == "train").sum())) + "; the validation and test rows are unchanged"]
         return result, [step_id + " resampled " + str(len(df)) + " → " + str(len(result)) + " rows"]
     if step_id == "split-dataset":
         train = float(params.get("trainFraction", .7))
@@ -674,20 +899,46 @@ def _apply_step(step_id, frames, params, target_columns):
         return df, ["Created train/val/test split"]
 
     if step_id == "assert-not-null":
+        wanted = params.get("columns") or []
+        if isinstance(wanted, str):
+            wanted = [wanted]
+        missing = [name for name in wanted if name not in df.columns]
         chosen = _columns(df, params)
-        failures = int(df[chosen].isna().sum().sum())
-        if failures and params.get("failureMode", "warn") == "error": raise ValueError("Not-null assertion failed")
-        return df, ["Not-null assertion: " + ("passed" if not failures else str(failures) + " missing value(s)")]
+        failures = sum(int(df[name].map(_is_empty).sum()) for name in chosen)
+        if (failures or missing) and params.get("failureMode", "warn") == "error": raise ValueError("Not-null assertion failed")
+        return df, ["Not-null assertion: " + ("passed" if not (failures or missing) else str(failures) + " empty cell(s)" + (", missing column(s) " + ", ".join(missing) if missing else ""))]
     if step_id == "assert-unique":
+        wanted = params.get("columns") or []
+        if isinstance(wanted, str):
+            wanted = [wanted]
+        missing = [name for name in wanted if name not in df.columns]
+        if missing: raise ValueError("Unique assertion failed: no column " + ", ".join(missing))
         chosen = _columns(df, params)
-        failures = int(df.duplicated(subset=chosen).sum())
-        if failures: raise ValueError("Unique assertion failed: " + str(failures) + " duplicate key(s)")
+        failures = 0
+        if params.get("compoundKey", False):
+            # A row with an empty part is not a repeat of anything.
+            rows = df[chosen][~df[chosen].apply(lambda row: any(_is_empty(value) for value in row), axis=1)] if len(df) else df[chosen]
+            failures = int(rows.duplicated().sum())
+        else:
+            for name in chosen:
+                failures += int(df[name][~df[name].map(_is_empty)].duplicated().sum())
+        if failures: raise ValueError("Unique assertion failed: " + str(failures) + " repeated value(s)")
         return df, ["Unique assertion passed"]
     if step_id == "assert-range":
+        wanted = params.get("columns") or []
+        if isinstance(wanted, str):
+            wanted = [wanted]
+        missing = [name for name in wanted if name not in df.columns]
+        if missing: raise ValueError("Range assertion failed: no column " + ", ".join(missing))
         chosen = _columns(df, params, kind="numeric")
+        inclusive = params.get("inclusive", True) is not False
+        low = params.get("min")
+        high = params.get("max")
         for name in chosen:
-            if params.get("min") is not None and (df[name] < float(params["min"])).any(): raise ValueError("Range assertion failed for " + name)
-            if params.get("max") is not None and (df[name] > float(params["max"])).any(): raise ValueError("Range assertion failed for " + name)
+            if not pd.api.types.is_numeric_dtype(df[name]): raise ValueError("Range assertion failed: " + name + " is not numbers")
+            values = df[name].dropna()
+            if low is not None and ((values < float(low)).any() if inclusive else (values <= float(low)).any()): raise ValueError("Range assertion failed for " + name)
+            if high is not None and ((values > float(high)).any() if inclusive else (values >= float(high)).any()): raise ValueError("Range assertion failed for " + name)
         return df, ["Range assertion passed"]
     if step_id == "drift-detection":
         return df, ["Drift baseline profiled on remote kernel"]
@@ -761,7 +1012,7 @@ def _apply_step(step_id, frames, params, target_columns):
         return result, ["Executed custom Python"]
 
     raise NotImplementedError("Remote Python support is not implemented for PrepFlow transform: " + step_id)
-`;
+` + FORMULA_PYTHON_RUNTIME + FORMULA_PYTHON_DATES + FORMULA_PYTHON_TEXT + FORMULA_PYTHON_ROWS;
 
 export interface GeneratedPrepFlowPython {
   code: string;
@@ -771,6 +1022,13 @@ export interface GeneratedPrepFlowPython {
   requirements: string;
   requirementsFilename: "requirements-remote.txt";
   unsupportedTransformIds: string[];
+}
+
+/** The params a step carries in the generated script's plan: a Custom column's formula is translated here, once, into the helper calls the runtime defines (lib/formula/pandas.ts). */
+export function planParams(transformId: string, params: Record<string, unknown>): Record<string, unknown> {
+  if (transformId !== "derive-column") return params;
+  const translated = formulaToPandas(String(params.formulaExpression ?? params.expression ?? params.formula ?? ""));
+  return translated.ok ? { ...params, pandasExpression: translated.expression } : { ...params, pandasError: translated.reason };
 }
 
 export function generatePrepFlowPython(
@@ -794,12 +1052,16 @@ export function generatePrepFlowPython(
     const result = nodeResults[node.id];
     if (result?.status === "ok") sourceRows[node.id] = dfToRecords(result.df);
   }
-  const stepPlan = steps.map((node) => ({
-    id: node.id,
-    transformId: node.data.kind === "step" ? node.data.transformId : "",
-    params: node.data.kind === "step" ? node.data.params : {},
-    inputs: inputNodeIdsInOrder(edges, node.id),
-  }));
+  const stepPlan = steps.map((node) => {
+    const transformId = node.data.kind === "step" ? node.data.transformId : "";
+    const params: Record<string, unknown> = node.data.kind === "step" ? node.data.params : {};
+    return {
+      id: node.id,
+      transformId,
+      params: planParams(transformId, params),
+      inputs: inputNodeIdsInOrder(edges, node.id),
+    };
+  });
   const code = [
     "# Generated by DLWAY PrepFlow. Remote Python / pandas target",
     "# The graph is lowered directly to Python; no JavaScript source is translated.",

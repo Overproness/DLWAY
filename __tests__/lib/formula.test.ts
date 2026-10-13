@@ -26,7 +26,7 @@ describe("catalog", () => {
   });
 
   it("every example passes the formula check against a table with those columns", () => {
-    const cols = ["price", "sales", "score", "name", "country", "email", "city", "code", "phone", "first", "last", "notes", "sku", "file", "discount", "mobile", "home", "income", "change", "hours", "age", "area", "side", "rate", "profit", "cap"];
+    const cols = ["price", "sales", "score", "name", "country", "email", "city", "code", "phone", "first", "last", "notes", "sku", "file", "discount", "mobile", "home", "income", "change", "hours", "age", "area", "side", "rate", "profit", "cap", "quantity", "churn", "total", "tag", "state", "plan", "rating", "signup", "signup_text", "year", "month", "cancelled", "invoice", "ordered_at", "order"];
     for (const fn of FORMULA_FUNCTIONS) expect(validateFormula(fn.example, cols), fn.example).toEqual([]);
   });
 

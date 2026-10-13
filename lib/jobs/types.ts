@@ -10,7 +10,13 @@ export type JobKind =
   | "archive"
   | "pipelineStep"
   | "researchStage"
-  | "ocr";
+  | "ocr"
+  | "explain"
+  | "tune";
+
+/** Jobs whose work lives in the memory of the page that started them (the rows it holds, the closures that report back), so one cannot be re-run from its saved record: after a reload
+ *  it is gone and is started again from the screen that offered it. */
+export const LIVE_WORK_KINDS: ReadonlySet<JobKind> = new Set<JobKind>(["explain", "tune"]);
 
 export type JobState = "queued" | "running" | "done" | "failed" | "cancelled";
 
@@ -56,6 +62,10 @@ export interface Job {
   /** Higher runs first among queued jobs. */
   priority: number;
   progress: JobProgress;
+  /** The work can be paused (it stops starting new pieces and finishes the one it is in). */
+  pausable?: boolean;
+  /** "pausing": a pause is asked for and the running piece is finishing. "paused": the work is waiting. Absent: not paused. */
+  pause?: "pausing" | "paused";
   error?: JobErrorInfo;
   attempts: number;
   logs: JobLogEntry[];

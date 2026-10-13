@@ -15,6 +15,7 @@ import { toPipelineGraph, type OperationNodeData } from "./graphMapping";
 import { humanizeNodeIds, nodeDisplayNames } from "./nodeSummary";
 import { findUnresolved, type Unresolved } from "@/lib/pipelines/assets/references";
 import { CompareRunsDialog } from "./CompareRunsDialog";
+import { CompareModelsDialog } from "@/components/studio/ml/CompareModelsDialog";
 import { MissingAssetsSection } from "./MissingAssetsSection";
 import { ParametersDialog } from "./ParametersDialog";
 import { ParametersSection } from "./ParametersSection";
@@ -89,6 +90,7 @@ export function RunPanel({ projectId, definitionId, focusRunId, name, nodes, edg
   const [sweeping, setSweeping] = useState(false);
   const [sweepOpen, setSweepOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
+  const [compareModelsOpen, setCompareModelsOpen] = useState(false);
 
   // A run the scheduler started (nothing here clicked Run) is followed and can be cancelled too.
   const scheduledRunId = runs.find((r) => ACTIVE_STATUSES.has(r.status))?.id ?? null;
@@ -319,6 +321,7 @@ export function RunPanel({ projectId, definitionId, focusRunId, name, nodes, edg
       )}
       <SweepDialog open={sweepOpen} onOpenChange={setSweepOpen} projectId={projectId} parameters={parameters} start={startSweep} hasIncrementalStep={nodes.some((n) => ["data.newRows", "data.fetchUrl", "data.refreshKaggle", "data.refreshHuggingFace", "data.refreshDatabase"].includes(n.data.operationId))} />
       <CompareRunsDialog open={compareOpen} onOpenChange={setCompareOpen} projectId={projectId} runs={runs} />
+      <CompareModelsDialog open={compareModelsOpen} onOpenChange={setCompareModelsOpen} projectId={projectId} />
       <ParametersDialog open={editingParameters} onOpenChange={setEditingParameters} parameters={parameters} onApply={onParametersChange} />
 
       <ScheduleSection definitionId={definitionId} reloadKey={runs.length} />
@@ -346,9 +349,14 @@ export function RunPanel({ projectId, definitionId, focusRunId, name, nodes, edg
       <div className="min-h-0 flex-1">
         <SectionLabel
           right={
-            <button type="button" onClick={() => setCompareOpen(true)} disabled={runs.length < 2} className="text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-40" title={runs.length < 2 ? "Needs at least two runs" : "Line runs up side by side"}>
-              Compare
-            </button>
+            <span className="flex items-center gap-3">
+              <button type="button" onClick={() => setCompareModelsOpen(true)} className="text-[10px] text-muted-foreground hover:text-foreground" title="Every model scored in this project: precision, recall, F1, ROC-AUC and overfitting">
+                Compare models
+              </button>
+              <button type="button" onClick={() => setCompareOpen(true)} disabled={runs.length < 2} className="text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-40" title={runs.length < 2 ? "Needs at least two runs" : "Line runs up side by side"}>
+                Compare
+              </button>
+            </span>
           }
         >
           History

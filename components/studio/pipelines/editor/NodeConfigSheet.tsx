@@ -10,8 +10,10 @@ import type { EvaluateModelAdapterConfig } from "@/lib/pipelines/adapters/evalua
 import type { SplitDatasetAdapterConfig } from "@/lib/pipelines/adapters/splitDatasetAdapter";
 import type { TrainModelGraphAdapterConfig } from "@/lib/pipelines/adapters/trainModelGraphAdapter";
 import { DatasetVersionPicker } from "./config/DatasetVersionPicker";
-import { ApplyPreprocessingForm, BatchPredictForm, BuildPackageForm, EvaluateModelForm, ExportFineTuneScriptForm, FineTuneModelForm, FitPreprocessingForm, QualityGateForm, SplitDatasetForm, TrainClassicalForm, TrainModelForm } from "./config/MlForms";
+import { ApplyPreprocessingForm, BatchPredictForm, BuildPackageForm, EvaluateModelForm, ExportFineTuneScriptForm, FineTuneModelForm, FitPreprocessingForm, QualityGateForm, SplitDatasetForm, TrainClassicalForm, TrainModelForm, TuneClassicalForm, TuneNeuralForm } from "./config/MlForms";
 import type { TrainClassicalAdapterConfig } from "@/lib/pipelines/adapters/trainClassicalAdapter";
+import type { TuneClassicalAdapterConfig } from "@/lib/pipelines/adapters/tuneClassicalAdapter";
+import type { TuneNeuralAdapterConfig } from "@/lib/pipelines/adapters/tuneNeuralAdapter";
 import type { FineTuneModelAdapterConfig } from "@/lib/pipelines/adapters/fineTuneModelAdapter";
 import type { ExportFineTuneScriptAdapterConfig } from "@/lib/pipelines/adapters/exportFineTuneScriptAdapter";
 import type { RunCodeAdapterConfig } from "@/lib/pipelines/adapters/runCodeAdapter";
@@ -86,6 +88,8 @@ const SHEET_DESCRIPTION: Record<string, string> = {
   "ml.splitDataset": "How rows are assigned to train, validation and test partitions.",
   "ml.trainModelGraph": "Trains a Model Builder graph on the train partition.",
   "ml.trainClassical": "Fits a classical-ML node from Model Builder and scores it on held-out rows.",
+  "ml.tuneClassical": "Searches for better settings of a classical-ML node, scored on validation rows. The test rows are never used.",
+  "ml.tuneNeural": "Searches for better settings of a neural network, scored on validation rows. The test rows are never used.",
   "ml.evaluateModel": "Scores a trained model on held-out rows.",
   "ml.batchPredict": "Adds a model's predictions to every row of a dataset.",
   "ml.qualityGate": "Approves or rejects an evaluation against conditions you set.",
@@ -234,6 +238,12 @@ export function NodeConfigSheet({ node, connectedPorts, connections, upstreamDat
       break;
     case "ml.trainClassical":
       body = <TrainClassicalForm config={config as TrainClassicalAdapterConfig} update={update} />;
+      break;
+    case "ml.tuneClassical":
+      body = <TuneClassicalForm config={config as TuneClassicalAdapterConfig} update={update} />;
+      break;
+    case "ml.tuneNeural":
+      body = <TuneNeuralForm config={config as TuneNeuralAdapterConfig} update={update} />;
       break;
     case "ml.evaluateModel":
       body = <EvaluateModelForm config={config as EvaluateModelAdapterConfig} update={update} />;

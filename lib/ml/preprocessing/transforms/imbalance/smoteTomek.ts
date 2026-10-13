@@ -19,6 +19,7 @@ const smoteTomek: Transform<Params, State> = {
   description: "SMOTE oversampling followed by Tomek link cleaning to remove borderline majority-class samples.",
   workerRequired: true,
   trainingOnly: true,
+  resamplesRows: true,
   paramsSchema: {
     properties: {
       k: { type: "number", label: "SMOTE k neighbors", minimum: 1, default: 5 },

@@ -16,6 +16,9 @@ import { HubButton, Segmented, Tag } from "../datahub/ui/hub";
 import { Card, SectionHeader, SelectField, TextInput } from "../research/kit";
 import { formatBytes, formatCompact } from "../datahub/ui/format";
 import { loraTargetModules } from "../builder/hfFineTuneCodeGenerator";
+import { RECOMMENDED_ENCODERS } from "@/lib/fineTune/head/encoderSupport";
+import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
+import type { Finding } from "@/lib/fineTune/plan";
 import type { FineTuneController } from "./useFineTune";
 
 /** The tasks the exported script has a template for. */
@@ -26,7 +29,7 @@ export const SCRIPT_TASKS: { value: string; label: string; labelled: boolean }[]
   { value: "translation", label: "Translation", labelled: false },
 ];
 
-function Field({ label, htmlFor, hint, children, className }: { label: string; htmlFor: string; hint?: string; children: React.ReactNode; className?: string }) {
+export function Field({ label, htmlFor, hint, children, className }: { label: string; htmlFor: string; hint?: string; children: React.ReactNode; className?: string }) {
   return (
     <div className={cn("min-w-0", className)}>
       <label htmlFor={htmlFor} className="mb-1 block font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground/85">
@@ -38,7 +41,7 @@ function Field({ label, htmlFor, hint, children, className }: { label: string; h
   );
 }
 
-function NumberField({ id, label, value, onChange, min = 1, step, max, hint }: { id: string; label: string; value: number; onChange: (value: number) => void; min?: number; step?: number | "any"; max?: number; hint?: string }) {
+export function NumberField({ id, label, value, onChange, min = 1, step, max, hint }: { id: string; label: string; value: number; onChange: (value: number) => void; min?: number; step?: number | "any"; max?: number; hint?: string }) {
   const [draft, setDraft] = useState<string | null>(null);
   return (
     <Field label={label} htmlFor={id} hint={hint}>
@@ -69,7 +72,7 @@ export function BaseModelCard({ ft }: { ft: FineTuneController }) {
     <Card className="space-y-3 p-4">
       <SectionHeader
         title="Base model"
-        description="The model to continue from. A tabular model you trained here is tuned in this browser; a Hugging Face model gets a script to run elsewhere."
+        description="The model to continue from. A tabular model you trained here is continued in this browser. A Hugging Face encoder can have a head tuned on it here, or get a script to run elsewhere."
         right={
           <Segmented
             size="sm"
@@ -116,6 +119,24 @@ export function BaseModelCard({ ft }: { ft: FineTuneController }) {
       ) : (
         <div className="space-y-2">
           <HFModelBrowser onSelect={(selection, pipelineTag) => ft.setHub({ selection, pipelineTag: pipelineTag ?? null })} />
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground/80">Checked encoders</span>
+            {RECOMMENDED_ENCODERS.map((encoder) => (
+              <button
+                key={encoder.modelId}
+                type="button"
+                title={encoder.note}
+                aria-pressed={ft.hub?.selection.modelId === encoder.modelId}
+                onClick={() => {
+                  const task = encoder.kind === "text" ? "feature-extraction" : "image-feature-extraction";
+                  ft.setHub({ selection: { modelId: encoder.modelId, task }, pipelineTag: task });
+                }}
+                className={cn("rounded-full border px-2.5 py-[2px] font-mono text-[11px] transition-colors", ft.hub?.selection.modelId === encoder.modelId ? "border-primary/60 bg-primary/[0.1] text-foreground" : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground")}
+              >
+                {encoder.modelId}
+              </button>
+            ))}
+          </div>
           {ft.hub && (
             <div className="space-y-1.5">
               <p className="flex flex-wrap items-center gap-2 text-[12.5px]">
@@ -127,6 +148,15 @@ export function BaseModelCard({ ft }: { ft: FineTuneController }) {
                 {ft.hubDetail?.modelType ? <Tag title="Architecture">{ft.hubDetail.modelType}</Tag> : null}
                 {ft.hubDetail === undefined && <span className="text-[11.5px] text-muted-foreground">reading its details…</span>}
               </p>
+              {ft.head.support && (
+                <p className="flex items-start gap-2 text-[12px] leading-snug text-foreground/90">
+                  <Info aria-hidden className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", ft.head.support.usable ? "text-hub-success" : "text-muted-foreground")} />
+                  <span>
+                    <span className="font-medium">{ft.head.support.usable ? "Can be an encoder here. " : "Cannot be an encoder here. "}</span>
+                    {ft.head.support.reason}
+                  </span>
+                </p>
+              )}
               {ft.hubDetail?.gated ? (
                 <p className="flex items-start gap-2 text-[12px] leading-snug text-foreground/90">
                   <Lock aria-hidden className="mt-0.5 h-3.5 w-3.5 shrink-0 text-hub-warn" />
@@ -168,6 +198,10 @@ export function BaseModelCard({ ft }: { ft: FineTuneController }) {
 
 export function DatasetCard({ ft }: { ft: FineTuneController }) {
   const hidden = describeHiddenDatasets(ft.hidden);
+  // A folder added through the Data Hub's wizard is kept as a dataset of files (for the Structure manager) and has no rows, so it is not
+  // offered here; someone choosing a picture encoder with only such folders is told why, and what makes a table of the pictures instead.
+  const datasets = useDatasetStore((state) => state.datasets);
+  const folders = ft.head.support?.usable && ft.head.support.kind === "image" ? Object.values(datasets).filter((dataset) => dataset.kind === "manifest" && !dataset.deletedAt).map((dataset) => dataset.name) : [];
   const facts = ft.plan.facts;
   const needsTarget = ft.source === "project" && !!facts && !facts.multi && !facts.heads[0]?.targetColumn.length && !!ft.dataset;
   return (
@@ -176,6 +210,12 @@ export function DatasetCard({ ft }: { ft: FineTuneController }) {
       {ft.usable.length === 0 && ft.large.length === 0 ? (
         <p className="rounded-[10px] border border-dashed border-border px-4 py-5 text-[12.5px] leading-relaxed text-muted-foreground">
           No table is loaded. Import one in the Data Hub{hidden ? ` (${hidden.charAt(0).toLowerCase()}${hidden.slice(1)})` : ""}.
+          {folders.length > 0 && (
+            <>
+              {" "}
+              {folders.map((name) => `“${name}”`).join(", ")} {folders.length === 1 ? "is a folder" : "are folders"} of files, kept for the Structure manager, with no rows to read. To tune on its pictures, drop the folder on the Data Hub&apos;s library page instead: that reads every picture into one table.
+            </>
+          )}
         </p>
       ) : (
         <div className="grid gap-3 @xl:grid-cols-2">
@@ -236,7 +276,10 @@ export function MethodCallout({ ft }: { ft: FineTuneController }) {
 const SEVERITY_MARK = { blocking: "text-hub-danger", warning: "text-hub-warn", info: "text-muted-foreground" } as const;
 
 export function ChecksCard({ ft }: { ft: FineTuneController }) {
-  const { findings } = ft.plan;
+  return <FindingsCard findings={ft.plan.findings} />;
+}
+
+export function FindingsCard({ findings }: { findings: Finding[] }) {
   if (findings.length === 0) return null;
   const ordered = [...findings].sort((a, b) => ["blocking", "warning", "info"].indexOf(a.severity) - ["blocking", "warning", "info"].indexOf(b.severity));
   const blocking = findings.filter((f) => f.severity === "blocking").length;

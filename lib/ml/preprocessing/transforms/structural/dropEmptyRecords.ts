@@ -12,28 +12,36 @@ const dropEmptyRecords: Transform<Params, State> = {
   name: "Entirely Empty Record Pruning",
   category: "structural",
   priority: 9,
-  description: "Drop rows and/or columns that are entirely (or nearly) null.",
+  description: "Drop rows and/or columns that are entirely (or nearly) empty. With both, the empty columns go first and rows are judged on the columns that are left.",
   workerRequired: false,
   trainingOnly: false,
   paramsSchema: {
     properties: {
       direction: { type: "select", label: "Direction", enum: ["rows", "columns", "both"], default: "both" },
-      threshold: { type: "number", label: "Null fraction threshold", minimum: 0, maximum: 1, default: 1.0 },
+      threshold: { type: "number", label: "Empty fraction that counts as empty", minimum: 0, maximum: 1, default: 1.0, description: "1 drops only those that are completely empty; 0.5 drops those that are half empty or more." },
     },
     required: ["direction"],
   },
 
+  validateParams(params: Params): string | null {
+    const t = params.threshold ?? 1;
+    if (!(t > 0) || t > 1) return "Choose a fraction above 0 and up to 1 (1 means completely empty).";
+    return null;
+  },
+
   fit(df: DataFrame, params: Params): State {
     const keepCols: string[] = [];
+    // Left out, the fraction is 1: only what is completely empty goes (it was NaN, and nothing was less than that, so everything went).
+    const threshold = params.threshold ?? 1;
     if (params.direction === "columns" || params.direction === "both") {
       for (const col of df.columns) {
         const nullFraction = col.values.filter(v => v == null || v === "").length / (df.rowCount || 1);
-        if (nullFraction < params.threshold) keepCols.push(col.name);
+        if (nullFraction < threshold) keepCols.push(col.name);
       }
     } else {
       keepCols.push(...df.columns.map(c => c.name));
     }
-    return { columnsToKeep: keepCols, threshold: params.threshold, direction: params.direction };
+    return { columnsToKeep: keepCols, threshold, direction: params.direction };
   },
 
   transform(df: DataFrame, _params: Params, state: State): TransformResult {
@@ -43,9 +51,10 @@ const dropEmptyRecords: Transform<Params, State> = {
     // Drop columns
     if (state.direction !== "rows") {
       const keepSet = new Set(state.columnsToKeep);
-      const dropped = df.columns.filter(c => !keepSet.has(c.name)).length;
+      const droppedNames = df.columns.filter(c => !keepSet.has(c.name)).map(c => c.name);
+      const dropped = droppedNames.length;
       currentDf = { ...currentDf, columns: currentDf.columns.filter(c => keepSet.has(c.name)) };
-      if (dropped > 0) diagnostics.push(`Dropped ${dropped} empty column${dropped !== 1 ? "s" : ""}`);
+      if (dropped > 0) diagnostics.push(`Dropped ${dropped} empty column${dropped !== 1 ? "s" : ""}: ${droppedNames.slice(0, 6).join(", ")}${dropped > 6 ? `, and ${dropped - 6} more` : ""}`);
     }
 
     // Drop rows

@@ -80,9 +80,13 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       // `workerRequired: true` claim genuinely true rather than a dead flag.
       const df = deserializeDataFrame(msg.dataFrame);
       const transform = requireTransform(msg.transformId);
-      const { result } = transform.fitAsync
-        ? await transform.fitAsync(df, msg.params as never)
-        : transform.fitTransform(df, msg.params as never);
+      // Learn from the rows it was given to learn from (the train rows), apply to all of them; without them, as before.
+      const learnFrom = msg.fitDataFrame && !transform.fitAsync ? deserializeDataFrame(msg.fitDataFrame) : null;
+      const { result } = learnFrom
+        ? { result: transform.transform(df, msg.params as never, transform.fit(learnFrom, msg.params as never)) }
+        : transform.fitAsync
+          ? await transform.fitAsync(df, msg.params as never)
+          : transform.fitTransform(df, msg.params as never);
       const outSdf = serializeDataFrame(result.df);
       const response: WorkerResponse = {
         type: "transform-step-result",

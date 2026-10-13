@@ -44,7 +44,8 @@ describe("which blocks connect", () => {
   it("keeps the two families apart, and says why", () => {
     expect(refused("i", "m")).toMatch(/Pretrained model takes a Text input, not Input, an ordinary layer/);
     expect(refused("d", "h")).toMatch(/Task head takes/);
-    expect(refused("m", "d")).toMatch(/Dense cannot follow a Pretrained model.*not available yet/);
+    // With an adapter or a Task head in the graph, ordinary layers may not follow the model (a graph is a LoRA fine-tune or a head on the encoder).
+    expect(refused("m", "d")).toMatch(/Dense cannot follow the Pretrained model while the graph has a LoRA adapter or a Task head/);
     expect(refused("l", "x")).toMatch(/cannot follow a LoRA adapter/);
     expect(refused("l", "o")).toMatch(/Output follows a Task head/);
   });
@@ -110,7 +111,7 @@ describe("what is wrong with a graph of the blocks", () => {
   it("refuses an ordinary layer among the blocks, and a connection that crosses", () => {
     const mixed: ModelGraph = { nodes: [...complete.nodes, { id: "d", type: "dense", x: 0, y: 0, config: getDefaultConfig("dense") }], connections: [...complete.connections, { id: "bad", fromNode: "hf_model", fromPort: 0, toNode: "d", toPort: 0 }] };
     const found = errors(mixed);
-    expect(found).toEqual(expect.arrayContaining([expect.stringMatching(/Dense is an ordinary layer, and cannot be part of a Hugging Face model/), expect.stringMatching(/Dense cannot follow a Pretrained model/)]));
+    expect(found).toEqual(expect.arrayContaining([expect.stringMatching(/Dense is an ordinary layer, and cannot be part of a Hugging Face model/), expect.stringMatching(/Dense cannot follow the Pretrained model while the graph has a LoRA adapter or a Task head/)]));
   });
 
   it("takes the place of the ordinary checks in the Problems tab: the Text input is the Input", () => {

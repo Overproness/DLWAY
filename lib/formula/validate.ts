@@ -1,7 +1,7 @@
 // Checks a formula before it is run, so the editor can say what is wrong in plain words instead of
 // the column quietly filling up with empty cells.
 
-import { parseExpression, isKnownFunction, type ExprNode } from "@/components/studio/dashboard/calculatedFields";
+import { parseExpression, isKnownFunction, canBeOver, type ExprNode } from "@/lib/formula/engine";
 import { FORMULA_FUNCTIONS, WHOLE_COLUMN_NAMES, arityOf, getFormulaFunction, signatureOf } from "./catalog";
 
 export interface FormulaIssue {
@@ -48,6 +48,8 @@ function walk(node: ExprNode, visit: (node: ExprNode) => void): void {
       return;
     case "call":
       return node.args.forEach((arg) => walk(arg, visit));
+    case "over":
+      return walk(node.call, visit);
     default:
   }
 }
@@ -55,6 +57,7 @@ function walk(node: ExprNode, visit: (node: ExprNode) => void): void {
 const SYNTAX_HINTS: [RegExp, string][] = [
   [/Unterminated field reference/i, "A [column] is missing its closing ]."],
   [/Unterminated string/i, "A piece of text is missing its closing quote."],
+  [/Unexpected token "\)"/i, "A value is missing: a ) comes where one was expected. Look for an empty pair of brackets, or a comma with nothing after it."],
 ];
 
 function friendlySyntax(message: string): string {
@@ -84,6 +87,17 @@ export function validateFormula(text: string, columns: string[]): FormulaIssue[]
   const functionNames = FORMULA_FUNCTIONS.map((fn) => fn.name);
 
   walk(ast, (node) => {
+    if (node.t === "over") {
+      if (!canBeOver(node.call.name)) add("error", `OVER goes after a summary such as SUM([x]) or a row function such as RANK([x]), not ${node.call.name}.`);
+      if (columns.length > 0) {
+        for (const name of node.by) {
+          if (columns.includes(name)) continue;
+          const near = closestName(name, columns);
+          add("error", `There is no column called [${name}] to group by.${near ? ` Did you mean [${near}]?` : ""}`);
+        }
+      }
+      return;
+    }
     if (node.t === "call") {
       if (!isKnownFunction(node.name)) {
         const near = closestName(node.name, functionNames);
@@ -92,19 +106,22 @@ export function validateFormula(text: string, columns: string[]): FormulaIssue[]
       }
       const fn = getFormulaFunction(node.name);
       if (!fn) return;
-      const wholeColumn = WHOLE_COLUMN_NAMES.has(node.name) && (fn.category === "column" || (node.args.length === 1 && node.args[0].t === "field"));
-      if (fn.category === "column" || wholeColumn) {
-        const first = node.args[0];
-        if (fn.category === "column" && (node.args.length !== 1 || first?.t !== "field")) {
-          add("error", `${node.name} takes one column, like ${node.name}([Column]).`);
-        }
+      // MIN([x]) and MAX([x]) mean the whole column's smallest and largest value; with several values they are per-row.
+      if (WHOLE_COLUMN_NAMES.has(fn.name) && fn.category !== "column" && node.args.length === 1 && node.args[0].t === "field") return;
+      if (fn.category === "column" && fn.args.length === 1 && fn.args[0].kind === "column") {
+        if (node.args.length !== 1 || node.args[0]?.t !== "field") add("error", `${fn.name} takes one column, like ${fn.name}([Column]).`);
         return;
       }
       const { min, max } = arityOf(fn);
       if (node.args.length < min || node.args.length > max) {
         const wanted = min === max ? `${min}` : max === Infinity ? `at least ${min}` : `${min} to ${max}`;
-        add("error", `${fn.name} needs ${wanted} value${max === 1 ? "" : "s"}, but has ${node.args.length}. It is written ${signatureOf(fn)}.`);
+        // Every function says where it went wrong (which one, how many values it has against how many it needs) and the way out: how it is written and a working example.
+        add("error", `${fn.name} needs ${wanted} value${max === 1 ? "" : "s"}, but has ${node.args.length}. It is written ${signatureOf(fn)}. For example: ${fn.example}.`);
+        return;
       }
+      fn.args.forEach((arg, i) => {
+        if (arg.kind === "column" && node.args[i] && node.args[i].t !== "field") add("error", `${fn.name} needs a column for ${arg.name}, like ${fn.name}([Column]...). It cannot be worked out from a formula.`);
+      });
     } else if (node.t === "field" && columns.length > 0 && !columns.includes(node.name)) {
       const near = closestName(node.name, columns);
       add("error", `There is no column called [${node.name}].${near ? ` Did you mean [${near}]?` : ""}`);

@@ -8,6 +8,7 @@ import { putBlob } from "@/lib/dataHub/storage/opfs";
 import { getAsset, getProjectAssets } from "@/lib/project-store";
 import { upsertStepAsset } from "../assets/commitProvenance";
 import { loadModelArtifact } from "@/lib/ml/modelArtifactStore";
+import { classicalDeploymentRefusal, isClassicalModelAsset } from "@/lib/ml/classical/register";
 import { buildTrainedStandaloneHtml, safeFileName } from "@/lib/ml/standaloneExport";
 import { judgeSmokeHeads, judgeSmokeOutput, smokeInput, type SmokeCheckResult } from "@/lib/ml/packageSmokeCheck";
 import { PACKAGE_NOTE, type PackageFileEntry, type PackageManifest, type PackageTarget } from "@/lib/ml/deploymentPackages";
@@ -64,6 +65,7 @@ export const buildPackageAdapter: OperationAdapter<BuildPackageAdapterConfig> = 
     const modelRef = ctx.inputs.model;
     const modelAsset = modelRef?.assetId ? getAsset(modelRef.assetId, config.projectId) : null;
     if (!modelAsset) return fail('The "model" input isn\'t connected to a step that produced a model.');
+    if (isClassicalModelAsset(modelAsset)) return fail(classicalDeploymentRefusal(modelAsset.name, modelAsset.metadata?.algorithm));
     const hash = modelAsset.metadata?.hash as string | undefined;
     if (!hash) return fail(`Model "${modelAsset.name}" has no stored copy in this browser, so it can't be packaged, import or retrain it first.`);
     const artifact = await loadModelArtifact(config.projectId, hash);
@@ -118,6 +120,8 @@ export const buildPackageAdapter: OperationAdapter<BuildPackageAdapterConfig> = 
         return fail(`The smoke check couldn't run the model: ${err instanceof Error ? err.message : String(err)}`, isTransientTfjsFailure(err));
       }
       if (smoke.status === "failed") return fail(`Smoke check failed: ${smoke.message} No package was built.`);
+      // The encoder is downloaded and run by whatever opens the package; a pipeline checks the small model on its own.
+      if (artifact.encoder) smoke = { ...smoke, message: `${smoke.message} Only the head was checked, with an all-zero vector: the encoder ${artifact.encoder.modelId} is not run in a pipeline.` };
     }
 
     // ── The files ────────────────────────────────────────────────────────────

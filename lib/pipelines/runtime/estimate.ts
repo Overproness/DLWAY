@@ -39,6 +39,8 @@ export const ROW_CAPPED_OPERATIONS = new Set([
   "ml.splitDataset",
   "ml.trainModelGraph",
   "ml.trainClassical",
+  "ml.tuneClassical",
+  "ml.tuneNeural",
   "ml.evaluateModel",
   "ml.batchPredict",
   "ml.fitPreprocessing",
@@ -51,6 +53,8 @@ export const ROW_CAPPED_OPERATIONS = new Set([
 const HEAVY: Record<string, string> = {
   "ml.trainModelGraph": "trains with TensorFlow.js, one step at a time",
   "ml.trainClassical": "runs a classical algorithm in a worker",
+  "ml.tuneClassical": "trains a classical algorithm many times in workers",
+  "ml.tuneNeural": "trains the network many times with TensorFlow.js, one trial at a time",
   "ml.fineTuneModel": "trains with TensorFlow.js, one step at a time",
   "ml.evaluateModel": "scores with TensorFlow.js, one step at a time",
   "ml.batchPredict": "scores every row with TensorFlow.js, one step at a time",

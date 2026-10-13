@@ -122,6 +122,7 @@ export const refreshDashboardAdapter: OperationAdapter<RefreshDashboardAdapterCo
       const published = await publishDataFrameAsVersion({
         projectId: config.projectId,
         commit: { runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId },
+        engine,
         datasetId: config.datasetId,
         df,
         createdBy: "transform",

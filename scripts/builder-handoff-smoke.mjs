@@ -9,23 +9,13 @@
 //
 // RESEARCH_TEST_URL / RESEARCH_BROWSER_PATH override the Studio URL and the browser, as for the other
 // smoke tests; RESEARCH_THEME=dark runs it in the dark theme. Screenshots land in .research-validation/.
-import { chromium } from '../.research-validation/browser/node_modules/playwright/index.mjs';
+import { openSmoke } from './smoke-helpers.mjs';
+
+const smoke = await openSmoke({ prefix: 'builder-handoff' });
+const { page, shot, expectThat } = smoke;
 
 const origin = new URL(process.env.RESEARCH_TEST_URL ?? 'http://localhost:3000/studio/projects').origin;
-const browser = await chromium.launch({ executablePath: process.env.RESEARCH_BROWSER_PATH ?? 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true });
-const theme = process.env.RESEARCH_THEME === 'dark' ? 'dark' : 'light';
-const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, colorScheme: theme });
-await context.addCookies([{ name: 'dlway_refresh', value: 'local-ui-test', domain: 'localhost', path: '/' }]);
-const page = await context.newPage();
-await page.addInitScript(mode => { window.showDirectoryPicker = async () => { throw new DOMException('Test uses browser storage', 'AbortError'); }; try { localStorage.setItem('theme', mode); } catch { /* storage may be unavailable */ } }, theme);
-await page.route('**/api/auth/**', route => route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ authenticated: false, error: 'signed out' }) }));
-await page.route('**/api/user/me', route => route.fulfill({ status: 401, contentType: 'application/json', body: '{}' }));
-const failures = [];
-page.on('pageerror', error => failures.push(error.message));
-page.on('console', message => { if (message.type() === 'error' && !/401|Unauthorized|Failed to load resource/.test(message.text())) console.log('Browser console: ' + message.text().slice(0, 300)); });
 
-const shot = name => page.screenshot({ path: `.research-validation/builder-handoff-${name}${theme === 'dark' ? '-dark' : ''}.png` });
-const expectThat = (condition, message) => { if (!condition) throw new Error(message); };
 const dialog = () => page.getByRole('dialog');
 const dock = () => page.getByRole('tabpanel', { name: /^(Run|Resources|Problems|Code)$/ });
 const layer = title => page.locator('.react-flow__node', { hasText: title });
@@ -53,11 +43,9 @@ const flatModel = JSON.stringify({
   ],
 });
 
-try {
-  await page.goto(process.env.RESEARCH_TEST_URL ?? 'http://localhost:3000/studio/projects');
-  await page.getByRole('button', { name: 'New Project', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button').filter({ hasText: /empty|blank/i }).first().click();
-  await page.getByRole('button', { name: 'Model Builder', exact: true }).waitFor({ timeout: 60000 });
+await smoke.run(async () => {
+  await smoke.goto();
+  await smoke.newEmptyProject();
 
   // ── Data, then a model drawn and trained, with no project folder ──────────
   await page.getByRole('button', { name: 'Data Hub', exact: true }).click();
@@ -171,7 +159,5 @@ try {
   await shot('graph-run');
 
   console.log('Builder handoff: train → kept (named, where) → Fine-tune with the model chosen → tuned → its design → Deployment with the model chosen → reload → tune as a graph (start from, freeze, train from the weights) passed.');
-} finally {
-  await browser.close();
-  console.log('Page errors:', JSON.stringify([...new Set(failures)]));
-}
+});
+console.log('Page errors:', JSON.stringify([...new Set(smoke.failures)]));

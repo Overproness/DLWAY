@@ -81,7 +81,13 @@ export interface ParamsFieldSchema {
     // Multi-line code editor (custom_code step).
     | "code"
     // Group-by aggregation specs — {column, function, outputName}[] (aggregate_group_by).
-    | "aggregations";
+    | "aggregations"
+    // Numbers written with commas or spaces between them — number[] (cut points, channel means). `undefined` when the box is empty.
+    | "numberList"
+    // A column and what it is to be given, one row each — Record<column, value> (the types to force). The value is picked from `options` when there are some.
+    | "columnPairs"
+    // Every column in the order wanted, as a list to drag — string[] (reorder_columns).
+    | "orderedColumns";
   label: string;
   description?: string;
   default?: unknown;
@@ -97,6 +103,17 @@ export interface ParamsFieldSchema {
   maxColumns?: number;
   /** Allows transforms that create or rename columns to accept non-existing names. */
   allowNewColumn?: boolean;
+  /** Choices for a "select" with a plain name and an example each. `enum` still lists the raw values the transform reads;
+   *  when `options` is given the form shows these labels instead of the raw ids. */
+  options?: { value: string | number; label: string; hint?: string }[];
+  /** Common values for a text field: offered in a list, and the field still accepts anything typed. */
+  suggestions?: { value: string; label: string }[];
+  /** Show this field only while another field holds one of these values. */
+  visibleWhen?: { field: string; in: (string | number | boolean)[] };
+  /** Tucked away under "More options" until the person opens it. */
+  advanced?: boolean;
+  /** For a "multiselect" whose values are names the person types (the columns a split will create), not columns picked from the data. */
+  typedNames?: boolean;
 }
 
 export interface ParamsSchema {
@@ -143,6 +160,16 @@ export interface Transform<
   readonly workerRequired: boolean;
   /** true = transform() is a no-op at inference time (SMOTE, splitting, etc.). */
   readonly trainingOnly: boolean;
+  /**
+   * true = fit() learns something from the rows (a mean, a median, the categories of a column), so when the table has a "split" column it is fitted on the
+   * "train" rows only and then applied to every row (see trainRows.ts). Left out for transforms whose fit learns nothing from values.
+   */
+  readonly fitsOnTrainRows?: boolean;
+  /**
+   * true = this transform adds or removes rows to even out the classes (SMOTE, over- and under-sampling). When the table has a "split" column it works on the "train" rows only,
+   * and the validation and test rows follow it as they were: a synthetic row built from a validation row, or a test row thrown away, would make the score on them meaningless.
+   */
+  readonly resamplesRows?: boolean;
   /**
    * true = this transform talks to a sandbox (Pyodide/JS) that lives in its own dedicated
    * Web Worker and cannot be reached from inside preprocessing-worker.ts. PipelineRunner still
@@ -473,8 +500,12 @@ export function deserializeDataFrame(sdf: SerializedDataFrame): DataFrame {
 
 export type FilterOperator =
   | "eq" | "neq" | "gt" | "lt" | "gte" | "lte"
-  | "contains" | "starts_with" | "ends_with"
-  | "is_null" | "is_not_null" | "in_list" | "between";
+  | "contains" | "not_contains" | "starts_with" | "ends_with"
+  | "is_null" | "is_not_null" | "in_list" | "not_in_list" | "between"
+  // Counted over the whole column: `value` is how many for top_n / bottom_n (ties are kept, so there can be more); above / below average leave out a cell equal to the average.
+  | "top_n" | "bottom_n" | "above_average" | "below_average"
+  // By calendar day (UTC): `value` / `valueTo` are 2024-03-05; for date_in `values` are the ticked years, months and days ("2024", "2024-03", "2024-03-05").
+  | "date_before" | "date_after" | "date_between" | "date_in";
 
 export interface FilterCondition {
   column: string;
@@ -482,6 +513,11 @@ export interface FilterCondition {
   value?: string;
   /** Second bound for "between". */
   valueTo?: string;
+  /** For "in_list" / "not_in_list": the exact values, as a real list. Preferred over `value`, the old comma-separated form, which
+   *  can't hold a value that contains a comma. Compared as written (case matters); a number column also matches by number. */
+  values?: string[];
+  /** For "in_list" and "date_in": blank cells are kept too. ("not_in_list" always keeps them.) */
+  includeBlank?: boolean;
 }
 
 // ── Standardize-values mapping (shared by standardize_values and the column-header dropdown) ──

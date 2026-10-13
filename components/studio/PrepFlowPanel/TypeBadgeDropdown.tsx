@@ -194,7 +194,7 @@ export function TypeBadgeDropdown({ columnName, type, semanticType, sampleValue,
                     onChange={(e) => setSpec((s) => ({ ...s, decimalPlaces: Number(e.target.value) }))}
                   />
                 </div>
-                <label className="flex items-center gap-1 pb-1.5 text-[10px] text-muted-foreground" title="On: 42 displays as 42%. Off: 0.42 displays as 42%.">
+                <label className="flex items-center gap-1 pb-1.5 text-[10px] text-muted-foreground" title="On: 42 displays as 42%. Off: decided from the data, so 0.42 and 26.5 both come out right.">
                   <Switch
                     checked={spec.percentageAlreadyScaled ?? false}
                     onCheckedChange={(v) => setSpec((s) => ({ ...s, percentageAlreadyScaled: v }))}

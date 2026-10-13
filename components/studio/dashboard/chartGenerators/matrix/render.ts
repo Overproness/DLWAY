@@ -8,7 +8,8 @@ import type { MatrixChartConfig } from "./types";
 export function buildMatrixCode(data: ChartDataRow[], cfg: MatrixChartConfig): string {
   let keys = cfg.measureKeys.slice(0, 10);
   if (keys.length === 0) return `// Matrix needs at least one measure`;
-  const showRowTotal = keys.length > 1;
+  const showTotals = cfg.showTotals !== false;
+  const showRowTotal = showTotals && keys.length > 1;
 
   // Row axis order — "axis-asc"/"axis-desc" sorts rows by name (e.g.
   // Continent); "asc"/"desc" sorts by the row total across all columns.
@@ -23,6 +24,7 @@ ${fmtSnippet}
 const data = ${JSON.stringify(data)};
 const keys = ${JSON.stringify(keys)};
 const showRowTotal = ${showRowTotal};
+const showTotals = ${showTotals};
 ${conditionalFormatSnippet(cfg.conditionalFormat)}
 ${crossFilterEmitSnippet(cfg.rawGroupByField, cfg.widgetId, cfg.urlAction)}
 
@@ -143,7 +145,9 @@ if (showRowTotal) {
   td.style.color = "${TEXT_BRIGHT}";
   totalRow.appendChild(td);
 }
-tfoot.appendChild(totalRow);
-tableEl.appendChild(tfoot);
+if (showTotals) {
+  tfoot.appendChild(totalRow);
+  tableEl.appendChild(tfoot);
+}
 `.trim();
 }

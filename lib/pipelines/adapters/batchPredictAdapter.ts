@@ -11,7 +11,9 @@
 import { getAsset } from "@/lib/project-store";
 import { upsertStepAsset } from "../assets/commitProvenance";
 import { loadModelArtifact } from "@/lib/ml/modelArtifactStore";
-import { modelReadsImages, resolveModelHead } from "@/lib/ml/modelHeads";
+import { encoderInputColumn, modelReadsImages, resolveModelHead } from "@/lib/ml/modelHeads";
+import { encodeRowsForHead } from "@/lib/ml/encodedRows";
+import { EncoderCancelled } from "@/lib/ml/encoders";
 import { isBrowserModelAsset } from "@/lib/ml/browserModels";
 import { decodeClassification, decodeRegression, rowMatchesClasses } from "@/lib/ml/predictions";
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
@@ -31,6 +33,8 @@ export interface BatchPredictAdapterConfig {
   projectId: string;
   /** For a model with several outputs: which one to predict, by name (the first when omitted). */
   head?: string;
+  /** For a head on an encoder: the text (or `media_ref`) column it reads, when the model does not record one. */
+  inputColumn?: string;
   /** Rows per prediction batch. */
   batchSize?: number;
   /** Add one probability column per class (classification models). */
@@ -102,11 +106,13 @@ export const batchPredictAdapter: OperationAdapter<BatchPredictAdapterConfig> = 
     const artifact = await loadModelArtifact(config.projectId, modelAsset.metadata.hash as string);
     if (!artifact) return fail(`The stored copy of model "${modelAsset.name}" is missing or damaged, train or import it again.`);
     // A model that reads images is fed from the manifest's `media_ref` column; any other from the columns it was trained on.
-    const images = modelReadsImages(artifact);
-    const featureNames = images ? [] : (artifact.featureNames ?? (modelAsset.metadata.featureNames as string[] | undefined));
-    if (!images && !featureNames?.length) return fail(`Model "${modelAsset.name}" doesn't record which columns feed it, so it can't be applied to a dataset.`);
+    // A head on a pretrained encoder reads what the encoder makes of one text or picture, so it is fed from that column, not from table columns.
+    const encoderRef = artifact.encoder;
+    const images = !encoderRef && modelReadsImages(artifact);
+    const featureNames = images || encoderRef ? [] : (artifact.featureNames ?? (modelAsset.metadata.featureNames as string[] | undefined));
+    if (!images && !encoderRef && !featureNames?.length) return fail(`Model "${modelAsset.name}" doesn't record which columns feed it, so it can't be applied to a dataset.`);
     // Which output is applied: the model's only one, or — for a model with several — the one this step names (the first by default).
-    const resolved = resolveModelHead({ artifact, metadata: modelAsset.metadata, modelName: modelAsset.name, headName: config.head });
+    const resolved = resolveModelHead({ artifact, metadata: modelAsset.metadata, modelName: modelAsset.name, headName: config.head, allowEncoder: true });
     if (!resolved.ok) return fail(resolved.message);
     const { head } = resolved;
     const isRegression = head.taskType === "regression";
@@ -132,12 +138,24 @@ export const batchPredictAdapter: OperationAdapter<BatchPredictAdapterConfig> = 
     if (missingColumns.length > 0) return fail(`The data is missing the model's feature column(s): ${missingColumns.join(", ")}.`);
     const mediaColumn = images ? columnOf(df, "media_ref") : undefined;
     if (images && !mediaColumn) return fail('The model reads images, but the data has no "media_ref" column, connect it to a dataset of images (a manifest with one row per image).');
+    const inputColumnName = encoderRef ? encoderInputColumn(encoderRef, modelAsset.metadata, config.inputColumn) : null;
+    if (encoderRef && !inputColumnName) return fail(`Model "${modelAsset.name}" reads text through ${encoderRef.modelId} but does not record which column, so name it in this step's settings (Input column).`);
+    const encoderColumn = encoderRef ? columnOf(df, inputColumnName!) : undefined;
+    if (encoderRef && !encoderColumn) return fail(`The data has no "${inputColumnName}" column, which model "${modelAsset.name}" reads${encoderRef.kind === "image" ? " (a manifest with one row per image names its pictures in media_ref)" : ""}.`);
 
-    // Rows whose every feature is a real number (for images: that name an image) are scored; the rest keep their place, unscored.
-    const scoredRowIndexes: number[] = [];
+    // Rows whose every feature is a real number (for images: that name an image; for an encoder: that have a text or a picture) are scored; the rest keep their place, unscored.
+    let scoredRowIndexes: number[] = [];
     const features: number[][] = [];
-    const refs: string[] = [];
+    let refs: string[] = [];
     for (let i = 0; i < df.rowCount; i++) {
+      if (encoderColumn) {
+        const raw = encoderColumn.values[i];
+        if (!isMissing(raw) && String(raw).trim() !== "") {
+          scoredRowIndexes.push(i);
+          refs.push(String(raw));
+        }
+        continue;
+      }
       if (mediaColumn) {
         const ref = mediaColumn.values[i];
         if (!isMissing(ref)) {
@@ -162,11 +180,11 @@ export const batchPredictAdapter: OperationAdapter<BatchPredictAdapterConfig> = 
         features.push(vector);
       }
     }
-    const scoredCount = scoredRowIndexes.length;
-    const badRows = df.rowCount - scoredCount;
-    const problem = images ? "no image named in the media_ref column" : "a missing or non-numeric feature value";
+    let scoredCount = scoredRowIndexes.length;
+    let badRows = df.rowCount - scoredCount;
+    const problem = encoderRef ? (encoderRef.kind === "image" ? `no picture named in the ${inputColumnName} column` : `no text in the ${inputColumnName} column`) : images ? "no image named in the media_ref column" : "a missing or non-numeric feature value";
     if (badRows > 0 && config.onBadRows === "fail") return fail(`${badRows} row(s) have ${problem}; this step is set to fail rather than skip them.`);
-    if (scoredCount === 0) return fail(images ? "No row names an image, so nothing could be predicted." : "No row has a numeric value for every feature the model needs, so nothing could be predicted.");
+    if (scoredCount === 0) return fail(encoderRef ? `No row has ${encoderRef.kind === "image" ? "a picture" : "a text"} in "${inputColumnName}", so nothing could be predicted.` : images ? "No row names an image, so nothing could be predicted." : "No row has a numeric value for every feature the model needs, so nothing could be predicted.");
     if (badRows > 0) ctx.onLog?.("warn", `${badRows} row(s) have ${problem} and are left without a prediction (marked "${STATUS_BAD_FEATURES}").`);
 
     // ── The predictions ──────────────────────────────────────────────────────
@@ -188,11 +206,34 @@ export const batchPredictAdapter: OperationAdapter<BatchPredictAdapterConfig> = 
           if (level === "error" || level === "warn") ctx.onLog?.(level, text);
         },
       };
+      if (encoderRef) {
+        // The encoder reads each text or picture (one at a time for a quantized one), and the head scores the vectors in the worker. A
+        // picture whose file is gone has no vector: that row is left unscored like any other row the model cannot read, or the step fails.
+        const encoded = await encodeRowsForHead({
+          encoder: encoderRef,
+          values: refs,
+          signal: ctx.cancellationSignal,
+          onLoading: () => ctx.onProgress?.(null, `Loading ${encoderRef.modelId}…`),
+          onProgress: (p) => {
+            if (progressGate(p.done === p.total)) ctx.onProgress?.(p.total > 0 ? p.done / p.total : null, `Read ${p.done.toLocaleString()} of ${p.total.toLocaleString()} row(s) through the encoder`);
+          },
+        });
+        if (encoded.unreadable > 0) {
+          if (config.onBadRows === "fail") throw new Error(`${encoded.unreadable} picture file(s) are not in this browser's storage; this step is set to fail rather than skip them.`);
+          if (encoded.unreadable === refs.length) throw new Error(`None of the ${refs.length.toLocaleString()} pictures could be read: their files are not in this browser's storage.`);
+          scoredRowIndexes = scoredRowIndexes.filter((_, k) => encoded.vectors[k] !== null);
+          refs = refs.filter((_, k) => encoded.vectors[k] !== null);
+          scoredCount = scoredRowIndexes.length;
+          badRows = df.rowCount - scoredCount;
+          ctx.onLog?.("warn", `${encoded.unreadable} picture file(s) are not in this browser's storage and are left without a prediction (marked "${STATUS_BAD_FEATURES}").`);
+        }
+        for (const vector of encoded.vectors) if (vector) features.push(vector);
+      }
       rows = images
         ? await predictImages({ ...common, projectId: config.projectId, refs, batchSize: config.batchSize ?? DEFAULT_IMAGE_BATCH_SIZE })
         : await predictRows({ ...common, features, batchSize: config.batchSize ?? DEFAULT_PREDICT_BATCH_SIZE });
     } catch (err) {
-      if (err instanceof TfjsRunCancelled) return fail("Cancelled.");
+      if (err instanceof TfjsRunCancelled || err instanceof EncoderCancelled) return fail("Cancelled.");
       return fail(`Prediction failed: ${err instanceof Error ? err.message : String(err)}`, isTransientTfjsFailure(err));
     }
     if (!isRegression && !rows.every((row) => rowMatchesClasses(row, classNames))) {
@@ -249,6 +290,7 @@ export const batchPredictAdapter: OperationAdapter<BatchPredictAdapterConfig> = 
     const version = await publishDataFrameAsVersion({
       projectId: config.projectId,
       commit: { runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId },
+      engine,
       datasetId: outputDatasetId,
       df: output,
       createdBy: "transform",
@@ -290,7 +332,7 @@ export const batchPredictAdapter: OperationAdapter<BatchPredictAdapterConfig> = 
     return {
       ok: true,
       outputs: { predictions },
-      diagnostics: [`Predicted ${scoredCount} of ${n} row(s) with "${modelAsset.name}"${badRows > 0 ? `; ${badRows} left unscored for ${images ? "having no image" : "missing or invalid feature values"}` : ""}.`],
+      diagnostics: [`Predicted ${scoredCount} of ${n} row(s) with "${modelAsset.name}"${badRows > 0 ? `; ${badRows} left unscored for ${encoderRef ? (encoderRef.kind === "image" ? "having no readable picture" : "having no text") : images ? "having no image" : "missing or invalid feature values"}` : ""}.`],
     };
   },
 };

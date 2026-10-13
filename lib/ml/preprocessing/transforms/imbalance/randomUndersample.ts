@@ -13,6 +13,7 @@ const randomUndersample: Transform<Params, State> = {
   description: "Randomly remove majority-class rows until the target class ratio is reached.",
   workerRequired: false,
   trainingOnly: true,
+  resamplesRows: true,
   paramsSchema: {
     properties: {
       targetRatio: { type: "number", label: "Target minority/majority ratio", minimum: 0.01, maximum: 1, default: 1.0 },

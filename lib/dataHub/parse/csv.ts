@@ -3,8 +3,14 @@ export interface ParsedTable {
   rows: (string | number)[][];
 }
 
-function coerceCell(raw: string): string | number {
+/** What a cell has to look like to be read as a number: digits with an optional minus sign, decimal point and exponent. Not zero-padded (00123 is a code, not 123), not signed with a plus
+ *  (+923001234567 is a phone number), and not what JavaScript's Number() is generous about (0x1F, 0b101, 1_000, Infinity). Those stay text, as written. */
+const NUMBER_TEXT = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$|^-?\.\d+(?:[eE][+-]?\d+)?$/;
+
+/** A cell read as a number when it is written as one, else as the text it was written as. */
+export function coerceCell(raw: string): string | number {
   if (raw === "") return "";
+  if (!NUMBER_TEXT.test(raw)) return raw;
   const n = Number(raw);
   return !Number.isFinite(n) || (Number.isInteger(n) && !Number.isSafeInteger(n)) ? raw : n;
 }

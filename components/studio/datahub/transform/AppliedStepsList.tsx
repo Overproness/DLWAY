@@ -1,9 +1,12 @@
 "use client";
 
-import { useState } from "react";
-import { X } from "lucide-react";
+import { Fragment, useState } from "react";
+import { MoreHorizontal, Settings2, X } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { getTransform } from "@/lib/ml/preprocessing/registry";
+import { stepTitle } from "@/lib/dataHub/transform/stepNames";
 import type { PipelineStep } from "@/lib/ml/preprocessing/types";
+import type { StepNote } from "@/lib/ml/preprocessing/pipeline";
 import type { CompileStepsResult } from "@/lib/dataHub/transform/compileSql";
 import { cn } from "@/lib/utils";
 import { SectionLabel } from "../ui/hub";
@@ -20,9 +23,14 @@ export function AppliedStepsList({
   onToggleStep,
   onRemoveStep,
   onReorder,
+  onRenameStep,
+  onInsertAfter,
+  onRemoveFrom,
+  insertingAfter,
   selectedStepId,
   failedStepId,
   failedError,
+  notes,
 }: {
   steps: PipelineStep[];
   previewAtStep: number | null;
@@ -31,13 +39,25 @@ export function AppliedStepsList({
   onToggleStep: (stepId: string) => void;
   onRemoveStep: (stepId: string) => void;
   onReorder: (stepId: string, toIndex: number) => void;
+  /** A step was given a name of its own (an empty name takes it back to the automatic one). */
+  onRenameStep?: (stepId: string, label: string) => void;
+  /** "Insert a step after this one": the next tool picked goes there. */
+  onInsertAfter?: (index: number) => void;
+  /** "Delete this step and all after it". */
+  onRemoveFrom?: (index: number) => void;
+  /** The position the next step will be inserted after, to show where. */
+  insertingAfter?: number | null;
   selectedStepId: string | null;
   /** The step the strict-mode preview fit failed on — shown red instead of silently passing through. */
   failedStepId?: string | null;
   failedError?: string | null;
+  /** What each step said about its run: a step whose assertion failed is marked, with what it found when hovered. */
+  notes?: Record<string, StepNote>;
 }) {
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [menuFor, setMenuFor] = useState<string | null>(null);
   const lastEnabledIndex = steps.reduce((last, step, i) => (step.enabled ? i : last), -1);
 
   return (
@@ -50,9 +70,11 @@ export function AppliedStepsList({
         const cursor = (previewAtStep ?? lastEnabledIndex) === index;
         const selected = selectedStepId === step.id;
         const failed = failedStepId === step.id;
+        const note = notes?.[step.id];
+        const check = note?.assertionPassed === false && !failed ? note : null;
         return (
+          <Fragment key={step.id}>
           <div
-            key={step.id}
             draggable
             onDragStart={() => setDragId(step.id)}
             onDragEnd={() => {
@@ -70,7 +92,7 @@ export function AppliedStepsList({
               setDropIndex(null);
             }}
             onClick={() => onSelectStep(step.id, index)}
-            title={failed ? (failedError ?? undefined) : undefined}
+            title={failed ? (failedError ?? undefined) : check ? check.messages.join("\n") : undefined}
             className={cn(
               "group flex cursor-pointer items-center gap-2 rounded-lg border px-[11px] py-1.5 transition-colors",
               failed ? "border-hub-danger/60 bg-hub-danger/[0.08]" : selected ? "border-primary/50 bg-primary/[0.08]" : "border-border/55 hover:bg-foreground/[0.03]",
@@ -79,13 +101,40 @@ export function AppliedStepsList({
             )}
           >
             <span className="cursor-grab text-[11px] text-muted-foreground/50">⠿</span>
-            <span className={cn("min-w-0 truncate text-xs", failed ? "font-semibold text-hub-danger" : selected ? "font-semibold text-primary" : "text-foreground/75")}>
-              {step.label ?? transform?.name ?? step.transformId}
-            </span>
+            {renaming === step.id && onRenameStep ? (
+              <input
+                autoFocus
+                defaultValue={stepTitle(step, transform?.name)}
+                aria-label="Name of the step"
+                onClick={(e) => e.stopPropagation()}
+                onFocus={(e) => e.currentTarget.select()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    onRenameStep(step.id, e.currentTarget.value.trim());
+                    setRenaming(null);
+                  } else if (e.key === "Escape") setRenaming(null);
+                  e.stopPropagation();
+                }}
+                onBlur={() => setRenaming(null)}
+                className="h-5 min-w-0 flex-1 rounded border border-primary/60 bg-background px-1 text-xs outline-none"
+              />
+            ) : (
+              <span
+                title={onRenameStep ? `${stepTitle(step, transform?.name)} · double-click to rename` : stepTitle(step, transform?.name)}
+                onDoubleClick={onRenameStep ? (e) => (e.stopPropagation(), setRenaming(step.id)) : undefined}
+                className={cn("min-w-0 truncate text-xs", failed ? "font-semibold text-hub-danger" : selected ? "font-semibold text-primary" : "text-foreground/75")}
+              >
+                {stepTitle(step, transform?.name)}
+              </span>
+            )}
             <span className="flex-1" />
             {cursor && steps.length > 1 && <span className="shrink-0 font-mono text-[9.5px] text-primary/80" title="The preview shows the data as of this step">◉</span>}
             {failed ? (
               <span className="shrink-0 text-[11px] font-semibold text-hub-danger">!</span>
+            ) : check ? (
+              <span className="shrink-0 text-[11px] font-semibold text-hub-warn" role="img" aria-label="This step's check did not hold">
+                !
+              </span>
             ) : (
               folded && (
                 <span className="shrink-0 font-mono text-[9.5px] text-hub-warn" title="Runs as SQL in the engine">
@@ -97,6 +146,18 @@ export function AppliedStepsList({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
+                onSelectStep(step.id, index);
+              }}
+              title="Open this step's settings"
+              aria-label={`Open the settings of ${stepTitle(step, transform?.name)}`}
+              className="hidden shrink-0 text-muted-foreground hover:text-foreground group-hover:block"
+            >
+              <Settings2 className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
                 onToggleStep(step.id);
               }}
               title={step.enabled ? "Disable step" : "Enable step"}
@@ -104,6 +165,35 @@ export function AppliedStepsList({
             >
               {step.enabled ? "on" : "off"}
             </button>
+            {(onRenameStep || onInsertAfter || onRemoveFrom) && (
+              <Popover open={menuFor === step.id} onOpenChange={(open) => setMenuFor(open ? step.id : null)}>
+                <PopoverTrigger asChild>
+                  <button type="button" onClick={(e) => e.stopPropagation()} title="More for this step" aria-label={`More for ${stepTitle(step, transform?.name)}`} className="hidden shrink-0 text-muted-foreground hover:text-foreground group-hover:block data-[state=open]:block">
+                    <MoreHorizontal className="h-3.5 w-3.5" />
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="flex w-52 flex-col gap-0.5 p-1.5 text-xs" onClick={(e) => e.stopPropagation()}>
+                  {onRenameStep && (
+                    <button type="button" className="rounded px-2 py-1.5 text-left hover:bg-primary/10" onClick={() => (setMenuFor(null), setRenaming(step.id))}>
+                      Rename step
+                    </button>
+                  )}
+                  {onInsertAfter && (
+                    <button type="button" className="rounded px-2 py-1.5 text-left hover:bg-primary/10" onClick={() => (setMenuFor(null), onInsertAfter(index))}>
+                      Insert a step after this one
+                    </button>
+                  )}
+                  <button type="button" className="rounded px-2 py-1.5 text-left hover:bg-primary/10" onClick={() => (setMenuFor(null), onRemoveStep(step.id))}>
+                    Delete this step
+                  </button>
+                  {onRemoveFrom && index < steps.length - 1 && (
+                    <button type="button" className="rounded px-2 py-1.5 text-left text-hub-danger hover:bg-hub-danger/10" onClick={() => (setMenuFor(null), onRemoveFrom(index))}>
+                      Delete this step and all after it ({steps.length - index})
+                    </button>
+                  )}
+                </PopoverContent>
+              </Popover>
+            )}
             <button
               type="button"
               onClick={(e) => {
@@ -117,6 +207,8 @@ export function AppliedStepsList({
             </button>
             <span className={cn("shrink-0 text-[11px] group-hover:hidden", selected ? "text-primary" : "text-muted-foreground/60")}>•</span>
           </div>
+          {insertingAfter === index && <div className="-mt-1 flex items-center gap-1.5 px-1 text-[10.5px] font-medium text-primary"><span className="h-px flex-1 bg-primary/50" />the next step goes here<span className="h-px flex-1 bg-primary/50" /></div>}
+          </Fragment>
         );
       })}
       {steps.length > 0 && (

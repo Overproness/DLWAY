@@ -213,6 +213,7 @@ export const replacePartitionsAdapter: OperationAdapter<ReplacePartitionsAdapter
     const version = await publishDataFrameAsVersion({
       projectId: config.projectId,
       commit: { runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId },
+      engine,
       datasetId: destinationId,
       df: merged.df,
       createdBy: "transform",

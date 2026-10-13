@@ -14,8 +14,10 @@ export interface SmokeCheckResult {
 }
 
 /** The input row to check with, or null when this kind of model can't be checked without real data
- *  (image, text and audio inputs need decoding this step doesn't do). */
-export function smokeInput(artifact: Pick<ModelArtifactFile, "modality" | "featureNames" | "inputShape">): number[] | null {
+ *  (image, text and audio inputs need decoding this step doesn't do). A head on an encoder is the exception: what it reads is the
+ *  encoder's vector, so an all-zero vector of that size checks the head. The encoder itself is not run, so the check says "the head". */
+export function smokeInput(artifact: Pick<ModelArtifactFile, "modality" | "featureNames" | "inputShape" | "encoder">): number[] | null {
+  if (artifact.encoder) return new Array<number>(artifact.encoder.dimension).fill(0);
   if (artifact.modality.input !== "tabular") return null;
   const width = artifact.featureNames?.length ?? (artifact.inputShape.length === 1 ? artifact.inputShape[0] : 0);
   return width > 0 ? new Array<number>(width).fill(0) : null;

@@ -38,15 +38,36 @@ const outlierTreatment: Transform<Params, State> = {
   description: "Detect outliers via Z-score, IQR, or percentile winsorization, then remove, cap, or flag them.",
   workerRequired: false,
   trainingOnly: false,
+  fitsOnTrainRows: true,
   paramsSchema: {
     properties: {
       columns: { type: "multiselect", label: "Columns (empty = all numeric)", default: [], columnRole: "input", acceptedColumnTypes: ["float64", "int64"] },
-      method: { type: "select", label: "Method", enum: ["z_score", "iqr", "percentile_winsorize"], default: "z_score" },
+      method: {
+        type: "select",
+        label: "Method",
+        enum: ["z_score", "iqr", "percentile_winsorize"],
+        options: [
+          { value: "z_score", label: "Z-score", hint: "Far from the average, in standard deviations" },
+          { value: "iqr", label: "Interquartile range", hint: "Beyond 1.5 times the middle half of the values" },
+          { value: "percentile_winsorize", label: "Percentile cut-off", hint: "Beyond the chosen lowest and highest percentiles" },
+        ],
+        default: "z_score",
+      },
       zThreshold: { type: "number", label: "Z threshold", minimum: 0, default: 3 },
       iqrMultiplier: { type: "number", label: "IQR multiplier", minimum: 0, default: 1.5 },
       winsorizeLowerPct: { type: "number", label: "Winsorize lower percentile", minimum: 0, maximum: 50, default: 1 },
       winsorizeUpperPct: { type: "number", label: "Winsorize upper percentile", minimum: 50, maximum: 100, default: 99 },
-      action: { type: "select", label: "Action", enum: ["remove_rows", "cap_values", "flag_only"], default: "flag_only" },
+      action: {
+        type: "select",
+        label: "Action",
+        enum: ["remove_rows", "cap_values", "flag_only"],
+        options: [
+          { value: "remove_rows", label: "Remove the rows" },
+          { value: "cap_values", label: "Cap the values at the limit" },
+          { value: "flag_only", label: "Only flag them" },
+        ],
+        default: "flag_only",
+      },
     },
     required: ["method", "action"],
   },

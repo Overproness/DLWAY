@@ -29,6 +29,7 @@ const tfidf: Transform<Params, State> = {
   description: "Convert text column to TF-IDF weighted term-frequency sparse matrix.",
   workerRequired: true,
   trainingOnly: false,
+  fitsOnTrainRows: true,
   paramsSchema: {
     properties: {
       column: { type: "columns", label: "Text column", required: true, columnRole: "input", acceptedColumnTypes: ["string"], minColumns: 1, maxColumns: 1 },

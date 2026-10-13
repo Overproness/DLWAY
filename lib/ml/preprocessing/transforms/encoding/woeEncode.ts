@@ -12,9 +12,10 @@ const woeEncode: Transform<Params, State> = {
   description: "Map categories to WoE for binary classification (risk modeling). Requires binary pipeline.targetColumn.",
   workerRequired: false,
   trainingOnly: false,
+  fitsOnTrainRows: true,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Columns (empty = all string)", default: [], columnRole: "input", acceptedColumnTypes: ["string"] },
+      columns: { type: "multiselect", label: "Columns (empty = all text and true/false columns)", default: [], columnRole: "input", acceptedColumnTypes: ["string", "boolean"] },
       epsilon: { type: "number", label: "Epsilon (prevents log(0))", minimum: 0.001, default: 0.5 },
     },
   },

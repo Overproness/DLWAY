@@ -3,6 +3,7 @@ import { FEEDBACK_MODULES, feedbackSchema } from "@/lib/feedback";
 import { sendFeedbackReport } from "@/lib/email";
 import { logger } from "@/lib/logger";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
+import { captureServerEvent } from "@/lib/posthog-events";
 
 /** A bug report or suggestion, emailed to the support inbox. Open to anyone: no account needed. */
 export async function POST(req: NextRequest) {
@@ -36,6 +37,10 @@ export async function POST(req: NextRequest) {
       // Not delivering must not look like delivering. The page offers the email address instead.
       return NextResponse.json({ error: "Sending isn't set up on this server right now. Please email support@dlway.org instead." }, { status: 503 });
     }
+    await captureServerEvent({
+      event: "feedback_submitted",
+      properties: { feedback_kind: report.kind, module: report.module },
+    });
     return NextResponse.json({ ok: true });
   } catch (err) {
     logger.error({ err, route: "/api/feedback" }, "Unexpected error");

@@ -40,6 +40,7 @@ const imputeStatistic: Transform<Params, State> = {
   description: "Fill null values with mean/median (numeric columns) or mode, the equivalent of sklearn's SimpleImputer(strategy='most_frequent'), on numeric or categorical columns, computed from training data.",
   workerRequired: false,
   trainingOnly: false,
+  fitsOnTrainRows: true,
   paramsSchema: {
     properties: {
       strategy: {

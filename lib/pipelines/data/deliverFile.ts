@@ -130,6 +130,7 @@ export async function deliverFrame(
   const version = await publishDataFrameAsVersion({
     projectId: config.projectId,
     commit: { runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId },
+    engine: ctx.runtimeServices?.engine as EngineHandle | undefined,
     datasetId,
     df,
     createdBy: "transform",

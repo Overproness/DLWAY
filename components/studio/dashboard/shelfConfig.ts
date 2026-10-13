@@ -13,7 +13,7 @@
 // onto the `columns` role with acceptType "measure" — no data-pipeline
 // changes are needed, only which slots are shown, what they're called, and
 // which field type each accepts.
-import type { ShelfRole } from "./types";
+import type { ShelfRole, ShelfState } from "./types";
 
 export interface ShelfSlot {
   role: ShelfRole;
@@ -262,4 +262,20 @@ export function getShelfSlots(chartType: string | undefined): ShelfSlot[] {
     { role: "rows", label: "Rows", acceptType: "measure", hint: MULTI_MEASURE_HINTS[chartType] },
     { role: "color", label: "Color", acceptType: "dimension", hint: "Pivots a single Rows measure into per-category series" },
   ];
+}
+
+/** What a chart still needs, in words, for the empty chart: "Needs a number in Value." / "Needs a field in Columns and a number in Rows."
+ *  Built from the chart's own wells, naming only the ones still empty. The heatmap also says its second way to be filled. */
+export function emptyStateHint(chartType: string, shelves: Pick<ShelfState, ShelfRole>): string {
+  const slots = getShelfSlots(chartType);
+  // Wells that must be filled for anything to draw: the category and the value (X and Y for a scatter). The rest only refine the picture.
+  const needed = slots.filter((slot) => (slot.role === "columns" || slot.role === "rows") && (shelves[slot.role]?.length ?? 0) === 0);
+  const wanted = chartType === "count-plot" || chartType === "slicer" ? slots.slice(0, 1).filter((slot) => (shelves[slot.role]?.length ?? 0) === 0) : needed;
+  if (chartType === "heatmap") {
+    const base = "Put a field in Rows and one in Columns with a number in Values, or two or more numbers in Values alone to see how strongly they move together.";
+    return wanted.length === 0 ? "Add a field to see this chart." : base;
+  }
+  if (wanted.length === 0) return "Add a field to see this chart.";
+  const parts = wanted.map((slot) => `${slot.acceptType === "measure" ? "a number or any field to count" : "a field"} in ${slot.label}`);
+  return `Needs ${parts.join(" and ")}.`;
 }

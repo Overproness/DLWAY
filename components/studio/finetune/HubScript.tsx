@@ -14,6 +14,7 @@ import { HubButton } from "../datahub/ui/hub";
 import { Card, SectionHeader } from "../research/kit";
 import { HubSettingsCard, SCRIPT_TASKS } from "./SetupPanels";
 import { ScriptGenPanel } from "./ScriptGenPanel";
+import { KernelRunCard } from "./KernelSetup";
 import type { FineTuneController } from "./useFineTune";
 
 /** The task, text column and label column the script is built with: what the person chose, else what the data suggests. */
@@ -58,6 +59,26 @@ export function HubScriptSection({ ft }: { ft: FineTuneController }) {
     return result.ok ? result.bundle : null;
   }, [graph, dataSource, hubScript.epochs, hubScript.batchSize, outputName, hubDetail]);
 
+  // The same script, written to run as a job on a kernel: it reports to a file, stops when asked, and keeps its adapter apart.
+  const kernelBundle = useMemo(() => {
+    if (!graph || !dataSource) return null;
+    const result = hubScriptFromGraph(graph, { epochs: hubScript.epochs, batchSize: hubScript.batchSize, outputDir: "output", kernel: true }, dataSource, hubDetail ?? null);
+    return result.ok ? result.bundle : null;
+  }, [graph, dataSource, hubScript.epochs, hubScript.batchSize, hubDetail]);
+  const startOnKernel = kernelBundle
+    ? () =>
+        void ft.kernel.start({
+          script: kernelBundle.script,
+          datasetCsv: kernelBundle.datasetCsv,
+          modelId: kernelBundle.modelId,
+          task: kernelBundle.task,
+          outputName: outputName || "finetuned-model",
+          datasetAssetId: ft.datasetAssetId,
+          hyperparams: { epochs: hubScript.epochs, batchSize: hubScript.batchSize, learningRate: hubScript.learningRate, loraR: hubScript.loraR, loraAlpha: hubScript.loraAlpha, loraDropout: hubScript.loraDropout, maxLength: kernelBundle.maxLength },
+          classNames: kernelBundle.classNames,
+        })
+    : null;
+
   const openGraph = () => {
     if (!graph) return;
     const opened = openHubGraphInBuilder(graph, { name: outputName || "finetuned-model", epochs: hubScript.epochs, batchSize: hubScript.batchSize, datasetAssetId: ft.datasetAssetId });
@@ -67,10 +88,11 @@ export function HubScriptSection({ ft }: { ft: FineTuneController }) {
   return (
     <>
       {hub && dataSource && <HubSettingsCard ft={ft} task={task} textColumn={textColumn} labelColumn={labelColumn} />}
+      {hub && dataSource && <KernelRunCard ft={ft} onStart={startOnKernel} rowCount={dataSource.records.length} />}
       <Card className="space-y-3 p-4">
         <SectionHeader
           title="Script"
-          description="Add it to the project or download it with its requirements and the dataset, as a script or a notebook. DLWAY does not run it, and no model comes back to the project."
+          description="Add it to the project or download it with its requirements and the dataset, as a script or a notebook, to run yourself: nothing comes back to the project. To have DLWAY run it, attach a kernel and use the card above."
           right={
             graph ? (
               <HubButton size="sm" variant="outline" onClick={openGraph} title="Draw this fine-tune in the Model Builder: a pretrained model, an adapter and a head you can edit as blocks">

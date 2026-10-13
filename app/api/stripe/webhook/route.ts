@@ -17,6 +17,7 @@ import { updateUserPlan, getUserByStripeCustomerId } from "@/lib/db-helpers";
 import { logger } from "@/lib/logger";
 import connectDB from "@/lib/db";
 import { ProcessedWebhookEvent } from "@/lib/models";
+import { captureServerEvent } from "@/lib/posthog-events";
 
 async function getStripe() {
   const { default: Stripe } = await import("stripe");
@@ -94,6 +95,11 @@ export async function POST(req: NextRequest) {
           { userId, planType, customerId, subscriptionId },
           "Plan upgraded via checkout",
         );
+        await captureServerEvent({
+          distinctId: userId,
+          event: "subscription_activated",
+          properties: { plan_type: planType },
+        });
         break;
       }
 

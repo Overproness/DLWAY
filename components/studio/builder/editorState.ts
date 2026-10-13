@@ -126,7 +126,7 @@ function addItems(state: EditorState, items: AddItem[], center: { x: number; y: 
     const node: BuilderNodeData = { id: item.id, type: item.layer, x: position.x, y: position.y, config: { ...getDefaultConfig(item.layer), ...item.config } };
     nodes = [...nodes, node];
     // A layer that may not follow the one it was added after is still added, just not connected to it.
-    if (attach && canConnect(connections, attach.id, node.id, 0) && !connectionRefusal(nodes, attach.id, node.id)) {
+    if (attach && canConnect(connections, attach.id, node.id, 0) && !connectionRefusal(nodes, attach.id, node.id, connections)) {
       connections = [...connections, { id: item.connectionId, fromNode: attach.id, fromPort: openOutputPort(connections, attach), toNode: node.id, toPort: 0 }];
     }
     added.push(node.id);
@@ -167,7 +167,7 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
       const graph = insertOnConnection(state.graph, action.connectionId, node, item.connectionId);
       // Put between two layers, the new one is connected to both: it must be allowed to be.
       const through = state.graph.connections.find((connection) => connection.id === action.connectionId);
-      if (graph && through && (connectionRefusal(graph.nodes, through.fromNode, node.id) || connectionRefusal(graph.nodes, node.id, through.toNode))) return state;
+      if (graph && through && (connectionRefusal(graph.nodes, through.fromNode, node.id, graph.connections) || connectionRefusal(graph.nodes, node.id, through.toNode, graph.connections))) return state;
       return graph ? choose(record(state, graph), [item.id]) : state;
     }
 
@@ -209,7 +209,7 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
     }
 
     case "connect": {
-      if (!canConnect(state.graph.connections, action.from, action.to, action.toPort) || connectionRefusal(state.graph.nodes, action.from, action.to)) return state;
+      if (!canConnect(state.graph.connections, action.from, action.to, action.toPort) || connectionRefusal(state.graph.nodes, action.from, action.to, state.graph.connections)) return state;
       const connection: Connection = { id: action.id, fromNode: action.from, fromPort: action.fromPort, toNode: action.to, toPort: action.toPort };
       return record(state, { nodes: state.graph.nodes, connections: [...state.graph.connections, connection] });
     }

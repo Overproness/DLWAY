@@ -60,8 +60,11 @@ const FUZZY_CANDIDATE_CAP = 3000;
 // ["ab","c"] vs ["a","bc"] would otherwise both stringify to the same plain-concatenated key.
 const KEY_PART_SEPARATOR = String.fromCharCode(1);
 
-function compositeKey(row: Record<string, CellValue>, keys: string[]): string {
-  return keys.map((k) => String(row[k] ?? "")).join(KEY_PART_SEPARATOR);
+/** The key of a row, or null when any of its key cells is empty (nothing, or an empty text): a blank key never matches another, as NULL = NULL is not true in the
+ *  database that runs this join on a large table, and a join that paired every empty cell with every other would only multiply rows. */
+function compositeKey(row: Record<string, CellValue>, keys: string[]): string | null {
+  if (keys.some((k) => row[k] === null || row[k] === undefined || row[k] === "")) return null;
+  return keys.map((k) => String(row[k])).join(KEY_PART_SEPARATOR);
 }
 
 function columnsToRecords(columns: Column[], rowCount: number): Record<string, CellValue>[] {
@@ -77,6 +80,7 @@ function buildRightIndex(rightDf: DataFrame, rightKeys: string[]): RightIndex {
   const exactIndex = new Map<string, number[]>();
   rightRows.forEach((row, i) => {
     const key = compositeKey(row, rightKeys);
+    if (key === null) return;
     const bucket = exactIndex.get(key);
     if (bucket) bucket.push(i);
     else exactIndex.set(key, [i]);
@@ -129,13 +133,27 @@ const join: Transform<Params, State> = {
       joinType: {
         type: "select", label: "Join type", default: "inner",
         enum: ["inner", "left", "right", "outer", "anti_left", "anti_right"],
+        options: [
+          { value: "inner", label: "Only rows that match" },
+          { value: "left", label: "All rows of the first table" },
+          { value: "right", label: "All rows of the second table" },
+          { value: "outer", label: "All rows of both tables" },
+          { value: "anti_left", label: "Rows of the first table with no match" },
+          { value: "anti_right", label: "Rows of the second table with no match" },
+        ],
       },
       fuzzyMatch: { type: "boolean", label: "Fuzzy match keys", default: false },
-      fuzzyMethod: { type: "select", label: "Fuzzy method", default: "levenshtein", enum: ["levenshtein", "jaro_winkler"] },
+      fuzzyMethod: { type: "select", label: "Fuzzy method", default: "levenshtein", enum: ["levenshtein", "jaro_winkler"], options: [{ value: "levenshtein", label: "Edit distance (Levenshtein)", hint: "Counts the characters that differ" }, { value: "jaro_winkler", label: "Similar start (Jaro-Winkler)", hint: "Favours names that begin the same way" }] },
       fuzzyThreshold: { type: "number", label: "Fuzzy threshold", minimum: 0, maximum: 10, default: 2 },
       columnConflictResolution: {
         type: "select", label: "On column name conflict", default: "suffix_both",
         enum: ["suffix_both", "prefer_left", "prefer_right", "manual"],
+        options: [
+          { value: "suffix_both", label: "Rename both: add left and right" },
+          { value: "prefer_left", label: "Keep the first table's column" },
+          { value: "prefer_right", label: "Keep the second table's column" },
+          { value: "manual", label: "I will rename them" },
+        ],
       },
       // Edited via the bespoke Join node panel's manual-rename table (a {originalName_side:
       // newName} record keyed by collision, not a list — doesn't map onto any existing generic
@@ -204,6 +222,7 @@ const join: Transform<Params, State> = {
 
     function findMatches(leftRow: Record<string, CellValue>): number[] {
       const key = compositeKey(leftRow, leftKeys);
+      if (key === null) return [];
       const exact = exactIndex.get(key);
       if (exact || !state.fuzzyMatch) return exact ?? [];
       let bestKey: string | null = null;

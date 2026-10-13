@@ -39,6 +39,10 @@ const normalizeDelimitedTokens: Transform<Params, State> = {
       unmappedBehavior: {
         type: "select", label: "Tokens not covered by any mapping", default: "leave_as_is",
         enum: ["leave_as_is", "drop_token"],
+        options: [
+          { value: "leave_as_is", label: "Leave them as they are" },
+          { value: "drop_token", label: "Remove them" },
+        ],
       },
       dedupe: { type: "boolean", label: "Drop duplicate tokens after normalizing", default: true },
     },

@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { Search, X } from "lucide-react";
 import { ScrollArea } from "../../../ui/scroll-area";
 import { Input } from "../../../ui/input";
-import { getAllTransforms } from "../../../../lib/ml/preprocessing/registry";
+import { getTransformsForSurface } from "../../../../lib/ml/preprocessing/surfaces";
 import { CATEGORY_COLORS } from "../categoryColors";
 import type { TransformCategory } from "../../../../lib/ml/preprocessing/types";
 
@@ -23,7 +23,7 @@ export const PALETTE_DRAG_MIME = "application/prepflow-node-template";
  *  canvas creates an unconfigured node with zero params; the user wires its input port(s) and
  *  fills in its config panel before it can run. */
 export function NodePalette() {
-  const transforms = getAllTransforms();
+  const transforms = getTransformsForSurface("prepflow");
   const [query, setQuery] = useState("");
 
   const filtered = useMemo(() => {

@@ -6,6 +6,7 @@ export * from "./combine/union";
 export * from "./row/filterRows";
 
 export * from "./structural/castType";
+export * from "./structural/editCells";
 export * from "./structural/pivot";
 export * from "./structural/melt";
 export * from "./structural/sanitizeColumnNames";
@@ -88,6 +89,9 @@ export * from "./validation/assertRange";
 export * from "./validation/driftDetection";
 
 export * from "./mlprep/splitDataset";
+export * from "./mlprep/rowSplit";
+export * from "./wrangle/wrangleTools";
+export * from "./wrangle/errorTools";
 export * from "./mlprep/dataValuation";
 
 export * from "./featureEngineering/polynomialFeatures";

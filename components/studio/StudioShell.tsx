@@ -1,5 +1,6 @@
 "use client";
 
+import { watchForModelsToCompare } from "@/lib/ml/compareModelsAuto";
 import { LogoMark, Wordmark } from "@/components/brand/Logo";
 import { Button } from "@/components/ui/button";
 import {
@@ -57,6 +58,7 @@ import { registerProfileJobHandler } from "@/lib/jobs/handlers/profile";
 import { registerBundleExportJobHandler } from "@/lib/jobs/handlers/bundleExport";
 import { registerArchiveJobHandler } from "@/lib/jobs/handlers/archive";
 import { registerPipelineStepJobHandler } from "@/lib/jobs/handlers/pipelineStep";
+import { registerLiveJobHandlers } from "@/lib/jobs/liveWork";
 import { startScheduler } from "@/lib/jobs/runner";
 import { registerJobHandler } from "@/lib/jobs/runner";
 import { OPEN_JOBS_EVENT, startJobNotifier } from "@/lib/jobs/notify";
@@ -598,6 +600,7 @@ export function Studio() {
     registerBundleExportJobHandler();
     registerArchiveJobHandler();
     registerPipelineStepJobHandler();
+    registerLiveJobHandlers();
     // Register a lightweight delegate synchronously so a recovered job can never start
     // before its lazily loaded implementation is ready.
     registerJobHandler('extract', async context => {
@@ -827,6 +830,8 @@ export function Studio() {
       unsubscribe();
     };
   }, []);
+  // The Compare models page is added to the dashboard the first time scoring leaves two models to compare.
+  useEffect(() => watchForModelsToCompare(), []);
   // Closes the project if its folder is deleted from disk, and trashes datasets whose files are —
   // pushed by the browser where it can (Chromium), otherwise found by a check on every module switch.
   useFolderWatch({ projectId: activeProjectId, activeView, enabled: mounted && projectOpen });

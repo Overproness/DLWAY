@@ -4,7 +4,8 @@
 // Works on the dashboard's saved document alone — no rendering, no aggregation.
 
 import { loadDashboardDocument, type DashboardDocument } from "@/lib/dashboard-store";
-import { expressionFieldNames } from "@/components/studio/dashboard/calculatedFields";
+import { expressionFieldNames } from "@/lib/formula/engine";
+import { ROWS_FIELD_ID } from "@/components/studio/dashboard/aggFns";
 import type { DashboardWidget, Field } from "@/components/studio/dashboard/types";
 
 export interface ColumnUse {
@@ -30,7 +31,8 @@ export function collectDashboardFieldRefs(doc: DashboardDocument, datasetId: str
   const listParams = new Map(doc.parameters.filter((p) => p.kind === "list").map((p) => [p.id, p.listValues ?? []]));
 
   const add = (column: string | undefined, where: string, measure = false) => {
-    if (!column || calcNames.has(column)) return;
+    // "Number of rows" is the dashboard's own count of rows, not a column of the data, so there is nothing for the data to be missing.
+    if (!column || column === ROWS_FIELD_ID || calcNames.has(column)) return;
     const use = uses.get(column) ?? { column, usedBy: [], measure: false };
     if (use.usedBy.length < MAX_EXAMPLES && !use.usedBy.includes(where)) use.usedBy.push(where);
     use.measure ||= measure;

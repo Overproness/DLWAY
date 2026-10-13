@@ -34,10 +34,20 @@ export async function searchHubDirect(query: string, limit = 20, fetcher: typeof
   return raw.map(summarize).filter((model) => model.modelId);
 }
 
+/** A file in a model's repository, with its size when the Hub reports one. */
+export interface HubFile {
+  name: string;
+  size: number | null;
+}
+
 /** What the Hub says about one model, read before it is chosen. */
 export interface HubModelDetail {
   modelId: string;
   pipelineTag: string | null;
+  /** The Hub's tags. */
+  tags: string[];
+  /** The repository's files: what decides whether transformers.js can run it (see lib/fineTune/head/encoderSupport.ts). */
+  files: HubFile[];
   /** The total parameter count, when the Hub reports one (models stored as safetensors). */
   parameters: number | null;
   license: string | null;
@@ -49,7 +59,8 @@ export interface HubModelDetail {
 }
 
 export async function fetchHubDetail(modelId: string, fetcher: typeof fetch = fetch): Promise<HubModelDetail> {
-  const response = await fetcher(`${HUB_MODELS}/${encodeURI(modelId)}`, { headers: { Accept: "application/json" } });
+  // `blobs=true` makes the file list carry sizes.
+  const response = await fetcher(`${HUB_MODELS}/${encodeURI(modelId)}?blobs=true`, { headers: { Accept: "application/json" } });
   if (response.status === 404) throw new Error("Hugging Face has no model by that name.");
   if (!response.ok) throw new Error(`Hugging Face answered ${response.status}.`);
   const raw = (await response.json()) as Record<string, unknown>;
@@ -57,9 +68,13 @@ export async function fetchHubDetail(modelId: string, fetcher: typeof fetch = fe
   const license = tags.find((tag) => tag.startsWith("license:"))?.slice("license:".length) ?? null;
   const config = (raw.config ?? {}) as { model_type?: unknown; architectures?: unknown };
   const total = (raw.safetensors as { total?: unknown } | undefined)?.total;
+  const siblings = Array.isArray(raw.siblings) ? (raw.siblings as { rfilename?: unknown; size?: unknown }[]) : [];
+  const files = siblings.filter((file) => typeof file.rfilename === "string").map((file) => ({ name: file.rfilename as string, size: typeof file.size === "number" && Number.isFinite(file.size) ? file.size : null }));
   return {
     modelId: String(raw.id ?? modelId),
     pipelineTag: (raw.pipeline_tag as string | null | undefined) ?? null,
+    tags,
+    files,
     parameters: typeof total === "number" && Number.isFinite(total) ? total : null,
     license,
     gated: (raw.gated as boolean | string | undefined) ?? false,

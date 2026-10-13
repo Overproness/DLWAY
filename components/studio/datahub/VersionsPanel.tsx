@@ -1,25 +1,40 @@
 "use client";
 
 // Versions & diff — design artboard 12b ("timeline as a graph · diff as a ledger, not boxes"; 12a
-// is superseded). Rendered as the profile screen's Versions tab; its Pin / Promote / Rollback
-// actions portal into that screen's top bar, where the design puts them.
+// is superseded). Rendered as the profile screen's Versions tab; its Pin / Restore actions portal
+// into that screen's top bar, where the design puts them.
 //
 // The diff is lib/dataHub/versionDiff.ts: files (added / removed / changed by content hash), schema
 // at column-name level (no per-version column type model exists, so "age: int64 → int8" style type
 // changes can't be shown), stats drift (only when both versions have a cached profile — says so
-// otherwise), and the recipe that produced the newer version. Promote and Rollback are the same
-// real mutation (point the dataset's current version at an existing one); which label is enabled
-// depends on direction. The pin is stored and displayed; nothing downstream resolves against it yet.
+// otherwise), and the recipe that produced the newer version. Going back to an earlier version is
+// "Restore as new version": it makes the next version with that version's files and makes it current,
+// so the newest version is always the current one and the history stays a straight line (the old
+// Rollback / Promote buttons moved a pointer and left a hidden branch). The pin is stored and
+// displayed; nothing downstream resolves against it yet, and the button says so.
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown } from "lucide-react";
+import { buildVersionGraph, type GraphRow } from "@/lib/dataHub/versionGraph";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { computeVersionDiff, type VersionDiff } from "@/lib/dataHub/versionDiff";
 import type { DatasetVersion } from "@/lib/dataHub/model/types";
 import { cn } from "@/lib/utils";
 import { Callout, CenterMessage, HubButton, Tag } from "./ui/hub";
 import { formatBytes, formatCompact, formatNumber, formatPctDelta, formatVersionDate } from "./ui/format";
+
+/** What a version was made from, in words, when that isn't simply "the version before it": a restored copy says which version it holds, and a
+ *  version built on an older one than the one just before it (a branch) says so. Undefined for an ordinary step forward. */
+export function describeParentage(version: DatasetVersion, byId: Map<string, DatasetVersion>): string | undefined {
+  if (version.restoredFromVersionId) {
+    const from = byId.get(version.restoredFromVersionId);
+    return from ? `restored from v${from.versionNumber}` : "restored from an earlier version";
+  }
+  const parent = version.parentVersionId ? byId.get(version.parentVersionId) : undefined;
+  if (parent && parent.versionNumber !== version.versionNumber - 1) return `from v${parent.versionNumber}`;
+  return undefined;
+}
 
 function describeVersion(version: DatasetVersion): string {
   if (version.label) return version.label;
@@ -50,7 +65,7 @@ export function VersionsPanel({
 }) {
   const dataset = useDatasetStore((s) => s.datasets[datasetId]);
   const loadVersionHistory = useDatasetStore((s) => s.loadVersionHistory);
-  const promoteVersion = useDatasetStore((s) => s.promoteVersion);
+  const restoreVersionAsNew = useDatasetStore((s) => s.restoreVersionAsNew);
   const setPinnedVersion = useDatasetStore((s) => s.setPinnedVersion);
 
   const [history, setHistory] = useState<DatasetVersion[]>([]);
@@ -60,6 +75,7 @@ export function VersionsPanel({
   const [diffKey, setDiffKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (!dataset) return;
@@ -74,6 +90,8 @@ export function VersionsPanel({
   }, [dataset, loadVersionHistory]);
 
   const sortedHistory = useMemo(() => [...history].sort((a, b) => b.versionNumber - a.versionNumber), [history]);
+  // Where each version sits on the timeline: a straight line, with a version built on an older one drawn as a branch.
+  const graph = useMemo(() => buildVersionGraph(sortedHistory, dataset?.currentVersionId ?? null), [sortedHistory, dataset?.currentVersionId]);
 
   // Seed the selection once history arrives — adjust-state-during-render, not an effect.
   if (dataset && sortedHistory.length > 0 && toId === null) {
@@ -107,11 +125,16 @@ export function VersionsPanel({
   const currentVersion = dataset ? (history.find((v) => v.id === dataset.currentVersionId) ?? null) : null;
   const isToCurrent = !!toVersion && toVersion.id === dataset?.currentVersionId;
   const isPinned = !!toVersion && dataset?.pinnedVersionId === toVersion.id;
-  const isNewer = !!toVersion && !!currentVersion && toVersion.versionNumber > currentVersion.versionNumber;
+  const versionsById = useMemo(() => new Map(history.map((v) => [v.id, v])), [history]);
+  const newest = sortedHistory[0] ?? null;
+  // A dataset whose current version isn't its newest was rolled back under the old Rollback / Promote buttons. Nothing is wrong with it,
+  // but a new version made now would grow from the current one, not from the newest, which is what that history made confusing.
+  const currentIsNewest = !newest || !currentVersion || currentVersion.id === newest.id;
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
     setActionError(null);
+    setNotice(null);
     try {
       await action();
     } catch (err) {
@@ -121,8 +144,19 @@ export function VersionsPanel({
     }
   };
 
+  /** Makes a new current version holding `version`'s files. Nothing is deleted. */
+  const restore = (version: DatasetVersion) =>
+    run(async () => {
+      const previous = currentVersion;
+      const restored = await restoreVersionAsNew(dataset!.id, version);
+      setToId(restored.id);
+      setFromId(previous?.id ?? version.id);
+      setNotice(`Restored v${version.versionNumber} as v${restored.versionNumber}. ${previous ? `v${previous.versionNumber} and every earlier version are kept.` : "Every earlier version is kept."}`);
+    });
+
   if (!dataset) return null;
 
+  const nothingToRestore = !toVersion || (isToCurrent && currentIsNewest);
   const actions = (
     <>
       <HubButton
@@ -130,21 +164,23 @@ export function VersionsPanel({
         disabled={busy || !toVersion}
         onClick={() => void run(() => setPinnedVersion(dataset.id, isPinned ? null : toVersion!.id))}
         className={cn(isPinned && "border-hub-warn/45 text-hub-warn")}
-        title="Record this version as the one training should use"
+        title="Records this version as the one training should use. Nothing reads the pin yet, so training still uses the current version."
       >
-       {isPinned ? `Unpin v${toVersion?.versionNumber}` : "Pin for training"}
-      </HubButton>
-      <HubButton variant="ghost" disabled={busy || !toVersion || isToCurrent || !isNewer} onClick={() => void run(() => promoteVersion(dataset.id, toVersion!))} title={isNewer ? `Make v${toVersion?.versionNumber} current` : "Select a version newer than the current one"}>
-        Promote
+        {isPinned ? `Unpin v${toVersion?.versionNumber}` : "Pin (recorded only)"}
       </HubButton>
       <HubButton
         variant="ghost"
-        disabled={busy || !toVersion || isToCurrent || isNewer}
-        onClick={() => void run(() => promoteVersion(dataset.id, toVersion!))}
-        className="text-hub-danger"
-        title={!isToCurrent && !isNewer ? `Roll the dataset back to v${toVersion?.versionNumber}` : "Select a version older than the current one"}
+        disabled={busy || nothingToRestore}
+        onClick={() => toVersion && void restore(toVersion)}
+        title={
+          nothingToRestore
+            ? isToCurrent
+              ? "This is already the newest version"
+              : "Pick a version"
+            : `Makes a new version v${(newest?.versionNumber ?? 0) + 1} with the files of v${toVersion?.versionNumber}. Nothing is deleted.`
+        }
       >
-        Rollback
+        Restore as new version
       </HubButton>
     </>
   );
@@ -164,22 +200,7 @@ export function VersionsPanel({
           const major = isTo || isFrom;
           return (
             <div key={v.id} className="group flex gap-5">
-              <div className="flex w-[18px] shrink-0 flex-col items-center">
-                <button
-                  type="button"
-                  onClick={() => setToId(v.id)}
-                  aria-label={`Compare to v${v.versionNumber}`}
-                  className={cn(
-                    "shrink-0 rounded-full",
-                    isTo
-                      ? "hub-gradient mt-[5px] h-3.5 w-3.5 shadow-[0_0_16px_hsl(var(--primary)/0.7)]"
-                      : isFrom
-                        ? "mt-[5px] h-3.5 w-3.5 border-2 border-primary bg-background"
-                        : "mt-1.5 h-2.5 w-2.5 border-2 border-muted-foreground/40 bg-background",
-                  )}
-                />
-                {!last && <span className={cn("w-0.5 flex-1", isTo ? "bg-gradient-to-b from-primary to-primary/60" : "bg-border")} />}
-              </div>
+              <VersionGutter row={graph.rows[i]} lanes={graph.lanes} state={isTo ? "to" : isFrom ? "from" : "other"} label={`Compare to v${v.versionNumber}`} onSelect={() => setToId(v.id)} />
               <div className={cn("min-w-0 flex-1", !last && "pb-[34px]")}>
                 <div className="flex items-baseline gap-2.5">
                   <button type="button" onClick={() => setToId(v.id)} className={cn("font-display font-bold", major ? "text-[21px]" : "text-[17px] font-semibold text-muted-foreground", isFrom && !isTo && "text-foreground/85")}>
@@ -202,6 +223,10 @@ export function VersionsPanel({
                   ) : (
                     describeVersion(v)
                   )}
+                  {(() => {
+                    const parentage = describeParentage(v, versionsById);
+                    return parentage && v.label !== parentage && !v.label?.startsWith("restored from") ? <span className="text-hub-warn"> · {parentage}</span> : null;
+                  })()}
                 </div>
                 {(isCurrent || dataset.pinnedVersionId === v.id || v.status !== "ready") && (
                   <div className="mt-2 flex flex-wrap gap-1.5">
@@ -234,6 +259,25 @@ export function VersionsPanel({
         {actionError && (
           <Callout tone="danger" className="mb-4">
             {actionError}
+          </Callout>
+        )}
+        {notice && (
+          <Callout tone="success" className="mb-4">
+            {notice}
+          </Callout>
+        )}
+        {!currentIsNewest && currentVersion && newest && (
+          <Callout
+            tone="warn"
+            className="mb-4"
+            actions={
+              <HubButton variant="text" size="xs" disabled={busy} onClick={() => void restore(currentVersion)}>
+                Restore v{currentVersion.versionNumber} as new version
+              </HubButton>
+            }
+          >
+            The current version is v{currentVersion.versionNumber}, but v{newest.versionNumber} is newer, so new work grows from v{currentVersion.versionNumber}. Restoring v{currentVersion.versionNumber} as a new version
+            puts the current one at the end of the history. Nothing is deleted.
           </Callout>
         )}
 
@@ -369,7 +413,7 @@ export function VersionsPanel({
 
         <div className="mt-auto flex items-center gap-2.5 pt-4">
           <span className="text-primary">◈</span>
-          <span className="text-xs text-muted-foreground">Pin the version training should read, new versions never replace a pin silently.</span>
+          <span className="text-xs text-muted-foreground">A pin is recorded here only. Training doesn&apos;t read it yet, so it still uses the current version.</span>
           <div className="flex-1" />
           {isToCurrent && onOpenColumns && (
             <HubButton variant="text" onClick={onOpenColumns}>
@@ -378,6 +422,49 @@ export function VersionsPanel({
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+const LANE_WIDTH = 18;
+/** How far down a version's row its dot is centred. */
+const DOT_CENTER = 12;
+
+/** The left edge of a row of the timeline: a dot in its lane, the line of the main history through it, and, where a version was built on an older one, the branch drawn in
+ *  a lane of its own that leaves the main line at the version it came from. */
+function VersionGutter({ row, lanes, state, label, onSelect }: { row: GraphRow; lanes: number; state: "to" | "from" | "other"; label: string; onSelect: () => void }) {
+  const x = (lane: number) => lane * LANE_WIDTH + LANE_WIDTH / 2;
+  const size = state === "other" ? 10 : 14;
+  return (
+    <div className="relative shrink-0 self-stretch" style={{ width: lanes * LANE_WIDTH }} data-testid="version-gutter" data-lane={row.lane}>
+      {row.segments.map((segment) => {
+        const color = segment.lane === 0 ? (state === "to" ? "bg-primary/70" : "bg-border") : "bg-hub-warn/60";
+        const left = x(segment.lane) - 1;
+        // A line passing through another lane's row runs its whole height. In the dot's own lane (and where a branch joins the main line) it runs up to the dot and down from it.
+        const passing = segment.lane !== row.lane && segment.up && segment.down;
+        return (
+          <span key={segment.lane}>
+            {passing ? (
+              <span className={`absolute w-0.5 ${color}`} style={{ left, top: 0, bottom: 0 }} />
+            ) : (
+              <>
+                {segment.up && <span className={`absolute w-0.5 ${color}`} style={{ left, top: 0, height: DOT_CENTER }} />}
+                {segment.down && <span className={`absolute w-0.5 ${color}`} style={{ left, top: DOT_CENTER, bottom: 0 }} />}
+              </>
+            )}
+          </span>
+        );
+      })}
+      {row.forkedFrom.map((from) => (
+        <span key={`link-${from}`} className="absolute h-0.5 bg-hub-warn/60" style={{ left: x(row.lane), width: x(from) - x(row.lane), top: DOT_CENTER - 1 }} aria-hidden />
+      ))}
+      <button
+        type="button"
+        onClick={onSelect}
+        aria-label={label}
+        className={cn("absolute rounded-full", state === "to" ? "hub-gradient shadow-[0_0_16px_hsl(var(--primary)/0.7)]" : state === "from" ? "border-2 border-primary bg-background" : cn("border-2 bg-background", row.lane === 0 ? "border-muted-foreground/40" : "border-hub-warn/70"))}
+        style={{ width: size, height: size, left: x(row.lane) - size / 2, top: DOT_CENTER - size / 2 }}
+      />
     </div>
   );
 }

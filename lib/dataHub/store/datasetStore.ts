@@ -18,7 +18,8 @@ import { getProjectAssets, upsertAsset, recordLineage, removeAsset as removeProj
 import { migrateLegacyAsset } from "../model/migrate";
 import { assetTreeEntries, computeTreeId } from "../model/types";
 import { assetBlobRefs } from "../bundle/format";
-import type { Dataset, DatasetVersion, DatasetAsset, DatasetVersionStats, StructureMapping } from "../model/types";
+import type { ColumnFormatSpec } from "../../ml/preprocessing/columnFormat";
+import type { Dataset, DatasetField, DatasetMeasure, DatasetVersion, DatasetAsset, DatasetVersionStats, StructureMapping } from "../model/types";
 import type { DatasetMLSchema } from "../schema/mlSchema";
 import type { DatasetConstraints } from "../schema/constraints";
 import type { DatasetKind } from "../types";
@@ -48,6 +49,37 @@ const MAX_LOAD_ATTEMPTS = 3;
 /** Bounds a compound-key index/range to every entry for one id, across the second key part. */
 function allForId(id: string): IDBKeyRange {
   return IDBKeyRange.bound([id, 0], [id, Number.MAX_SAFE_INTEGER]);
+}
+
+/** Deletes the file lists no version refers to any more and returns the hashes they named. A file list is shared by every
+ *  version, of any dataset or project, whose files are the same (its id comes from the paths and hashes), so it goes only
+ *  when no version is left that uses it. Call it after the versions themselves are gone. */
+async function dropUnusedTrees(db: IDBDatabase, treeIds: Iterable<string>): Promise<Set<string>> {
+  const stillUsed = new Set((await idbGetAll<DatasetVersion>(db, "versions")).map((v) => v.treeId));
+  const goneHashes = new Set<string>();
+  for (const treeId of new Set(treeIds)) {
+    if (stillUsed.has(treeId)) continue;
+    const rows = await idbGetAll<DatasetAsset>(db, "trees", IDBKeyRange.bound([treeId, ""], [treeId, "￿"]));
+    for (const row of rows) for (const ref of assetBlobRefs(row)) goneHashes.add(ref.hash);
+    await idbBulkDelete(db, "trees", rows.map((r) => [r.treeId, r.path]));
+  }
+  return goneHashes;
+}
+
+/** Releases the project's copy of each blob no remaining file list names, then sweeps. Files kept under a legacy shared
+ *  key are not this store's to delete. Returns the bytes given back. */
+async function freeUnusedBlobs(db: IDBDatabase, projectId: string, hashes: Set<string>): Promise<number> {
+  if (hashes.size === 0) return 0;
+  const remaining = new Set((await idbGetAll<DatasetAsset>(db, "trees")).flatMap((asset) => assetBlobRefs(asset).map((ref) => ref.hash)));
+  let freedBytes = 0;
+  for (const hash of hashes) {
+    if (hash.startsWith("legacy-") || remaining.has(hash)) continue;
+    const row = await idbGet<{ size?: number }>(db, "blobs", [projectId, hash]);
+    freedBytes += row?.size ?? 0;
+    await clearBlobReferences(projectId, hash);
+  }
+  await gcProject(projectId).catch(() => {});
+  return freedBytes;
 }
 
 /** The same "one row per file" stats convention ingestFolderAsDataset's own initial version
@@ -89,6 +121,13 @@ export interface NewVersionInput {
   stats: DatasetVersionStats;
   label?: string;
   recipeRef?: DatasetVersion["recipeRef"];
+  /** Display formats to save with the version — see DatasetVersion.columnFormats. */
+  columnFormats?: DatasetVersion["columnFormats"];
+  /** Marks the version as a copy of an earlier one — see DatasetVersion.restoredFromVersionId. */
+  restoredFromVersionId?: string;
+  /** Provenance of the CONTENT (where it came from: Kaggle, a database, Hugging Face, the model it was prepared for), carried onto
+   *  the new version when it holds the same content as an earlier one. */
+  carryOver?: Partial<Pick<DatasetVersion, "modelMeta" | "kaggleRef" | "databaseRef" | "hfRef">>;
 }
 
 interface DatasetStoreState {
@@ -137,6 +176,14 @@ interface DatasetStoreState {
   setStructureMapping(id: string, mapping: StructureMapping): Promise<void>;
   setMLSchema(id: string, schema: DatasetMLSchema): Promise<void>;
   setConstraints(id: string, constraints: DatasetConstraints): Promise<void>;
+  /** Replaces the measures saved on a dataset (lib/formula/datasetMeasures.ts). */
+  setMeasures(id: string, measures: DatasetMeasure[]): Promise<void>;
+  /** Sets (or, with null, clears) the display format of one column of the dataset's current version: the one format Transform, Profile, dashboards and PrepFlow all read. */
+  setColumnFormat(datasetId: string, column: string, format: ColumnFormatSpec | null): Promise<void>;
+  /** Replaces the bins and groups saved on a dataset (lib/formula/datasetFields.ts). */
+  setFields(id: string, fields: DatasetField[]): Promise<void>;
+  /** Replaces the saved order of values, by column or field name. */
+  setValueOrders(id: string, orders: Record<string, string[]>): Promise<void>;
   /** Adds a real, empty "dir"-kind placeholder row — the one thing a flat file-list ingest
    *  (ingestFolderAsDataset) can never produce on its own, and the prerequisite drag-to-reorganize
    *  needs for "move a file into a brand-new, not-yet-existing folder." A new DatasetVersion,
@@ -156,14 +203,20 @@ interface DatasetStoreState {
    *  it in hand. Throws if `version.datasetId` doesn't match `datasetId`, a real guard against a
    *  caller accidentally promoting a version from the wrong dataset. */
   promoteVersion(datasetId: string, version: DatasetVersion): Promise<void>;
+  /** "Restore as new version": creates the next version holding the SAME files as an earlier one, labelled "restored from vN", and makes it
+   *  current. The newest version is then always the current one and history stays a straight line, where moving the current pointer
+   *  (promoteVersion) left the old branch hanging. It costs no storage: versions with the same files share one file tree. The restored
+   *  version's parent is the version that was current, so "from vN" in the timeline still says what the new version replaced. Throws if
+   *  the version belongs to a different dataset. */
+  restoreVersionAsNew(datasetId: string, version: DatasetVersion): Promise<DatasetVersion>;
   /** "📌 Pin for training" (design artboard 12b) — a real, stored, displayed fact (Dataset.
    *  pinnedVersionId), but see that field's own doc comment for the real, disclosed limit: nothing
    *  downstream consumes it yet. `versionId: null` clears an existing pin. */
   setPinnedVersion(datasetId: string, versionId: string | null): Promise<void>;
-  /** Permanent, irreversible delete — versions, tree rows, and the ProjectAsset DAG entries are
-   *  all removed. Blob bytes aren't touched here (sweepOrphanedBlobs/gcProject reconcile those
-   *  independently) — see the method's own body comment. */
-  removeDataset(id: string): Promise<void>;
+  /** Permanent, irreversible delete — versions, tree rows, the ProjectAsset DAG entries and the bytes only this dataset held are
+   *  all removed. A file list or file another dataset's versions still use stays (a duplicate dataset shares them). Returns the
+   *  bytes given back. Whatever else points at the dataset — a pipeline, a model trained on it — is the caller's to check first. */
+  removeDataset(id: string): Promise<{ freedBytes: number }>;
   /** Permanently removes some OLD versions of one dataset, keeping the dataset and its other versions: their rows, the file lists
    *  no other version uses, the version's entry in the project's asset graph, and the bytes only they held. The dataset's current
    *  version and its pinned version are never removed (they are skipped and reported), and a version that was not asked for is
@@ -378,6 +431,7 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
       primaryAssetPath: initial?.primaryAssetPath ?? null,
       schema: initial?.schema,
       recipeRef: initial?.recipeRef,
+      columnFormats: initial?.columnFormats,
       label: initial?.label,
       status: "ready",
     };
@@ -499,6 +553,9 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
         primaryAssetPath: input.primaryAssetPath,
         schema: input.schema,
         recipeRef: input.recipeRef,
+        ...(input.columnFormats && Object.keys(input.columnFormats).length > 0 ? { columnFormats: input.columnFormats } : {}),
+        ...(input.restoredFromVersionId ? { restoredFromVersionId: input.restoredFromVersionId } : {}),
+        ...(input.carryOver ?? {}),
         status: "ready",
       };
       const updatedDataset: Dataset = {
@@ -720,6 +777,47 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
     set((state) => ({ datasets: { ...state.datasets, [id]: updated } }));
   },
 
+  async setMeasures(id: string, measures: DatasetMeasure[]) {
+    const existing = get().datasets[id];
+    if (!existing) return;
+    const db = await openStudioDb();
+    const updated: Dataset = { ...existing, measures, updatedAt: Date.now() };
+    await idbPut(db, "datasets", updated);
+    set((state) => ({ datasets: { ...state.datasets, [id]: updated } }));
+  },
+
+  async setColumnFormat(datasetId: string, column: string, format: ColumnFormatSpec | null) {
+    const { datasets, versions } = get();
+    const dataset = datasets[datasetId];
+    const version = dataset ? versions[dataset.currentVersionId] : undefined;
+    if (!dataset || !version) return;
+    const formats = { ...(version.columnFormats ?? {}) };
+    if (format) formats[column] = format;
+    else delete formats[column];
+    const updated: DatasetVersion = { ...version, ...(Object.keys(formats).length > 0 ? { columnFormats: formats } : { columnFormats: undefined }) };
+    const db = await openStudioDb();
+    await idbPut(db, "versions", updated);
+    set((state) => ({ versions: { ...state.versions, [updated.id]: updated } }));
+  },
+
+  async setFields(id: string, fields: DatasetField[]) {
+    const existing = get().datasets[id];
+    if (!existing) return;
+    const db = await openStudioDb();
+    const updated: Dataset = { ...existing, fields, updatedAt: Date.now() };
+    await idbPut(db, "datasets", updated);
+    set((state) => ({ datasets: { ...state.datasets, [id]: updated } }));
+  },
+
+  async setValueOrders(id: string, orders: Record<string, string[]>) {
+    const existing = get().datasets[id];
+    if (!existing) return;
+    const db = await openStudioDb();
+    const updated: Dataset = { ...existing, valueOrders: orders, updatedAt: Date.now() };
+    await idbPut(db, "datasets", updated);
+    set((state) => ({ datasets: { ...state.datasets, [id]: updated } }));
+  },
+
   async setConstraints(id: string, constraints: DatasetConstraints) {
     const existing = get().datasets[id];
     if (!existing) return;
@@ -745,6 +843,38 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
       datasets: { ...state.datasets, [datasetId]: updated },
       versions: { ...state.versions, [version.id]: version },
     }));
+    // Moving the pointer changed which rows every other screen should read, but only a change to a project asset tells them to look
+    // again (the data registry behind dashboards, PrepFlow and Model Builder refreshes on that notice). Without it they kept showing
+    // the old version's rows. The version's own asset is touched, not the dataset's, whose version counter decides whether an
+    // imported file counts as changed.
+    upsertAsset(
+      { id: version.id, type: "datasetVersion", name: `${dataset.name}, v${version.versionNumber}`, module: "dataHub", status: "ready", metadata: { datasetId, versionNumber: version.versionNumber } },
+      dataset.projectId,
+    );
+  },
+
+  async restoreVersionAsNew(datasetId: string, version: DatasetVersion) {
+    if (version.datasetId !== datasetId) {
+      throw new Error(`datasetStore.restoreVersionAsNew: version "${version.id}" belongs to a different dataset.`);
+    }
+    const dataset = get().datasets[datasetId];
+    if (!dataset) throw new Error(`datasetStore.restoreVersionAsNew: unknown dataset "${datasetId}"`);
+    // The same files, so the new version lands on the same file tree: nothing is copied.
+    const assets = await get().listAllAssets(version.treeId);
+    const restored = await get().addVersion(datasetId, {
+      createdBy: "manual",
+      assets,
+      primaryAssetPath: version.primaryAssetPath,
+      schema: version.schema,
+      stats: version.stats,
+      label: `restored from v${version.versionNumber}`,
+      columnFormats: version.columnFormats,
+      restoredFromVersionId: version.id,
+      carryOver: { modelMeta: version.modelMeta, kaggleRef: version.kaggleRef, databaseRef: version.databaseRef, hfRef: version.hfRef },
+    });
+    // The restored content is what the earlier version was made from, as well as the version it replaced.
+    recordLineage([version.id], restored.id, dataset.projectId);
+    return restored;
   },
 
   async setPinnedVersion(datasetId: string, versionId: string | null) {
@@ -850,35 +980,26 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
 
   async removeDataset(id: string) {
     const { datasets, projectId } = get();
-    if (!datasets[id]) return;
+    const dataset = datasets[id];
+    if (!dataset) return { freedBytes: 0 };
     const db = await openStudioDb();
     if (projectId) await unlinkDatasetSource(projectId, id).catch(() => {});
 
     const allVersions = await getAllByIndex<DatasetVersion>(db, "versions", "by_dataset", allForId(id));
     const versionIds = allVersions.map((v) => v.id);
-    const treeIds = [...new Set(allVersions.map((v) => v.treeId))];
-
-    for (const treeId of treeIds) {
-      const rows = await idbGetAll<DatasetAsset>(
-        db,
-        "trees",
-        IDBKeyRange.bound([treeId, ""], [treeId, "￿"]),
-      );
-      await idbBulkDelete(
-        db,
-        "trees",
-        rows.map((r) => [r.treeId, r.path]),
-      );
-    }
     await idbBulkDelete(db, "versions", versionIds);
     await idbDel(db, "datasets", id);
+    // After the versions: a file list another dataset's version still has stays, and so do its bytes.
+    const goneHashes = await dropUnusedTrees(db, allVersions.map((v) => v.treeId));
 
     // Also removes the underlying ProjectAsset(s) — keeps the old dataRegistry view in sync
     // (a dataset removed here also disappears from components/studio/StudioShell.tsx's reconstruction).
-    // Blob bytes themselves aren't touched here; the existing sweepOrphanedBlobs (chunk 1)
-    // reconciles those independently.
     removeProjectAsset(id);
     for (const versionId of versionIds) removeProjectAsset(versionId);
+
+    // The files go with it, unless another dataset's file list still names them.
+    const blobProjectId = dataset.projectId || projectId;
+    const freedBytes = blobProjectId ? await freeUnusedBlobs(db, blobProjectId, goneHashes) : 0;
 
     set((state) => {
       const nextDatasets = { ...state.datasets };
@@ -899,6 +1020,7 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
         activeDatasetId: state.activeDatasetId === id ? null : state.activeDatasetId,
       };
     });
+    return { freedBytes };
   },
 
   async removeVersions(datasetId: string, versionIds: string[]) {
@@ -933,29 +1055,12 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
     if (reparented.length > 0) await idbBulkPut(db, "versions", reparented);
     await idbBulkDelete(db, "versions", removed);
 
-    // A file list is shared by every version (of any dataset) with the same files: it goes only when none of them is left.
-    const stillUsed = new Set((await getAllByIndex<DatasetVersion>(db, "versions", "by_project", projectId)).map((v) => v.treeId));
-    const goneTrees = [...new Set(removed.map((id) => byId.get(id)!.treeId))].filter((treeId) => !stillUsed.has(treeId));
-    const goneHashes = new Set<string>();
-    for (const treeId of goneTrees) {
-      const rows = await idbGetAll<DatasetAsset>(db, "trees", IDBKeyRange.bound([treeId, ""], [treeId, "￿"]));
-      for (const row of rows) for (const ref of assetBlobRefs(row)) goneHashes.add(ref.hash);
-      await idbBulkDelete(db, "trees", rows.map((r) => [r.treeId, r.path]));
-    }
+    const goneHashes = await dropUnusedTrees(db, removed.map((id) => byId.get(id)!.treeId));
 
     removed.forEach((id) => removeProjectAsset(id));
 
-    // Bytes go only when no remaining file list points at them. Files kept under a legacy shared key are not this store's to delete.
-    let freedBytes = 0;
-    const remainingHashes = new Set((await idbGetAll<DatasetAsset>(db, "trees")).flatMap(asset => assetBlobRefs(asset).map(ref => ref.hash)));
-    for (const hash of goneHashes) {
-      if (hash.startsWith("legacy-")) continue;
-      if (remainingHashes.has(hash)) continue;
-      const row = await idbGet<{ size?: number }>(db, "blobs", [projectId, hash]);
-      freedBytes += row?.size ?? 0;
-      await clearBlobReferences(projectId, hash);
-    }
-    if (goneHashes.size > 0) await gcProject(projectId).catch(() => {});
+    // Bytes go only when no remaining file list points at them.
+    const freedBytes = await freeUnusedBlobs(db, projectId, goneHashes);
     mutationCount++;
 
     set((state) => {

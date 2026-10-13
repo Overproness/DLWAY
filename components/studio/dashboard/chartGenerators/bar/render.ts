@@ -50,7 +50,8 @@ ${crossFilterEmitSnippet(cfg.rawGroupByField, cfg.widgetId, cfg.urlAction)}
 const key = ${JSON.stringify(key)};
 const secondaryKey = ${JSON.stringify(secondaryKey ?? null)};
 const barsData = data.map(d => ({ name: d.name, v: +d[key] || 0, v2: secondaryKey ? (+d[secondaryKey] || 0) : null }));
-const bh = catScale.bandwidth();
+// A frame that is still collapsed when the chart is first drawn has a band narrower than nothing; a bar cannot be that tall.
+const bh = Math.max(0, catScale.bandwidth());
 const zeroX = valScale(0);
 
 const bars = seriesG.selectAll(".bar")

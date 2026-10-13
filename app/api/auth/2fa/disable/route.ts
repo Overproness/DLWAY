@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { verifyAccessToken } from "@/app/api/auth/_lib";
 import { disableTwoFactor } from "@/lib/db-helpers";
 import { logger } from "@/lib/logger";
+import { captureServerEvent } from "@/lib/posthog-events";
 
 export async function POST(req: NextRequest) {
   try {
@@ -22,6 +23,10 @@ export async function POST(req: NextRequest) {
     await disableTwoFactor(decoded.sub);
 
     logger.info({ userId: decoded.sub }, "2FA disabled");
+    await captureServerEvent({
+      distinctId: decoded.sub,
+      event: "two_factor_disabled",
+    });
 
     return NextResponse.json({ ok: true });
   } catch (err) {

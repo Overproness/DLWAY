@@ -12,9 +12,10 @@ const frequencyEncode: Transform<Params, State> = {
   description: "Replace categories with their frequency (proportion or raw count).",
   workerRequired: false,
   trainingOnly: false,
+  fitsOnTrainRows: true,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Columns (empty = all string)", default: [], columnRole: "input", acceptedColumnTypes: ["string"] },
+      columns: { type: "multiselect", label: "Columns (empty = all text and true/false columns)", default: [], columnRole: "input", acceptedColumnTypes: ["string", "boolean"] },
       normalize: { type: "boolean", label: "Normalize to fraction (0-1)", default: true },
     },
   },

@@ -43,6 +43,7 @@ const outlierFlag: Transform<Params, State> = {
   description: "Flag or remove outliers using Z-score or IQR method.",
   workerRequired: false,
   trainingOnly: false,
+  fitsOnTrainRows: true,
   paramsSchema: {
     properties: {
       method: { type: "select", label: "Method", enum: ["zscore", "iqr"], default: "zscore" },

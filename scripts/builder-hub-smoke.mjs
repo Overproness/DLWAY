@@ -9,16 +9,11 @@
 //
 // RESEARCH_TEST_URL / RESEARCH_BROWSER_PATH override the Studio URL and the browser; RESEARCH_THEME=dark
 // runs it in the dark theme. Screenshots land in .research-validation/.
-import { chromium } from '../.research-validation/browser/node_modules/playwright/index.mjs';
+import { openSmoke } from './smoke-helpers.mjs';
 
-const browser = await chromium.launch({ executablePath: process.env.RESEARCH_BROWSER_PATH ?? 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true });
-const theme = process.env.RESEARCH_THEME === 'dark' ? 'dark' : 'light';
-const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, colorScheme: theme });
-await context.addCookies([{ name: 'dlway_refresh', value: 'local-ui-test', domain: 'localhost', path: '/' }]);
-const page = await context.newPage();
-await page.addInitScript(mode => { window.showDirectoryPicker = async () => { throw new DOMException('Test uses browser storage', 'AbortError'); }; try { localStorage.setItem('theme', mode); } catch { /* storage may be unavailable */ } }, theme);
-await page.route('**/api/auth/**', route => route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ authenticated: false, error: 'signed out' }) }));
-await page.route('**/api/user/me', route => route.fulfill({ status: 401, contentType: 'application/json', body: '{}' }));
+const smoke = await openSmoke({ prefix: 'builder-hub' });
+const { page, shot, expectThat } = smoke;
+
 const cors = { 'access-control-allow-origin': '*' };
 const json = body => route => route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(body) });
 // The Hub: a search, one model's page, and its config.json. DistilBERT's real sizes.
@@ -28,12 +23,7 @@ await page.route('https://huggingface.co/api/models**', json([
 ]));
 await page.route('https://huggingface.co/api/models/**', json({ id: 'distilbert/distilbert-base-uncased', pipeline_tag: 'fill-mask', tags: ['transformers', 'license:apache-2.0'], safetensors: { total: 66955010 }, config: { model_type: 'distilbert' }, gated: false }));
 await page.route('https://huggingface.co/**/resolve/main/config.json', json({ model_type: 'distilbert', n_layers: 6, dim: 768, hidden_dim: 3072, n_heads: 12 }));
-const failures = [];
-page.on('pageerror', error => failures.push(error.message));
-page.on('console', message => { if (message.type() === 'error' && !/401|Unauthorized|Failed to load resource/.test(message.text())) console.log('Browser console: ' + message.text().slice(0, 300)); });
 
-const shot = name => page.screenshot({ path: `.research-validation/builder-hub-${name}${theme === 'dark' ? '-dark' : ''}.png` });
-const expectThat = (condition, message) => { if (!condition) throw new Error(message); };
 const dock = () => page.getByRole('tabpanel', { name: /^(Run|Resources|Problems|Code)$/ });
 const layer = title => page.locator('.react-flow__node', { hasText: title });
 const nl = String.fromCharCode(10);
@@ -44,11 +34,9 @@ function reviewsCsv() {
   return rows.join(nl);
 }
 
-try {
-  await page.goto(process.env.RESEARCH_TEST_URL ?? 'http://localhost:3000/studio/projects');
-  await page.getByRole('button', { name: 'New Project', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button').filter({ hasText: /empty|blank/i }).first().click();
-  await page.getByRole('button', { name: 'Model Builder', exact: true }).waitFor({ timeout: 60000 });
+await smoke.run(async () => {
+  await smoke.goto();
+  await smoke.newEmptyProject();
   await page.getByRole('button', { name: 'Data Hub', exact: true }).click();
   await page.locator('input[type="file"][multiple][accept]:not([webkitdirectory])').first().setInputFiles({ name: 'reviews.csv', mimeType: 'text/csv', buffer: Buffer.from(reviewsCsv()) });
   await page.getByText('reviews', { exact: false }).first().waitFor({ timeout: 30000 });
@@ -124,6 +112,7 @@ try {
   // ── From the Fine-Tune screen, the same fine-tune as a graph ──────────────
   await page.getByRole('button', { name: 'Fine-Tune', exact: true }).click();
   await page.getByRole('heading', { name: 'Fine-Tune', exact: true }).waitFor({ timeout: 60000 });
+  await smoke.settle(900, 600);
   await page.getByRole('navigation', { name: 'Fine-tuning runs' }).getByRole('button', { name: 'New fine-tune', exact: true }).click();
   await page.getByRole('tab', { name: 'Hugging Face Hub', exact: true }).click();
   await page.getByPlaceholder('Search Hugging Face models…').fill('distilbert');
@@ -142,7 +131,5 @@ try {
   await shot('from-fine-tune');
 
   console.log('Hugging Face graph: template → sizes on the cards (frozen backbone, adapter share) → columns → script (Code tab, bundle) → edit a block → Hub search → ordinary layer refused → opened from Fine-Tune as a graph passed.');
-} finally {
-  await browser.close();
-  console.log('Page errors:', JSON.stringify([...new Set(failures)]));
-}
+});
+console.log('Page errors:', JSON.stringify([...new Set(smoke.failures)]));

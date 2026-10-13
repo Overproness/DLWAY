@@ -19,6 +19,7 @@ const smoteEnn: Transform<Params, State> = {
   description: "SMOTE oversampling followed by Edited Nearest Neighbors cleaning.",
   workerRequired: true,
   trainingOnly: true,
+  resamplesRows: true,
   paramsSchema: {
     properties: {
       k: { type: "number", label: "SMOTE k neighbors", minimum: 1, default: 5 },

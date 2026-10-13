@@ -1,7 +1,9 @@
 // Auto-generates TensorFlow.js code from the node graph
 
 import type { BuilderNodeData, Connection } from "./BuilderCanvas";
+import { HEAD_DEFAULTS } from "@/lib/fineTune/head/defaults";
 import { inferModality } from "@/lib/ml/modalityHeuristics";
+import type { ModelArtifactModality, ModelEncoderRef } from "@/lib/ml/modelArtifact";
 import { isClassicalGraph, generateClassicalCode } from "./classicalCodeGenerator";
 import type { DatasetMLSchema } from "@/lib/dataHub/schema/mlSchema";
 import { nonFeatureColumnNames } from "@/lib/dataHub/schema/mlSchema";
@@ -30,6 +32,11 @@ export interface GenerateTFJSCodeOptions {
    *  weight shapes in it starts from those weights, the rest from their initializers. The run reads the
    *  saved model as dlwayStartModel, which the Run button supplies (startingWeights.ts). */
   startFrom?: { name: string };
+  /** The graph is a head on this pretrained encoder (hubGraph.ts's headGraphToModelGraph): its Input is the encoder's vector, and the
+   *  dataset it trains on is the table of vectors the encoder made of the person's texts. The model it saves takes a text or a picture
+   *  as its input, names the encoder (so Deployment runs it first) and records no feature columns, since the vector's columns are the
+   *  encoder's and not the person's. */
+  encoder?: ModelEncoderRef;
 }
 
 export interface BoundDataset {
@@ -300,9 +307,9 @@ function parseBetas(raw: unknown): [number, number] {
  *  is on the canvas (last one wins, matching the historical single-optimizer-per-graph
  *  convention), plus whether ADAMW_OPTIMIZER_HELPER needs to be emitted. Also returns the legacy
  *  fallback loss for graphs with no configured Output node (see collectOutputHeads()). */
-function getLossAndOptimizer(nodes: BuilderNodeData[]): { loss: string; optimizerExpr: string; needsAdamW: boolean } {
+function getLossAndOptimizer(nodes: BuilderNodeData[], defaultLearningRate = 0.001): { loss: string; optimizerExpr: string; needsAdamW: boolean } {
   let loss = "categoricalCrossentropy";
-  let optimizerExpr = "tf.train.adam(0.001, 0.9, 0.999, 1e-7)";
+  let optimizerExpr = `tf.train.adam(${defaultLearningRate}, 0.9, 0.999, 1e-7)`;
   let needsAdamW = false;
 
   for (const n of nodes) {
@@ -439,6 +446,41 @@ export function headUnitsAndActivation(head: OutputHeadConfig, labelValuesVar: s
 const EPOCH_METRICS_LINE =
   '        dlway.reportMetrics({ kind: "epoch", epoch: epoch + 1, totalEpochs: TOTAL_EPOCHS, loss: logs.loss, valLoss: logs.val_loss, accuracy: logs.acc ?? logs.accuracy, valAccuracy: logs.val_acc ?? logs.val_accuracy });';
 
+/** Chooses the validation rows when the data does not say which they are: a fraction of the rows, at
+ *  random, from every class — so a file sorted by class is not validated on its last class only — and the
+ *  same rows on every run, so two runs' validation numbers can be compared. Rows keep their order in both
+ *  halves (a run that does not shuffle must not find them sorted by class). A class with one row stays in
+ *  training. `column` is the label column, or null for a regression target, where the rows are drawn
+ *  from one pool. This is the code the generated script carries; the same text is what the tests run. */
+export const HOLD_OUT_HELPER = [
+  "function __holdOut(rows, column, fraction) {",
+  "  let seed = 42;",
+  "  const random = () => {",
+  "    seed = (seed + 0x6D2B79F5) | 0;",
+  "    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);",
+  "    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;",
+  "    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;",
+  "  };",
+  "  const groups = new Map();",
+  "  rows.forEach((row, index) => {",
+  "    const key = column ? String(row[column]) : '';",
+  "    if (!groups.has(key)) groups.set(key, []);",
+  "    groups.get(key).push(index);",
+  "  });",
+  "  const held = new Set();",
+  "  for (const indices of groups.values()) {",
+  "    if (indices.length < 2) continue;",
+  "    for (let i = indices.length - 1; i > 0; i--) {",
+  "      const j = Math.floor(random() * (i + 1));",
+  "      [indices[i], indices[j]] = [indices[j], indices[i]];",
+  "    }",
+  "    const count = Math.min(indices.length - 1, Math.max(1, Math.round(indices.length * fraction)));",
+  "    for (const index of indices.slice(0, count)) held.add(index);",
+  "  }",
+  "  return { train: rows.filter((_, index) => !held.has(index)), val: rows.filter((_, index) => held.has(index)) };",
+  "}",
+].join("\n");
+
 /** The dataset columns fed to the model as features: every column except the configured target
  *  column(s), a PrepFlow "split" column, and any column the Schema Editor's ML roles mark as not a
  *  real feature. With no configured Output node, the historical "last column is the target"
@@ -474,7 +516,9 @@ export function generateTFJSCode(
   const inputNodes = sorted.filter(n => n.type === "input");
   const moduleNodes = sorted.filter(n => !skipTypes.has(n.type) && n.type !== "input" && n.type !== "output");
   const outputHeads = collectOutputHeads(sorted);
-  const { loss: legacyLoss, optimizerExpr, needsAdamW } = getLossAndOptimizer(sorted);
+  // A head on an encoder starts at the rate calibrated for one (lib/fineTune/head/defaults.ts): Adam's usual 0.001 is too slow for the few hundred
+  // steps a head takes on vectors of length 1. An Adam layer on the canvas still decides it.
+  const { loss: legacyLoss, optimizerExpr, needsAdamW } = getLossAndOptimizer(sorted, options?.encoder ? HEAD_DEFAULTS.learningRate : undefined);
 
   // Image-manifest datasets (from folder/media imports — see DataHub.tsx's
   // buildMediaManifestRow) carry sample_id/media_ref/width/height/label columns rather than flat
@@ -540,7 +584,7 @@ export function generateTFJSCode(
     const monitor = hasVal ? "val_loss" : "loss";
     return `${indent}}), tf.callbacks.earlyStopping({ monitor: ${JSON.stringify(monitor)}, patience: ${earlyStoppingPatience} })],`;
   }
-  const modality = inferModality(nodes, connections);
+  const modality: ModelArtifactModality = options?.encoder ? { input: options.encoder.kind, output: "classification" } : inferModality(nodes, connections);
   const modalityLiteral = JSON.stringify(modality);
   const modelNameLiteral = JSON.stringify(modelName);
   const multiOutput = outputHeads.length >= 2;
@@ -550,6 +594,11 @@ export function generateTFJSCode(
   lines.push("// ─── Auto-generated TensorFlow.js Model ──────────────────────────────────────");
   lines.push("// This file is regenerated automatically from Model Builder.");
   lines.push("// Edit the graph in the Model Builder tab to update this code.");
+  if (options?.encoder) {
+    lines.push(`// A head on ${options.encoder.modelId}: each row's inputs are that encoder's ${options.encoder.dimension} numbers for its ${options.encoder.kind === "text" ? "text" : "picture"}, which the Model Builder`);
+    lines.push(`// made before this ran (the columns of the table below), and the layers after the encoder are what is trained. Training starts at a learning rate`);
+    lines.push(`// of ${HEAD_DEFAULTS.learningRate}, not Adam's usual 0.001, which is too slow for a head; an Adam layer on the canvas sets another.`);
+  }
   lines.push("");
 
   if (dataset) {
@@ -839,12 +888,27 @@ export function generateTFJSCode(
       lines.push("// manifest export's own split assignment. Both use the same \"train\"/\"val\"/\"test\"");
       lines.push("// string values) when present: trains on \"train\" rows, validates on \"val\" rows during");
       lines.push("// fit(), and holds \"test\" rows out entirely for the one-time evaluate() call below:");
-      lines.push("// otherwise falls back to a plain validationSplit fraction so training never silently");
-      lines.push("// uses 100% of the data with nothing held out for a final check.");
+      lines.push("// otherwise holds out 20% of the rows (below), so training never silently uses 100% of the");
+      lines.push("// data with nothing held out for a final check.");
+      lines.push(HOLD_OUT_HELPER);
+      lines.push("");
       lines.push('const __hasSplit = dataHeaders.includes("split");');
-      lines.push('const trainRows = __hasSplit ? hubData.filter((r) => String(r.split) === "train") : hubData;');
-      lines.push('const valRows = __hasSplit ? hubData.filter((r) => String(r.split) === "val") : [];');
+      lines.push('let trainRows = __hasSplit ? hubData.filter((r) => String(r.split) === "train") : hubData;');
+      lines.push('let valRows = __hasSplit ? hubData.filter((r) => String(r.split) === "val") : [];');
       lines.push('const testRows = __hasSplit ? hubData.filter((r) => String(r.split) === "test") : [];');
+      // Rows the data did not set aside for validation are split here: at random, from every class. The
+      // column is the label of the head that has classes; a regression target has none to balance.
+      const holdOutColumn = multiOutput
+        ? (outputHeads.find((h) => h.taskType !== "regression")?.targetColumn ?? null)
+        : singleHead
+          ? (singleHead.taskType === "regression" ? null : singleHead.targetColumn)
+          : (legacyLoss === "meanSquaredError" || legacyLoss === "huberLoss" ? null : (labelHeader ?? null));
+      lines.push("if (valRows.length === 0) {");
+      lines.push(`  const __held = __holdOut(trainRows, ${JSON.stringify(holdOutColumn)}, ${FALLBACK_VALIDATION_SPLIT});`);
+      lines.push("  trainRows = __held.train;");
+      lines.push("  valRows = __held.val;");
+      lines.push(`  if (valRows.length) console.log(\`Validating on \${valRows.length} of \${hubData.length} rows, held out at random${holdOutColumn ? " from every class" : ""} (the same rows every run); training on \${trainRows.length}.\`);`);
+      lines.push("}");
       lines.push("");
       lines.push("const xs = tf.tensor2d(trainRows.map((r) => featureHeaders.map((h) => Number(r[h]) || 0)));");
 
@@ -980,6 +1044,8 @@ export function generateTFJSCode(
       // generic dispose loop cover both shapes instead of duplicating this again per branch.
       lines.push("  const __testMetrics = Array.isArray(__testResult) ? __testResult : [__testResult];");
       lines.push("  console.log(`Test evaluation (${testRows.length} held-out rows): ${__testMetrics.map((t) => t.dataSync()[0].toFixed(4)).join(', ')}`);");
+      // Reported as well as logged, so a tuning search can read the number: [0] is the loss, [1] the accuracy the model is compiled with.
+      lines.push('  dlway.reportMetrics({ kind: "test", rows: testRows.length, loss: __testMetrics[0].dataSync()[0], accuracy: __testMetrics[1] ? __testMetrics[1].dataSync()[0] : undefined });');
       lines.push("  __testMetrics.forEach((t) => t.dispose());");
       lines.push("  testXs.dispose();");
       lines.push("}");
@@ -989,7 +1055,8 @@ export function generateTFJSCode(
     // pipeline's Evaluate step, Deploy) can label features and classes without re-deriving them.
     // Regression heads and multi-output models declare no `labelValues`, so they never reference it.
     const saveMeta: string[] = [];
-    if (!isImageManifest) saveMeta.push("featureNames: featureHeaders");
+    if (!isImageManifest && !options?.encoder) saveMeta.push("featureNames: featureHeaders");
+    if (options?.encoder) saveMeta.push(`encoder: ${JSON.stringify(options.encoder)}`);
     const hasSingleClassNames = !multiOutput && (!singleHead || singleHead.taskType !== "regression");
     if (hasSingleClassNames) saveMeta.push("classNames: labelValues");
     // A multi-output model records each head — its target, task and classes — in output order, since one classNames can't say it.

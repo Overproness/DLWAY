@@ -79,12 +79,16 @@ describe("a model with several outputs", () => {
   ];
   const multi = () => artifact({ modality: { input: "tabular", output: "unknown" }, classNames: undefined, heads });
 
-  /** The page's own formatHead, pulled out of the script and run here. */
+  /** The page's own formatHead, pulled out of the script with the helpers it calls, and run here. */
   function formatHeadOf(html: string): (head: unknown, data: number[]) => string {
     const lines = html.split("\n");
-    const start = lines.findIndex((l) => l.startsWith("function formatHead("));
-    const end = lines.findIndex((l, i) => i > start && l === "}");
-    return new Function(`${lines.slice(start, end + 1).join("\n")}\nreturn formatHead;`)() as (head: unknown, data: number[]) => string;
+    const functionSource = (name: string) => {
+      const start = lines.findIndex((l) => l.startsWith(`function ${name}(`));
+      const end = lines.findIndex((l, i) => i > start && l === "}");
+      return lines.slice(start, end + 1).join("\n");
+    };
+    const source = ["decodeScores", "rankedLines", "formatHead"].map(functionSource).join("\n");
+    return new Function(`${source}\nreturn formatHead;`)() as (head: unknown, data: number[]) => string;
   }
 
   it("names every output in the header and embeds the heads for the page to read", () => {

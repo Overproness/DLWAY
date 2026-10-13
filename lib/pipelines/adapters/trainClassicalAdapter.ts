@@ -1,18 +1,23 @@
 // Trains one of Model Builder's classical-ML nodes (linear / logistic regression, decision tree, random forest,
 // AdaBoost, k-nearest neighbours, naive Bayes, SVM) on the partitions a Split step produced and reports how it did
 // on held-out rows — as the same metrics an Evaluate step makes, so a quality gate, a branch or a run comparison
-// can use them. These algorithms produce no model artifact DLWAY can run afterwards (see plan §10.2: classical
-// algorithms without a serialization contract "remain metrics-producing steps"), so this step's output is the
-// metrics only. Clustering and density estimation have no target to score and are refused.
+// can use them. The script hands back its fitted model as data, which this step saves and registers as a model (see
+// lib/ml/classical/): the "model" output feeds an Evaluate step, which can score it on train, validation and test
+// like any other model. Runs are seeded, so the same seed on the same rows trains the same model. Clustering and
+// density estimation have no target to score and are refused.
 //
 // The graph is turned into a script by the same generator Model Builder uses and run in a worker dedicated to this
 // step; the script reports its results as a structured payload, which is converted here — never scraped from text.
 
 import { getAsset } from "@/lib/project-store";
-import { upsertStepAsset } from "../assets/commitProvenance";
+import { commitAssetId, stepStamp, upsertStepAsset } from "../assets/commitProvenance";
 import { hashBlob } from "@/lib/dataHub/storage/hash";
 import { nonFeatureColumnNames } from "@/lib/dataHub/schema/mlSchema";
 import { classificationMetricsFromConfusion, regressionMetrics, type ClassificationMetrics, type RegressionMetrics } from "@/lib/ml/metrics";
+import { buildClassicalModelFile } from "@/lib/ml/classical/file";
+import { registerClassicalModel } from "@/lib/ml/classical/register";
+import { scoreClassicalRecords } from "@/lib/ml/classical/score";
+import { scoreSummary, type ScoreSummary } from "@/lib/ml/scoreMetrics";
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
 import type { TfjsWorkerLike } from "@/lib/runtime/tfjsClient";
 import { columnOf, frameToRecords, isMissing, loadVersionFrame, ML_MAX_ROWS } from "../assets/loadVersionFrame";
@@ -24,11 +29,17 @@ import { trainClassicalAdapterConfigSchema } from "../schemas";
 import type { ArtifactReference, ExecuteContext, ExecuteResult, OperationAdapter, ValidateResult } from "../types";
 import { operationLabel } from "@/lib/pipelines/operations/operationInfo";
 
+/** The seed a classical script uses when the step names none. Kept in step with DEFAULT_CLASSICAL_SEED in the code generator, which this module
+ *  imports only lazily. */
+const DEFAULT_SEED = 42;
+
 export interface TrainClassicalAdapterConfig {
   projectId: string;
   modelGraphAssetId: string;
   /** The partition it is scored on. */
   evaluateOn: "test" | "val";
+  /** Seeds the algorithm's randomness; the same seed on the same rows trains the same model. */
+  seed?: number;
 }
 
 /** Algorithms with no target column to score against. */
@@ -128,7 +139,10 @@ export const trainClassicalAdapter: OperationAdapter<TrainClassicalAdapterConfig
   operationVersion: 1,
   owningModule: "ml",
   inputPorts: [{ name: "data", kind: "DatasetPartitions", required: true }],
-  outputPorts: [{ name: "metrics", kind: "MetricSet", required: true }],
+  outputPorts: [
+    { name: "metrics", kind: "MetricSet", required: true },
+    { name: "model", kind: "ModelArtifact", required: false },
+  ],
   requiredCapabilities: ["manualExecution"],
   sideEffects: "writes-artifact",
   capabilities: {
@@ -206,7 +220,7 @@ export const trainClassicalAdapter: OperationAdapter<TrainClassicalAdapterConfig
     for (const warning of numeric.warnings) ctx.onLog?.("warn", warning);
 
     const { generateClassicalCode } = await import("@/components/studio/builder/classicalCodeGenerator");
-    const script = generateClassicalCode(loadedGraph.graph.nodes, { name: loadedGraph.name, headers, rows: [], records, mlSchema, targetColumn: targetName });
+    const script = generateClassicalCode(loadedGraph.graph.nodes, { name: loadedGraph.name, headers, rows: [], records, mlSchema, targetColumn: targetName }, { seed: config.seed });
     // When it can't build a script the generator returns a one-line comment saying why; a real one always reports its results.
     if (!script.includes("dlway.reportMetrics")) return fail(script.split("\n")[0].replace(/^\/\/\s*/, "") || "No training script could be made from this graph.");
     const code = PREAMBLE + script;
@@ -244,6 +258,37 @@ export const trainClassicalAdapter: OperationAdapter<TrainClassicalAdapterConfig
     const trainRows = keep.filter((i) => splitColumn.values[i] === "train").length;
 
     const inputAssetIds = [dataVersion.id, config.modelGraphAssetId].filter((id) => !!getAsset(id, config.projectId));
+
+    // ── The model itself: the script hands back what it fitted; save it and register it so other steps can score it ──
+    let modelRef: ArtifactReference | undefined;
+    let modelAssetId: string | undefined;
+    let scores: ScoreSummary | undefined;
+    const built = buildClassicalModelFile(holder.payload, { name: loadedGraph.name, targetColumn: targetName, trainRows });
+    if (!built.ok) {
+      ctx.onLog?.("warn", `The metrics were recorded, but no model was saved: ${built.message}`);
+    } else {
+      if (built.note) ctx.onLog?.("info", built.note);
+      const registered = await registerClassicalModel(config.projectId, built.file, {
+        assetId: commitAssetId("modelArtifact", ctx),
+        inputs: inputAssetIds,
+        metadata: { ...stepStamp({ runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId }), modelGraphAssetId: config.modelGraphAssetId, dataVersionId: dataVersion.id, codeHash },
+      });
+      if (!registered) {
+        ctx.onLog?.("warn", "The metrics were recorded, but the model could not be registered in the project.");
+      } else {
+        modelAssetId = registered.asset.id;
+        modelRef = { kind: "ModelArtifact", projectId: config.projectId, assetId: registered.asset.id, contentHash: registered.hash, producedByOperationId: "ml.trainClassical", completeness: "full" };
+        // Score the evaluation rows with the saved model, for the metrics that need a score per row (ROC-AUC, PR-AUC, log loss, curves).
+        if (built.file.task === "classification" && built.file.classes) {
+          const evalRecords = records.filter((_, k) => splitColumn.values[keep[k]] === config.evaluateOn && built.file.classes!.includes(String(targetColumn.values[keep[k]])));
+          const result = scoreClassicalRecords(built.file, evalRecords);
+          if (result.task === "classification" && evalRecords.length > 0) {
+            scores = scoreSummary(result.probabilities, evalRecords.map((r) => built.file.classes!.indexOf(String(r[targetName]))), built.file.classes);
+          }
+        }
+      }
+    }
+
     const evaluation = upsertStepAsset(
       {
         type: "evaluationRun",
@@ -261,12 +306,15 @@ export const trainClassicalAdapter: OperationAdapter<TrainClassicalAdapterConfig
           taskType: metrics.kind,
           targetColumn: targetName,
           modelGraphAssetId: config.modelGraphAssetId,
+          ...(modelAssetId ? { modelAssetId } : {}),
           dataVersionId: dataVersion.id,
           algorithm,
+          seed: config.seed ?? DEFAULT_SEED,
           rows: { trainedOn: trainRows, scored: metrics.total, excludedMissingTarget: droppedMissingTarget },
           codeHash,
           details,
           metrics,
+          ...(scores ? { scores } : {}),
         },
       },
       config.projectId,
@@ -275,7 +323,12 @@ export const trainClassicalAdapter: OperationAdapter<TrainClassicalAdapterConfig
     if (!evaluation) return fail("The results could not be registered in the project.");
 
     const output: ArtifactReference = { kind: "MetricSet", projectId: config.projectId, assetId: evaluation.id, producedByOperationId: "ml.trainClassical", completeness: "full" };
-    const headline = metrics.kind === "classification" ? `accuracy ${((metrics.accuracy ?? 0) * 100).toFixed(1)}%` : `RMSE ${metrics.rmse?.toFixed(4)}`;
-    return { ok: true, outputs: { metrics: output }, diagnostics: [`Trained ${algorithm} on ${trainRows} train row(s); scored ${metrics.total} ${config.evaluateOn} row(s): ${headline}.`, ...numeric.warnings] };
+    const auc = scores?.rocAuc.value;
+    const headline = metrics.kind === "classification" ? `accuracy ${((metrics.accuracy ?? 0) * 100).toFixed(1)}%${auc != null ? `, ROC-AUC ${auc.toFixed(3)}` : ""}` : `RMSE ${metrics.rmse?.toFixed(4)}`;
+    return {
+      ok: true,
+      outputs: { metrics: output, ...(modelRef ? { model: modelRef } : {}) },
+      diagnostics: [`Trained ${algorithm} on ${trainRows} train row(s); scored ${metrics.total} ${config.evaluateOn} row(s): ${headline}.${modelRef ? " The model is saved." : ""}`, ...numeric.warnings],
+    };
   },
 };

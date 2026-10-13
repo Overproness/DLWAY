@@ -44,7 +44,7 @@ import { fixesToFit, memoryWithFixes, suggestMemoryFixes, type MemoryFix } from 
 import type { RemoteRuntimeStatus, RuntimeTarget, SharedDataset } from "./types";
 import { Floating, MOD_KEY, ToolButton, ToolDivider, readStored, writeStored } from "./ui";
 import { isHubType } from "./hubGraph";
-import { useBuilderGraph, type HubSummary } from "./useBuilderGraph";
+import { useBuilderGraph, type Generated, type HeadSummary, type HubSummary } from "./useBuilderGraph";
 import { useSavedModels } from "./useStartingModel";
 import { useTrainingRun } from "./useTrainingRun";
 import type { GraphProblem } from "./validation";
@@ -61,7 +61,7 @@ const DOCK_KEY = "dlway:builder:dock";
 const isBoolean = (value: unknown): value is boolean => typeof value === "boolean";
 const isDockState = (value: unknown): value is DockState => {
   const state = value as Partial<DockState> | null;
-  return !!state && typeof state.open === "boolean" && typeof state.height === "number" && ["run", "resources", "problems", "code"].includes(String(state.tab));
+  return !!state && typeof state.open === "boolean" && typeof state.height === "number" && ["run", "resources", "problems", "code", "compare", "explain", "tune"].includes(String(state.tab));
 };
 
 interface BuilderCanvasProps {
@@ -84,8 +84,14 @@ export function BuilderCanvas(props: BuilderCanvasProps) {
   );
 }
 
-/** How a Hugging Face block's card reads: the model's size, what its adapter trains, and the band over a frozen backbone. */
-function hubCard(type: string, hub: HubSummary | null): { shape: string | null; note?: string; band?: string } | null {
+/** How a Hugging Face block's card reads: the model's size, what its adapter trains, and the band over a frozen backbone. For a head on an
+ *  encoder the Pretrained model is the frozen backbone, and its card says how many numbers it makes of a text. */
+function hubCard(type: string, hub: HubSummary | null, head: HeadSummary | null): { shape: string | null; note?: string; band?: string } | null {
+  if (head && isHubType(type)) {
+    if (type !== "hf_pretrained") return { shape: null };
+    // The note shares a column with the title, so it is short; the band says "frozen", and the status line the encoder's size.
+    return { shape: head.dimension ? String(head.dimension) : null, note: "per text", band: "Frozen backbone" };
+  }
   if (!hub || !isHubType(type)) return null;
   if (type === "hf_pretrained") return { shape: hub.parameters ? formatCompact(hub.parameters) : null, ...(hub.parameters ? { note: "parameters" } : null), ...(hub.hasAdapter ? { band: "Frozen backbone" } : null) };
   if (type === "hf_lora" && hub.figures) {
@@ -180,7 +186,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
       // A shape means something for a layer an Input reaches that passes a tensor on (or is an Output head).
       const measured = !!def && !!layer && reachable.has(node.id) && def.category !== "Utility" && def.category !== "Loss" && def.category !== "Optimizer";
       const kind = node.type === "comment" ? "note" : node.type === "group_box" ? "frame" : "layer";
-      const hubData = hubCard(node.type, b.hub);
+      const hubData = hubCard(node.type, b.hub, b.head);
       return {
         id: node.id,
         kind,
@@ -204,7 +210,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         },
       };
     });
-  }, [b.hub, dataset, estimate, nodes, problems, reachable, selected]);
+  }, [b.head, b.hub, dataset, estimate, nodes, problems, reachable, selected]);
 
   // ── Selection ─────────────────────────────────────────────────────────────
   const { select, updateConfig } = b;
@@ -261,7 +267,10 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
   const running = training.run.running;
   // A Hugging Face graph is written as a script and run elsewhere: there is nothing here to train.
   const hubGraph = !!b.hub;
-  const canTrain = !pinned && !empty && !remoteUnavailable && !running && !starting && !hubGraph;
+  // A head on an encoder trains in the browser whatever the runtime is set to: its code is TF.js, and the encoder runs on this page. First the
+  // encoder reads the texts (downloaded the first time), which takes a moment and is said as it goes.
+  const [embedding, setEmbedding] = useState<string | null>(null);
+  const canTrain = !pinned && !empty && !(remoteUnavailable && !b.head) && !running && !starting && !hubGraph && !embedding;
 
   const train = useCallback(
     async (confirmed: boolean) => {
@@ -271,7 +280,32 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         setPreTrainOpen(true);
         return;
       }
-      const generated = generate();
+      let generated: Generated;
+      let runDataset: typeof dataset = dataset;
+      if (b.head) {
+        const progress = toast.loading("Loading the encoder…");
+        setEmbedding("Reading the texts…");
+        const prepared = await b.prepareHeadRun((phase) => {
+          const message =
+            phase.phase === "loading"
+              ? `Loading the encoder${phase.file ? `: ${phase.file.split("/").pop()}` : ""}${typeof phase.progress === "number" ? ` ${Math.round(phase.progress)}%` : ""}`
+              : `Reading the texts with the encoder: ${phase.done.toLocaleString()} of ${phase.total.toLocaleString()}`;
+          toast.loading(message, { id: progress });
+          setEmbedding(message);
+        });
+        toast.dismiss(progress);
+        setEmbedding(null);
+        if (!prepared.ok) {
+          toast.error(prepared.error);
+          openDock("problems");
+          return;
+        }
+        generated = prepared.generated;
+        runDataset = prepared.dataset as typeof dataset;
+        if (prepared.dropped > 0) toast(`${prepared.dropped.toLocaleString()} row${prepared.dropped === 1 ? "" : "s"} with no text or no class were left out.`);
+      } else {
+        generated = generate();
+      }
       if (!generated.ok) {
         toast.error(`Training code cannot be generated: ${generated.error}`);
         openDock("problems");
@@ -290,11 +324,11 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
       if (generated.requirements && generated.requirementsFilename) applyFileChanges({ [generated.requirementsFilename]: generated.requirements });
       onGenerateCode?.(generated.code, generated.filename);
       openDock("run");
-      if (await start(generated.code, generated.filename, dataset, startModel ? { startModel } : undefined)) {
-        toast.success(runtimeTarget === "remote" ? "Training sent to the attached Python kernel." : "Training started in the browser.");
+      if (await start(generated.code, generated.filename, runDataset, startModel ? { startModel } : undefined)) {
+        toast.success(b.head ? "Training the layers on the encoder's vectors, in the browser." : runtimeTarget === "remote" ? "Training sent to the attached Python kernel." : "Training started in the browser.");
       }
     },
-    [b.start.artifact, b.start.name, b.training.startFrom, canTrain, dataset, estimate, generate, onGenerateCode, openDock, overBudget, problems, runtimeTarget, start],
+    [b, canTrain, dataset, estimate, generate, onGenerateCode, openDock, overBudget, problems, runtimeTarget, start],
   );
   const trainNow = useCallback(() => void train(false), [train]);
 
@@ -461,6 +495,14 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
             <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-hub-warn" />
             Browser unavailable · script
           </span>
+        ) : b.head ? (
+          <span
+            title="The encoder reads each text once, in this browser, and the layers after it are trained on what it reads. The encoder's own weights are not changed. It runs here whatever runtime is chosen."
+            className="flex h-[28px] shrink-0 items-center gap-1.5 rounded-lg border border-border bg-foreground/[0.04] px-2.5 text-xs text-muted-foreground"
+          >
+            <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-hub-success" />
+            Runs in the browser · encoder frozen
+          </span>
         ) : (
           runtimeControl
         )}
@@ -477,11 +519,13 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         ) : (
           <HubButton
             variant="gradient"
-            busy={starting}
+            busy={starting || !!embedding}
             disabled={!canTrain}
             onClick={trainNow}
             title={
-              remoteUnavailable
+              b.head
+                ? "Read the texts with the encoder, then train the layers on what it reads, in this browser"
+                : remoteUnavailable
                 ? `The Jupyter kernel is ${remoteRuntimeStatus}. Wait until it is ready.`
                 : pinned
                   ? "A pinned architecture is run from Research."
@@ -492,8 +536,8 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
                       : "Generate the TF.js script and run it in this browser"
             }
           >
-            {!starting && <Play aria-hidden className="h-3 w-3 fill-current" />}
-            Train
+            {!starting && !embedding && <Play aria-hidden className="h-3 w-3 fill-current" />}
+            {embedding ? "Reading…" : "Train"}
           </HubButton>
         )}
       </header>
@@ -563,6 +607,12 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
                     </span>
                   )}
                   <span>{plural(layerCount, "layer")}</span>
+                  {b.head?.parameters && (
+                    <>
+                      <span aria-hidden>·</span>
+                      <span title="The encoder's own parameters, which are not changed">{formatCompact(b.head.parameters)} encoder params, frozen</span>
+                    </>
+                  )}
                   {b.hub && b.hub.parameters && (
                     <>
                       <span aria-hidden>·</span>
@@ -591,7 +641,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
                 </p>
               </div>
             )}
-            {!b.hub && (
+            {!b.hub && !b.head && (
             <Suggestions
               dataset={dataset}
               cursor={cursorSource ?? null}
@@ -722,6 +772,11 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         problems={problems}
         code={b.code}
         hub={b.hub}
+        dataset={dataset}
+        onApplyTuning={updateConfig}
+        connections={connections}
+        trainingSettings={b.training}
+        onApplyTrainingSettings={b.setTraining}
         modelName={b.training.modelName}
         codeFilename={codeFilename}
         pinned={pinned}
@@ -742,7 +797,8 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         dataset={dataset}
         runtimeTarget={runtimeTarget}
         classical={classical}
-        models={savedModels}
+        models={savedModels.filter((model) => !model.encoder)}
+        encoderModels={savedModels.filter((model) => model.encoder).length}
         start={b.start}
         nodes={nodes}
         onShowCode={() => {

@@ -6,11 +6,16 @@ import { scientificCode } from '../shared/scientific';
 
 export function buildHeatmapCode(data: ChartDataRow[], cfg: HeatmapChartConfig): string {
   if (cfg.scientific) return scientificCode('heatmap', data, cfg);
-  let keys = cfg.measureKeys.slice(0, 8);
+  // A correlation matrix (two or more numbers in Values, nothing in Rows or Columns): each cell is how strongly two fields move together,
+  // on a fixed scale from -1 to +1, with the rows and columns in the same order so it reads as a square.
+  const corr = !!cfg.correlationMatrix;
+  let keys = cfg.measureKeys.slice(0, corr ? 12 : 8);
   if (keys.length === 0) return `// Heatmap needs at least one measure`;
 
-  data = applySortOrder(data, keys, cfg.sortOrder, cfg.customSortValues);
-  keys = applyColumnSortOrder(keys, data, cfg.columnSortOrder, cfg.customColumnSortValues);
+  if (!corr) {
+    data = applySortOrder(data, keys, cfg.sortOrder, cfg.customSortValues);
+    keys = applyColumnSortOrder(keys, data, cfg.columnSortOrder, cfg.customColumnSortValues);
+  }
 
   const op = (cfg.opacity ?? 90) / 100;
   const showLabels = cfg.showLabels ?? false;
@@ -28,6 +33,7 @@ ${showTooltip ? tooltipDiv : "const showTip=()=>{}; const hideTip=()=>{}; const 
 
 const data = ${JSON.stringify(data)};
 const keys = ${JSON.stringify(keys)};
+const labels = ${JSON.stringify(cfg.measureLabels ?? {})};
 
 const marginTop = 40 + ${titleH}, marginRight = 16, marginBottom = 8, marginLeft = ${marginLeft};
 const svgWidth = Math.max(width, keys.length * 60 + marginLeft + marginRight);
@@ -44,6 +50,13 @@ const g = svg_.append("g").attr("transform", \`translate(\${marginLeft},\${margi
 const rowScale = d3.scaleBand().domain(data.map(d => d.name)).range([0, h]).padding(0.08);
 const colScale = d3.scaleBand().domain(keys).range([0, w]).padding(0.08);
 
+${corr ? `
+// Blue for fields that move opposite ways, red for fields that move together; a pair with too few shared rows is grey and says n/a.
+const valueOf = (d, k) => { const v = d[k]; return v == null || isNaN(+v) ? null : +v; };
+const colorFor = (k, v) => v == null ? "#6b7280" : d3.interpolateRdBu(1 - (v + 1) / 2);
+const textColorFor = (k, v) => v == null ? "#f9fafb" : (d3.lab(colorFor(k, v)).l > 60 ? "#0f1117" : "${TEXT_BRIGHT}");
+const shown = v => v == null ? "n/a" : (v >= 0 ? "" : "-") + Math.abs(v).toFixed(2);
+` : `
 // normalize per-measure column so columns with different scales stay legible
 const colExtent = {};
 keys.forEach(k => { colExtent[k] = d3.extent(data, d => +d[k] || 0); });
@@ -55,9 +68,10 @@ const colorFor = (k, v) => {
 };
 // pick readable text color against whatever the gradient produced for this cell
 const textColorFor = (k, v) => (d3.lab(colorFor(k, v)).l > 60 ? "#0f1117" : "${TEXT_BRIGHT}");
-
+const shown = v => fmt(v);
+`}
 const cells = [];
-data.forEach(d => keys.forEach(k => cells.push({ row: d.name, col: k, v: +d[k] || 0 })));
+data.forEach(d => keys.forEach(k => cells.push({ row: d.name, col: k, v: ${corr ? "valueOf(d, k)" : "(+d[k] || 0)"} })));
 
 const rects = g.selectAll(".cell")
   .data(cells)
@@ -81,23 +95,23 @@ svg_.append("g").attr("transform", \`translate(\${marginLeft},\${marginTop - 10}
   .selectAll(".col-label").data(keys).join("text")
   .attr("class", "col-label")
   .attr("x", k => colScale(k) + colScale.bandwidth() / 2).attr("text-anchor", "middle")
-  .style("font-size", "10px").style("fill", "${axisLabelColor}").text(k => k);
+  .style("font-size", "10px").style("fill", "${axisLabelColor}").text(k => labels[k] ?? k);
 
-${showLabels ? `
+${showLabels || corr ? `
 g.selectAll(".cell-label").data(cells).join("text")
   .attr("class", "cell-label")
   .attr("x", c => colScale(c.col) + colScale.bandwidth() / 2)
   .attr("y", c => rowScale(c.row) + rowScale.bandwidth() / 2)
   .attr("text-anchor", "middle").attr("dy", "0.32em")
   .style("font-size", "9px").style("fill", c => textColorFor(c.col, c.v)).style("pointer-events", "none")
-  .text(c => fmt(c.v));` : ""}
+  .text(c => shown(c.v));` : ""}
 
 ${showTooltip ? `
 rects
   .on("mouseover", function(event, c) {
     d3.select(this).attr("opacity", 1).attr("stroke", "${TEXT_BRIGHT}").attr("stroke-width", 1.5);
     rects.filter(function() { return this !== event.currentTarget; }).attr("opacity", 0.25);
-    showTip(\`<div style="font-weight:600;margin-bottom:4px;color:${TEXT_BRIGHT};border-bottom:1px solid ${BORDER};padding-bottom:4px">\${c.row}</div><span style="color:${TEXT_DIM}">\${c.col}</span>: <span style="color:${TEXT_BRIGHT};font-weight:600">\${fmt(c.v)}</span>\`, event);
+    showTip(\`<div style="font-weight:600;margin-bottom:4px;color:${TEXT_BRIGHT};border-bottom:1px solid ${BORDER};padding-bottom:4px">\${c.row}</div><span style="color:${TEXT_DIM}">\${labels[c.col] ?? c.col}</span>: <span style="color:${TEXT_BRIGHT};font-weight:600">${corr ? "r = " : ""}\${shown(c.v)}</span>\`, event);
   })
   .on("mousemove", event => tip.style("left", (event.clientX + 14) + "px").style("top", (event.clientY - 32) + "px"))
   .on("mouseout", function() {
@@ -120,6 +134,6 @@ window.addEventListener("message", function(e) {
   }
 });
 
-svg_.attr("role", "img").attr("aria-label", \`Heatmap of \${keys.length} measures across \${data.length} categories\`);
+svg_.attr("role", "img").attr("aria-label", ${corr ? "`Correlation matrix of ${keys.length} fields`" : "`Heatmap of ${keys.length} measures across ${data.length} categories`"});
 `.trim();
 }

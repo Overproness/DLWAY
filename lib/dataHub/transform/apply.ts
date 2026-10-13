@@ -22,6 +22,7 @@ import { compileSteps } from "./compileSql";
 import { compileStepsWithMultiInput } from "./compileMultiInputSql";
 import { dataFrameToCsv } from "./dataFrameToCsv";
 import { copySelectToParquet } from "../engine/convert";
+import { dataFrameToParquet } from "../engine/dataFrameToParquet";
 import type { EngineHandle } from "../engine/types";
 import { putBlob } from "../storage/opfs";
 import { useDatasetStore } from "../store/datasetStore";
@@ -30,6 +31,7 @@ import { profileTableSql } from "../engine/profile";
 import { putCachedProfile } from "../profile/profileStore";
 import { getFormat } from "../formats/registry";
 import { resolvePipeline, type ParameterValues } from "./parameters";
+import { deriveColumnFormats, resolveAutoPercentages, type ColumnFormats } from "./columnFormats";
 import type { ContentHash, DatasetAsset, DatasetVersion } from "../model/types";
 
 /** Above this row count, the JS fallback refuses rather than risk exhausting memory or hanging
@@ -68,7 +70,8 @@ export interface FoldingSummary {
 }
 
 export type ExecuteRecipeResult =
-  | { ok: true; format: "parquet"; bytes: Uint8Array; rowCount: number; columns: string[]; folding: FoldingSummary }
+  /** `log` is present when the rows went through the JavaScript path rather than being folded into SQL. */
+  | { ok: true; format: "parquet"; bytes: Uint8Array; rowCount: number; columns: string[]; folding: FoldingSummary; log?: string[] }
   | { ok: true; format: "csv"; bytes: Uint8Array; rowCount: number; columns: string[]; folding: FoldingSummary; log: string[] }
   | { ok: false; reason: "too-many-rows-for-js-fallback"; rowCount: number; maxRows: number; folding: FoldingSummary };
 
@@ -131,9 +134,17 @@ export async function executeRecipe(rawInput: ExecuteRecipeInput): Promise<Execu
   }
 
   const jsResult = await PipelineRunner.fitTransform(input.pipeline, baseDf, { secondaryInputs });
-  const bytes = new TextEncoder().encode(dataFrameToCsv(jsResult.df));
   const columns = jsResult.df.columns.map((c) => c.name);
-  return { ok: true, format: "csv", bytes, rowCount: jsResult.df.rowCount, columns, folding, log: jsResult.log };
+  // Typed Parquet, not CSV: a CSV is read back by guessing, which turned "00123" into the number 123 and a column
+  // the person had made Text back into numbers. CSV remains only as the way out when the engine can't write the file.
+  try {
+    const written = await dataFrameToParquet(input.engine, jsResult.df);
+    return { ok: true, format: "parquet", bytes: written.bytes, rowCount: jsResult.df.rowCount, columns: written.columns, folding, log: jsResult.log };
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    const bytes = new TextEncoder().encode(dataFrameToCsv(jsResult.df));
+    return { ok: true, format: "csv", bytes, rowCount: jsResult.df.rowCount, columns, folding, log: [...jsResult.log, `Saved as CSV because the table couldn't be written as Parquet (${reason}). Column types are guessed again when it is read.`] };
+  }
 }
 
 // ── applyRecipe: executeRecipe + storage + a real dataset version ─────────────────────────────
@@ -187,8 +198,30 @@ export type ApplyRecipeResult =
   | { ok: false; reason: "storage-error"; message: string }
   | { ok: false; reason: "parameter-error"; message: string };
 
+/** Asks the finished file whatever a saved format left open (today: a percentage's "stored as 0.42 or as 42"). A failure
+ *  just leaves the format as it was; readers then decide from the rows they have. */
+async function resolveFormatsAgainstResult(
+  engine: EngineHandle,
+  executed: Extract<ExecuteRecipeResult, { ok: true }>,
+  formats: ColumnFormats,
+): Promise<ColumnFormats> {
+  const open = Object.values(formats).some((spec) => spec.kind === "percentage" && spec.percentageStored === "auto");
+  if (!open) return formats;
+  const duckdbReader = getFormat(executed.format)?.duckdbReader;
+  if (!duckdbReader) return formats;
+  const name = `fmt-${crypto.randomUUID()}.${executed.format}`;
+  try {
+    await engine.registerFile(name, new File([new Uint8Array(executed.bytes)], name));
+    return await resolveAutoPercentages(engine, duckdbReader(name), formats);
+  } catch {
+    return formats;
+  } finally {
+    await engine.dropFile(name).catch(() => {});
+  }
+}
+
 export async function applyRecipe(input: ApplyRecipeInput): Promise<ApplyRecipeResult> {
-  const { values: parameterValues, issues } = resolvePipeline(input.pipeline, input.parameterValues);
+  const { values: parameterValues, pipeline: resolvedPipeline, issues } = resolvePipeline(input.pipeline, input.parameterValues);
   if (issues.length > 0) return { ok: false, reason: "parameter-error", message: issues[0].message };
   const executed = await executeRecipe({
     parameterValues,
@@ -249,6 +282,13 @@ export async function applyRecipe(input: ApplyRecipeInput): Promise<ApplyRecipeR
     }
   }
 
+  // The display formats the recipe leaves, on top of those the base version already had. They are read off the steps (a
+  // folded recipe has no table in memory to carry them), and a percentage left to "decide from the data" is decided here,
+  // on the finished column, so the saved format reads the same everywhere.
+  const baseFormats = baseVersionId ? useDatasetStore.getState().versions?.[baseVersionId]?.columnFormats : undefined;
+  const derivedFormats = deriveColumnFormats(resolvedPipeline.steps, executed.columns, baseFormats);
+  const columnFormats = await resolveFormatsAgainstResult(input.engine, executed, derivedFormats);
+
   const version = await useDatasetStore.getState().addVersion(input.outputDatasetId ?? input.datasetId, {
     createdBy: "transform",
     assets: [asset],
@@ -261,6 +301,7 @@ export async function applyRecipe(input: ApplyRecipeInput): Promise<ApplyRecipeR
     },
     label: input.label,
     recipeRef,
+    columnFormats,
   });
 
   // Best-effort, same reasoning as recipe persistence above: a profiling failure shouldn't fail

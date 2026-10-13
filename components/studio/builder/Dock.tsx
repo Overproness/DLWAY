@@ -6,6 +6,9 @@
 //   Resources  every layer's output shape and parameters, and each one's share of the total
 //   Problems   what is wrong with the graph, each with the layer it is about
 //   Code       the training code generated from the graph
+//   Compare    every scored model side by side
+//   Explain    why a model answers as it does: SHAP values and permutation importance
+//   Tune       a search for better settings (grid, random or Bayesian), scored on the validation rows
 //
 // The run shown is the Studio runner's (lib/studio/runConsole.ts) — the same output the Code
 // editor's terminal has — so it is here whether training was started from this view or not.
@@ -13,6 +16,10 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { AlertTriangle, Check, ChevronDown, ChevronUp, ExternalLink, Loader2, Lock, Play, Square } from "lucide-react";
 import { useKeptModel, type KeptModel } from "@/lib/ml/modelSaving";
+import { CompareModelsView } from "@/components/studio/ml/CompareModelsDialog";
+import { ExplainView } from "@/components/studio/ml/explain/ExplainView";
+import { TuneView } from "@/components/studio/ml/tune/TuneView";
+import { getActiveProjectId } from "@/lib/project-store";
 import { recordScriptExport } from "@/lib/fineTune/records";
 import { epochsFromLog, type RunEpoch } from "@/lib/studio/runConsole";
 import { ScriptGenPanel } from "../finetune/ScriptGenPanel";
@@ -29,13 +36,13 @@ import { formatShape, isAnnotation, nodeTitle } from "./nodeMeta";
 import type { ModelEstimate } from "./resourceEstimator";
 import type { WarmStartPlan } from "./startingWeights";
 import { RunChart, formatMetric, type ChartSeries } from "./RunChart";
-import type { BuilderNodeData, RuntimeTarget } from "./types";
+import type { BuilderNodeData, Connection, RuntimeTarget, SharedDataset, TrainingSettings } from "./types";
 import { LayerBadge, MicroLabel } from "./ui";
 import type { Generated, HubSummary } from "./useBuilderGraph";
 import type { TrainingRun } from "./useTrainingRun";
 import type { GraphProblem } from "./validation";
 
-export type DockTab = "run" | "resources" | "problems" | "code";
+export type DockTab = "run" | "resources" | "problems" | "code" | "compare" | "explain" | "tune";
 
 export interface DockState {
   open: boolean;
@@ -45,6 +52,7 @@ export interface DockState {
 
 export const DOCK_MIN_HEIGHT = 170;
 export const DOCK_MAX_HEIGHT = 560;
+const TALL_TAB_HEIGHT = 400;
 
 interface DockProps {
   state: DockState;
@@ -65,6 +73,14 @@ interface DockProps {
   hub: HubSummary | null;
   /** The file Train writes and runs — generated_model.js, or .py for a remote kernel. */
   codeFilename: string;
+  /** The dataset chosen above: the rows a model is explained and tuned on. */
+  dataset: SharedDataset | null;
+  /** Put settings found by a search on a node of the graph. */
+  onApplyTuning: (nodeId: string, patch: Record<string, string | number>) => void;
+  /** The graph's connections and training settings: a network is tuned as a whole. */
+  connections: Connection[];
+  trainingSettings: TrainingSettings;
+  onApplyTrainingSettings: (patch: Partial<TrainingSettings>) => void;
   /** The model's name, which names an exported bundle. */
   modelName: string;
   pinned: boolean;
@@ -464,6 +480,40 @@ function statusLine(training: TrainingRun, epochs: RunEpoch[], codeFilename: str
   return { text: `ready: Train generates ${codeFilename} and runs it here`, tone: "idle" };
 }
 
+/** Every model scored in this project side by side: precision, recall and F1, train against validation, and the verdict on overfitting. */
+function ComparePane({ active }: { active: boolean }) {
+  const projectId = getActiveProjectId();
+  return (
+    <div className="h-full overflow-y-auto p-4">
+      {projectId ? <CompareModelsView projectId={projectId} active={active} /> : <p className="text-xs text-muted-foreground">Open a project to compare its models.</p>}
+    </div>
+  );
+}
+
+/** Why a model answers as it does: SHAP values and permutation importance, on the rows of the dataset open above. */
+function ExplainPane({ active, dataset }: { active: boolean; dataset: SharedDataset | null }) {
+  const projectId = getActiveProjectId();
+  return (
+    <div className="h-full overflow-y-auto p-4">
+      {projectId ? <ExplainView projectId={projectId} dataset={dataset} active={active} /> : <p className="text-xs text-muted-foreground">Open a project to explain its models.</p>}
+    </div>
+  );
+}
+
+/** Find better settings for the model on the canvas, scored on the validation rows. */
+function TunePane({ active, props }: { active: boolean; props: DockProps }) {
+  const projectId = getActiveProjectId();
+  return (
+    <div className="h-full overflow-y-auto p-4">
+      {projectId ? (
+        <TuneView projectId={projectId} nodes={props.nodes} dataset={props.dataset} active={active} onApply={props.onApplyTuning} onTrain={props.canTrain ? props.onTrain : undefined} canEdit={props.canEdit} connections={props.connections} training={props.trainingSettings} onApplyTraining={props.onApplyTrainingSettings} />
+      ) : (
+        <p className="text-xs text-muted-foreground">Open a project to tune a model.</p>
+      )}
+    </div>
+  );
+}
+
 export function Dock(props: DockProps) {
   const { state, onChange, training, problems, pinned, codeFilename } = props;
   const { run } = training;
@@ -485,9 +535,14 @@ export function Dock(props: DockProps) {
       ),
     },
     { id: "code", label: "Code" },
+    { id: "compare", label: "Compare" },
+    { id: "explain", label: "Explain" },
+    { id: "tune", label: "Tune" },
   ];
 
-  const pick = (tab: DockTab) => onChange(state.open && state.tab === tab ? { ...state, open: false } : { ...state, open: true, tab });
+  // Plots need room: Compare and Explain open at least this tall, and stay as tall as the person drags them.
+  const pick = (tab: DockTab) =>
+    onChange(state.open && state.tab === tab ? { ...state, open: false } : { ...state, open: true, tab, height: tab === "explain" || tab === "compare" || tab === "tune" ? Math.max(state.height, TALL_TAB_HEIGHT) : state.height });
 
   // Drag the top edge to resize.
   const [dragHeight, setDragHeight] = useState<number | null>(null);
@@ -538,6 +593,9 @@ export function Dock(props: DockProps) {
               />
             )}
             {state.tab === "problems" && <ProblemsPane problems={problems} nodes={props.nodes} canEdit={props.canEdit} onSelectNode={props.onSelectNode} onApplyFix={props.onApplyFix} />}
+            {state.tab === "compare" && <ComparePane active={state.open && state.tab === "compare"} />}
+            {state.tab === "explain" && <ExplainPane active={state.open && state.tab === "explain"} dataset={props.dataset} />}
+            {state.tab === "tune" && <TunePane active={state.open && state.tab === "tune"} props={props} />}
             {state.tab === "code" && <CodePane code={props.code} pinned={pinned} empty={props.nodes.length === 0} hub={props.hub} modelName={props.modelName} />}
           </div>
         </div>

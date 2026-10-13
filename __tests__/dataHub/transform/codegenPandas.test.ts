@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { compilePandasSteps, isTransformPandasFoldable } from "../../../lib/dataHub/transform/codegen/pandas";
 import type { PipelineStep } from "../../../lib/ml/preprocessing/types";
+import { DATA_HUB_TRANSFORMS } from "../../../lib/ml/preprocessing/surfaces";
 
 function step(transformId: string, params: Record<string, unknown>, overrides: Partial<PipelineStep> = {}): PipelineStep {
   return { id: transformId, transformId, params, enabled: true, ...overrides };
@@ -15,8 +16,14 @@ describe("isTransformPandasFoldable", () => {
     expect(isTransformPandasFoldable("reorder-columns")).toBe(true);
     expect(isTransformPandasFoldable("standardize-values")).toBe(true);
     expect(isTransformPandasFoldable("normalize-case")).toBe(true);
-    expect(isTransformPandasFoldable("join")).toBe(false);
-    expect(isTransformPandasFoldable("union")).toBe(false);
+    expect(isTransformPandasFoldable("join")).toBe(true);
+    expect(isTransformPandasFoldable("union")).toBe(true);
+    expect(isTransformPandasFoldable("an-unknown-tool")).toBe(false);
+  });
+
+  it("covers every tool the Transform window offers", () => {
+    const missing = DATA_HUB_TRANSFORMS.map((entry) => entry.transformId).filter((id) => !isTransformPandasFoldable(id));
+    expect(missing).toEqual([]);
   });
 });
 
@@ -91,5 +98,50 @@ describe("compilePandasSteps", () => {
   it("uses the supplied sourceExpr for the base DataFrame", () => {
     const result = compilePandasSteps([step("column-select", { action: "keep", columns: ["a"] })], "pd.DataFrame(records)");
     expect(result.code).toContain("df = pd.DataFrame(records)");
+  });
+});
+
+describe("Custom column in the code view", () => {
+  const derive = (outputName: string, formulaExpression: string): PipelineStep => ({ id: `d-${outputName}`, transformId: "derive-column", enabled: true, params: { outputName, formulaExpression } });
+
+  it("generates the formula helpers once, then the column, so the view no longer ends at a Custom column", () => {
+    const result = compilePandasSteps([derive("total", "[price] * [qty]"), derive("share", "[total] / SUM([total])")]);
+    expect(result.blockedAtStepId).toBeNull();
+    expect(result.foldedCount).toBe(2);
+    const code = result.code!;
+    expect(code.match(/def _f_arith\(/g)).toHaveLength(1);
+    expect(code).toContain('_value = _f_finish(_f_arith("*", _f_col(df, "price"), _f_col(df, "qty")), df)');
+    expect(code).toContain('df = df.drop(columns=["total"], errors="ignore")');
+    expect(code).toContain('_f_agg("SUM", df, "total")');
+    // helpers above the data, the steps below it
+    expect(code.indexOf("def _f_arith")).toBeLessThan(code.indexOf("df = pd.read_csv"));
+  });
+
+  it("includes the parts of the runtime a formula calls, and only those", () => {
+    const plain = compilePandasSteps([derive("a", "[x] * 2")]).code!;
+    expect(plain).not.toContain("def _f_across(");
+    expect(plain).not.toContain("def _f_fn_PROPER(");
+    expect(plain).not.toContain("def _f_fn_YEAR(");
+    const rows = compilePandasSteps([derive("r", "RANK([x]) + RUNNINGTOTAL([y])")]).code!;
+    expect(rows).toContain("def _f_across(");
+    expect(rows).toContain('_f_across("RANK", df, "x", True)');
+    expect(rows.match(/def _f_across\(/g)).toHaveLength(1);
+    expect(rows).not.toContain("def _f_fn_PROPER(");
+    const text = compilePandasSteps([derive("t", "PROPER([name])")]).code!;
+    expect(text).toContain("def _f_fn_PROPER(");
+    expect(text).not.toContain("def _f_across(");
+    // TEXT also formats dates, so it brings the date reader
+    const format = compilePandasSteps([derive("f", 'TEXT([when], "yyyy-mm-dd")')]).code!;
+    expect(format).toContain("def _f_fn_TEXT(");
+    expect(format).toContain("def _f_to_moment(");
+    // a group of rows is a function of the group's table
+    const grouped = compilePandasSteps([derive("g", "AVG([x]) OVER ([region])")]).code!;
+    expect(grouped).toContain('_f_over(df, ["region"], lambda df: _f_agg("AVG", df, "x"))');
+  });
+
+  it("stops at a formula the Python runtime does not have yet, keeping what came before", () => {
+    const result = compilePandasSteps([derive("a", "[x] + 1"), derive("b", 'REGEXMATCH([x], "(?<=a)b")'), derive("c", "[a] + 1")]);
+    expect(result.foldedCount).toBe(1);
+    expect(result.blockedAtStepId).toBe("d-b");
   });
 });

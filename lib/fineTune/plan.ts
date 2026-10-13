@@ -72,6 +72,17 @@ function noModelYet(reason: string): FineTunePlan {
 
 function planProjectModel(base: Extract<BaseChoice, { source: "project" }>, input: PlanInput): FineTunePlan {
   const { entry, artifact } = base;
+  const encoder = artifact?.encoder ?? entry.encoder;
+  if (encoder) {
+    return {
+      method: "unsupported",
+      reason: `This model is a head on the encoder ${encoder.modelId}: its input is that encoder's ${encoder.dimension} numbers for a ${encoder.kind === "text" ? "text" : "picture"}, not the columns of a table. It cannot be continued here. To tune a head again, choose the encoder under Hugging Face Hub and a dataset again.`,
+      findings: [],
+      facts: null,
+      prepared: null,
+      ready: false,
+    };
+  }
   if (entry.modality.input !== "tabular") {
     return {
       method: "unsupported",
@@ -148,7 +159,7 @@ function planProjectModel(base: Extract<BaseChoice, { source: "project" }>, inpu
 
 function planHubModel(input: PlanInput): FineTunePlan {
   const reason =
-    "Transformer models cannot be back-propagated in a browser. DLWAY writes a ready-to-run fine-tuning script (transformers + LoRA) for Colab, a GPU machine or a notebook. It does not run it, and no model comes back to the project.";
+    "Tuning a transformer's own weights takes a GPU, which the Studio does not run for you. DLWAY writes a ready-to-run fine-tuning script (transformers + LoRA) for Colab, a GPU machine or a notebook. It does not run it, and no model comes back to the project.";
   const findings: Finding[] = [];
   if (!input.dataset) return { method: "export-script", reason, findings, facts: null, prepared: null, ready: false };
   if (input.dataset.records.length === 0) findings.push(finding("no-rows", "blocking", "The dataset has no rows."));

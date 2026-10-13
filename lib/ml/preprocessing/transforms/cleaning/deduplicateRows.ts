@@ -32,6 +32,13 @@ function buildCanonicalKeyMap(exactKeys: string[], threshold: number): Map<strin
   return canonical;
 }
 
+/** A value as the example line writes it: in quotes, cut when long, "(empty)" for nothing. */
+function exampleValue(v: unknown): string {
+  if (v === null || v === undefined || v === "") return "(empty)";
+  const text = String(v);
+  return `\u201c${text.length > 24 ? `${text.slice(0, 23)}\u2026` : text}\u201d`;
+}
+
 const deduplicateRows: Transform<Params, State> = {
   id: "deduplicate-rows",
   name: "Record Deduplication",
@@ -44,8 +51,8 @@ const deduplicateRows: Transform<Params, State> = {
     properties: {
       columns: { type: "multiselect", label: "Columns to check (empty = all)", default: [], columnRole: "input" },
       keepFirst: { type: "boolean", label: "Keep first occurrence", default: true },
-      fuzzy: { type: "boolean", label: "Fuzzy (near-duplicate) match", default: false },
-      fuzzyThreshold: { type: "number", label: "Fuzzy max edit distance", minimum: 1, maximum: 10, default: 2 },
+      fuzzy: { type: "boolean", label: "Also treat near-identical text as duplicates", default: false, description: "Rows whose chosen columns differ by only a few characters count as the same. Above 2,000 different values it falls back to exact matching, and the result says so." },
+      fuzzyThreshold: { type: "number", label: "How many characters may differ", minimum: 1, maximum: 10, default: 2, visibleWhen: { field: "fuzzy", in: [true] } },
     },
   },
 
@@ -78,6 +85,16 @@ const deduplicateRows: Transform<Params, State> = {
     const kept = mask.filter(Boolean).length;
     const columns = df.columns.map(c => ({ ...c, values: c.values.filter((_, i) => mask[i]) }));
     const diagnostics = [`Removed ${df.rowCount - kept} duplicate rows${params.fuzzy ? " (fuzzy)" : ""}`];
+    // One real example, so the form says WHICH rows go: the first group that has a row removed, how many times it appears, and which one stays.
+    const firstRemoved = mask.indexOf(false);
+    if (firstRemoved >= 0) {
+      const groupKey = keyOf(firstRemoved);
+      const members: number[] = [];
+      for (let i = 0; i < df.rowCount; i++) if (keyOf(i) === groupKey) members.push(i);
+      const stays = members.find((i) => mask[i]);
+      const values = (JSON.parse(exactKeys[stays ?? firstRemoved]) as unknown[]).map(exampleValue).join(" \u00b7 ");
+      diagnostics.push(`For example ${values} appears ${members.length.toLocaleString()} times; the ${params.keepFirst ? "first" : "last"} is kept.`);
+    }
     if (skippedFuzzy) diagnostics.push(`Too many distinct values for fuzzy grouping, fell back to exact match`);
     return { df: { ...df, columns, rowCount: kept }, diagnostics };
   },

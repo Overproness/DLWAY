@@ -15,7 +15,7 @@ describe("compileJoinSql", () => {
     });
     expect(sql).toBe(
       'SELECT _l."id" AS "id", _l."name" AS "name", _r."user_id" AS "user_id", _r."email" AS "email" ' +
-      'FROM (left_q) AS _l INNER JOIN (right_q) AS _r ON _l."id" = _r."user_id"',
+      'FROM (left_q) AS _l INNER JOIN (right_q) AS _r ON _l."id" = _r."user_id" AND _l."id" <> \'\'',
     );
   });
 
@@ -33,7 +33,7 @@ describe("compileJoinSql", () => {
       leftColumns: ["a", "b"], rightColumns: ["x", "y"],
       columnConflictResolution: "suffix_both", manualRenames: {},
     });
-    expect(sql).toContain('_l."a" = _r."x" AND _l."b" = _r."y"');
+    expect(sql).toContain('_l."a" = _r."x" AND _l."a" <> \'\' AND _l."b" = _r."y" AND _l."b" <> \'\'');
   });
 
   it("returns null for an empty key pair list", () => {
@@ -58,7 +58,7 @@ describe("compileJoinSql", () => {
       expect(sql).toBe(
         'SELECT _l."id" AS "id_left", _l."note" AS "note_left", _l."amount" AS "amount", ' +
         '_r."id" AS "id_right", _r."note" AS "note_right", _r."status" AS "status" ' +
-        'FROM (l) AS _l INNER JOIN (r) AS _r ON _l."id" = _r."id"',
+        'FROM (l) AS _l INNER JOIN (r) AS _r ON _l."id" = _r."id" AND _l."id" <> \'\'',
       );
     });
 
@@ -66,7 +66,7 @@ describe("compileJoinSql", () => {
       const sql = compileJoinSql({ ...colliding, columnConflictResolution: "prefer_left", manualRenames: {} });
       expect(sql).toBe(
         'SELECT _l."id" AS "id", _l."note" AS "note", _l."amount" AS "amount", _r."status" AS "status" ' +
-        'FROM (l) AS _l INNER JOIN (r) AS _r ON _l."id" = _r."id"',
+        'FROM (l) AS _l INNER JOIN (r) AS _r ON _l."id" = _r."id" AND _l."id" <> \'\'',
       );
     });
 
@@ -74,7 +74,7 @@ describe("compileJoinSql", () => {
       const sql = compileJoinSql({ ...colliding, columnConflictResolution: "prefer_right", manualRenames: {} });
       expect(sql).toBe(
         'SELECT _l."amount" AS "amount", _r."id" AS "id", _r."note" AS "note", _r."status" AS "status" ' +
-        'FROM (l) AS _l INNER JOIN (r) AS _r ON _l."id" = _r."id"',
+        'FROM (l) AS _l INNER JOIN (r) AS _r ON _l."id" = _r."id" AND _l."id" <> \'\'',
       );
     });
 
@@ -87,7 +87,7 @@ describe("compileJoinSql", () => {
       expect(sql).toBe(
         'SELECT _l."id" AS "left_id", _l."note" AS "note_left", _l."amount" AS "amount", ' +
         '_r."id" AS "id_right", _r."note" AS "note_right", _r."status" AS "status" ' +
-        'FROM (l) AS _l INNER JOIN (r) AS _r ON _l."id" = _r."id"',
+        'FROM (l) AS _l INNER JOIN (r) AS _r ON _l."id" = _r."id" AND _l."id" <> \'\'',
       );
     });
   });
@@ -106,7 +106,7 @@ describe("compileJoinSql", () => {
       const sql = compileJoinSql({ ...opts, joinType: "anti_left" });
       expect(sql).toBe(
         'SELECT _l."id" AS "id_left", _l."name" AS "name", NULL AS "id_right", NULL AS "status" ' +
-        'FROM (l) AS _l WHERE NOT EXISTS (SELECT 1 FROM (r) AS _r WHERE _l."id" = _r."id")',
+        'FROM (l) AS _l WHERE NOT EXISTS (SELECT 1 FROM (r) AS _r WHERE _l."id" = _r."id" AND _l."id" <> \'\')',
       );
     });
 
@@ -114,7 +114,7 @@ describe("compileJoinSql", () => {
       const sql = compileJoinSql({ ...opts, joinType: "anti_right" });
       expect(sql).toBe(
         'SELECT NULL AS "id_left", NULL AS "name", _r."id" AS "id_right", _r."status" AS "status" ' +
-        'FROM (r) AS _r WHERE NOT EXISTS (SELECT 1 FROM (l) AS _l WHERE _l."id" = _r."id")',
+        'FROM (r) AS _r WHERE NOT EXISTS (SELECT 1 FROM (l) AS _l WHERE _l."id" = _r."id" AND _l."id" <> \'\')',
       );
     });
 
@@ -123,7 +123,7 @@ describe("compileJoinSql", () => {
       // "id" collides -> right's copy is dropped entirely (not even as NULL); "status" is untouched.
       expect(sql).toBe(
         'SELECT _l."id" AS "id", _l."name" AS "name", NULL AS "status" ' +
-        'FROM (l) AS _l WHERE NOT EXISTS (SELECT 1 FROM (r) AS _r WHERE _l."id" = _r."id")',
+        'FROM (l) AS _l WHERE NOT EXISTS (SELECT 1 FROM (r) AS _r WHERE _l."id" = _r."id" AND _l."id" <> \'\')',
       );
     });
   });

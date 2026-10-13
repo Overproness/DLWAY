@@ -11,7 +11,7 @@ import { headline, type RunView } from "./runView";
 const TONE: Record<RunView["status"], HubTone> = { running: "accent", done: "success", stopped: "warn", failed: "danger" };
 
 function Row({ view, active, onOpen }: { view: RunView; active: boolean; onOpen: () => void }) {
-  const how = view.method === "export-script" ? "script" : "browser";
+  const how = view.method === "export-script" ? "script" : view.method === "head" ? "head · browser" : view.method === "lora" ? `LoRA · ${view.kernel?.label ?? "kernel"}` : "browser";
   return (
     <li>
       <button

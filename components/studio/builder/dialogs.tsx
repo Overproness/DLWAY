@@ -131,7 +131,7 @@ function trainingPlan(training: TrainingSettings, dataset: SharedDataset | null,
     plan.push(
       split
         ? `${dataset.name} has a split column: “train” rows are trained on, “val” rows validate each epoch, and “test” rows are held out for one evaluation at the end.`
-        : `${dataset.name} has no split column, so 20% of its rows are held out for validation. A PrepFlow Dataset Split step controls the split.`,
+        : `${dataset.name} has no split column, so 20% of its rows are held out for validation, at random and from every class, the same rows on every run. A PrepFlow Dataset Split step controls the split.`,
     );
   }
   if (training.earlyStoppingEnabled) {
@@ -163,13 +163,15 @@ interface TrainingDialogProps {
   classical: string | null;
   /** The models a run can start from, and what is known about the one chosen. */
   models: ModelRegistryEntry[];
+  /** How many saved models are left out because each is a head on an encoder: it reads the encoder's vectors, so its weights fit no layer of a graph. */
+  encoderModels?: number;
   start: StartingModel;
   nodes: BuilderNodeData[];
   onShowCode: () => void;
 }
 
 /** "Start from": the weights training begins with, and which layers would take them. */
-function StartFrom({ training, setTraining, models, start, nodes, runtimeTarget, disabled }: Pick<TrainingDialogProps, "training" | "setTraining" | "models" | "start" | "nodes" | "runtimeTarget"> & { disabled: boolean }) {
+function StartFrom({ training, setTraining, models, encoderModels = 0, start, nodes, runtimeTarget, disabled }: Pick<TrainingDialogProps, "training" | "setTraining" | "models" | "encoderModels" | "start" | "nodes" | "runtimeTarget"> & { disabled: boolean }) {
   const titles = new Map(nodes.map((node) => [node.id, nodeTitle(node)]));
   const chosen = training.startFrom;
   return (
@@ -188,6 +190,11 @@ function StartFrom({ training, setTraining, models, start, nodes, runtimeTarget,
         <span className="text-[11.5px] leading-snug text-muted-foreground">
           Begin from a trained model’s weights, as transfer learning does. Weights go to layers by name; a layer that is new, or whose shape changed, starts fresh. Freeze layers on the canvas to keep their weights as they are.
         </span>
+        {encoderModels > 0 && (
+          <span className="text-[11.5px] leading-snug text-muted-foreground">
+            {encoderModels === 1 ? "1 saved model is" : `${encoderModels} saved models are`} not offered: {encoderModels === 1 ? "it is a head" : "each is a head"} on a pretrained encoder and reads that encoder’s vectors, so its weights fit no layer of a graph.
+          </span>
+        )}
       </label>
       {chosen && runtimeTarget !== "browser" && <p className="text-[11.5px] leading-snug text-hub-warn">Starting weights work in the browser runtime only; a run on the kernel starts from random weights.</p>}
       {chosen && start.status === "loading" && <p className="text-[11.5px] text-muted-foreground">Reading the model…</p>}
@@ -219,7 +226,7 @@ function StartFrom({ training, setTraining, models, start, nodes, runtimeTarget,
   );
 }
 
-export function TrainingDialog({ open, onOpenChange, training, setTraining, dataset, runtimeTarget, classical, models, start, nodes, onShowCode }: TrainingDialogProps) {
+export function TrainingDialog({ open, onOpenChange, training, setTraining, dataset, runtimeTarget, classical, models, encoderModels, start, nodes, onShowCode }: TrainingDialogProps) {
   const customBatch = !BATCH_SIZES.includes(training.batchSize);
   const off = classical !== null;
   return (
@@ -240,7 +247,7 @@ export function TrainingDialog({ open, onOpenChange, training, setTraining, data
               </p>
             )}
 
-            <StartFrom training={training} setTraining={setTraining} models={models} start={start} nodes={nodes} runtimeTarget={runtimeTarget} disabled={off} />
+            <StartFrom training={training} setTraining={setTraining} models={models} encoderModels={encoderModels} start={start} nodes={nodes} runtimeTarget={runtimeTarget} disabled={off} />
 
             <div className={cn("grid grid-cols-[110px_minmax(0,1fr)] gap-4", off && "opacity-50")}>
               <label className="flex flex-col gap-1.5">

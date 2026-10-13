@@ -43,6 +43,7 @@ All routed Python surfaces share one kernel, namespace, installed packages, work
 | Pipeline Python code steps | Remote Jupyter |
 | JavaScript/TypeScript and TensorFlow.js | Browser-only |
 | Model Builder Train | User-selectable: browser TF.js, or native TensorFlow/scikit-learn Python on Jupyter |
+| Fine-Tune: a LoRA run on a Hugging Face model | A background job on the kernel, watched from the browser; see below |
 
 Model Builder and PrepFlow do not translate JavaScript source into Python. Their saved node graphs
 are the shared intermediate representation: the browser target lowers a graph to JavaScript/TF.js,
@@ -58,7 +59,21 @@ or Parquet); a generated PrepFlow script can read `DLWAY_PREPFLOW_INPUT` (a JSON
 node IDs to record arrays). Multi-input TensorFlow graphs consume consecutive flattened feature
 ranges in graph-input order and validate every declared tensor shape before training.
 
-This feature does not provide a remote shell, terminal session, filesystem browser, GPU provisioning, job scheduler, or background-run recovery.
+This feature does not provide a remote shell, terminal session, filesystem browser, GPU provisioning or job scheduler. The one thing that runs on the kernel as a job of its own is Fine-Tune's LoRA run, described next; nothing else is recovered after a lost connection.
+
+## A LoRA run as a background job
+
+Fine-Tune → Hugging Face Hub → **Write a LoRA script** → **Run it on a kernel** starts a fine-tune that outlives a request, a tab and a kernel interrupt or restart. It works like this, and the code is in `lib/fineTune/kernel/`:
+
+1. DLWAY sends the generated script (`finetune.py`), the rows as a CSV (`dataset.csv`) and a small launcher (`runner.py`) into `dlway-runs/ft-<id>/` of the kernel's working directory, in pieces of a few hundred KB through ordinary execute calls (up to 25 MB of data). Project sync is not used.
+2. A short call starts `runner.py` as a process of its own (`start_new_session` on Linux; a new, detached process group on Windows), with its output going to `run.log`. The launcher installs only the packages the kernel lacks, then runs the script, and writes `exit.json` when it ends.
+3. The script appends one JSON line at a time to `metrics.jsonl` (its stage, row counts, the most-common-class baseline, each logged step, each epoch's validation numbers, how it ended), and looks for a file named `STOP` after each step.
+4. DLWAY looks at those files every three seconds with calls that take well under a second, folding the lines into what the screen shows. A look that finds the kernel busy with another request is skipped. Eight looks in a row that fail are reported as lost contact, not as a failed run.
+5. **Stop** creates `STOP`; the script stops after its current step and keeps its best epoch. A run that is not training yet, or has not stopped 90 seconds later, is ended (`SIGTERM`, then `SIGKILL`, to its process group; `taskkill /T /F` on Windows).
+6. When the script says it saved, the adapter's files come back in pieces of 384 KB, printed as base64 and put together in the browser (paced, since a relay answers a limited number of requests a minute and a server may drop output sent too fast; a lost piece is asked for again). They are kept in the project as an export bundle. An adapter over 300 MB is left on the kernel.
+7. The project's record of the run says which folder it is in, so after a reload the screen lists it as running and **Reconnect** reads the files again from the start. **Remove from the kernel** deletes the folder.
+
+What this has been checked against: a local Jupyter server (Linux), with a real small model (4 million parameters), including a stop, a reload with a reconnect, and a 40 MB transfer. It has not been checked against Kaggle or Colab; what a provider does with a process left running after the browser disconnects, and how long it keeps a session alive, are the provider's to decide, and a run lives only as long as that session does.
 
 ## Transport and trust boundary
 
@@ -88,11 +103,11 @@ The remote filesystem is provider-controlled and may be temporary or durable. DL
   the active run's interrupt handle.
 - **Restart kernel** clears Python memory and the local sync cache, but does not delete remote files, uninstall packages, end the provider session, or release provider quota.
 - **Use browser Python** detaches DLWΛY and clears its session value. It does not shut down the remote kernel.
-- A timeout or lost stream does not prove execution stopped; inspect provider state before rerunning side-effecting work.
+- A timeout or lost stream does not prove execution stopped; inspect provider state before rerunning side-effecting work. (A LoRA run's process is not tied to any stream: it is looked at again, not rerun.)
 
 ## Known limits
 
-- Normal executions default to a 120-second stream; relayed requests are capped at 290 seconds by the route/deployment. Provider code may continue after the stream is lost. Long training should use provider-native jobs and checkpoints.
+- Normal executions default to a 120-second stream; relayed requests are capped at 290 seconds by the route/deployment. Provider code may continue after the stream is lost. Long training should use provider-native jobs and checkpoints, or Fine-Tune's LoRA run, which is a job of its own on the kernel.
 - Interactive `input()` is disabled.
 - Streams, plain-text results, and PNG images are handled. Widgets, comms, HTML rendering, and other rich MIME output are not proxied.
 - `.ipynb` Run executes code cells as a batch. Markdown and saved outputs are not changed, and execution results are not written back into notebook JSON.

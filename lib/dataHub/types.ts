@@ -117,6 +117,9 @@ interface BaseDataSourceFields {
   databaseToken?: string;
   size?: number;
   addedAt: number;
+  /** A table the app builds from the project's own records (the model results), rebuilt as they change: read-only, never stored, and not a Data
+   *  Hub dataset. */
+  live?: boolean;
   inferredSchema?: DatasetSchema;
   /** Absent/undefined means "data_hub" (back-compat: sources created before this field existed). */
   origin?: "data_hub" | "preprocessing_output" | "kaggle_import";

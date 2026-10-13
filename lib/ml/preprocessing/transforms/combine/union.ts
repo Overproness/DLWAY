@@ -61,10 +61,19 @@ const union: Transform<Params, State> = {
       columnAlignment: {
         type: "select", label: "Column alignment", default: "by_name",
         enum: ["by_name", "by_position"],
+        options: [
+          { value: "by_name", label: "By column name", hint: "Columns with the same name go together" },
+          { value: "by_position", label: "By position", hint: "The first column with the first, the second with the second" },
+        ],
       },
       schemaMismatchStrategy: {
         type: "select", label: "On schema mismatch", default: "fill_null",
         enum: ["fill_null", "error", "coerce_type"],
+        options: [
+          { value: "fill_null", label: "Fill what is missing with empty cells" },
+          { value: "error", label: "Stop with an error" },
+          { value: "coerce_type", label: "Convert to the first table's types" },
+        ],
       },
       // Edited via the bespoke Union node panel's per-input mapping table (a nested record
       // keyed by input index — doesn't map onto any existing generic field type).

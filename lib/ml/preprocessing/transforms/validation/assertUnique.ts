@@ -9,7 +9,7 @@ const assertUnique: Transform<Params, State> = {
   name: "Assert Unique Values",
   category: "validation",
   priority: 10,
-  description: "Assert that column values (or compound key tuples) are unique across all rows.",
+  description: "Check that each chosen column (or, with the combined key, the combination of them) has no value twice. Empty cells are not counted as repeats, as in a database unique key.",
   workerRequired: false,
   trainingOnly: false,
   paramsSchema: {
@@ -27,32 +27,49 @@ const assertUnique: Transform<Params, State> = {
   transform(df: DataFrame, _params: Params, state: State): TransformResult {
     const diagnostics: string[] = [];
     let passed = true;
+    // The rows that repeat a value (or key) an earlier row has, counted once each.
+    const breaking = new Set<number>();
+
+    const missing = state.columns.filter((c) => !df.columns.some((col) => col.name === c));
+    for (const name of missing) {
+      diagnostics.push(`FAIL: column "${name}" is not in the table, so it cannot be checked`);
+      passed = false;
+    }
+    const present = state.columns.filter((c) => !missing.includes(c));
+    const blank = (v: unknown) => v === null || v === undefined || v === "";
 
     if (state.compoundKey) {
-      const seen = new Set<string>();
-      let dups = 0;
-      for (let i = 0; i < df.rowCount; i++) {
-        const key = JSON.stringify(state.columns.map(c => df.columns.find(col => col.name === c)?.values[i] ?? null));
-        if (seen.has(key)) dups++;
-        else seen.add(key);
+      if (present.length > 0) {
+        const cols = present.map((c) => df.columns.find((col) => col.name === c)!);
+        const seen = new Set<string>();
+        let dups = 0;
+        for (let i = 0; i < df.rowCount; i++) {
+          const parts = cols.map((col) => col.values[i] ?? null);
+          // A row with an empty part is not a repeat of anything (nothing is known to match).
+          if (parts.some(blank)) continue;
+          const key = JSON.stringify(parts);
+          if (seen.has(key)) { dups++; breaking.add(i); }
+          else seen.add(key);
+        }
+        if (dups > 0) { diagnostics.push(`FAIL: ${dups} repeated key${dups === 1 ? "" : "s"} across [${present.join(", ")}]`); passed = false; }
+        else diagnostics.push(`PASS: the combination of [${present.join(", ")}] never repeats`);
       }
-      if (dups > 0) { diagnostics.push(`FAIL: ${dups} duplicate compound key(s) across columns [${state.columns.join(", ")}]`); passed = false; }
-      else diagnostics.push(`PASS: compound key [${state.columns.join(", ")}] is unique`);
     } else {
-      for (const colName of state.columns) {
-        const col = df.columns.find(c => c.name === colName);
-        if (!col) continue;
+      for (const colName of present) {
+        const col = df.columns.find(c => c.name === colName)!;
         const seen = new Set<unknown>();
         let dups = 0;
-        for (const v of col.values) {
-          if (seen.has(v)) dups++;
+        col.values.forEach((v, row) => {
+          if (blank(v)) return;
+          if (seen.has(v)) { dups++; breaking.add(row); }
           else seen.add(v);
-        }
-        if (dups > 0) { diagnostics.push(`FAIL: "${colName}" has ${dups} duplicate value(s)`); passed = false; }
-        else diagnostics.push(`PASS: "${colName}" is unique`);
+        });
+        if (dups > 0) { diagnostics.push(`FAIL: "${colName}" has ${dups} repeated value${dups === 1 ? "" : "s"}`); passed = false; }
+        else diagnostics.push(`PASS: "${colName}" has no value twice`);
       }
     }
 
+    diagnostics.push(`${breaking.size.toLocaleString()} row${breaking.size === 1 ? "" : "s"} break${breaking.size === 1 ? "s" : ""} this rule now.`);
     return { df, diagnostics, assertionPassed: passed };
   },
 

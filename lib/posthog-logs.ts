@@ -21,11 +21,12 @@ function ensureLogger() {
 
 function emit(body: string, severityNumber: SeverityNumber, attributes: LogAttributes) {
   const posthogLogger = ensureLogger();
-  if (!posthogLogger || !posthogLoggerProvider) return;
+  const provider = posthogLoggerProvider;
+  if (!posthogLogger || !provider) return;
 
   posthogLogger.emit({ body, severityNumber, attributes });
   after(async () => {
-    await posthogLoggerProvider.forceFlush();
+    await provider.forceFlush();
   });
 }
 

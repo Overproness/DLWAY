@@ -9,18 +9,13 @@
 //
 // RESEARCH_TEST_URL / RESEARCH_BROWSER_PATH override the Studio URL and the browser, as for the other
 // smoke tests; RESEARCH_THEME=dark runs it in the dark theme. Screenshots land in .research-validation/.
-import { chromium } from '../.research-validation/browser/node_modules/playwright/index.mjs';
+import { openSmoke } from './smoke-helpers.mjs';
+
+const smoke = await openSmoke({ prefix: 'fine-tune' });
+const { page, shot, expectThat } = smoke;
 
 const origin = new URL(process.env.RESEARCH_TEST_URL ?? 'http://localhost:3000/studio/projects').origin;
-const browser = await chromium.launch({ executablePath: process.env.RESEARCH_BROWSER_PATH ?? 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true });
-const theme = process.env.RESEARCH_THEME === 'dark' ? 'dark' : 'light';
-const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, colorScheme: theme });
-await context.addCookies([{ name: 'dlway_refresh', value: 'local-ui-test', domain: 'localhost', path: '/' }]);
-const page = await context.newPage();
-await page.addInitScript(mode => { window.showDirectoryPicker = async () => { throw new DOMException('Test uses browser storage', 'AbortError'); }; try { localStorage.setItem('theme', mode); } catch {} }, theme);
 // Signed out: the Hub's own search is used. Answer it from here so the test does not depend on the network.
-await page.route('**/api/auth/**', route => route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ authenticated: false, error: 'signed out' }) }));
-await page.route('**/api/user/me', route => route.fulfill({ status: 401, contentType: 'application/json', body: '{}' }));
 await page.route('https://huggingface.co/api/models**', route => route.fulfill({
   status: 200,
   contentType: 'application/json',
@@ -36,12 +31,7 @@ await page.route('https://huggingface.co/api/models/distilbert/**', route => rou
   headers: { 'access-control-allow-origin': '*' },
   body: JSON.stringify({ id: 'distilbert/distilbert-base-uncased-finetuned-sst-2-english', pipeline_tag: 'text-classification', tags: ['transformers', 'license:apache-2.0'], safetensors: { total: 66955010 }, config: { model_type: 'distilbert' }, gated: false }),
 }));
-const failures = [];
-page.on('pageerror', error => failures.push(error.message));
-page.on('console', message => { if (message.type() === 'error' && !/401|Unauthorized|Failed to load resource/.test(message.text())) console.log('Browser console: ' + message.text().slice(0, 300)); });
 
-const shot = name => page.screenshot({ path: `.research-validation/fine-tune-${name}${theme === 'dark' ? '-dark' : ''}.png` });
-const expectThat = (condition, message) => { if (!condition) throw new Error(message); };
 const dialog = () => page.getByRole('dialog');
 const dock = () => page.getByRole('tabpanel', { name: /^(Run|Resources|Problems|Code)$/ });
 const layer = title => page.locator('.react-flow__node', { hasText: title });
@@ -76,11 +66,9 @@ const flatModel = JSON.stringify({
   ],
 });
 
-try {
-  await page.goto(process.env.RESEARCH_TEST_URL ?? 'http://localhost:3000/studio/projects');
-  await page.getByRole('button', { name: 'New Project', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button').filter({ hasText: /empty|blank/i }).first().click();
-  await page.getByRole('button', { name: 'Model Builder', exact: true }).waitFor({ timeout: 60000 });
+await smoke.run(async () => {
+  await smoke.goto();
+  await smoke.newEmptyProject();
 
   // ── Nothing to tune yet: the screen says what it needs ────────────────────
   await page.getByRole('button', { name: 'Fine-Tune', exact: true }).click();
@@ -110,7 +98,7 @@ try {
   await page.getByRole('button', { name: 'Train', exact: true }).first().click();
   if (await dialog().getByRole('button', { name: 'Train anyway', exact: true }).count()) await dialog().getByRole('button', { name: 'Train anyway', exact: true }).click();
   await dock().getByRole('log').getByText(/Run complete/).waitFor({ timeout: 180000 });
-  await page.getByText(/kept in this browser/).first().waitFor({ timeout: 15000 });
+  await page.getByText(/^Kept my-model/).first().waitFor({ timeout: 15000 });
   const trainLog = await dock().innerText();
   expectThat(!/skipped — no project folder/.test(trainLog), 'The run should not say that it skipped saving the model.');
 
@@ -166,6 +154,7 @@ try {
   await page.getByText('big_iris', { exact: false }).first().waitFor({ timeout: 90000 });
   await page.waitForTimeout(2500);
   await page.getByRole('button', { name: 'Fine-Tune', exact: true }).click();
+  await smoke.settle(900, 600);
   await page.getByRole('navigation', { name: 'Fine-tuning runs' }).getByRole('button', { name: 'New fine-tune', exact: true }).click();
   await models.getByRole('button', { name: /^my-model(?!-)/ }).first().click();
   const withBig = await page.getByLabel('Dataset', { exact: true }).locator('option').allInnerTexts();
@@ -198,6 +187,7 @@ try {
 
   // ── The Hugging Face side, signed out: the Hub is asked directly ──────────
   await page.getByRole('button', { name: 'Fine-Tune', exact: true }).click();
+  await smoke.settle(900, 600);
   await page.getByRole('navigation', { name: 'Fine-tuning runs' }).getByRole('button', { name: 'New fine-tune', exact: true }).click();
   await page.getByRole('tab', { name: 'Hugging Face Hub', exact: true }).click();
   await page.getByPlaceholder('Search Hugging Face models…').fill('distilbert');
@@ -241,7 +231,5 @@ try {
   expectThat(afterNotebook === after, 'Exporting the same script again should not add another run (' + after + ' → ' + afterNotebook + ').');
 
   console.log('Fine-Tune: nothing to tune → kept model listed → checks → fine-tune → result → reload → Deployment → Hugging Face script (signed out) passed.');
-} finally {
-  await browser.close();
-  console.log('Page errors:', JSON.stringify([...new Set(failures)]));
-}
+});
+console.log('Page errors:', JSON.stringify([...new Set(smoke.failures)]));

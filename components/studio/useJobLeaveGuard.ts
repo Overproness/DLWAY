@@ -10,7 +10,7 @@ import { useJobStore } from "@/lib/jobs/jobStore";
 import type { JobKind } from "@/lib/jobs/types";
 
 /** Work the person asked for and is waiting on. Housekeeping (gc, profile) isn't worth a prompt. */
-const GUARDED: ReadonlySet<JobKind> = new Set(["import", "extract", "convert", "transform", "export", "sync", "archive", "ocr"]);
+const GUARDED: ReadonlySet<JobKind> = new Set(["import", "extract", "convert", "transform", "export", "sync", "archive", "ocr", "explain", "tune"]);
 
 export function hasGuardedJobs(jobs: Record<string, { kind: JobKind; state: string }>): boolean {
   return Object.values(jobs).some((job) => GUARDED.has(job.kind) && (job.state === "running" || job.state === "queued"));

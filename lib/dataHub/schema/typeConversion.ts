@@ -18,6 +18,7 @@
 // than being honest that this target type has no preview.
 
 import { quoteIdent } from "../engine/sql";
+import { booleanCastSql } from "../transform/castSql";
 import type { DataHubCell } from "../types";
 import type { EngineHandle } from "../engine/types";
 import type { ProfileSource } from "../profile";
@@ -55,7 +56,8 @@ function conversionExpr(identSql: string, targetType: CastTargetType): { valueEx
     case "int64":
       return { valueExpr: `TRY_CAST(REPLACE(${asText}, ',', '') AS DOUBLE)`, alwaysSucceeds: false };
     case "boolean":
-      return { valueExpr: `(${asText} IN ('true', '1'))`, alwaysSucceeds: true };
+      // Yes/No, Y/N, T/F, 1/0, on/off and true/false convert; a value that is none of those can't (see transform/castSql.ts).
+      return { valueExpr: booleanCastSql(identSql), alwaysSucceeds: false };
     case "string":
       return { valueExpr: asText, alwaysSucceeds: true };
     case "datetime":

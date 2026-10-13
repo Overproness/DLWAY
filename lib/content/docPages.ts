@@ -83,7 +83,14 @@ Only one browser tab may have a project open for editing. If you open the same p
 Open a project card's **Connections** to see every item in the project and what it is wired to: for each dataset, model or generated file, the items it was built from and the items built from it. Use it to answer questions like "which dashboard depends on this cleaned dataset?" before you change or delete something.
 
 ## Renaming and deleting
-Rename a project from its card. Deleting asks for confirmation.
+Rename a project from its card. Deleting asks for confirmation, and removes the project's files and its records.
+
+## Storage
+The **Storage** tab beside **Projects** shows where the space goes. At the top, how much of the browser's allowance is used (with a warning at 80%) and a button to ask the browser to keep this data. Below, one bar for each module, largest first, so the module taking the most is the first one you see; each file is counted once, in the first module that uses it, so the bars add up to the project's total. Choose a module to list exactly what is in it, largest first.
+
+Every item shows two sizes: what it **holds**, and what deleting it **frees**. They differ when a file is shared: a copy of a dataset uses the same file, so deleting one of the two gives nothing back until the other goes too, and the row says which it shares with. Delete asks the module that owns the item to do it, names what refers to it first ("used by the pipeline Weekly refresh"), and shows what it will give back. A pipeline's run history can be trimmed to its newest runs, and a dataset's older versions removed (the current, pinned, recent and used ones always stay, and the confirm step names each one that stays and why). A package a pipeline built is listed under Deployment with its targets and the model it came from; deleting it says that files you already downloaded from it, and anything you published, keep working. **Unused files**, which nothing in the project names, are listed as one item you can delete. Sizes of files are exact; records such as a pipeline's runs are measured as saved text, so those are about.
+
+Encoder models the browser downloaded for a head are listed apart, since they belong to the whole browser and not to one project: delete one and it is downloaded again the next time it is needed. You can look at another project's storage here, and delete only from the project that is open. Your own files and the Studio's small bookkeeping records are shown with a lock and are not deleted from here.
 
 ## Switching projects safely
 If a pipeline is running when you switch projects, the Studio asks before leaving, because pipeline runs belong to the project that started them. See [Running pipelines](/docs/pipeline-runs-and-schedules).
@@ -687,7 +694,7 @@ Steps that are deterministic can reuse their result when neither their settings 
 ## Training and evaluating
 - **Train Model:** trains a neural network drawn in the [Model Builder](/docs/model-builder), in the browser, on the partitions a split produced. The model is stored in the browser and registered with a training record. It supports tabular and image data, classification and regression, and one or several outputs.
 - **Train Classical Model:** trains one of the Model Builder's classical algorithms (linear and logistic regression, decision tree, random forest, AdaBoost, k-nearest neighbours, naive Bayes, SVM) and reports held-out metrics. These produce metrics only, not a model that can be deployed.
-- **Evaluate Model:** scores a model on the test or validation partition and records classification or regression metrics.
+- **Evaluate Model:** scores a model on the test or validation partition and records classification or regression metrics. A head on a Hugging Face encoder is scored on its text or \`media_ref\` column, read through the encoder first (the step's **Input column** setting names it when the model did not record it).
 - **Batch Predict:** adds a model's predictions to every row of a dataset. Every input row keeps its place and a \`row_id\`; rows with missing or non-numeric features are kept, left without a prediction and marked, unless you choose to fail the run.
 - **Fine-tune Model:** continues training a trained model on new train rows. See [Fine-Tuning](/docs/fine-tuning).
 - **Export Fine-tune Script:** writes a Hugging Face LoRA script and its data as an export bundle. DLWAY does not run it.
@@ -960,6 +967,8 @@ Once a deployment is live, the playground accepts the input type the model expec
 
 Press **Run Inference** to see the result: class probabilities for a classifier, a value for a regressor, text for a text model.
 
+A model that is a **head on a Hugging Face encoder** (tuned in [Fine-Tune](/docs/fine-tuning) or drawn in the [Model Builder](/docs/model-builder)) says so beside the modality: the playground sends your text or picture through the encoder in your browser first, and the head answers from the numbers the encoder makes of it. Validating checks the pair, so the encoder is downloaded the first time. The standalone page does the same, loading the encoder from a CDN and from Hugging Face when it is opened.
+
 Supported Hugging Face tasks include text classification, zero-shot classification, token classification (NER), question answering, summarisation, translation, text generation, fill-mask, image classification, zero-shot image classification, image captioning, object detection, speech recognition and audio classification. The first run downloads the model's files from the Hub and caches them.
 
 ## Export a standalone playground
@@ -970,7 +979,7 @@ A pipeline's **Build Package** step turns a trained model into a package: a brow
 
 Put a **Quality Gate** in front of it. When a gate's decision is connected, the model is packaged only if the decision approves that very model; a rejection ends the run as "gated" and nothing is built. The Pipeline packages tab lists what exists, lets you **Download .zip**, and can open the packaged model in the Deployment view.
 
-A package is a ready-to-use file set. It is not a running endpoint: you host or open the files yourself.
+A package is a ready-to-use file set. It is not a running endpoint: you host or open the files yourself. Packages are kept in this browser's storage, like models: the **manage storage** link on the Pipeline packages tab opens the Projects **Storage** tab, where each package is listed with its size and can be deleted. Deleting one does not affect files you already downloaded or published, and the model it was built from stays; building the package again from the pipeline makes it anew.
 
 ## Gate conditions
 A quality gate compares an evaluation with thresholds you set, or with a baseline evaluation. For classification you can use accuracy, macro and weighted precision, recall and F1; for regression, the error and fit metrics the evaluator reports. A missing or undefined metric fails its condition, and a baseline comparison is only made when both evaluations used the same task, partition, classes and dataset version. See [Pipeline step reference](/docs/pipeline-steps).

@@ -7,6 +7,7 @@
 // so they're safe to import from anywhere without pulling in a runtime dependency.
 
 import type { DatasetSchema } from "@/lib/ml/preprocessing/columnSchema";
+import type { ColumnFormatSpec } from "@/lib/ml/preprocessing/columnFormat";
 import type { DatasetKind } from "@/lib/dataHub/types";
 import type { StructureRule } from "@/lib/dataHub/structure/rules";
 import type { SplitConfig } from "@/lib/dataHub/structure/splits";
@@ -158,6 +159,11 @@ export interface DatasetVersion {
   /** Relative-to-project-root path this version was also mirrored to on real disk, if any
    *  (see DATASET_DISK_PERSIST_THRESHOLD_BYTES in lib/dataHub/materialize.ts). */
   diskPath?: string;
+  /** How each column is SHOWN (currency, percentage, a date pattern, Yes / No…), by column name. Display only: the values are
+   *  never changed. Written by Apply from the recipe's Format steps, and read by every grid and dashboard that shows this version. */
+  columnFormats?: Record<string, ColumnFormatSpec>;
+  /** Set when this version is a copy of an earlier one made by "Restore as new version": the version whose content it holds. */
+  restoredFromVersionId?: string;
   /** Set when this version was produced by a Transform-window recipe (chunk 9). */
   recipeRef?: {
     assetId: string;
@@ -169,6 +175,44 @@ export interface DatasetVersion {
   status: "building" | "ready" | "failed";
   error?: string;
 }
+
+/** A formula saved on a dataset, such as `Churn Rate = DIVIDE(COUNTIF([Churn] = "Yes"), COUNTROWS())`. */
+export interface DatasetMeasure {
+  id: string;
+  name: string;
+  expression: string;
+  /** One line saying what it means, shown beside it. */
+  description?: string;
+  /** How its number is written wherever it is drawn (a percentage, a currency), unless a chart says otherwise. */
+  format?: ColumnFormatSpec;
+}
+
+/** A field made by putting a number column in bins: `tenure (bins)` with the values 0–5, 6–11, 12–17. `start` is where the first bin begins; null for the default (0, running
+ *  in both directions). Saved on the dataset, so every dashboard and Profile see it (lib/formula/datasetFields.ts). */
+export interface DatasetBinField {
+  id: string;
+  kind: "bin";
+  name: string;
+  source: string;
+  size: number;
+  start: number | null;
+  style: "auto" | "range" | "to" | "start";
+  /** The largest value of the column, for bins made by number of bins: it belongs in the last bin instead of one of its own. */
+  last?: number | null;
+}
+
+/** A field made by grouping the values of a column under labels you choose: Basic and Starter under "Entry", the rest kept as they are or under "Other". */
+export interface DatasetGroupField {
+  id: string;
+  kind: "group";
+  name: string;
+  source: string;
+  groups: { label: string; values: string[] }[];
+  rest: "keep" | "other";
+  otherLabel?: string;
+}
+
+export type DatasetField = DatasetBinField | DatasetGroupField;
 
 export interface Dataset {
   id: string;                // === ProjectAsset.id, deliberate — see migrate.ts
@@ -244,6 +288,14 @@ export interface Dataset {
    *  about a specific version. Absent means "none added" — distinct from an empty list only in
    *  intent, not behavior. */
   constraints?: DatasetConstraints;
+  /** Measures saved on the dataset: named formulas that give one number for whichever rows are in view (a rate, a count, a share). Every dashboard
+   *  built on the dataset sees them, and they travel with it. Per-dataset like mlSchema: a measure describes how to read the data, whichever version
+   *  it is. See lib/formula/datasetMeasures.ts. */
+  measures?: DatasetMeasure[];
+  /** Bins and groups saved on the dataset (lib/formula/datasetFields.ts), beside its measures. */
+  fields?: DatasetField[];
+  /** The order a column's (or field's) values are listed in wherever they are drawn: Low, Medium, High. Keyed by column or field name. */
+  valueOrders?: Record<string, string[]>;
 }
 
 /** See Dataset.structureMapping's own doc comment. */

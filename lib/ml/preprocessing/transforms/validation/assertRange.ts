@@ -9,7 +9,7 @@ const assertRange: Transform<Params, State> = {
   name: "Assert Value Range",
   category: "validation",
   priority: 9,
-  description: "Assert that numeric column values fall within [min, max] (inclusive or exclusive).",
+  description: "Check that numbers fall within a minimum and a maximum (inclusive or exclusive). Empty cells are not checked.",
   workerRequired: false,
   trainingOnly: false,
   paramsSchema: {
@@ -19,6 +19,13 @@ const assertRange: Transform<Params, State> = {
       max: { type: "number", label: "Maximum value (omit to skip upper bound)" },
       inclusive: { type: "boolean", label: "Inclusive bounds", default: true },
     },
+  },
+
+  validateParams(params: Params): string | null {
+    const has = (v: unknown) => typeof v === "number" && !Number.isNaN(v);
+    if (!has(params.min) && !has(params.max)) return "Set a minimum, a maximum, or both: with neither, every value passes.";
+    if (has(params.min) && has(params.max) && (params.min as number) > (params.max as number)) return "The minimum is above the maximum.";
+    return null;
   },
 
   fit(df: DataFrame, params: Params): State {
@@ -32,6 +39,8 @@ const assertRange: Transform<Params, State> = {
     const diagnostics: string[] = [];
     let passed = true;
     const { min, max, inclusive } = state;
+    // The rows with a value outside the range in any chosen column, counted once each.
+    const breaking = new Set<number>();
 
     const inRange = (v: number): boolean => {
       if (min !== undefined) {
@@ -45,13 +54,22 @@ const assertRange: Transform<Params, State> = {
 
     for (const colName of state.columns) {
       const col = df.columns.find(c => c.name === colName);
-      if (!col) continue;
+      if (!col) {
+        diagnostics.push(`FAIL: column "${colName}" is not in the table, so it cannot be checked`);
+        passed = false;
+        continue;
+      }
+      if (col.type !== "float64" && col.type !== "int64") {
+        diagnostics.push(`FAIL: "${colName}" holds ${col.type === "string" ? "text" : col.type}, not numbers, so it cannot be checked against a range`);
+        passed = false;
+        continue;
+      }
       let violations = 0;
       let example: number | null = null;
-      for (const v of col.values) {
-        if (v == null || typeof v !== "number") continue;
-        if (!inRange(v)) { violations++; if (example === null) example = v; }
-      }
+      col.values.forEach((v, row) => {
+        if (v == null || typeof v !== "number") return;
+        if (!inRange(v)) { violations++; breaking.add(row); if (example === null) example = v; }
+      });
       if (violations > 0) {
         diagnostics.push(`FAIL: "${colName}" has ${violations} out-of-range value(s) (e.g. ${example})`);
         passed = false;
@@ -60,6 +78,7 @@ const assertRange: Transform<Params, State> = {
       }
     }
 
+    diagnostics.push(`${breaking.size.toLocaleString()} row${breaking.size === 1 ? "" : "s"} break${breaking.size === 1 ? "s" : ""} this rule now.`);
     return { df, diagnostics, assertionPassed: passed };
   },
 

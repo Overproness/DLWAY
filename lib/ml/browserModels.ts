@@ -9,8 +9,9 @@
 // Deliberately imports no TF.js — modelArtifact.ts only loads it lazily, and these lists are read
 // from views that must stay light.
 
-import { getAsset, getProjectAssets, upsertAsset, type ProjectAsset, type ProjectAssetModule } from "@/lib/project-store";
-import type { ModelArtifactFile, ModelArtifactModality } from "./modelArtifact";
+import { clearBlobReferences, gcProject, getBlobByHash } from "@/lib/dataHub/storage/opfs";
+import { getAsset, getProjectAssets, removeAsset, upsertAsset, type ProjectAsset, type ProjectAssetModule } from "@/lib/project-store";
+import { isModelEncoderRef, type ModelArtifactFile, type ModelArtifactModality } from "./modelArtifact";
 import { loadModelArtifact, saveModelArtifact } from "./modelArtifactStore";
 import type { ModelRegistryEntry } from "./modelRegistry";
 
@@ -51,6 +52,7 @@ function toEntry(asset: ProjectAsset): ModelRegistryEntry {
     sizeBytes: typeof metadata.size === "number" ? metadata.size : 0,
     storage: "browser",
     assetId: asset.id,
+    encoder: isModelEncoderRef(metadata.encoder) ? metadata.encoder : undefined,
   };
 }
 
@@ -112,6 +114,7 @@ export async function registerBrowserModel(
         featureNames: artifact.featureNames,
         classNames: artifact.classNames,
         modality: artifact.modality,
+        ...(artifact.encoder ? { encoder: artifact.encoder } : {}),
         savedAt: artifact.savedAt,
         ...options.metadata,
       },
@@ -119,6 +122,31 @@ export async function registerBrowserModel(
     projectId,
   );
   return asset ? { asset, hash: saved.hash, size: saved.size } : null;
+}
+
+export interface DeleteBrowserModelResult {
+  removed: boolean;
+  /** Bytes given back; 0 when another asset in the project still holds the same stored content. */
+  freedBytes: number;
+  /** The other assets that name the same stored content, which is why its bytes stayed. */
+  sharedWith: string[];
+}
+
+/** Deletes a model kept in browser storage: its asset, and its bytes unless another asset in the project names the same
+ *  stored content. The blob's reference count cannot decide that: registering identical content again bumps the count and, with
+ *  `reuseExisting`, adds no asset, so a count above zero may be only stale references. A record that names the model by id (a
+ *  training run) is left as it is; it is history, and a view can see the asset is gone. */
+export async function deleteBrowserModel(projectId: string, assetId: string): Promise<DeleteBrowserModelResult> {
+  const asset = getAsset(assetId, projectId);
+  if (!asset || !isBrowserModelAsset(asset)) return { removed: false, freedBytes: 0, sharedWith: [] };
+  const hash = asset.metadata.hash as string;
+  removeAsset(assetId, projectId);
+  const sharedWith = getProjectAssets(projectId).filter((other) => JSON.stringify(other).includes(hash)).map((other) => other.id);
+  if (sharedWith.length > 0) return { removed: true, freedBytes: 0, sharedWith };
+  const freedBytes = (await getBlobByHash(projectId, hash))?.size ?? 0;
+  await clearBlobReferences(projectId, hash);
+  await gcProject(projectId).catch(() => {});
+  return { removed: true, freedBytes, sharedWith: [] };
 }
 
 /** True once a model saved on disk has been imported into browser storage (matched by its path and

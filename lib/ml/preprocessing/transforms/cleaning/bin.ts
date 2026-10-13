@@ -1,26 +1,77 @@
 import type { Transform, DataFrame, TransformResult } from "../../types";
 import { registerTransform } from "../../registry";
+import { binLabelFor, defaultBinStart, edgeLabel, type BinLabelStyle } from "../../../../formula/binning";
+import { toPlainNumber } from "../../../../formula/values";
+
+type LabelStyle = "numbered" | BinLabelStyle;
 
 interface Params {
-  method: "equiwidth" | "equidepth";
+  /** "size": bins of a width you choose (0–5, 6–11, ...). "equiwidth" and "equidepth": a number of bins. */
+  method: "equiwidth" | "equidepth" | "size";
   bins: number;
+  /** The width of each bin, for method "size". */
+  binSize?: number;
+  /** Where the first bin begins, for method "size". Empty: 0, or just below the smallest value when there are negatives. */
+  start?: number | null;
   columns?: string[];
   labels?: string[];
   returnType: "integer" | "label";
+  /** How a label reads. Missing (a recipe saved before this existed) is "numbered": bin_0, bin_1, ... */
+  labelStyle?: LabelStyle;
+  /** "new" writes the bins to a new column and keeps the original; missing or "replace" overwrites the column, as before. */
+  outputMode?: "replace" | "new";
 }
 interface State {
   edges: Record<string, number[]>;
+  /** The real edges of an equal-width or equal-count bin, with the column's smallest and largest value at the ends. */
+  realEdges: Record<string, number[]>;
+  sized: Record<string, { size: number; start: number }>;
   labels: string[];
   returnType: string;
+  labelStyle: LabelStyle;
+  outputMode: "replace" | "new";
+  binCount: number;
 }
 
-function percentile(sorted: number[], p: number): number {
-  const idx = p * (sorted.length - 1);
+/** The value `p` of the way through some numbers in order, read through `at(i)`: the i-th smallest (counting from 0) of `count` numbers. */
+export function percentileAt(at: (index: number) => number, count: number, p: number): number {
+  const idx = p * (count - 1);
   const lo = Math.floor(idx), hi = Math.ceil(idx);
-  return lo === hi ? sorted[lo] : sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo);
+  return lo === hi ? at(lo) : at(lo) + (at(hi) - at(lo)) * (idx - lo);
 }
 
-function binarySearchBin(edges: number[], value: number): number {
+/** Where the first bin of a size begins: the given start, or 0 (just below the smallest value when there are negatives). */
+export function sizedStart(min: number, size: number, given: unknown): number {
+  const start = given === null || given === undefined || given === "" ? null : Number(given);
+  return start !== null && Number.isFinite(start) ? start : defaultBinStart(min, size);
+}
+
+/** The number of the bin of a size a value falls in, counting from the one that starts at `start`. Rounded to ten places first, so 2.9999999999999996 is 3. */
+export const sizedBinNumber = (value: number, size: number, start: number): number => Math.floor(Number(((value - start) / size).toFixed(10)));
+
+/** The edges of `bins` bins of equal width between the smallest and largest value (the ends are those values). */
+export function equalWidthEdges(min: number, max: number, bins: number): number[] {
+  const step = (max - min) / bins;
+  const edges: number[] = [];
+  for (let i = 0; i <= bins; i++) edges.push(min + i * step);
+  return edges;
+}
+
+/** The edges of `bins` bins that hold about the same number of rows, read from the sorted values through `at`. Tied values give edges nudged apart. */
+export function equalCountEdges(at: (index: number) => number, count: number, bins: number): number[] {
+  const edges: number[] = [];
+  for (let i = 0; i <= bins; i++) edges.push(percentileAt(at, count, i / bins));
+  for (let i = 1; i < edges.length; i++) {
+    if (edges[i] <= edges[i - 1]) edges[i] = edges[i - 1] + Number.EPSILON;
+  }
+  return edges;
+}
+
+/** The edges a value is looked up in: the first and last stand for everything below and above. */
+export const openEdges = (real: number[]): number[] => [-Infinity, ...real.slice(1, -1), Infinity];
+
+/** Which bin a value falls in: the last whose lower edge is at or below it. */
+export function binarySearchBin(edges: number[], value: number): number {
   let lo = 0, hi = edges.length - 2;
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
@@ -29,22 +80,78 @@ function binarySearchBin(edges: number[], value: number): number {
   return lo;
 }
 
+/** The name of the column the bins are written to. */
+export const binnedName = (column: string): string => `${column} (bins)`;
+
 const bin: Transform<Params, State> = {
   id: "bin",
-  name: "Equi-Width and Equi-Depth Binning",
+  name: "Bin numbers into groups",
   category: "cleaning",
   priority: 9,
-  description: "Discretize continuous values into equal-width or equal-frequency bins.",
+  description: "Group numbers into bins: of a size you choose (0–5, 6–11, 12–17), or into a number of equal-width or equal-count bins.",
   workerRequired: false,
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      method: { type: "select", label: "Method", enum: ["equiwidth", "equidepth"], default: "equiwidth" },
-      bins: { type: "number", label: "Number of bins", minimum: 2, maximum: 100, default: 5 },
-      columns: { type: "multiselect", label: "Columns (empty = all numeric)", default: [], columnRole: "input", acceptedColumnTypes: ["float64", "int64"] },
-      returnType: { type: "select", label: "Output type", enum: ["integer", "label"], default: "integer" },
+      method: {
+        type: "select",
+        label: "How to bin",
+        enum: ["size", "equiwidth", "equidepth"],
+        options: [
+          { value: "size", label: "By size", hint: "Each bin is the same width, such as 6: 0–5, 6–11, 12–17" },
+          { value: "equiwidth", label: "By number of bins, equal width", hint: "Splits the range from the smallest to the largest value evenly" },
+          { value: "equidepth", label: "By number of bins, equal count", hint: "Each bin holds about the same number of rows" },
+        ],
+        default: "size",
+      },
+      binSize: { type: "number", label: "Bin size", description: "How wide each bin is. 6 gives 0–5, 6–11, 12–17.", default: 10, visibleWhen: { field: "method", in: ["size"] } },
+      start: { type: "number", label: "First bin starts at", description: "Leave empty to start at 0, or just below the smallest value when there are negatives.", visibleWhen: { field: "method", in: ["size"] }, advanced: true },
+      bins: { type: "number", label: "Number of bins", minimum: 2, maximum: 100, default: 5, visibleWhen: { field: "method", in: ["equiwidth", "equidepth"] } },
+      columns: { type: "multiselect", label: "Columns to bin", description: "Numbers written as text (\"1,200\") are binned too. With none picked, every number column is.", default: [], columnRole: "input", acceptedColumnTypes: ["float64", "int64", "string"] },
+      returnType: {
+        type: "select",
+        label: "Result",
+        enum: ["label", "integer"],
+        options: [
+          { value: "label", label: "A label for each bin", hint: "Text such as 6–11" },
+          { value: "integer", label: "The bin number", hint: "0 for the first bin, 1 for the next, ..." },
+        ],
+        default: "label",
+      },
+      labelStyle: {
+        type: "select",
+        label: "Label",
+        enum: ["range", "to", "start", "numbered"],
+        options: [
+          { value: "range", label: "6–11", hint: "Whole numbers. Falls back to 6 to <12 for decimals" },
+          { value: "to", label: "6 to <12", hint: "Works for any numbers" },
+          { value: "start", label: "6", hint: "Only where the bin starts" },
+          { value: "numbered", label: "bin_0, bin_1, ...", hint: "Plain numbered names" },
+        ],
+        default: "range",
+        visibleWhen: { field: "returnType", in: ["label"] },
+      },
+      outputMode: {
+        type: "select",
+        label: "Write the result",
+        enum: ["new", "replace"],
+        options: [
+          { value: "new", label: "To a new column", hint: "Keeps the original. Named like tenure (bins)" },
+          { value: "replace", label: "Over the original column", hint: "The number is replaced by its bin" },
+        ],
+        default: "new",
+      },
     },
-    required: ["method", "bins"],
+    required: ["method"],
+  },
+
+  validateParams(params: Params): string | null {
+    if (!params.method || params.method === "size") {
+      if (!(Number(params.binSize) > 0)) return "Enter how wide each bin is, a number above 0.";
+      return null;
+    }
+    if (!(Number(params.bins) >= 2)) return "Enter at least 2 bins.";
+    return null;
   },
 
   fit(df: DataFrame, params: Params): State {
@@ -52,44 +159,77 @@ const bin: Transform<Params, State> = {
       ? df.columns.filter(c => params.columns!.includes(c.name))
       : df.columns.filter(c => c.type === "float64" || c.type === "int64");
     const edgesMap: Record<string, number[]> = {};
+    const realEdges: Record<string, number[]> = {};
+    const sized: Record<string, { size: number; start: number }> = {};
     for (const col of targets) {
-      const nums = col.values.filter((v): v is number => v != null && typeof v === "number");
+      // Numbers written as text ("1,200", " 7 ") count as numbers, as everywhere in formulas; true/false and other text do not.
+      const nums = col.values.map((v) => toPlainNumber(v)).filter((v): v is number => v !== null);
       if (nums.length === 0) continue;
       const sorted = [...nums].sort((a, b) => a - b);
-      const edges: number[] = [];
-      if (params.method === "equiwidth") {
-        const min = sorted[0], max = sorted[sorted.length - 1];
-        const step = (max - min) / params.bins;
-        for (let i = 0; i <= params.bins; i++) edges.push(min + i * step);
-      } else {
-        for (let i = 0; i <= params.bins; i++) edges.push(percentile(sorted, i / params.bins));
-        // Deduplicate edges for equal-depth with tied values
-        for (let i = 1; i < edges.length; i++) {
-          if (edges[i] <= edges[i - 1]) edges[i] = edges[i - 1] + Number.EPSILON;
-        }
+      if (params.method === "size") {
+        const size = Number(params.binSize);
+        if (!(size > 0)) continue;
+        sized[col.name] = { size, start: sizedStart(sorted[0], size, params.start) };
+        continue;
       }
-      edges[0] = -Infinity;
-      edges[edges.length - 1] = Infinity;
-      edgesMap[col.name] = edges;
+      const edges = params.method === "equiwidth" ? equalWidthEdges(sorted[0], sorted[sorted.length - 1], params.bins) : equalCountEdges((i) => sorted[i], sorted.length, params.bins);
+      realEdges[col.name] = [...edges];
+      edgesMap[col.name] = openEdges(edges);
     }
-    const defaultLabels = params.labels?.length === params.bins
+    const binCount = params.method === "size" ? 0 : params.bins;
+    const defaultLabels = params.labels?.length === binCount
       ? params.labels
-      : Array.from({ length: params.bins }, (_, i) => `bin_${i}`);
-    return { edges: edgesMap, labels: defaultLabels, returnType: params.returnType };
+      : Array.from({ length: binCount }, (_, i) => `bin_${i}`);
+    return {
+      edges: edgesMap,
+      realEdges,
+      sized,
+      labels: defaultLabels,
+      returnType: params.returnType,
+      labelStyle: params.labelStyle ?? "numbered",
+      outputMode: params.outputMode ?? "replace",
+      binCount,
+    };
   },
 
-  transform(df: DataFrame, _params: Params, state: State): TransformResult {
+  transform(df: DataFrame, params: Params, state: State): TransformResult {
+    const asLabel = state.returnType === "label";
+    const customLabels = !!params.labels?.length && params.labels.length === state.binCount;
+    const binOne = (name: string, cell: unknown): string | number | null => {
+      const v = toPlainNumber(cell);
+      if (v === null) return null;
+      const sizing = state.sized[name];
+      if (sizing) {
+        if (!asLabel) return sizedBinNumber(v, sizing.size, sizing.start);
+        const style: BinLabelStyle = state.labelStyle === "numbered" ? "auto" : state.labelStyle;
+        return binLabelFor(v, sizing.size, sizing.start, style);
+      }
+      const edges = state.edges[name];
+      const idx = binarySearchBin(edges, v);
+      if (!asLabel) return idx;
+      if (customLabels || state.labelStyle === "numbered") return state.labels[idx] ?? `bin_${idx}`;
+      const real = state.realEdges[name];
+      return edgeLabel(real[idx], real[idx + 1], state.labelStyle, idx === real.length - 2);
+    };
+
+    const names = new Set([...Object.keys(state.edges), ...Object.keys(state.sized)]);
+    const outType = asLabel ? ("string" as const) : ("int64" as const);
+    const created: { name: string; type: typeof outType; values: (string | number | null)[] }[] = [];
     const columns = df.columns.map(col => {
-      const edges = state.edges[col.name];
-      if (!edges) return col;
-      const values = col.values.map(v => {
-        if (v == null || typeof v !== "number") return null;
-        const idx = binarySearchBin(edges, v);
-        return state.returnType === "label" ? (state.labels[idx] ?? `bin_${idx}`) : idx;
-      });
-      return { ...col, type: state.returnType === "label" ? "string" as const : "int64" as const, values };
+      if (!names.has(col.name)) return col;
+      const values = col.values.map(v => binOne(col.name, v));
+      if (state.outputMode === "new") {
+        created.push({ name: binnedName(col.name), type: outType, values });
+        return col;
+      }
+      return { ...col, type: outType, values };
     });
-    return { df: { ...df, columns }, diagnostics: [`Binned ${Object.keys(state.edges).length} columns into ${state.labels.length} bins`] };
+    const createdNames = new Set(created.map(c => c.name));
+    const kept = columns.filter(c => !createdNames.has(c.name));
+    const out = { ...df, columns: [...kept, ...created] };
+    const count = names.size;
+    const how = params.method === "size" ? `bins of ${params.binSize}` : `${state.binCount} bins`;
+    return { df: out, diagnostics: [`Binned ${count} column${count === 1 ? "" : "s"} into ${how}${state.outputMode === "new" ? `, written to ${created.map(c => c.name).join(", ")}` : ""}`] };
   },
 
   fitTransform(df: DataFrame, params: Params) {

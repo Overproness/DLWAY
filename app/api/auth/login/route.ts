@@ -88,7 +88,7 @@ export async function POST(req: NextRequest) {
 
       posthogLog.info("Authentication requires two-factor verification", {
         authentication_flow: "password",
-        two_factor_method: user.twoFactorMethod,
+        two_factor_method: user.twoFactorMethod!,
       });
 
       return NextResponse.json({

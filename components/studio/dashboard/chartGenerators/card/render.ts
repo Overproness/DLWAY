@@ -11,6 +11,7 @@ export function buildCardCode(data: ChartDataRow[], cfg: CardChartConfig): strin
 ${fmtSnippet}
 const data = ${JSON.stringify(data)};
 const key = ${JSON.stringify(key)};
+const caption = ${JSON.stringify(cfg.measureLabels?.[key] ?? key)};
 const total = d3.sum(data, d => +d[key] || 0);
 
 ${htmlRootSnippet}
@@ -32,7 +33,7 @@ valueEl.style.lineHeight = "1.1";
 root.appendChild(valueEl);
 
 const captionEl = document.createElement("div");
-captionEl.textContent = key + " · " + data.length + " categories";
+captionEl.textContent = caption;
 captionEl.style.fontSize = "11px";
 captionEl.style.color = "${TEXT_DIM}";
 captionEl.style.marginTop = "6px";
@@ -43,7 +44,7 @@ root.appendChild(captionEl);
 root.addEventListener("click", () => {
   navigator.clipboard.writeText(String(total)).catch(() => {});
   captionEl.textContent = "Copied!";
-  setTimeout(() => { captionEl.textContent = key + " · " + data.length + " categories"; }, 900);
+  setTimeout(() => { captionEl.textContent = caption; }, 900);
 });
 `.trim();
 }

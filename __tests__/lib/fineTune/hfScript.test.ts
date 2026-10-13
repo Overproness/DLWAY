@@ -141,9 +141,11 @@ describe("hubSearch, the Hub, asked directly", () => {
 
   it("reads a model's size, licence and architecture", async () => {
     const detail = await fetchHubDetail("distilbert/distilbert-base-uncased", reply({ id: "distilbert/distilbert-base-uncased", pipeline_tag: "fill-mask", tags: ["transformers", "license:apache-2.0"], safetensors: { total: 66985530 }, config: { model_type: "distilbert", architectures: ["DistilBertForMaskedLM"] }, gated: false, library_name: "transformers" }) as typeof fetch);
-    expect(detail).toEqual({ modelId: "distilbert/distilbert-base-uncased", pipelineTag: "fill-mask", parameters: 66985530, license: "apache-2.0", gated: false, modelType: "distilbert", architectures: ["DistilBertForMaskedLM"], library: "transformers" });
+    expect(detail).toEqual({ modelId: "distilbert/distilbert-base-uncased", pipelineTag: "fill-mask", tags: ["transformers", "license:apache-2.0"], files: [], parameters: 66985530, license: "apache-2.0", gated: false, modelType: "distilbert", architectures: ["DistilBertForMaskedLM"], library: "transformers" });
     const bare = await fetchHubDetail("x/y", reply({ id: "x/y" }) as typeof fetch);
-    expect(bare).toMatchObject({ parameters: null, license: null, modelType: null });
+    expect(bare).toMatchObject({ parameters: null, license: null, modelType: null, files: [], tags: [] });
+    const withFiles = await fetchHubDetail("x/z", reply({ id: "x/z", siblings: [{ rfilename: "onnx/model.onnx", size: 123 }, { rfilename: "config.json" }, { size: 5 }] }) as typeof fetch);
+    expect(withFiles.files).toEqual([{ name: "onnx/model.onnx", size: 123 }, { name: "config.json", size: null }]);
     await expect(fetchHubDetail("x/missing", reply({}, 404) as typeof fetch)).rejects.toThrow("no model by that name");
   });
 

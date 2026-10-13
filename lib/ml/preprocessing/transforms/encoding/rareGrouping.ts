@@ -17,9 +17,10 @@ const rareGrouping: Transform<Params, State> = {
   description: "Group infrequent categories below a threshold into a single \"Other\" bucket.",
   workerRequired: false,
   trainingOnly: false,
+  fitsOnTrainRows: true,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Columns (empty = all string)", default: [], columnRole: "input", acceptedColumnTypes: ["string"] },
+      columns: { type: "multiselect", label: "Columns (empty = all text and true/false columns)", default: [], columnRole: "input", acceptedColumnTypes: ["string", "boolean"] },
       threshold: { type: "number", label: "Threshold", minimum: 0, default: 0.01 },
       thresholdType: { type: "select", label: "Threshold type", enum: ["fraction", "count"], default: "fraction" },
       replacementLabel: { type: "string", label: "Replacement label", default: "Other" },

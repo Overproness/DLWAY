@@ -166,6 +166,7 @@ export const fitPreprocessingAdapter: OperationAdapter<FitPreprocessingAdapterCo
     const version = await publishDataFrameAsVersion({
       projectId: config.projectId,
       commit: { runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId },
+      engine,
       datasetId: outputDatasetId,
       df: combined.df,
       createdBy: "prepflow",

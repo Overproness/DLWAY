@@ -23,6 +23,7 @@ const smote: Transform<Params, State> = {
   description: "Synthetic Minority Over-sampling Technique: generates synthetic minority-class samples.",
   workerRequired: true,
   trainingOnly: true,
+  resamplesRows: true,
   paramsSchema: {
     properties: {
       k: { type: "number", label: "K nearest neighbors", minimum: 1, default: 5 },

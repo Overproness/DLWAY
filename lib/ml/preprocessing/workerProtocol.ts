@@ -58,6 +58,8 @@ export type WorkerRequest =
       transformId: string;
       params: Record<string, unknown>;
       dataFrame: SerializedDataFrame;
+      /** When given, the transform learns from these rows (the train rows of a split table) and is then applied to `dataFrame`. */
+      fitDataFrame?: SerializedDataFrame;
     }
   | InferSchemaRequest;
 

@@ -3,30 +3,122 @@
 // in the second (lib/fineTune/records.ts writes both from one shape).
 
 import type { ProjectAsset } from "@/lib/project-store";
-import type { EpochPoint, EvalNumbers, FineTuneResult } from "@/lib/fineTune/run";
+import type { HeadPhase } from "@/lib/fineTune/head/run";
+import type { EpochPoint, EvalNumbers, FineTuneOutcome, FineTuneResult, FineTuneSettings } from "@/lib/fineTune/run";
+import { isModelEncoderRef, type ModelEncoderRef } from "@/lib/ml/modelArtifact";
+import type { Contact } from "@/lib/fineTune/kernel/job";
+import type { KernelStage, KernelStep, SavedFile } from "@/lib/fineTune/kernel/protocol";
 
 export type RunStatus = "running" | "done" | "stopped" | "failed";
+
+/** A LoRA run on a kernel: where it runs and what it has said, which a reload finds again in the run's record (the log and the steps are not kept). */
+export interface KernelRunView {
+  /** What the person calls the kernel. */
+  label: string;
+  runId: string;
+  /** The run's folder on the kernel. */
+  folder: string;
+  stage: KernelStage | "lost" | "fetching";
+  message: string;
+  /** The tail of what the run printed. */
+  log: string[];
+  contact: Contact;
+  steps: KernelStep[];
+  stopping: boolean;
+  /** The adapter, kept in the project as an export bundle. */
+  adapterBundleId: string | null;
+  /** While the adapter is brought back: bytes so far and in all. */
+  fetching: { done: number; total: number } | null;
+  /** Why the adapter was not brought back. */
+  fetchError: string | null;
+  /** The run's files are still on the kernel. */
+  filesOnKernel: boolean;
+  files: SavedFile[] | null;
+  /** The record says it was running and nothing in this session is watching it: it can be picked up again. */
+  detached: boolean;
+}
 
 export interface RunView {
   /** "current" for the run in this session, or the run asset's id. */
   key: string;
   title: string;
   status: RunStatus;
-  method: "continue" | "export-script";
+  /** "continue": a project model trained further. "export-script": a script written and not run. "head": a small model trained on a
+   *  frozen encoder's vectors, compared with always answering the most common class. "lora": a LoRA adapter trained on a kernel. */
+  method: "continue" | "export-script" | "head" | "lora";
   baseModelName: string;
+  /** For a head: the encoder it reads, with the size of its vectors. */
+  encoder: ModelEncoderRef | null;
+  /** For a head: where the encoder ran, when it is known. */
+  encoderDevice: "webgpu" | "wasm" | null;
+  /** For a head tune in progress: which of its three phases it is in. */
+  phase: HeadPhase | null;
+  /** For a LoRA run on a kernel. */
+  kernel: KernelRunView | null;
   epochs: EpochPoint[];
   base: EvalNumbers | null;
   result: FineTuneResult | null;
   classNames: string[];
-  rows: { train: number; val: number; split?: string; droppedMissingTarget?: number; droppedUnseenLabel?: number; leftOut?: number } | null;
-  hyperparams: { epochs?: number; batchSize?: number; learningRate?: number; trainableLayers?: number; [key: string]: unknown } | null;
+  rows: { train: number; val: number; split?: string; droppedMissingTarget?: number; droppedUnseenLabel?: number; droppedBlankInput?: number; droppedUnreadable?: number; leftOut?: number } | null;
+  hyperparams: { epochs?: number; batchSize?: number; learningRate?: number; trainableLayers?: number; hidden?: number; [key: string]: unknown } | null;
   earlyStopPatience: number | null;
   error: string | null;
+  /** Things worth saying about the run that did not stop it. */
+  warnings: string[];
   /** The asset of the model this run made, when it made one. */
   tunedModelAssetId: string | null;
   runAssetId: string | null;
   /** When the run was recorded, in milliseconds. */
   at: number;
+}
+
+/** A run in this session while it is going and just after: what the screen shows of it, before the project has a record. */
+export interface LiveRun {
+  status: RunStatus;
+  method: "continue" | "head" | "lora";
+  title: string;
+  baseModelName: string;
+  encoder: ModelEncoderRef | null;
+  phase: HeadPhase | null;
+  kernel?: KernelRunView | null;
+  epochs: EpochPoint[];
+  base: EvalNumbers | null;
+  outcome: FineTuneOutcome | null;
+  /** The settings of a continue run; a head run keeps its own in `hyperparams`. */
+  settings: FineTuneSettings;
+  hyperparams: RunView["hyperparams"];
+  classNames: string[];
+  rows: RunView["rows"];
+  tunedModelAssetId: string | null;
+  runAssetId: string | null;
+}
+
+/** What the screen shows of the run in this session. */
+export function viewFromLive(live: LiveRun): RunView {
+  return {
+    key: "current",
+    title: live.title,
+    status: live.status,
+    method: live.method,
+    baseModelName: live.baseModelName,
+    encoder: live.encoder,
+    // Only a head's outcome says where its encoder ran.
+    encoderDevice: (live.outcome as { encoderDevice?: "webgpu" | "wasm" | null } | null)?.encoderDevice ?? null,
+    phase: live.phase,
+    kernel: live.kernel ?? null,
+    epochs: live.epochs,
+    base: live.base,
+    result: live.outcome?.result ?? null,
+    classNames: live.classNames,
+    rows: live.rows,
+    hyperparams: live.hyperparams,
+    earlyStopPatience: live.settings.earlyStopPatience,
+    error: live.outcome?.error ?? null,
+    warnings: live.outcome?.warnings ?? [],
+    tunedModelAssetId: live.tunedModelAssetId,
+    runAssetId: live.runAssetId,
+    at: 0,
+  };
 }
 
 interface Evaluation {
@@ -43,6 +135,39 @@ export function isFineTuneRunAsset(asset: ProjectAsset): boolean {
   return asset.type === "trainingRun" && asset.metadata?.kind === "fineTune" && asset.status !== "archived";
 }
 
+/** The model a run made, if it is still there. The run records the model's id, and the model can be deleted afterwards
+ *  (Projects, Storage), so with `lookup` an id that no longer finds an asset counts as not kept. */
+function keptModelId(asset: ProjectAsset, lookup?: (id: string) => ProjectAsset | null): string | null {
+  const named = asset.metadata?.tunedModelAssetId;
+  if (typeof named === "string") return !lookup || lookup(named) ? named : null;
+  return asset.outputs.find((id) => lookup?.(id)?.type === "modelArtifact") ?? null;
+}
+
+/** What a LoRA run's record says of its kernel run. */
+function kernelFromAsset(asset: ProjectAsset): KernelRunView | null {
+  const m = asset.metadata ?? {};
+  const kernel = m.kernel as { label?: unknown; runId?: unknown; folder?: unknown } | undefined;
+  if (!kernel || typeof kernel.runId !== "string" || typeof kernel.folder !== "string") return null;
+  const stage = typeof m.stage === "string" ? (m.stage as KernelRunView["stage"]) : "starting";
+  return {
+    label: typeof kernel.label === "string" ? kernel.label : "the kernel",
+    runId: kernel.runId,
+    folder: kernel.folder,
+    stage,
+    message: typeof m.message === "string" ? m.message : "",
+    log: [],
+    contact: "ok",
+    steps: [],
+    stopping: false,
+    adapterBundleId: typeof m.adapterBundleAssetId === "string" ? m.adapterBundleAssetId : null,
+    fetching: null,
+    fetchError: typeof m.fetchError === "string" ? m.fetchError : null,
+    filesOnKernel: m.filesOnKernel !== false,
+    files: Array.isArray(m.files) ? (m.files as SavedFile[]) : null,
+    detached: asset.status === "running",
+  };
+}
+
 /** A run asset as the screen shows it. `lookup` finds an asset by id, to tell which output of the run is a model. */
 export function viewFromAsset(asset: ProjectAsset, lookup?: (id: string) => ProjectAsset | null): RunView {
   const m = asset.metadata ?? {};
@@ -51,10 +176,15 @@ export function viewFromAsset(asset: ProjectAsset, lookup?: (id: string) => Proj
   const rows = (m.rows ?? null) as RunView["rows"];
   return {
     key: asset.id,
-    title: asset.name.replace(/\s*[\u2014,:-]\s*fine-tuning$/, "").replace(/^Fine-tune: /, ""),
-    status: asset.status === "failed" ? "failed" : m.stoppedByUser ? "stopped" : "done",
-    method: m.method === "export-script" ? "export-script" : "continue",
+    // A LoRA run's record is named for where it ran; the screen shows what the person called it.
+    title: m.method === "lora" && typeof m.outputName === "string" ? m.outputName : asset.name.replace(/\s*[\u2014,:-]\s*fine-tuning$/, "").replace(/^Fine-tune: /, ""),
+    status: asset.status === "failed" ? "failed" : asset.status === "running" && m.engine === "kernel" ? "running" : m.stoppedByUser ? "stopped" : "done",
+    method: m.method === "export-script" ? "export-script" : m.method === "head" ? "head" : m.method === "lora" ? "lora" : "continue",
     baseModelName: typeof m.baseModelName === "string" ? m.baseModelName : typeof m.baseModel === "string" ? m.baseModel : "",
+    encoder: isModelEncoderRef(m.encoder) ? m.encoder : null,
+    encoderDevice: m.encoderDevice === "webgpu" || m.encoderDevice === "wasm" ? m.encoderDevice : null,
+    phase: null,
+    kernel: m.method === "lora" ? kernelFromAsset(asset) : null,
     epochs: history,
     base: evaluation?.base ?? null,
     result: evaluation
@@ -65,7 +195,8 @@ export function viewFromAsset(asset: ProjectAsset, lookup?: (id: string) => Proj
     hyperparams: (m.hyperparams ?? null) as RunView["hyperparams"],
     earlyStopPatience: asNumber((m.earlyStopping as { patience?: unknown } | undefined)?.patience),
     error: typeof m.error === "string" ? m.error : null,
-    tunedModelAssetId: typeof m.tunedModelAssetId === "string" ? m.tunedModelAssetId : (asset.outputs.find((id) => lookup?.(id)?.type === "modelArtifact") ?? null),
+    warnings: Array.isArray(m.warnings) ? (m.warnings as unknown[]).filter((w): w is string => typeof w === "string") : [],
+    tunedModelAssetId: keptModelId(asset, lookup),
     runAssetId: asset.id,
     at: asset.updatedAt,
   };
@@ -75,6 +206,8 @@ export function viewFromAsset(asset: ProjectAsset, lookup?: (id: string) => Proj
 export function headline(view: RunView): string {
   if (view.status === "failed") return "failed";
   if (view.method === "export-script") return "script exported";
+  if (view.method === "lora" && view.status === "running") return view.kernel?.stage === "lost" ? "lost contact" : (view.kernel?.message || "running on the kernel").toLowerCase();
+  if (view.method === "head" && view.status === "running" && view.phase) return view.phase.phase === "loading" ? "loading the encoder" : view.phase.phase === "reading" ? "reading the rows" : "training";
   const tuned = view.result?.tuned;
   const last = view.epochs[view.epochs.length - 1];
   if (tuned?.accuracy !== undefined) return `${(tuned.accuracy * 100).toFixed(1)}% on validation`;

@@ -12,6 +12,8 @@ export interface OpenHubGraphOptions {
   name: string;
   epochs: number;
   batchSize: number;
+  /** Stop when validation loss has not improved for this many epochs; omitted leaves early stopping off. */
+  earlyStopPatience?: number;
   /** The dataset the script is written for; made the active one so the builder shows it. */
   datasetAssetId?: string | null;
 }
@@ -34,7 +36,14 @@ export function openHubGraphInBuilder(graph: ModelGraph, options: OpenHubGraphOp
         graph: {
           nodes: laidOut.nodes,
           connections: laidOut.connections,
-          training: { modelName: options.name, checkpointFrequency: 0, resume: false, epochs: options.epochs, batchSize: options.batchSize },
+          training: {
+            modelName: options.name,
+            checkpointFrequency: 0,
+            resume: false,
+            epochs: options.epochs,
+            batchSize: options.batchSize,
+            ...(options.earlyStopPatience ? { earlyStoppingEnabled: true, earlyStoppingPatience: options.earlyStopPatience } : null),
+          },
           ...(dataset ? { datasetId: dataset } : null),
         },
       },

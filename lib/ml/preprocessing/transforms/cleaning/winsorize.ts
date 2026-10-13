@@ -18,6 +18,7 @@ const winsorize: Transform<Params, State> = {
   description: "Clip extreme values to percentile bounds without removing rows.",
   workerRequired: false,
   trainingOnly: false,
+  fitsOnTrainRows: true,
   paramsSchema: {
     properties: {
       lowerPercentile: { type: "number", label: "Lower percentile", minimum: 0, maximum: 0.5, default: 0.05 },

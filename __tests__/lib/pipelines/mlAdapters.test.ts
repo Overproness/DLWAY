@@ -441,6 +441,34 @@ describe("ml.trainModelGraph and ml.evaluateModel", () => {
     expect(evaluation.metadata.rows).toEqual({ scored: 3, excludedMissingTarget: 0, excludedUnknownLabel: 0 });
   });
 
+  it("also records the metrics that need scores (ROC-AUC, PR-AUC, log loss, curves), and can score the train rows", async () => {
+    const env = await freshEnv();
+    const { partitions, graphAsset } = await splitIris(env);
+    const model = await trainedModel(env, partitions, graphAsset.id);
+    const runtimeServices = { engine: makeFakeEngine(), tfjsWorkerFactory: fakeWorkerFactory(predictByLength(false)).factory };
+
+    const result = await env.evaluateModelAdapter.execute(ctxFor({ projectId: "proj-1", partition: "train" as const }, { model, data: partitions }, { runtimeServices, nodeId: "eval-train" }));
+    expect(result.ok).toBe(true);
+    expect(result.diagnostics.join(" ")).toMatch(/accuracy 100\.0%, ROC-AUC 1\.000/);
+    const evaluation = env.projectStore.getAsset(result.outputs.metrics.assetId!, "proj-1")!;
+    expect(evaluation.metadata.partition).toBe("train");
+    const scores = evaluation.metadata.scores as { rocAuc: { macro: number; weighted: number; perClass: number[] }; prAuc: { macro: number }; logLoss: number; curves: { class: string; roc: unknown[] }[] };
+    expect(scores.rocAuc.macro).toBe(1);
+    expect(scores.rocAuc.weighted).toBe(1);
+    expect(scores.rocAuc.perClass).toEqual([1, 1, 1]);
+    expect(scores.prAuc.macro).toBe(1);
+    expect(scores.logLoss).toBeCloseTo(0, 12);
+    expect(scores.curves.map((c) => c.class)).toEqual(["setosa", "versicolor", "virginica"]);
+    expect(scores.curves[0].roc.length).toBeGreaterThanOrEqual(3);
+
+    // A model that mixes up virginica for versicolor does not rank perfectly.
+    const confused = fakeWorkerFactory(predictByLength(true)).factory;
+    const worse = await env.evaluateModelAdapter.execute(ctxFor({ projectId: "proj-1", partition: "test" as const }, { model, data: partitions }, { runtimeServices: { engine: makeFakeEngine(), tfjsWorkerFactory: confused }, nodeId: "eval-confused" }));
+    const worseScores = env.projectStore.getAsset(worse.outputs.metrics.assetId!, "proj-1")!.metadata.scores as { rocAuc: { macro: number }; logLoss: number };
+    expect(worseScores.rocAuc.macro).toBeLessThan(1);
+    expect(worseScores.logLoss).toBeGreaterThan(1);
+  });
+
   it("scores a perfect model at 100% and fails clearly when the partition is empty", async () => {
     const env = await freshEnv();
     const { partitions, graphAsset, input } = await splitIris(env);

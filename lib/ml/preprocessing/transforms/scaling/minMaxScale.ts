@@ -12,6 +12,7 @@ const minMaxScale: Transform<Params, State> = {
   description: "Constrain numeric features to [targetMin, targetMax]. Default: [0, 1].",
   workerRequired: false,
   trainingOnly: false,
+  fitsOnTrainRows: true,
   paramsSchema: {
     properties: {
       columns: { type: "multiselect", label: "Columns (empty = all numeric)", default: [], columnRole: "input", acceptedColumnTypes: ["float64", "int64"] },

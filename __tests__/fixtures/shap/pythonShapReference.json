@@ -1,0 +1,2354 @@
+{
+ "versions": {
+  "shap": "0.51.0",
+  "scikit-learn": "1.9.1",
+  "numpy": "2.4.6",
+  "python": "3.11.9"
+ },
+ "features": [
+  "tenure",
+  "charges",
+  "calls",
+  "age"
+ ],
+ "background": [
+  [
+   48.0,
+   24.48,
+   0.0,
+   40.0
+  ],
+  [
+   69.0,
+   20.82,
+   2.0,
+   27.0
+  ],
+  [
+   26.0,
+   56.16,
+   3.0,
+   48.0
+  ],
+  [
+   68.0,
+   26.36,
+   7.0,
+   40.0
+  ],
+  [
+   24.0,
+   34.95,
+   6.0,
+   73.0
+  ],
+  [
+   58.0,
+   22.32,
+   3.0,
+   71.0
+  ],
+  [
+   15.0,
+   72.47,
+   5.0,
+   41.0
+  ],
+  [
+   24.0,
+   89.67,
+   6.0,
+   61.0
+  ],
+  [
+   43.0,
+   62.71,
+   8.0,
+   70.0
+  ],
+  [
+   9.0,
+   33.46,
+   6.0,
+   28.0
+  ],
+  [
+   40.0,
+   53.14,
+   7.0,
+   26.0
+  ],
+  [
+   69.0,
+   79.03,
+   3.0,
+   29.0
+  ],
+  [
+   49.0,
+   114.07,
+   8.0,
+   73.0
+  ],
+  [
+   8.0,
+   119.26,
+   5.0,
+   57.0
+  ],
+  [
+   45.0,
+   44.16,
+   6.0,
+   74.0
+  ],
+  [
+   1.0,
+   21.06,
+   4.0,
+   21.0
+  ],
+  [
+   56.0,
+   103.06,
+   2.0,
+   65.0
+  ],
+  [
+   7.0,
+   112.66,
+   7.0,
+   69.0
+  ],
+  [
+   20.0,
+   65.86,
+   6.0,
+   25.0
+  ],
+  [
+   61.0,
+   97.14,
+   8.0,
+   66.0
+  ],
+  [
+   45.0,
+   106.62,
+   6.0,
+   34.0
+  ],
+  [
+   64.0,
+   80.96,
+   1.0,
+   24.0
+  ],
+  [
+   70.0,
+   107.26,
+   0.0,
+   25.0
+  ],
+  [
+   57.0,
+   22.39,
+   7.0,
+   31.0
+  ],
+  [
+   25.0,
+   47.16,
+   6.0,
+   34.0
+  ],
+  [
+   56.0,
+   47.72,
+   8.0,
+   78.0
+  ],
+  [
+   54.0,
+   32.06,
+   5.0,
+   20.0
+  ],
+  [
+   62.0,
+   111.07,
+   4.0,
+   57.0
+  ],
+  [
+   65.0,
+   23.04,
+   3.0,
+   22.0
+  ],
+  [
+   35.0,
+   87.26,
+   0.0,
+   20.0
+  ]
+ ],
+ "rows": [
+  [
+   37.0,
+   56.15,
+   0.0,
+   27.0
+  ],
+  [
+   59.0,
+   107.65,
+   3.0,
+   29.0
+  ],
+  [
+   42.0,
+   52.73,
+   6.0,
+   72.0
+  ],
+  [
+   16.0,
+   108.9,
+   7.0,
+   75.0
+  ],
+  [
+   44.0,
+   84.4,
+   4.0,
+   75.0
+  ],
+  [
+   60.0,
+   52.9,
+   8.0,
+   19.0
+  ],
+  [
+   64.0,
+   25.95,
+   7.0,
+   52.0
+  ],
+  [
+   29.0,
+   44.51,
+   6.0,
+   35.0
+  ]
+ ],
+ "models": {
+  "linear_regression": {
+   "intercept": -1.1116562067314106,
+   "coefficients": [
+    0.29422278745302527,
+    0.5085277612767862,
+    0.07332176168617717,
+    0.008472058747620678
+   ],
+   "shap": [
+    [
+     -1.5986104784947697,
+     -3.9644824269138286,
+     -0.34705633864790525,
+     -0.1522146554989182
+    ],
+    [
+     4.874290845471786,
+     22.224697278840665,
+     -0.12709105358937375,
+     -0.13527053800367683
+    ],
+    [
+     -0.1274965412296433,
+     -5.7036473704804385,
+     0.09287423146915774,
+     0.22902798814401232
+    ],
+    [
+     -7.7772890150083,
+     22.86035698043665,
+     0.16619599315533493,
+     0.25444416438687434
+    ],
+    [
+     0.4609490336764072,
+     10.401426829155385,
+     -0.0537692919031966,
+     0.25444416438687434
+    ],
+    [
+     5.168513632924811,
+     -5.617197651063384,
+     0.23951775484151208,
+     -0.21999112547988361
+    ],
+    [
+     6.345404782736913,
+     -19.322020817472776,
+     0.16619599315533493,
+     0.05958681319159875
+    ],
+    [
+     -3.9523927781189716,
+     -9.883745568175621,
+     0.09287423146915774,
+     -0.08443818551795278
+    ]
+   ],
+   "base": 44.61953021046325,
+   "predictions": [
+    38.55716631090783,
+    71.45615674318266,
+    39.11028851836634,
+    60.123238333433804,
+    55.682580945778724,
+    44.19037282168631,
+    31.868696982074326,
+    30.791827910119864
+   ]
+  },
+  "logistic_regression": {
+   "classes": [
+    "No",
+    "Yes"
+   ],
+   "intercept": -1.527231503824995,
+   "weights": [
+    -0.034184171510576275,
+    0.01972684417089514,
+    0.24450103350362426,
+    -0.013254931935391873
+   ],
+   "shap": [
+    [
+     0.18573399854079764,
+     -0.15379047715629862,
+     -1.157304891917155,
+     0.23814694377254067
+    ],
+    [
+     -0.5663177746918804,
+     0.8621419976448012,
+     -0.42380179140628205,
+     0.21163707990175692
+    ],
+    [
+     0.014813140987916272,
+     -0.22125628422076005,
+     0.3097013091045907,
+     -0.3583249933200936
+    ],
+    [
+     0.9036016002628994,
+     0.8868005528584201,
+     0.554202342608215,
+     -0.3980897891262692
+    ],
+    [
+     -0.05355520203323628,
+     0.4034928706714892,
+     -0.17930075790265781,
+     -0.3980897891262692
+    ],
+    [
+     -0.6005019462024567,
+     -0.21790272071170783,
+     0.7987033761118393,
+     0.3441863992556757
+    ],
+    [
+     -0.7372386322447618,
+     -0.7495411711173319,
+     0.554202342608215,
+     -0.09322635461225615
+    ],
+    [
+     0.45920737062540784,
+     -0.38341094330551806,
+     0.3097013091045907,
+     0.1321074882894057
+    ]
+   ],
+   "base": -1.1550522850160205,
+   "logOdds": [
+    -2.042266711776136,
+    -1.071392773567625,
+    -1.4101191124643673,
+    0.7914624215872448,
+    -1.3825051634066947,
+    -0.8305671765626702,
+    -2.1808561003821554,
+    -0.6374470603021345
+   ]
+  },
+  "decision_tree": {
+   "classes": [
+    "No",
+    "Yes"
+   ],
+   "tree": {
+    "leaf": false,
+    "samples": 120,
+    "classCounts": {
+     "No": 81.0,
+     "Yes": 39.0
+    },
+    "type": "numeric",
+    "featureIdx": 1,
+    "threshold": 47.67500114440918,
+    "children": {
+     "le": {
+      "leaf": false,
+      "samples": 35,
+      "classCounts": {
+       "No": 33.0,
+       "Yes": 2.0
+      },
+      "type": "numeric",
+      "featureIdx": 0,
+      "threshold": 3.5,
+      "children": {
+       "le": {
+        "leaf": true,
+        "samples": 1,
+        "classCounts": {
+         "No": 0.0,
+         "Yes": 1.0
+        },
+        "prediction": "Yes"
+       },
+       "gt": {
+        "leaf": false,
+        "samples": 34,
+        "classCounts": {
+         "No": 33.0,
+         "Yes": 1.0
+        },
+        "type": "numeric",
+        "featureIdx": 3,
+        "threshold": 19.0,
+        "children": {
+         "le": {
+          "leaf": true,
+          "samples": 1,
+          "classCounts": {
+           "No": 0.0,
+           "Yes": 1.0
+          },
+          "prediction": "Yes"
+         },
+         "gt": {
+          "leaf": true,
+          "samples": 33,
+          "classCounts": {
+           "No": 33.0,
+           "Yes": 0.0
+          },
+          "prediction": "No"
+         }
+        }
+       }
+      }
+     },
+     "gt": {
+      "leaf": false,
+      "samples": 85,
+      "classCounts": {
+       "No": 48.0,
+       "Yes": 37.0
+      },
+      "type": "numeric",
+      "featureIdx": 2,
+      "threshold": 6.5,
+      "children": {
+       "le": {
+        "leaf": false,
+        "samples": 63,
+        "classCounts": {
+         "No": 44.0,
+         "Yes": 19.0
+        },
+        "type": "numeric",
+        "featureIdx": 0,
+        "threshold": 21.0,
+        "children": {
+         "le": {
+          "leaf": false,
+          "samples": 20,
+          "classCounts": {
+           "No": 9.0,
+           "Yes": 11.0
+          },
+          "type": "numeric",
+          "featureIdx": 2,
+          "threshold": 2.5,
+          "children": {
+           "le": {
+            "leaf": true,
+            "samples": 7,
+            "classCounts": {
+             "No": 5.0,
+             "Yes": 2.0
+            },
+            "prediction": "No"
+           },
+           "gt": {
+            "leaf": true,
+            "samples": 13,
+            "classCounts": {
+             "No": 4.0,
+             "Yes": 9.0
+            },
+            "prediction": "Yes"
+           }
+          }
+         },
+         "gt": {
+          "leaf": false,
+          "samples": 43,
+          "classCounts": {
+           "No": 35.0,
+           "Yes": 8.0
+          },
+          "type": "numeric",
+          "featureIdx": 0,
+          "threshold": 49.5,
+          "children": {
+           "le": {
+            "leaf": true,
+            "samples": 24,
+            "classCounts": {
+             "No": 17.0,
+             "Yes": 7.0
+            },
+            "prediction": "No"
+           },
+           "gt": {
+            "leaf": true,
+            "samples": 19,
+            "classCounts": {
+             "No": 18.0,
+             "Yes": 1.0
+            },
+            "prediction": "No"
+           }
+          }
+         }
+        }
+       },
+       "gt": {
+        "leaf": false,
+        "samples": 22,
+        "classCounts": {
+         "No": 4.0,
+         "Yes": 18.0
+        },
+        "type": "numeric",
+        "featureIdx": 0,
+        "threshold": 58.5,
+        "children": {
+         "le": {
+          "leaf": false,
+          "samples": 21,
+          "classCounts": {
+           "No": 3.0,
+           "Yes": 18.0
+          },
+          "type": "numeric",
+          "featureIdx": 3,
+          "threshold": 69.5,
+          "children": {
+           "le": {
+            "leaf": true,
+            "samples": 17,
+            "classCounts": {
+             "No": 1.0,
+             "Yes": 16.0
+            },
+            "prediction": "Yes"
+           },
+           "gt": {
+            "leaf": true,
+            "samples": 4,
+            "classCounts": {
+             "No": 2.0,
+             "Yes": 2.0
+            },
+            "prediction": "No"
+           }
+          }
+         },
+         "gt": {
+          "leaf": true,
+          "samples": 1,
+          "classCounts": {
+           "No": 1.0,
+           "Yes": 0.0
+          },
+          "prediction": "No"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "shap": [
+    [
+     0.030549364353584553,
+     0.09521071909155819,
+     -0.16338881140691572,
+     0.004295394628439613
+    ],
+    [
+     -0.29942354765550294,
+     0.05832053612550485,
+     -0.03246446757722787,
+     0.00119905805459439
+    ],
+    [
+     -0.028453580506276593,
+     0.09606071239036926,
+     -0.060595577262243946,
+     -0.040344887955182075
+    ],
+    [
+     0.08610689351498176,
+     0.14893363784907898,
+     0.13920361705288184,
+     -0.1992441484169426
+    ],
+    [
+     -0.028453580506276593,
+     0.09606071239036926,
+     -0.060595577262243946,
+     -0.040344887955182075
+    ],
+    [
+     -0.5593729017547538,
+     -0.06637509680671216,
+     0.14507404448785793,
+     0.15567395407360804
+    ],
+    [
+     -0.21434912481739107,
+     -0.18959698712020703,
+     0.08930813553491572,
+     -0.010362023597317718
+    ],
+    [
+     -0.024032014871475642,
+     -0.24646432112731134,
+     -0.040690638791129,
+     -0.013813025210084031
+    ]
+   ],
+   "base": 0.325,
+   "probabilities": [
+    0.2916666666666667,
+    0.05263157894736842,
+    0.2916666666666667,
+    0.5,
+    0.2916666666666667,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "random_forest_classifier": {
+   "classes": [
+    "No",
+    "Yes"
+   ],
+   "forest": [
+    {
+     "leaf": false,
+     "samples": 120,
+     "classCounts": {
+      "No": 81.0,
+      "Yes": 39.0
+     },
+     "type": "numeric",
+     "featureIdx": 1,
+     "threshold": 47.67500114440918,
+     "children": {
+      "le": {
+       "leaf": false,
+       "samples": 35,
+       "classCounts": {
+        "No": 33.0,
+        "Yes": 2.0
+       },
+       "type": "numeric",
+       "featureIdx": 0,
+       "threshold": 3.5,
+       "children": {
+        "le": {
+         "leaf": true,
+         "samples": 1,
+         "classCounts": {
+          "No": 0.0,
+          "Yes": 1.0
+         },
+         "prediction": "Yes"
+        },
+        "gt": {
+         "leaf": false,
+         "samples": 34,
+         "classCounts": {
+          "No": 33.0,
+          "Yes": 1.0
+         },
+         "type": "numeric",
+         "featureIdx": 3,
+         "threshold": 19.0,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 1,
+           "classCounts": {
+            "No": 0.0,
+            "Yes": 1.0
+           },
+           "prediction": "Yes"
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 33,
+           "classCounts": {
+            "No": 33.0,
+            "Yes": 0.0
+           },
+           "prediction": "No"
+          }
+         }
+        }
+       }
+      },
+      "gt": {
+       "leaf": false,
+       "samples": 85,
+       "classCounts": {
+        "No": 48.0,
+        "Yes": 37.0
+       },
+       "type": "numeric",
+       "featureIdx": 2,
+       "threshold": 6.5,
+       "children": {
+        "le": {
+         "leaf": false,
+         "samples": 63,
+         "classCounts": {
+          "No": 44.0,
+          "Yes": 19.0
+         },
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 21.0,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 20,
+           "classCounts": {
+            "No": 9.0,
+            "Yes": 11.0
+           },
+           "prediction": "Yes"
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 43,
+           "classCounts": {
+            "No": 35.0,
+            "Yes": 8.0
+           },
+           "prediction": "No"
+          }
+         }
+        },
+        "gt": {
+         "leaf": false,
+         "samples": 22,
+         "classCounts": {
+          "No": 4.0,
+          "Yes": 18.0
+         },
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 58.5,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 21,
+           "classCounts": {
+            "No": 3.0,
+            "Yes": 18.0
+           },
+           "prediction": "Yes"
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 1,
+           "classCounts": {
+            "No": 1.0,
+            "Yes": 0.0
+           },
+           "prediction": "No"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    {
+     "leaf": false,
+     "samples": 120,
+     "classCounts": {
+      "No": 81.0,
+      "Yes": 39.0
+     },
+     "type": "numeric",
+     "featureIdx": 1,
+     "threshold": 47.67500114440918,
+     "children": {
+      "le": {
+       "leaf": false,
+       "samples": 35,
+       "classCounts": {
+        "No": 33.0,
+        "Yes": 2.0
+       },
+       "type": "numeric",
+       "featureIdx": 0,
+       "threshold": 3.5,
+       "children": {
+        "le": {
+         "leaf": true,
+         "samples": 1,
+         "classCounts": {
+          "No": 0.0,
+          "Yes": 1.0
+         },
+         "prediction": "Yes"
+        },
+        "gt": {
+         "leaf": false,
+         "samples": 34,
+         "classCounts": {
+          "No": 33.0,
+          "Yes": 1.0
+         },
+         "type": "numeric",
+         "featureIdx": 3,
+         "threshold": 19.0,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 1,
+           "classCounts": {
+            "No": 0.0,
+            "Yes": 1.0
+           },
+           "prediction": "Yes"
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 33,
+           "classCounts": {
+            "No": 33.0,
+            "Yes": 0.0
+           },
+           "prediction": "No"
+          }
+         }
+        }
+       }
+      },
+      "gt": {
+       "leaf": false,
+       "samples": 85,
+       "classCounts": {
+        "No": 48.0,
+        "Yes": 37.0
+       },
+       "type": "numeric",
+       "featureIdx": 2,
+       "threshold": 6.5,
+       "children": {
+        "le": {
+         "leaf": false,
+         "samples": 63,
+         "classCounts": {
+          "No": 44.0,
+          "Yes": 19.0
+         },
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 21.0,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 20,
+           "classCounts": {
+            "No": 9.0,
+            "Yes": 11.0
+           },
+           "prediction": "Yes"
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 43,
+           "classCounts": {
+            "No": 35.0,
+            "Yes": 8.0
+           },
+           "prediction": "No"
+          }
+         }
+        },
+        "gt": {
+         "leaf": false,
+         "samples": 22,
+         "classCounts": {
+          "No": 4.0,
+          "Yes": 18.0
+         },
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 58.5,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 21,
+           "classCounts": {
+            "No": 3.0,
+            "Yes": 18.0
+           },
+           "prediction": "Yes"
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 1,
+           "classCounts": {
+            "No": 1.0,
+            "Yes": 0.0
+           },
+           "prediction": "No"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    {
+     "leaf": false,
+     "samples": 120,
+     "classCounts": {
+      "No": 81.0,
+      "Yes": 39.0
+     },
+     "type": "numeric",
+     "featureIdx": 1,
+     "threshold": 47.67500114440918,
+     "children": {
+      "le": {
+       "leaf": false,
+       "samples": 35,
+       "classCounts": {
+        "No": 33.0,
+        "Yes": 2.0
+       },
+       "type": "numeric",
+       "featureIdx": 3,
+       "threshold": 19.0,
+       "children": {
+        "le": {
+         "leaf": true,
+         "samples": 1,
+         "classCounts": {
+          "No": 0.0,
+          "Yes": 1.0
+         },
+         "prediction": "Yes"
+        },
+        "gt": {
+         "leaf": false,
+         "samples": 34,
+         "classCounts": {
+          "No": 33.0,
+          "Yes": 1.0
+         },
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 3.5,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 1,
+           "classCounts": {
+            "No": 0.0,
+            "Yes": 1.0
+           },
+           "prediction": "Yes"
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 33,
+           "classCounts": {
+            "No": 33.0,
+            "Yes": 0.0
+           },
+           "prediction": "No"
+          }
+         }
+        }
+       }
+      },
+      "gt": {
+       "leaf": false,
+       "samples": 85,
+       "classCounts": {
+        "No": 48.0,
+        "Yes": 37.0
+       },
+       "type": "numeric",
+       "featureIdx": 2,
+       "threshold": 6.5,
+       "children": {
+        "le": {
+         "leaf": false,
+         "samples": 63,
+         "classCounts": {
+          "No": 44.0,
+          "Yes": 19.0
+         },
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 21.0,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 20,
+           "classCounts": {
+            "No": 9.0,
+            "Yes": 11.0
+           },
+           "prediction": "Yes"
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 43,
+           "classCounts": {
+            "No": 35.0,
+            "Yes": 8.0
+           },
+           "prediction": "No"
+          }
+         }
+        },
+        "gt": {
+         "leaf": false,
+         "samples": 22,
+         "classCounts": {
+          "No": 4.0,
+          "Yes": 18.0
+         },
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 58.5,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 21,
+           "classCounts": {
+            "No": 3.0,
+            "Yes": 18.0
+           },
+           "prediction": "Yes"
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 1,
+           "classCounts": {
+            "No": 1.0,
+            "Yes": 0.0
+           },
+           "prediction": "No"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    {
+     "leaf": false,
+     "samples": 120,
+     "classCounts": {
+      "No": 81.0,
+      "Yes": 39.0
+     },
+     "type": "numeric",
+     "featureIdx": 1,
+     "threshold": 47.67500114440918,
+     "children": {
+      "le": {
+       "leaf": false,
+       "samples": 35,
+       "classCounts": {
+        "No": 33.0,
+        "Yes": 2.0
+       },
+       "type": "numeric",
+       "featureIdx": 3,
+       "threshold": 19.0,
+       "children": {
+        "le": {
+         "leaf": true,
+         "samples": 1,
+         "classCounts": {
+          "No": 0.0,
+          "Yes": 1.0
+         },
+         "prediction": "Yes"
+        },
+        "gt": {
+         "leaf": false,
+         "samples": 34,
+         "classCounts": {
+          "No": 33.0,
+          "Yes": 1.0
+         },
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 3.5,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 1,
+           "classCounts": {
+            "No": 0.0,
+            "Yes": 1.0
+           },
+           "prediction": "Yes"
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 33,
+           "classCounts": {
+            "No": 33.0,
+            "Yes": 0.0
+           },
+           "prediction": "No"
+          }
+         }
+        }
+       }
+      },
+      "gt": {
+       "leaf": false,
+       "samples": 85,
+       "classCounts": {
+        "No": 48.0,
+        "Yes": 37.0
+       },
+       "type": "numeric",
+       "featureIdx": 2,
+       "threshold": 6.5,
+       "children": {
+        "le": {
+         "leaf": false,
+         "samples": 63,
+         "classCounts": {
+          "No": 44.0,
+          "Yes": 19.0
+         },
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 21.0,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 20,
+           "classCounts": {
+            "No": 9.0,
+            "Yes": 11.0
+           },
+           "prediction": "Yes"
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 43,
+           "classCounts": {
+            "No": 35.0,
+            "Yes": 8.0
+           },
+           "prediction": "No"
+          }
+         }
+        },
+        "gt": {
+         "leaf": false,
+         "samples": 22,
+         "classCounts": {
+          "No": 4.0,
+          "Yes": 18.0
+         },
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 58.5,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 21,
+           "classCounts": {
+            "No": 3.0,
+            "Yes": 18.0
+           },
+           "prediction": "Yes"
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 1,
+           "classCounts": {
+            "No": 1.0,
+            "Yes": 0.0
+           },
+           "prediction": "No"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    {
+     "leaf": false,
+     "samples": 120,
+     "classCounts": {
+      "No": 81.0,
+      "Yes": 39.0
+     },
+     "type": "numeric",
+     "featureIdx": 1,
+     "threshold": 47.67500114440918,
+     "children": {
+      "le": {
+       "leaf": false,
+       "samples": 35,
+       "classCounts": {
+        "No": 33.0,
+        "Yes": 2.0
+       },
+       "type": "numeric",
+       "featureIdx": 3,
+       "threshold": 19.0,
+       "children": {
+        "le": {
+         "leaf": true,
+         "samples": 1,
+         "classCounts": {
+          "No": 0.0,
+          "Yes": 1.0
+         },
+         "prediction": "Yes"
+        },
+        "gt": {
+         "leaf": false,
+         "samples": 34,
+         "classCounts": {
+          "No": 33.0,
+          "Yes": 1.0
+         },
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 3.5,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 1,
+           "classCounts": {
+            "No": 0.0,
+            "Yes": 1.0
+           },
+           "prediction": "Yes"
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 33,
+           "classCounts": {
+            "No": 33.0,
+            "Yes": 0.0
+           },
+           "prediction": "No"
+          }
+         }
+        }
+       }
+      },
+      "gt": {
+       "leaf": false,
+       "samples": 85,
+       "classCounts": {
+        "No": 48.0,
+        "Yes": 37.0
+       },
+       "type": "numeric",
+       "featureIdx": 2,
+       "threshold": 6.5,
+       "children": {
+        "le": {
+         "leaf": false,
+         "samples": 63,
+         "classCounts": {
+          "No": 44.0,
+          "Yes": 19.0
+         },
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 21.0,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 20,
+           "classCounts": {
+            "No": 9.0,
+            "Yes": 11.0
+           },
+           "prediction": "Yes"
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 43,
+           "classCounts": {
+            "No": 35.0,
+            "Yes": 8.0
+           },
+           "prediction": "No"
+          }
+         }
+        },
+        "gt": {
+         "leaf": false,
+         "samples": 22,
+         "classCounts": {
+          "No": 4.0,
+          "Yes": 18.0
+         },
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 58.5,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 21,
+           "classCounts": {
+            "No": 3.0,
+            "Yes": 18.0
+           },
+           "prediction": "Yes"
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 1,
+           "classCounts": {
+            "No": 1.0,
+            "Yes": 0.0
+           },
+           "prediction": "No"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    {
+     "leaf": false,
+     "samples": 120,
+     "classCounts": {
+      "No": 81.0,
+      "Yes": 39.0
+     },
+     "type": "numeric",
+     "featureIdx": 1,
+     "threshold": 47.67500114440918,
+     "children": {
+      "le": {
+       "leaf": false,
+       "samples": 35,
+       "classCounts": {
+        "No": 33.0,
+        "Yes": 2.0
+       },
+       "type": "numeric",
+       "featureIdx": 0,
+       "threshold": 3.5,
+       "children": {
+        "le": {
+         "leaf": true,
+         "samples": 1,
+         "classCounts": {
+          "No": 0.0,
+          "Yes": 1.0
+         },
+         "prediction": "Yes"
+        },
+        "gt": {
+         "leaf": false,
+         "samples": 34,
+         "classCounts": {
+          "No": 33.0,
+          "Yes": 1.0
+         },
+         "type": "numeric",
+         "featureIdx": 3,
+         "threshold": 19.0,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 1,
+           "classCounts": {
+            "No": 0.0,
+            "Yes": 1.0
+           },
+           "prediction": "Yes"
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 33,
+           "classCounts": {
+            "No": 33.0,
+            "Yes": 0.0
+           },
+           "prediction": "No"
+          }
+         }
+        }
+       }
+      },
+      "gt": {
+       "leaf": false,
+       "samples": 85,
+       "classCounts": {
+        "No": 48.0,
+        "Yes": 37.0
+       },
+       "type": "numeric",
+       "featureIdx": 2,
+       "threshold": 6.5,
+       "children": {
+        "le": {
+         "leaf": false,
+         "samples": 63,
+         "classCounts": {
+          "No": 44.0,
+          "Yes": 19.0
+         },
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 21.0,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 20,
+           "classCounts": {
+            "No": 9.0,
+            "Yes": 11.0
+           },
+           "prediction": "Yes"
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 43,
+           "classCounts": {
+            "No": 35.0,
+            "Yes": 8.0
+           },
+           "prediction": "No"
+          }
+         }
+        },
+        "gt": {
+         "leaf": false,
+         "samples": 22,
+         "classCounts": {
+          "No": 4.0,
+          "Yes": 18.0
+         },
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 58.5,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 21,
+           "classCounts": {
+            "No": 3.0,
+            "Yes": 18.0
+           },
+           "prediction": "Yes"
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 1,
+           "classCounts": {
+            "No": 1.0,
+            "Yes": 0.0
+           },
+           "prediction": "No"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   ],
+   "shap": [
+    [
+     -0.0867307700427286,
+     0.08418188765600985,
+     -0.13225836415530895,
+     -0.004146241830065359
+    ],
+    [
+     -0.17608651233964737,
+     0.07339757393051968,
+     -0.032118308132900016,
+     -0.004146241830065359
+    ],
+    [
+     -0.0867307700427286,
+     0.08418188765600985,
+     -0.13225836415530895,
+     -0.004146241830065359
+    ],
+    [
+     0.09166045963840079,
+     0.1876526292335116,
+     0.25697601010101,
+     -0.004146241830065359
+    ],
+    [
+     -0.0867307700427286,
+     0.08418188765600985,
+     -0.13225836415530895,
+     -0.004146241830065359
+    ],
+    [
+     -0.4918415516312232,
+     -0.06400206752891432,
+     0.09197515510785005,
+     0.1388684640522876
+    ],
+    [
+     -0.18531253146078727,
+     -0.19531045504882716,
+     0.07412497063659855,
+     -0.018501984126984124
+    ],
+    [
+     -0.049980902136909894,
+     -0.2044417271645954,
+     -0.05207538657151062,
+     -0.018501984126984124
+    ]
+   ],
+   "base": 0.32500000000000007,
+   "probabilities": [
+    0.18604651162790697,
+    0.18604651162790697,
+    0.18604651162790697,
+    0.8571428571428571,
+    0.18604651162790697,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "random_forest_regressor": {
+   "forest": [
+    {
+     "leaf": false,
+     "samples": 120,
+     "value": 45.356421293506315,
+     "type": "numeric",
+     "featureIdx": 1,
+     "threshold": 66.04500198364258,
+     "children": {
+      "le": {
+       "leaf": false,
+       "samples": 59,
+       "value": 32.48844310412329,
+       "type": "numeric",
+       "featureIdx": 1,
+       "threshold": 44.420000076293945,
+       "children": {
+        "le": {
+         "leaf": false,
+         "samples": 31,
+         "value": 28.03619254271181,
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 7.5,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 2,
+           "value": 10.457777625794304,
+           "prediction": 10.457777625794304
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 29,
+           "value": 29.24849701974061,
+           "prediction": 29.24849701974061
+          }
+         }
+        },
+        "gt": {
+         "leaf": false,
+         "samples": 28,
+         "value": 37.41772051140028,
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 37.5,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 16,
+           "value": 33.930761141685515,
+           "prediction": 33.930761141685515
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 12,
+           "value": 42.06699967101997,
+           "prediction": 42.06699967101997
+          }
+         }
+        }
+       }
+      },
+      "gt": {
+       "leaf": false,
+       "samples": 61,
+       "value": 57.802498558647294,
+       "type": "numeric",
+       "featureIdx": 1,
+       "threshold": 92.22999954223633,
+       "children": {
+        "le": {
+         "leaf": false,
+         "samples": 28,
+         "value": 49.805893741621276,
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 52.0,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 20,
+           "value": 46.39481607516608,
+           "prediction": 46.39481607516608
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 8,
+           "value": 58.33358790775921,
+           "prediction": 58.33358790775921
+          }
+         }
+        },
+        "gt": {
+         "leaf": false,
+         "samples": 33,
+         "value": 64.58749658521485,
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 24.5,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 11,
+           "value": 57.93041411461254,
+           "prediction": 57.93041411461254
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 22,
+           "value": 67.91603782051602,
+           "prediction": 67.91603782051602
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    {
+     "leaf": false,
+     "samples": 120,
+     "value": 45.356421293506315,
+     "type": "numeric",
+     "featureIdx": 1,
+     "threshold": 66.04500198364258,
+     "children": {
+      "le": {
+       "leaf": false,
+       "samples": 59,
+       "value": 32.488443104123306,
+       "type": "numeric",
+       "featureIdx": 1,
+       "threshold": 44.420000076293945,
+       "children": {
+        "le": {
+         "leaf": false,
+         "samples": 31,
+         "value": 28.036192542711813,
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 7.5,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 2,
+           "value": 10.457777625794304,
+           "prediction": 10.457777625794304
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 29,
+           "value": 29.248497019740604,
+           "prediction": 29.248497019740604
+          }
+         }
+        },
+        "gt": {
+         "leaf": false,
+         "samples": 28,
+         "value": 37.417720511400276,
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 37.5,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 16,
+           "value": 33.93076114168551,
+           "prediction": 33.93076114168551
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 12,
+           "value": 42.06699967101997,
+           "prediction": 42.06699967101997
+          }
+         }
+        }
+       }
+      },
+      "gt": {
+       "leaf": false,
+       "samples": 61,
+       "value": 57.802498558647294,
+       "type": "numeric",
+       "featureIdx": 1,
+       "threshold": 92.22999954223633,
+       "children": {
+        "le": {
+         "leaf": false,
+         "samples": 28,
+         "value": 49.80589374162127,
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 52.0,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 20,
+           "value": 46.39481607516608,
+           "prediction": 46.39481607516608
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 8,
+           "value": 58.33358790775921,
+           "prediction": 58.33358790775921
+          }
+         }
+        },
+        "gt": {
+         "leaf": false,
+         "samples": 33,
+         "value": 64.58749658521485,
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 24.5,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 11,
+           "value": 57.93041411461254,
+           "prediction": 57.93041411461254
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 22,
+           "value": 67.91603782051602,
+           "prediction": 67.91603782051602
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    {
+     "leaf": false,
+     "samples": 120,
+     "value": 45.356421293506315,
+     "type": "numeric",
+     "featureIdx": 1,
+     "threshold": 66.04500198364258,
+     "children": {
+      "le": {
+       "leaf": false,
+       "samples": 59,
+       "value": 32.48844310412329,
+       "type": "numeric",
+       "featureIdx": 1,
+       "threshold": 44.420000076293945,
+       "children": {
+        "le": {
+         "leaf": false,
+         "samples": 31,
+         "value": 28.036192542711813,
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 7.5,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 2,
+           "value": 10.457777625794304,
+           "prediction": 10.457777625794304
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 29,
+           "value": 29.248497019740604,
+           "prediction": 29.248497019740604
+          }
+         }
+        },
+        "gt": {
+         "leaf": false,
+         "samples": 28,
+         "value": 37.417720511400276,
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 37.5,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 16,
+           "value": 33.930761141685515,
+           "prediction": 33.930761141685515
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 12,
+           "value": 42.066999671019964,
+           "prediction": 42.066999671019964
+          }
+         }
+        }
+       }
+      },
+      "gt": {
+       "leaf": false,
+       "samples": 61,
+       "value": 57.802498558647294,
+       "type": "numeric",
+       "featureIdx": 1,
+       "threshold": 92.22999954223633,
+       "children": {
+        "le": {
+         "leaf": false,
+         "samples": 28,
+         "value": 49.80589374162127,
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 52.0,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 20,
+           "value": 46.39481607516608,
+           "prediction": 46.39481607516608
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 8,
+           "value": 58.33358790775921,
+           "prediction": 58.33358790775921
+          }
+         }
+        },
+        "gt": {
+         "leaf": false,
+         "samples": 33,
+         "value": 64.58749658521485,
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 24.5,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 11,
+           "value": 57.93041411461254,
+           "prediction": 57.93041411461254
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 22,
+           "value": 67.91603782051605,
+           "prediction": 67.91603782051605
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    {
+     "leaf": false,
+     "samples": 120,
+     "value": 45.356421293506315,
+     "type": "numeric",
+     "featureIdx": 1,
+     "threshold": 66.04500198364258,
+     "children": {
+      "le": {
+       "leaf": false,
+       "samples": 59,
+       "value": 32.4884431041233,
+       "type": "numeric",
+       "featureIdx": 1,
+       "threshold": 44.420000076293945,
+       "children": {
+        "le": {
+         "leaf": false,
+         "samples": 31,
+         "value": 28.036192542711806,
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 7.5,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 2,
+           "value": 10.457777625794304,
+           "prediction": 10.457777625794304
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 29,
+           "value": 29.24849701974061,
+           "prediction": 29.24849701974061
+          }
+         }
+        },
+        "gt": {
+         "leaf": false,
+         "samples": 28,
+         "value": 37.417720511400276,
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 37.5,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 16,
+           "value": 33.93076114168551,
+           "prediction": 33.93076114168551
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 12,
+           "value": 42.06699967101997,
+           "prediction": 42.06699967101997
+          }
+         }
+        }
+       }
+      },
+      "gt": {
+       "leaf": false,
+       "samples": 61,
+       "value": 57.80249855864727,
+       "type": "numeric",
+       "featureIdx": 1,
+       "threshold": 92.22999954223633,
+       "children": {
+        "le": {
+         "leaf": false,
+         "samples": 28,
+         "value": 49.805893741621276,
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 52.0,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 20,
+           "value": 46.39481607516607,
+           "prediction": 46.39481607516607
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 8,
+           "value": 58.3335879077592,
+           "prediction": 58.3335879077592
+          }
+         }
+        },
+        "gt": {
+         "leaf": false,
+         "samples": 33,
+         "value": 64.58749658521485,
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 24.5,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 11,
+           "value": 57.93041411461254,
+           "prediction": 57.93041411461254
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 22,
+           "value": 67.91603782051602,
+           "prediction": 67.91603782051602
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    {
+     "leaf": false,
+     "samples": 120,
+     "value": 45.356421293506315,
+     "type": "numeric",
+     "featureIdx": 1,
+     "threshold": 66.04500198364258,
+     "children": {
+      "le": {
+       "leaf": false,
+       "samples": 59,
+       "value": 32.4884431041233,
+       "type": "numeric",
+       "featureIdx": 1,
+       "threshold": 44.420000076293945,
+       "children": {
+        "le": {
+         "leaf": false,
+         "samples": 31,
+         "value": 28.036192542711813,
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 7.5,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 2,
+           "value": 10.457777625794304,
+           "prediction": 10.457777625794304
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 29,
+           "value": 29.248497019740604,
+           "prediction": 29.248497019740604
+          }
+         }
+        },
+        "gt": {
+         "leaf": false,
+         "samples": 28,
+         "value": 37.417720511400276,
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 37.5,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 16,
+           "value": 33.93076114168552,
+           "prediction": 33.93076114168552
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 12,
+           "value": 42.06699967101997,
+           "prediction": 42.06699967101997
+          }
+         }
+        }
+       }
+      },
+      "gt": {
+       "leaf": false,
+       "samples": 61,
+       "value": 57.80249855864729,
+       "type": "numeric",
+       "featureIdx": 1,
+       "threshold": 92.22999954223633,
+       "children": {
+        "le": {
+         "leaf": false,
+         "samples": 28,
+         "value": 49.80589374162126,
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 52.0,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 20,
+           "value": 46.39481607516606,
+           "prediction": 46.39481607516606
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 8,
+           "value": 58.33358790775921,
+           "prediction": 58.33358790775921
+          }
+         }
+        },
+        "gt": {
+         "leaf": false,
+         "samples": 33,
+         "value": 64.58749658521485,
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 24.5,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 11,
+           "value": 57.93041411461254,
+           "prediction": 57.93041411461254
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 22,
+           "value": 67.91603782051602,
+           "prediction": 67.91603782051602
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    {
+     "leaf": false,
+     "samples": 120,
+     "value": 45.356421293506315,
+     "type": "numeric",
+     "featureIdx": 1,
+     "threshold": 66.04500198364258,
+     "children": {
+      "le": {
+       "leaf": false,
+       "samples": 59,
+       "value": 32.4884431041233,
+       "type": "numeric",
+       "featureIdx": 1,
+       "threshold": 44.420000076293945,
+       "children": {
+        "le": {
+         "leaf": false,
+         "samples": 31,
+         "value": 28.03619254271181,
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 7.5,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 2,
+           "value": 10.457777625794304,
+           "prediction": 10.457777625794304
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 29,
+           "value": 29.248497019740604,
+           "prediction": 29.248497019740604
+          }
+         }
+        },
+        "gt": {
+         "leaf": false,
+         "samples": 28,
+         "value": 37.41772051140028,
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 37.5,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 16,
+           "value": 33.93076114168551,
+           "prediction": 33.93076114168551
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 12,
+           "value": 42.066999671019964,
+           "prediction": 42.066999671019964
+          }
+         }
+        }
+       }
+      },
+      "gt": {
+       "leaf": false,
+       "samples": 61,
+       "value": 57.802498558647294,
+       "type": "numeric",
+       "featureIdx": 1,
+       "threshold": 92.22999954223633,
+       "children": {
+        "le": {
+         "leaf": false,
+         "samples": 28,
+         "value": 49.80589374162126,
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 52.0,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 20,
+           "value": 46.39481607516606,
+           "prediction": 46.39481607516606
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 8,
+           "value": 58.33358790775921,
+           "prediction": 58.33358790775921
+          }
+         }
+        },
+        "gt": {
+         "leaf": false,
+         "samples": 33,
+         "value": 64.58749658521485,
+         "type": "numeric",
+         "featureIdx": 0,
+         "threshold": 24.5,
+         "children": {
+          "le": {
+           "leaf": true,
+           "samples": 11,
+           "value": 57.93041411461254,
+           "prediction": 57.93041411461254
+          },
+          "gt": {
+           "leaf": true,
+           "samples": 22,
+           "value": 67.91603782051602,
+           "prediction": 67.91603782051602
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   ],
+   "shap": [
+    [
+     -1.9339869242737484,
+     -9.491673227547079,
+     0.0,
+     0.0
+    ],
+    [
+     3.815847920459106,
+     18.74376860655059,
+     0.0,
+     0.0
+    ],
+    [
+     3.0833601688158336,
+     -6.372781791302205,
+     0.0,
+     0.0
+    ],
+    [
+     -4.89207173427925,
+     17.466064555385454,
+     0.0,
+     0.0
+    ],
+    [
+     -0.9468182442216024,
+     1.985213025881333,
+     0.0,
+     0.0
+    ],
+    [
+     4.476216882618366,
+     -7.765638505104737,
+     0.0,
+     0.0
+    ],
+    [
+     2.75772954132292,
+     -18.865653815088642,
+     0.0,
+     0.0
+    ],
+    [
+     -1.9339869242737484,
+     -9.491673227547079,
+     0.0,
+     0.0
+    ]
+   ],
+   "base": 45.35642129350633,
+   "predictions": [
+    33.930761141685515,
+    67.91603782051602,
+    42.06699967101997,
+    57.93041411461254,
+    46.39481607516607,
+    42.06699967101997,
+    29.248497019740608,
+    33.930761141685515
+   ]
+  }
+ }
+}

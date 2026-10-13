@@ -6,7 +6,7 @@
 // bounded byte prefix (PREVIEW_SAMPLE_BYTES below) for responsiveness, while the real ingest reads
 // the whole file; the two were never meant to share one code path, only the same option shape.
 
-import { tokenizeDelimited } from "./csv";
+import { coerceCell, tokenizeDelimited } from "./csv";
 
 export interface DelimitedPreviewOptions {
   delimiter: string;
@@ -45,12 +45,6 @@ export interface DelimitedPreviewResult {
 
 export const DELIMITED_PREVIEW_MAX_ROWS = 20;
 
-function coercePreviewCell(raw: string): string | number {
-  if (raw === "") return "";
-  const n = Number(raw);
-  return Number.isNaN(n) ? raw : n;
-}
-
 export function previewDelimited(text: string, options: DelimitedPreviewOptions): DelimitedPreviewResult {
   const delimiter = options.delimiter || ",";
   const quoteChar = options.quoteChar === undefined ? '"' : options.quoteChar;
@@ -60,7 +54,7 @@ export function previewDelimited(text: string, options: DelimitedPreviewOptions)
   const headers = options.hasHeaderRow ? table[0].map((h) => h.trim()) : table[0].map((_, i) => `column_${i + 1}`);
   const dataRows = options.hasHeaderRow ? table.slice(1) : table;
   const shownRawRows = dataRows.slice(0, DELIMITED_PREVIEW_MAX_ROWS);
-  const rows = shownRawRows.map((row) => row.map((cell) => (options.inferTypes ? coercePreviewCell(cell.trim()) : cell.trim())));
+  const rows = shownRawRows.map((row) => row.map((cell) => (options.inferTypes ? coerceCell(cell.trim()) : cell.trim())));
   const rowErrors: DelimitedRowError[] = [];
   shownRawRows.forEach((row, rowIndex) => {
     if (row.length !== headers.length) {

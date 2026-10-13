@@ -19,6 +19,7 @@ const clusterFeatures: Transform<Params, State> = {
   description: "Fit K-Means clusters and add distance-to-centroid and cluster-label columns.",
   workerRequired: true,
   trainingOnly: false,
+  fitsOnTrainRows: true,
   paramsSchema: {
     properties: {
       columns: { type: "multiselect", label: "Columns (empty = all numeric)", default: [], columnRole: "input", acceptedColumnTypes: ["float64", "int64"] },

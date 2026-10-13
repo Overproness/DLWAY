@@ -1,5 +1,6 @@
 import type { Edge } from "@xyflow/react";
 import type { DataFrame } from "../types";
+import { appendRowsByName, resampledNote, trainRowsOf } from "../trainRows";
 import { deserializeDataFrame } from "../types";
 import { requireTransform } from "../registry";
 import { topologicalSort, inputNodeIdsInOrder } from "./graphUtils";
@@ -19,7 +20,8 @@ export interface GraphRunCallbacks {
  *  workerRequired transform on the main thread exactly as before — this is purely additive. */
 export interface GraphWorkerDispatch {
   ready: boolean;
-  runTransformStep: (transformId: string, df: DataFrame, params: Record<string, unknown>) => Promise<TransformStepResultData>;
+  /** `fitDf`, when given, is the rows the transform learns from (the train rows of a split table); `df` is what it is then applied to. */
+  runTransformStep: (transformId: string, df: DataFrame, params: Record<string, unknown>, fitDf?: DataFrame) => Promise<TransformStepResultData>;
 }
 
 function okResult(result: NodeResult): result is Extract<NodeResult, { status: "ok" }> {
@@ -58,6 +60,12 @@ function okResult(result: NodeResult): result is Extract<NodeResult, { status: "
  * transforms (join/union) are never dispatched this way — none of the workerRequired transforms
  * are multiInput today, and this function doesn't attempt to support that combination.
  */
+/** Whether a step's failed check stops the graph. A check that is set to "warn" (the Assert not null step, say) is shown in the node's log and the graph
+ *  goes on; anything else that fails (a check with no such setting, a union that was blocked) stops it, as it always has. */
+function stopsTheRun(assertionPassed: boolean | undefined, params: Record<string, unknown>): boolean {
+  return assertionPassed === false && params.failureMode !== "warn";
+}
+
 export async function runGraph(
   nodes: PrepFlowNode[],
   edges: Edge[],
@@ -102,20 +110,37 @@ export async function runGraph(
         if (inputs.length < 2) continue; // join/union need both ports wired
         const state = transform.fitMulti!(inputs, params as never);
         const result = transform.transformMulti!(inputs, params as never, state);
-        if (result.assertionPassed === false) throw new Error(result.diagnostics.join("; ") || "Assertion failed");
+        if (stopsTheRun(result.assertionPassed, params)) throw new Error(result.diagnostics.join("; ") || "Assertion failed");
         df = result.df; log = result.diagnostics;
       } else if (transform.workerRequired && workerDispatch?.ready) {
         const [input] = inputs;
-        const stepResult = await workerDispatch.runTransformStep(node.data.transformId, input, params);
-        if (stepResult.assertionPassed === false) throw new Error(stepResult.diagnostics.join("; ") || "Assertion failed");
-        df = deserializeDataFrame(stepResult.dataFrame); log = stepResult.diagnostics;
+        // The worker is given the same rows the main thread would use (trainRows.ts): the train rows alone to resample, or to learn from, with every row to apply it to.
+        const resampleFrom = transform.resamplesRows ? trainRowsOf(input) : null;
+        const learnFrom = !resampleFrom && transform.fitsOnTrainRows && !transform.fitAsync ? trainRowsOf(input) : null;
+        const stepResult = await workerDispatch.runTransformStep(node.data.transformId, resampleFrom ? resampleFrom.train : input, params, learnFrom?.train);
+        if (stopsTheRun(stepResult.assertionPassed, params)) throw new Error(stepResult.diagnostics.join("; ") || "Assertion failed");
+        const out = deserializeDataFrame(stepResult.dataFrame);
+        df = resampleFrom ? appendRowsByName(out, resampleFrom.rest) : out;
+        log = resampleFrom ? [resampledNote(resampleFrom), ...stepResult.diagnostics] : learnFrom ? [`Fitted on the ${learnFrom.trainCount.toLocaleString()} train rows (of ${learnFrom.totalCount.toLocaleString()}), applied to all of them`, ...stepResult.diagnostics] : stepResult.diagnostics;
+      } else if (transform.resamplesRows && trainRowsOf(inputs[0])) {
+        // Resampling on the main thread: the train rows alone, then the rest as they were.
+        const resampleFrom = trainRowsOf(inputs[0])!;
+        const { result } = transform.fitAsync ? await transform.fitAsync(resampleFrom.train, params as never) : transform.fitTransform(resampleFrom.train, params as never);
+        if (stopsTheRun(result.assertionPassed, params)) throw new Error(result.diagnostics.join("; ") || "Assertion failed");
+        df = appendRowsByName(result.df, resampleFrom.rest);
+        log = [resampledNote(resampleFrom), ...result.diagnostics];
       } else {
         const [input] = inputs;
-        const { result } = transform.fitAsync
-          ? await transform.fitAsync(input, params as never)
-          : transform.fitTransform(input, params as never);
-        if (result.assertionPassed === false) throw new Error(result.diagnostics.join("; ") || "Assertion failed");
-        df = result.df; log = result.diagnostics;
+        // A transform that learns from the rows learns from the train rows when the table has been split, then is applied to all of them.
+        const learnFrom = transform.fitsOnTrainRows && !transform.fitAsync ? trainRowsOf(input) : null;
+        const { result } = learnFrom
+          ? { result: transform.transform(input, params as never, transform.fit(learnFrom.train, params as never)) }
+          : transform.fitAsync
+            ? await transform.fitAsync(input, params as never)
+            : transform.fitTransform(input, params as never);
+        if (stopsTheRun(result.assertionPassed, params)) throw new Error(result.diagnostics.join("; ") || "Assertion failed");
+        df = result.df;
+        log = learnFrom ? [`Fitted on the ${learnFrom.trainCount.toLocaleString()} train rows (of ${learnFrom.totalCount.toLocaleString()}), applied to all of them`, ...result.diagnostics] : result.diagnostics;
       }
 
       const result: NodeResult = { status: "ok", df, log };

@@ -10,17 +10,42 @@ const FUNCTIONS: AggregationFunction[] = [
   "sum", "avg", "min", "max", "count", "count_distinct", "median", "std_dev", "first", "last",
 ];
 
+/** What each calculation is called for the person, not the id the step stores. */
+const FUNCTION_LABELS: Record<AggregationFunction, string> = {
+  sum: "Sum",
+  avg: "Average",
+  min: "Smallest",
+  max: "Largest",
+  count: "Count of rows",
+  count_distinct: "Count of different values",
+  median: "Median",
+  std_dev: "Standard deviation",
+  first: "First",
+  last: "Last",
+};
+
 interface AggregationsFieldProps {
   value: Aggregation[];
   onChange: (value: Aggregation[]) => void;
 }
+
+/** The name a calculation gets unless the person types another: "Sum of TotalCharges". */
+export const autoOutputName = (fn: AggregationFunction, column: string): string => (column ? `${FUNCTION_LABELS[fn]} of ${column}` : "");
 
 export function AggregationsField({ value, onChange }: AggregationsFieldProps) {
   const columns = useSchemaColumnNames();
   const aggregations = value ?? [];
 
   const update = (index: number, patch: Partial<Aggregation>) => {
-    onChange(aggregations.map((a, i) => (i === index ? { ...a, ...patch } : a)));
+    onChange(
+      aggregations.map((a, i) => {
+        if (i !== index) return a;
+        const next = { ...a, ...patch };
+        // A name that is still the one made for the old column and calculation follows the new ones; one the person typed stays.
+        const wasAuto = a.outputName === "" || a.outputName === autoOutputName(a.function, a.column);
+        return wasAuto && ("column" in patch || "function" in patch) ? { ...next, outputName: autoOutputName(next.function, next.column) } : next;
+      }),
+    );
   };
 
   return (
@@ -36,7 +61,7 @@ export function AggregationsField({ value, onChange }: AggregationsFieldProps) {
           <Select value={a.function} onValueChange={(v) => update(i, { function: v as AggregationFunction })}>
             <SelectTrigger className="h-8 w-[110px] text-xs"><SelectValue placeholder="Function…" /></SelectTrigger>
             <SelectContent>
-              {FUNCTIONS.map((f) => <SelectItem key={f} value={f} className="text-xs">{f}</SelectItem>)}
+              {FUNCTIONS.map((f) => <SelectItem key={f} value={f} className="text-xs">{FUNCTION_LABELS[f]}</SelectItem>)}
             </SelectContent>
           </Select>
           <Input
@@ -61,7 +86,7 @@ export function AggregationsField({ value, onChange }: AggregationsFieldProps) {
         variant="outline"
         size="sm"
         className="gap-1.5"
-        onClick={() => onChange([...aggregations, { column: columns[0] ?? "", function: "sum", outputName: "" }])}
+        onClick={() => onChange([...aggregations, { column: columns[0] ?? "", function: "sum", outputName: autoOutputName("sum", columns[0] ?? "") }])}
       >
         <Plus className="h-3.5 w-3.5" />
         Add aggregation

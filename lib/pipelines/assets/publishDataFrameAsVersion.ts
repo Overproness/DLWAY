@@ -3,11 +3,16 @@
 // execution and recipeRef bookkeeping) nor materializeStepOutput (lib/dataHub/materialize.ts,
 // writes into the OLD DataSource/DataRegistry model via the old flat storeBlob — invisible to
 // useDatasetStore/resolveDatasetVersion and everything built on them) can provide. Mirrors
-// applyRecipe's own tail exactly (dataFrameToCsv -> putBlob -> one DatasetAsset -> addVersion),
-// CSV-only to match applyRecipe's own JS-fallback output format — Parquet would need a
-// DataFrame-to-engine-table helper that doesn't exist yet (named follow-up, not built here).
+// applyRecipe's own tail exactly (DataFrame -> putBlob -> one DatasetAsset -> addVersion).
+//
+// With an engine the table is written as typed Parquet (dataFrameToParquet.ts), so a column's type survives
+// being saved: text like "00123" stays text and a Yes/No column the person made True/False stays that. A CSV is
+// the way out when no engine is given or the write fails — it is read back by guessing types.
 
 import { dataFrameToCsv } from "@/lib/dataHub/transform/dataFrameToCsv";
+import { dataFrameToParquet } from "@/lib/dataHub/engine/dataFrameToParquet";
+import type { EngineHandle } from "@/lib/dataHub/engine/types";
+import type { ColumnFormats } from "@/lib/dataHub/transform/columnFormats";
 import { putBlob } from "@/lib/dataHub/storage/opfs";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { recordLineage } from "@/lib/project-store";
@@ -28,6 +33,8 @@ export interface PublishDataFrameAsVersionInput {
   inputVersionIds?: string[];
   /** The pipeline step writing this version — stamped on it so an interrupted run can tell what it had already written. */
   commit?: PipelineCommit;
+  /** The running engine. Given one, the table is saved as typed Parquet instead of CSV. */
+  engine?: EngineHandle;
 }
 
 /** The version this run's step already committed to this dataset, if any. */
@@ -50,10 +57,23 @@ export async function publishDataFrameAsVersion(input: PublishDataFrameAsVersion
     const already = await versionAlreadyCommitted(input.projectId, input.datasetId, input.commit);
     if (already) return already;
   }
-  const fileName = "data.csv";
-  const contentType = "text/csv";
-  const bytes = new TextEncoder().encode(dataFrameToCsv(input.df));
-  const stored = await putBlob(input.projectId, new File([bytes], fileName, { type: contentType }));
+  let format: "parquet" | "csv" = "csv";
+  let bytes: Uint8Array = new Uint8Array();
+  let headers = input.df.columns.map((c) => c.name);
+  if (input.engine && input.df.columns.length > 0) {
+    try {
+      const written = await dataFrameToParquet(input.engine, input.df);
+      format = "parquet";
+      bytes = written.bytes;
+      headers = written.columns;
+    } catch {
+      // The engine couldn't write it; fall through to CSV below.
+    }
+  }
+  if (format === "csv") bytes = new TextEncoder().encode(dataFrameToCsv(input.df));
+  const fileName = format === "parquet" ? "data.parquet" : "data.csv";
+  const contentType = format === "parquet" ? "application/vnd.apache.parquet" : "text/csv";
+  const stored = await putBlob(input.projectId, new File([new Uint8Array(bytes)], fileName, { type: contentType }));
 
   const asset: DatasetAsset = {
     treeId: "", // datasetStore.addVersion recomputes and overwrites this for every asset
@@ -63,9 +83,9 @@ export async function publishDataFrameAsVersion(input: PublishDataFrameAsVersion
     nameLower: fileName.toLowerCase(),
     kind: "file",
     role: "primary",
-    formatId: "csv",
+    formatId: format,
     blob: { hash: stored.hash, size: stored.size, contentType },
-    headers: input.df.columns.map((c) => c.name),
+    headers,
     rowCount: input.df.rowCount,
     addedAt: Date.now(),
   };
@@ -82,6 +102,8 @@ export async function publishDataFrameAsVersion(input: PublishDataFrameAsVersion
       columnCount: input.df.columns.length,
     },
     label: input.label,
+    // A Format step in a PrepFlow graph leaves its formats on the table; they travel with the saved version.
+    columnFormats: input.df.metadata?.columnFormats as ColumnFormats | undefined,
   });
   if (input.inputVersionIds?.length) recordLineage(input.inputVersionIds, version.id, input.projectId);
   if (input.commit) stampPipelineCommit(input.projectId, version.id, input.commit);

@@ -5,12 +5,14 @@
 // library (see lib/formula/catalog.ts) and whole-column aggregates (SUM/AVG/COUNT/...) — reused as-is.
 // Only a `col("name")` call-syntax variant is intentionally NOT added (bracket/bare-identifier
 // syntax already covers the same need).
-import { parseExpression, evalNode, aggregateContextFor } from "@/components/studio/dashboard/calculatedFields";
+import { parseExpression, evalNode, aggregateContextFor } from "@/lib/formula/engine";
 import type { CellValue, DataFrame } from "./types";
 
 export interface FormulaEvalResult {
   values: CellValue[];
   error: string | null;
+  /** How many rows gave an empty cell: a value was empty, text stood where a number was needed, or a divisor was 0. */
+  empty: number;
 }
 
 /** Evaluates `expression` once per row of `df`, synthesizing a plain record per row from the
@@ -20,7 +22,7 @@ export function evaluateFormulaColumn(df: DataFrame, expression: string): Formul
   try {
     ast = parseExpression(expression);
   } catch (e) {
-    return { values: [], error: e instanceof Error ? e.message : String(e) };
+    return { values: [], error: e instanceof Error ? e.message : String(e), empty: 0 };
   }
 
   const rows: Record<string, unknown>[] = [];
@@ -34,21 +36,26 @@ export function evaluateFormulaColumn(df: DataFrame, expression: string): Formul
   const values: CellValue[] = [];
   let firstError: string | null = null;
   let failed = 0;
+  let empty = 0;
   for (const row of rows) {
     try {
       const v = evalNode(ast, row, aggregates);
-      if (v == null) values.push(null);
-      else if (typeof v === "number" || typeof v === "boolean") values.push(v);
+      // A number that is not one (Infinity from a product that overflowed) is an empty cell, as it is when the database works the formula out.
+      if (v == null || (typeof v === "number" && !Number.isFinite(v))) {
+        values.push(null);
+        empty++;
+      } else if (typeof v === "number" || typeof v === "boolean") values.push(v);
       else values.push(String(v));
     } catch (e) {
       failed++;
       firstError ??= e instanceof Error ? e.message : String(e);
       values.push(null);
+      empty++;
     }
   }
   // A row or two that cannot be worked out become empty cells, as before. When every row fails the
   // formula itself is wrong (an unknown function, say), and silently filling the column with
   // empties hides that, so report it.
-  if (rows.length > 0 && failed === rows.length) return { values: [], error: firstError };
-  return { values, error: null };
+  if (rows.length > 0 && failed === rows.length) return { values: [], error: firstError, empty: 0 };
+  return { values, error: null, empty };
 }

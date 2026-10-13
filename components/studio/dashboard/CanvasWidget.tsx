@@ -1,12 +1,14 @@
 // dashboard/CanvasWidget.tsx
-import { memo } from "react";
+import { memo, useMemo } from "react";
 import { Rnd } from "react-rnd";
 import { X, GripVertical, Pencil, Bookmark as BookmarkIcon } from "lucide-react";
 import { ChartArea } from "./ChartArea";
 import { SlicerWidget } from "./SlicerWidget";
 import { Button } from "@/components/ui/button";
 import type { DashboardBookmark, DashboardParameter, DashboardWidget } from "./types";
+import type { ColumnFormatSpec } from "@/lib/ml/preprocessing/columnFormat";
 import { CHART_REGISTRY } from "@/components/studio/chart-registry";
+import { emptyStateHint } from "./shelfConfig";
 
 interface CanvasWidgetProps {
   widget: DashboardWidget;
@@ -18,6 +20,10 @@ interface CanvasWidgetProps {
   chartData: Record<string, unknown>[];
   measureKeys: string[];
   hasConfig: boolean;
+  /** Why nothing is drawn, when the reason is more specific than "drop fields here". */
+  notice?: string;
+  /** Set when the chart shows a correlation matrix; `note` says which fields were left out. */
+  matrix?: { kind: "correlation"; note?: string };
   rawRecords?: Record<string, unknown>[];
   isAggregating?: boolean;   // new prop
   groupByField?: string | null;
@@ -37,6 +43,10 @@ interface CanvasWidgetProps {
   onDrillUp?: (widgetId: string, toLevel: number) => void;
   /** Zoom of the canvas the widget sits in, so dragging and resizing follow the pointer. */
   zoom?: number;
+  /** How the chart's numbers are written when the chart sets no format: the measure's own, else the column's. */
+  defaultValueFormat?: ColumnFormatSpec | null;
+  /** The order the dataset keeps for the values of the category field (Low, Medium, High), used when the chart sets no sort of its own. */
+  valueOrder?: string[];
 }
 
 // Memoized: the canvas can hold many widgets, and editing/dragging/resizing
@@ -53,6 +63,8 @@ export const CanvasWidget = memo(function CanvasWidget({
   chartData,
   measureKeys,
   hasConfig,
+  notice,
+  matrix,
   rawRecords,
   isAggregating = false,    // default false
   groupByField,
@@ -70,8 +82,18 @@ export const CanvasWidget = memo(function CanvasWidget({
   parameters,
   onDrillUp,
   zoom = 1,
+  defaultValueFormat,
+  valueOrder,
 }: CanvasWidgetProps) {
   const handleClass = "widget-drag-handle";
+  // What this chart type still needs, for the empty chart.
+  const emptyHint = useMemo(() => emptyStateHint(widget.chartType, widget.shelves), [widget.chartType, widget.shelves]);
+  // What each measure is called, for captions: a calculated field's key in the data is an internal id.
+  const measureLabels = useMemo(() => {
+    const labels: Record<string, string> = {};
+    for (const f of [...widget.shelves.rows, ...widget.shelves.columns]) if (f.type === "measure") labels[f.id] = f.name;
+    return labels;
+  }, [widget.shelves.rows, widget.shelves.columns]);
   // Columns holding 2+ dimension fields forms a drill-down hierarchy (treemap/matrix) —
   // outer->inner, e.g. [Country, Age]. drillPath tracks which values are already selected at
   // the shallower levels; there's a deeper level to drill into while it's shorter than that.
@@ -228,6 +250,10 @@ export const CanvasWidget = memo(function CanvasWidget({
               chartType={widget.chartType}
               marks={widget.marks}
               hasConfig={hasConfig}
+              notice={notice}
+              matrix={matrix}
+              emptyHint={emptyHint}
+              measureLabels={measureLabels}
               rawRecords={rawRecords}
               customPalette={widget.customPalette}
               width={widget.width}
@@ -243,6 +269,8 @@ export const CanvasWidget = memo(function CanvasWidget({
               parameters={parameters}
               drillDownEnabled={hasDeeperLevel}
               playAxisField={playAxisField}
+              defaultValueFormat={defaultValueFormat}
+              valueOrder={valueOrder}
             />
           )}
         </div>

@@ -12,4 +12,8 @@ export interface NodeFormProps {
    *  invalid/pending — reused here instead of recomputing so the row-count estimate banner
    *  can't drift from what Apply will actually produce. */
   previewDf: DataFrame | null;
+  /** What to call each input, in port order, when the forms can do better than "Input 1" (the Transform window names its second table). */
+  inputLabels?: string[];
+  /** The true number of rows of an input that was only read in part, in port order (undefined where `inputDfs` holds the whole table). */
+  inputTotals?: (number | undefined)[];
 }

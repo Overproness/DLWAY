@@ -4,9 +4,11 @@ import { BarChart3 } from "lucide-react";
 import { getGenerator } from "./chartGenerators";
 import type { VisualChartConfig, ChartDataRow } from "./chartGenerators/types";
 import type { ChartType, MarksConfig } from "./types";
+import type { ColumnFormatSpec } from "@/lib/ml/preprocessing/columnFormat";
 import { getColorMode } from "./colorModes";
 import { resolvePalette, resolveSequentialColors } from "./chartGenerators/shared/palettes";
 import { simulateColorVision } from "./chartGenerators/shared/colorVision";
+import { applyValueFormat, legacyValueFormat, resolveValueFormat } from "./chartGenerators/shared/valueFormat";
 import { applyParameterTemplate, type DashboardParameter } from "./types";
 import { Loader2 } from "lucide-react"; // add this import
 import { useTheme } from "@/hooks/use-theme";
@@ -17,6 +19,14 @@ interface ChartAreaProps {
   chartType: ChartType;
   marks: MarksConfig;
   hasConfig: boolean;
+  /** Why nothing is drawn, shown in place of the generic "drop fields" prompt. */
+  notice?: string;
+  /** What each measure is called, by the key it has in the data (a calculated field's key is an internal id). */
+  measureLabels?: Record<string, string>;
+  /** Set when the data is a correlation matrix; `note` says which fields were left out. */
+  matrix?: { kind: "correlation"; note?: string };
+  /** What this chart type still needs, shown when nothing can be drawn yet. */
+  emptyHint?: string;
   rawRecords?: Record<string, unknown>[];
   customPalette?: string[];
   width: number;
@@ -34,6 +44,10 @@ interface ChartAreaProps {
   drillDownEnabled?: boolean;
   /** Scatter Play Axis field (see VisualChartConfig.playAxisKey). */
   playAxisField?: string | null;
+  /** The number format to use when the chart itself sets none: the measure's own, else its column's on the dataset (lib/formula/datasetMeasures.ts). */
+  defaultValueFormat?: ColumnFormatSpec | null;
+  /** The order the dataset keeps for the values of the category field. A chart with no sort of its own draws them in it. */
+  valueOrder?: string[];
 }
 
 // This document's CSP carries a per-request nonce (proxy.ts) that Next stamps onto its own
@@ -223,6 +237,10 @@ export function ChartArea({
   chartType,
   marks,
   hasConfig,
+  notice,
+  measureLabels,
+  matrix,
+  emptyHint,
   rawRecords,
   customPalette,
   width,
@@ -238,6 +256,8 @@ export function ChartArea({
   parameters = [],
   drillDownEnabled = false,
   playAxisField,
+  defaultValueFormat,
+  valueOrder,
 }: ChartAreaProps) {
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === "dark";
@@ -280,8 +300,9 @@ export function ChartArea({
       xAxisTitle: applyParameterTemplate(marks.xAxisTitle, parameters),
       yAxisTitle: applyParameterTemplate(marks.yAxisTitle, parameters),
       showLegend: marks.showLegend,
-      sortOrder: marks.sortOrder,
-      customSortValues: marks.customSortValues,
+      // A sort chosen on the chart wins; with none, a field that has an order saved on the dataset is drawn in it.
+      sortOrder: !marks.sortOrder || marks.sortOrder === "none" ? (valueOrder && valueOrder.length > 0 ? "custom" : marks.sortOrder) : marks.sortOrder,
+      customSortValues: !marks.sortOrder || marks.sortOrder === "none" ? (valueOrder && valueOrder.length > 0 ? valueOrder : marks.customSortValues) : marks.customSortValues,
       columnSortOrder: marks.columnSortOrder,
       customColumnSortValues: marks.customColumnSortValues,
       smoothing: marks.smoothing,
@@ -296,6 +317,9 @@ export function ChartArea({
       yAxisMax: marks.yAxisMax,
       displayUnit: marks.displayUnit,
       numberFormat: marks.numberFormat,
+      measureLabels,
+      showTotals: marks.showTotals,
+      correlationMatrix: matrix?.kind === "correlation",
       referenceMarks: marks.referenceMarks,
       annotations: marks.annotations,
       zoomEnabled: marks.zoomEnabled,
@@ -318,11 +342,16 @@ export function ChartArea({
     };
 
     try {
-      return generator(
+      const code = generator(
         data as ChartDataRow[],
         rawRecords ?? (data as Record<string, unknown>[]),
         config,
       );
+      // One number format for every visual: the chart's own setting, or the one older charts carried as separate Units and Currency choices.
+      const valueFormat = marks.valueFormat ?? legacyValueFormat(marks.displayUnit, marks.numberFormat) ?? defaultValueFormat ?? undefined;
+      return valueFormat
+        ? applyValueFormat(code, resolveValueFormat(valueFormat, data, measureKeys), { displayUnit: marks.displayUnit, numberFormat: marks.numberFormat })
+        : code;
     } catch (e: any) {
       // Mirrors the runtime error path below (a JS comment here would render
       // as a silent blank chart — the generator threw before producing any
@@ -353,6 +382,10 @@ export function ChartArea({
     drillDownEnabled,
     playAxisField,
     isDark,
+    measureLabels,
+    matrix,
+    defaultValueFormat,
+    valueOrder,
   ]);
 
   // Note: width/height props still used as a cache-bust key so iframe rerenders when widget resizes
@@ -374,10 +407,10 @@ export function ChartArea({
         <BarChart3 className="h-16 w-16 opacity-20" />
         <div className="text-center">
           <p className="text-sm font-medium">
-            Drop fields to build a visualization
+            {notice ? "This chart cannot be drawn" : "Drop fields to build a visualization"}
           </p>
-          <p className="text-xs text-muted-foreground/60 mt-1">
-            Drag dimensions to Columns and measures to Rows
+          <p className="text-xs text-muted-foreground/60 mt-1 max-w-xs">
+            {notice ?? emptyHint ?? "Drag dimensions to Columns and measures to Rows"}
           </p>
         </div>
       </div>
@@ -385,7 +418,12 @@ export function ChartArea({
   }
 
   return (
-    <div className="w-full h-full">
+    <div className="relative w-full h-full">
+      {matrix?.note && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 bg-background/80 px-2 py-0.5 text-[10px] text-muted-foreground" role="note">
+          {matrix.note}
+        </div>
+      )}
       {d3Code ? (
         <iframe
           key={cacheKey}

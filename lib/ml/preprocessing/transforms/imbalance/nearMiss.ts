@@ -18,6 +18,7 @@ const nearMiss: Transform<Params, State> = {
   description: "Select majority-class samples based on distance to minority class (NearMiss v1/v2/v3).",
   workerRequired: true,
   trainingOnly: true,
+  resamplesRows: true,
   paramsSchema: {
     properties: {
       version: { type: "select", label: "NearMiss variant", enum: [1, 2, 3], default: 1 },

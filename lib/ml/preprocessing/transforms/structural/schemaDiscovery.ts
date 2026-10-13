@@ -15,7 +15,19 @@ const schemaDiscovery: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      overrideTypes: { type: "string", label: "Type overrides (JSON)", description: "e.g. {\"age\": \"int64\"}", default: "{}" },
+      overrideTypes: {
+        type: "columnPairs",
+        label: "Type of each column",
+        description: "Columns the type is not to be guessed for: pick the column and the type it should have.",
+        options: [
+          { value: "string", label: "Text" },
+          { value: "int64", label: "Whole number" },
+          { value: "float64", label: "Decimal number" },
+          { value: "boolean", label: "True / False" },
+          { value: "datetime", label: "Date and time" },
+        ],
+        default: {},
+      },
     },
   },
 

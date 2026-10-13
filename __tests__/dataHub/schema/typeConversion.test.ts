@@ -33,10 +33,10 @@ describe("previewTypeConversionJs", () => {
     expect(p).toEqual({ column: "x", targetType: "int64", totalNonNull: 3, cleanCount: 2, failCount: 1, unavailable: false });
   });
 
-  it("boolean: always succeeds (castType.ts's own semantics. No fail concept)", () => {
-    const rows = [["true"], ["nonsense"], ["1"], [null]];
+  it("boolean: Yes/No and the other usual spellings convert; only a value that is none of them fails", () => {
+    const rows = [["true"], ["Yes"], ["n"], ["1"], ["nonsense"], [null]];
     const p = previewTypeConversionJs(["x"], rows as never, "x", "boolean");
-    expect(p).toEqual({ column: "x", targetType: "boolean", totalNonNull: 3, cleanCount: 3, failCount: 0, unavailable: false });
+    expect(p).toEqual({ column: "x", targetType: "boolean", totalNonNull: 5, cleanCount: 4, failCount: 1, unavailable: false });
   });
 
   it("string: always succeeds", () => {
@@ -76,11 +76,19 @@ describe("previewTypeConversionSql", () => {
     expect(p).toEqual({ column: "age", targetType: "float64", totalNonNull: 10, cleanCount: 7, failCount: 3, unavailable: false });
   });
 
-  it("boolean/string: a single COUNT query, no fail expression needed", async () => {
-    const engine = makeEngine([[10]]);
+  it("boolean: counts the values that are none of yes/no, y/n, t/f, 1/0, on/off, true/false", async () => {
+    const engine = makeEngine([[10, 2]]); // 10 non-null, 2 fit neither
     const p = await previewTypeConversionSql(engine, "t", "flag", "boolean");
     expect(engine.query).toHaveBeenCalledTimes(1);
-    expect(p).toEqual({ column: "flag", targetType: "boolean", totalNonNull: 10, cleanCount: 10, failCount: 0, unavailable: false });
+    expect(String((engine.query as ReturnType<typeof vi.fn>).mock.calls[0][0])).toContain("'yes'");
+    expect(p).toEqual({ column: "flag", targetType: "boolean", totalNonNull: 10, cleanCount: 8, failCount: 2, unavailable: false });
+  });
+
+  it("string: a single COUNT query, no fail expression needed", async () => {
+    const engine = makeEngine([[10]]);
+    const p = await previewTypeConversionSql(engine, "t", "label", "string");
+    expect(engine.query).toHaveBeenCalledTimes(1);
+    expect(p).toEqual({ column: "label", targetType: "string", totalNonNull: 10, cleanCount: 10, failCount: 0, unavailable: false });
   });
 
   it("datetime: unavailable, and issues no query at all", async () => {

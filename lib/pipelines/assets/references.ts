@@ -35,6 +35,8 @@ const BY_OPERATION: Record<string, SlotDef[]> = {
   "ml.readFitted": [{ path: "fittedAssetId", types: ["fittedPreprocessing"], label: "Fitted preprocessing" }],
   "ml.trainModelGraph": [{ path: "modelGraphAssetId", types: ["modelGraph"], label: "Model graph" }],
   "ml.trainClassical": [{ path: "modelGraphAssetId", types: ["modelGraph"], label: "Model graph" }],
+  "ml.tuneClassical": [{ path: "modelGraphAssetId", types: ["modelGraph"], label: "Model graph" }],
+  "ml.tuneNeural": [{ path: "modelGraphAssetId", types: ["modelGraph"], label: "Model graph" }],
   "report.refreshDashboard": [{ path: "datasetId", types: DATASET, label: "Dashboard dataset" }],
 };
 

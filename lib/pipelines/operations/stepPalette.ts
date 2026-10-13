@@ -2,6 +2,9 @@
 // config a freshly dropped node starts with.
 
 import { DEFAULT_SPLIT_CONFIG } from "@/lib/pipelines/ml/splitDefaults";
+import { DEFAULT_TUNE_CLASSICAL_CONFIG, DEFAULT_TUNE_NEURAL_CONFIG } from "@/lib/pipelines/ml/tuneDefaults";
+import type { TuneClassicalAdapterConfig } from "@/lib/pipelines/adapters/tuneClassicalAdapter";
+import type { TuneNeuralAdapterConfig } from "@/lib/pipelines/adapters/tuneNeuralAdapter";
 import type { SplitDatasetAdapterConfig } from "@/lib/pipelines/adapters/splitDatasetAdapter";
 import type { BatchPredictAdapterConfig } from "@/lib/pipelines/adapters/batchPredictAdapter";
 import type { ApplyPreprocessingAdapterConfig } from "@/lib/pipelines/adapters/applyPreprocessingAdapter";
@@ -62,11 +65,25 @@ export const STEP_PALETTE: PaletteStep[] = [
     defaultConfig: (projectId): ApplyPreprocessingAdapterConfig => ({ projectId }),
   },
   {
+    operationId: "ml.tuneClassical",
+    label: "Tune classical model",
+    detail: "Search for better settings of a classical model, scored on validation rows",
+    icon: "fit",
+    defaultConfig: (projectId): TuneClassicalAdapterConfig => ({ projectId, modelGraphAssetId: "", ...DEFAULT_TUNE_CLASSICAL_CONFIG }),
+  },
+  {
+    operationId: "ml.tuneNeural",
+    label: "Tune neural network",
+    detail: "Search for better settings of a neural network, stopping poor trials early",
+    icon: "fit",
+    defaultConfig: (projectId): TuneNeuralAdapterConfig => ({ projectId, modelGraphAssetId: "", ...DEFAULT_TUNE_NEURAL_CONFIG }),
+  },
+  {
     operationId: "ml.evaluateModel",
     label: "Evaluate model",
     detail: "Score a trained model on held-out rows",
     icon: "evaluate",
-    defaultConfig: (projectId): EvaluateModelAdapterConfig => ({ projectId, partition: "test" }),
+    defaultConfig: (projectId): EvaluateModelAdapterConfig => ({ projectId, partition: "test", partitions: ["train", "val", "test"] }),
   },
   {
     operationId: "ml.batchPredict",

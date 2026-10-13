@@ -51,8 +51,8 @@ describe("tfCodeGenerator.ts, split-column (train/val/test) handling", () => {
     );
     const code = generateTFJSCode(nodes, connections, dataset);
     assertValidJs(code);
-    expect(code).toContain('const trainRows = __hasSplit ? hubData.filter((r) => String(r.split) === "train") : hubData;');
-    expect(code).toContain('const valRows = __hasSplit ? hubData.filter((r) => String(r.split) === "val") : [];');
+    expect(code).toContain('let trainRows = __hasSplit ? hubData.filter((r) => String(r.split) === "train") : hubData;');
+    expect(code).toContain('let valRows = __hasSplit ? hubData.filter((r) => String(r.split) === "val") : [];');
     expect(code).toContain('const testRows = __hasSplit ? hubData.filter((r) => String(r.split) === "test") : [];');
     expect(code).toContain("if (testRows.length) {");
     expect(code).toContain("await model.evaluate(testXs, testYs)");

@@ -1002,6 +1002,119 @@ describe("lib/dataHub/store/datasetStore.ts", () => {
     });
   });
 
+  describe("promoteVersion tells the rest of the app", () => {
+    it("sends a project-change notice, so dashboards, PrepFlow and Model Builder re-read the rows (before, they kept showing the old version)", async () => {
+      const { projectStore, useDatasetStore } = await freshStores();
+      await projectStore.initProjectStore();
+      projectStore.setActiveProjectId("proj-1");
+      await useDatasetStore.getState().load("proj-1");
+      const dataset = await useDatasetStore.getState().addDataset({ name: "D", kind: "tabular", origin: "data_hub" });
+      await useDatasetStore.getState().addVersion(dataset.id, { createdBy: "manual", assets: [], primaryAssetPath: null, stats: { fileCount: 0, totalBytes: 0, rowCount: null, columnCount: null } });
+      const history = await useDatasetStore.getState().loadVersionHistory(dataset.id);
+      const v1 = history.find((v) => v.versionNumber === 1)!;
+
+      let notices = 0;
+      const unsubscribe = projectStore.subscribeProject(() => {
+        notices++;
+      });
+      await useDatasetStore.getState().promoteVersion(dataset.id, v1);
+      unsubscribe();
+      expect(notices).toBeGreaterThan(0);
+    });
+  });
+
+  describe("restoreVersionAsNew", () => {
+    const file = (name: string, hash: string) => ({ treeId: "", path: name, parentPath: "", name, nameLower: name, kind: "file" as const, role: "primary" as const, formatId: "csv", blob: { hash, size: 10 }, addedAt: 0 });
+    const stats = (rows: number) => ({ fileCount: 1, totalBytes: 10, rowCount: rows, columnCount: 2 });
+
+    async function seed() {
+      const { projectStore, useDatasetStore } = await freshStores();
+      await projectStore.initProjectStore();
+      projectStore.setActiveProjectId("proj-1");
+      await useDatasetStore.getState().load("proj-1");
+      const dataset = await useDatasetStore.getState().addDataset({ name: "D", kind: "tabular", origin: "data_hub" });
+      const v2 = await useDatasetStore.getState().addVersion(dataset.id, {
+        createdBy: "import",
+        assets: [file("data.csv", "hash-a")],
+        primaryAssetPath: "data.csv",
+        stats: stats(100),
+        columnFormats: { rate: { kind: "percentage", percentageAlreadyScaled: true } },
+        carryOver: { kaggleRef: { ownerSlug: "o", datasetSlug: "d", importedAt: 1 } },
+      });
+      const v3 = await useDatasetStore.getState().addVersion(dataset.id, { createdBy: "transform", assets: [file("data.csv", "hash-b")], primaryAssetPath: "data.csv", stats: stats(80) });
+      return { projectStore, useDatasetStore, dataset, v2, v3 };
+    }
+
+    it("makes a NEW current version with the old version's files, instead of moving the pointer back", async () => {
+      const { useDatasetStore, dataset, v2, v3 } = await seed();
+      const before = useDatasetStore.getState().datasets[dataset.id].versionCount;
+
+      const restored = await useDatasetStore.getState().restoreVersionAsNew(dataset.id, v2);
+
+      expect(restored.versionNumber).toBe(before + 1);
+      expect(restored.id).not.toBe(v2.id);
+      expect(restored.treeId).toBe(v2.treeId); // the same file tree: nothing copied
+      expect(restored.stats).toEqual(v2.stats);
+      expect(restored.primaryAssetPath).toBe("data.csv");
+      expect(restored.label).toBe("restored from v2");
+      expect(restored.restoredFromVersionId).toBe(v2.id);
+      expect(restored.parentVersionId).toBe(v3.id); // what it replaced
+      expect(restored.createdBy).toBe("manual");
+      const state = useDatasetStore.getState();
+      expect(state.datasets[dataset.id].currentVersionId).toBe(restored.id);
+      expect(state.datasets[dataset.id].versionCount).toBe(before + 1);
+    });
+
+    it("keeps every earlier version, and the newest one is the current one", async () => {
+      const { useDatasetStore, dataset, v2, v3 } = await seed();
+      await useDatasetStore.getState().restoreVersionAsNew(dataset.id, v2);
+      const history = await useDatasetStore.getState().loadVersionHistory(dataset.id);
+      expect(history.map((v) => v.versionNumber)).toEqual([4, 3, 2, 1]);
+      expect(history.find((v) => v.id === v3.id)).toBeDefined();
+      expect(useDatasetStore.getState().datasets[dataset.id].currentVersionId).toBe(history[0].id);
+    });
+
+    it("carries the display formats and where the content came from", async () => {
+      const { useDatasetStore, dataset, v2 } = await seed();
+      const restored = await useDatasetStore.getState().restoreVersionAsNew(dataset.id, v2);
+      expect(restored.columnFormats).toEqual(v2.columnFormats);
+      expect(restored.kaggleRef).toEqual(v2.kaggleRef);
+    });
+
+    it("sends a project-change notice and records that the old version is where the content came from", async () => {
+      const { projectStore, useDatasetStore, dataset, v2 } = await seed();
+      let notices = 0;
+      const unsubscribe = projectStore.subscribeProject(() => {
+        notices++;
+      });
+      const restored = await useDatasetStore.getState().restoreVersionAsNew(dataset.id, v2);
+      unsubscribe();
+      expect(notices).toBeGreaterThan(0);
+      expect(projectStore.getAsset(restored.id, "proj-1")?.inputs).toContain(v2.id);
+    });
+
+    it("throws for a version of another dataset", async () => {
+      const { useDatasetStore, dataset } = await seed();
+      const other = await useDatasetStore.getState().addDataset({ name: "Other", kind: "tabular", origin: "data_hub" });
+      const otherHistory = await useDatasetStore.getState().loadVersionHistory(other.id);
+      await expect(useDatasetStore.getState().restoreVersionAsNew(dataset.id, otherHistory[0])).rejects.toThrow(/different dataset/);
+    });
+
+    it("survives a reload", async () => {
+      const { projectStore, useDatasetStore, dataset, v2 } = await seed();
+      const restored = await useDatasetStore.getState().restoreVersionAsNew(dataset.id, v2);
+      await projectStore.flushPendingProjectWrites();
+      vi.resetModules();
+      const reloadedProjectStore = await import("../../../lib/project-store");
+      await reloadedProjectStore.initProjectStore();
+      reloadedProjectStore.setActiveProjectId("proj-1");
+      const { useDatasetStore: reloaded } = await import("../../../lib/dataHub/store/datasetStore");
+      await reloaded.getState().load("proj-1");
+      expect(reloaded.getState().datasets[dataset.id].currentVersionId).toBe(restored.id);
+      expect(reloaded.getState().versions[restored.id].restoredFromVersionId).toBe(v2.id);
+    });
+  });
+
   describe("setPinnedVersion", () => {
     it("stores a real pin, absent by default", async () => {
       const { projectStore, useDatasetStore } = await freshStores();
