@@ -24,18 +24,18 @@ import { Chips, EndpointCard, MetricsCard, PipelineCard, SpecCard, trainingReado
 const TRAIN_INDEX = 4;
 const TRAINING_MS = 4200;
 
-const H2 = "mb-5 font-display text-[length:clamp(34px,min(4.6vw,7.2vh),58px)] font-bold leading-[1.04] tracking-[-0.022em]";
+const H2 = "landing-heading mb-5 font-display text-[length:clamp(34px,min(4.6vw,7.2vh),58px)] font-bold leading-[1.04] tracking-[-0.022em]";
 const EYEBROW = "mb-3.5 font-display text-[12.5px] font-semibold uppercase tracking-[0.15em] text-accent-text";
-const COPY = "mb-[26px] max-w-[27rem] text-[16.5px] leading-[1.6] text-muted-foreground";
-const LEDE = "mb-8 max-w-[30rem] text-[length:clamp(16px,1.5vw,18.5px)] leading-[1.58] text-muted-foreground";
+const COPY = "landing-description mb-[26px] max-w-[27rem] text-[16.5px] leading-[1.6] text-muted-foreground";
+const LEDE = "landing-description mb-8 max-w-[30rem] text-[length:clamp(16px,1.5vw,18.5px)] leading-[1.58] text-muted-foreground";
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
 const BTN_PRIMARY = cn(
-  "landing-brand group inline-flex items-center gap-2 rounded-[11px] px-[22px] py-[13px] text-[15px] font-semibold text-primary-foreground",
+  "landing-action landing-brand group inline-flex items-center gap-2 rounded-[11px] px-[22px] py-[13px] text-[15px] font-semibold text-primary-foreground",
   "shadow-[0_8px_26px_hsl(var(--primary)/0.32)] transition-[transform,box-shadow] duration-200 hover:-translate-y-px hover:shadow-[0_14px_34px_hsl(var(--primary)/0.42)]",
   FOCUS,
 );
 const BTN_GHOST = cn(
-  "inline-flex items-center gap-2 rounded-[11px] border border-border bg-foreground/[0.04] px-[22px] py-[13px] text-[15px] font-semibold text-foreground backdrop-blur-[8px] transition-colors hover:bg-foreground/[0.08]",
+  "landing-action inline-flex items-center gap-2 rounded-[11px] border border-border bg-foreground/[0.04] px-[22px] py-[13px] text-[15px] font-semibold text-foreground backdrop-blur-[8px] transition-colors hover:bg-foreground/[0.08]",
   FOCUS,
 );
 const BTN_LG = "rounded-[13px] px-7 py-4 text-base";
@@ -61,7 +61,7 @@ const CHAPTERS: Chapter[] = [
         <p className="mb-6 inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/10 px-3.5 py-1.5 text-[13px] font-medium text-primary">
           <span className="landing-brand h-1.5 w-1.5 rounded-full" /> Introducing DLWAY
         </p>
-        <h1 className="mb-[22px] font-display text-[length:clamp(42px,min(6.2vw,9vh),78px)] font-bold leading-[1.04] tracking-[-0.022em]">
+        <h1 className="landing-title mb-[22px] font-display text-[length:clamp(42px,min(6.2vw,9vh),78px)] font-bold leading-[1.04] tracking-[-0.022em]">
           Deep learning,
           <br />
           <em className="landing-brand-text not-italic">your way.</em>
@@ -468,7 +468,7 @@ export function ForwardPassLanding({ crawler = false }: { crawler?: boolean }) {
                   low and the scene frames each subject above it (sceneFraming.ts). */}
               <div
                 className={cn(
-                  "container relative mx-auto flex h-full px-6 pb-[12vh] md:landscape:pb-0 motion-reduce:h-auto crawler:h-auto motion-reduce:items-start crawler:items-start motion-reduce:pb-0 crawler:pb-0",
+                  "landing-chapter-layout container relative mx-auto flex h-full px-6 pb-[12vh] md:landscape:pb-0 motion-reduce:h-auto crawler:h-auto motion-reduce:items-start crawler:items-start motion-reduce:pb-0 crawler:pb-0",
                   chapter.side === "right" && "md:landscape:justify-end motion-reduce:justify-start crawler:justify-start",
                 )}
               >

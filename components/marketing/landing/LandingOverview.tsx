@@ -86,7 +86,7 @@ export function LandingOverview() {
           </div>
           <dl className="grid grid-cols-2 gap-px self-start overflow-hidden rounded-2xl border border-border bg-border">
             {FACTS.map((fact) => (
-              <div key={fact.label} className="flex flex-col-reverse gap-2 bg-card p-6">
+              <div key={fact.label} className="flex flex-col-reverse gap-2 bg-card p-4 min-[380px]:p-6">
                 <dt className="text-sm leading-snug text-muted-foreground">{fact.label}</dt>
                 <dd className="landing-brand-text font-display text-4xl font-bold tracking-tight md:text-5xl">{fact.value}</dd>
               </div>
