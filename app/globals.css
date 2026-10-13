@@ -485,22 +485,20 @@
     background: hsl(240 8% 97% / 0.04);
   }
 
-  /* A feathered wash of page background behind each chapter's copy, so the nodes the camera flies
-     past read as behind the words rather than across them. The scene frames each chapter's
-     subject clear of the copy (sceneFraming.ts); this is for everything else. Stronger where the
-     copy sits under the scene instead of beside it, as it then covers most of the screen. */
+  /* An opaque, feathered wash behind the copy keeps the original scene visible around it
+     while passing nodes and edges stay behind readable text. */
   .landing-copy {
     position: relative;
   }
 
   .landing-copy::before {
-    --feather: 40px;
+    --feather: 48px;
     content: "";
     position: absolute;
-    inset: -24px -32px;
+    inset: -48px -64px;
     z-index: -1;
     pointer-events: none;
-    background: hsl(var(--background) / 0.62);
+    background: hsl(var(--background));
     -webkit-mask-image:
       linear-gradient(to right, transparent, #000 var(--feather), #000 calc(100% - var(--feather)), transparent),
       linear-gradient(to bottom, transparent, #000 var(--feather), #000 calc(100% - var(--feather)), transparent);
@@ -511,11 +509,6 @@
     mask-composite: intersect;
   }
 
-  @media (min-width: 768px) and (orientation: landscape) {
-    .landing-copy::before {
-      background: hsl(var(--background) / 0.45);
-    }
-  }
 }
 
 /* Firefox blurs a backdrop again every time what is behind it changes, and behind the landing
