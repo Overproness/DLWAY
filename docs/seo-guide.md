@@ -25,7 +25,7 @@ Contents
 
 In this order. Each step is explained further down.
 
-1. **Check the domain setup in Vercel.** Project, Settings, Domains. `dlway.org` should be the primary domain, and `www.dlway.org` should be set to **redirect** to it (308), not to serve the site as well. Your Google AI Overview screenshot cites `www.dlway.org`, so Google already knows the `www` address, and that is the most likely source of two of your three Search Console messages. See [section 5](#5-your-three-pages-messages-explained).
+1. **Pick one address and make everything agree** ([section 5](#one-address-for-the-whole-site)). Today `dlway.org` redirects to `www.dlway.org`, but the site's canonical tags, sitemap, structured data and Google's listing all say `dlway.org`. Those signals disagree, which is the likely source of two of your three Search Console messages. Make `dlway.org` the primary address, `www.dlway.org` a redirect to it, and `dlway.vercel.app` a redirect too (or remove it).
 2. **Create a Domain property in Search Console** if you have only a URL-prefix property ([section 3](#3-search-console-setting-it-up)). It covers `http`, `https`, `www` and the bare domain in one place, which is what you need to see where the odd URLs come from.
 3. **Open each message under Indexing, Pages, click it, and read the example URLs** ([section 5](#5-your-three-pages-messages-explained)). The two redirect and canonical messages are almost certainly harmless. Write down the URLs, because they tell you which of the causes below applies.
 4. **Submit the sitemap** if you have not: `https://dlway.org/sitemap.xml` ([section 3](#3-search-console-setting-it-up)).
@@ -161,7 +161,7 @@ You have these three. Two of them are normal; one needs patience and better page
 **What the two URLs probably are.** Open the message and read them. For this site the likely candidates are:
 
 - `http://dlway.org/` or `http://www.dlway.org/` (redirected to `https`).
-- `https://www.dlway.org/` (redirected to `https://dlway.org/`, if Vercel is set up to do that).
+- `https://dlway.org/`, which currently redirects to `https://www.dlway.org/` (see [One address for the whole site](#one-address-for-the-whole-site)).
 - `https://dlway.org/studio`. The Studio is behind sign-in, so the site sends signed-out visitors to `/login`. Every "Open Studio" button on the site links to it, so Google finds it.
 - A path with a trailing slash such as `/docs/`, which the site sends to `/docs`.
 
@@ -171,11 +171,54 @@ You have these three. Two of them are normal; one needs patience and better page
 
 **What it means.** The page says, with a `<link rel="canonical">`, "the real version of me is another URL". Google agreed, indexed the other one, and put this one here. This is how duplicates are meant to be handled, so it is also not an error.
 
-**What the URL probably is.** Almost certainly `https://www.dlway.org/`, or a version of a page with a tracking parameter on the end (`/?utm_source=linkedin`). Both serve the page and point at the clean `https://dlway.org/…` address as the canonical. I crawled all 70 URLs in the sitemap and every one returns 200 with a canonical that points at itself, so the site's own pages are not competing with each other.
+**What the URL probably is.** Most likely a `www.dlway.org` page (whose canonical tag points at `dlway.org`, which then redirects back to `www`), a `dlway.vercel.app` page, or a version of a page with a tracking parameter on the end (`/?utm_source=linkedin`). Each of these serves the page and point at the clean `https://dlway.org/…` address as the canonical. I crawled all 70 URLs in the sitemap and every one returns 200 with a canonical that points at itself, so the site's own pages are not competing with each other.
 
 **What to do.** Nothing, **unless** the URL listed is a page you wanted indexed in its own right. Then it needs its own canonical and its own distinct content.
 
-If the URL is the `www` one, the clean fix is in Vercel (Domains), not in the code: make `www.dlway.org` a **redirect** to `dlway.org`. Then it moves from this message to the redirect one, and Google consolidates everything on one address. (Why not in code: if Vercel were already set to send the bare domain to `www`, a redirect in the code would send visitors round in a circle and take the site down. The domain setting is the safe place.)
+If the URL is the `www` one, or a `dlway.vercel.app` one, the fix is in Vercel and the environment settings, not in the page code: see [One address for the whole site](#one-address-for-the-whole-site) below.
+
+### One address for the whole site
+
+A site must answer on **one** address. Every other address should redirect to it with a permanent redirect (308 or 301). Which one you pick matters much less than every signal agreeing with it.
+
+**What was wrong.** `dlway.org` redirected to `www.dlway.org` (you confirmed this with `curl`), while the site itself tells Google the opposite: its canonical tags, `sitemap.xml`, structured data and social cards are built from `NEXT_PUBLIC_APP_URL`, and fall back to `https://dlway.org`. So Google was told "the real page is `dlway.org/...`" by pages on `www`, and then sent from `dlway.org` to `www`. That produces exactly your two messages, "Page with redirect" and "Alternate page with proper canonical tag". Your AI Overview screenshot citing `www.dlway.org` while your search result shows `dlway.org` is the same split.
+
+**Which address to pick: `dlway.org` (no `www`).** It is what the code defaults to, what your email addresses and brand use, and what Google already shows. `www` is also fine, and the whole guide works with it if you swap the names; the only reason to choose it is to avoid the checklist below.
+
+**Steps, in this order.** Do them in one sitting so sign-in is never half-switched.
+
+1. **Sign-in settings first.** The app builds its sign-in return addresses from `NEXT_PUBLIC_APP_URL`, so the places that list allowed addresses must know the new one before you switch:
+   - **GitHub:** Settings, Developer settings, OAuth Apps, your app: set the Authorization callback URL to `https://dlway.org/api/auth/callback/github`. (GitHub accepts one per app, so change it at the moment you switch.)
+   - **Firebase / Google sign-in:** Firebase console, Authentication, Settings, Authorized domains: add `dlway.org` (keep `www.dlway.org` listed).
+   - Anything else that holds your address: Stripe (billing is switched off), email provider links, the LinkedIn and GitHub profile website fields.
+2. **Environment variable.** Vercel, Project, Settings, Environment Variables: set `NEXT_PUBLIC_APP_URL` to `https://dlway.org` for **Production**. It is baked in at build time, so **redeploy** afterwards.
+3. **Domains.** Vercel, Project, Settings, Domains:
+   - `dlway.org`: set as the primary domain, with no redirect on it.
+   - `www.dlway.org`: Edit, **Redirect to Another Domain**, `dlway.org`, **308 Permanent**.
+4. **Check it** (Windows `cmd`; the first line of each answer is what matters):
+
+   ```
+   curl -sI https://dlway.org            (200 OK)
+   curl -sI https://www.dlway.org        (308, Location: https://dlway.org/)
+   curl -sI http://dlway.org             (308 to https)
+   curl -s https://dlway.org/sitemap.xml (every <loc> starts https://dlway.org/)
+   curl -s https://dlway.org             (search the output for: rel="canonical" href="https://dlway.org")
+   ```
+5. **Search Console:** open the Domain property, resubmit the sitemap, and request indexing for the home page. The old `www` addresses will show up under "Page with redirect" for a while, which is now correct and needs no action.
+
+**What switching costs.** Visitors who are signed in at `www.dlway.org` will be signed out once, because the sign-in cookie belongs to that exact address. **Projects saved "in this browser" are stored per address**, so a project saved while using `www.dlway.org` is not visible at `dlway.org`. Anyone with work they care about (you included) should use the Studio's save-to-folder option first. While the site is this new, that is a small cost; it only grows with time, which is a reason to do it now.
+
+**Do not** try to solve this with a redirect in the page code. The domain setting in Vercel is the one place that can be changed without a deploy, and it is faster than the application.
+
+### What to do with `dlway.vercel.app`
+
+That is Vercel's free address for the project. It serves the same site, so Google can find it and treat it as a copy (another likely source of "Alternate page with proper canonical tag"; the canonical tags point at your real address, which is the correct way for a copy to behave).
+
+**Do not just delete it as a first move; make it redirect.** In Vercel, Domains, open `dlway.vercel.app`: if Edit offers **Redirect to Another Domain**, send it to `dlway.org` with a 308. That passes anything that already points at it to the real address. If Vercel only offers **Remove**, removing it is fine: the site lives on your own domain, and every deployment keeps its own preview address regardless.
+
+Before you remove or redirect it, check that nothing you depend on uses it: an OAuth app's callback list, Firebase's authorized domains, a monitor, a link you have shared, or a Search Console property. Then check in Search Console (Domain property, Pages) whether any `dlway.vercel.app` URL appears. If none do, there is nothing more to do. If some show as "Alternate page with proper canonical tag", they will drop out by themselves within weeks after the redirect. Do not use the Removals tool for them.
+
+If you would like the code to enforce it as well, a small addition can tell search engines not to index any request that arrives on a `*.vercel.app` host. It would never apply to your own domain.
 
 ### "Crawled, currently not indexed" (20 pages)
 
@@ -460,7 +503,7 @@ If you prefer lab scores to show what a real visitor sees, remove `"chrome-light
 
 ### Yours to do
 
-- [ ] Vercel, Domains: make `www.dlway.org` redirect to `dlway.org` (or whichever you chose as primary, and then keep the site's `NEXT_PUBLIC_APP_URL` set to that address).
+- [ ] Make `dlway.org` the primary address, redirect `www.dlway.org` and `dlway.vercel.app` to it, and set `NEXT_PUBLIC_APP_URL=https://dlway.org` ([section 5](#one-address-for-the-whole-site)).
 - [ ] Search Console: add the Domain property, submit the sitemap, read the example URLs under each Pages message.
 - [ ] Add the LinkedIn and GitHub addresses to `SOCIAL_PROFILES` in `lib/site.ts`.
 - [ ] Rewrite the privacy page's contact block (`app/privacy/page.tsx`).
