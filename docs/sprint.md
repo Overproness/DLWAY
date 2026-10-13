@@ -1,4 +1,4 @@
-# DLWΛY Sprint Tracker
+# DLWAY Sprint Tracker
 
 Live sprint status for both products. See [`backlog.md`](backlog.md) for the full product backlog and epic list this pulls from. Sprints are 2 weeks; the cadence below is reconstructed from real commit history (`git log`) up through the rebrand to DLWAY, then tracked directly from this sprint onward.
 
@@ -48,7 +48,7 @@ Live database connection management + AES-256-GCM encryption, preprocessing modu
 **Velocity:** 34 points.
 
 ### Sprint 1 (2026-06-12 → 2026-06-25) — "Rebrand & Platform Migration"
-Rebrand from "AI Studio" to DLWΛY across the app; migration from Vite/React Router to Next.js 16; CI/CD pipeline (`vercel-deploy.yml`); JWT auth, signup/signin, GitHub + Google OAuth; command-palette quick-open.
+Rebrand from "AI Studio" to DLWAY across the app; migration from Vite/React Router to Next.js 16; CI/CD pipeline (`vercel-deploy.yml`); JWT auth, signup/signin, GitHub + Google OAuth; command-palette quick-open.
 **Velocity:** 22 points.
 
 ### Sprint 0 (2026-02-13 → 2026-02-22) — "Studio MVP Bootstrap" *(pre-rebrand prototype, informal)*

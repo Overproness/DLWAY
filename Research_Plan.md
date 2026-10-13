@@ -1,8 +1,8 @@
-# E13 — Research papers to runnable DLWΛY projects
+# E13 — Research papers to runnable DLWAY projects
 
 Implementation plan for epic #25. Prepared against this repository on 27 September 2026; expanded on 28 September 2026 with the detailed implementation and acceptance plans for issues #26 and #27.
 
-**Deliverable:** let a researcher add one or several PDFs and/or arXiv references, review an evidence-linked reproduction specification, and generate an ordinary DLWΛY project containing editable model code, explicit configuration, data preparation, training, evaluation, and result plots.
+**Deliverable:** let a researcher add one or several PDFs and/or arXiv references, review an evidence-linked reproduction specification, and generate an ordinary DLWAY project containing editable model code, explicit configuration, data preparation, training, evaluation, and result plots.
 
 **Implementation status:** this document is a proposal grounded in the current code. New files, APIs, types, limits, and commands below describe work to implement; they are not features already delivered. Repository findings are distinguished from proposed changes.
 
@@ -32,7 +32,7 @@ The product brief is [DLWAY_Description.md](DLWAY_Description.md). Use the actua
 3. Assign paper roles and choose the experiment to reproduce.
 4. Use the existing **Settings → Copilot Provider** connection to extract a structured specification. Research inherits that connection by default.
 5. Review architecture, data requirements, hyperparameters, evaluation protocol, citations, defaults, and unresolved conflicts.
-6. Choose a compatible runtime and bind a dataset through DLWΛY. A small smoke-test dataset is available for supported tasks.
+6. Choose a compatible runtime and bind a dataset through DLWAY. A small smoke-test dataset is available for supported tasks.
 7. Generate an editable project, inspect its file changes, and run validation.
 8. Train and evaluate through Studio or export the folder and run its documented commands.
 9. Open result plots and compare supported measurements with the paper's reported measurements.
@@ -522,7 +522,7 @@ An accepted `ResearchSpec` must be exportable without provider secrets, must ret
 
 ### 8.1 Meaning of “Copilot provider”
 
-Use DLWΛY's existing Copilot provider configuration as the default AI connection. It is not a requirement to integrate a GitHub Copilot subscription or reuse GitHub login credentials. Keep model provider authentication separate from source-control authentication.
+Use DLWAY's existing Copilot provider configuration as the default AI connection. It is not a requirement to integrate a GitHub Copilot subscription or reuse GitHub login credentials. Keep model provider authentication separate from source-control authentication.
 
 Research should work with one configured provider; a second model for code or vision is optional. Do not require one vendor for ingestion and another for generation.
 
@@ -634,9 +634,9 @@ No silent cross-provider failover: it changes data recipients and potentially pr
 
 ### 8.8 Local models and network topology
 
-A hosted DLWΛY backend calling `localhost` reaches that backend, not the researcher's laptop. Local model support must explicitly select one of:
+A hosted DLWAY backend calling `localhost` reaches that backend, not the researcher's laptop. Local model support must explicitly select one of:
 
-1. Self-hosted DLWΛY next to Ollama/another model service, using administrator-controlled allowlisted endpoints.
+1. Self-hosted DLWAY next to Ollama/another model service, using administrator-controlled allowlisted endpoints.
 2. A direct browser connection only when origin, transport security, browser private-network requirements, and CORS permit it; test this path and show prerequisites.
 3. A future desktop bridge.
 
@@ -876,7 +876,7 @@ Generate a comparison runner that schedules experiments within resource limits a
 
 Do not merge models merely because the user uploaded several papers. Primary-plus-supplement mode remains the default.
 
-### 10.9 Publish a normal DLWΛY project
+### 10.9 Publish a normal DLWAY project
 
 Create a shared publisher service rather than dispatching an unacknowledged event and assuming CodeEditor is mounted.
 
@@ -910,7 +910,7 @@ Create `lib/research/runtime/capabilities.ts` and `preflight.ts`. Compute compat
 | Browser TF.js | Supported small neural graphs | Worker/backend ready, op coverage, memory estimate, browser-visible data | Offer CPU/WebGL alternatives only when semantics stay valid |
 | Browser Pyodide | Tested Python/classical templates | Actual import/package availability, WASM memory, data mount | Reject native-only packages clearly |
 | Attached Jupyter | Native PyTorch/TensorFlow/scikit-learn | Reachable kernel, writable working directory, package versions, device, data paths, artifact transfer | Disconnection does not switch a native run to browser Python |
-| Exported native folder | User-controlled Python environment | Documented install plus runtime checks in generated code | Remains editable/runnable without DLWΛY |
+| Exported native folder | User-controlled Python environment | Documented install plus runtime checks in generated code | Remains editable/runnable without DLWAY |
 | Future Tauri runtime | Native local execution | Future adapter implementing the same contract | Not a dependency for this web release |
 
 Do not auto-install dependencies into an existing Jupyter environment without the existing explicit installation/trust action. Show exact packages and target kernel. Prefer a compatible prepared environment; report incompatible versions rather than silently upgrading a researcher's environment.
@@ -1391,7 +1391,7 @@ For each supported family/framework, compile a checked-in gold spec into a tempo
 8. Verify preprocessing fits on training data only using an intentionally shifted held-out split.
 9. Fail cleanly for missing data, wrong tensor shape, nonfinite inputs, incompatible class labels, unsupported dependency, and insufficient runtime.
 10. Run a segmented training fixture and compare with an equivalent uninterrupted run under the same deterministic conditions; document tolerances/nondeterminism.
-11. Import the generated project back into DLWΛY and verify its files, graph when supported, assets, metrics, and provenance remain editable.
+11. Import the generated project back into DLWAY and verify its files, graph when supported, assets, metrics, and provenance remain editable.
 
 CPU checks are mandatory in PR CI. GPU/device-specific checks can be a scheduled or release gate on available hardware; unsupported GPU claims must remain disabled. Do not make a live LLM part of the deterministic compiler test oracle.
 
@@ -1495,7 +1495,7 @@ The release checklist is:
 - [ ] Defaults and overrides are visible, editable, versioned, and honored at execution time.
 - [ ] #26 passes §20.9: every effective field is represented, correctly sourced, and connected to real config/code and run behavior.
 - [ ] Execution success is supported by real validation artifacts; published-result reproduction is a separate claim.
-- [ ] Generated assets behave as a normal editable DLWΛY project and survive reload/export/import.
+- [ ] Generated assets behave as a normal editable DLWAY project and survive reload/export/import.
 - [ ] Result figures are based on real metrics and properly attributed paper values.
 - [ ] #27 passes §21.10: supported detected paper figures appear automatically after training/evaluation and remain editable/regenerable as ordinary BI charts.
 - [ ] No regressions in existing Copilot, Data Hub PDF import, Model Builder, Dashboard, or Jupyter flows.
@@ -1506,7 +1506,7 @@ The release checklist is:
 
 Repository source is the authority for current integration points. Provider documents were consulted on 27 September 2026 to establish API boundaries, not to fix a permanent list of model names or prices. Recheck the selected SDK/API versions when implementation begins.
 
-The plan intentionally reuses DLWΛY's project assets, Settings, jobs, Data Hub, Model Builder, runtime routing, and Dashboard. The central new contract is the versioned evidence-linked `ResearchSpec`: it makes ingestion independently useful, generation testable without live AI, and every generated decision inspectable after the original provider connection is gone.
+The plan intentionally reuses DLWAY's project assets, Settings, jobs, Data Hub, Model Builder, runtime routing, and Dashboard. The central new contract is the versioned evidence-linked `ResearchSpec`: it makes ingestion independently useful, generation testable without live AI, and every generated decision inspectable after the original provider connection is gone.
 
 ## 20. Issue #26 — Editable configuration and defaults
 

@@ -3,10 +3,11 @@
 import { useState } from "react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
-import { Mail, Clock, MessageSquare, Github, Twitter } from "lucide-react";
+import { Mail, Clock, MessageSquare } from "lucide-react";
 import { toast } from "sonner";
 import Link from "next/link";
-import { CONTACT_EMAIL, SUPPORT_EMAIL } from "@/lib/site";
+import { SocialLinks } from "@/components/layout/SocialLinks";
+import { CONTACT_EMAIL, SOCIAL_PROFILES, SUPPORT_EMAIL } from "@/lib/site";
 
 const subjects = ["General", "Support", "Partnership", "Press", "Bug Report"];
 
@@ -160,17 +161,16 @@ export default function Contact() {
                   </div>
                 </div>
               </div>
-              <div className="border border-border rounded-xl p-5">
-                <p className="text-xs font-semibold mb-3">Follow Us</p>
-                <div className="flex gap-3">
-                  <a href="https://twitter.com" target="_blank" rel="noreferrer" aria-label="Twitter" className="h-8 w-8 rounded-lg border border-border flex items-center justify-center hover:border-primary hover:text-primary text-muted-foreground transition-colors">
-                    <Twitter className="h-3.5 w-3.5" aria-hidden="true" />
-                  </a>
-                  <a href="https://github.com" target="_blank" rel="noreferrer" aria-label="GitHub" className="h-8 w-8 rounded-lg border border-border flex items-center justify-center hover:border-primary hover:text-primary text-muted-foreground transition-colors">
-                    <Github className="h-3.5 w-3.5" aria-hidden="true" />
-                  </a>
+              {SOCIAL_PROFILES.length > 0 && (
+                <div className="border border-border rounded-xl p-5">
+                  <p className="text-xs font-semibold mb-3">Follow Us</p>
+                  <SocialLinks
+                    className="gap-3"
+                    linkClassName="h-8 w-8 rounded-lg border border-border flex items-center justify-center hover:border-primary hover:text-primary text-muted-foreground transition-colors"
+                    iconClassName="h-3.5 w-3.5"
+                  />
                 </div>
-              </div>
+              )}
             </div>
           </div>
         </div>

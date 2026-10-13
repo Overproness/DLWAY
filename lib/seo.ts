@@ -3,7 +3,7 @@
 // set once in the root layout would be inherited by every page and point them all at the home page.
 
 import type { Metadata } from "next";
-import { CONTACT_EMAIL, SITE_DESCRIPTION, SITE_NAME, SITE_NAME_PLAIN, SITE_TAGLINE, SOCIAL_IMAGE, absoluteUrl, siteUrl } from "@/lib/site";
+import { CONTACT_EMAIL, SITE_DESCRIPTION, SITE_NAME, SITE_TAGLINE, SOCIAL_IMAGE, SOCIAL_PROFILES, absoluteUrl, siteUrl } from "@/lib/site";
 
 interface PageMetadataInput {
   /** Without the site name; the root layout's template appends it. */
@@ -33,7 +33,7 @@ export function pageMetadata({
   keywords,
   noindex = false,
 }: PageMetadataInput): Metadata {
-  const socialTitle = absoluteTitle ? title : `${title} | ${SITE_NAME_PLAIN}`;
+  const socialTitle = absoluteTitle ? title : `${title} | ${SITE_NAME}`;
   return {
     title: absoluteTitle ? { absolute: title } : title,
     description,
@@ -42,7 +42,7 @@ export function pageMetadata({
     openGraph: {
       type,
       url: path,
-      siteName: SITE_NAME_PLAIN,
+      siteName: SITE_NAME,
       locale: "en_US",
       title: socialTitle,
       description,
@@ -69,19 +69,22 @@ export function siteGraph() {
       {
         "@type": "Organization",
         "@id": ORGANIZATION_ID(),
-        name: SITE_NAME_PLAIN,
-        alternateName: [SITE_NAME, SITE_TAGLINE],
+        name: SITE_NAME,
+        alternateName: SITE_TAGLINE,
+        slogan: SITE_TAGLINE,
         url: siteUrl(),
         logo: absoluteUrl("/icon.svg"),
         email: CONTACT_EMAIL,
         description: SITE_DESCRIPTION,
+        // The organisation's profiles elsewhere (lib/site.ts): how a search engine ties them to this site.
+        ...(SOCIAL_PROFILES.length > 0 ? { sameAs: SOCIAL_PROFILES.map((profile) => profile.href) } : {}),
       },
       {
         "@type": "WebSite",
         "@id": WEBSITE_ID(),
         url: siteUrl(),
-        name: SITE_NAME_PLAIN,
-        alternateName: SITE_NAME,
+        name: SITE_NAME,
+        alternateName: "dlway.org",
         description: SITE_DESCRIPTION,
         inLanguage: "en",
         publisher: { "@id": ORGANIZATION_ID() },
@@ -96,8 +99,7 @@ export function softwareApplication(features: string[]) {
     "@context": "https://schema.org",
     "@type": "WebApplication",
     "@id": `${siteUrl()}/#app`,
-    name: `${SITE_NAME_PLAIN} Studio`,
-    alternateName: SITE_NAME,
+    name: `${SITE_NAME} Studio`,
     url: absoluteUrl("/studio"),
     description: SITE_DESCRIPTION,
     applicationCategory: "DeveloperApplication",
