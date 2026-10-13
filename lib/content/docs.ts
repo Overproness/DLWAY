@@ -186,6 +186,20 @@ Choose a dataset and a runtime in the header and press **Train**. If the graph h
 ## What a run keeps
 Every model a run trains is kept, in the project folder when one is open and in this browser when none is, and the run records the model graph and dataset it came from. When a run ends, the top of the **Run** tab says what was kept and where, with three ways on: **Fine-tune** opens Fine-Tune with the model chosen, **Deploy** opens Deployment with it chosen, and the pipeline button adds it to a pipeline. From Fine-Tune or Deployment, **Open its design** brings back the graph the model was trained from.
 
+## Several models in one project
+The model name beside the title lists every model in the project. Each keeps its own layers and settings. **New model** starts an empty one, the copy button beside a model makes a copy, and the bin deletes it (models and runs already made from it stay). What is on the canvas is saved to the model you leave, in the project it belongs to, before the next one opens, so switching never loses an edit. Models cannot be switched while one of them is training.
+
+## Training on a version of a dataset
+Beside the dataset is a version button. By default a model trains on the dataset's current version. Pick another and it trains on exactly that version's rows, without changing the dataset or what the rest of the Studio reads. A model trained on any version other than the current one is saved as \`name-v2\` (the version's number), so it cannot replace the model trained on the current version in a project folder, or be mistaken for it in a model list. Every run records the version it read, and a version a run was trained on is kept when old versions are cleaned up.
+
+## Runs, and running several
+The **Runs** tab lists every run the project has kept, after a reload and after a visit to another project: the model, the dataset and version it read, its loss and accuracy by epoch, and how long it took. From a run you can fine-tune or deploy the model it made, open the model it came from, or **Restore the design it used**, which starts a new model from the layers and settings that run used, useful when the original has since been edited or deleted.
+
+A browser trains one model at a time. While a run is going, **Queue** adds another to the end: the model as drawn right now, on the dataset version chosen right now. Queued runs start one after another, and each is kept as an ordinary run. Three things to know:
+- The queue is not kept if you reload the page. Finished runs are.
+- A queued run starts only while its own project is open, and waits if you open another.
+- A run that has started keeps going if you open another project, and is saved in the project it started in.
+
 ## Transfer learning
 A layer that holds weights can be **frozen**: its **Trainable** setting is off, a lock shows on its card, and its weights stay exactly as they are while the model trains. In a layer's inspector, **Freeze everything above here** freezes it and every layer above it in one step. The parameter count then splits into trainable and frozen, and the memory estimate drops, because frozen weights have no gradient or optimizer state and nothing is learned through a frozen base.
 

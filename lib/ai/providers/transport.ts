@@ -1,4 +1,3 @@
-import { captureAIGeneration } from "@/lib/posthog-ai";
 import { safeFetch } from "@/lib/net/safe-fetch";
 import { allowPrivateHostsFor } from "@/lib/net/ssrf-guard";
 import { PROVIDERS, providerEndpoint } from "./registry";
@@ -7,12 +6,6 @@ import type { AIConnection, StructuredResult } from "../types";
 import { RESEARCH_LIMITS } from "@/lib/research/limits";
 import { BoundedSlots } from '@/lib/research/concurrency';
 const upstreamSlots = new BoundedSlots(RESEARCH_LIMITS.aiCalls);
-
-export interface AIObservabilityContext {
-  distinctId: string;
-  traceId: string;
-  sessionId: string | null;
-}
 
 export function structuredRequest(connection: AIConnection, system: string, input: string, schema: Record<string, unknown>) {
   const base = providerEndpoint(connection.provider, connection.baseUrl); const protocol = PROVIDERS[connection.provider].protocol;
@@ -46,10 +39,10 @@ export function parseStructuredJson(text: string): unknown {
   const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n```$/i.exec(trimmed);
   return JSON.parse(fenced ? fenced[1] : trimmed);
 }
-export async function generateStructured(connection: AIConnection, system: string, input: string, schema: Record<string, unknown>, signal?: AbortSignal, observability?: AIObservabilityContext): Promise<StructuredResult> {
-  return upstreamSlots.run(() => performStructured(connection, system, input, schema, signal, observability), signal);
+export async function generateStructured(connection: AIConnection, system: string, input: string, schema: Record<string, unknown>, signal?: AbortSignal): Promise<StructuredResult> {
+  return upstreamSlots.run(() => performStructured(connection, system, input, schema, signal), signal);
 }
-async function performStructured(connection: AIConnection, system: string, input: string, schema: Record<string, unknown>, signal?: AbortSignal, observability?: AIObservabilityContext): Promise<StructuredResult> {
+async function performStructured(connection: AIConnection, system: string, input: string, schema: Record<string, unknown>, signal?: AbortSignal): Promise<StructuredResult> {
   const started = Date.now(); const request = structuredRequest(connection, system, input, providerSchema(schema));
   const deadline = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(RESEARCH_LIMITS.deadlineMs)]);
   const response = await safeFetch(request.endpoint, { method: "POST", headers: request.headers, body: JSON.stringify(request.body), signal: deadline, maxBytes: RESEARCH_LIMITS.responseBytes, allowPrivate: allowPrivateHostsFor("AI_PROVIDER_ALLOW_PRIVATE_HOST") });
@@ -77,25 +70,6 @@ async function performStructured(connection: AIConnection, system: string, input
     text = json.choices?.[0]?.message?.content ?? ""; inputTokens = json.usage?.prompt_tokens ?? null; outputTokens = json.usage?.completion_tokens ?? null;
   }
   if (!text.trim()) throw new AIError("SCHEMA_INVALID", "Provider returned empty structured output.");
-  if (observability) {
-    await captureAIGeneration({
-      distinctId: observability.distinctId,
-      traceId: observability.traceId,
-      sessionId: observability.sessionId,
-      provider: connection.provider,
-      model: connection.model,
-      input: request.body,
-      output: [{ role: "assistant", content: text }],
-      inputTokens,
-      outputTokens,
-      latencyMs: Date.now() - started,
-      httpStatus: response.status,
-      baseUrl: providerEndpoint(connection.provider, connection.baseUrl),
-      requestUrl: request.endpoint,
-      stopReason: json.stop_reason ?? json.status ?? json.choices?.[0]?.finish_reason ?? null,
-      maxTokens: connection.maxTokens,
-    });
-  }
   try { return { data: parseStructuredJson(text), provider: connection.provider, model: connection.model, usage: { inputTokens, outputTokens, costUsd: null }, durationMs: Date.now() - started }; } catch { throw new AIError("SCHEMA_INVALID", "Provider returned invalid JSON. Return one complete JSON document with no prose."); }
 }
 export async function listProviderModels(connection: AIConnection, signal?: AbortSignal): Promise<string[]> {

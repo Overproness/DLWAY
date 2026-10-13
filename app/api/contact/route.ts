@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { sendContactMessage } from "@/lib/email";
 import { logger } from "@/lib/logger";
 import { rateLimit, clientIp } from "@/lib/rate-limit";
-import { captureServerEvent } from "@/lib/posthog-events";
 
 export async function POST(req: NextRequest) {
   try {
@@ -22,7 +21,6 @@ export async function POST(req: NextRequest) {
       subject: String(subject || "General").slice(0, 100),
       message: String(message).slice(0, 5000),
     });
-    await captureServerEvent({ event: "contact_message_submitted" });
 
     return NextResponse.json({ ok: true });
   } catch (err) {

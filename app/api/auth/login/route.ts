@@ -11,7 +11,6 @@ import { logger } from "@/lib/logger";
 import { generateEmailCode } from "@/lib/2fa";
 import { sendTwoFactorCode } from "@/lib/email";
 import { rateLimit, clientIp } from "@/lib/rate-limit";
-import { posthogLog } from "@/lib/posthog-logs";
 
 export async function POST(req: NextRequest) {
   const start = Date.now();
@@ -86,11 +85,6 @@ export async function POST(req: NextRequest) {
         await sendTwoFactorCode(user.email, code);
       }
 
-      posthogLog.info("Authentication requires two-factor verification", {
-        authentication_flow: "password",
-        two_factor_method: user.twoFactorMethod!,
-      });
-
       return NextResponse.json({
         requiresTwoFactor: true,
         twoFactorToken: challengeToken,
@@ -111,11 +105,6 @@ export async function POST(req: NextRequest) {
     });
 
     setRefreshCookie(res, refreshToken);
-
-    posthogLog.info("Authentication completed", {
-      authentication_flow: "password",
-      two_factor_required: false,
-    });
 
     logger.info(
       {

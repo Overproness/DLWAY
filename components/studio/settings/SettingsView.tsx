@@ -291,8 +291,6 @@ export function SettingsView({
           ],
           tools: [],
           maxTokens: 2048,
-          aiSessionId: crypto.randomUUID(),
-          aiTraceId: crypto.randomUUID(),
         },
         NOOP_LOOP_CALLBACKS,
         new AbortController().signal,

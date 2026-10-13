@@ -149,7 +149,7 @@ export default function Privacy() {
               {sections.map((section, i) => (
                 <section key={section.id} id={section.id}>
                   <div className="flex items-center gap-3 mb-4">
-                    <span className="text-xs font-mono text-muted-foreground/50">{String(i + 1).padStart(2, "0")}</span>
+                    <span className="text-xs font-mono text-muted-foreground">{String(i + 1).padStart(2, "0")}</span>
                     <h2 className="text-lg font-bold">{section.title}</h2>
                   </div>
                   <div className="space-y-3">

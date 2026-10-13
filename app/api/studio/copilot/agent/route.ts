@@ -1,7 +1,5 @@
 import { NextRequest } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
-import { Anthropic as PostHogAnthropic } from "@posthog/ai/anthropic";
-import { captureAIGeneration, getAIObservabilityClient } from "@/lib/posthog-ai";
 import { toOpenAIMessages, toOpenAITools, createOpenAIToAnthropicAdapter } from "@/lib/copilot/provider-adapter";
 import { requireUser } from "@/lib/api-auth";
 import { rateLimit } from "@/lib/rate-limit";
@@ -63,12 +61,6 @@ const RATE_LIMIT_PER_MINUTE = 20;
 // MAX_MESSAGES_BYTES check after parsing remains the actual enforcement.
 const MAX_REQUEST_BODY_BYTES = 4 * 1024 * 1024;
 
-interface AIObservabilityContext {
-  distinctId: string;
-  traceId: string;
-  sessionId: string;
-}
-
 export async function POST(request: NextRequest) {
   const auth = await requireUser(request);
   if (!auth.ok) return auth.response;
@@ -92,9 +84,6 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: parsed.error }, { status: 400 });
   }
   const body = parsed.value;
-  const traceId = body.aiTraceId ?? crypto.randomUUID();
-  const sessionId = body.aiSessionId ?? crypto.randomUUID();
-  const observabilityProperties = { $ai_session_id: sessionId };
   const encoder = new TextEncoder();
 
   if (body.provider === "openai-compatible") {
@@ -107,11 +96,7 @@ export async function POST(request: NextRequest) {
     if (!validatedBaseUrl.ok) {
       return Response.json({ error: `Invalid baseUrl: ${validatedBaseUrl.error}` }, { status: 400 });
     }
-    return handleOpenAICompatible(request, body, encoder, {
-      distinctId: auth.user.id,
-      traceId,
-      sessionId,
-    });
+    return handleOpenAICompatible(request, body, encoder);
   }
 
   let baseURL: string | undefined;
@@ -126,7 +111,7 @@ export async function POST(request: NextRequest) {
     }
     baseURL = cleanBaseUrl(body.baseUrl!);
   }
-  const posthog = getAIObservabilityClient();
+  const client = new Anthropic({ apiKey: body.apiKey, ...(baseURL ? { baseURL } : {}) });
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -144,31 +129,22 @@ export async function POST(request: NextRequest) {
       request.signal.addEventListener("abort", onAbort);
 
       try {
-        const message = {
-          model: body.model,
-          system: body.system,
-          messages: body.messages,
-          tools: body.tools.length > 0 ? body.tools : undefined,
-          max_tokens: body.maxTokens,
-          ...(body.thinkingBudgetTokens
-            ? { thinking: { type: "enabled" as const, budget_tokens: body.thinkingBudgetTokens } }
-            : {}),
-          // No temperature/top_p/top_k — current Claude models reject sampling
-          // params outright (Phase 0.2). effort is intentionally omitted here
-          // until Phase 3.5/output_config support lands for the models in use.
-        };
-        const posthogMessage = {
-          ...message,
-          posthogDistinctId: auth.user.id,
-          posthogTraceId: traceId,
-          posthogProperties: observabilityProperties,
-        };
-        const messageStream = posthog
-          ? new PostHogAnthropic({ apiKey: body.apiKey, ...(baseURL ? { baseURL } : {}), posthog }).messages.stream(
-              posthogMessage,
-              { signal: request.signal },
-            )
-          : new Anthropic({ apiKey: body.apiKey, ...(baseURL ? { baseURL } : {}) }).messages.stream(message, { signal: request.signal });
+        const messageStream = client.messages.stream(
+          {
+            model: body.model,
+            system: body.system,
+            messages: body.messages,
+            tools: body.tools.length > 0 ? body.tools : undefined,
+            max_tokens: body.maxTokens,
+            ...(body.thinkingBudgetTokens
+              ? { thinking: { type: "enabled", budget_tokens: body.thinkingBudgetTokens } }
+              : {}),
+            // No temperature/top_p/top_k — current Claude models reject sampling
+            // params outright (Phase 0.2). effort is intentionally omitted here
+            // until Phase 3.5/output_config support lands for the models in use.
+          },
+          { signal: request.signal },
+        );
 
         for await (const event of messageStream) {
           if (closed) break;
@@ -183,13 +159,6 @@ export async function POST(request: NextRequest) {
         }
       } finally {
         request.signal.removeEventListener("abort", onAbort);
-        if (posthog) {
-          try {
-            await posthog.flush();
-          } catch {
-            // Analytics delivery must not break the model stream.
-          }
-        }
         if (!closed) {
           closed = true;
           try {
@@ -208,21 +177,12 @@ export async function POST(request: NextRequest) {
   return new Response(stream, { headers: SSE_HEADERS });
 }
 
-async function handleOpenAICompatible(
-  request: NextRequest,
-  body: AgentProxyRequest,
-  encoder: TextEncoder,
-  observability: AIObservabilityContext,
-): Promise<Response> {
-  const startedAt = Date.now();
+async function handleOpenAICompatible(request: NextRequest, body: AgentProxyRequest, encoder: TextEncoder): Promise<Response> {
   const endpoint = `${cleanBaseUrl(body.baseUrl!)}/chat/completions`;
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       let closed = false;
-      let output = "";
-      let streamError: string | undefined;
-      let httpStatus = 502;
       const finish = () => {
         if (closed) return;
         closed = true;
@@ -248,10 +208,8 @@ async function handleOpenAICompatible(
           signal: request.signal,
         });
 
-        httpStatus = upstream.status;
         if (!upstream.ok || !upstream.body) {
           const text = await upstream.text().catch(() => upstream.statusText);
-          streamError = text.slice(0, 1000);
           controller.enqueue(
             encoder.encode(sseEvent({ type: "proxy_error", error: { status: upstream.status, type: "UpstreamError", message: text.slice(0, 1000) } })),
           );
@@ -279,8 +237,6 @@ async function handleOpenAICompatible(
               if (!payload || payload === "[DONE]") continue;
               try {
                 const chunk = JSON.parse(payload);
-                const text = chunk.choices?.[0]?.delta?.content;
-                if (typeof text === "string") output += text;
                 for (const event of adapter.feed(chunk)) {
                   if (closed) break;
                   controller.enqueue(encoder.encode(sseEvent(event)));
@@ -294,32 +250,13 @@ async function handleOpenAICompatible(
         }
         if (!closed) controller.enqueue(encoder.encode("data: [DONE]\n\n"));
       } catch (err) {
-        streamError = err instanceof Error ? err.message : String(err);
         if (!closed) {
           controller.enqueue(
-            encoder.encode(sseEvent({ type: "proxy_error", error: { status: 502, type: "ProxyError", message: streamError } })),
+            encoder.encode(sseEvent({ type: "proxy_error", error: { status: 502, type: "ProxyError", message: err instanceof Error ? err.message : String(err) } })),
           );
         }
       } finally {
         request.signal.removeEventListener("abort", finish);
-        await captureAIGeneration({
-          distinctId: observability.distinctId,
-          traceId: observability.traceId,
-          sessionId: observability.sessionId,
-          provider: "openai-compatible",
-          model: body.model,
-          input: [{ role: "system", content: body.system }, ...body.messages],
-          output: output ? [{ role: "assistant", content: output }] : [],
-          latencyMs: Date.now() - startedAt,
-          stream: true,
-          httpStatus,
-          baseUrl: cleanBaseUrl(body.baseUrl!),
-          requestUrl: endpoint,
-          maxTokens: body.maxTokens,
-          tools: body.tools,
-          isError: Boolean(streamError),
-          error: streamError,
-        });
         finish();
       }
     },

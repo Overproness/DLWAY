@@ -432,7 +432,7 @@ const sidebarModules: SidebarModule[] = [
   { id: "finetune", icon: BrainCircuit, label: "Fine-Tune" },
 ];
 
-const settingsItem: SidebarItem = { id: "settings", icon: Settings, label: "Settings and account", shortcut: `${cmdKey},` };
+const settingsItem: SidebarItem = { id: "settings", icon: Settings, label: "Settings", shortcut: `${cmdKey},` };
 
 // Every view is project-scoped except these two — Projects (how you open/create one) and
 // Settings (which holds the account) are usable with no project open. Everything else needs

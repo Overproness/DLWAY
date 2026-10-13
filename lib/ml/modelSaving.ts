@@ -14,11 +14,12 @@
 // kept and offer the next step without owning any of this.
 
 import { useSyncExternalStore } from "react";
-import { getActiveProject, getAsset, getProjectAssets, setActiveAsset, upsertAsset, type ProjectAsset, type ProjectAssetModule } from "@/lib/project-store";
+import { getActiveProject, getActiveProjectId, getAsset, getProjectAssets, setActiveAsset, subscribeProject, upsertAsset, type ProjectAsset, type ProjectAssetModule } from "@/lib/project-store";
 import { getRunConsole, type RunEpoch } from "@/lib/studio/runConsole";
 import { requestOpenView } from "@/lib/studioNavigation";
 import { browserModelAssetId, browserModelPath, isBrowserModelPath, registerBrowserModel } from "./browserModels";
 import { isValidModelArtifactFile } from "./modelArtifact";
+import type { DesignSnapshot, RunContext } from "./runContext";
 
 export interface KeepModelOptions {
   /** The file the run was started from. A run of the builder's generated code is linked to its graph. */
@@ -28,11 +29,26 @@ export interface KeepModelOptions {
   module?: ProjectAssetModule;
   /** What the run reported, when it is not the shared run console's (tests; a run read back later). */
   run?: { runId: number; epochs: RunEpoch[]; startedAt: number | null; result?: Record<string, unknown> | null };
+  /** What the run belongs to, fixed when it started (lib/ml/runContext.ts). Without it the run is filed
+   *  under whichever project and graph are active when it ends, which is only right if nothing changed meanwhile. */
+  context?: RunContext | null;
+}
+
+/** The project a finished run is filed under: the one it started in, else the open one. */
+function projectOf(options: KeepModelOptions): string | null {
+  return options.context?.projectId ?? getActiveProject()?.id ?? null;
+}
+
+/** The nodes and training settings a run used: the copy taken when it started, else the stored graph's. */
+function designOf(graph: ProjectAsset | null, options: KeepModelOptions): { nodes?: { type?: unknown; config?: Record<string, unknown> }[]; training?: Record<string, unknown> } | undefined {
+  const snapshot: DesignSnapshot | null | undefined = options.context?.design;
+  if (snapshot) return snapshot as { nodes?: { type?: unknown; config?: Record<string, unknown> }[]; training?: Record<string, unknown> };
+  return graph?.metadata?.graph as { nodes?: { type?: unknown; config?: Record<string, unknown> }[]; training?: Record<string, unknown> } | undefined;
 }
 
 /** The target column of the graph's one Output layer; null when there is none or several. */
-function graphTarget(graph: ProjectAsset | null): string | null {
-  const nodes = (graph?.metadata?.graph as { nodes?: { type?: unknown; config?: Record<string, unknown> }[] } | undefined)?.nodes;
+function graphTarget(graph: ProjectAsset | null, options: KeepModelOptions): string | null {
+  const nodes = designOf(graph, options)?.nodes;
   if (!Array.isArray(nodes)) return null;
   const targets = nodes.filter((node) => node?.type === "output").map((node) => String(node.config?.targetColumn ?? "").trim()).filter(Boolean);
   return targets.length === 1 ? targets[0] : null;
@@ -48,14 +64,27 @@ function graphTextColumn(graph: ProjectAsset | null): string | null {
 
 const isBuilderRun = (filename: string | undefined) => !!filename && /^generated_model\./.test(filename);
 
-/** What a run's model is linked to: the graph it was generated from and the dataset it trained on. */
-export function modelSources(options: KeepModelOptions): { graph: ProjectAsset | null; dataset: ProjectAsset | null; targetColumn: string | null } {
+/** What a run's model is linked to: the graph it was generated from, the dataset it trained on and,
+ *  when the run says which, the version of that dataset. */
+export function modelSources(options: KeepModelOptions): { graph: ProjectAsset | null; dataset: ProjectAsset | null; version: ProjectAsset | null; targetColumn: string | null } {
+  const projectId = projectOf(options);
+  const context = options.context;
+  if (context?.source === "builder" && projectId) {
+    // The builder named the graph and dataset itself when it started the run; nothing is guessed from what is active now.
+    const graph = isBuilderRun(options.filename) && context.modelGraphId ? (getAsset(context.modelGraphId, projectId) ?? null) : null;
+    const dataset = context.datasetId ? (getAsset(context.datasetId, projectId) ?? null) : null;
+    const version = context.datasetVersionId ? (getAsset(context.datasetVersionId, projectId) ?? null) : null;
+    return { graph, dataset, version, targetColumn: graphTarget(graph, options) };
+  }
+  // A run that did not name them. Only the open project's active graph and dataset can be told apart from
+  // another project's, so a run that ended in a different project than it began in is linked to neither.
   const project = getActiveProject();
-  const graph = isBuilderRun(options.filename) && project?.active.modelGraphId ? getAsset(project.active.modelGraphId) : null;
-  const active = project?.active.datasetId ? getAsset(project.active.datasetId) : null;
+  const same = !!project && project.id === projectId;
+  const graph = same && isBuilderRun(options.filename) && project.active.modelGraphId ? getAsset(project.active.modelGraphId) : null;
+  const active = same && project.active.datasetId ? getAsset(project.active.datasetId) : null;
   // The editor and the builder each keep their own dataset choice; only the one the run really used is a source.
   const dataset = active && options.datasetName && active.name === options.datasetName ? active : null;
-  return { graph, dataset, targetColumn: graphTarget(graph) };
+  return { graph, dataset, version: null, targetColumn: graphTarget(graph, options) };
 }
 
 // ── What was kept last ──────────────────────────────────────────────────────
@@ -63,6 +92,8 @@ export function modelSources(options: KeepModelOptions): { graph: ProjectAsset |
 export interface KeptModel {
   /** The run console's run that produced it, so a view can tell this run's model from an older one. */
   runId: number;
+  /** The project it was kept in; another project's views don't offer it. */
+  projectId: string;
   name: string;
   location: "browser" | "folder";
   /** Where the model pickers find it: `browser:<assetId>`, or `models/<name>.json` in the folder. */
@@ -88,16 +119,29 @@ export function subscribeKeptModel(listener: () => void): () => void {
   return () => keptListeners.delete(listener);
 }
 
-/** The model the last run kept, for a view that reports it. */
+/** The last kept model, only while the project it was kept in is the open one. */
+const getKeptModelHere = (): KeptModel | null => (lastKept && lastKept.projectId === getActiveProjectId() ? lastKept : null);
+
+/** Hears of a newly kept model, and of the open project changing (which can hide or show it). */
+function subscribeKeptModelHere(listener: () => void): () => void {
+  const stopKept = subscribeKeptModel(listener);
+  const stopProject = subscribeProject(() => listener());
+  return () => {
+    stopKept();
+    stopProject();
+  };
+}
+
+/** The model the last run kept, for a view that reports it. Another project's is not shown. */
 export function useKeptModel(): KeptModel | null {
-  return useSyncExternalStore(subscribeKeptModel, getKeptModel, () => null);
+  return useSyncExternalStore(subscribeKeptModelHere, getKeptModelHere, () => null);
 }
 
 // ── The run's record ────────────────────────────────────────────────────────
 
-/** The training settings the graph asset holds, as the run was generated from them. */
-function settingsOf(graph: ProjectAsset | null): Record<string, unknown> {
-  const training = (graph?.metadata?.graph as { training?: Record<string, unknown> } | undefined)?.training ?? {};
+/** The training settings the run was generated from: the copy taken when it started, else what the graph asset holds. */
+function settingsOf(graph: ProjectAsset | null, options: KeepModelOptions): Record<string, unknown> {
+  const training = designOf(graph, options)?.training ?? {};
   const pick = ["epochs", "batchSize", "shuffle", "earlyStoppingEnabled", "earlyStoppingPatience", "startFrom"] as const;
   return Object.fromEntries(pick.filter((key) => training[key] !== undefined).map((key) => [key, training[key]]));
 }
@@ -105,7 +149,8 @@ function settingsOf(graph: ProjectAsset | null): Record<string, unknown> {
 function runMetadata(options: KeepModelOptions, graph: ProjectAsset | null, dataset: ProjectAsset | null, modelName: string, modelPath: string, location: KeptModel["location"]): Record<string, unknown> {
   const run = options.run ?? getRunConsole();
   const last = run.epochs[run.epochs.length - 1];
-  const settings = settingsOf(graph);
+  const settings = settingsOf(graph, options);
+  const context = options.context?.source === "builder" ? options.context : null;
   // A run that began from a saved model reports which layers took its weights.
   const warm = run.result?.kind === "warmStart" ? run.result : null;
   return {
@@ -115,6 +160,10 @@ function runMetadata(options: KeepModelOptions, graph: ProjectAsset | null, data
     ...(warm ? { startedFrom: { path: settings.startFrom, name: warm.from }, warmStart: { warm: warm.warm, cold: warm.cold } } : null),
     modelGraphId: graph?.id,
     datasetAssetId: dataset?.id,
+    // The same key a pipeline's training step records, so one reader sees both and a version a model was trained on is protected from clean-up.
+    ...(context?.datasetVersionId ? { dataVersionId: context.datasetVersionId, datasetVersionNumber: context.datasetVersionNumber ?? undefined } : null),
+    // The design as it was when the run began; the graph asset may have been edited since.
+    ...(context?.design ? { design: context.design } : null),
     modelName,
     modelPath,
     location,
@@ -129,8 +178,8 @@ function runMetadata(options: KeepModelOptions, graph: ProjectAsset | null, data
 }
 
 /** The saved model a run began from, when it is one of this project's browser models. */
-function startingModelAsset(graph: ProjectAsset | null, projectId: string): ProjectAsset | null {
-  const path = settingsOf(graph).startFrom;
+function startingModelAsset(graph: ProjectAsset | null, projectId: string, options: KeepModelOptions): ProjectAsset | null {
+  const path = settingsOf(graph, options).startFrom;
   return typeof path === "string" && isBrowserModelPath(path) ? (getAsset(browserModelAssetId(path), projectId) ?? null) : null;
 }
 
@@ -144,11 +193,13 @@ function keyOf(text: string): string {
 /** Stores a model the worker handed back. Null when it cannot be kept (no project open, or the
  *  worker's result is not a model). */
 export async function keepTrainedModel(artifact: unknown, options: KeepModelOptions = {}): Promise<ProjectAsset | null> {
-  const projectId = getActiveProject()?.id;
+  const projectId = projectOf(options);
   if (!projectId || !isValidModelArtifactFile(artifact)) return null;
-  const { graph, dataset, targetColumn } = modelSources(options);
+  const { graph, dataset, version, targetColumn } = modelSources(options);
   const taskType = artifact.heads?.[0]?.taskType ?? (artifact.modality.output === "regression" ? "regression" : "classification");
   const fromBuilder = isBuilderRun(options.filename);
+  const context = options.context?.source === "builder" ? options.context : null;
+  const versionFacts = context?.datasetVersionId ? { dataVersionId: context.datasetVersionId, datasetVersionNumber: context.datasetVersionNumber ?? undefined } : null;
 
   // A builder run is recorded first, so the model it makes can name it as where it came from.
   const run = fromBuilder
@@ -158,7 +209,7 @@ export async function keepTrainedModel(artifact: unknown, options: KeepModelOpti
           name: `${artifact.modelName}, training`,
           status: "ready",
           module: "modelBuilder",
-          inputs: [graph?.id, dataset?.id, startingModelAsset(graph, projectId)?.id].filter((id): id is string => !!id),
+          inputs: [graph?.id, dataset?.id, version?.id, startingModelAsset(graph, projectId, options)?.id].filter((id): id is string => !!id),
           metadata: runMetadata(options, graph, dataset, artifact.modelName, "", "browser"),
         },
         projectId,
@@ -175,6 +226,7 @@ export async function keepTrainedModel(artifact: unknown, options: KeepModelOpti
       ...(graph ? { modelGraphId: graph.id } : {}),
       ...(run ? { trainingRunId: run.id } : {}),
       ...(dataset ? { datasetAssetId: dataset.id } : {}),
+      ...versionFacts,
       taskType,
     },
   });
@@ -182,16 +234,16 @@ export async function keepTrainedModel(artifact: unknown, options: KeepModelOpti
 
   const path = browserModelPath(registered.asset.id);
   if (run) upsertAsset({ ...(getAsset(run.id, projectId) ?? run), metadata: { modelPath: path, modelAssetId: registered.asset.id } }, projectId);
-  noteKept({ runId: (options.run ?? getRunConsole()).runId, name: artifact.modelName, location: "browser", path, assetId: registered.asset.id, trainingRunId: run?.id ?? null, modelGraphId: graph?.id ?? null });
+  noteKept({ runId: (options.run ?? getRunConsole()).runId, projectId, name: artifact.modelName, location: "browser", path, assetId: registered.asset.id, trainingRunId: run?.id ?? null, modelGraphId: graph?.id ?? null });
   return registered.asset;
 }
 
 /** Records a run whose model went into the project folder (the worker wrote it; there is no asset
  *  for the model itself). A model saved again under the same name updates the same record. */
 export function recordFolderModel(info: { name: string; path: string }, options: KeepModelOptions = {}): ProjectAsset | null {
-  const projectId = getActiveProject()?.id;
+  const projectId = projectOf(options);
   if (!projectId || !isBuilderRun(options.filename)) return null;
-  const { graph, dataset } = modelSources(options);
+  const { graph, dataset, version } = modelSources(options);
   const run = upsertAsset(
     {
       id: `trainingRun_folder_${keyOf(`${info.path}|${graph?.id ?? ""}`)}`,
@@ -199,12 +251,12 @@ export function recordFolderModel(info: { name: string; path: string }, options:
       name: `${info.name}, training`,
       status: "ready",
       module: "modelBuilder",
-      inputs: [graph?.id, dataset?.id, startingModelAsset(graph, projectId)?.id].filter((id): id is string => !!id),
+      inputs: [graph?.id, dataset?.id, version?.id, startingModelAsset(graph, projectId, options)?.id].filter((id): id is string => !!id),
       metadata: runMetadata(options, graph, dataset, info.name, info.path, "folder"),
     },
     projectId,
   );
-  noteKept({ runId: (options.run ?? getRunConsole()).runId, name: info.name, location: "folder", path: info.path, assetId: null, trainingRunId: run?.id ?? null, modelGraphId: graph?.id ?? null });
+  noteKept({ runId: (options.run ?? getRunConsole()).runId, projectId, name: info.name, location: "folder", path: info.path, assetId: null, trainingRunId: run?.id ?? null, modelGraphId: graph?.id ?? null });
   return run;
 }
 

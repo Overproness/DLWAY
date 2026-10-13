@@ -17,7 +17,7 @@ const NotFound = () => {
   return (
     <div className="min-h-screen bg-background">
       <Navbar />
-      <div className="relative flex min-h-screen items-center justify-center px-6 overflow-hidden">
+      <main className="relative flex min-h-screen items-center justify-center px-6 overflow-hidden">
         <div className="absolute inset-0 bg-grid bg-grid-fade pointer-events-none" aria-hidden="true" />
         <div className="relative text-center max-w-md">
           <div className="inline-flex h-14 w-14 items-center justify-center rounded-xl bg-primary/10 mb-8">
@@ -42,7 +42,7 @@ const NotFound = () => {
             </Link>
           </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 };
