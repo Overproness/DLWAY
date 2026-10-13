@@ -1,4 +1,4 @@
-# DLWΛY Product Backlog
+# DLWAY Product Backlog
 
 **Team:** Muhammad Wasif Shakeel, Muhammad Muntazar · **Product Owner / advisor review:** Ms. Naema Asif (Advisor), Prof. Dr. Nazia Perwaiz (Co-Advisor) · **Cadence:** 2-week sprints · **Repos:** [`DLWAY`](../) (Web Studio, Product 1) and [`DLWAY-IDE`](../../DLWAY-IDE/) (Desktop IDE, Product 2)
 

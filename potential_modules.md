@@ -1,8 +1,8 @@
-# DLWΛY Competitive Landscape & Module Roadmap (FYP Research Report)
+# DLWAY Competitive Landscape & Module Roadmap (FYP Research Report)
 
-*Prepared October 11, 2026 · For the DLWΛY (DLWAY) FYP team (2 people, ~6 months)*
+*Prepared October 11, 2026 · For the DLWAY (DLWAY) FYP team (2 people, ~6 months)*
 
-DLWΛY cannot win by being "the end-to-end platform". Dataiku, Databricks, Snowflake, KNIME and Altair AI Studio already cover ingest-to-deploy, and Databricks and Dataiku both have free tiers. What DLWΛY can own is a narrow set of things no competitor we checked does natively:
+DLWAY cannot win by being "the end-to-end platform". Dataiku, Databricks, Snowflake, KNIME and Altair AI Studio already cover ingest-to-deploy, and Databricks and Dataiku both have free tiers. What DLWAY can own is a narrow set of things no competitor we checked does natively:
 
 1. One project file that runs zero-install in the browser and then natively on the user's own CUDA GPU.
 2. A neural-network canvas that is bidirectionally synced with PyTorch code and hardware-aware: live shape inference, a "will it fit?" pre-flight and automatic OOM recovery.
@@ -36,7 +36,7 @@ Build a narrow working core plus 5–6 of these differentiators, and cut the res
    - Code Ocean sells "compute capsules"; CodeCarbon measures energy.\[15\]\[16\]
    - Paper2Code/PaperCoder (KAIST, arXiv 2504.17192) generates code repositories from ML papers.
 
-   DLWΛY's differentiator is therefore *native, visual, local, integrated with the canvas*, not "first ever".
+   DLWAY's differentiator is therefore *native, visual, local, integrated with the canvas*, not "first ever".
 4. **The Web Studio training story needs a rethink.** TensorFlow.js has had no release since @tensorflow/tfjs 4.22.0 on 21 Oct 2024, which is still marked "Latest" on the tfjs GitHub Releases page. TensorFlow core moved to security, bug-fix and dependency updates with TF 2.21 (Google Developers Blog, March 6, 2026).\[2\]\[17\] Treat browser training as "small models for teaching and prototyping". Use ONNX Runtime Web (WebGPU inference) as the browser inference and export target, and put real training on Desktop.
 5. **Pyodide is healthier but still constrained.**
    - Pyodide 314.0 (June 2026) ships Python 3.14.2, and PEP 783 was accepted, so Pyodide wheels can be published to PyPI.\[18\]\[19\]\[20\]
@@ -84,10 +84,10 @@ Build a narrow working core plus 5–6 of these differentiators, and cut the res
 | AWS SageMaker (Unified Studio, Canvas, Studio Lab) | Cloud only; Studio Lab is a free notebook with limited sessions |
 | Google Vertex AI | AutoML, Workbench, Pipelines, Gemini tooling; cloud only |
 | Azure ML Designer + Microsoft Fabric | Designer is the closest enterprise drag-and-drop precedent, but it is cloud-executed and works at component level, not tensor-layer level |
-| IBM watsonx.ai, DataRobot, H2O.ai (H2O-3 open source), Domino, SAS Viya, Palantir Foundry/AIP | Enterprise, quote-priced; outside DLWΛY's segment |
+| IBM watsonx.ai, DataRobot, H2O.ai (H2O-3 open source), Domino, SAS Viya, Palantir Foundry/AIP | Enterprise, quote-priced; outside DLWAY's segment |
 | Alteryx Designer (A) | Commercial Windows desktop ETL/analytics; weak in DL |
 
-### 2.2 Free desktop visual workbenches (closest to DLWΛY Desktop)
+### 2.2 Free desktop visual workbenches (closest to DLWAY Desktop)
 
 **KNIME Analytics Platform (D, the most important rival)**
 - **What it is.** Free, open-source (GPL) Eclipse-based desktop for Windows/macOS/Linux.\[26\] It has thousands of nodes, Python/R integration, Keras DL nodes (60+ layer nodes, from earlier analysis) and K-AI (since 5.4). Latest is 5.8.3 (2026, per download mirrors).\[10\]
@@ -127,7 +127,7 @@ Build a narrow working core plus 5–6 of these differentiators, and cut the res
 
 ### 2.4 Browser/WASM local-first tools (Web Studio rivals)
 
-| Tool | Proves already exists | Lacks vs DLWΛY |
+| Tool | Proves already exists | Lacks vs DLWAY |
 |---|---|---|
 | JupyterLite (PA, nv) | Jupyter in browser via Pyodide | Canvas, DL, desktop twin |
 | marimo WASM (PA) | Browser notebooks shareable by URL | Canvas, DL |
@@ -148,7 +148,7 @@ Build a narrow working core plus 5–6 of these differentiators, and cut the res
 
 The adjacent tools here are VS Code, DataSpell/PyCharm, Positron, RStudio, Spyder, Cursor, Claude Code, Copilot, Jupyter AI, LM Studio and Ollama. The implication is that a copilot is table stakes; the only defensible angle is "offline, and it edits the canvas". Do not compete with Power BI, Tableau, Streamlit or Gradio.
 
-### 2.7 MLOps and data-centric tools DLWΛY can absorb (A)
+### 2.7 MLOps and data-centric tools DLWAY can absorb (A)
 
 - **MLflow.** 100% open source (Apache 2.0), covering tracking, registry, evaluation and LLM tracing.\[50\] It classically logs to a local `mlruns` directory; newer 3.x docs start a local server.\[51\]\[52\]
 - **Weights & Biases** (now CoreWeave, under "CoreWeave Forge Pricing"):
@@ -167,7 +167,7 @@ The adjacent tools here are VS Code, DataSpell/PyCharm, Positron, RStudio, Spyde
 
 - **PaperCoder.** Paper2Code (KAIST + DeepAuto.ai, arXiv 2504.17192) is a multi-agent planning → analysis → coding pipeline that generates repositories from ML papers. It is evaluated on a 90-paper benchmark (NeurIPS/ICML/ICLR) and PaperBench.\[67\]\[68\]\[69\]
 - **Others (nv).** Sakana AI Scientist, Agent Laboratory, AIDE/MLE-bench agents and Colab's Data Science Agent.
-- **What this means for DLWΛY.** "Paper → code" is not novel. "Paper → *runnable canvas project on your own GPU* + paper-vs-reproduction table" is a defensible integration.
+- **What this means for DLWAY.** "Paper → code" is not novel. "Paper → *runnable canvas project on your own GPU* + paper-vs-reproduction table" is a defensible integration.
 
 ---
 
@@ -175,7 +175,7 @@ The adjacent tools here are VS Code, DataSpell/PyCharm, Positron, RStudio, Spyde
 
 ✅ native · 🟡 partial / via plugins or code · ❌ absent (to our knowledge) · ? not verified
 
-| Capability | DLWΛY (planned) | Dataiku | Databricks | Snowflake | SageMaker/Vertex/AzureML | KNIME | Orange | Altair AI Studio | Colab/Kaggle | Hex/Deepnote | marimo | Teachable Machine | PerceptiLabs (dead) | MATLAB DND |
+| Capability | DLWAY (planned) | Dataiku | Databricks | Snowflake | SageMaker/Vertex/AzureML | KNIME | Orange | Altair AI Studio | Colab/Kaggle | Hex/Deepnote | marimo | Teachable Machine | PerceptiLabs (dead) | MATLAB DND |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | Client-side browser compute | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ | ❌ | ❌ |
 | Native desktop app | ✅ (Tauri) | 🟡 (localhost launcher) | ❌ | ❌ | ❌ | ✅ | ✅ | ✅ | ❌ | 🟡 | 🟡 | ❌ | ✅ | ✅ |
@@ -193,13 +193,13 @@ The adjacent tools here are VS Code, DataSpell/PyCharm, Positron, RStudio, Spyde
 | Paper → baseline | planned | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Free tier | ✅ | 3 users, no deploy | Non-commercial, quotas | Trial | Limited | Free desktop | Free | Non-commercial | Dynamic GPU | Limited | Free | Free | — | Paid |
 
-The rows that only DLWΛY fills (client-side compute + native desktop + DL code sync + VRAM pre-flight + paper→baseline) are the slide. Everything else is table stakes, where DLWΛY reaches parity at best.
+The rows that only DLWAY fills (client-side compute + native desktop + DL code sync + VRAM pre-flight + paper→baseline) are the slide. Everything else is table stakes, where DLWAY reaches parity at best.
 
 ---
 
 ## 4. Gap Analysis
 
-### 4.1 Table stakes DLWΛY currently lacks
+### 4.1 Table stakes DLWAY currently lacks
 
 | Gap | Who has it | Minimum viable version |
 |---|---|---|
@@ -213,7 +213,7 @@ The rows that only DLWΛY fills (client-side compute + native desktop + DL code 
 
 ### 4.2 White space (none or almost none offer it natively)
 
-| Capability | Closest existing | Why DLWΛY can own it |
+| Capability | Closest existing | Why DLWAY can own it |
 |---|---|---|
 | One project across browser WASM and native CUDA | marimo (no GPU desktop app) | Core architecture |
 | Tensor-shape-aware DL canvas | MATLAB DND (commercial), PerceptiLabs (dead) | Owns the canvas |
@@ -292,7 +292,7 @@ The rows that only DLWΛY fills (client-side compute + native desktop + DL code 
 - **Priority: P1.** Frame it as "zero-setup, automatic, in the flow", not as novel. Differentiation: Medium; risk: Low.
 
 **M9. Paper → Baseline Scaffold (scoped)** [F1-#1 rescoped]
-- **What it does.** The user uploads a PDF and an LLM extracts an editable "experiment card": architecture, dataset, splits, optimizer, LR, batch size, epochs, augmentation, loss, metrics and reported results. After the user reviews it, DLWΛY generates a runnable canvas project and, after training, a paper-vs-reproduction table. Scope it to standard-layer image/tabular classification papers.
+- **What it does.** The user uploads a PDF and an LLM extracts an editable "experiment card": architecture, dataset, splits, optimizer, LR, batch size, epochs, augmentation, loss, metrics and reported results. After the user reviews it, DLWAY generates a runnable canvas project and, after training, a paper-vs-reproduction table. Scope it to standard-layer image/tabular classification papers.
 - **Competitors.** PaperCoder generates repos, not executable UI projects; AI-scientist agents (nv). No platform found that turns a paper into a runnable visual project on local hardware.
 - **Build.** Effort L. Platform: extraction in both (Desktop local LLM or API key); training on Desktop.
 - **Priority: P1.** The signature research feature, so demo it on 2–3 curated papers. Differentiation: High (as an integration); risk: High.
@@ -301,7 +301,7 @@ The rows that only DLWΛY fills (client-side compute + native desktop + DL code 
 - **What it does.** Hooks log per-layer gradient norms and activation histograms. Rules detect dead ReLUs, vanishing/exploding gradients, overfitting gaps and a bad LR. Findings are highlighted *on the canvas node* with evidence and a suggested change (BatchNorm, lower LR, dropout). Auto-running the suggested experiment is a P2 extension.
 - **Competitors.** TensorBoard/W&B show histograms but don't map diagnoses onto a visual architecture.
 - **Build.** Effort M. Platform: Desktop primarily.
-- **Priority: P1.** Unique because DLWΛY owns the canvas. Differentiation: High; risk: Medium.
+- **Priority: P1.** Unique because DLWAY owns the canvas. Differentiation: High; risk: Medium.
 
 **M11. Share Model as a Static Web App** [F2-#6 + light F1-#12]
 - **What it does.** Exports to ONNX, optionally int8-quantizes, and generates one static HTML/JS page running inference on the *viewer's* device via ONNX Runtime Web (WebGPU, with WASM fallback). It also shows an fp32-vs-int8 accuracy/size/latency table.
@@ -310,7 +310,7 @@ The rows that only DLWΛY fills (client-side compute + native desktop + DL code 
 - **Priority: P1.** Top demo material. Differentiation: Medium–High; risk: Low–Medium (ORT Web WebGPU op coverage).
 
 **M12. Offline Copilot That Edits the Canvas** [F2-cheap + existing 2.9]
-- **What it does.** Runs on Ollama/llama.cpp on Desktop or WebLLM in the browser (small models), with an optional API key. Its tools are scoped to DLWΛY actions ("add a Conv block", "explain this error"), and it never calls the network in air-gapped mode.
+- **What it does.** Runs on Ollama/llama.cpp on Desktop or WebLLM in the browser (small models), with an optional API key. Its tools are scoped to DLWAY actions ("add a Conv block", "explain this error"), and it never calls the network in air-gapped mode.
 - **Competitors.** Every competitor has a copilot (Dataiku Cobuild/Claude Code, Databricks Genie, KNIME K-AI, Colab Data Science Agent, Hex/Deepnote agents).\[5\]\[9\]\[34\] Few are offline-first (to our knowledge).
 - **Build.** Effort M. Platform: both.
 - **Priority: P1.** Table stakes as a copilot; a differentiator only when offline and canvas-native. Risk: Medium (weak small models).
@@ -472,11 +472,11 @@ Table stakes for credibility are M5, M6, M22, the data-quality checks inside M8,
 
 ### 10.1 Positioning by competitor class
 
-- **Enterprise platforms (Dataiku, Databricks, Snowflake, SageMaker, Vertex AI, Azure ML).** "Governed server/cloud platforms for organizations; DLWΛY is a zero-account, zero-server workspace on hardware you own, including fully offline." Concede their breadth.
-- **Desktop visual tools (KNIME, Orange, Altair, Alteryx).** "Excellent for classical ML/ETL; DLWΛY focuses on deep-learning architecture design. Its canvas is synced to PyTorch code and aware of shapes and VRAM, with a zero-install browser twin." Concede that KNIME is free, mature and far broader.
-- **Cloud notebooks (Colab, Kaggle, Hex, Deepnote, molab).** "They rent a GPU with session limits (Colab free: about 12 h, dynamic quotas);\[34\] DLWΛY uses your GPU with no sessions or uploads." Concede their stronger GPUs (hence M28).
-- **Browser-WASM tools (JupyterLite, marimo, Quadratic, Teachable Machine).** "They proved client-side Python/ML; DLWΛY adds a DL canvas and a native CUDA twin of the same project." Concede that marimo already does URL-encoded client-side notebooks.
-- **MLOps tools (W&B, MLflow, Cleanlab, Deepchecks, Code Ocean).** "DLWΛY integrates proven ideas into the canvas workflow, with zero setup and offline." Cite them as inspirations, not as things DLWΛY beats.
+- **Enterprise platforms (Dataiku, Databricks, Snowflake, SageMaker, Vertex AI, Azure ML).** "Governed server/cloud platforms for organizations; DLWAY is a zero-account, zero-server workspace on hardware you own, including fully offline." Concede their breadth.
+- **Desktop visual tools (KNIME, Orange, Altair, Alteryx).** "Excellent for classical ML/ETL; DLWAY focuses on deep-learning architecture design. Its canvas is synced to PyTorch code and aware of shapes and VRAM, with a zero-install browser twin." Concede that KNIME is free, mature and far broader.
+- **Cloud notebooks (Colab, Kaggle, Hex, Deepnote, molab).** "They rent a GPU with session limits (Colab free: about 12 h, dynamic quotas);\[34\] DLWAY uses your GPU with no sessions or uploads." Concede their stronger GPUs (hence M28).
+- **Browser-WASM tools (JupyterLite, marimo, Quadratic, Teachable Machine).** "They proved client-side Python/ML; DLWAY adds a DL canvas and a native CUDA twin of the same project." Concede that marimo already does URL-encoded client-side notebooks.
+- **MLOps tools (W&B, MLflow, Cleanlab, Deepchecks, Code Ocean).** "DLWAY integrates proven ideas into the canvas workflow, with zero setup and offline." Cite them as inspirations, not as things DLWAY beats.
 
 ### 10.2 Claims that must NOT be made
 
@@ -493,10 +493,10 @@ Table stakes for credibility are M5, M6, M22, the data-quality checks inside M8,
 
 ### 10.3 Safe claims (with evidence)
 
-- "To our knowledge, DLWΛY is the only workspace whose same project file runs client-side in the browser and natively on local CUDA." (Matrix; marimo is closest, with no CUDA desktop app or canvas.)
-- "Unlike Databricks Free Edition (serverless-only, non-commercial, daily quotas) and Colab Free (dynamic GPU, about 12 h sessions), DLWΛY has no quotas because it runs on your hardware."\[7\]\[34\]\[75\]
-- "Unlike Dataiku's Free Edition (no deployment or automation), DLWΛY includes export and deployment at no cost."
-- "DLWΛY predicts VRAM fit before training and recovers from OOM automatically; existing tools (Lightning's batch-size finder) do this in code by trial and error."
+- "To our knowledge, DLWAY is the only workspace whose same project file runs client-side in the browser and natively on local CUDA." (Matrix; marimo is closest, with no CUDA desktop app or canvas.)
+- "Unlike Databricks Free Edition (serverless-only, non-commercial, daily quotas) and Colab Free (dynamic GPU, about 12 h sessions), DLWAY has no quotas because it runs on your hardware."\[7\]\[34\]\[75\]
+- "Unlike Dataiku's Free Edition (no deployment or automation), DLWAY includes export and deployment at no cost."
+- "DLWAY predicts VRAM fit before training and recovers from OOM automatically; existing tools (Lightning's batch-size finder) do this in code by trial and error."
 - "Leakage detection inspired by Deepchecks' Train Test Samples Mix and Date Leakage checks, built into data prep with no setup."\[76\]\[77\]
 - "A capsule that follows Code Ocean's compute-capsule idea, but runs locally with one-click verify-and-diff."
 
