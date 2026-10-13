@@ -734,8 +734,8 @@ export function TransformWindow({
       />
 
       <div className="flex min-h-0 flex-1 items-stretch">
-        {/* ── Left rail ── */}
-        <aside className="flex w-[230px] shrink-0 flex-col gap-[7px] overflow-y-auto border-r border-border/70 p-3">
+        {/* ── Left rail ── (never narrower than it was designed for; wider windows give it more room, so measures and formulas have space to be read) */}
+        <aside className="flex w-[clamp(230px,20vw,340px)] shrink-0 flex-col gap-[7px] overflow-y-auto border-r border-border/70 p-3">
           <SectionLabel>Queries</SectionLabel>
           <div className="flex flex-col gap-0.5 text-[12.5px]">
             <span className="truncate rounded-[7px] bg-primary/[0.12] px-2.5 py-[5px] font-semibold text-primary" title={datasetName}>
@@ -990,7 +990,7 @@ export function TransformWindow({
         </div>
 
         {/* ── Applied steps ── */}
-        <aside className="flex w-[250px] shrink-0 flex-col gap-3 overflow-y-auto p-3">
+        <aside className="flex w-[clamp(250px,20vw,360px)] shrink-0 flex-col gap-3 overflow-y-auto p-3">
           <AppliedStepsList
             steps={session.pipeline.steps}
             previewAtStep={session.previewAtStep}
