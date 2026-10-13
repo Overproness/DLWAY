@@ -3,10 +3,11 @@
 // "Convert to measure": a column that holds the same number on every row (a Total Customers or Churn Rate saved into the data by an earlier formula) is a measure that was stored
 // as a column. The dialog saves a measure on the dataset, so every dashboard on it can use the number for whichever rows are in view, and says what is left to do with the column.
 
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
+import { FormulaEditor } from "@/components/studio/formula/FormulaEditor";
 import { checkMeasure, createMeasureId } from "@/lib/formula/datasetMeasures";
 import { HubButton, Callout } from "./ui/hub";
 
@@ -17,6 +18,8 @@ export function ConvertToMeasureDialog({ datasetId, column, value, columns, open
   const [name, setName] = useState(`${column} (measure)`);
   const [expression, setExpression] = useState(`MAX([${column}])`);
   const [saved, setSaved] = useState(false);
+  const formulaId = useId();
+  const columnInfos = useMemo(() => columns.map((c) => ({ name: c, type: "dimension" })), [columns]);
 
   const check = checkMeasure(name, expression, columns, existing);
   const save = async () => {
@@ -52,15 +55,18 @@ export function ConvertToMeasureDialog({ datasetId, column, value, columns, open
               <span className="text-xs font-medium">Name</span>
               <Input value={name} onChange={(e) => setName(e.target.value)} aria-label="Measure name" />
             </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-xs font-medium">Formula</span>
-              <Input value={expression} onChange={(e) => setExpression(e.target.value)} className="font-mono" aria-label="Measure formula" />
-              <span className="text-[11px] text-muted-foreground">
+            <div className="flex flex-col gap-1">
+              <label htmlFor={formulaId} className="text-xs font-medium">
+                Formula
+              </label>
+              {/* The other measures on the dataset can be named here, like [Total Customers]. */}
+              <FormulaEditor id={formulaId} ariaLabel="Measure formula" value={expression} onChange={setExpression} columns={columnInfos} measures={existing} rows={2} />
+              <span className="break-words text-[11px] text-muted-foreground">
                 Write the formula that gives it, such as DISTINCTCOUNT([customerID]) or DIVIDE(COUNTIF([Churn] = &quot;Yes&quot;), COUNTROWS()). MAX([{column}]) gives the same number the column holds.
               </span>
-            </label>
-            {!check.ok && <p className="text-xs text-hub-danger">{check.message}</p>}
-            <div className="flex justify-end gap-2">
+            </div>
+            {!check.ok && <p className="break-words text-xs text-hub-danger">{check.message}</p>}
+            <div className="flex flex-wrap justify-end gap-2">
               <HubButton variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
                 Cancel
               </HubButton>
