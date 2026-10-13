@@ -171,7 +171,7 @@ You have these three. Two of them are normal; one needs patience and better page
 
 **What it means.** The page says, with a `<link rel="canonical">`, "the real version of me is another URL". Google agreed, indexed the other one, and put this one here. This is how duplicates are meant to be handled, so it is also not an error.
 
-**What the URL probably is.** Most likely a `www.dlway.org` page (whose canonical tag points at `dlway.org`, which then redirects back to `www`), a `dlway.vercel.app` page, or a version of a page with a tracking parameter on the end (`/?utm_source=linkedin`). Each of these serves the page and point at the clean `https://dlway.org/…` address as the canonical. I crawled all 70 URLs in the sitemap and every one returns 200 with a canonical that points at itself, so the site's own pages are not competing with each other.
+**What the URL probably is.** Most likely a `www.dlway.org` page (whose canonical tag points at `dlway.org`, which then redirects back to `www`), a `dlway.vercel.app` page, or a version of a page with a tracking parameter on the end (`/?utm_source=linkedin`). Each of these serves the page and points at the clean `https://dlway.org/…` address as the canonical. I crawled all 70 URLs in the sitemap and every one returns 200 with a canonical that points at itself, so the site's own pages are not competing with each other.
 
 **What to do.** Nothing, **unless** the URL listed is a page you wanted indexed in its own right. Then it needs its own canonical and its own distinct content.
 
