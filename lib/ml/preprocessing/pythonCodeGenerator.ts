@@ -289,6 +289,30 @@ def _join_frames(left, right, params):
     result = pd.DataFrame(output_rows, columns=output_columns)
     return result, ["Joined " + str(len(left)) + " × " + str(len(right)) + " rows → " + str(len(result)) + " rows (" + str(matched_left) + " left rows matched)"]
 
+def _dh_aggregate(fn, arg=None):
+    """The calculation of an Aggregate step as something groupby().agg() takes: a pandas name, or a function of one group's values."""
+    named = {"avg": "mean", "count_distinct": "nunique", "count_all": "size", "var": "var", "product": "prod", "skewness": "skew", "kurtosis": "kurt"}
+    if fn in named:
+        return named[fn]
+    separator = ", " if arg in (None, "") else str(arg)
+    def numbers(v):
+        return pd.to_numeric(v, errors="coerce").dropna()
+    custom = {
+        "std_dev": lambda v: numbers(v).std(ddof=1) if len(numbers(v)) >= 2 else 0.0,
+        "std_dev_pop": lambda v: numbers(v).std(ddof=0) if len(numbers(v)) else None,
+        "var_pop": lambda v: numbers(v).var(ddof=0) if len(numbers(v)) else None,
+        "range": lambda v: numbers(v).max() - numbers(v).min() if len(numbers(v)) else None,
+        "count_null": lambda v: int(v.isna().sum()),
+        "mode": lambda v: v.dropna().value_counts(sort=False).idxmax() if v.notna().any() else None,
+        "percentile": lambda v: numbers(v).quantile(float(arg)) if len(numbers(v)) else None,
+        "geo_mean": lambda v: float(np.exp(np.log(numbers(v)).mean())) if len(numbers(v)) and (numbers(v) > 0).all() else None,
+        "harmonic_mean": lambda v: float(len(numbers(v)) / (1 / numbers(v)).sum()) if len(numbers(v)) and (numbers(v) > 0).all() else None,
+        "concat": lambda v: separator.join(v.dropna().astype(str)) if v.notna().any() else None,
+        "concat_distinct": lambda v: separator.join(dict.fromkeys(v.dropna().astype(str))) if v.notna().any() else None,
+    }
+    return custom.get(fn, fn)
+
+
 def _apply_step(step_id, frames, params, target_columns):
     if not frames:
         raise ValueError("Step has no resolved input")
@@ -590,29 +614,30 @@ def _apply_step(step_id, frames, params, target_columns):
         return df, ["Derived column " + str(name)]
     if step_id == "aggregate-group-by" and params.get("keepAllRows"):
         group = params.get("groupByColumns", [])
-        function_names = {"avg": "mean", "count_distinct": "nunique", "std_dev": "std"}
         added = {}
         for item in params.get("aggregations", []):
             requested_fn = item.get("function", "avg")
-            series = df.groupby(group, dropna=False)[item.get("column")].transform(function_names.get(requested_fn, requested_fn))
-            added[item.get("outputName")] = series.fillna(0) if requested_fn == "std_dev" else series
+            agg = _dh_aggregate(requested_fn, item.get("arg"))
+            grouped = df.groupby(group, dropna=False)[item.get("column")] if group else df.groupby(lambda _i: 0)[item.get("column")]
+            series = grouped.transform(agg)
+            added[item.get("outputName")] = series
         df = df.drop(columns=[name for name in added if name in df.columns])
         for name, series in added.items():
             df[name] = series
         return df, ["Added each row's group result"]
     if step_id == "aggregate-group-by":
         group = params.get("groupByColumns", [])
+        if not group:
+            row = {}
+            for item in params.get("aggregations", []):
+                agg = _dh_aggregate(item.get("function", "avg"), item.get("arg"))
+                column = df[item.get("column")]
+                row[item.get("outputName")] = [column.agg(agg) if not callable(agg) else agg(column)]
+            return pd.DataFrame(row), ["Aggregated the whole table"]
         result = df[group].drop_duplicates().set_index(group)
-        function_names = {"avg": "mean", "count_distinct": "nunique", "std_dev": "std"}
         for item in params.get("aggregations", []):
-            requested_fn = item.get("function", "avg")
-            fn = function_names.get(requested_fn, requested_fn)
-            grouped = df.groupby(group, dropna=False)[item.get("column")]
-            if requested_fn == "std_dev":
-                series = grouped.agg(lambda values: values.dropna().std(ddof=1) if len(values.dropna()) >= 2 else 0.0)
-            else:
-                series = grouped.agg(fn)
-            result[item.get("outputName")] = series
+            agg = _dh_aggregate(item.get("function", "avg"), item.get("arg"))
+            result[item.get("outputName")] = df.groupby(group, dropna=False)[item.get("column")].agg(agg)
         return result.reset_index(), ["Aggregated groups"]
 
     if step_id == "one-hot-encode":

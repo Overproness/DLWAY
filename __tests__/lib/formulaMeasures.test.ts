@@ -393,8 +393,11 @@ describe("checking the added functions", () => {
   });
 
   it("wants a column where a column is meant", async () => {
-    expect((await check("SUMIF([amount] * 2, [age] > 1)"))[0]).toMatch(/needs a column for column/);
-    expect((await check("DISTINCTCOUNT([id] + 1)"))[0]).toMatch(/takes one column/);
+    expect((await check("SUMIF(5, [age] > 1)"))[0]).toMatch(/needs a column for column/);
+    expect((await check("DISTINCTCOUNT(5 + 1)"))[0]).toMatch(/takes one column/);
+    // an expression over columns is worked out for every row first, so these are fine
+    expect(await check("SUMIF([amount] * 2, [age] > 1)")).toEqual([]);
+    expect(await check("DISTINCTCOUNT([id] + 1)")).toEqual([]);
     expect((await check("COUNTROWS([id])"))[0]).toMatch(/COUNTROWS needs 0 values, but has 1/);
   });
 

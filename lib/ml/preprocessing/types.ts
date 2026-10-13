@@ -545,12 +545,17 @@ export interface SortKey {
 
 export type AggregationFunction =
   | "sum" | "avg" | "min" | "max" | "count" | "count_distinct"
-  | "median" | "std_dev" | "first" | "last";
+  | "median" | "std_dev" | "first" | "last"
+  // Added to match what a pivot table, Power Query's Group By and KNIME's GroupBy offer.
+  | "count_all" | "count_null" | "mode" | "var" | "var_pop" | "std_dev_pop" | "product" | "range" | "percentile"
+  | "skewness" | "kurtosis" | "geo_mean" | "harmonic_mean" | "concat" | "concat_distinct";
 
 export interface Aggregation {
   column: string;
   function: AggregationFunction;
   outputName: string;
+  /** The extra value some calculations take: the fraction (0 to 1) of "percentile", the separator of "concat" and "concat_distinct". */
+  arg?: number | string;
 }
 
 export function getTransferables(sdf: SerializedDataFrame): Transferable[] {

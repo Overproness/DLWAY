@@ -17,6 +17,9 @@
 //  - Measures are the DAX-like formula language in lib/dataHub/measures/, validated against these
 //    tables' real schemas, compiled to DuckDB SQL and previewable live. No nested measure references,
 //    iterators or IF/SWITCH; CALCULATE's filter only applies to aggregates over the table it names.
+//    A formula that language cannot read is tried as full DAX (lib/model/): filter context across the
+//    relationships drawn here, iterators, VAR, time intelligence. Its preview runs in memory over the
+//    first DAX_PREVIEW_ROW_LIMIT rows of each table.
 //  - "Export model" produces JSON / SQL DDL / Pandera / Pydantic (lib/dataHub/erd/modelExport.ts).
 //  - The Data tab previews up to DATA_TAB_ROW_LIMIT raw rows of one table on the canvas.
 
@@ -58,6 +61,10 @@ import { formatFieldValue, FIELD_FORMAT_KINDS, FIELD_FORMAT_LABEL, fieldFormatTo
 import { parseFormula } from "@/lib/dataHub/measures/parseFormula";
 import { validateFormula, type MeasureTable } from "@/lib/dataHub/measures/validateFormula";
 import { compileFormula, type MeasureTableSql } from "@/lib/dataHub/measures/compileFormula";
+import { SemanticModel as DaxModel } from "@/lib/model/semantic";
+import { validateDax } from "@/lib/model/validate";
+import { modelFromErd } from "@/lib/model/erdBridge";
+import type { ModelDefinition } from "@/lib/model/types";
 import { TableNode, type TableNodeData, type TableNodeColumn } from "./TableNode";
 import { missingFor } from "@/lib/formula/datasetMeasures";
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
@@ -87,6 +94,8 @@ import {
 import { ZoomPill } from "../ui/ZoomPill";
 
 const DATA_TAB_ROW_LIMIT = 1000;
+/** Rows read from each table when a DAX measure is previewed (the engine works in memory). */
+const DAX_PREVIEW_ROW_LIMIT = 200_000;
 
 type DataTabState = { status: "idle" } | { status: "ready"; df: DataFrame } | { status: "error"; message: string };
 
@@ -157,7 +166,7 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
   const [newMeasureFormula, setNewMeasureFormula] = useState("");
   const [newMeasureFormat, setNewMeasureFormat] = useState<FieldFormatKind>("none");
   const [measurePreview, setMeasurePreview] = useState<
-    Record<string, { status: "loading" } | { status: "value"; value: unknown } | { status: "error"; message: string }>
+    Record<string, { status: "loading" } | { status: "value"; value: unknown; note?: string } | { status: "error"; message: string }>
   >({});
 
   const [tab, setTab] = useState<"model" | "data">("model");
@@ -460,12 +469,30 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
     return map;
   }, [model, tables, datasets]);
 
+  // The model's names for the DAX checker: tables and columns as the canvas resolved them, and the measures already saved.
+  const daxStructure = useMemo<ModelDefinition>(
+    () => ({
+      tables: measureTables.map((t) => ({
+        name: t.name,
+        rowCount: 0,
+        columns: t.columns.map((c) => ({ name: c.name, type: c.type === "float64" || c.type === "int64" ? ("number" as const) : c.type === "boolean" ? ("boolean" as const) : c.type === "datetime" ? ("date" as const) : ("text" as const), values: [] })),
+      })),
+      relationships: [],
+      measures: (model?.measures ?? []).map((m) => ({ name: m.name, expression: m.formula })),
+    }),
+    [measureTables, model?.measures],
+  );
+
   const newMeasureValidation = useMemo(() => {
     if (newMeasureFormula.trim().length === 0) return null;
     const parsed = parseFormula(newMeasureFormula);
-    if (!parsed.ok) return { ok: false as const, message: parsed.message };
-    return validateFormula(parsed.node, measureTables);
-  }, [newMeasureFormula, measureTables]);
+    const legacy = parsed.ok ? validateFormula(parsed.node, measureTables) : { ok: false as const, message: parsed.message };
+    if (legacy.ok) return legacy;
+    // The formula is not in the simple language: it may be DAX (CALCULATE over a relationship, SUMX, VAR…).
+    const dax = validateDax(daxStructure, newMeasureFormula);
+    if (dax.ok) return { ok: true as const, dax: true as const };
+    return { ok: false as const, message: /\[|\bVAR\b|\bRETURN\b/i.test(newMeasureFormula) ? dax.message : legacy.message };
+  }, [newMeasureFormula, measureTables, daxStructure]);
 
   const addNewMeasure = useCallback(() => {
     if (!newMeasureName.trim() || !newMeasureValidation?.ok) return;
@@ -488,16 +515,60 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
     setSaved(false);
   }, []);
 
+  // The rows of each table the DAX engine works on, read once per table.
+  const daxFrames = useRef<Record<string, { frame: DataFrame; truncated: boolean }>>({});
+
+  const previewDaxMeasure = useCallback(
+    async (measure: Measure) => {
+      const engine = engineRef.current;
+      if (!engine || !model) return;
+      const checked = validateDax(daxStructure, measure.formula);
+      if (!checked.ok) return setMeasurePreview((prev) => ({ ...prev, [measure.id]: { status: "error", message: checked.message } }));
+      try {
+        const inputs: { name: string; df: DataFrame }[] = [];
+        let truncated = false;
+        for (const id of model.datasetIds) {
+          const table = tables[id];
+          const dataset = datasets[id];
+          if (!table || table.loading || table.error || !dataset) continue;
+          let cached = daxFrames.current[table.tableSql];
+          if (!cached) {
+            const result = await engine.query(`SELECT * FROM ${table.tableSql} LIMIT ${DAX_PREVIEW_ROW_LIMIT + 1}`);
+            const frame = engineResultToDataFrame(result);
+            const over = frame.rowCount > DAX_PREVIEW_ROW_LIMIT;
+            cached = { frame: over ? { ...frame, rowCount: DAX_PREVIEW_ROW_LIMIT, columns: frame.columns.map((c) => ({ ...c, values: c.values.slice(0, DAX_PREVIEW_ROW_LIMIT) })) } : frame, truncated: over };
+            daxFrames.current[table.tableSql] = cached;
+          }
+          truncated ||= cached.truncated;
+          inputs.push({ name: dataset.name, df: cached.frame });
+        }
+        const nameOf = (datasetId: string): string => datasets[datasetId]?.name ?? datasetId;
+        const definition = modelFromErd({
+          tables: inputs,
+          relationships: model.relationships
+            .filter((r) => !r.suggested)
+            .map((r) => ({ id: r.id, left: { table: nameOf(r.left.datasetId), column: r.left.column }, right: { table: nameOf(r.right.datasetId), column: r.right.column }, cardinality: r.cardinality })),
+          measures: (model.measures ?? []).map((m) => ({ name: m.name, formula: m.formula })),
+        });
+        const value = new DaxModel(definition).scalar(measure.formula);
+        setMeasurePreview((prev) => ({ ...prev, [measure.id]: truncated ? { status: "value", value, note: `first ${DAX_PREVIEW_ROW_LIMIT.toLocaleString()} rows of each table` } : { status: "value", value } }));
+      } catch (err) {
+        setMeasurePreview((prev) => ({ ...prev, [measure.id]: { status: "error", message: err instanceof Error ? err.message : String(err) } }));
+      }
+    },
+    [model, tables, datasets, daxStructure],
+  );
+
   const previewMeasure = useCallback(
     async (measure: Measure) => {
       if (!engineRef.current) return;
       setMeasurePreview((prev) => ({ ...prev, [measure.id]: { status: "loading" } }));
       const parsed = parseFormula(measure.formula);
-      if (!parsed.ok) return setMeasurePreview((prev) => ({ ...prev, [measure.id]: { status: "error", message: parsed.message } }));
-      const validated = validateFormula(parsed.node, measureTables);
-      if (!validated.ok) return setMeasurePreview((prev) => ({ ...prev, [measure.id]: { status: "error", message: validated.message } }));
+      const validated = parsed.ok ? validateFormula(parsed.node, measureTables) : null;
+      // Not the simple language, or something it cannot do: the DAX engine takes it.
+      if (!parsed.ok || !validated?.ok) return previewDaxMeasure(measure);
       const compiled = compileFormula(parsed.node, measureTableSql);
-      if (!compiled.ok) return setMeasurePreview((prev) => ({ ...prev, [measure.id]: { status: "error", message: compiled.message } }));
+      if (!compiled.ok) return previewDaxMeasure(measure);
       try {
         const result = await engineRef.current.query(`SELECT ${compiled.sql} AS value`);
         setMeasurePreview((prev) => ({ ...prev, [measure.id]: { status: "value", value: result.rows[0]?.[0] ?? null } }));
@@ -505,7 +576,7 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
         setMeasurePreview((prev) => ({ ...prev, [measure.id]: { status: "error", message: err instanceof Error ? err.message : String(err) } }));
       }
     },
-    [measureTables, measureTableSql],
+    [measureTables, measureTableSql, previewDaxMeasure],
   );
 
   const selectedRelationship = model?.relationships.find((r) => r.id === selectedRelationshipId) ?? null;
@@ -840,7 +911,12 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
                       </button>
                     </div>
                     {preview?.status === "loading" && <span className="text-[10.5px] text-muted-foreground">computing…</span>}
-                    {preview?.status === "value" && <span className="text-[11px] font-semibold text-hub-success">= {formatFieldValue(preview.value, m.format ?? "none")}</span>}
+                    {preview?.status === "value" && (
+                      <span className="text-[11px] font-semibold text-hub-success">
+                        = {formatFieldValue(preview.value, m.format ?? "none")}
+                        {preview.note && <span className="ml-1.5 font-sans text-[10.5px] font-normal text-muted-foreground">({preview.note})</span>}
+                      </span>
+                    )}
                     {preview?.status === "error" && <span className="font-sans text-[10.5px] text-hub-danger">{preview.message}</span>}
                   </div>
                 );
@@ -868,7 +944,7 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
               ＋ New measure
             </HubButton>
 
-            <Hint className="mt-auto">Measures compile to DuckDB SQL over these tables, ▶ previews any of them against live data.</Hint>
+            <Hint className="mt-auto">Simple measures compile to DuckDB SQL over these tables; DAX measures run in memory. ▶ previews any of them against live data.</Hint>
           </aside>
         </div>
       )}
@@ -917,10 +993,16 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
               ))}
             </div>
             {newMeasureValidation?.ok === false && <span className="text-[11.5px] text-hub-danger">{newMeasureValidation.message}</span>}
-            {newMeasureValidation?.ok === true && <span className="text-[11.5px] text-hub-success">✓ valid against {measureTables.length} table{measureTables.length === 1 ? "" : "s"}</span>}
+            {newMeasureValidation?.ok === true && (
+              <span className="text-[11.5px] text-hub-success">
+                ✓ valid against {measureTables.length} table{measureTables.length === 1 ? "" : "s"}
+                {"dax" in newMeasureValidation && newMeasureValidation.dax ? " (DAX)" : ""}
+              </span>
+            )}
             <p className="text-[11px] leading-relaxed text-muted-foreground">
-              SUM / AVG / MIN / MAX / COUNT over table.column, arithmetic, and CALCULATE(expr, table.column op value, …). A CALCULATE filter only applies to aggregates over the table it names. It doesn&apos;t propagate across relationships the way DAX filter context does.
-              {" Quote names containing spaces or dots with backticks: AVG(`iris.csv`.`sepal length`)."}
+              Simple: SUM / AVG / MIN / MAX / COUNT over table.column, arithmetic, and CALCULATE(expr, table.column op value, …), which compiles to SQL. DAX: write Table[column] and the formula runs in memory with filter context across the relationships drawn here:
+              {" CALCULATE([Sales], Customer[region] = \"East\"), SUMX(Orders, Orders[qty] * RELATED(Product[cost])), TOTALYTD(…), VAR … RETURN …"}
+              {" Quote names containing spaces or dots with backticks in the simple form (AVG(`iris.csv`.`sepal length`)) and with single quotes in DAX ('iris.csv'[sepal length])."}
             </p>
             <div className="flex justify-end gap-2">
               <HubButton variant="outline" onClick={() => setMeasuresOpen(false)}>

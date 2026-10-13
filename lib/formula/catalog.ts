@@ -3,8 +3,9 @@
 // from this one list. components/studio/dashboard/calculatedFields.ts is the engine that runs them,
 // and a test keeps the two in step.
 import { canonicalFunctionName } from "@/lib/formula/engine";
+import { EXTRA_CATALOG } from "./catalogExtra";
 
-export type FormulaCategory = "math" | "text" | "date" | "logic" | "column" | "rows";
+export type FormulaCategory = "math" | "text" | "date" | "logic" | "column" | "rows" | "stats" | "finance";
 
 export const FORMULA_CATEGORIES: { id: FormulaCategory; label: string; hint: string }[] = [
   { id: "math", label: "Math", hint: "Work out a number from other numbers, one row at a time." },
@@ -13,6 +14,8 @@ export const FORMULA_CATEGORIES: { id: FormulaCategory; label: string; hint: str
   { id: "logic", label: "Logic", hint: "Choose a value by a condition, or deal with empty cells." },
   { id: "column", label: "Whole column", hint: "Summarise every row of a column into one number." },
   { id: "rows", label: "Across rows", hint: "Compare a row with the others: rank it, add up to it, look at the row before. Add OVER ([column]) to do it within each group." },
+  { id: "stats", label: "Statistics", hint: "Distributions and probabilities: the normal, t, chi-square, F, binomial and more, with their inverses." },
+  { id: "finance", label: "Financial", hint: "Loans, annuities, depreciation and cash flows: PMT, FV, NPV, IRR and the like." },
 ];
 
 export type ArgKind =
@@ -93,7 +96,7 @@ export const FORMULA_FUNCTIONS: FormulaFunction[] = [
   { name: "LEFT", category: "text", args: [a("text", "text"), a("count", "number")], summary: "The first characters of text.", example: "LEFT([code], 3)", exampleResult: "LEFT(\"PAK-12\", 3) is PAK" },
   { name: "RIGHT", category: "text", args: [a("text", "text"), a("count", "number")], summary: "The last characters of text.", example: "RIGHT([code], 2)", exampleResult: "RIGHT(\"PAK-12\", 2) is 12" },
   { name: "SUBSTRING", category: "text", args: [a("text", "text"), a("start", "number", { hint: "The first character is 1." }), a("length", "number", { optional: true })], summary: "Part of a text, from a position, for a number of characters.", example: "SUBSTRING([code], 5, 2)", exampleResult: "SUBSTRING(\"PAK-12\", 5, 2) is 12", aliases: ["MID", "SUBSTR"] },
-  { name: "REPLACE", category: "text", args: [a("text", "text"), a("find", "text"), a("replacement", "text")], summary: "Replace every occurrence of some text with other text.", example: "REPLACE([phone], \"-\", \"\")", exampleResult: "REPLACE(\"1-2-3\", \"-\", \"\") is 123", aliases: ["SUBSTITUTE"] },
+  { name: "REPLACE", category: "text", args: [a("text", "text"), a("find", "text"), a("replacement", "text")], summary: "Replace every occurrence of some text with other text.", example: "REPLACE([phone], \"-\", \"\")", exampleResult: "REPLACE(\"1-2-3\", \"-\", \"\") is 123", aliases: [] },
   { name: "CONCAT", category: "text", args: [a("a", "any"), a("b", "any", { repeat: true })], summary: "Join values into one piece of text. You can also join with +.", example: "CONCAT([first], \" \", [last])", exampleResult: "CONCAT(\"Ada\", \" \", \"Lovelace\") is Ada Lovelace", aliases: ["JOIN", "CONCATENATE"] },
   { name: "CONTAINS", category: "text", args: [a("text", "text"), a("search", "text")], summary: "True when the text includes the search text. Ignores capitals.", example: "CONTAINS([notes], \"urgent\")", exampleResult: "CONTAINS(\"Urgent fix\", \"urgent\") is true", aliases: ["INCLUDES"] },
   { name: "STARTSWITH", category: "text", args: [a("text", "text"), a("prefix", "text")], summary: "True when the text begins with the given text.", example: "STARTSWITH([sku], \"AB\")", exampleResult: "STARTSWITH(\"AB12\", \"AB\") is true" },
@@ -123,16 +126,16 @@ export const FORMULA_FUNCTIONS: FormulaFunction[] = [
   { name: "AVG", category: "column", args: [a("column", "column")], summary: "The average of a column, leaving out empty cells. The same on every row of a calculated column; in a measure, worked out per bar or card.", example: "[price] - AVG([price])", exampleResult: "AVG of 2, 3, 7 is 4", aliases: ["AVERAGE", "MEAN"] },
   { name: "COUNT", category: "column", args: [a("column", "column")], summary: "How many rows of a column are not empty.", example: "COUNT([email])", exampleResult: "COUNT of 4 cells, 1 empty, is 3" },
   { name: "MEDIAN", category: "column", args: [a("column", "column")], summary: "The middle value of a column, the same on every row.", example: "[income] - MEDIAN([income])", exampleResult: "MEDIAN of 1, 9, 4 is 4" },
-  { name: "STDEV", category: "column", args: [a("column", "column")], summary: "The standard deviation of a column, the same on every row.", example: "([score] - AVG([score])) / STDEV([score])", exampleResult: "A z-score for each row", aliases: ["STD", "STDDEV"] },
+  { name: "STDEV", category: "column", args: [a("column", "column")], summary: "The standard deviation of a column, the same on every row.", example: "([score] - AVG([score])) / STDEV([score])", exampleResult: "A z-score for each row", aliases: ["STD", "STDDEV", "STDEV.S"] },
   { name: "COUNTROWS", category: "column", args: [], summary: "How many rows there are. In a measure, the rows of each bar or card.", example: "COUNTROWS()", exampleResult: "A table of 4 rows gives 4", aliases: ["ROWS", "COUNTALL", "NUMBER OF ROWS"] },
   { name: "DISTINCTCOUNT", category: "column", args: [a("column", "column")], summary: "How many different values a column has, leaving out empty cells. Counts each customer once however many rows they have.", example: "DISTINCTCOUNT([city])", exampleResult: "a, b, a, c gives 3", aliases: ["COUNTD", "NUNIQUE", "UNIQUE", "COUNT DISTINCT"] },
   { name: "COUNTBLANK", category: "column", args: [a("column", "column")], summary: "How many rows of a column are empty.", example: "COUNTBLANK([email])", exampleResult: "COUNTBLANK of 4 cells, 1 empty, is 1", aliases: ["COUNTEMPTY", "MISSING"] },
   { name: "MODE", category: "column", args: [a("column", "column")], summary: "The value that appears most often in a column. The smaller one when two tie.", example: "MODE([age])", exampleResult: "MODE of 1, 2, 2, 3 is 2", aliases: ["MOST COMMON"] },
-  { name: "VAR", category: "column", args: [a("column", "column")], summary: "The variance of a column, from a sample of the population.", example: "VAR([score])", exampleResult: "VAR of 1, 2, 3 is 1", aliases: ["VARIANCE"] },
-  { name: "VARP", category: "column", args: [a("column", "column")], summary: "The variance of a column that holds the whole population.", example: "VARP([score])", exampleResult: "VARP of 1, 2, 3 is 0.667" },
-  { name: "STDEVP", category: "column", args: [a("column", "column")], summary: "The standard deviation of a column that holds the whole population.", example: "STDEVP([score])", exampleResult: "STDEVP of 1, 2, 3 is 0.816" },
+  { name: "VAR", category: "column", args: [a("column", "column")], summary: "The variance of a column, from a sample of the population.", example: "VAR([score])", exampleResult: "VAR of 1, 2, 3 is 1", aliases: ["VARIANCE", "VAR.S"] },
+  { name: "VARP", category: "column", args: [a("column", "column")], summary: "The variance of a column that holds the whole population.", example: "VARP([score])", exampleResult: "VARP of 1, 2, 3 is 0.667", aliases: ["VAR.P"] },
+  { name: "STDEVP", category: "column", args: [a("column", "column")], summary: "The standard deviation of a column that holds the whole population.", example: "STDEVP([score])", exampleResult: "STDEVP of 1, 2, 3 is 0.816", aliases: ["STDEV.P"] },
   { name: "PRODUCT", category: "column", args: [a("column", "column")], summary: "Every number in a column multiplied together.", example: "PRODUCT([rate])", exampleResult: "PRODUCT of 2, 3, 4 is 24" },
-  { name: "PERCENTILE", category: "column", args: [a("column", "column"), a("fraction", "number", { hint: "0 to 1: 0.5 is the median, 0.9 is the 90th percentile." })], summary: "The value a given share of a column falls below.", example: "PERCENTILE([income], 0.9)", exampleResult: "PERCENTILE of 1 to 5 at 0.5 is 3", aliases: ["QUANTILE", "QUARTILE"] },
+  { name: "PERCENTILE", category: "column", args: [a("column", "column"), a("fraction", "number", { hint: "0 to 1: 0.5 is the median, 0.9 is the 90th percentile." })], summary: "The value a given share of a column falls below.", example: "PERCENTILE([income], 0.9)", exampleResult: "PERCENTILE of 1 to 5 at 0.5 is 3", aliases: ["QUANTILE", "PERCENTILE.INC"] },
   { name: "COUNTIF", category: "column", args: [a("condition", "condition", { hint: "Written like a row's test: [churn] = \"Yes\". Join several with AND." })], summary: "How many rows meet a condition. In a measure, the rows of each bar or card that do.", example: "COUNTIF([churn] = \"Yes\")", exampleResult: "3 of 5 customers churned gives 3", aliases: ["COUNT IF", "COUNTIFS", "COUNTWHERE"] },
   { name: "SUMIF", category: "column", args: [a("column", "column"), a("condition", "condition")], summary: "The total of a column over the rows that meet a condition.", example: "SUMIF([sales], [country] = \"PK\")", exampleResult: "The sales made in Pakistan", aliases: ["SUM IF", "SUMIFS", "SUMWHERE"] },
   { name: "AVERAGEIF", category: "column", args: [a("column", "column"), a("condition", "condition")], summary: "The average of a column over the rows that meet a condition.", example: "AVERAGEIF([score], [country] = \"PK\")", exampleResult: "The average score in Pakistan", aliases: ["AVGIF", "AVERAGEIFS", "AVERAGEWHERE"] },
@@ -187,7 +190,7 @@ export const FORMULA_FUNCTIONS: FormulaFunction[] = [
   { name: "QUARTER", category: "date", args: [a("date", "any")], summary: "The quarter of the year, 1 to 4.", example: "QUARTER([signup])", exampleResult: "QUARTER(\"2021-03-05\") is 1" },
   { name: "MONTH", category: "date", args: [a("date", "any")], summary: "The month of a date, 1 to 12.", example: "MONTH([signup])", exampleResult: "MONTH(\"2021-03-05\") is 3" },
   { name: "MONTHNAME", category: "date", args: [a("date", "any")], summary: "The name of the month.", example: "MONTHNAME([signup])", exampleResult: "MONTHNAME(\"2021-03-05\") is March" },
-  { name: "WEEKNUM", category: "date", args: [a("date", "any")], summary: "The week of the year, 1 to 53 (ISO weeks, starting on Monday).", example: "WEEKNUM([signup])", exampleResult: "WEEKNUM(\"2021-03-05\") is 9" },
+  { name: "WEEKNUM", category: "date", args: [a("date", "any"), a("type", "number", { optional: true, hint: "Leave out for the ISO week. 1: weeks start on Sunday (Excel's default), 2: Monday, 11 to 17: another day, 21: ISO." })], summary: "The week of the year, 1 to 53. Without a type it is the ISO week (weeks start on Monday and week 1 holds the first Thursday); with one it is Excel's: week 1 is the week that has 1 January in it.", example: "WEEKNUM([signup], 1)", exampleResult: "WEEKNUM(\"2021-03-05\") is 9" },
   { name: "WEEKDAY", category: "date", args: [a("date", "any"), a("type", "number", { optional: true, hint: "1 counts Sunday as 1 (the default); 2 counts Monday as 1." })], summary: "The day of the week as a number.", example: "WEEKDAY([signup], 2)", exampleResult: "WEEKDAY(\"2021-03-05\") is 6, a Friday" },
   { name: "DAYNAME", category: "date", args: [a("date", "any")], summary: "The name of the day of the week.", example: "DAYNAME([signup])", exampleResult: "DAYNAME(\"2021-03-05\") is Friday" },
   { name: "DAY", category: "date", args: [a("date", "any")], summary: "The day of the month.", example: "DAY([signup])", exampleResult: "DAY(\"2021-03-05\") is 5" },
@@ -195,9 +198,12 @@ export const FORMULA_FUNCTIONS: FormulaFunction[] = [
   { name: "MINUTE", category: "date", args: [a("date", "any")], summary: "The minute of a time.", example: "MINUTE([ordered_at])", exampleResult: "MINUTE(\"2021-03-05 14:30:00\") is 30" },
   { name: "SECOND", category: "date", args: [a("date", "any")], summary: "The second of a time.", example: "SECOND([ordered_at])", exampleResult: "SECOND(\"2021-03-05 14:30:15\") is 15" },
   { name: "DATEADD", category: "date", args: [a("date", "any"), a("amount", "number", { hint: "Negative moves back." }), a("unit", "text", { optional: true, hint: "day (the default), week, month, quarter, year, hour, minute or second." })], summary: "Move a date forward or back. A month that is too short ends on its last day.", example: "DATEADD([signup], 30, \"day\")", exampleResult: "DATEADD(\"2021-01-31\", 1, \"month\") is 2021-02-28", aliases: ["ADDDAYS", "ADDMONTHS"] },
-  { name: "DATEDIFF", category: "date", args: [a("start", "any"), a("end", "any"), a("unit", "text", { optional: true, hint: "day (the default), week, month, quarter, year, hour, minute or second." })], summary: "How many whole units there are from one date to another. Negative when the end is before the start.", example: "DATEDIFF([signup], [cancelled], \"month\")", exampleResult: "DATEDIFF(\"2021-01-15\", \"2021-03-14\", \"month\") is 1", aliases: ["DATEDIF"] },
+  { name: "DATEDIFF", category: "date", args: [a("start", "any"), a("end", "any"), a("unit", "text", { optional: true, hint: "day (the default), week, month, quarter, year, hour, minute or second." })], summary: "How many whole units there are from one date to another. Negative when the end is before the start.", example: "DATEDIFF([signup], [cancelled], \"month\")", exampleResult: "DATEDIFF(\"2021-01-15\", \"2021-03-14\", \"month\") is 1" },
   { name: "EOMONTH", category: "date", args: [a("date", "any"), a("months", "number", { optional: true, hint: "Months to move first. 0 by default." })], summary: "The last day of the month, optionally some months away.", example: "EOMONTH([invoice], 0)", exampleResult: "EOMONTH(\"2024-02-10\") is 2024-02-29" },
   { name: "DATETRUNC", category: "date", args: [a("date", "any"), a("unit", "text", { hint: "year, quarter, month, week (starts Monday), day, hour or minute." })], summary: "Cut a date back to the start of its year, month, week or day, so rows can be grouped.", example: "DATETRUNC([signup], \"month\")", exampleResult: "DATETRUNC(\"2021-03-17\", \"month\") is 2021-03-01", aliases: ["START OF MONTH", "FLOORDATE"] },
+
+  // Added beyond the base set: see catalogExtra.ts
+  ...EXTRA_CATALOG,
 ];
 
 /** MIN and MAX are both a per-row function and a whole-column one. The Formulas window lists them
@@ -223,7 +229,8 @@ export function signatureOf(fn: FormulaFunction): string {
 /** The fewest and most arguments a call may have. Infinity when the last argument repeats. */
 export function arityOf(fn: FormulaFunction): { min: number; max: number } {
   const required = fn.args.filter((arg) => !arg.optional && !arg.repeat).length;
-  const min = fn.args.some((arg) => arg.repeat) ? required + 1 : required;
+  // a value that may be repeated needs one more (CONCAT(a, b, ...)), unless it may also be left out ([...holidays])
+  const min = fn.args.some((arg) => arg.repeat && !arg.optional) ? required + 1 : required;
   return { min, max: fn.args.some((arg) => arg.repeat) ? Infinity : fn.args.length };
 }
 

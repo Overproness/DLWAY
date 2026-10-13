@@ -279,11 +279,25 @@ const join: Transform<Params, State> = {
     const rowCount = outColumns[0]?.values.length ?? 0;
     const leftDelta = df.rowCount === 0 ? 0 : Math.round(((rowCount - df.rowCount) / df.rowCount) * 1000) / 10;
     const rightDelta = state.rightRowCount === 0 ? 0 : Math.round(((rowCount - state.rightRowCount) / state.rightRowCount) * 1000) / 10;
+    const unmatchedLeft = df.rowCount - matchedLeftCount;
+    const unmatchedRight = state.rightRowCount - matchedRightIndices.size;
     const diagnostics = [
       `Joined ${df.rowCount} × ${state.rightRowCount} rows → ${rowCount} rows (${matchedLeftCount} left rows matched)`,
+      `${matchedLeftCount} left rows matched, ${unmatchedLeft} left rows had no match, ${unmatchedRight} right rows were never used`,
       `row_count_delta_pct: ${leftDelta}% vs left, ${rightDelta}% vs right`,
     ];
-    if (leftDelta > 50 || rightDelta > 50) diagnostics.push("Large row-count fan-out, check for duplicate keys.");
+    // A join multiplies rows only when a key appears more than once on the OTHER side, so that is what is worth a warning: a left row that matched several right rows
+    // (the right table has duplicate keys). Many left rows sharing one right row is an ordinary many-to-one lookup and says nothing.
+    if (emitMatchedPairs) {
+      const repeated = [...exactIndex.entries()].filter(([, rows]) => rows.length > 1);
+      if (repeated.length > 0) {
+        const used = repeated.filter(([, rows]) => rows.some((i) => matchedRightIndices.has(i)));
+        if (used.length > 0) {
+          const shown = used.slice(0, 3).map(([key, rows]) => `${key.split(KEY_PART_SEPARATOR).join(" / ")} (${rows.length}×)`).join(", ");
+          diagnostics.push(`Duplicate keys on the right: ${used.length} key${used.length === 1 ? " appears" : "s appear"} more than once (${shown}${used.length > 3 ? ", …" : ""}), so matching rows were repeated and the result has more rows than the left table (fan-out). Remove the duplicates first if each left row should match once.`);
+        }
+      }
+    }
 
     return { df: { columns: outColumns, rowCount }, diagnostics };
   },

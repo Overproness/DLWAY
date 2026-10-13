@@ -1521,10 +1521,8 @@ export function CodeEditorView({
             setIsRunning(false);
             setRunner(null);
             finishRunRecord();
-            if (sawTraining) {
-              bumpCounter("modelsDeployed");
-              logActivity(`Trained a model (${filename})`);
-            }
+            // Training a model is not deploying it: "Models deployed" counts publishes (see Deployment).
+            if (sawTraining) logActivity(`Trained a model (${filename})`);
             appendOutput({ kind: "line", text: "─── Run complete ───" });
             endTerminalRun();
           },

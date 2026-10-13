@@ -1,7 +1,7 @@
 // Checks a formula before it is run, so the editor can say what is wrong in plain words instead of
 // the column quietly filling up with empty cells.
 
-import { parseExpression, isKnownFunction, canBeOver, type ExprNode } from "@/lib/formula/engine";
+import { parseExpression, isKnownFunction, canBeOver, readsColumns, type ExprNode } from "@/lib/formula/engine";
 import { FORMULA_FUNCTIONS, WHOLE_COLUMN_NAMES, arityOf, getFormulaFunction, signatureOf } from "./catalog";
 
 export interface FormulaIssue {
@@ -109,7 +109,8 @@ export function validateFormula(text: string, columns: string[]): FormulaIssue[]
       // MIN([x]) and MAX([x]) mean the whole column's smallest and largest value; with several values they are per-row.
       if (WHOLE_COLUMN_NAMES.has(fn.name) && fn.category !== "column" && node.args.length === 1 && node.args[0].t === "field") return;
       if (fn.category === "column" && fn.args.length === 1 && fn.args[0].kind === "column") {
-        if (node.args.length !== 1 || node.args[0]?.t !== "field") add("error", `${fn.name} takes one column, like ${fn.name}([Column]).`);
+        // a column, or an expression over columns (SUM([sales] - [cost])), which is worked out for every row first
+        if (node.args.length !== 1 || !(node.args[0]?.t === "field" || (node.args[0] && readsColumns(node.args[0])))) add("error", `${fn.name} takes one column, like ${fn.name}([Column]).`);
         return;
       }
       const { min, max } = arityOf(fn);
@@ -120,7 +121,7 @@ export function validateFormula(text: string, columns: string[]): FormulaIssue[]
         return;
       }
       fn.args.forEach((arg, i) => {
-        if (arg.kind === "column" && node.args[i] && node.args[i].t !== "field") add("error", `${fn.name} needs a column for ${arg.name}, like ${fn.name}([Column]...). It cannot be worked out from a formula.`);
+        if (arg.kind === "column" && node.args[i] && node.args[i].t !== "field" && !readsColumns(node.args[i])) add("error", `${fn.name} needs a column for ${arg.name}, like ${fn.name}([Column]...). It cannot be worked out from a formula.`);
       });
     } else if (node.t === "field" && columns.length > 0 && !columns.includes(node.name)) {
       const near = closestName(node.name, columns);

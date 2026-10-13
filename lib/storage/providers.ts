@@ -4,7 +4,7 @@
 // blob store. The manager does the arithmetic (who shares what, what deleting frees), so a provider never has to know about the
 // others. To delete, the manager calls the provider's own safe function, then lets go of the files nothing names any more.
 //
-// Deployment registers its own provider later (lib/deploy/storage.ts) and the manager never touches a bundle's files directly.
+// Deployment registers its own provider (lib/deploy/storage.ts) and the manager never touches a bundle's files directly.
 
 import type { DeletionPlan, ProvidedItem, StorageActionId, StorageItem, StorageModule } from "./types";
 
