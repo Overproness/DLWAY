@@ -7,7 +7,12 @@
 // against the raw dataset record — no external parser dependency.
 import { binLabelFor, type BinLabelStyle } from "./binning";
 import { isBlank, numbersIn, toBoolean, toNumber, toPlainNumber } from "./values";
-import { DATE_FUNCTIONS, TEXT_FUNCTIONS } from "./textDate";
+import { DATE_FUNCTIONS, EXTRA_DATE_FUNCTIONS, TEXT_FUNCTIONS, toMs } from "./textDate";
+import { COLUMN_ALIASES, COLUMN_FUNCTIONS, criterionMatcher, type ColumnArg } from "./library/columns";
+import { DISTRIBUTION_ALIASES, DISTRIBUTION_FUNCTIONS } from "./library/distributions";
+import { FINANCIAL_FUNCTIONS } from "./library/financial";
+import { MATH_FUNCTIONS } from "./library/math";
+import { TEXT_EXTRA_FUNCTIONS } from "./library/text";
 import { correlationMatrix } from "./correlation";
 import { roundDigits } from "./rounding";
 import { parseBooleanLike } from "@/lib/ml/preprocessing/booleanWords";
@@ -38,6 +43,18 @@ function tokenize(src: string): Token[] {
       i++;
       continue;
     }
+    // comments: // to the end of the line, and /* … */ (a comment never starts inside a string or a [column name], which are read whole below)
+    if (c === "/" && src[i + 1] === "/") {
+      const end = src.indexOf("\n", i);
+      i = end === -1 ? n : end + 1;
+      continue;
+    }
+    if (c === "/" && src[i + 1] === "*") {
+      const end = src.indexOf("*/", i + 2);
+      if (end === -1) throw new Error("Unterminated comment, missing */");
+      i = end + 2;
+      continue;
+    }
     if (c === "[") {
       const end = src.indexOf("]", i);
       if (end === -1) throw new Error("Unterminated field reference, missing ]");
@@ -49,11 +66,21 @@ function tokenize(src: string): Token[] {
       const quote = c;
       let j = i + 1;
       let s = "";
-      while (j < n && src[j] !== quote) {
-        if (src[j] === "\\" && j + 1 < n) {
+      // A quote is written twice inside a string, as in Excel ("say ""hi"""), or after a backslash. A backslash before anything else stays, so a regular expression can be
+      // written as it is in Excel and elsewhere: "\\d+" and "\\\\d+" both mean the pattern \d+.
+      while (j < n) {
+        if (src[j] === "\\" && j + 1 < n && (src[j + 1] === "\\" || src[j + 1] === '"' || src[j + 1] === "'")) {
           s += src[j + 1];
           j += 2;
           continue;
+        }
+        if (src[j] === quote) {
+          if (src[j + 1] === quote) {
+            s += quote;
+            j += 2;
+            continue;
+          }
+          break;
         }
         s += src[j];
         j++;
@@ -71,6 +98,13 @@ function tokenize(src: string): Token[] {
       continue;
     }
     if (/[A-Za-z_]/.test(c)) {
+      // A function whose name has dots in it (STDEV.S, T.DIST.2T) is one name; a dot before a column (orders.amount) is not.
+      const dotted = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+(?=\s*\()/.exec(src.slice(i));
+      if (dotted && isKnownFunction(dotted[0])) {
+        tokens.push({ type: "ident", value: dotted[0] });
+        i += dotted[0].length;
+        continue;
+      }
       let j = i;
       while (j < n && /[A-Za-z0-9_]/.test(src[j])) j++;
       tokens.push({ type: "ident", value: src.slice(i, j) });
@@ -104,7 +138,7 @@ function tokenize(src: string): Token[] {
       i += 2;
       continue;
     }
-    if ("+-*/%=<>!".includes(c)) {
+    if ("+-*/%=<>!&".includes(c)) {
       tokens.push({ type: "op", value: c });
       i++;
       continue;
@@ -126,6 +160,38 @@ export type ExprNode =
   | { t: "call"; name: string; args: ExprNode[]; /** Which RAND() or RANDBETWEEN() of the formula this is, so two of them give different numbers. */ slot?: number }
   /** A summary or a row function worked out per group: AVG([price]) OVER ([region]). */
   | { t: "over"; call: Extract<ExprNode, { t: "call" }>; by: string[] };
+
+/** Replaces the names a LET gave with what they stand for, so `LET(x, [a] + 1, x * x)` is read as `([a] + 1) * ([a] + 1)`. The values are expressions, not worked-out numbers, so a name can
+ *  stand for a column's worth of values and be summarised: LET(s, [sales], c, [cost], SUM(s - c)). A later name may use an earlier one. */
+function substitute(node: ExprNode, bound: ReadonlyMap<string, ExprNode>): ExprNode {
+  switch (node.t) {
+    case "field":
+      return bound.get(node.name) ?? node;
+    case "unary":
+      return { ...node, a: substitute(node.a, bound) };
+    case "bin":
+      return { ...node, a: substitute(node.a, bound), b: substitute(node.b, bound) };
+    case "if":
+      return { t: "if", branches: node.branches.map((b) => ({ cond: substitute(b.cond, bound), then: substitute(b.then, bound) })), else: node.else ? substitute(node.else, bound) : null };
+    case "call":
+      return { ...node, args: node.args.map((arg) => substitute(arg, bound)) };
+    case "over":
+      return { ...node, call: substitute(node.call, bound) as Extract<ExprNode, { t: "call" }> };
+    default:
+      return node;
+  }
+}
+
+function expandLet(args: ExprNode[]): ExprNode {
+  if (args.length < 3 || args.length % 2 === 0) throw new Error("LET takes names and values in pairs and then a formula. It is written LET(name, value, ..., formula). For example: LET(s, [sales], c, [cost], SUM(s - c)).");
+  const bound = new Map<string, ExprNode>();
+  for (let i = 0; i + 1 < args.length; i += 2) {
+    const name = args[i];
+    if (name.t !== "field") throw new Error("LET names its values with plain names, like LET(total, SUM([sales]), total / 2)");
+    bound.set(name.name, substitute(args[i + 1], bound));
+  }
+  return substitute(args[args.length - 1], bound);
+}
 
 class Parser {
   private randomSlots = 0;
@@ -221,12 +287,22 @@ class Parser {
   }
 
   private parseComparison(): ExprNode {
-    let node = this.parseAdditive();
+    let node = this.parseConcat();
     const t = this.peek();
     if (t.type === "op" && ["=", "==", "!=", "<>", ">", ">=", "<", "<="].includes(t.value)) {
       this.next();
       const op = t.value === "=" ? "==" : t.value === "<>" ? "!=" : t.value;
-      node = { t: "bin", op, a: node, b: this.parseAdditive() };
+      node = { t: "bin", op, a: node, b: this.parseConcat() };
+    }
+    return node;
+  }
+
+  /** `a & b`: the text of a followed by the text of b, binding looser than + and - and tighter than a comparison, as in Excel. */
+  private parseConcat(): ExprNode {
+    let node = this.parseAdditive();
+    while (this.peek().type === "op" && this.peek().value === "&") {
+      this.next();
+      node = { t: "bin", op: "&", a: node, b: this.parseAdditive() };
     }
     return node;
   }
@@ -299,13 +375,14 @@ class Parser {
     }
     if (t.type === "ident") {
       const lower = t.value.toLowerCase();
-      if (lower === "true") {
+      // TRUE and FALSE, or TRUE() and FALSE() as Excel also writes them
+      if (lower === "true" || lower === "false") {
         this.next();
-        return { t: "bool", v: true };
-      }
-      if (lower === "false") {
-        this.next();
-        return { t: "bool", v: false };
+        if (this.peek().type === "lparen" && this.tokens[this.pos + 1]?.type === "rparen") {
+          this.next();
+          this.next();
+        }
+        return { t: "bool", v: lower === "true" };
       }
       const calledLikeFunction = this.tokens[this.pos + 1]?.type === "lparen" && (lower === "and" || lower === "or" || this.isIfCall());
       if (KEYWORDS.has(lower) && !calledLikeFunction) throw new Error(`Unexpected keyword "${t.value}"`);
@@ -323,6 +400,7 @@ class Parser {
         if (this.peek().type !== "rparen") throw new Error('Expected ")"');
         this.next();
         const name = canonicalFunctionName(t.value);
+        if (name === "LET") return expandLet(args);
         const call: Extract<ExprNode, { t: "call" }> = { t: "call", name, args, ...(RANDOM_FUNCTIONS.has(name) ? { slot: this.randomSlots++ } : {}) };
         return this.parseOver(call);
       }
@@ -374,7 +452,6 @@ const ALIASES: Record<string, string> = {
   RUNNING_TOTAL: "RUNNINGTOTAL",
   LAG: "PREVIOUS",
   LEAD: "NEXT",
-  STANDARDIZE: "ZSCORE",
   MOVAVG: "MOVINGAVERAGE",
   PERCENT_RANK: "PERCENTRANK",
   SHARE: "PERCENTOFTOTAL",
@@ -382,11 +459,11 @@ const ALIASES: Record<string, string> = {
   ISBLANK: "ISNULL",
   ISEMPTY: "ISNULL",
   NVL: "IFNULL",
-  DATEDIF: "DATEDIFF",
-  SUBSTITUTE: "REPLACE",
   UPPERCASE: "UPPER",
   LOWERCASE: "LOWER",
 };
+
+Object.assign(ALIASES, COLUMN_ALIASES, DISTRIBUTION_ALIASES, { CEILING: "CEIL" });
 
 /** The name a function is run under: upper case, with an alias replaced by the name it stands for. */
 export function canonicalFunctionName(name: string): string {
@@ -567,7 +644,8 @@ const FUNCTIONS: Record<string, (args: unknown[]) => unknown> = {
   LEN: (a) => characters(toText(a[0])).length,
   UPPER: (a) => toText(a[0]).toUpperCase(),
   LOWER: (a) => toText(a[0]).toLowerCase(),
-  TRIM: (a) => toText(a[0]).trim(),
+  // Like Excel's and DAX's TRIM: the spaces at both ends go, and a run of spaces inside becomes one.
+  TRIM: (a) => toText(a[0]).trim().replace(/ {2,}/g, " "),
   LEFT: (a) => characters(toText(a[0]))
     .slice(0, Math.max(0, toNumber(a[1]) ?? 0))
     .join(""),
@@ -591,6 +669,11 @@ const FUNCTIONS: Record<string, (args: unknown[]) => unknown> = {
 
   ...TEXT_FUNCTIONS,
   ...DATE_FUNCTIONS,
+  ...EXTRA_DATE_FUNCTIONS,
+  ...TEXT_EXTRA_FUNCTIONS,
+  ...MATH_FUNCTIONS,
+  ...FINANCIAL_FUNCTIONS,
+  ...DISTRIBUTION_FUNCTIONS,
 
   // Logic
   ISNULL: (a) => isBlank(a[0]),
@@ -626,7 +709,7 @@ const OTHER_SUMMARIES = new Set(["FIRST", "LAST", "CORREL"]);
 /** What can stand before OVER. */
 export function canBeOver(name: string): boolean {
   const upper = canonicalFunctionName(name);
-  return ACROSS_ROWS.has(upper) || OTHER_SUMMARIES.has(upper) || upper === "COUNTROWS" || upper in CONDITIONAL || AGGREGATE_NAMES.has(upper);
+  return ACROSS_ROWS.has(upper) || OTHER_SUMMARIES.has(upper) || upper === "COUNTROWS" || upper in CONDITIONAL || AGGREGATE_NAMES.has(upper) || upper in COLUMN_FUNCTIONS || upper in ITERATORS;
 }
 
 const lowerBound = (sorted: readonly number[], v: number): number => {
@@ -824,7 +907,14 @@ const LAZY: Record<string, (node: Extract<ExprNode, { t: "call" }>, row: Row, ct
     // totals: a filter such as [x] > CALCULATE(AVG([x]), ALL()) is asked of every row and must not re-add the whole table each time.
     let perContext = derivedContexts.get(ctx);
     if (!perContext) derivedContexts.set(ctx, (perContext = new WeakMap()));
-    let derived = perContext.get(node);
+    // ALLEXCEPT keeps the filters on its columns. In a calculated column those are the row's own values (the context transition of a row in DAX), so the rows differ from row to row
+    // and are kept per value; in a measure there is no row and the filters are the ones on the rows in view.
+    const exceptColumns = node.args.slice(1).flatMap((f) => (f.t === "call" && canonicalFunctionName(f.name) === "ALLEXCEPT" ? f.args.map((arg) => (arg.t === "field" ? arg.name : "")) : []));
+    const transition = exceptColumns.length > 0 && ctx.positionOf(row) >= 0;
+    const rowKey = transition ? sameKeyRows(row, exceptColumns) : "";
+    let variants = perContext.get(node) as unknown as Map<string, AggregateContext> | undefined;
+    if (!variants) perContext.set(node, (variants = new Map()) as unknown as AggregateContext);
+    let derived = variants.get(rowKey);
     if (!derived) {
       let rows = ctx.rows;
       for (const filter of node.args.slice(1)) {
@@ -837,7 +927,7 @@ const LAZY: Record<string, (node: Extract<ExprNode, { t: "call" }>, row: Row, ct
             if (arg.t !== "field") throw new Error("ALLEXCEPT takes columns, like ALLEXCEPT([Contract])");
             return arg.name;
           });
-          const kept = columns.map((column) => new Set(ctx.rows.map((r) => keyOf(r[column]))));
+          const kept = columns.map((column) => (transition ? new Set([keyOf(row[column])]) : new Set(ctx.rows.map((r) => keyOf(r[column])))));
           rows = (ctx.allRows ? ctx.allRows() : ctx.rows).filter((candidate) => columns.every((column, i) => kept[i].has(keyOf(candidate[column]))));
         } else {
           const keep = rows;
@@ -845,7 +935,7 @@ const LAZY: Record<string, (node: Extract<ExprNode, { t: "call" }>, row: Row, ct
         }
       }
       derived = aggregateContextFor(rows, ctx.measureMap, ctx.allRows);
-      perContext.set(node, derived);
+      variants.set(rowKey, derived);
     }
     return evalNode(node.args[0], row, derived);
   },
@@ -854,6 +944,14 @@ const LAZY: Record<string, (node: Extract<ExprNode, { t: "call" }>, row: Row, ct
   },
   ALLEXCEPT: () => {
     throw new Error("ALLEXCEPT() is a filter for CALCULATE, like CALCULATE(COUNT([id]), ALLEXCEPT([region]))");
+  },
+  // ISERROR(value): true when the value could not be worked out (an empty result). The language has no error values, so an error is an empty result.
+  ISERROR: (node, row, ctx) => {
+    try {
+      return isBlank(evalNode(node.args[0], row, ctx));
+    } catch {
+      return true;
+    }
   },
   // IFERROR(value, fallback): the fallback when the value could not be worked out (an empty result).
   IFERROR: (node, row, ctx) => {
@@ -918,12 +1016,13 @@ export interface AggregateContext {
 /** Whether `name` is something a formula can call. */
 export function isKnownFunction(name: string): boolean {
   const upper = canonicalFunctionName(name);
-  return upper in FUNCTIONS || upper in LAZY || upper === "COUNTROWS" || upper in CONDITIONAL || AGGREGATE_NAMES.has(upper) || ACROSS_ROWS.has(upper) || RANDOM_FUNCTIONS.has(upper) || OTHER_SUMMARIES.has(upper);
+  // LET is worked out as the formula is read (its names are replaced by their values), so it has no function to run
+  return upper === "LET" || upper in FUNCTIONS || upper in LAZY || upper === "COUNTROWS" || upper in CONDITIONAL || AGGREGATE_NAMES.has(upper) || ACROSS_ROWS.has(upper) || RANDOM_FUNCTIONS.has(upper) || OTHER_SUMMARIES.has(upper) || upper in COLUMN_FUNCTIONS || upper in ITERATORS;
 }
 
 /** Every function name the engine runs, for the test that keeps the catalogue in step with it. Aliases are not included. */
 export function engineFunctionNames(): string[] {
-  return [...new Set([...Object.keys(FUNCTIONS), ...Object.keys(LAZY), "COUNTROWS", ...Object.keys(CONDITIONAL), ...AGGREGATE_NAMES, ...ACROSS_ROWS, ...RANDOM_FUNCTIONS, ...OTHER_SUMMARIES])];
+  return [...new Set([...Object.keys(FUNCTIONS), ...Object.keys(LAZY), "COUNTROWS", ...Object.keys(CONDITIONAL), ...AGGREGATE_NAMES, ...ACROSS_ROWS, ...RANDOM_FUNCTIONS, ...OTHER_SUMMARIES, ...Object.keys(COLUMN_FUNCTIONS), ...Object.keys(ITERATORS)])];
 }
 
 function variance(values: number[], population: boolean): number {
@@ -985,6 +1084,13 @@ function summarise(fn: AggregateName, rows: Row[], field: string, arg?: number):
   }
 }
 
+/** A summary of some cells that are not a column of the table (an expression worked out for every row). */
+function summariseCells(fn: AggregateName, cells: readonly unknown[], arg?: number): unknown {
+  const value = summarise(fn, cells.map((c) => ({ x: c })), "x", arg);
+  if (value === null && (fn === "MIN" || fn === "MAX")) return extremeOfCells(cells, fn);
+  return value;
+}
+
 /** Whole-column functions over `rows`, each worked out once per (function, column). `measures` are saved measures a formula may name, like
  *  [Total Customers]; each is worked out on these same rows. */
 export function aggregateContextFor(rows: Row[], measures?: ReadonlyMap<string, ExprNode>, allRows?: () => Row[]): AggregateContext {
@@ -1041,6 +1147,79 @@ export function aggregateContextFor(rows: Row[], measures?: ReadonlyMap<string, 
   return context;
 }
 
+/** DAX's iterators: SUMX(expression) worked out for every row and then summed. A table may come first, as in DAX (SUMX(Orders, [qty] * [price])); it is not needed here, since a formula
+ *  already works on one table. */
+const ITERATORS: Record<string, AggregateName | "CONCAT"> = {
+  SUMX: "SUM",
+  AVERAGEX: "AVG",
+  MINX: "MIN",
+  MAXX: "MAX",
+  COUNTX: "COUNT",
+  COUNTAX: "COUNT",
+  PRODUCTX: "PRODUCT",
+  MEDIANX: "MEDIAN",
+  CONCATENATEX: "CONCAT",
+};
+
+const nodeIds = new WeakMap<object, number>();
+let lastNodeId = 0;
+const nodeId = (node: object): number => {
+  let id = nodeIds.get(node);
+  if (id === undefined) {
+    id = ++lastNodeId;
+    nodeIds.set(node, id);
+  }
+  return id;
+};
+
+/** Whether an expression reads any column (so it is a value for every row rather than one number). */
+export function readsColumns(node: ExprNode): boolean {
+  switch (node.t) {
+    case "field":
+      return true;
+    case "unary":
+      return readsColumns(node.a);
+    case "bin":
+      return readsColumns(node.a) || readsColumns(node.b);
+    case "if":
+      return node.branches.some((b) => readsColumns(b.cond) || readsColumns(b.then)) || (node.else ? readsColumns(node.else) : false);
+    case "call":
+      return node.args.some(readsColumns);
+    case "over":
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** The cells of a column over the rows of the context, read once. */
+const columnCells = (ctx: AggregateContext, name: string): unknown[] => ctx.memo(`cells\u0000${name}`, () => ctx.rows.map((r) => r[name]));
+
+/** An expression worked out for every row of the context (an empty cell where it cannot be), read once. */
+function expressionCells(ctx: AggregateContext, node: ExprNode): unknown[] {
+  return ctx.memo(`expression\u0000${nodeId(node)}`, () =>
+    ctx.rows.map((r) => {
+      try {
+        return evalNode(node, r, ctx);
+      } catch {
+        return null;
+      }
+    }),
+  );
+}
+
+/** The smallest or largest of cells that are not numbers: dates, or else text (Tableau and DAX take the MIN of a date column; text goes alphabetically). */
+function extremeOfCells(cells: readonly unknown[], which: "MIN" | "MAX"): unknown {
+  const filled = cells.filter((c) => !isBlank(c));
+  if (filled.length === 0) return null;
+  const dated = filled.map((c) => ({ c, t: toMs(c) }));
+  const pick = <T,>(items: T[], key: (x: T) => number | string): T => items.reduce((best, x) => (which === "MIN" ? (key(x) < key(best) ? x : best) : key(x) > key(best) ? x : best));
+  if (dated.every((d) => d.t !== null)) return pick(dated, (d) => d.t as number).c;
+  return pick(filled, (c) => String(c).toLowerCase());
+}
+
+const sameKeyRows = (row: Row, columns: string[]): string => columns.map((c) => keyOf(row[c])).join("\u0001");
+
 function evalCall(node: Extract<ExprNode, { t: "call" }>, row: Row, ctx?: AggregateContext): unknown {
   const name = node.name;
   const lazy = LAZY[name];
@@ -1050,6 +1229,11 @@ function evalCall(node: Extract<ExprNode, { t: "call" }>, row: Row, ctx?: Aggreg
     if (!ctx) throw new Error("COUNTROWS() counts the rows of the whole table, which isn't available here");
     return ctx.rows.length;
   }
+
+  // Excel's own forms of functions that also have one of this tool's own: RANK(number, column, [order]), PERCENTRANK(column, x, [digits]) and STANDARDIZE([column]), which is ZSCORE.
+  if (name === "RANK" && node.args[1]?.t === "field") return evalCall({ ...node, name: "RANK.EQ" }, row, ctx);
+  if (name === "PERCENTRANK" && node.args.length >= 2) return evalCall({ ...node, name: "PERCENTRANK.INC" }, row, ctx);
+  if (name === "STANDARDIZE" && node.args.length === 1) return evalCall({ ...node, name: "ZSCORE" }, row, ctx);
 
   if (ACROSS_ROWS.has(name)) return acrossRows(name, node, row, ctx);
 
@@ -1084,9 +1268,63 @@ function evalCall(node: Extract<ExprNode, { t: "call" }>, row: Row, ctx?: Aggreg
     return ctx.memo(`correl\u0000${x.name}\u0000${y.name}`, () => correlationMatrix(ctx.rows, [x.name, y.name]).r[0][1]);
   }
 
+  const iterator = ITERATORS[name];
+  if (iterator) {
+    if (!ctx) throw new Error(`${name}() works over the whole table, which isn't available here`);
+    const [first, second] = node.args;
+    // SUMX(table, expression): the table is a name, not a column.
+    const hasTable = node.args.length >= 2 && first.t === "field" && ctx.rows.length > 0 && !(first.name in ctx.rows[0]);
+    const expression = hasTable ? second : first;
+    if (!expression || (iterator !== "CONCAT" && node.args.length > (hasTable ? 2 : 1))) throw new Error(`${name} takes an expression worked out for each row, like ${name}([qty] * [price])`);
+    if (iterator === "CONCAT") {
+      const rest = node.args.slice(hasTable ? 2 : 1);
+      const delimiter = rest[0] ? toText(evalNode(rest[0], row, ctx)) : "";
+      return expressionCells(ctx, expression).filter((v) => !isBlank(v)).map(toText).join(delimiter);
+    }
+    const cells = expressionCells(ctx, expression);
+    return summariseCells(iterator, cells);
+  }
+
+  const columnFn = COLUMN_FUNCTIONS[name];
+  if (columnFn) {
+    if (!ctx) throw new Error(`${name}() summarises whole columns, which isn't available here`);
+    const [min, max] = columnFn.arity;
+    if (node.args.length < min || node.args.length > max) throw new Error(`${name} takes ${min === max ? min : `${min} to ${max === Infinity || max >= 255 ? "any number of" : max}`} values, got ${node.args.length}`);
+    const keys: string[] = [];
+    const args: ColumnArg[] = node.args.map((arg, i) => {
+      const isColumnPosition = columnFn.columnAt ? columnFn.columnAt(i, node.args.length) : true;
+      if (isColumnPosition && arg.t === "field") {
+        keys.push(`c:${arg.name}`);
+        return { kind: "column", name: arg.name, cells: columnCells(ctx, arg.name) };
+      }
+      // an expression over columns in a column position is a value for every row, as an array expression is in Excel: SUMPRODUCT([qty] * [price], [fx])
+      if (isColumnPosition && arg.t !== "field" && readsColumns(arg)) {
+        keys.push(`e:${nodeId(arg)}`);
+        return { kind: "column", name: "", cells: expressionCells(ctx, arg) };
+      }
+      const value = evalNode(arg, row, ctx);
+      keys.push(`v:${typeof value}:${String(value)}`);
+      return { kind: "value", value };
+    });
+    // the same call on the same columns and values gives the same answer for every row, so it is worked out once
+    return ctx.memo(`columnFunction\u0000${name}\u0000${keys.join("\u0001")}`, () => columnFn.run(args));
+  }
+
   const conditional = CONDITIONAL[name];
   if (conditional) {
     if (!ctx) throw new Error(`${name}() works over the whole table, which isn't available here`);
+    // Excel's form: SUMIF(range, criterion, [sum range]) and COUNTIF(range, criterion), with a value such as ">5" or "a*" rather than a test.
+    const second = node.args[1];
+    const excelForm = name === "COUNTIF" ? node.args.length === 2 && node.args[0].t === "field" : name === "SUMIF" || name === "AVERAGEIF" ? node.args.length === 3 || second?.t === "str" || second?.t === "num" : false;
+    if (excelForm) {
+      const range = node.args[0];
+      const target = node.args[2] ?? node.args[0];
+      if (range.t !== "field" || target.t !== "field") throw new Error(`${name} takes a column and a criterion, like ${name}([Column], ">5")`);
+      const matches = criterionMatcher(evalNode(second, row, ctx));
+      const matching = ctx.rows.filter((candidate) => matches(candidate[range.name]));
+      if (name === "COUNTIF") return matching.length;
+      return aggregateContextFor(matching).aggregate(conditional.summary as AggregateName, target.name);
+    }
     const wanted = conditional.column ? 2 : 1;
     if (node.args.length !== wanted || (conditional.column && node.args[0].t !== "field")) {
       throw new Error(conditional.column ? `${name} takes a column and a condition, like ${name}([Column], [Other] = "x")` : `${name} needs a condition, like ${name}([Churn] = "Yes")`);
@@ -1098,6 +1336,12 @@ function evalCall(node: Extract<ExprNode, { t: "call" }>, row: Row, ctx?: Aggreg
   }
 
   const wholeColumn = AGGREGATE_NAMES.has(name) && (name !== "MIN" && name !== "MAX" ? true : node.args.length === 1 && node.args[0].t === "field");
+  if (wholeColumn && node.args.length >= 1 && node.args[0].t !== "field" && readsColumns(node.args[0]) && (name !== "PERCENTILE" ? node.args.length === 1 : node.args.length === 2)) {
+    // SUM([sales] - [cost]): an expression worked out for every row, then summarised (DAX's SUMX)
+    if (!ctx) throw new Error(`${name}() summarises a whole column, which isn't available here`);
+    const fraction = name === "PERCENTILE" ? (toNumber(evalNode(node.args[1], row, ctx)) ?? undefined) : undefined;
+    return summariseCells(name as AggregateName, expressionCells(ctx, node.args[0]), fraction);
+  }
   if (wholeColumn) {
     const arg = node.args[0];
     if (name === "PERCENTILE") {
@@ -1107,7 +1351,10 @@ function evalCall(node: Extract<ExprNode, { t: "call" }>, row: Row, ctx?: Aggreg
     }
     if (!ctx) throw new Error(`${name}() summarises a whole column, which isn't available here`);
     const fraction = name === "PERCENTILE" ? (toNumber(evalNode(node.args[1], row, ctx)) ?? undefined) : undefined;
-    return ctx.aggregate(name as AggregateName, arg.name, fraction);
+    const value = ctx.aggregate(name as AggregateName, arg.name, fraction);
+    // the smallest and largest of dates or words (a column that holds no numbers)
+    if (value === null && (name === "MIN" || name === "MAX")) return extremeOfCells(columnCells(ctx, arg.name), name);
+    return value;
   }
 
   const fn = FUNCTIONS[name];
@@ -1151,6 +1398,8 @@ export function evalNode(node: ExprNode, row: Row, ctx?: AggregateContext): unkn
           if (textA || textB) return toText(a) + toText(b);
           return arithmetic(a, b, (x, y) => x + y);
         }
+        case "&":
+          return toText(a) + toText(b);
         case "-":
           return arithmetic(a, b, (x, y) => x - y);
         case "*":
@@ -1212,7 +1461,7 @@ export function evaluateCalculatedField(expr: string, row: Row): unknown {
 // table on a card, one tenure bin on a column chart. A formula that reads the current row's own cells is a calculated column instead.
 
 const isSummaryCall = (node: Extract<ExprNode, { t: "call" }>): boolean =>
-  node.name === "COUNTROWS" || OTHER_SUMMARIES.has(node.name) || node.name in CONDITIONAL || (AGGREGATE_NAMES.has(node.name) && (node.name !== "MIN" && node.name !== "MAX" ? true : node.args.length === 1 && node.args[0].t === "field"));
+  node.name === "COUNTROWS" || OTHER_SUMMARIES.has(node.name) || node.name in CONDITIONAL || node.name in COLUMN_FUNCTIONS || node.name in ITERATORS || (AGGREGATE_NAMES.has(node.name) && (node.name !== "MIN" && node.name !== "MAX" ? true : node.args.length === 1 && node.args[0].t === "field"));
 
 /** Whether a formula is a measure: it summarises columns (or names other measures) and reads no cell of the current row outside a summary.
  *  `measureNames` are the measures it may refer to by name. */

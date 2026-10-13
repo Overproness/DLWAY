@@ -21,9 +21,14 @@ describe("isTransformPandasFoldable", () => {
     expect(isTransformPandasFoldable("an-unknown-tool")).toBe(false);
   });
 
-  it("covers every tool the Transform window offers", () => {
-    const missing = DATA_HUB_TRANSFORMS.map((entry) => entry.transformId).filter((id) => !isTransformPandasFoldable(id));
+  // The statistical tests, regression, forecast, what-if and solver tools have the JavaScript tool and the tests against scipy / statsmodels in __tests__/stats; their Python view is not written yet, so the Code
+  // drawer stops at them and says so rather than showing code that gives other numbers (the forecast's smoothing constants come from this tool's own search).
+  const NO_PYTHON_VIEW_YET = new Set(["statistical-test", "regression-analysis", "forecast-series", "adjust-p-values", "bootstrap-interval", "sample-size-calculator", "goal-seek", "what-if-table", "linear-solver", "generate-date-table"]);
+
+  it("covers every tool the Transform window offers, except the ones listed with the reason", () => {
+    const missing = DATA_HUB_TRANSFORMS.map((entry) => entry.transformId).filter((id) => !isTransformPandasFoldable(id) && !NO_PYTHON_VIEW_YET.has(id));
     expect(missing).toEqual([]);
+    for (const id of NO_PYTHON_VIEW_YET) expect(isTransformPandasFoldable(id), `${id} has a view now: take it off the list`).toBe(false);
   });
 });
 

@@ -6,7 +6,8 @@
 
 import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from "vitest";
+import { realModelParts, type RealModelParts } from "../../helpers/realModel";
 import { installLocalStorageShim, uninstallLocalStorageShim } from "../../helpers/localStorageShim";
 import { installOpfsShim, setOpfsWriteFailure, uninstallOpfsShim } from "../../helpers/opfsShim";
 import { asHandle, FakeDirectory } from "../../helpers/fakeFolder";
@@ -81,6 +82,18 @@ interface WorkerBehaviour {
 }
 
 const CLASSES = ["setosa", "versicolor", "virginica"];
+// A package's page is proven to load its model, so the model a journey "trains" is a real (untrained) one. What it answers is still
+// faked, by the worker.
+let realParts: RealModelParts;
+beforeAll(async () => {
+  realParts = await realModelParts({ kind: "tabular", inputs: 2, classes: 3 });
+});
+/** The same weights with one value nudged: a different model of the same shape, as a fine-tune makes. */
+const changedWeights = (base64: string): string => {
+  const bytes = Buffer.from(base64, "base64");
+  bytes[0] ^= 0x01;
+  return bytes.toString("base64");
+};
 const trainedArtifact = (name = "iris-net"): ModelArtifactFile => ({
   formatVersion: 1,
   kind: "model",
@@ -91,9 +104,9 @@ const trainedArtifact = (name = "iris-net"): ModelArtifactFile => ({
   inputShape: [2],
   featureNames: ["sepal_length", "sepal_width"],
   classNames: CLASSES,
-  topology: { marker: name },
-  weightSpecs: [],
-  weightDataBase64: name === "iris-net" ? "" : "BBBB",
+  topology: realParts.topology,
+  weightSpecs: realParts.weightSpecs,
+  weightDataBase64: realParts.weightDataBase64,
 });
 
 /** A TF.js worker for the three things the pipelines ask of one: train (or fine-tune) a model, and score rows. */
@@ -165,7 +178,7 @@ function journeyWorker(behaviour: WorkerBehaviour): () => TfjsWorkerLike {
                 ? {
                     ...m.payload.artifact,
                     modelName: "tuned",
-                    weightDataBase64: "BBBB",
+                    weightDataBase64: changedWeights(m.payload.artifact.weightDataBase64),
                   }
                 : trainedArtifact(),
             });

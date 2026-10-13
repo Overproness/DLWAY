@@ -121,9 +121,13 @@ export function matchesCondition(value: CellValue, cond: FilterCondition, column
       const list = (raw ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
       return list.includes(String(value ?? "").toLowerCase());
     }
-    case "not_in_list":
+    case "not_in_list": {
       // Blank cells are not "one of" anything, so they stay.
-      return isBlank(value) || !inValueList(value, cond.values ?? []);
+      if (cond.values) return isBlank(value) || !inValueList(value, cond.values);
+      // Written as a comma-separated text, like "in list": the same words, so the two are each other's opposite.
+      const list = (raw ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+      return isBlank(value) || !list.includes(String(value ?? "").toLowerCase());
+    }
     case "between": {
       const n = numeric(value);
       return n >= numeric(raw) && n <= numeric(cond.valueTo);

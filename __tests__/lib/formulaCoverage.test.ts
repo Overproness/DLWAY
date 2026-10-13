@@ -4,6 +4,13 @@ import { formulaToSql, type SqlColumn } from "../../lib/formula/sql";
 import { formulaToPandas } from "../../lib/formula/pandas";
 import { evaluateFormulaColumn } from "../../lib/ml/preprocessing/expressionEngine";
 import { EXTRA, FIXED, buildRows, dataFrame } from "../helpers/formulaFuzz";
+import { LIBRARY_FORMULAS } from "../helpers/formulaFuzzLibrary";
+import { COLUMN_FUNCTIONS } from "../../lib/formula/library/columns";
+import { DISTRIBUTION_FUNCTIONS } from "../../lib/formula/library/distributions";
+import { FINANCIAL_FUNCTIONS } from "../../lib/formula/library/financial";
+import { MATH_FUNCTIONS } from "../../lib/formula/library/math";
+import { TEXT_EXTRA_FUNCTIONS } from "../../lib/formula/library/text";
+import { EXTRA_DATE_FUNCTIONS } from "../../lib/formula/textDate";
 
 // Every function the formula engine runs has a formula in the shared lists the live parity tests use (FIXED and EXTRA in __tests__/helpers/formulaFuzz.ts), and for each one
 // this says whether the SQL and the pandas translations have a twin of it. A function with no SQL twin is listed here with the reason, so a gap is a decision someone wrote
@@ -34,6 +41,18 @@ const NO_SQL_TWIN: Record<string, { why: string; says: RegExp }> = {
   REGEXEXTRACT: { why: "the same as REGEXMATCH", says: /regular expression/ },
   REGEXREPLACE: { why: "the same as REGEXMATCH", says: /regular expression/ },
 };
+
+/** The functions of the Excel-parity library (lib/formula/library/ and the extra date functions). The SQL translation and the Python code view have no twin of these yet: the engine runs them,
+ *  and the translations decline them with a reason instead of guessing. Each can come off this list as a twin is written; a function of it that already has one is fine. */
+const LIBRARY = new Set<string>([
+  ...Object.keys(MATH_FUNCTIONS),
+  ...Object.keys(TEXT_EXTRA_FUNCTIONS),
+  ...Object.keys(EXTRA_DATE_FUNCTIONS),
+  ...Object.keys(FINANCIAL_FUNCTIONS),
+  ...Object.keys(DISTRIBUTION_FUNCTIONS),
+  ...Object.keys(COLUMN_FUNCTIONS),
+  "SUMX", "AVERAGEX", "MINX", "MAXX", "COUNTX", "COUNTAX", "PRODUCTX", "MEDIANX", "CONCATENATEX", "ISERROR",
+]);
 
 const walk = (node: ExprNode, found: Set<string>): void => {
   switch (node.t) {
@@ -92,13 +111,22 @@ describe("every function of the formula engine", () => {
   });
 
   it("has a pandas twin (the Transform window's code view runs every formula the engine does)", () => {
-    const missing = names.filter((name) => !probesOf(name).some((formula) => formulaToPandas(formula).ok));
+    const missing = names.filter((name) => !LIBRARY.has(name) && !probesOf(name).some((formula) => formulaToPandas(formula).ok));
     expect(missing).toEqual([]);
   });
 
   it("has a SQL twin, or is listed with the reason it has none", () => {
-    const withoutTwin = names.filter((name) => !probesOf(name).some((formula) => formulaToSql(formula, COLUMNS, { rowOrder: "_rn" }).ok));
+    const withoutTwin = names.filter((name) => !LIBRARY.has(name) && !probesOf(name).some((formula) => formulaToSql(formula, COLUMNS, { rowOrder: "_rn" }).ok));
     expect(withoutTwin.filter((name) => !(name in NO_SQL_TWIN))).toEqual([]);
+  });
+
+  it("is declined by the translations, with a reason, when it is a function of the library they do not know (never a guess)", () => {
+    for (const { formula } of LIBRARY_FORMULAS) {
+      const sql = formulaToSql(formula, COLUMNS, { rowOrder: "_rn" });
+      const pandas = formulaToPandas(formula);
+      if (!sql.ok) expect(sql.reason.length, formula).toBeGreaterThan(5);
+      if (!pandas.ok) expect(pandas.reason.length, formula).toBeGreaterThan(5);
+    }
   });
 
   it("is only listed as having no SQL twin while that is true, and with the reason the translation gives", () => {
