@@ -84,6 +84,8 @@ A drag-and-drop neural network canvas (Dense, Conv2D, LSTM, GRU, Dropout, BatchN
 
 Includes a resource estimator (parameters, memory, training time) and one-click LeNet, VGG-style, ResNet-style, and LSTM templates.
 
+A project can hold **several model designs**, switched from the header; a run trains on **any version of the chosen dataset** and records which; every run is kept in a **Runs** tab (curves, dataset version, the design it used, the model it made); and while one run is going, further runs can be **queued** to follow it.
+
 ### Train, Evaluate & Fine-Tune
 Live loss/accuracy curves and hardware utilization during training, plus evaluation, confusion matrices, prediction-error views, and quality gates. The **Fine-Tune** module builds a runnable training script from a saved model or a Hugging Face checkpoint.
 

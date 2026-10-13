@@ -42,7 +42,6 @@ import { requestRunner } from "@/lib/studio/runConsole";
 import { Segmented } from "@/components/studio/datahub/ui/hub";
 import { StorageView } from "@/components/studio/projects/StorageView";
 import { OPEN_VIEW_EVENT, consumeOpenViewRequest, peekOpenViewRequest } from "@/lib/studioNavigation";
-import posthog from "posthog-js";
 
 /** What a project card says about what is in the project: counts, and the datasets by name. The way items
  *  connect (lineage) is not here; it is in Data Hub, on the dataset it belongs to. */
@@ -92,6 +91,8 @@ export function ProjectsView({
   }, []);
 
   useEffect(() => {
+    // The projects live in localStorage, which the server render cannot read: they are loaded once mounted, then again on each change.
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- restoring client-only persisted state post-mount
     refresh();
     window.addEventListener("studio:projectsChanged", refresh);
     return () =>
@@ -122,7 +123,6 @@ export function ProjectsView({
   const openProject = async (id: string) => {
     if (!(await mayLeaveForProject(id))) return;
     requestProject({ kind: "open", projectId: id });
-    posthog.capture("project_opened");
     onNavigateToCode();
   };
 
@@ -153,7 +153,6 @@ export function ProjectsView({
     // Deleting the open project closes it, which stops a pipeline running in it.
     if (target.id === getActiveProjectId() && !(await confirmLeaveProject(target.id))) return;
     await deleteProject(target.id);
-    posthog.capture("project_deleted");
     window.dispatchEvent(
       new CustomEvent("studio:projectDeleted", {
         detail: { projectId: target.id },
@@ -166,7 +165,6 @@ export function ProjectsView({
     if (!(await mayLeaveForProject())) return;
     const name = newName.trim() || "my-project";
     requestProject({ kind: "new", template: key, projectName: name });
-    posthog.capture("project_created", { template: key });
     setNewOpen(false);
     setNewName("my-project");
     onNavigateToCode();

@@ -43,6 +43,13 @@
   --muted-foreground: 240 5% 44%;
 
   --accent: 292 70% 52%;
+  /* The accent, darkened so small text in it reads at 4.5:1 on white and on the light grey sections. */
+  --accent-text: 292 70% 46%;
+  /* Text colours for small status badges (success, warning, danger). The brand tints sit behind them, so
+     these are darker than the plain palette greens, ambers and reds to stay readable at 10px. */
+  --tone-success: 142 64% 24%;
+  --tone-warning: 32 81% 29%;
+  --tone-danger: 0 74% 42%;
   --accent-foreground: 0 0% 100%;
 
   --destructive: 0 78% 56%;
@@ -112,6 +119,10 @@
   --muted-foreground: 240 6% 64%;
 
   --accent: 292 84% 70%;
+  --accent-text: 292 84% 70%;
+  --tone-success: 142 69% 58%;
+  --tone-warning: 48 96% 53%;
+  --tone-danger: 0 91% 71%;
   --accent-foreground: 240 10% 5%;
 
   --destructive: 0 70% 52%;
@@ -183,6 +194,10 @@
   --color-muted-foreground: hsl(var(--muted-foreground));
 
   --color-accent: hsl(var(--accent));
+  --color-accent-text: hsl(var(--accent-text));
+  --color-tone-success: hsl(var(--tone-success));
+  --color-tone-warning: hsl(var(--tone-warning));
+  --color-tone-danger: hsl(var(--tone-danger));
   --color-accent-foreground: hsl(var(--accent-foreground));
 
   --color-destructive: hsl(var(--destructive));

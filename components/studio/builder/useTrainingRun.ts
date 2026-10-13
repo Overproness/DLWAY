@@ -4,18 +4,35 @@
 // here is handed to it, and what this view shows of the run is read from the shared run console
 // (lib/studio/runConsole.ts). `active` is true only for a run this view started: that is the one
 // whose graph should stay as it is until it ends.
+//
+// The runner is shared by every project, but a run belongs to the one it began in. While another
+// project's run is going, this project shows no run (its output and curves are not ours) and Train
+// waits: `busyElsewhere` says so, and `elsewhere` names the project. The run keeps going and is
+// saved into the project it began in (lib/ml/runContext.ts).
 
-import { useCallback, useState } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { ensureRunner, getRunConsole, requestStopRun, runGeneratedCode, useRunConsole, type RunDataset, type RunExtras } from "@/lib/studio/runConsole";
+import { getActiveProjectId, loadSavedProjects, subscribeProject } from "@/lib/project-store";
+import { ensureRunner, getRunConsole, requestStopRun, runGeneratedCode, useRunConsole, type RunConsole, type RunDataset, type RunExtras } from "@/lib/studio/runConsole";
 
 const RUNNER_NAME = { tfjs: "TF.js", python: "Python" } as const;
 
+/** The shared console as a project that did not start the run sees it: the runtimes' state is shared, the run is not. */
+function withoutRun(shared: RunConsole): RunConsole {
+  return { ...shared, running: false, runner: null, command: null, lines: [], epochs: [], result: null, startedAt: null, finishedAt: null };
+}
+
 export function useTrainingRun() {
-  const run = useRunConsole();
+  const shared = useRunConsole();
+  const projectId = useSyncExternalStore(subscribeProject, getActiveProjectId, () => null);
+  const foreign = shared.projectId !== null && shared.projectId !== projectId;
+  const run = foreign ? withoutRun(shared) : shared;
+  const busyElsewhere = foreign && shared.running && shared.finishedAt === null;
+  const elsewhere = busyElsewhere ? (loadSavedProjects().find((project) => project.id === shared.projectId)?.projectName ?? "another project") : null;
+
   const [startedRunId, setStartedRunId] = useState<number | null>(null);
   const [starting, setStarting] = useState(false);
-  const active = startedRunId !== null && run.runId === startedRunId && run.running && run.finishedAt === null;
+  const active = !foreign && startedRunId !== null && run.runId === startedRunId && run.running && run.finishedAt === null;
 
   /** Runs generated source on the runtime its file type names, reading `dataset` — the one the
    *  source was generated for — as its data. Resolves false, having said why, when the run could
@@ -44,7 +61,7 @@ export function useTrainingRun() {
     }
   }, []);
 
-  return { run, active, starting, start, stop: requestStopRun };
+  return { run, active, busyElsewhere, elsewhere, starting, start, stop: requestStopRun };
 }
 
 export type TrainingRun = ReturnType<typeof useTrainingRun>;

@@ -45,6 +45,7 @@ import {
 import { keepTrainedModel, modelSources, recordFolderModel } from "@/lib/ml/modelSaving";
 import { isValidModelArtifactFile } from "@/lib/ml/modelArtifact";
 import { recordClassicalRun, recordNeuralRunEvaluations } from "@/lib/ml/runEvaluation";
+import { editorRunContext } from "@/lib/ml/runContext";
 import { listSavedModels, readModelArtifact } from "@/lib/ml/modelRegistry";
 import {
   STOP_RUN_EVENT,
@@ -1396,7 +1397,9 @@ export function CodeEditorView({
       setIsRunning(true);
       setRunner("tfjs");
       startRunRecord("tfjs", cmd, filename, source);
-      beginRun("tfjs", cmd);
+      // What the run belongs to is fixed now, not when it ends: it can outlive a switch to another project.
+      const runContext = runExtras?.context ?? editorRunContext();
+      beginRun("tfjs", cmd, runContext?.projectId ?? getActiveProjectId());
 
       const bundledCode = bundleForWorker(code, filename, fileContentsRef.current);
       // The dataset is declared before the code as hubData. A database dataset's token is for this
@@ -1435,6 +1438,8 @@ export function CodeEditorView({
       const keepInBrowser = !diskHandles;
       if (keepInBrowser && wantsModelPersistence) appendTerminal("[info] This project isn't saved to a folder, so the trained model is stored in this browser (see Fine-Tune and Deployment). Checkpoints are only written to a project folder.");
       const datasetName = data?.name ?? null;
+      // The project the scores are filed under is the one the run began in, not whichever is open when it ends.
+      const runProjectId = runContext?.projectId ?? activeProjectId;
 
       let sawTraining = false;
       tfjsRunCode(
@@ -1456,14 +1461,14 @@ export function CodeEditorView({
             // A classical model's report carries the model it fitted. Keep it, and score it on the train, validation and test rows it used, so
             // it can be compared with the others (Compare models).
             const report = metrics as { model?: unknown; algorithm?: unknown } | null;
-            if (report && typeof report === "object" && report.model && typeof report.algorithm === "string" && data && activeProjectId) {
-              const sources = modelSources({ filename, datasetName });
+            if (report && typeof report === "object" && report.model && typeof report.algorithm === "string" && data && runProjectId) {
+              const sources = modelSources({ filename, datasetName, context: runContext });
               void recordClassicalRun({
-                projectId: activeProjectId,
+                projectId: runProjectId,
                 payload: report,
                 records: data.records,
                 name: sources.graph?.name ?? String(report.algorithm).replace(/_/g, " "),
-                inputs: [sources.graph?.id, sources.dataset?.id].filter((id): id is string => !!id),
+                inputs: [sources.graph?.id, sources.dataset?.id, sources.version?.id].filter((id): id is string => !!id),
                 targetColumn: sources.targetColumn ?? undefined,
               }).then((result) => {
                 if (result.ok) toast.success(`Saved the model and scored it (${result.message.replace(/\.$/, "")})`, { description: "It appears in Compare models, with the other models trained here." });
@@ -1473,18 +1478,18 @@ export function CodeEditorView({
           },
           captureModelArtifacts: keepInBrowser,
           onModelArtifact: ({ name, artifact }) => {
-            void keepTrainedModel(artifact, { filename, datasetName, module: /^generated_model\./.test(filename) ? "modelBuilder" : "code" }).then((kept) => {
+            void keepTrainedModel(artifact, { filename, datasetName, context: runContext, module: /^generated_model\./.test(filename) ? "modelBuilder" : "code" }).then((kept) => {
               if (kept) {
                 // Score the model on the train, validation and test rows it used, so it can be compared with the others (Compare models).
-                if (data && activeProjectId && isValidModelArtifactFile(artifact)) {
-                  const sources = modelSources({ filename, datasetName });
+                if (data && runProjectId && isValidModelArtifactFile(artifact)) {
+                  const sources = modelSources({ filename, datasetName, context: runContext });
                   void recordNeuralRunEvaluations({
-                    projectId: activeProjectId,
+                    projectId: runProjectId,
                     modelAssetId: kept.id,
                     artifact,
                     records: data.records,
                     headers: data.headers,
-                    inputs: [sources.graph?.id, sources.dataset?.id].filter((id): id is string => !!id),
+                    inputs: [sources.graph?.id, sources.dataset?.id, sources.version?.id].filter((id): id is string => !!id),
                   }).then((result) => {
                     if (result.ok) appendTerminal(`[info] Scored "${name}": ${result.message} See Compare models.`);
                     else appendTerminal(`[info] "${name}" was not scored: ${result.message}`);
@@ -1504,7 +1509,7 @@ export function CodeEditorView({
           },
           onModelSaved: ({ path, kind, name }) => {
             // A builder run's folder model is linked to the graph it came from, as a browser one is.
-            if (kind === "model") recordFolderModel({ name, path }, { filename, datasetName });
+            if (kind === "model") recordFolderModel({ name, path }, { filename, datasetName, context: runContext });
             logActivity(kind === "model" ? `Saved model "${name}" to disk (${path})` : `Saved checkpoint for "${name}" (${path})`);
             toast.success(kind === "model" ? `Model "${name}" saved to disk` : `Checkpoint saved for "${name}"`);
             // Saved models changed: Deployment and the Builder rescan.
@@ -1547,7 +1552,7 @@ export function CodeEditorView({
       setIsRunning(true);
       setRunner("pyodide");
       startRunRecord("python", cmd, filename, source);
-      beginRun("python", cmd);
+      beginRun("python", cmd, getActiveProjectId());
 
       let data: RunDataset | null = null;
       try {

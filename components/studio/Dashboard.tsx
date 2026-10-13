@@ -79,7 +79,7 @@ import { computeResultsForDataset } from "@/lib/pipelines/report/chartResults";
 import { FiltersShelf } from "./dashboard/FiltersShelf";
 import { BookmarksPanel } from "./dashboard/BookmarksPanel";
 import { StoryPanel } from "./dashboard/StoryPanel";
-import { loadDashboardDocument, saveDashboardDocument, publishDashboardDraft, clearDashboardDraft, DASHBOARD_EXTERNAL, type DashboardDocument } from "@/lib/dashboard-store";
+import { loadDashboardDocument, createDashboardSaver, publishDashboardDraft, clearDashboardDraft, DASHBOARD_EXTERNAL, type DashboardDocument } from "@/lib/dashboard-store";
 import { getActiveProjectId } from '@/lib/project-store';
 import { PipelineRefreshBanner } from "@/components/studio/dashboard/PipelineRefreshBanner";
 import { D4Notice } from "@/components/studio/dashboard/D4Notice";
@@ -797,6 +797,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     return () => { window.removeEventListener(DASHBOARD_EXTERNAL, handle); clearDashboardDraft(projectId); };
   }, []);
   const skipNextAutosaveRef = useRef(true);
+  const saverRef = useRef(createDashboardSaver());
   useEffect(() => {
     if (skipNextAutosaveRef.current) {
       // Skip the save that would otherwise fire immediately on mount, before
@@ -819,9 +820,14 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         acknowledgedNotices,
       };
     publishDashboardDraft(projectId, document);
-    const timer = setTimeout(() => { saveDashboardDocument(document, projectId); }, 800);
-    return () => clearTimeout(timer);
+    saverRef.current.schedule(document, projectId);
   }, [pages, activePageId, globalFilters, bookmarks, stories, parameters, ownCalculatedFields, fieldTypeOverrides, acknowledgedNotices]);
+  // Switching project (or leaving the Studio) removes the dashboard before an edit made just now has been
+  // saved. Write it then, to the project it was made in, instead of dropping it.
+  useEffect(() => {
+    const saver = saverRef.current;
+    return () => saver.flush();
+  }, []);
 
   // ── Multi-dataset cache ──────────────────────────────────────────────────────
   const [datasetCache, setDatasetCache] = useState<
@@ -1352,7 +1358,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   // computation closes over. A miss just falls through to the exact
   // original computation, so a wrong/stale cache key can only cost a
   // redundant recompute — never wrong chart data.
-  const chartDataMemoRef = useRef<
+  const [chartDataMemo] = useState<
     Map<
       string,
       {
@@ -1363,7 +1369,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         result: ReturnType<typeof computeWidgetChartData>;
       }
     >
-  >(new Map());
+  >(() => new Map());
 
   const getWidgetChartData = useCallback(
     (widget: DashboardWidget) => {
@@ -1377,7 +1383,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         paramValues: parameters.map((p) => p.currentValue),
         drillPath: widget.drillPath,
       });
-      const cached = chartDataMemoRef.current.get(widget.id);
+      const cached = chartDataMemo.get(widget.id);
       if (
         cached &&
         cached.fp === fp &&
@@ -1388,27 +1394,27 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         return cached.result;
       }
       const result = computeWidgetChartData(widget);
-      chartDataMemoRef.current.set(widget.id, { fp, datasetCache, aggregateCache, calculatedFields, result });
+      chartDataMemo.set(widget.id, { fp, datasetCache, aggregateCache, calculatedFields, result });
       return result;
     },
-    [computeWidgetChartData, effectiveConditionsFor, datasetCache, aggregateCache, calculatedFields, parameters],
+    [chartDataMemo, computeWidgetChartData, effectiveConditionsFor, datasetCache, aggregateCache, calculatedFields, parameters],
   );
 
   // `widget.shelves.tooltip.map(f => f.id)` below would otherwise allocate a
   // new array every render even when the tooltip shelf hasn't changed, which
   // defeats both CanvasWidget's memo and ChartArea's own d3Code useMemo
   // (tooltipFields sits in its dependency array) — same cache-by-id idiom as
-  // chartDataMemoRef above, keyed on the joined field ids instead of a
+  // chartDataMemo above, keyed on the joined field ids instead of a
   // computed fingerprint since that's cheap and exact here.
-  const tooltipFieldsCacheRef = useRef<Map<string, { key: string; ids: string[] }>>(new Map());
+  const [tooltipFieldsCache] = useState<Map<string, { key: string; ids: string[] }>>(() => new Map());
   const getTooltipFields = useCallback((widget: DashboardWidget): string[] => {
     const ids = widget.shelves.tooltip.map((f) => f.id);
     const key = ids.join(",");
-    const cached = tooltipFieldsCacheRef.current.get(widget.id);
+    const cached = tooltipFieldsCache.get(widget.id);
     if (cached && cached.key === key) return cached.ids;
-    tooltipFieldsCacheRef.current.set(widget.id, { key, ids });
+    tooltipFieldsCache.set(widget.id, { key, ids });
     return ids;
-  }, []);
+  }, [tooltipFieldsCache]);
 
   // ── Export ──────────────────────────────────────────────────────────────────
   const exportCanvas = async () => {

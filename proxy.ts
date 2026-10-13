@@ -26,29 +26,22 @@ const SANDBOX_WORKER_PATHS = ["/pyodide-worker.js", "/js-sandbox-worker.js", "/t
 // Next's own RSC-streaming hydration scripts are emitted as inline <script>
 // tags — without a nonce they trip 'script-src' and the page never hydrates.
 //
+// 'strict-dynamic' lets a script that already carries the nonce load more
+// scripts (Next's chunks, Monaco's loader and its modules, the extra scripts a
+// chart frame asks for) without each needing an allowlisted host. It is why
+// script-src names no hosts: a host allowlist can be bypassed through any
+// script the host serves, and browsers that understand 'strict-dynamic' ignore
+// the list anyway. Workers are governed by worker-src, which stays as is.
+//
 // 'unsafe-eval' is added only in development: React dev mode uses eval() to
 // reconstruct call stacks for its debugging features and warns without it.
 // React never calls eval() in production, so prod keeps the tighter policy.
 const IS_DEV = process.env.NODE_ENV !== "production";
 
-// posthog-js lazy-loads assets from PostHog subdomains. Derive the CSP source
-// from the configured ingestion host so no PostHog endpoint is hardcoded here.
-const POSTHOG_CSP_SOURCE = (() => {
-  const host = process.env.NEXT_PUBLIC_POSTHOG_HOST;
-  if (!host) return "";
-  try {
-    const url = new URL(host);
-    const labels = url.hostname.split(".");
-    return labels.length >= 2 ? `${url.protocol}//*.${labels.slice(-2).join(".")}` : url.origin;
-  } catch {
-    return "";
-  }
-})();
-
 function buildAppCsp(nonce: string) {
   return [
     "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}' 'wasm-unsafe-eval'${IS_DEV ? " 'unsafe-eval'" : ""} blob: ${JSDELIVR}${POSTHOG_CSP_SOURCE ? ` ${POSTHOG_CSP_SOURCE}` : ""}`,
+    `script-src 'nonce-${nonce}' 'strict-dynamic' 'wasm-unsafe-eval'${IS_DEV ? " 'unsafe-eval'" : ""}`,
     // Monaco's default loader (@monaco-editor/react) pulls editor.main.css
     // and its codicon webfont from the same jsdelivr CDN as its JS runtime —
     // needs the same allowance here, not just in script-src/worker-src.
@@ -119,5 +112,7 @@ export function proxy(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+  // The crawler files are plain text with no page behind them, so they skip the proxy: no nonce to mint,
+  // no redirect to run, and nothing between a crawler and the answer.
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml|llms.txt|llms-full.txt|manifest.webmanifest).*)"],
 };

@@ -23,7 +23,7 @@ export const FEEDBACK_MODULES = [
   { id: "deployment", label: "Deployment" },
   { id: "fine-tune", label: "Fine-Tune" },
   { id: "ai-copilot", label: "AI Copilot" },
-  { id: "settings", label: "Settings and account" },
+  { id: "settings", label: "Settings" },
   { id: "website", label: "Website (home, docs, sign in)" },
   { id: "other", label: "Something else, or not sure" },
 ] as const;

@@ -123,7 +123,6 @@ export function ChatMode({ editorRef, activeFile, fileContent }: ChatModeProps) 
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
-  const [aiSessionId] = useState(() => crypto.randomUUID());
   const scrollRef = useRef<HTMLDivElement>(null);
   // SSE delivers content in many small chunks (often 20-60/s) — flushing a
   // setMessages() per chunk re-renders the full message list that often.
@@ -190,12 +189,7 @@ Help the user understand, improve, or extend their code. Format code in markdown
         const response = await fetch("/api/studio/copilot", {
           method: "POST",
           headers: { "Content-Type": "application/json", ...(await copilotAuthHeaders()) },
-          body: JSON.stringify({
-            settings: { ...settings, model },
-            messages: apiMessages,
-            aiSessionId,
-            aiTraceId: crypto.randomUUID(),
-          }),
+          body: JSON.stringify({ settings: { ...settings, model }, messages: apiMessages }),
         });
 
         if (!response.ok) {
@@ -270,7 +264,7 @@ Help the user understand, improve, or extend their code. Format code in markdown
         setIsLoading(false);
       }
     },
-    [isLoading, messages, activeFile, fileContent, aiSessionId],
+    [isLoading, messages, activeFile, fileContent],
   );
 
   const insertAtCursor = useCallback(

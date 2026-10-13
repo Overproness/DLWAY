@@ -201,12 +201,12 @@ export function FeedbackForm({ initialKind, initialModule, from }: FeedbackFormP
       <div aria-hidden="true" className="absolute left-[-9999px] h-0 w-0 overflow-hidden">
         <label>
           Website
-          <input tabIndex={-1} autoComplete="off" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} />
+          <input name="website" tabIndex={-1} autoComplete="off" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} />
         </label>
       </div>
 
       <label className="flex cursor-pointer items-start gap-2.5 text-xs text-muted-foreground">
-        <input type="checkbox" checked={includeDiagnostics} onChange={(e) => setIncludeDiagnostics(e.target.checked)} className="mt-0.5 h-3.5 w-3.5 accent-[hsl(var(--primary))]" />
+        <input type="checkbox" name="includeDiagnostics" checked={includeDiagnostics} onChange={(e) => setIncludeDiagnostics(e.target.checked)} className="mt-0.5 h-3.5 w-3.5 accent-[hsl(var(--primary))]" />
         <span>
           Include technical details: your browser and version, screen size, light or dark theme, and the page you were on. Never your files or data.
         </span>

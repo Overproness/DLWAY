@@ -11,7 +11,7 @@ export async function POST(request: NextRequest) {
   try {
     if (!rateLimit(`ai-test:${auth.user.id}`, 6, 60000)) throw new AIError("RATE_LIMITED", "Wait before testing again.", true, 429);
     const parsed = connectionSchema.safeParse(await boundedJson(request, 16384)); if (!parsed.success) throw new AIError("SCHEMA_INVALID", "Invalid provider connection.");
-    const result = await generateStructured({ ...parsed.data, maxTokens: 256 }, "Return JSON with ok=true.", "Synthetic connection test. No paper content.", { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false }, request.signal, { distinctId: auth.user.id, traceId: crypto.randomUUID(), sessionId: null });
+    const result = await generateStructured({ ...parsed.data, maxTokens: 256 }, "Return JSON with ok=true.", "Synthetic connection test. No paper content.", { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false }, request.signal);
     if ((result.data as { ok?: unknown })?.ok !== true) throw new AIError("SCHEMA_INVALID", "Connection responded but did not pass the schema test.");
     return Response.json({ ok: true, provider: result.provider, model: result.model, structured: "tested", images: "unverified", contextTokens: null, pricing: null, usage: result.usage });
   } catch (error) { return Response.json(errorEnvelope(error), { status: error instanceof AIError ? error.status : 502 }); }

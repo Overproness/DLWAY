@@ -42,6 +42,7 @@ export function TutorialIndex() {
           <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
           <input
             type="search"
+            name="tutorial-search"
             aria-label="Search tutorials"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -74,7 +75,7 @@ export function TutorialIndex() {
                     <Clock className="h-3 w-3" aria-hidden="true" />
                     {tutorial.time}
                   </span>
-                  <span className="text-primary/70">{tutorial.category}</span>
+                  <span className="text-primary">{tutorial.category}</span>
                 </div>
               </Link>
             </li>

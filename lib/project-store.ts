@@ -205,10 +205,23 @@ const canUseStorage = () => typeof globalThis !== "undefined" && "window" in glo
 // invalidates it so another tab's changes aren't missed.
 let projectsListCache: SavedSession[] | null = null;
 const durableSessions = new Map<string, SavedSession>();
+// Every project's session (its file tree and buffers) is also kept in IndexedDB. The list in
+// localStorage holds only the 20 most recent and is subject to the browser's small localStorage quota
+// (about 5 MB in Firefox), so a project that falls off it, or whose save was refused, is still found here.
+const browserSessions = new Map<string, SavedSession>();
+const BROWSER_SESSION_KEY_PREFIX = "session:";
 if (canUseStorage()) {
   window.addEventListener("storage", (event) => {
     if (event.key === PROJECTS_KEY || event.key === null) projectsListCache = null;
   });
+  // The IndexedDB write is debounced; if the page is hidden or put away inside that window, write it now.
+  const flushNow = () => void flushPendingProjectWrites().catch(() => {});
+  window.addEventListener("pagehide", flushNow);
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") flushNow();
+    });
+  }
 }
 
 function notifyProjectsChanged() {
@@ -448,6 +461,7 @@ async function deleteProjectFromIdb(id: string): Promise<void> {
   const assetRows = await idbGetAllByIndex<{ id: string }>(db, "assets", "by_project", id);
   if (assetRows.length) await idbBulkDelete(db, "assets", assetRows.map((r) => r.id));
   await idbDel(db, "projects", id);
+  await idbDel(db, "kv", `${BROWSER_SESSION_KEY_PREFIX}${id}`);
 }
 
 /**
@@ -472,7 +486,15 @@ export function initProjectStore(): Promise<void> {
       const db = await openStudioDb();
       const rows = await idbGetAll<Partial<StudioProject>>(db, "projects");
       const savedSessions = await idbGetAll<{ key: string; value: SavedSession }>(db, "kv");
-      for (const row of savedSessions) if (row.key.startsWith("research:editor:") && row.value?.id) durableSessions.set(row.value.id, row.value);
+      for (const row of savedSessions) {
+        if (row.key.startsWith("research:editor:") && row.value?.id) durableSessions.set(row.value.id, row.value);
+        else if (row.key.startsWith(BROWSER_SESSION_KEY_PREFIX) && row.value?.id && row.value.fileContents) browserSessions.set(row.value.id, row.value);
+      }
+      // Projects saved before sessions were also kept in IndexedDB exist only in the localStorage list. Give each its
+      // IndexedDB copy now, so none of them depends on staying among that list's 20 or within localStorage's quota.
+      for (const session of loadSavedProjects()) {
+        if (session.id && session.fileContents && !durableSessions.has(session.id) && !browserSessions.has(session.id)) persistBrowserSession(session);
+      }
       for (const raw of rows) {
         if (!raw.id) continue;
         const normalized = normalizeProject(raw, raw.id, raw.name || "Untitled project");
@@ -597,6 +619,11 @@ export function setActiveProjectId(id: string | null) {
     /* ignore */
   }
   switchProjectLock(id);
+  // Leaving a project: what it last changed is written now, not 250 ms from now.
+  if (storeReady && flushTimer != null) {
+    clearTimeout(flushTimer);
+    triggerFlush();
+  }
   notifyProjectsChanged();
 }
 
@@ -631,6 +658,12 @@ export function loadProject(projectId: string): StudioProject | null {
 export function getActiveProject(): StudioProject | null {
   const id = getActiveProjectId();
   return id ? readManifest(id) : null;
+}
+
+/** A project's manifest as it is, without creating one for an id that has none (unlike loadProject).
+ *  For a writer that must not bring back a project that was deleted while it was waiting to save. */
+export function peekProject(projectId: string): StudioProject | null {
+  return readManifest(projectId);
 }
 
 export function saveProject(project: StudioProject): StudioProject {
@@ -917,7 +950,9 @@ export function loadSavedProjects(): SavedSession[] {
 
 function mergeSavedSessions(local: SavedSession[]): SavedSession[] {
   const merged = new Map<string | undefined, SavedSession>();
-  for (const session of [...local, ...durableSessions.values()]) {
+  // The newest copy of a project wins; on a tie the later one here does. The IndexedDB copy comes first so
+  // the localStorage list (the working copy) beats it on a tie, and research's own durable copy beats both.
+  for (const session of [...browserSessions.values(), ...local, ...durableSessions.values()]) {
     const previous = merged.get(session.id);
     if (!previous || (session.updatedAt ?? 0) >= (previous.updatedAt ?? 0)) merged.set(session.id, session);
   }
@@ -948,7 +983,21 @@ export function setProjectFolderMissing(id: string, missing: boolean) {
   const current = projects.find((project) => project.id === id);
   if (!current || !!current.folderMissing === missing) return;
   saveProjectList(projects.map((project) => (project.id === id ? { ...project, folderMissing: missing || undefined } : project)));
+  if (!durableSessions.has(id)) persistBrowserSession({ ...current, folderMissing: missing || undefined });
   notifyProjectsChanged();
+}
+
+/** Keeps a copy of a project's session in IndexedDB, in order with every other write. */
+function persistBrowserSession(session: SavedSession) {
+  const id = session.id;
+  if (!id) return;
+  browserSessions.set(id, session);
+  if (!canUseIndexedDb()) return;
+  writeChain = writeChain
+    .then(async () => {
+      await idbPut(await openStudioDb(), "kv", { key: `${BROWSER_SESSION_KEY_PREFIX}${id}`, projectId: id, value: session });
+    })
+    .catch((error) => console.warn("Project session save failed:", error));
 }
 
 export function upsertProject(session: SavedSession) {
@@ -958,6 +1007,8 @@ export function upsertProject(session: SavedSession) {
   if (durableSessions.has(id)) {
     durableSessions.set(id, saved);
     writeChain = writeChain.then(async () => { await idbPut(await openStudioDb(), "kv", { key: `research:editor:${id}`, projectId: id, value: saved }); }).catch(error => console.warn("Research editor save failed:", error));
+  } else {
+    persistBrowserSession(saved);
   }
   saveProjectList([saved, ...projects.filter((project) => project.id !== id)]);
   ensureProject(id, saved.projectName);
@@ -988,6 +1039,7 @@ function collectBlobKeys(project: StudioProject): Set<string> {
  *  DataHub.tsx's own removeFile, which does the equivalent for a single dataset). */
 export async function deleteProject(id: string) {
   durableSessions.delete(id);
+  browserSessions.delete(id);
   const { deleteResearchProject } = await import("@/lib/research/repository");
   await deleteResearchProject(id);
   const project = readManifest(id);
@@ -1107,6 +1159,7 @@ export function renameProject(id: string, name: string): SavedSession | null {
     updatedAt: Date.now(),
   };
   saveProjectList([updated, ...projects.filter((project) => project.id !== id)]);
+  if (!durableSessions.has(id)) persistBrowserSession(updated);
   const project = readManifest(id);
   if (project) writeManifest({ ...project, name });
   notifyProjectsChanged();

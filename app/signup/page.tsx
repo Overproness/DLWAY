@@ -14,7 +14,6 @@ import { ArrowRight, Github, Chrome, Loader2, Eye, EyeOff } from "lucide-react";
 import { useAccountStore } from "@/lib/account-store";
 import { signInWithGoogle } from "@/lib/firebase";
 import { fetchWithTimeout } from "@/lib/auth";
-import posthog from "posthog-js";
 
 const SignUp = () => {
   const signUp     = useAccountStore((s) => s.signUp);
@@ -31,7 +30,6 @@ const SignUp = () => {
     clearError();
     try {
       await signUp(name, email, password);
-      posthog.capture("signup_completed", { method: "password" });
       // Hard navigation — see app/login/page.tsx for why router.push is
       // unreliable right after the auth cookie is set.
       window.location.href = "/studio";

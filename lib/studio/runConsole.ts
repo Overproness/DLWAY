@@ -29,6 +29,8 @@ export interface RunConsole {
   running: boolean;
   /** Advances every time a run starts; lets a view tell its own run from an earlier one. */
   runId: number;
+  /** The project the run began in. The runner is shared by every project, so a view shows the run only while this is its own. */
+  projectId: string | null;
   runner: "tfjs" | "python" | null;
   command: string | null;
   /** The run's output, oldest first, starting with its command line. */
@@ -46,6 +48,7 @@ const EMPTY: RunConsole = {
   python: "absent",
   running: false,
   runId: 0,
+  projectId: null,
   runner: null,
   command: null,
   lines: [],
@@ -88,10 +91,11 @@ export function publishRunConsole(patch: Partial<Pick<RunConsole, "mounted" | "t
 
 /** Called as a run starts, in the same tick as the request that started it — so whoever asked can
  *  tell from `runId` whether the editor took the run. */
-export function beginRun(runner: "tfjs" | "python", command: string): void {
+export function beginRun(runner: "tfjs" | "python", command: string, projectId: string | null = null): void {
   commit({
     ...snapshot,
     runId: snapshot.runId + 1,
+    projectId,
     runner,
     command,
     running: true,
@@ -183,6 +187,9 @@ export interface RunExtras {
   /** The saved model a run starts from, handed to the code as `dlwayStartModel` (the way the rows are
    *  handed as `hubData`), so the model is not written into the generated source. */
   startModel?: unknown;
+  /** What the run belongs to, fixed by whoever started it (lib/ml/runContext.ts). The editor binds a
+   *  run without one to the project that is open when it starts. */
+  context?: import("@/lib/ml/runContext").RunContext | null;
 }
 
 /** Hand the editor freshly generated source to run. `dataset` is what the code was generated for
