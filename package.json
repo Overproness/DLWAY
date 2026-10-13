@@ -8,14 +8,16 @@
   "scripts": {
     "dev": "next dev",
     "postinstall": "node scripts/postinstall-duckdb.mjs && node scripts/postinstall-pdf.mjs && node scripts/postinstall-tesseract.mjs",
-    "prebuild": "npm run check:bundle-discipline",
+    "prebuild": "npm run check:bundle-discipline && npm run check:deploy-runtime",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "check:bundle-discipline": "node scripts/check-bundle-discipline.mjs"
+    "check:bundle-discipline": "node scripts/check-bundle-discipline.mjs",
+    "build:deploy-runtime": "node scripts/build-deploy-runtime.mjs",
+    "check:deploy-runtime": "node scripts/build-deploy-runtime.mjs --check"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.110.0",
@@ -159,6 +161,7 @@
     "@types/turndown": "^5.0.6",
     "@types/ws": "^8.18.1",
     "@vitest/coverage-v8": "^4.1.11",
+    "esbuild": "^0.25.12",
     "eslint": "^9",
     "eslint-config-next": "16.3.5",
     "fake-indexeddb": "^6.2.5",

@@ -5,6 +5,7 @@
 
 import type { ModelArtifactFile } from "./modelArtifact";
 import { inferModalityFromTask, type HFModelSelection } from "./huggingFacePipeline";
+import { TFJS_INTEGRITY, TFJS_URL, TFJS_VERSION, TRANSFORMERS_VERSION } from "@/lib/deploy/pins";
 
 /** Escapes text placed in HTML markup (a model name is user-chosen). */
 export function escapeHtml(text: string): string {
@@ -24,16 +25,11 @@ export function safeFileName(name: string): string {
   return (name || "dlway-model").replace(/[^a-z0-9-_]+/gi, "-").replace(/^-|-$/g, "");
 }
 
-/** The TF.js build a trained model's page loads. The hash is of that exact file (the same bytes as the installed
- *  @tensorflow/tfjs 4.22.0 dist/tf.min.js), so a changed or tampered file is refused by the browser. Change the version and the
- *  hash together: __tests__/lib/ml/standaloneExport.test.ts checks them against the installed package. */
-export const TFJS_PAGE_VERSION = "4.22.0";
-export const TFJS_PAGE_URL = `https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@${TFJS_PAGE_VERSION}/dist/tf.min.js`;
-export const TFJS_PAGE_INTEGRITY = "sha384-vE8hbVJ4lezako5rlvE7bY0BVzWlFhZncPlckrqNwcUQpVtgbENTgZ8TBbnPjZre";
-
-/** The transformers.js a Hugging Face model's page imports. Pinned, so a new major version cannot break an exported page.
- *  A module import cannot carry an integrity hash, which is why this one has none. */
-export const TRANSFORMERS_JS_PAGE_VERSION = "4.2.0";
+// The libraries the page loads, pinned in one place for every page the app builds (lib/deploy/pins.ts).
+export const TFJS_PAGE_VERSION = TFJS_VERSION;
+export const TFJS_PAGE_URL = TFJS_URL;
+export const TFJS_PAGE_INTEGRITY = TFJS_INTEGRITY;
+export const TRANSFORMERS_JS_PAGE_VERSION = TRANSFORMERS_VERSION;
 
 // Page script shared by both pages. Plain DOM calls: nothing a model, feature or class is called is ever parsed as markup.
 const MAKE_HELPER = [

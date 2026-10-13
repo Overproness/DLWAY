@@ -128,6 +128,8 @@ const NULL_STR = "CAST(NULL AS VARCHAR)";
 const NULL_BOOL = "CAST(NULL AS BOOLEAN)";
 
 const trimText = (s: string): string => `regexp_replace(${s}, ${TRIM_PATTERN}, '', 'g')`;
+/** TRIM: the ends trimmed, and a run of spaces inside made one. */
+const trimFormula = (s: string): string => `regexp_replace(${trimText(s)}, ' {2,}', ' ', 'g')`;
 const blankText = (s: string): string => `(${s} IS NULL OR NOT regexp_matches(${s}, ${NOT_SPACE}))`;
 /** The SQL for the number a text cell holds (NULL when it is not one), by the engine's rules: see NUMBER_TEXT in values.ts. */
 export const numberText = (s: string): string => {
@@ -722,7 +724,7 @@ class Translator {
       case "TRIM": {
         this.args(node, 1);
         const v = t(0);
-        return { k: "str", sql: trimText(text(v)), nullable: false, cols: colsOf(v) };
+        return { k: "str", sql: trimFormula(text(v)), nullable: false, cols: colsOf(v) };
       }
       case "CONCAT": {
         const values = node.args.map((_, i) => t(i));

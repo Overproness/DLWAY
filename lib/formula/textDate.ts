@@ -425,3 +425,393 @@ export const TEXT_FUNCTIONS: Record<string, Fn> = {
     return re === null ? null : text(a[0]).replace(re, text(a[2]));
   },
 };
+
+// ---- more date functions: the ones Excel has beyond the base set --------------------------------------------------------------------------
+// Week numbers and weekdays in Excel's return types, working days (with the holidays, the weekend codes and masks of the .INTL forms), the year fraction of a day-count basis,
+// the full DATEDIF, serial numbers, Unix time, fiscal calendars and time-zone conversion. Dates stay text and calendar dates, as above.
+
+const DAY_MS = 86_400_000;
+/** Whole days since 1970-01-01. */
+const dayNumber = (ms: Ms): number => Math.floor(ms / DAY_MS);
+const dayStart = (ms: Ms): Ms => dayNumber(ms) * DAY_MS;
+
+/** The weekday (0 = Sunday) a WEEKNUM or WEEKDAY return type starts its week on, or null for a type that does not exist. */
+function weekStartOf(type: number): number | null {
+  if (type === 1 || type === 17) return 0;
+  if (type === 2) return 1;
+  if (type >= 11 && type <= 16) return type - 10;
+  return null;
+}
+
+/** Excel's WEEKNUM: week 1 is the week with 1 January in it; the week starts on Sunday for type 1 and Monday for type 2, or the day type 11–17 names. Type 21 is the ISO week. */
+function weekNumberOf(ms: Ms, type: number): number | null {
+  if (type === 21) return isoWeek(ms);
+  const start = weekStartOf(type);
+  if (start === null) return null;
+  const f = fields(ms);
+  const jan1 = Date.UTC(f.y, 0, 1);
+  const dayOfYear = dayNumber(ms) - dayNumber(jan1);
+  const offset = (fields(jan1).wd - start + 7) % 7;
+  return Math.floor((dayOfYear + offset) / 7) + 1;
+}
+
+const isoYearOf = (ms: Ms): number => {
+  const d = new Date(ms);
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7) + 3);
+  return d.getUTCFullYear();
+};
+
+/** The days of the week that are not working days, as seven booleans from Sunday (0) to Saturday (6), from a WORKDAY.INTL weekend argument: a code 1–7 or 11–17, or a string of seven 0s and 1s starting on Monday. */
+function weekendOf(arg: unknown): boolean[] | null {
+  const none = (): boolean[] => [false, false, false, false, false, false, false];
+  if (arg === undefined || isBlank(arg)) return Object.assign(none(), { 0: true, 6: true });
+  const raw = text(arg).trim();
+  if (/^[01]{7}$/.test(raw)) {
+    const mask = none();
+    for (let i = 0; i < 7; i++) mask[(i + 1) % 7] = raw[i] === "1";
+    return mask.some((x) => !x) ? mask : null;
+  }
+  const code = toNumber(arg);
+  if (code === null) return null;
+  const mask = none();
+  if (code >= 1 && code <= 7) {
+    // 1 = Saturday and Sunday, 2 = Sunday and Monday, ... 7 = Friday and Saturday
+    mask[(5 + code) % 7] = true;
+    mask[(6 + code) % 7] = true;
+    return mask;
+  }
+  if (code >= 11 && code <= 17) {
+    // 11 = Sunday only, 12 = Monday only, ... 17 = Saturday only
+    mask[(code - 11) % 7] = true;
+    return mask;
+  }
+  return null;
+}
+
+function holidaysOf(args: unknown[]): Set<number> {
+  const set = new Set<number>();
+  for (const a of args) {
+    const ms = toMs(a);
+    if (ms !== null) set.add(dayNumber(ms));
+  }
+  return set;
+}
+
+function networkDays(a: Ms, b: Ms, weekend: boolean[], holidays: Set<number>): number {
+  const [from, to, sign] = a <= b ? [dayNumber(a), dayNumber(b), 1] : [dayNumber(b), dayNumber(a), -1];
+  let count = 0;
+  for (let d = from; d <= to && d - from < 4_000_000; d++) {
+    const wd = new Date(d * DAY_MS).getUTCDay();
+    if (!weekend[wd] && !holidays.has(d)) count++;
+  }
+  return sign * count;
+}
+
+function workDay(start: Ms, days: number, weekend: boolean[], holidays: Set<number>): Ms | null {
+  let d = dayNumber(start);
+  const step = days >= 0 ? 1 : -1;
+  let left = Math.abs(days);
+  for (let guard = 0; left > 0 && guard < 400_000; guard++) {
+    d += step;
+    const wd = new Date(d * DAY_MS).getUTCDay();
+    if (!weekend[wd] && !holidays.has(d)) left--;
+  }
+  return left > 0 ? null : d * DAY_MS;
+}
+
+const isLeap = (y: number): boolean => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+
+/** DAYS360 between two dates: the US (NASD) method, or the European one. */
+function days360(a: Ms, b: Ms, european: boolean): number {
+  const f = fields(a);
+  const t = fields(b);
+  let d1 = f.d;
+  let d2 = t.d;
+  if (european) {
+    if (d1 === 31) d1 = 30;
+    if (d2 === 31) d2 = 30;
+  } else {
+    const lastFeb = (x: ReturnType<typeof fields>) => x.mo === 2 && x.d === daysInMonth(x.y, 2);
+    if (lastFeb(f) && lastFeb(t)) d2 = 30;
+    if (lastFeb(f)) d1 = 30;
+    if (d2 === 31 && d1 >= 30) d2 = 30;
+    if (d1 === 31) d1 = 30;
+  }
+  return (t.y - f.y) * 360 + (t.mo - f.mo) * 30 + (d2 - d1);
+}
+
+/** YEARFRAC on one of Excel's five day-count bases. */
+function yearFraction(a: Ms, b: Ms, basis: number): number | null {
+  const [from, to] = a <= b ? [a, b] : [b, a];
+  const f = fields(from);
+  const t = fields(to);
+  const days = dayNumber(to) - dayNumber(from);
+  switch (basis) {
+    case 0:
+      return days360(from, to, false) / 360;
+    case 4:
+      return days360(from, to, true) / 360;
+    case 2:
+      return days / 360;
+    case 3:
+      return days / 365;
+    case 1: {
+      // actual/actual: days over the average year length of the years spanned (Excel's rule)
+      if (f.y === t.y) return days / (isLeap(f.y) ? 366 : 365);
+      let total = 0;
+      for (let y = f.y; y <= t.y; y++) total += isLeap(y) ? 366 : 365;
+      return days / (total / (t.y - f.y + 1));
+    }
+    default:
+      return null;
+  }
+}
+
+/** The part of DATEDIF: complete years (Y), months (M), days (D), or the days (MD), months (YM) or days (YD) left once the larger units are taken out. */
+function dateDif(a: Ms, b: Ms, unit: string): number | null {
+  if (b < a) return null;
+  switch (unit) {
+    case "Y":
+      return dateDiff(a, b, "year");
+    case "M":
+      return dateDiff(a, b, "month");
+    case "D":
+      return dayNumber(b) - dayNumber(a);
+    case "YM":
+      return (dateDiff(a, b, "month") as number) % 12;
+    case "MD": {
+      const months = dateDiff(a, b, "month") as number;
+      return dayNumber(b) - dayNumber(addMonths(a, months));
+    }
+    case "YD": {
+      const years = dateDiff(a, b, "year") as number;
+      return dayNumber(b) - dayNumber(addMonths(a, years * 12));
+    }
+    default:
+      return null;
+  }
+}
+
+/** Excel's 1900 date system: 1 is 1900-01-01, and the non-existent 1900-02-29 is counted, so every date from 1 March 1900 is its days since 1899-12-30. */
+const EXCEL_EPOCH_DAY = dayNumber(Date.UTC(1899, 11, 30));
+
+const PART_UNITS: Record<string, string> = { year: "year", yyyy: "year", yy: "year", quarter: "quarter", qq: "quarter", q: "quarter", month: "month", mm: "month", m: "month", week: "week", wk: "week", ww: "week", day: "day", dd: "day", d: "day", dayofyear: "dayofyear", dy: "dayofyear", y: "dayofyear", weekday: "weekday", dw: "weekday", hour: "hour", hh: "hour", minute: "minute", mi: "minute", n: "minute", second: "second", ss: "second", s: "second" };
+
+function datePart(ms: Ms, unit: string): number | string | null {
+  const f = fields(ms);
+  switch (PART_UNITS[unit.toLowerCase()]) {
+    case "year":
+      return f.y;
+    case "quarter":
+      return Math.ceil(f.mo / 3);
+    case "month":
+      return f.mo;
+    case "week":
+      return isoWeek(ms);
+    case "day":
+      return f.d;
+    case "dayofyear":
+      return dayNumber(ms) - dayNumber(Date.UTC(f.y, 0, 1)) + 1;
+    case "weekday":
+      return f.wd + 1;
+    case "hour":
+      return f.h;
+    case "minute":
+      return f.mi;
+    case "second":
+      return f.s;
+    default:
+      return null;
+  }
+}
+
+/** The offset of a time zone from UTC at an instant, in minutes. */
+function zoneOffsetMinutes(instant: number, zone: string): number | null {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(new Date(instant));
+    const get = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+    const asUtc = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"), get("second"));
+    return Math.round((asUtc - Math.floor(instant / 1000) * 1000) / 60_000);
+  } catch {
+    return null;
+  }
+}
+
+/** The instant a wall-clock reading (as calendar milliseconds) is in a zone. Null when that reading does not exist there (the hour skipped when clocks go forward). */
+function instantOf(wall: Ms, zone: string): number | null {
+  const first = zoneOffsetMinutes(wall, zone);
+  if (first === null) return null;
+  let instant = wall - first * 60_000;
+  const second = zoneOffsetMinutes(instant, zone);
+  if (second === null) return null;
+  if (second !== first) instant = wall - second * 60_000;
+  const check = zoneOffsetMinutes(instant, zone);
+  // the reading must come back the same when the instant is written in the zone again
+  return check !== null && instant + check * 60_000 === wall ? instant : null;
+}
+
+export const EXTRA_DATE_FUNCTIONS: Record<string, Fn> = {
+  EDATE: (a) => {
+    const ms = toMs(a[0]);
+    const months = whole(a[1]);
+    if (ms === null || months === null) return null;
+    const moved = addMonths(ms, months);
+    return writable(moved) ? msToText(dayStart(moved)) : null;
+  },
+  ISOWEEKNUM: part((_f, ms) => isoWeek(ms)),
+  ISOYEAR: part((_f, ms) => isoYearOf(ms)),
+  // WEEKNUM(date, [type]): without a type the ISO week, as in this tool's earlier WEEKNUM; with one, Excel's return types (1, 2, 11–17, 21).
+  WEEKNUM: (a) => {
+    const ms = toMs(a[0]);
+    if (ms === null) return null;
+    if (a[1] === undefined || isBlank(a[1])) return isoWeek(ms);
+    const type = whole(a[1]);
+    return type === null ? null : weekNumberOf(ms, type);
+  },
+  // WEEKDAY(date, [type]): 1 Sunday = 1 (default), 2 Monday = 1, 3 Monday = 0, 11–17 a week that starts on Monday … Sunday.
+  WEEKDAY: (a) => {
+    const ms = toMs(a[0]);
+    if (ms === null) return null;
+    const wd = fields(ms).wd;
+    const type = a[1] === undefined || isBlank(a[1]) ? 1 : whole(a[1]);
+    if (type === 1) return wd + 1;
+    if (type === 2) return ((wd + 6) % 7) + 1;
+    if (type === 3) return (wd + 6) % 7;
+    if (type !== null && type >= 11 && type <= 17) return ((wd - (type - 10) + 7) % 7) + 1;
+    return null;
+  },
+  NETWORKDAYS: (a) => {
+    const [s, e] = [toMs(a[0]), toMs(a[1])];
+    return s === null || e === null ? null : networkDays(s, e, weekendOf(undefined)!, holidaysOf(a.slice(2)));
+  },
+  "NETWORKDAYS.INTL": (a) => {
+    const [s, e] = [toMs(a[0]), toMs(a[1])];
+    const weekend = weekendOf(a[2]);
+    return s === null || e === null || weekend === null ? null : networkDays(s, e, weekend, holidaysOf(a.slice(3)));
+  },
+  WORKDAY: (a) => {
+    const [s, n] = [toMs(a[0]), whole(a[1])];
+    if (s === null || n === null) return null;
+    const out = workDay(s, n, weekendOf(undefined)!, holidaysOf(a.slice(2)));
+    return out === null ? null : msToText(out);
+  },
+  "WORKDAY.INTL": (a) => {
+    const [s, n] = [toMs(a[0]), whole(a[1])];
+    const weekend = weekendOf(a[2]);
+    if (s === null || n === null || weekend === null) return null;
+    const out = workDay(s, n, weekend, holidaysOf(a.slice(3)));
+    return out === null ? null : msToText(out);
+  },
+  YEARFRAC: (a) => {
+    const [s, e] = [toMs(a[0]), toMs(a[1])];
+    const basis = a[2] === undefined || isBlank(a[2]) ? 0 : whole(a[2]);
+    return s === null || e === null || basis === null ? null : yearFraction(s, e, basis);
+  },
+  DAYS: (a) => {
+    const [e, s] = [toMs(a[0]), toMs(a[1])];
+    return e === null || s === null ? null : dayNumber(e) - dayNumber(s);
+  },
+  DAYS360: (a) => {
+    const [s, e] = [toMs(a[0]), toMs(a[1])];
+    return s === null || e === null ? null : days360(s, e, a[2] !== undefined && /^(true|1|yes)$/i.test(text(a[2])));
+  },
+  // DATEDIF(start, end, unit): "Y", "M" and "D" count complete years, months and days (the same as DATEDIFF, which also accepts words and gives a negative number when the end is
+  // first); "YM", "MD" and "YD" are what is left over once the larger units are taken out, and are empty when the end is before the start, as in Excel.
+  DATEDIF: (a) => {
+    const [s, e] = [toMs(a[0]), toMs(a[1])];
+    if (s === null || e === null) return null;
+    const unit = text(a[2]).trim().toUpperCase();
+    if (unit === "YM" || unit === "MD" || unit === "YD") return dateDif(s, e, unit);
+    return DATE_FUNCTIONS.DATEDIFF(a);
+  },
+  // TIME(hour, minute, second): the part of a day, 0 up to (not including) 1.
+  TIME: (a) => {
+    const [h, m, s] = [whole(a[0]), whole(a[1]), whole(a[2])];
+    if (h === null || m === null || s === null) return null;
+    const seconds = h * 3600 + m * 60 + s;
+    return (((seconds % 86400) + 86400) % 86400) / 86400;
+  },
+  TIMEVALUE: (a) => {
+    const m = /(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(am|pm)?/i.exec(text(a[0]));
+    if (!m) return null;
+    let h = Number(m[1]);
+    if (m[4]) h = (h % 12) + (m[4].toLowerCase() === "pm" ? 12 : 0);
+    return (h * 3600 + Number(m[2]) * 60 + Number(m[3] ?? 0)) / 86400;
+  },
+  // DATESERIAL(date): the day number in Excel's 1900 system (2024-01-05 is 45296). DATEFROMSERIAL is its inverse.
+  DATESERIAL: (a) => {
+    const ms = toMs(a[0]);
+    if (ms === null) return null;
+    const days = dayNumber(ms) - EXCEL_EPOCH_DAY;
+    return days < 60 && days >= 1 ? days - 1 : days;
+  },
+  DATEFROMSERIAL: (a) => {
+    const n = toNumber(a[0]);
+    if (n === null || n < 1) return null;
+    const days = Math.floor(n);
+    const ms = (days < 60 ? days + 1 : days) * DAY_MS + EXCEL_EPOCH_DAY * DAY_MS;
+    return writable(ms) ? msToText(ms, n % 1 !== 0) : null;
+  },
+  // UNIXTIME(date): seconds since 1970-01-01 (the calendar clock, no zone). FROMUNIXTIME(n, [unit]) takes seconds, or "ms".
+  UNIXTIME: (a) => {
+    const ms = toMs(a[0]);
+    return ms === null ? null : Math.floor(ms / 1000);
+  },
+  FROMUNIXTIME: (a) => {
+    const n = toNumber(a[0]);
+    if (n === null) return null;
+    const ms = text(a[1]).toLowerCase() === "ms" ? n : n * 1000;
+    return writable(ms) ? msToText(ms, true) : null;
+  },
+  DATEPART: (a) => {
+    const ms = toMs(a[1]);
+    return ms === null ? null : (datePart(ms, text(a[0])) as number | string | null);
+  },
+  DATENAME: (a) => {
+    const ms = toMs(a[1]);
+    if (ms === null) return null;
+    const unit = PART_UNITS[text(a[0]).toLowerCase()];
+    if (unit === "month") return MONTHS[fields(ms).mo - 1];
+    if (unit === "weekday") return DAYS[fields(ms).wd];
+    return datePart(ms, text(a[0]));
+  },
+  MAKEDATE: (a) => DATE_FUNCTIONS.DATE(a),
+  ISDATE: (a) => toMs(a[0]) !== null,
+  // FISCALYEAR(date, [first month of the fiscal year = 1]): named for the year it ends in, so a year starting in April 2024 is FY2025.
+  FISCALYEAR: (a) => {
+    const ms = toMs(a[0]);
+    const start = a[1] === undefined || isBlank(a[1]) ? 1 : whole(a[1]);
+    if (ms === null || start === null || start < 1 || start > 12) return null;
+    const f = fields(ms);
+    return start === 1 ? f.y : f.mo >= start ? f.y + 1 : f.y;
+  },
+  FISCALQUARTER: (a) => {
+    const ms = toMs(a[0]);
+    const start = a[1] === undefined || isBlank(a[1]) ? 1 : whole(a[1]);
+    if (ms === null || start === null || start < 1 || start > 12) return null;
+    return Math.floor(((fields(ms).mo - start + 12) % 12) / 3) + 1;
+  },
+  FISCALMONTH: (a) => {
+    const ms = toMs(a[0]);
+    const start = a[1] === undefined || isBlank(a[1]) ? 1 : whole(a[1]);
+    if (ms === null || start === null || start < 1 || start > 12) return null;
+    return ((fields(ms).mo - start + 12) % 12) + 1;
+  },
+  // CONVERTTZ(datetime, from zone, to zone): the same moment on another clock, with daylight-saving rules ("America/New_York"). Empty when the reading does not exist in the first zone.
+  CONVERTTZ: (a) => {
+    const wall = toMs(a[0]);
+    if (wall === null) return null;
+    const instant = instantOf(wall, text(a[1]));
+    if (instant === null) return null;
+    const offset = zoneOffsetMinutes(instant, text(a[2]));
+    return offset === null ? null : msToText(instant + offset * 60_000, true);
+  },
+  // TZOFFSET(datetime, zone): the zone's offset from UTC at that time, in hours.
+  TZOFFSET: (a) => {
+    const wall = toMs(a[0]);
+    if (wall === null) return null;
+    const instant = instantOf(wall, text(a[1]));
+    const offset = instant === null ? null : zoneOffsetMinutes(instant, text(a[1]));
+    return offset === null ? null : offset / 60;
+  },
+};

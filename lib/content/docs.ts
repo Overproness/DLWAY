@@ -85,7 +85,7 @@ class NeuralNetwork(nn.Module):
 Run training from the Code Editor or the Model Builder's Train button. Browser runs use a dedicated worker; when Jupyter · Python is selected, generated native Python executes on the shared remote kernel and streams its output back to the terminal.
 
 ## Ship
-Open the Deployment panel to export a quantized model, a browser bundle, or a server wrapper.
+Open the Deployment panel to check a trained model on a sample input, try it in a playground, and export it as a standalone web page that runs in any modern browser.
 
 ## Where to go next
 - **Bring in data:** see [Data Hub](/docs/data-hub)
@@ -399,13 +399,18 @@ Follow [Fine-Tune a Model You Trained](/tutorials/fine-tune-a-trained-model) for
       {
         slug: "deployment",
         title: "Deployment",
-        description: "Try a trained model in the built-in playground, then export it in the format that fits where inference will run.",
+        description: "Check a trained model, try it in the built-in playground, then export it as a web page that runs in the browser.",
         readTime: "3 min read",
-        content: `## Try it first
-The Deployment panel includes a playground: enter feature values and run inference against a trained model before you export anything.
+        content: `## Check it first
+Pick a model you trained, or a Hugging Face model, and press **Check model**. DLWAY runs one sample input through it and checks that the answer has the form the model says it has: a score per class, a single probability for a two-class model, a number for a regression model, and each output of a model with several outputs on its own terms. A pass means the model loads and answers. It does not mean the model is accurate, and nothing has been published.
 
-## Export formats
-The Deployment panel exports a trained model as a quantized artifact, a static browser bundle, or a server-side wrapper, depending on where you plan to run inference.
+## Try it
+After a check, the playground lets you enter feature values, an image or some text, and run the model. A model with several outputs shows each output separately.
+
+## Export
+**Export Standalone Playground** downloads one HTML file that runs the model in any modern browser. A model you trained is embedded in the file and runs with TensorFlow.js; a Hugging Face model is fetched from the Hub the first time the page opens and runs with transformers.js. A pipeline's **Build package** step makes the same page, plus the model file and a manifest, and lists it under Pipeline packages.
+
+DLWAY does not host anything: you take the file and put it wherever you like. Quantized artifacts, server wrappers and one-click publishing are not available yet.
 
 ## What happens to your data
 Export is explicit and local: nothing leaves your machine until you choose to download or publish it.

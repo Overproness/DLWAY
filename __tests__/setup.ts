@@ -11,3 +11,6 @@ import "../lib/dataHub/formats/index";
 // test.ts fails in total isolation once this import is added here, and passes again once removed).
 // Tests that need the adapter registry populated (e.g. coordinator.test.ts) import
 // lib/pipelines/adapters/index themselves, scoped to their own module graph.
+
+// The pipeline Build package step fetches the DLWAY runtime by a relative address; serve it from public/ as the dev server does.
+import "./helpers/deployRuntimeFetch";

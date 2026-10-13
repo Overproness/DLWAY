@@ -3,13 +3,18 @@
 // input in a TF.js worker (unless the check is turned off), and when a quality-gate decision is
 // connected it must be an approval for this very model. The result is a `deploymentConfig` asset the
 // Deployment view lists — a ready-to-use file set, not a running endpoint.
+//
+// The page is built by the deployment module (lib/deploy/): the model's signature, the runtime that
+// ships, and the sample inputs the page must answer as the Studio did, folded into one HTML file.
 
 import { putBlob } from "@/lib/dataHub/storage/opfs";
 import { getAsset, getProjectAssets } from "@/lib/project-store";
 import { upsertStepAsset } from "../assets/commitProvenance";
 import { loadModelArtifact } from "@/lib/ml/modelArtifactStore";
 import { classicalDeploymentRefusal, isClassicalModelAsset } from "@/lib/ml/classical/register";
-import { buildTrainedStandaloneHtml, safeFileName } from "@/lib/ml/standaloneExport";
+import { safeFileName } from "@/lib/deploy/targets/html";
+import { buildSingleFilePage, PageNotBuildable, type SingleFilePage } from "@/lib/deploy/targets/page";
+import type { ReadRuntimeFile } from "@/lib/deploy/bundle/runtimeFiles";
 import { judgeSmokeHeads, judgeSmokeOutput, smokeInput, type SmokeCheckResult } from "@/lib/ml/packageSmokeCheck";
 import { PACKAGE_NOTE, type PackageFileEntry, type PackageManifest, type PackageTarget } from "@/lib/ml/deploymentPackages";
 import type { TfjsWorkerLike } from "@/lib/runtime/tfjsClient";
@@ -124,16 +129,34 @@ export const buildPackageAdapter: OperationAdapter<BuildPackageAdapterConfig> = 
       if (artifact.encoder) smoke = { ...smoke, message: `${smoke.message} Only the head was checked, with an all-zero vector: the encoder ${artifact.encoder.modelId} is not run in a pipeline.` };
     }
 
-    // ── The files ────────────────────────────────────────────────────────────
-    ctx.onProgress?.(null, "Writing the package files…");
+    // ── The page ─────────────────────────────────────────────────────────────
     const name = config.packageName?.trim() || artifact.modelName || modelAsset.name;
     const stem = safeFileName(name);
+    let page: SingleFilePage | null = null;
+    if (config.targets.includes("browserDemo")) {
+      if (ctx.cancellationSignal?.aborted) return fail("Cancelled.");
+      ctx.onProgress?.(null, "Building the page…");
+      try {
+        page = await buildSingleFilePage({
+          artifact,
+          metadata: modelAsset.metadata,
+          name,
+          readRuntime: ctx.runtimeServices?.deployRuntimeReader as ReadRuntimeFile | undefined,
+        });
+      } catch (err) {
+        const why = err instanceof PageNotBuildable ? err.message : `${err instanceof Error ? err.message : String(err)}`;
+        return fail(`The page for "${modelAsset.name}" could not be built: ${why} Turn off the browser demo to package the model file alone.`);
+      }
+    }
+
+    // ── The files ────────────────────────────────────────────────────────────
+    ctx.onProgress?.(null, "Writing the package files…");
     const files: PackageFileEntry[] = [];
     const store = async (fileName: string, role: PackageFileEntry["role"], text: string, contentType: string) => {
       const stored = await putBlob(config.projectId, new Blob([text], { type: contentType }));
       files.push({ name: fileName, role, hash: stored.hash, size: stored.size, contentType });
     };
-    if (config.targets.includes("browserDemo")) await store(`${stem}-playground.html`, "browserDemo", buildTrainedStandaloneHtml(artifact), "text/html");
+    if (page) await store(`${stem}-playground.html`, "browserDemo", page.html, "text/html");
     if (config.targets.includes("modelFile")) await store(`${stem}.dlway-model.json`, "modelFile", JSON.stringify(artifact), "application/json");
 
     const manifest: PackageManifest = {
@@ -146,6 +169,7 @@ export const buildPackageAdapter: OperationAdapter<BuildPackageAdapterConfig> = 
       files: files.map((f) => ({ name: f.name, hash: f.hash, size: f.size, contentType: f.contentType })),
       gate: gateSummary !== undefined ? { approved: true, summary: gateSummary } : undefined,
       smokeCheck: smoke,
+      ...(page ? { page: { kind: "dlway-web-app" as const, bundleHash: page.bundle.hash, runtimeVersion: page.bundle.manifest.runtime.version, sampleInputs: page.bundle.testCount } } : {}),
     };
     await store("manifest.json", "manifest", JSON.stringify(manifest, null, 2), "application/json");
     const packageHash = files[files.length - 1].hash;

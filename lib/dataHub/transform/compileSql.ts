@@ -269,8 +269,10 @@ function foldDeduplicateRows(fromSql: string, step: PipelineStep): FoldResult | 
   };
 }
 
-const AGG_FUNCTIONS: Record<string, (colSql: string) => string> = {
+const AGG_FUNCTIONS: Record<string, (colSql: string, arg?: number | string) => string | null> = {
   count: (c) => `count(${c})`,
+  count_all: () => "count(*)",
+  count_null: (c) => `count(*) - count(${c})`,
   count_distinct: (c) => `count(DISTINCT ${c})`,
   sum: (c) => `sum(${c})`,
   avg: (c) => `avg(${c})`,
@@ -283,19 +285,31 @@ const AGG_FUNCTIONS: Record<string, (colSql: string) => string> = {
   // aggregateGroupBy.ts also returns 0 (not null) for fewer than 2 values; stddev_samp returns
   // NULL for that case, hence the COALESCE.
   std_dev: (c) => `COALESCE(stddev_samp(${c}), 0)`,
+  std_dev_pop: (c) => `stddev_pop(${c})`,
+  var: (c) => `var_samp(${c})`,
+  var_pop: (c) => `var_pop(${c})`,
+  product: (c) => `product(${c})`,
+  range: (c) => `(max(${c}) - min(${c}))`,
+  // interpolated between the two nearest values, like the step's own percentile
+  percentile: (c, arg) => (typeof arg === "number" && Number.isFinite(arg) && arg >= 0 && arg <= 1 ? `quantile_cont(${c}, ${arg})` : null),
   first: (c) => `first(${c}) FILTER (WHERE ${c} IS NOT NULL)`,
   last: (c) => `last(${c}) FILTER (WHERE ${c} IS NOT NULL)`,
+  // mode, skewness, kurtosis, geometric and harmonic mean and joining text have no database function that gives the step's answer (a tie, a sample correction, the row order), so they run in memory.
 };
 
 function foldAggregateGroupBy(fromSql: string, step: PipelineStep): FoldResult | null {
   const params = step.params as { groupByColumns?: string[]; aggregations?: Aggregation[] };
   const groupBy = params.groupByColumns ?? [];
   const aggregations = params.aggregations ?? [];
-  if (groupBy.length === 0 || aggregations.length === 0) return null;
+  if (aggregations.length === 0) return null;
   if (aggregations.some((a) => !(a.function in AGG_FUNCTIONS) || !a.column || !a.outputName)) return null;
 
+  const exprs = aggregations.map((a) => AGG_FUNCTIONS[a.function](quoteIdent(a.column), a.arg));
+  if (exprs.some((e) => e === null)) return null;
+  const aggExprs = aggregations.map((a, i) => `${exprs[i]} AS ${quoteIdent(a.outputName)}`);
+  // no group-by column: the whole table is one group, and its one row is there even when the table has no rows
+  if (groupBy.length === 0) return { sql: `SELECT ${aggExprs.join(", ")} FROM (${fromSql})` };
   const groupList = groupBy.map(quoteIdent).join(", ");
-  const aggExprs = aggregations.map((a) => `${AGG_FUNCTIONS[a.function](quoteIdent(a.column))} AS ${quoteIdent(a.outputName)}`);
   return {
     sql: `SELECT ${groupList}, ${aggExprs.join(", ")} FROM (${fromSql}) GROUP BY ${groupList}`,
   };

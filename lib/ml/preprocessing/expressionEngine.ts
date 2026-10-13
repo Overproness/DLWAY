@@ -6,6 +6,7 @@
 // Only a `col("name")` call-syntax variant is intentionally NOT added (bracket/bare-identifier
 // syntax already covers the same need).
 import { parseExpression, evalNode, aggregateContextFor } from "@/lib/formula/engine";
+import { msToText } from "@/lib/formula/textDate";
 import type { CellValue, DataFrame } from "./types";
 
 export interface FormulaEvalResult {
@@ -25,10 +26,16 @@ export function evaluateFormulaColumn(df: DataFrame, expression: string): Formul
     return { values: [], error: e instanceof Error ? e.message : String(e), empty: 0 };
   }
 
+  // A date column read from the database holds each date as a number of milliseconds (every table step reads it so); the formula language reads a date from text, and
+  // takes a bare number for a number, so the dates are handed over as the text the SQL path would see ("2024-01-05", or with the time when it has one).
+  const dateColumns = new Set(df.columns.filter((c) => c.type === "datetime").map((c) => c.name));
   const rows: Record<string, unknown>[] = [];
   for (let i = 0; i < df.rowCount; i++) {
     const row: Record<string, unknown> = {};
-    for (const col of df.columns) row[col.name] = col.values[i];
+    for (const col of df.columns) {
+      const value = col.values[i];
+      row[col.name] = dateColumns.has(col.name) && typeof value === "number" && Number.isFinite(value) ? msToText(value) : value;
+    }
     rows.push(row);
   }
   const aggregates = aggregateContextFor(rows);
