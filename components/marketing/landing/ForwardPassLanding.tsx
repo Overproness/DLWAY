@@ -7,6 +7,7 @@ import { ArrowDown, ArrowRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Wordmark } from "@/components/brand/Logo";
 import { SnapScroller } from "./snapScroll";
+import { chapterPresentation, followStage } from "./sceneMotion";
 import type { ForwardPassScene } from "./forwardPassScene";
 import type { SceneLayout } from "./sceneFraming";
 import { Chips, EndpointCard, MetricsCard, PipelineCard, SpecCard, trainingReadout } from "./LandingCards";
@@ -21,15 +22,8 @@ import { Chips, EndpointCard, MetricsCard, PipelineCard, SpecCard, trainingReado
    same markup collapses into a plain stacked page over a still frame.
    ------------------------------------------------------------------ */
 
-/** How far (in sections) a chapter's copy stays visible either side of its stop. */
-const FADE_SPAN = 0.42;
 const TRAIN_INDEX = 4;
 const TRAINING_MS = 4200;
-
-const smoothstep = (t: number) => {
-  const x = Math.min(1, Math.max(0, t));
-  return x * x * (3 - 2 * x);
-};
 
 const H2 = "mb-5 font-display text-[length:clamp(34px,min(4.6vw,7.2vh),58px)] font-bold leading-[1.04] tracking-[-0.022em]";
 const EYEBROW = "mb-3.5 font-display text-[12.5px] font-semibold uppercase tracking-[0.15em] text-accent-text";
@@ -308,6 +302,7 @@ export function ForwardPassLanding() {
       pointer.tx = (e.clientX / window.innerWidth) * 2 - 1;
       pointer.ty = -((e.clientY / window.innerHeight) * 2 - 1);
     };
+    const resetPointer = () => { pointer.tx = pointer.ty = 0; };
 
     /* ---------------- per-frame overlays ---------------- */
 
@@ -320,10 +315,8 @@ export function ForwardPassLanding() {
 
     function updateOverlays(stage: number, now: number, pageProgress: string) {
       blocks.forEach((block, i) => {
-        const d = stage - i;
         // Outgoing copy lifts away, incoming copy rises into place; both are gone mid-flight.
-        const opacity = Math.round((1 - smoothstep(Math.abs(d) / FADE_SPAN)) * 1000) / 1000;
-        const shift = Math.round((d > 0 ? -26 : 30) * smoothstep(Math.abs(d) / FADE_SPAN) * 10) / 10;
+        const { opacity, shift } = chapterPresentation(stage, i);
         const prev = written[i];
         if (prev.opacity === opacity && prev.shift === shift) return;
         prev.opacity = opacity;
@@ -368,7 +361,8 @@ export function ForwardPassLanding() {
       let smoothStage = scroller!.progress();
       let last = performance.now();
       const frame = (now: number) => {
-        const dt = Math.min(0.05, (now - last) / 1000);
+        const elapsed = Math.min(0.25, (now - last) / 1000);
+        const dt = Math.min(0.05, elapsed);
         last = now;
 
         const pageProgress = `${(scrollable > 0 ? (window.scrollY / scrollable) * 100 : 0).toFixed(2)}%`;
@@ -376,16 +370,17 @@ export function ForwardPassLanding() {
 
         // A light follow on top of the eased section animation: it absorbs raw jumps
         // (anchors, scrollbar drags) without making snapped flights feel laggy.
-        smoothStage += (target - smoothStage) * (1 - Math.exp(-dt * 9));
-        if (Math.abs(target - smoothStage) < 1e-4) smoothStage = target;
-        pointer.x += (pointer.tx - pointer.x) * (1 - Math.exp(-dt * 3.5));
-        pointer.y += (pointer.ty - pointer.y) * (1 - Math.exp(-dt * 3.5));
+        smoothStage = followStage(smoothStage, target, elapsed);
+        pointer.x += (pointer.tx - pointer.x) * (1 - Math.exp(-elapsed * 3.5));
+        pointer.y += (pointer.ty - pointer.y) * (1 - Math.exp(-elapsed * 3.5));
 
         updateOverlays(smoothStage, now, pageProgress);
         scene?.frame(smoothStage, dt, pointer, true);
         raf = requestAnimationFrame(frame);
       };
       window.addEventListener("pointermove", onPointerMove, { passive: true });
+      document.documentElement.addEventListener("pointerleave", resetPointer);
+      window.addEventListener("blur", resetPointer);
       raf = requestAnimationFrame(frame);
     }
 
@@ -399,6 +394,8 @@ export function ForwardPassLanding() {
       pageObserver.disconnect();
       copyObserver.disconnect();
       window.removeEventListener("pointermove", onPointerMove);
+      document.documentElement.removeEventListener("pointerleave", resetPointer);
+      window.removeEventListener("blur", resetPointer);
       scene?.dispose();
       // Hand styling back to CSS, which matters if the motion preference flips while the page is open.
       for (const block of blocks) {

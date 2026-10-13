@@ -49,8 +49,8 @@ export interface Framing {
 
 export const UNFRAMED: Framing = { zoom: 1, x: 0, y: 0 };
 
-/** Below this the projection is so wide that the corridor reads as a fisheye; the copy has to cope instead. */
-export const MIN_ZOOM = 0.3;
+/** Leave enough room above long mobile copy without pushing the subject behind the header. */
+export const MIN_ZOOM = 0.12;
 
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 
