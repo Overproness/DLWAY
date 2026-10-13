@@ -63,7 +63,8 @@ export interface HubCrumb {
 }
 
 /** The design's screen header: Λ mark, "DataHub / dataset / Screen" breadcrumbs, then whatever
- *  the screen puts on the right (segmented tabs, a flex spacer, actions). */
+ *  the screen puts on the right (segmented tabs, a flex spacer, actions). The bar has a minimum height, not a fixed one: when its contents do not fit on
+ *  one line (a long dataset name, more actions, a narrow window) they wrap onto another line and the bar grows, instead of being cut off. */
 export function HubTopBar({
   crumbs,
   children,
@@ -82,15 +83,15 @@ export function HubTopBar({
   return (
     <div
       className={cn(
-        "flex shrink-0 items-center gap-3 border-b border-border/70",
-        size === "md" && "h-[46px] px-4",
-        size === "lg" && "h-[50px] px-5",
-        size === "xl" && "h-[58px] border-b-0 px-7",
+        "flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border/70 py-1.5",
+        size === "md" && "min-h-[46px] px-4",
+        size === "lg" && "min-h-[50px] px-5",
+        size === "xl" && "min-h-[58px] border-b-0 px-7",
         className,
       )}
     >
       <HubMark size={size === "xl" ? 26 : 24} />
-      <nav className="flex min-w-0 items-center gap-2" aria-label="Breadcrumb">
+      <nav className="flex min-w-0 max-w-full items-center gap-2" aria-label="Breadcrumb">
         {crumbs.map((crumb, i) => {
           const last = i === crumbs.length - 1;
           const content = (
@@ -234,7 +235,7 @@ export function Segmented<T extends string>({
     <div
       role="tablist"
       className={cn(
-        "flex shrink-0 gap-0.5 border border-border bg-foreground/[0.03]",
+        "flex max-w-full flex-wrap gap-0.5 border border-border bg-foreground/[0.03]",
         size === "md" ? "rounded-[9px] p-[3px]" : "rounded-lg p-0.5",
         className,
       )}
@@ -336,10 +337,10 @@ export function SectionLabel({ children, right, className }: { children: ReactNo
   const label = <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground/80">{children}</span>;
   if (!right) return <div className={className}>{label}</div>;
   return (
-    <div className={cn("flex items-center gap-2", className)}>
+    <div className={cn("flex flex-wrap items-center gap-x-2 gap-y-0.5", className)}>
       {label}
       <span className="flex-1" />
-      <span className="font-mono text-[10px] text-muted-foreground/80">{right}</span>
+      <span className="min-w-0 break-words font-mono text-[10px] text-muted-foreground/80">{right}</span>
     </div>
   );
 }
@@ -507,9 +508,9 @@ export function Callout({
   className?: string;
 }) {
   return (
-    <div className={cn("flex items-center gap-2.5 rounded-[9px] border px-3 py-2", CALLOUT_TONE[tone], className)}>
+    <div className={cn("flex flex-wrap items-center gap-x-2.5 gap-y-2 rounded-[9px] border px-3 py-2", CALLOUT_TONE[tone], className)}>
       <span className={cn("shrink-0 text-[13px] leading-none", CALLOUT_ICON_TONE[tone])}>{icon ?? CALLOUT_DEFAULT_ICON[tone]}</span>
-      <div className="min-w-0 flex-1 text-[12.5px] leading-snug text-foreground/90">{children}</div>
+      <div className="min-w-0 flex-1 basis-48 break-words text-[12.5px] leading-snug text-foreground/90">{children}</div>
       {actions && <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">{actions}</div>}
     </div>
   );
@@ -518,9 +519,9 @@ export function Callout({
 /** The "◈ …" explanatory footer every design screen ends its side panel with. */
 export function Hint({ children, icon = "◈", iconClassName, className }: { children: ReactNode; icon?: ReactNode; iconClassName?: string; className?: string }) {
   return (
-    <div className={cn("flex items-center gap-2 rounded-[9px] border border-border bg-foreground/[0.03] px-3 py-2.5 text-[11.5px] leading-snug text-muted-foreground", className)}>
+    <div className={cn("flex items-start gap-2 rounded-[9px] border border-border bg-foreground/[0.03] px-3 py-2.5 text-[11.5px] leading-snug text-muted-foreground", className)}>
       <span className={cn("shrink-0 text-primary", iconClassName)}>{icon}</span>
-      <span className="min-w-0">{children}</span>
+      <span className="min-w-0 break-words">{children}</span>
     </div>
   );
 }
@@ -545,7 +546,7 @@ export function StatBox({ label, value, className }: { label: ReactNode; value: 
   return (
     <span className={cn("flex min-w-0 flex-col gap-0.5 rounded-[9px] border border-border px-3 py-2", className)}>
       <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground/80">{label}</span>
-      <span className="truncate font-mono text-sm text-foreground">{value}</span>
+      <span className="break-words font-mono text-sm text-foreground [overflow-wrap:anywhere]">{value}</span>
     </span>
   );
 }

@@ -122,7 +122,7 @@ function BinDialog({ columns, rows, taken, initial, onSave, onClose }: { columns
             <span className="text-xs font-medium">Name of the new field</span>
             <Input value={name} onChange={(e) => (setNameTouched(true), setName(e.target.value))} aria-label="Field name" />
           </label>
-          <div className="flex items-end gap-2">
+          <div className="flex flex-wrap items-end gap-2">
             <label className="flex flex-col gap-1">
               <span className="text-xs font-medium">Make bins by</span>
               <Select value={mode} onValueChange={(v) => setMode(v as "size" | "count")}>
@@ -156,7 +156,7 @@ function BinDialog({ columns, rows, taken, initial, onSave, onClose }: { columns
                 <Input className="h-8 w-24" value={countText} onChange={(e) => setCountText(e.target.value)} inputMode="numeric" aria-label="Number of bins" />
               </label>
             )}
-            <label className="flex min-w-0 flex-1 flex-col gap-1">
+            <label className="flex min-w-[10rem] flex-1 flex-col gap-1">
               <span className="text-xs font-medium">Labels</span>
               <Select value={style} onValueChange={(v) => setStyle(v as BinLabelStyle)}>
                 <SelectTrigger className="h-8 text-xs" aria-label="How the bins are named">
@@ -222,8 +222,8 @@ function GroupDialog({ columns, rows, taken, initial, onSave, onClose }: { colum
           <DialogTitle>{initial ? "Edit groups" : "New groups"}</DialogTitle>
         </DialogHeader>
         <div className="flex flex-col gap-3 text-sm">
-          <div className="flex gap-2">
-            <label className="flex flex-1 flex-col gap-1">
+          <div className="flex flex-wrap gap-2">
+            <label className="flex min-w-[10rem] flex-1 flex-col gap-1">
               <span className="text-xs font-medium">Column</span>
               <Select
                 value={source}
@@ -246,12 +246,12 @@ function GroupDialog({ columns, rows, taken, initial, onSave, onClose }: { colum
                 </SelectContent>
               </Select>
             </label>
-            <label className="flex flex-1 flex-col gap-1">
+            <label className="flex min-w-[10rem] flex-1 flex-col gap-1">
               <span className="text-xs font-medium">Name of the new field</span>
               <Input className="h-8" value={name} onChange={(e) => (setNameTouched(true), setName(e.target.value))} aria-label="Field name" />
             </label>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(14rem,1fr))] gap-3">
             <div className="flex flex-col gap-1.5">
               <span className="text-xs font-medium">Groups</span>
               {groups.map((g, i) => (
@@ -417,8 +417,8 @@ export function DatasetFieldsPanel({ datasetId, columns, rows }: { datasetId: st
         {fields.map((f) => (
           <div key={f.id} className="flex items-center gap-2 rounded-[9px] border border-border px-3 py-1.5" aria-label={`Field ${f.name}`}>
             <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setDialog({ kind: f.kind, field: f })} title="Edit">
-              <span className="block truncate text-[12px] font-semibold hover:text-primary">{f.name}</span>
-              <span className="block truncate font-mono text-[10.5px] text-muted-foreground" title={fieldExpression(f)}>
+              <span className="block break-words text-[12px] font-semibold hover:text-primary">{f.name}</span>
+              <span className="block break-words font-mono text-[10.5px] text-muted-foreground" title={fieldExpression(f)}>
                 {describe(f)}
               </span>
             </button>

@@ -3,7 +3,7 @@
 
 import { FORMULA_FUNCTIONS, getFormulaFunction, type FormulaFunction } from "./catalog";
 
-export type CompletionKind = "column" | "function" | "keyword";
+export type CompletionKind = "column" | "measure" | "function" | "keyword";
 
 export interface Completion {
   kind: CompletionKind;
@@ -26,6 +26,10 @@ export interface CompletionResult {
 export interface ColumnInfo {
   name: string;
   type?: string;
+  /** A measure saved on the dataset is named in a formula like a column, as [Total Customers]; the list tells the two apart. */
+  kind?: "column" | "measure";
+  /** What the list shows beside the name instead of its type: a measure's own formula, say. */
+  detail?: string;
 }
 
 const KEYWORDS: { word: string; detail: string }[] = [
@@ -80,14 +84,18 @@ function rank(name: string, query: string): number {
   if (n === query) return 0;
   if (n.startsWith(query)) return 1;
   if (n.split(/[\s_\-.]+/).some((part) => part.startsWith(query))) return 2;
+  // "TotalC" finds "Total Customers": the name run together as one word, the way a name is typed when it cannot be seen.
+  if (n.replace(/[\s_\-.]+/g, "").startsWith(query.replace(/[\s_\-.]+/g, ""))) return 2;
   if (n.includes(query)) return 3;
   return -1;
 }
 
-export function columnCompletion(name: string, type?: string): Completion {
+export function columnCompletion(name: string, type?: string, kind: "column" | "measure" = "column", detail?: string): Completion {
   const insert = `[${name}]`;
-  return { kind: "column", label: name, insert, caret: insert.length, detail: type };
+  return { kind, label: name, insert, caret: insert.length, detail: detail ?? type };
 }
+
+const fieldCompletion = (c: ColumnInfo): Completion => columnCompletion(c.name, c.type, c.kind, c.detail);
 
 export function functionCompletion(fn: FormulaFunction): Completion {
   // The caret goes between the brackets so the first argument can be typed straight away.
@@ -114,7 +122,7 @@ export function completionsAt(text: string, caret: number, columns: ColumnInfo[]
     );
     // An exact match that is already complete has nothing left to suggest.
     if (ranked.length === 1 && ranked[0].r === 0 && after) return null;
-    return ranked.length > 0 ? { from: openBracket, to, items: ranked.slice(0, MAX_ITEMS).map((entry) => columnCompletion(entry.c.name, entry.c.type)) } : null;
+    return ranked.length > 0 ? { from: openBracket, to, items: ranked.slice(0, MAX_ITEMS).map((entry) => fieldCompletion(entry.c)) } : null;
   }
 
   const word = /[A-Za-z_][A-Za-z0-9_]*$/.exec(text.slice(0, caret))?.[0] ?? "";
@@ -137,7 +145,7 @@ export function completionsAt(text: string, caret: number, columns: ColumnInfo[]
     .map((c) => ({ c, r: query ? rank(c.name, query) : 1 }))
     .filter((entry) => entry.r >= 0)
     .sort((a, b) => a.r - b.r || a.c.name.localeCompare(b.c.name))
-    .map((entry) => ({ r: entry.r, item: columnCompletion(entry.c.name, entry.c.type) }));
+    .map((entry) => ({ r: entry.r, item: fieldCompletion(entry.c) }));
   const kwItems = KEYWORDS.filter((k) => query && k.word.toLowerCase().startsWith(query) && k.word.toLowerCase() !== query).map((k) => ({
     r: 2,
     item: { kind: "keyword" as const, label: k.word, insert: `${k.word} `, caret: k.word.length + 1, detail: k.detail },
@@ -145,7 +153,7 @@ export function completionsAt(text: string, caret: number, columns: ColumnInfo[]
 
   // Best matches first, whatever they are; for equal matches, columns before functions before keywords
   // because a person typing a bare word is most often after one of their own columns.
-  const order = { column: 0, function: 1, keyword: 2 } as const;
+  const order = { column: 0, measure: 0, function: 1, keyword: 2 } as const;
   const merged = bestTier([...colItems, ...fnItems, ...kwItems].sort((a, b) => a.r - b.r || order[a.item.kind] - order[b.item.kind]));
   // A function already followed by ( does not need another pair.
   const items = merged.slice(0, MAX_ITEMS).map(({ item }) => {
@@ -154,7 +162,7 @@ export function completionsAt(text: string, caret: number, columns: ColumnInfo[]
   });
   if (items.length === 0) return null;
   // Typed exactly one complete thing and nothing else matches: no need to offer it back.
-  if (items.length === 1 && items[0].label.toLowerCase() === query && items[0].kind !== "column") return null;
+  if (items.length === 1 && items[0].label.toLowerCase() === query && (items[0].kind === "function" || items[0].kind === "keyword")) return null;
   return { from, to, items };
 }
 
