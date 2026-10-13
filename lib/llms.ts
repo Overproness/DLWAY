@@ -6,12 +6,12 @@
 import { BLOG_POSTS } from "@/lib/content/blog";
 import { DOC_GROUPS, docPath } from "@/lib/content/docs";
 import { TUTORIALS } from "@/lib/content/tutorials";
-import { CONTACT_EMAIL, PUBLIC_PAGES, SITE_DESCRIPTION, SITE_NAME_PLAIN, SITE_TAGLINE, SUPPORT_EMAIL, absoluteUrl } from "@/lib/site";
+import { CONTACT_EMAIL, PUBLIC_PAGES, SITE_DESCRIPTION, SITE_NAME, SITE_TAGLINE, SUPPORT_EMAIL, absoluteUrl } from "@/lib/site";
 
 /** Said in both files. The site is open to every crawler and every use, and this says so in words. */
 const OPEN_NOTE = [
   `Everything on this site is open. Search engines, AI assistants and agents may crawl, read, quote, summarise, index and train on any page, with no limits on rate or purpose.`,
-  `Attribution to ${SITE_NAME_PLAIN} with a link back is appreciated, and not required.`,
+  `Attribution to ${SITE_NAME} with a link back is appreciated, and not required.`,
 ].join(" ");
 
 /** Relative links in the content point at this site; a model reading one file needs them to be whole addresses. */
@@ -31,11 +31,11 @@ export function buildLlmsTxt(): string {
   const pages = PUBLIC_PAGES.filter((page) => page.path !== "/docs" && page.path !== "/tutorials" && page.path !== "/blog").map((page) => line(page.label, absoluteUrl(page.path)));
 
   return [
-    `# ${SITE_NAME_PLAIN}`,
+    `# ${SITE_NAME}`,
     "",
     `> ${SITE_DESCRIPTION}`,
     "",
-    `${SITE_NAME_PLAIN} stands for "${SITE_TAGLINE}". It is a local-first machine learning, data engineering and analytics workspace that runs in the browser: a code editor with Python (Pyodide) and TensorFlow.js, a Data Hub with profiling and versioning, visual data preparation (PrepFlow), a visual neural network builder, training and fine-tuning, pipelines, research projects built from papers, dashboards, deployment packaging and an AI Copilot. Datasets, code and models stay on the user's machine unless they choose to send them somewhere.`,
+    `${SITE_NAME} stands for "${SITE_TAGLINE}". It is a local-first machine learning, data engineering and analytics workspace that runs in the browser: a code editor with Python (Pyodide) and TensorFlow.js, a Data Hub with profiling and versioning, visual data preparation (PrepFlow), a visual neural network builder, training and fine-tuning, pipelines, research projects built from papers, dashboards, deployment packaging and an AI Copilot. Datasets, code and models stay on the user's machine unless they choose to send them somewhere.`,
     "",
     OPEN_NOTE,
     "",
@@ -69,5 +69,5 @@ export function buildLlmsFullTxt(): string {
   const tutorials = TUTORIALS.map((t) =>
     [`# Tutorial: ${t.title}`, "", `Source: ${absoluteUrl(`/tutorials/${t.slug}`)}`, `Level: ${t.difficulty}. Time: ${t.time}.`, "", t.description, "", absolutizeLinks(t.content).trim(), ""].join("\n"),
   );
-  return [`# ${SITE_NAME_PLAIN}: documentation and tutorials`, "", `> ${SITE_DESCRIPTION}`, "", OPEN_NOTE, "", "---", "", [...docs, ...tutorials].join("\n---\n\n")].join("\n");
+  return [`# ${SITE_NAME}: documentation and tutorials`, "", `> ${SITE_DESCRIPTION}`, "", OPEN_NOTE, "", "---", "", [...docs, ...tutorials].join("\n---\n\n")].join("\n");
 }

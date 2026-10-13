@@ -5,7 +5,7 @@ import { Inter, Space_Grotesk, JetBrains_Mono } from 'next/font/google';
 import { headers } from 'next/headers';
 import { JsonLd } from "@/components/marketing/JsonLd";
 import { siteGraph } from "@/lib/seo";
-import { SITE_DESCRIPTION, SITE_KEYWORDS, SITE_NAME_PLAIN, SITE_TITLE, siteUrl } from "@/lib/site";
+import { SITE_DESCRIPTION, SITE_KEYWORDS, SITE_NAME, SITE_TITLE, siteUrl } from "@/lib/site";
 
 // Self-hosted at build time (next/font downloads once during `next build`/`next dev`
 // and serves the files from /_next/static). Avoids the runtime CSS @import from
@@ -36,17 +36,17 @@ const jetbrainsMono = JetBrains_Mono({
 // declare itself a copy of the home page.
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl()),
-  title: { default: SITE_TITLE, template: `%s | ${SITE_NAME_PLAIN}` },
+  title: { default: SITE_TITLE, template: `%s | ${SITE_NAME}` },
   description: SITE_DESCRIPTION,
-  applicationName: SITE_NAME_PLAIN,
+  applicationName: SITE_NAME,
   keywords: SITE_KEYWORDS,
-  authors: [{ name: SITE_NAME_PLAIN, url: "/about" }],
-  creator: SITE_NAME_PLAIN,
-  publisher: SITE_NAME_PLAIN,
+  authors: [{ name: SITE_NAME, url: "/about" }],
+  creator: SITE_NAME,
+  publisher: SITE_NAME,
   category: "technology",
   openGraph: {
     type: "website",
-    siteName: SITE_NAME_PLAIN,
+    siteName: SITE_NAME,
     locale: "en_US",
     title: SITE_TITLE,
     description: SITE_DESCRIPTION,
