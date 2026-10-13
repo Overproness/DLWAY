@@ -7,13 +7,15 @@ import { cn } from "@/lib/utils";
 import { activeCallAt, applyCompletion, completionsAt, type ColumnInfo, type Completion } from "@/lib/formula/autocomplete";
 import { signatureOf } from "@/lib/formula/catalog";
 import { validateFormula } from "@/lib/formula/validate";
-import { aggregateContextFor, evalNode, parseExpression } from "@/components/studio/dashboard/calculatedFields";
+import { aggregateContextFor, evalNode, expressionFieldNames, parseExpression } from "@/components/studio/dashboard/calculatedFields";
 import { FormulaBrowser } from "./FormulaBrowser";
 
 interface FormulaEditorProps {
   value: string;
   onChange: (value: string) => void;
   columns: ColumnInfo[];
+  /** The measures saved on the dataset that this formula may name, like [Total Customers]: suggested beside the columns and not reported as missing columns. */
+  measures?: readonly { name: string; expression: string }[];
   /** A few real rows, to show what the formula gives. */
   sampleRows?: Record<string, unknown>[];
   placeholder?: string;
@@ -21,9 +23,14 @@ interface FormulaEditorProps {
   className?: string;
   /** Matches the labelled field it sits in. */
   id?: string;
+  /** The name a screen reader gives the box, when the label beside it is not enough. */
+  ariaLabel?: string;
 }
 
 const WHOLE_COLUMN_CALL = /\b(SUM|AVG|AVERAGE|MEAN|TOTAL|COUNT|COUNTA|COUNTROWS|COUNTBLANK|DISTINCTCOUNT|COUNTD|NUNIQUE|MEDIAN|MODE|STDEV|STD|STDDEV|STDEVP|VAR|VARP|PRODUCT|PERCENTILE|COUNTIF|SUMIF|AVERAGEIF|MINIF|MAXIF|DISTINCTCOUNTIF)\s*\(|\b(MIN|MAX)\s*\(\s*\[[^\]]*\]\s*\)/i;
+
+/** The tallest the formula box grows to by itself, in pixels. */
+const MAX_HEIGHT = 320;
 
 function useDebounced<T>(value: T, ms: number): T {
   const [settled, setSettled] = useState(value);
@@ -56,9 +63,11 @@ function showValue(v: unknown): string {
   return String(v);
 }
 
-/** What the formula gives for each sample row, or null when it cannot be shown. */
-function previewFor(text: string, rows: Record<string, unknown>[]): string[] | null {
+/** What the formula gives for each sample row, or null when it cannot be shown. A formula that names a measure is not shown row by row: a measure is a number
+ *  for all the rows, and a few sample rows would give a different number. */
+function previewFor(text: string, rows: Record<string, unknown>[], measureNames: ReadonlySet<string>): string[] | null {
   if (!text.trim() || rows.length === 0 || WHOLE_COLUMN_CALL.test(text)) return null;
+  if (measureNames.size > 0 && expressionFieldNames(text).some((name) => measureNames.has(name))) return null;
   try {
     const ast = parseExpression(text);
     const ctx = aggregateContextFor(rows);
@@ -71,7 +80,7 @@ function previewFor(text: string, rows: Record<string, unknown>[]): string[] | n
 /** A formula box that completes [column names] as you type, lists the functions available, shows
  *  the shape of the function you are inside, checks the formula as you go and opens a Formulas
  *  window for browsing functions. */
-export function FormulaEditor({ value, onChange, columns, sampleRows = [], placeholder, rows = 3, className, id }: FormulaEditorProps) {
+export function FormulaEditor({ value, onChange, columns, measures, sampleRows = [], placeholder, rows = 3, className, id, ariaLabel }: FormulaEditorProps) {
   const listId = useId();
   const field = useRef<HTMLTextAreaElement>(null);
   const pendingCaret = useRef<number | null>(null);
@@ -90,18 +99,49 @@ export function FormulaEditor({ value, onChange, columns, sampleRows = [], place
     if (rect) setAnchor({ left: rect.left, top: rect.top, bottom: rect.bottom, width: rect.width });
   }, []);
 
-  const columnNames = useMemo(() => columns.map((c) => c.name), [columns]);
+  // Measures are named like columns, so they join the list the editor completes and checks against. A column of the same name keeps its place.
+  const fields = useMemo<ColumnInfo[]>(() => {
+    if (!measures || measures.length === 0) return columns;
+    const taken = new Set(columns.map((c) => c.name));
+    return [...columns, ...measures.filter((m) => !taken.has(m.name)).map((m): ColumnInfo => ({ name: m.name, kind: "measure", type: "measure", detail: m.expression }))];
+  }, [columns, measures]);
+  const measureNames = useMemo(() => new Set((measures ?? []).map((m) => m.name)), [measures]);
+  const columnNames = useMemo(() => fields.map((c) => c.name), [fields]);
   const position = `${value}\u0000${caret}`;
   const completion = useMemo(
-    () => (focused && dismissed !== position ? completionsAt(value, caret, columns, forced) : null),
-    [focused, dismissed, position, value, caret, columns, forced],
+    () => (focused && dismissed !== position ? completionsAt(value, caret, fields, forced) : null),
+    [focused, dismissed, position, value, caret, fields, forced],
   );
   const call = useMemo(() => activeCallAt(value, caret), [value, caret]);
 
   // Errors wait until typing pauses, so half a formula is not shouted at.
   const settled = useDebounced(value, 600);
   const issues = useMemo(() => validateFormula(settled, columnNames), [settled, columnNames]);
-  const preview = useMemo(() => (issues.length === 0 && settled === value ? previewFor(settled, sampleRows.slice(0, 3)) : null), [issues, settled, value, sampleRows]);
+  const preview = useMemo(() => (issues.length === 0 && settled === value ? previewFor(settled, sampleRows.slice(0, 3), measureNames) : null), [issues, settled, value, sampleRows, measureNames]);
+
+  // The box grows with the formula, so a long one is shown in full instead of hidden behind a fixed number of lines. It starts at `rows` lines,
+  // stops growing at MAX_HEIGHT (then scrolls), and is still resizable by hand.
+  const fit = useCallback(() => {
+    const el = field.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const borders = el.offsetHeight - el.clientHeight;
+    el.style.height = `${Math.min(el.scrollHeight + borders, MAX_HEIGHT)}px`;
+  }, []);
+  useLayoutEffect(() => fit(), [fit, value, rows]);
+  // A panel that gets wider or narrower changes how many lines the same formula takes.
+  useEffect(() => {
+    const el = field.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      fit();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [fit]);
 
   // After an edit that moves the caret (picking a suggestion, inserting a function) put it back.
   useLayoutEffect(() => {
@@ -183,6 +223,7 @@ export function FormulaEditor({ value, onChange, columns, sampleRows = [], place
         <textarea
           ref={field}
           id={id}
+          aria-label={ariaLabel}
           rows={rows}
           spellCheck={false}
           autoComplete="off"
@@ -241,9 +282,9 @@ export function FormulaEditor({ value, onChange, columns, sampleRows = [], place
                   className={cn("flex cursor-pointer items-baseline gap-2 rounded px-2 py-1 text-xs", i === activeIndex && "bg-primary/10 text-primary")}
                 >
                   <span className="w-14 shrink-0 text-[9.5px] font-medium uppercase tracking-wider text-muted-foreground">
-                    {item.kind === "column" ? "column" : item.kind === "function" ? "function" : "keyword"}
+                    {item.kind}
                   </span>
-                  <span className="shrink-0 font-mono">{item.kind === "column" ? `[${item.label}]` : item.label}</span>
+                  <span className="shrink-0 font-mono">{item.kind === "column" || item.kind === "measure" ? `[${item.label}]` : item.label}</span>
                   {item.detail && <span className="min-w-0 truncate text-[11px] text-muted-foreground">{item.detail}</span>}
                 </li>
               ))}
@@ -252,8 +293,8 @@ export function FormulaEditor({ value, onChange, columns, sampleRows = [], place
           )}
       </div>
 
-      <div className="flex min-h-[18px] items-start justify-between gap-2">
-        <div className="min-w-0 text-[11px] leading-snug text-muted-foreground">
+      <div className="flex min-h-[18px] flex-wrap items-start justify-between gap-x-2 gap-y-1">
+        <div className="min-w-0 flex-1 basis-40 break-words text-[11px] leading-snug text-muted-foreground [overflow-wrap:anywhere]">
           {call ? (
             <span>
               <span className="font-mono text-foreground/80">{signatureOf(call.fn)}</span>
@@ -261,7 +302,7 @@ export function FormulaEditor({ value, onChange, columns, sampleRows = [], place
             </span>
           ) : (
             <span>
-              Type <span className="font-mono">[</span> for a column, or a letter for a function. Press Ctrl+Space to list everything.
+              Type <span className="font-mono">[</span> for a column{measureNames.size > 0 ? " or a measure" : ""}, or a letter for a function. Press Ctrl+Space to list everything.
             </span>
           )}
         </div>
@@ -276,12 +317,12 @@ export function FormulaEditor({ value, onChange, columns, sampleRows = [], place
       </div>
 
       {shownIssues.map((issue) => (
-        <div key={issue.message} role={issue.level === "error" ? "alert" : "status"} className={cn("text-[11px] leading-snug", issue.level === "error" ? "text-destructive" : "text-warning")}>
+        <div key={issue.message} role={issue.level === "error" ? "alert" : "status"} className={cn("break-words text-[11px] leading-snug", issue.level === "error" ? "text-destructive" : "text-warning")}>
           {issue.message}
         </div>
       ))}
       {preview && (
-        <div className="text-[11px] leading-snug text-muted-foreground">
+        <div className="break-words text-[11px] leading-snug text-muted-foreground">
           On sample rows: <span className="font-mono text-foreground/80">{preview.join(", ")}</span>
         </div>
       )}
