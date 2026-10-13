@@ -38,7 +38,6 @@ page.on('console', message => { if (message.type() === 'error' && !/WebGPU|webgl
 const shot = name => page.screenshot({ path: `.research-validation/deploy-${name}${theme === 'dark' ? '-dark' : ''}.png` });
 const expectThat = (condition, message) => { if (!condition) throw new Error(message); };
 const step = name => console.log(`· ${name}`);
-const tabs = () => page.getByRole('tablist', { name: 'Open files', exact: true });
 const row = name => page.getByRole('tree', { name: 'Project files' }).locator(`[data-tree-row][data-path="${name}"]`);
 /** Puts text into an open file the way typing would: through its Monaco model, which the editor listens to. */
 const setFileText = (path, text) => page.evaluate(([file, value]) => {

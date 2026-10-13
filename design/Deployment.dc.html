@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deployment: artboards</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=DM+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Tokens. Both themes are drawn: the switch at the top of the page flips every board. */
+:root[data-theme=dark]{--canvas:#141418;--bg:#0e0e14;--panel:#111118;--raised:#17171f;--fg:#ececf1;--muted:#8f8fa0;--dim:#63637a;--line:rgba(255,255,255,.08);--line2:rgba(255,255,255,.14);--accent:#8b5cf6;--accent2:#d977ff;--accent-ink:#b79cff;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171;--glow:rgba(139,92,246,.3);--shadow:rgba(0,0,0,.5);--dots:rgba(255,255,255,.06);--okbg:rgba(74,222,128,.1);--warnbg:rgba(251,191,36,.1);--badbg:rgba(248,113,113,.1);--accbg:rgba(139,92,246,.14)}
+:root[data-theme=light]{--canvas:#e6e6ee;--bg:#fbfbfd;--panel:#f3f3f8;--raised:#ffffff;--fg:#14141b;--muted:#5e5e70;--dim:#8a8a9c;--line:rgba(20,20,30,.1);--line2:rgba(20,20,30,.18);--accent:#7c3aed;--accent2:#c026d3;--accent-ink:#6d28d9;--ok:#15803d;--warn:#b45309;--bad:#dc2626;--glow:rgba(124,58,237,.2);--shadow:rgba(20,20,40,.18);--dots:rgba(20,20,30,.07);--okbg:rgba(21,128,61,.09);--warnbg:rgba(180,83,9,.09);--badbg:rgba(220,38,38,.08);--accbg:rgba(124,58,237,.09)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--canvas);font-family:'DM Sans',system-ui,sans-serif;color:var(--fg)}
+a{color:var(--accent-ink)}
+.top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:16px;padding:12px 44px;background:var(--canvas);border-bottom:1px solid var(--line)}
+.top b{font:600 15px 'Space Grotesk',sans-serif}
+.top .sp{flex:1}
+.top button{font:500 12px 'DM Sans';color:var(--fg);background:var(--raised);border:1px solid var(--line2);border-radius:8px;padding:7px 12px;cursor:pointer}
+.dv-turn{padding:36px 44px 28px;border-bottom:1px solid var(--line);scroll-margin-top:56px}
+.dv-thd{display:flex;align-items:baseline;gap:10px;margin:0 0 14px}
+.dv-tid{font:600 10px 'JetBrains Mono',monospace;padding:3px 7px;background:var(--fg);color:var(--bg);border-radius:4px;text-decoration:none}
+.dv-tname{font:600 13px/1.2 'DM Sans'}
+.dv-intro{max-width:820px;font:13px/1.55 'DM Sans';color:var(--muted);margin:0 0 26px}
+.dv-intro b{color:var(--fg);font-weight:600}
+.dv-opts{display:flex;flex-wrap:wrap;gap:34px;align-items:flex-start}
+.dv-opt{display:flex;flex-direction:column;gap:9px}
+.dv-olabel{display:flex;align-items:baseline;gap:8px;font:12px/1.3 'DM Sans';color:var(--muted);max-width:1440px}
+.dv-oid{font:600 10.5px 'JetBrains Mono',monospace;padding:3px 7px;background:var(--line);color:var(--fg);border-radius:5px}
+
+/* The board */
+.board{width:1440px;height:900px;border-radius:14px;background:var(--bg);border:1px solid var(--line);box-shadow:0 8px 40px var(--shadow);overflow:hidden;position:relative;display:grid;grid-template-rows:56px 1fr;font-size:13px}
+.board.auto{height:auto;min-height:0}
+.bar{display:flex;align-items:center;gap:14px;padding:0 20px;border-bottom:1px solid var(--line);white-space:nowrap}
+.mark{width:26px;height:26px;border-radius:8px;background:linear-gradient(135deg,var(--accent),var(--accent2));display:grid;place-items:center;color:#fff;font:700 13px 'Space Grotesk'}
+.crumbs{display:flex;gap:10px;align-items:center;color:var(--muted);font-weight:500}
+.crumbs i{font-style:normal;color:var(--dim)}
+.crumbs b{color:var(--fg);font-weight:600}
+.sp{flex:1}
+.body{display:grid;min-height:0}
+.rail{width:64px;border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;gap:8px;padding-top:14px}
+.rail span{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;color:var(--dim);font-size:16px}
+.rail span.on{background:var(--accbg);color:var(--accent-ink);box-shadow:inset 0 0 0 1px var(--line2)}
+.col{min-width:0;min-height:0;overflow:hidden;display:flex;flex-direction:column}
+.list{border-right:1px solid var(--line);background:var(--panel);padding:16px 14px;gap:6px}
+.main{padding:20px 26px;gap:16px}
+.pv{border-left:1px solid var(--line);background:var(--panel);padding:14px;gap:12px}
+
+.h1{font:600 22px 'Space Grotesk';letter-spacing:-.01em;margin:0}
+.h2{font:600 15px 'Space Grotesk';margin:0}
+.lab{font:500 10.5px 'JetBrains Mono',monospace;letter-spacing:.07em;text-transform:uppercase;color:var(--dim)}
+.muted{color:var(--muted)}.dim{color:var(--dim)}.mono{font-family:'JetBrains Mono',monospace}
+.small{font-size:12px}
+.btn{height:34px;padding:0 14px;display:inline-flex;align-items:center;gap:8px;border-radius:9px;border:1px solid var(--line2);color:var(--fg);font:500 13px 'DM Sans';white-space:nowrap;background:transparent}
+.btn.primary{border:0;background:linear-gradient(90deg,var(--accent),var(--accent2));color:#fff;font-weight:600;box-shadow:0 0 22px var(--glow)}
+.btn.sm{height:28px;padding:0 10px;font-size:12px;border-radius:7px}
+.btn.off{opacity:.45}
+.btn.link{border:0;padding:0;color:var(--accent-ink);height:auto}
+.pill{display:inline-flex;align-items:center;gap:6px;height:20px;padding:0 8px;border-radius:999px;font:500 11px 'DM Sans';border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.pill.ok{color:var(--ok);background:var(--okbg);border-color:transparent}.pill.warn{color:var(--warn);background:var(--warnbg);border-color:transparent}.pill.bad{color:var(--bad);background:var(--badbg);border-color:transparent}.pill.acc{color:var(--accent-ink);background:var(--accbg);border-color:transparent}
+.dot{width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block}
+.card{background:var(--raised);border:1px solid var(--line);border-radius:12px;padding:16px}
+.card.flat{background:transparent}
+.row{display:flex;align-items:center;gap:10px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line)}
+.tab{padding:9px 14px;color:var(--muted);font-weight:500;border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.tab.on{color:var(--fg);border-bottom-color:var(--accent)}
+.tab em{font-style:normal;margin-left:7px}
+.dep{padding:10px 11px;border-radius:10px;border:1px solid transparent}
+.dep.on{background:var(--raised);border-color:var(--line2)}
+.dep b{font-weight:600;display:block;margin-bottom:5px}
+.dep .row{gap:6px;flex-wrap:wrap}
+.hr{height:1px;background:var(--line);margin:6px 0}
+.input{height:32px;border-radius:8px;border:1px solid var(--line2);background:var(--bg);padding:0 10px;display:flex;align-items:center;color:var(--fg);font:13px 'DM Sans';min-width:0}
+.input.mono{font:12px 'JetBrains Mono'}
+.table{width:100%;border-collapse:collapse}
+.table th{font:500 10px 'JetBrains Mono';letter-spacing:.05em;text-transform:uppercase;color:var(--dim);text-align:left;padding:0 8px 8px;white-space:nowrap}
+.table td{padding:7px 8px;border-top:1px solid var(--line);vertical-align:middle}
+.finding{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:10px;border:1px solid var(--line);font-size:12.5px;line-height:1.45}
+.finding.bad{background:var(--badbg);border-color:transparent}.finding.warn{background:var(--warnbg);border-color:transparent}.finding.info{background:var(--panel)}
+.finding b{font-weight:600}
+.sw{display:inline-block;vertical-align:middle;width:30px;height:18px;border-radius:9px;background:var(--line2);position:relative;flex-shrink:0}.sw.on{background:var(--accent)}
+.sw:after{content:'';position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff}.sw.on:after{left:14px}
+.seg{flex-shrink:0;display:inline-flex;border:1px solid var(--line2);border-radius:8px;overflow:hidden}
+.seg span{padding:5px 11px;color:var(--muted);font-size:12px;border-right:1px solid var(--line)}.seg span:last-child{border:0}.seg span.on{background:var(--accbg);color:var(--fg)}
+.check{display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-top:1px solid var(--line)}
+.check:first-child{border-top:0}
+.ic{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px;flex-shrink:0;font-weight:700}
+.ic.ok{background:var(--okbg);color:var(--ok)}.ic.bad{background:var(--badbg);color:var(--bad)}.ic.warn{background:var(--warnbg);color:var(--warn)}.ic.skip{background:var(--line);color:var(--dim)}
+.target{display:flex;gap:12px;align-items:flex-start;padding:12px;border:1px solid var(--line);border-radius:11px;background:var(--raised)}
+.target.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+.target .box{width:16px;height:16px;border-radius:4px;border:1.5px solid var(--line2);flex-shrink:0;margin-top:1px;display:grid;place-items:center;font-size:10px;color:#fff}
+.target.on .box{background:var(--accent);border-color:var(--accent)}
+.code{font:12px/1.55 'JetBrains Mono',monospace;background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:12px;color:var(--muted);overflow:hidden;white-space:pre}
+.code b{color:var(--accent-ink);font-weight:500}
+.dest{display:grid;grid-template-columns:auto 1fr auto;gap:14px;align-items:center;padding:13px 14px;border:1px solid var(--line);border-radius:11px;background:var(--raised)}
+.dest .logo{width:34px;height:34px;border-radius:9px;background:var(--panel);border:1px solid var(--line);display:grid;place-items:center;font:700 12px 'Space Grotesk';color:var(--accent-ink)}
+.rel{display:grid;grid-template-columns:90px 1fr auto auto;gap:14px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.modal{position:absolute;inset:0;background:rgba(5,5,9,.55);display:grid;place-items:center;z-index:3}
+.light-modal{background:rgba(20,20,40,.28)}
+.dlg{width:520px;border-radius:14px;background:var(--raised);border:1px solid var(--line2);box-shadow:0 20px 70px var(--shadow);padding:22px;display:flex;flex-direction:column;gap:14px}
+.meter{height:8px;border-radius:4px;background:var(--line);overflow:hidden}.meter i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2))}.meter.hot i{background:var(--warn)}.meter.full i{background:var(--bad)}
+.dots{background-image:radial-gradient(var(--dots) 1px,transparent 1px);background-size:24px 24px}
+
+/* The app the preview shows. It has its own theme (automatic: it follows the visitor's), so it is drawn light in the light Studio. */
+.dev{border:1px solid var(--line2);border-radius:16px;overflow:hidden;background:var(--bg);display:flex;flex-direction:column;box-shadow:0 10px 30px var(--shadow)}
+.dev .chrome{height:26px;border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 10px;gap:6px;color:var(--dim);font:11px 'JetBrains Mono'}
+.app{--a-bg:#0f1117;--a-fg:#f8fafc;--a-muted:#94a3b8;--a-card:#111827;--a-line:#334155;--a-bar:#1e293b;--a-accent:#6366f1;padding:22px 20px;background:var(--a-bg);color:var(--a-fg);flex:1;font-family:system-ui,-apple-system,'Segoe UI',sans-serif}
+:root[data-theme=light] .app{--a-bg:#ffffff;--a-fg:#0f172a;--a-muted:#64748b;--a-card:#f8fafc;--a-line:#cbd5e1;--a-bar:#e2e8f0}
+.app h1{font-size:20px;margin:0 0 3px}
+.app .meta{color:var(--a-muted);font-size:11.5px}
+.app label{display:block;margin-top:11px;font-size:12px}
+.app .in{border:1px solid var(--a-line);border-radius:8px;background:var(--a-card);padding:8px 10px;margin-top:4px;font-size:13px}
+.app .go{display:inline-block;margin-top:14px;background:var(--a-accent);color:#fff;border-radius:6px;padding:8px 16px;font-weight:600;font-size:13px}
+.app .res{margin-top:14px;border:1px solid var(--a-line);border-radius:8px;background:var(--a-card);padding:12px}
+.app .res .big{font-size:24px;font-weight:600}
+.app .bars div.r{display:flex;align-items:center;gap:8px;margin-top:5px;font-size:12px}
+.app .bars .n{width:62px}.app .bars .t{flex:1;height:11px;border-radius:6px;background:var(--a-bar);overflow:hidden}.app .bars .t i{display:block;height:100%;background:var(--a-accent)}.app .bars .p{width:44px;text-align:right}
+.app .note{color:var(--a-muted);font-size:11px;margin-top:9px}
+</style>
+</head>
+<body>
+<div class="top">
+  <b>Deployment: artboards</b>
+  <span class="muted small">The brief is section 4.12 of deployment_module_plan.md. Drawn before the Phase 2 screen is built; both themes; the one layout question is drawn two ways.</span>
+  <span class="sp"></span>
+  <button id="theme">Light theme</button>
+</div>
+<div id="root"></div>
+<script>
+/* ── Pieces shared by the boards ─────────────────────────────────────────── */
+const icons = ['▤', '‹›', '◈', '⛁', '⇄', '☷', '▥', '↗', '✦', '⚙'];
+const rail = (on = 7) => `<div class="col rail">${icons.map((g, i) => `<span class="${i === on ? 'on' : ''}">${g}</span>`).join('')}</div>`;
+const pill = (kind, text) => `<span class="pill ${kind}">${kind && kind !== 'acc' ? '<i class="dot"></i>' : ''}${text}</span>`;
+const state = { draft: pill('', 'Draft'), failing: pill('bad', 'Checks failing'), ready: pill('ok', 'Ready'), published: pill('acc', 'Published'), out: pill('warn', 'Out of date') };
+const topBar = (crumb = 'Deployment', actions = true) => `<div class="bar"><span class="mark">Λ</span><span class="crumbs">Studio<i>/</i>my-project<i>/</i><b>${crumb}</b></span><span class="sp"></span>
+  ${actions ? `<span class="btn sm">Copy embed code</span><span class="btn sm">Download</span><span class="btn primary sm">Publish</span>` : `<span class="btn sm">Settings</span>`}</div>`;
+
+const deployments = [
+  { n: 'churn-net', t: ['Web app', 'Widget'], s: 'published', sub: 'Hugging Face Space · 2 releases' },
+  { n: 'iris-multi', t: ['Web app'], s: 'ready', sub: 'Built 4 min ago' },
+  { n: 'pixel-net', t: ['Single file'], s: 'out', sub: 'A newer model exists' },
+  { n: 'word-net', t: ['Web app'], s: 'failing', sub: 'Loads in the runtime: failed' },
+  { n: 'price-net', t: [], s: 'draft', sub: 'Nothing built yet' },
+];
+const depList = (active = 0, full = true) => `<div class="col list" style="width:268px"><div class="row" style="margin-bottom:6px"><span class="lab">Deployments</span><span class="sp"></span><span class="btn sm">+ New</span></div>
+  ${deployments.map((d, i) => `<div class="dep ${i === active ? 'on' : ''}"><b>${d.n}</b><div class="row">${state[d.s]}${d.t.map((t) => `<span class="pill">${t}</span>`).join('')}</div><div class="muted small" style="margin-top:5px">${d.sub}</div></div>`).join('')}
+  ${full ? `<div class="hr"></div><div class="lab" style="margin:8px 0 4px">Pipeline packages</div><div class="muted small" style="padding:0 4px">flower-net package · 3 files<br>iris-tuned package · 3 files</div>` : ''}
+  <div class="sp"></div>
+  <div class="small" style="padding:10px 4px 0;border-top:1px solid var(--line)"><div class="muted" style="margin-bottom:6px">This project's deployments use <b style="color:var(--fg)">1.9 MB</b></div><span class="btn link">Manage storage ↗</span></div></div>`;
+
+const sectionTabs = (on) => `<div class="tabs">${[['io', 'Inputs and outputs', ''], ['app', 'App', ''], ['targets', 'Targets', ''], ['checks', 'Checks', pill('ok', '4')], ['publish', 'Publish', '']].map(([k, t, e]) => `<span class="tab ${k === on ? 'on' : ''}">${t}${e ? `<em>${e}</em>` : ''}</span>`).join('')}</div>`;
+
+const appChurn = (result = true, extra = '') => `<div class="app"><h1>Customer churn</h1><div class="meta">46 parameters · runs on this device (webgl) · nothing you enter is sent anywhere</div>
+  <label>Tenure (months)<div class="in">24</div></label><label>Monthly charges ($)<div class="in">79.5</div></label><label>Support calls<div class="in">3</div></label><span class="go">Run</span>${extra}
+  ${result ? `<div class="res"><div class="big">leave</div><div class="meta">71.3% sure</div><div class="bars"><div class="r"><span class="n">leave</span><span class="t"><i style="width:71.3%"></i></span><span class="p">71.3%</span></div><div class="r"><span class="n">stay</span><span class="t"><i style="width:28.7%"></i></span><span class="p">28.7%</span></div></div></div>` : ''}</div>`;
+
+const device = (kind, w, h, content) => `<div class="dev" style="width:${w}px;${h ? `height:${h}px;` : ''}"><div class="chrome"><span>●●●</span><span style="flex:1;text-align:center">${kind === 'phone' ? 'my-space.hf.space' : 'churn-net.example.org'}</span></div>${content}</div>`;
+
+const appPixel = () => `<div class="app"><h1>Pixel net</h1><div class="meta">412 KB · runs on this device (webgl) · nothing you enter is sent anywhere</div><label>Picture<div class="in" style="display:flex;gap:8px;align-items:center"><span style="width:34px;height:34px;border-radius:6px;background:linear-gradient(135deg,#94a3b8,#475569)"></span><span class="meta">digit-7.png</span></div></label><span class="go">Run</span><div class="res"><div class="big">7</div><div class="meta">88.4% sure</div><div class="bars"><div class="r"><span class="n">7</span><span class="t"><i style="width:88.4%"></i></span><span class="p">88.4%</span></div><div class="r"><span class="n">1</span><span class="t"><i style="width:6.1%"></i></span><span class="p">6.1%</span></div><div class="r"><span class="n">9</span><span class="t"><i style="width:3.2%"></i></span><span class="p">3.2%</span></div></div></div></div>`;
+const preview = (w = 372, h = 560, caption = 'Phone width', app = appChurn()) => `<div class="col pv" style="width:400px"><div class="row"><span class="lab">Preview</span><span class="sp"></span><span class="seg"><span class="on">Phone</span><span>Tablet</span><span>Desktop</span></span></div>
+  <div style="display:grid;place-items:center;flex:1;min-height:0">${device('phone', w, h, app)}</div>
+  <div class="small muted" style="line-height:1.5">${caption}. The built bundle, running in a sandboxed frame.<br><span class="mono" style="color:var(--fg)">webgl · 11 ms per prediction · 18 KB runtime + 2 KB model</span></div></div>`;
+
+const board = ({ crumb, actions = true, list = 0, main, pv = true, overlay = '', cols = null, h = 900, app }) => `<div class="board" style="height:${h}px">${topBar(crumb, actions)}<div class="body" style="grid-template-columns:${cols ?? `64px ${list === null ? '' : '268px'} 1fr ${pv ? '400px' : ''}`}">${rail()}${list === null ? '' : depList(list)}<div class="col main">${main}</div>${pv ? preview(372, 560, 'Phone width', app) : ''}</div>${overlay}</div>`;
+
+const field = (name, label, type, range, start, extra = '') => `<tr><td class="mono small">${name}</td><td><div class="input" style="width:136px">${label}</div></td><td><span class="seg"><span class="${type === 'number' ? 'on' : ''}">number</span><span class="${type === 'integer' ? 'on' : ''}">integer</span></span></td><td class="mono small muted" style="white-space:nowrap">${range}</td><td><div class="input mono" style="width:60px">${start}</div></td><td><span class="sw on"></span></td></tr>`;
+
+/* ── The boards ──────────────────────────────────────────────────────────── */
+const T = [];
+
+T.push({ id: 't1', name: 'Start: choose a model', intro: 'What the module opens on when a project has no deployment yet. <b>One model, one click.</b> Each model says whether it can be deployed and, if it cannot, why and where to go. The same screen takes a Hugging Face model or an imported file.', boards: [
+  ['1a', 'Start state, with the project\'s models', board({ crumb: 'Deployment', actions: false, list: null, pv: false, cols: '64px 1fr', main: `
+    <div style="max-width:980px;margin:34px auto 0;display:flex;flex-direction:column;gap:20px;width:100%">
+      <div><div class="h1" style="font-size:32px">Put a model in front of people</div><div class="muted" style="margin-top:8px;max-width:640px;line-height:1.55">Pick a model you trained. DLWAY builds a web page for it from what the model takes and gives, checks it, and publishes it to your own Hugging Face or GitHub. The model runs in the visitor's browser: nothing is hosted by DLWAY.</div></div>
+      <div class="row"><span class="seg"><span class="on">Models you trained</span><span>A Hugging Face model</span><span>Import a file</span></span></div>
+      <div class="grid2" style="grid-template-columns:repeat(3,1fr)">
+        ${[['churn-net', 'Table → yes / no', '1.7 KB', 'Ready to deploy', 'ok', 'Open its design'], ['iris-multi', 'Table → classes and a number', '2.8 KB', 'Two outputs: each is shown', 'ok', 'Open its design'], ['pixel-net', 'Picture → 10 classes', '412 KB', 'Ready to deploy', 'ok', ''], ['word-net', 'Text → yes / no', '96 KB', 'Tokenizer not recorded: answers need care', 'warn', ''], ['mystery-net', 'Input unknown', '30 KB', 'Cannot tell what it takes. Say what it takes, then deploy', 'bad', ''], ['forest-model', 'Classical (random forest)', '18 KB', 'Not offered: only neural networks and Hub models run in a page for now', 'dim', '']]
+          .map(([n, kind, size, note, k, link]) => `<div class="card" style="display:flex;flex-direction:column;gap:9px;${k === 'dim' ? 'opacity:.6' : ''}"><div class="row"><b style="font-size:14px">${n}</b><span class="sp"></span><span class="muted mono small">${size}</span></div><div class="muted small">${kind}</div><div class="row">${k === 'dim' ? pill('', 'Not available') : pill(k, note.length > 30 ? (k === 'bad' ? 'Needs one answer' : 'Deployable, with a warning') : note)}</div>${note.length > 30 ? `<div class="small muted" style="line-height:1.45">${note}</div>` : ''}<div class="row" style="margin-top:auto"><span class="btn ${k === 'dim' || k === 'bad' ? '' : 'primary'} sm ${k === 'dim' ? 'off' : ''}">${k === 'bad' ? 'Review' : 'Deploy'}</span>${link ? `<span class="btn link small">${link}</span>` : ''}</div></div>`).join('')}
+      </div>
+    </div>` })],
+]});
+
+T.push({ id: 't2', name: 'One deployment, option A: five sections as tabs beside a fixed preview', intro: '<b>Option A.</b> One section at a time, with the preview always in view on the right. Best for working through a deployment in order; the preview is the playground, so there is no separate one. Phone width is drawn; the width switch is on the preview.', boards: [
+  ['2a', 'A · Inputs and outputs', board({ crumb: 'Deployment · churn-net', main: `
+    <div class="row"><div class="h1">churn-net</div>${state.published}<span class="muted small">trained from “Churn graph” · 8 Oct · <span class="btn link small">Open its design</span></span></div>
+    ${sectionTabs('io')}
+    <div class="card"><div class="row" style="margin-bottom:10px"><div class="h2">What it takes</div><span class="muted small">A table row: one value per column the model was trained on.</span></div>
+      <table class="table"><thead><tr><th>Column</th><th>Shown as</th><th>Kind</th><th>Seen in training</th><th>Starts at</th><th>Needed</th></tr></thead><tbody>
+      ${field('tenure_months', 'Tenure (months)', 'integer', '0 to 72', '29')}${field('monthly_charges', 'Monthly charges ($)', 'number', '18.25 to 118.75', '70.35')}${field('support_calls', 'Support calls', 'integer', '0 to 9', '1')}</tbody></table></div>
+    <div class="card"><div class="row" style="margin-bottom:10px"><div class="h2">What it gives</div><span class="muted small">One sigmoid unit: the probability of the second label.</span></div>
+      <div class="grid2"><div style="display:flex;flex-direction:column;gap:10px"><div class="lab">Labels</div><div class="row"><div class="input" style="width:120px">stay</div><span class="muted">→</span><div class="input" style="width:120px">leave</div><span class="pill acc">second label = the probability</span></div></div>
+      <div style="display:flex;flex-direction:column;gap:10px"><div class="lab">Counts as “leave” from</div><div class="row"><div class="meter" style="flex:1"><i style="width:50%"></i></div><span class="mono">0.50</span></div></div></div></div>
+    <div style="display:flex;flex-direction:column;gap:8px"><div class="lab">Findings</div>
+      <div class="finding info"><span class="ic skip">i</span><div>Ranges and starting values come from the Data Hub's profile of “churn.csv”, version 3, the data this model was trained on.</div></div>
+      <div class="finding warn"><span class="ic warn">!</span><div><b>support_calls</b> was a text column trained as numbers. Visitors enter a whole number. <span class="btn link small">Keep</span></div></div></div>` })],
+  ['2b', 'A · App', board({ crumb: 'Deployment · churn-net', main: `
+    <div class="row"><div class="h1">churn-net</div>${state.ready}</div>${sectionTabs('app')}
+    <div class="grid2" style="grid-template-columns:1fr 1fr;align-items:start">
+      <div style="display:flex;flex-direction:column;gap:14px"><div class="card"><div class="h2" style="margin-bottom:10px">Page</div><div style="display:flex;flex-direction:column;gap:10px">
+        <div><div class="lab" style="margin-bottom:5px">Title</div><div class="input">Customer churn</div></div>
+        <div><div class="lab" style="margin-bottom:5px">Tagline</div><div class="input">Will this customer stay?</div></div>
+        <div><div class="lab" style="margin-bottom:5px">Description (Markdown)</div><div class="input" style="height:64px;align-items:flex-start;padding-top:8px;color:var(--muted)">A model trained on 7,043 customers. It looks at tenure, charges and support calls.</div></div></div></div>
+      <div class="card"><div class="h2" style="margin-bottom:10px">Look</div><div class="row" style="flex-wrap:wrap;gap:12px"><span class="seg"><span>Light</span><span>Dark</span><span class="on">Automatic</span></span><div class="row"><i style="width:22px;height:22px;border-radius:6px;background:#6366f1;display:inline-block"></i><span class="mono small">#6366f1</span></div><div class="row"><span class="muted small">Corners</span><span class="seg"><span>Sharp</span><span class="on">Soft</span><span>Round</span></span></div></div></div></div>
+      <div style="display:flex;flex-direction:column;gap:14px"><div class="card"><div class="h2" style="margin-bottom:10px">Blocks</div>
+        ${[['Header and logo', 1], ['Inputs', 1], ['Results', 1], ['Example inputs', 1], ['Batch scoring from a CSV', 0], ['Model details', 1], ['Disclaimer', 1]].map(([b, on]) => `<div class="row" style="padding:7px 0;border-top:1px solid var(--line)"><span class="muted">⋮⋮</span><span style="flex:1">${b}</span><span class="sw ${on ? 'on' : ''}"></span></div>`).join('')}</div>
+      <div class="card"><div class="h2" style="margin-bottom:10px">Examples people can click</div><div class="row" style="flex-wrap:wrap"><span class="pill">New customer · 2, 29.9, 0</span><span class="pill">Long-time · 60, 54.1, 1</span><span class="pill">Unhappy · 12, 96.5, 6</span><span class="btn link small">+ Add the current values</span></div></div></div></div>` })],
+  ['2c', 'A · Targets', board({ crumb: 'Deployment · churn-net', main: `
+    <div class="row"><div class="h1">churn-net</div>${state.ready}</div>${sectionTabs('targets')}
+    <div class="muted small">Every target is built from the same files, so they cannot disagree. Tick what you want; each shows what you get.</div>
+    <div class="grid2" style="grid-template-columns:1fr 1fr 1fr;align-items:start">
+      ${[['Web app', 'A site: the page, the runtime and the model as files. Host the folder anywhere.', '2.1 MB · folder', 1], ['Single HTML file', 'The same page as one file. Opens from disk or an email.', '2.8 MB · one file', 0], ['Widget', '&lt;dlway-model src="…"&gt; for your own page, plus an iframe snippet.', '+ 4 KB', 1], ['JavaScript module', 'predict() with typed inputs, and snippets for React, Vue, Svelte.', '+ 3 KB', 0], ['Model files', 'TF.js files with a model card. ONNX in a later release.', '1.7 KB', 0], ['Streamlit app', 'streamlit_app.py with widgets from the signature, a CSV tab.', 'Python · TensorFlow', 0], ['Gradio app', 'app.py with an interface and examples.', 'Python · TensorFlow', 0], ['REST API', 'FastAPI, request types, a Dockerfile.', 'Python · TensorFlow', 0], ['Notebook', 'An .ipynb for Colab and Kaggle.', 'Python', 0]]
+        .map(([n, d, s, on], i) => `<div class="target ${on ? 'on' : ''}" ${i >= 5 ? 'style="opacity:.82"' : ''}><span class="box">${on ? '✓' : ''}</span><div style="flex:1"><div class="row"><b>${n}</b><span class="sp"></span>${i >= 5 ? '<span class="pill">Python</span>' : ''}</div><div class="muted small" style="margin:5px 0;line-height:1.45">${d}</div><div class="mono small dim">${s}</div></div></div>`).join('')}</div>
+    <div class="card" style="padding:0;overflow:hidden"><div class="row" style="padding:10px 14px;border-bottom:1px solid var(--line)"><span class="lab">Generated code</span><span class="seg"><span class="on">index.html</span><span>app.json</span><span>dlway.json</span><span>README.md</span></span><span class="sp"></span><span class="muted small">editable after download</span></div>
+    <div class="code" style="border:0;border-radius:0">&lt;script src="<b>runtime/dlway-runtime.js</b>"&gt;&lt;/script&gt;
+&lt;script&gt;
+  DLWAY.mountApp(document.getElementById('app'));
+&lt;/script&gt;</div></div>` })],
+  ['2d', 'A · Checks', board({ crumb: 'Deployment · churn-net', main: `
+    <div class="row"><div class="h1">churn-net</div>${state.ready}<span class="sp"></span><span class="btn sm">Run again</span></div>${sectionTabs('checks')}
+    <div class="card" style="padding:4px 16px">
+      ${[['ok', '✓', 'Inputs and outputs', 'What the model takes and gives is known.'], ['ok', '✓', 'Loads in the runtime', 'Loaded 46 parameters from the bundle\'s own files, in the runtime that ships.'], ['ok', '✓', 'Answers in the right form', '“prediction” gives a probability (0.356 for the check input).'], ['ok', '✓', 'Reproduces the Studio\'s answers', 'All 4 sample inputs gave the answers the Studio got. This is what a published copy must do too.']]
+        .map(([k, g, t, m]) => `<div class="check"><span class="ic ${k}">${g}</span><div style="flex:1"><b>${t}</b><div class="muted small" style="margin-top:3px">${m}</div></div></div>`).join('')}</div>
+    <div style="display:flex;flex-direction:column;gap:8px"><div class="lab">Measured on this device</div>
+      <div class="grid2" style="grid-template-columns:repeat(4,1fr)">${[['Download', '2.1 MB', 'ok'], ['Load time', '0.4 s', 'ok'], ['Memory', '6 MB', 'ok'], ['Per prediction', '11 ms', 'ok']].map(([k, v]) => `<div class="card"><div class="lab">${k}</div><div class="h1" style="margin-top:6px">${v}</div></div>`).join('')}</div></div>
+    <div class="finding warn"><span class="ic warn">!</span><div><b>The example inputs include a row from the training data.</b> A published bundle is public. <span class="btn link small">Replace with made-up values</span></div></div>
+    <div class="finding info"><span class="ic skip">i</span><div>The model card has no licence yet. <span class="btn link small">Add one</span></div></div>` })],
+  ['2e', 'A · Publish', board({ crumb: 'Deployment · churn-net', main: `
+    <div class="row"><div class="h1">churn-net</div>${state.published}</div>${sectionTabs('publish')}
+    <div class="dest"><span class="logo">HF</span><div><div class="row"><b>Hugging Face static Space</b>${pill('ok', 'Signed in as ana-ml')}</div><div class="muted small" style="margin-top:3px">Free for everyone. Created in your account, nothing passes through DLWAY.</div><div class="mono small" style="margin-top:6px;color:var(--accent-ink)">https://huggingface.co/spaces/ana-ml/churn-net ↗</div></div><div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end"><span class="btn primary sm">Publish new release</span><span class="btn sm">Unpublish</span></div></div>
+    <div class="dest"><span class="logo">GH</span><div><div class="row"><b>GitHub Pages</b>${pill('', 'Token not set')}</div><div class="muted small" style="margin-top:3px">Needs a token with contents, Pages and administration write. <span class="btn link small">Add a token in Settings</span></div></div><span class="btn sm">Connect</span></div>
+    <div class="dest" style="opacity:.8"><span class="logo">↓</span><div><b>Download</b><div class="muted small" style="margin-top:3px">A .zip of the folder, or the single file. Always available.</div></div><span class="btn sm">Download .zip</span></div>
+    <div class="card"><div class="row"><div class="h2">Releases</div><span class="sp"></span><span class="muted small">The current one and the one before are kept, so a rollback is always possible.</span></div>
+      <div class="rel"><span class="mono small">r2</span><div><b>Current</b> <span class="muted small">· Hugging Face · 2.1 MB · 4 checks passed</span></div><span class="muted small">9 Oct, 14:02</span><span class="btn sm" style="opacity:.5">Live</span></div>
+      <div class="rel"><span class="mono small">r1</span><div><b>Previous</b> <span class="muted small">· Hugging Face · 2.1 MB</span></div><span class="muted small">8 Oct, 11:20</span><span class="btn sm">Roll back to this</span></div></div>
+    <div class="card" style="display:flex;gap:18px;align-items:center"><div style="width:88px;height:88px;border-radius:10px;background:repeating-conic-gradient(var(--fg) 0 25%,transparent 0 50%) 0 0/16px 16px;opacity:.85"></div><div><b>Share it</b><div class="muted small" style="margin:4px 0 8px">Link, QR code, embed code and a social card.</div><div class="row"><span class="btn sm">Copy link</span><span class="btn sm">Copy embed code</span><span class="btn sm">Social card</span></div></div></div>
+    <div class="finding info"><span class="ic skip">i</span><div>Anyone who can open the page can download the model. Do not publish a model that must stay private.</div></div>` })],
+]});
+
+T.push({ id: 't3', name: 'One deployment, option B: one page, preview docked', intro: '<b>Option B.</b> All five sections as one page you scroll, with a slim section index at the left of it and the preview docked on the right. Best for seeing everything about a deployment at once (a returning visit); it makes the working order less obvious. Compare with A before choosing.', boards: [
+  ['3a', 'B · Everything on one page', board({ crumb: 'Deployment · churn-net', cols: '64px 268px 1fr 400px', main: `
+    <div class="row"><div class="h1">churn-net</div>${state.published}<span class="sp"></span><span class="seg"><span class="on">Inputs</span><span>App</span><span>Targets</span><span>Checks</span><span>Publish</span></span></div>
+    <div class="card"><div class="row"><div class="h2">1 · Inputs and outputs</div><span class="sp"></span>${pill('ok', 'Known')}</div><div class="row small" style="margin-top:10px;flex-wrap:wrap;gap:8px"><span class="pill">tenure_months · integer · 0 to 72</span><span class="pill">monthly_charges · number</span><span class="pill">support_calls · integer</span><span class="muted">→</span><span class="pill acc">stay / leave</span><span class="btn link small">Edit</span></div></div>
+    <div class="card"><div class="row"><div class="h2">2 · App</div><span class="sp"></span><span class="muted small">Automatic theme · #6366f1 · 6 blocks</span><span class="btn link small">Edit</span></div></div>
+    <div class="card"><div class="row"><div class="h2">3 · Targets</div><span class="sp"></span><span class="pill acc">Web app</span><span class="pill acc">Widget</span><span class="btn link small">Change</span></div></div>
+    <div class="card"><div class="row"><div class="h2">4 · Checks</div><span class="sp"></span>${pill('ok', '4 of 4 passed')}<span class="muted small">2.1 MB · 11 ms</span></div></div>
+    <div class="card"><div class="row"><div class="h2">5 · Publish</div><span class="sp"></span>${pill('ok', 'Hugging Face · r2 live')}</div><div class="rel" style="margin-top:8px"><span class="mono small">r2</span><div class="muted small">Current · 9 Oct, 14:02</div><span class="btn primary sm">Publish new release</span><span class="btn sm">Roll back</span></div></div>` })],
+]});
+
+T.push({ id: 't4', name: 'The preview at three widths', intro: 'The preview is the built bundle in a sandboxed frame: the same files a visitor gets. It shows the hardware in use and the time per prediction. <b>A camera or microphone</b> input is captured by the Studio page and handed to the frame as if it were a dropped file; a published site asks the visitor\'s browser itself.', boards: [
+  ['4a', 'Phone, tablet and desktop', `<div class="board" style="height:760px">${topBar('Deployment · churn-net', true)}<div class="body dots" style="grid-template-columns:1fr;padding:26px 34px"><div style="display:flex;gap:34px;align-items:flex-start;justify-content:center"><div><div class="lab" style="margin-bottom:8px">Phone · 375</div>${device('phone', 300, 520, appChurn())}</div><div><div class="lab" style="margin-bottom:8px">Tablet · 768</div>${device('tablet', 480, 520, appChurn())}</div><div><div class="lab" style="margin-bottom:8px">Desktop · 1280</div>${device('desktop', 560, 520, appChurn())}</div></div><div class="row small muted" style="justify-content:center;margin-top:20px"><span class="mono" style="color:var(--fg)">webgl · 11 ms per prediction</span><span>·</span><span>A picture model also shows “Take a photo” here, captured by the Studio and handed to the frame</span></div></div></div>`],
+]});
+
+T.push({ id: 't5', name: 'Connecting Hugging Face, and publishing with nothing connected yet', intro: '<b>Sign in</b> is the main way: one popup, no secret, and the Studio tab is never navigated away. <b>Use a token instead</b> stays, for builds with no sign-in configured and for unattended publishing from a pipeline. A sign-in token expires within hours, so the screen says so and one click signs in again.', boards: [
+  ['5a', 'First publish: nothing connected', board({ crumb: 'Deployment · churn-net', main: `
+    <div class="row"><div class="h1">churn-net</div>${state.ready}</div>${sectionTabs('publish')}
+    <div class="card" style="display:flex;gap:18px;align-items:center;border-color:var(--accent)"><div style="flex:1"><div class="h2">Publish it for free</div><div class="muted" style="margin:6px 0 12px;line-height:1.5">The web app is a static site. Hugging Face hosts static Spaces for free, in your own account.</div><div class="row"><span class="btn primary">Sign in with Hugging Face</span><span class="btn link small">Use a token instead</span></div></div><div class="small muted" style="width:300px;line-height:1.5">DLWAY asks to create repositories and reach only the ones it creates. It cannot see your other models, datasets or Spaces.</div></div>
+    <div class="dest"><span class="logo">GH</span><div><b>GitHub Pages</b><div class="muted small" style="margin-top:3px">Add a fine-grained token with contents, Pages and administration write.</div></div><span class="btn sm">Connect</span></div>
+    <div class="dest"><span class="logo">↓</span><div><b>Download</b><div class="muted small" style="margin-top:3px">Host the folder anywhere yourself. Steps for Netlify, Cloudflare Pages and Vercel are in the README.</div></div><span class="btn sm">Download .zip</span></div>
+    <div class="finding info"><span class="ic skip">i</span><div>Python apps (Streamlit, Gradio) go to Hugging Face as Docker Spaces, which need a paid Hugging Face plan to create, or to GitHub and then Streamlit Community Cloud, which is free. This is said before you start, not after.</div></div>` })],
+  ['5b', 'Hugging Face: signed out, signed in, expired', `<div class="board auto" style="height:auto;grid-template-rows:56px auto">${topBar('Deployment · Publish', false)}<div style="padding:26px;display:grid;grid-template-columns:repeat(3,1fr);gap:22px;background:var(--bg)">
+    <div style="display:flex;flex-direction:column;gap:10px"><div class="lab">Signed out</div><div class="dest" style="grid-template-columns:auto 1fr"><span class="logo">HF</span><div><b>Hugging Face</b><div class="muted small" style="margin:4px 0 10px">Not connected</div><div class="row"><span class="btn primary sm">Sign in</span><span class="btn link small">Use a token</span></div></div></div></div>
+    <div style="display:flex;flex-direction:column;gap:10px"><div class="lab">Signed in</div><div class="dest" style="grid-template-columns:auto 1fr"><span class="logo">HF</span><div><div class="row"><b>Hugging Face</b>${pill('ok', 'ana-ml')}</div><div class="muted small" style="margin:4px 0 10px">Can create and update Spaces it creates · expires in 7 h</div><div class="row"><span class="btn sm">Sign out</span><span class="btn link small">Use a token instead</span></div></div></div></div>
+    <div style="display:flex;flex-direction:column;gap:10px"><div class="lab">Expired (one click to renew)</div><div class="dest" style="grid-template-columns:auto 1fr;border-color:var(--warn)"><span class="logo">HF</span><div><div class="row"><b>Hugging Face</b>${pill('warn', 'Sign-in expired')}</div><div class="muted small" style="margin:4px 0 10px">Sign in again to publish. Releases already published stay up.</div><span class="btn primary sm">Sign in again</span></div></div></div>
+    <div style="grid-column:1/-1;display:flex;flex-direction:column;gap:10px"><div class="lab">A token that cannot write</div><div class="finding bad"><span class="ic bad">!</span><div><b>This token can read, but it cannot create a Space.</b> It needs the “write” permission. Make a new one at huggingface.co/settings/tokens, or sign in instead. <span class="btn link small">Sign in</span></div></div><div class="finding warn"><span class="ic warn">!</span><div><b>This Space was published with a token, not with sign-in.</b> Sign-in can only update Spaces it created. Use the same token to update it. <span class="btn link small">Use a token</span></div></div></div></div></div>`],
+]});
+
+T.push({ id: 't6', name: 'Storage', intro: 'Deployment has no storage screen of its own: the Projects storage manager lists a deployment\'s bundles and deletes them through one safe call. Deployment shows one line, a link, and the one place a build can be refused. Old builds are trimmed automatically; models never are. No fixed cap: a warning from 80% of the browser\'s quota.', boards: [
+  ['6a', 'A build that would not fit, and the storage line', board({ crumb: 'Deployment · pixel-net', list: 2, app: appPixel(), main: `
+    <div class="row"><div class="h1">pixel-net</div>${state.out}</div>${sectionTabs('targets')}
+    <div class="card"><div class="row"><b>Storage for this deployment</b><span class="sp"></span><span class="btn link small">Manage storage ↗</span></div><div class="row small muted" style="margin-top:8px;gap:18px"><span>Current release <b style="color:var(--fg)">412 KB</b></span><span>Previous <b style="color:var(--fg)">412 KB</b> (shares 410 KB with the current one)</span><span>Unpublished build <b style="color:var(--fg)">—</b></span></div></div>
+    <div class="grid2" style="grid-template-columns:1fr 1fr 1fr"><div class="target on"><span class="box">✓</span><div><b>Web app</b><div class="muted small" style="margin-top:5px">≈ 820 KB</div></div></div><div class="target"><span class="box"></span><div><b>Single HTML file</b><div class="muted small" style="margin-top:5px">≈ 560 KB</div></div></div><div class="target"><span class="box"></span><div><b>Model files</b><div class="muted small" style="margin-top:5px">≈ 410 KB</div></div></div></div>` + `<div class="sp"></div>`,
+    overlay: `<div class="modal"><div class="dlg"><div class="h2">There is not enough room to build this</div><div class="muted" style="line-height:1.55">This browser reports <b style="color:var(--fg)">94%</b> of its storage for DLWAY as used. The build needs about <b style="color:var(--fg)">0.8 MB</b> and there is <b style="color:var(--fg)">0.3 MB</b> free.</div><div class="meter full"><i style="width:94%"></i></div><div class="card flat" style="padding:10px 12px"><div class="lab" style="margin-bottom:6px">What would make room</div><div class="small" style="line-height:1.7">Delete the unpublished build of <b>word-net</b> · 96 KB<br>Delete the previous release of <b>churn-net</b> · 2.1 MB <span class="muted">(its live site is not affected)</span><br>Open the storage manager to see everything</div></div><div class="row"><span class="btn primary">Open storage manager</span><span class="btn">Cancel</span></div></div></div>` })],
+]});
+
+T.push({ id: 't7', name: 'Blocked states', intro: 'Every blocked state names its next action, with one control. A blocking finding stops a build; a warning is shown and does not.', boards: [
+  ['7a', 'The model\'s output cannot be told', board({ crumb: 'Deployment · mystery-net', pv: false, cols: '64px 268px 1fr', main: `
+    <div class="row"><div class="h1">mystery-net</div>${pill('bad', 'Needs one answer')}</div>${sectionTabs('io')}
+    <div class="finding bad" style="padding:16px"><span class="ic bad">!</span><div style="flex:1"><b style="font-size:14px">The model's output could not be told from its layers.</b><div class="muted" style="margin:5px 0 12px;line-height:1.5">Its last layer is a single unit, which looks like a number or a yes/no. DLWAY will not pick for you.</div><div class="row"><span class="seg"><span>Classes</span><span>Yes / no</span><span>A number</span></span><span class="btn primary sm">Use this</span></div></div></div>
+    <div class="card" style="opacity:.55"><div class="h2">What it takes</div><div class="muted small" style="margin-top:6px">3 values: feature_0, feature_1, feature_2 <span class="pill warn" style="margin-left:6px">named by position: the model did not record its columns</span></div></div>
+    <div class="row"><span class="btn off">Build</span><span class="muted small">Building waits for the answer above.</span></div>` })],
+  ['7b', 'A check failed', board({ crumb: 'Deployment · word-net', main: `
+    <div class="row"><div class="h1">word-net</div>${state.failing}<span class="sp"></span><span class="btn sm">Run again</span></div>${sectionTabs('checks')}
+    <div class="card" style="padding:4px 16px">
+      ${[['ok', '✓', 'Inputs and outputs', 'Known. The tokenizer was not recorded: typed text is turned into numbers with DLWAY\'s default scheme.'], ['bad', '✕', 'Loads in the runtime', 'The bundle\'s model did not load: Layer weight shape 10000,4 not compatible with provided weight shape 5000,4.'], ['skip', '–', 'Answers in the right form', 'The model did not load.'], ['skip', '–', 'Reproduces the Studio\'s answers', 'The model did not load.']]
+        .map(([k, g, t, m]) => `<div class="check"><span class="ic ${k}">${g}</span><div style="flex:1"><b>${t}</b><div class="muted small" style="margin-top:3px">${m}</div></div></div>`).join('')}</div>
+    <div class="finding bad"><span class="ic bad">!</span><div><b>Publishing is off until the model loads.</b> The weights in the saved model do not fit its layers; training it again will make a sound copy. <span class="btn link small">Open its design</span></div></div>` })],
+]});
+
+/* ── Render ─────────────────────────────────────────────────────────────── */
+document.getElementById('root').innerHTML = T.map((t) => `<section class="dv-turn" id="${t.id}"><div class="dv-thd"><a class="dv-tid" href="#${t.id}">${t.id.slice(1)}</a><span class="dv-tname">${t.name}</span></div><p class="dv-intro">${t.intro}</p><div class="dv-opts">${t.boards.map(([id, label, html]) => `<div class="dv-opt" id="${id}"><div class="dv-olabel"><span class="dv-oid">${id}</span>${label}</div>${html}</div>`).join('')}</div></section>`).join('');
+const button = document.getElementById('theme');
+const apply = (theme) => { document.documentElement.dataset.theme = theme; button.textContent = theme === 'dark' ? 'Light theme' : 'Dark theme'; };
+button.addEventListener('click', () => apply(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
+if (location.hash === '#light') apply('light');
+</script>
+</body>
+</html>

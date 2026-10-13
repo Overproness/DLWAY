@@ -21,7 +21,7 @@ import type { SignatureField, SignatureOutput } from "@/lib/deploy/signature/typ
 import { asMemoryFiles } from "@/lib/deploy/bundle/files";
 import { buildBundle } from "@/lib/deploy/bundle/build";
 import { runtimeDir, runtimeFromDisk, trainedArtifact } from "./helpers";
-// @ts-expect-error — a plain .mjs build script, imported for its own functions
+// A plain .mjs build script, imported for its own functions.
 import { runtimeIsCurrent, runtimeSourceHash } from "../../scripts/build-deploy-runtime.mjs";
 
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
