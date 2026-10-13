@@ -14,6 +14,9 @@ const splitDataset: Transform<Params, State> = {
   description: "Assign each row to a train, validation, or test split, random, stratified by target column, or sequential (no shuffling, for time-series data).",
   workerRequired: false,
   trainingOnly: true,
+  // Not offered in any palette: Data Hub assigns train / validation / test, and a split made in two places drifts apart. A recipe that already
+  // contains this step, and the Pipelines "Split dataset" step, still run it by id.
+  surfaces: [],
   paramsSchema: {
     properties: {
       trainFraction: { type: "number", label: "Train fraction", minimum: 0.01, maximum: 0.99, default: 0.7 },

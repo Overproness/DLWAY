@@ -10,23 +10,11 @@
 //
 // RESEARCH_TEST_URL / RESEARCH_BROWSER_PATH override the Studio URL and the browser, as for the
 // Research smoke tests; screenshots land in .research-validation/.
-import { chromium } from '../.research-validation/browser/node_modules/playwright/index.mjs';
+import { openSmoke } from './smoke-helpers.mjs';
 
-const browser = await chromium.launch({ executablePath: process.env.RESEARCH_BROWSER_PATH ?? 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true });
-const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
-await context.addCookies([{ name: 'dlway_refresh', value: 'local-ui-test', domain: 'localhost', path: '/' }]);
-// The test reads back what a copy put on the clipboard.
-await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(process.env.RESEARCH_TEST_URL ?? 'http://localhost:3000').origin });
-const page = await context.newPage();
-await page.addInitScript(() => { window.showDirectoryPicker = async () => { throw new DOMException('Test uses browser storage', 'AbortError'); }; });
-await page.route('**/api/auth/**', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ user: { id: 'local-ui-test', email: 'test@example.invalid', name: 'Local Test' }, authenticated: true, accessToken: 'test.' + Buffer.from(JSON.stringify({ sub: 'local-ui-test', email: 'test@example.invalid', name: 'Local Test', plan: 'free', exp: Math.floor(Date.now() / 1000) + 900 })).toString('base64url') + '.mock', expiresAt: Date.now() + 900000 }) }));
-await page.route('**/api/user/me', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'local-ui-test', name: 'Local Test', email: 'test@example.invalid', plan: 'free' }) }));
-const failures = [];
-page.on('pageerror', error => failures.push(error.message));
-page.on('console', message => { if (message.type() === 'error') console.log('Browser console: ' + message.text().slice(0, 300)); });
-
-const shot = name => page.screenshot({ path: `.research-validation/model-builder-${name}.png` });
-const expectThat = (condition, message) => { if (!condition) throw new Error(message); };
+// Signed in, with the clipboard: the test reads back what a copy put on it.
+const smoke = await openSmoke({ prefix: 'model-builder', signedIn: true, clipboard: true });
+const { page, shot, expectThat } = smoke;
 const layer = title => page.locator('.react-flow__node', { hasText: title });
 const dockTab = name => page.getByRole('tablist', { name: 'Dock' }).getByRole('tab', { name });
 const dock = () => page.getByRole('tabpanel', { name: /^(Run|Resources|Problems|Code)$/ });
@@ -81,9 +69,7 @@ const toolIsOn = async name => (await page.getByRole('button', { name, exact: tr
  *  (which creates projects) has not been loaded: the request has to reach it all the same, and the
  *  Studio has to land in the new project. The sidebar's views unlock when a project is open. */
 async function newEmptyProject() {
-  await page.getByRole('button', { name: 'New Project', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button').filter({ hasText: /empty|blank/i }).first().click();
-  await page.getByRole('button', { name: 'Model Builder', exact: true }).waitFor({ timeout: 60000 });
+  await smoke.newEmptyProject();
   await page.waitForURL(/\/studio\/explorer/, { timeout: 15000 });
 }
 
@@ -92,8 +78,8 @@ async function trainAnyway() {
   await dialog().getByRole('button', { name: 'Train anyway', exact: true }).click();
 }
 
-try {
-  await page.goto(process.env.RESEARCH_TEST_URL ?? 'http://localhost:3000/studio/projects');
+await smoke.run(async () => {
+  await smoke.goto();
   await newEmptyProject();
   await page.getByRole('button', { name: 'Model Builder', exact: true }).click();
   await page.getByRole('heading', { name: 'Model Builder', exact: true }).waitFor({ timeout: 30000 });
@@ -212,7 +198,7 @@ try {
   const firstRun = await dock().innerText();
   expectThat(/Epoch 10/.test(firstRun), 'The run output should show all ten epochs.');
   expectThat(await dock().getByRole('region', { name: 'Loss' }).locator('svg path').count() > 0, 'The loss curve should be drawn from the run.');
-  await page.getByText(/^run complete/).waitFor();
+  await page.getByText(/run complete · \d+ s/).locator('visible=true').first().waitFor();
   await shot('run');
 
   // ── A long run can be stopped ───────────────────────────────────────────
@@ -225,7 +211,7 @@ try {
   await page.getByRole('button', { name: 'Stop', exact: true }).first().click();
   await dock().getByRole('log').getByText(/Stopped by user/).first().waitFor({ timeout: 20000 });
   await page.getByRole('button', { name: 'Train', exact: true }).first().waitFor();
-  await page.getByText(/^stopped/).waitFor();
+  await page.getByText(/^stopped · \d+ s/).locator('visible=true').first().waitFor();
   await page.getByRole('button', { name: 'Training', exact: true }).click();
   await dialog().getByLabel('Epochs', { exact: true }).fill('12');
   await dialog().getByRole('button', { name: 'Done', exact: true }).click();
@@ -305,10 +291,6 @@ try {
   await page.getByText('generated_model.js').first().waitFor({ timeout: 30000 });
 
   console.log('Model Builder template → box selection → copy and paste → hand tool → edit → quick add → undo → JSON → generate → reload → train with the editor never mounted → stop → dataset choice → validation repair → train on data → durable reload passed.');
-  console.log('Page errors: ' + JSON.stringify(failures));
-  if (failures.length) throw new Error(failures.join('\n'));
-} catch (error) {
-  console.log((await page.locator('body').innerText()).slice(-5000));
-  await shot('failure');
-  throw error;
-} finally { await browser.close(); }
+  console.log('Page errors: ' + JSON.stringify(smoke.failures));
+  if (smoke.failures.length) throw new Error(smoke.failures.join('\n'));
+}, { dumpPage: true });

@@ -10,15 +10,21 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { FunctionSquare, Trash2 } from "lucide-react";
 import { FormulaEditor } from "@/components/studio/formula/FormulaEditor";
 import type { CalculatedField, Field } from "./types";
-import { inferResultType } from "./calculatedFields";
+import { inferResultType, isMeasureExpression, parseExpression } from "./calculatedFields";
+import { QUICK_MEASURES, isDatasetMeasureFieldId } from "@/lib/formula/datasetMeasures";
+
+/** Where a measure is kept. */
+export type MeasureScope = "dashboard" | "dataset";
 
 interface CalculatedFieldEditorProps {
   trigger: React.ReactNode;
   existing?: CalculatedField;
   availableFields: Field[];
   sampleRows: Record<string, unknown>[];
-  onSave: (name: string, expression: string, resultType: "measure" | "dimension") => void;
+  onSave: (name: string, expression: string, resultType: "measure" | "dimension", scope: MeasureScope) => void;
   onDelete?: () => void;
+  /** Whether a measure can be kept on the dataset, for every dashboard that uses it. */
+  canSaveOnDataset?: boolean;
 }
 
 export function CalculatedFieldEditor({
@@ -28,6 +34,7 @@ export function CalculatedFieldEditor({
   sampleRows,
   onSave,
   onDelete,
+  canSaveOnDataset = false,
 }: CalculatedFieldEditorProps) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(existing?.name ?? "");
@@ -36,8 +43,24 @@ export function CalculatedFieldEditor({
     existing?.resultType ?? null,
   );
 
+  // A measure that already lives on the dataset stays there; a new one is kept in this dashboard unless the person chooses the dataset.
+  const savedOnDataset = !!existing && isDatasetMeasureFieldId(existing.id);
+  const [scope, setScope] = useState<MeasureScope>(savedOnDataset ? "dataset" : "dashboard");
+  const [quickPick, setQuickPick] = useState("");
+  const [quickFields, setQuickFields] = useState<string[]>([]);
+
   const fieldColumns = useMemo(() => availableFields.map((f) => ({ name: f.name, type: f.type })), [availableFields]);
   const validation = expression.trim() ? inferResultType(expression, sampleRows) : null;
+  // A formula built from whole-column functions is a measure: worked out for each bar, slice or card. One that reads each row is a column.
+  const measureNames = useMemo(() => new Set(availableFields.filter((f) => f.formulaMeasure).map((f) => f.name)), [availableFields]);
+  const kind = useMemo<"measure" | "column" | null>(() => {
+    if (!expression.trim()) return null;
+    try {
+      return isMeasureExpression(parseExpression(expression), measureNames) ? "measure" : "column";
+    } catch {
+      return null;
+    }
+  }, [expression, measureNames]);
   const resultType = resultTypeOverride ?? (validation?.ok ? validation.resultType : "measure");
   const canSave = name.trim().length > 0 && expression.trim().length > 0 && (!validation || validation.ok);
 
@@ -45,7 +68,26 @@ export function CalculatedFieldEditor({
     setExpression((prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}[${fieldName}]`);
   };
 
+  const quick = QUICK_MEASURES.find((q) => q.id === quickPick);
+  const numberFields = availableFields.filter((f) => f.type === "measure" && !f.formulaMeasure && !f.calc).map((f) => f.name);
+  const anyFields = availableFields.filter((f) => !f.formulaMeasure && !f.calc).map((f) => f.name);
+  const fieldsFor = (need: "number" | "any" | "text"): string[] => (need === "number" ? numberFields : anyFields);
+  const chooseQuick = (id: string) => {
+    setQuickPick(id);
+    const q = QUICK_MEASURES.find((m) => m.id === id);
+    setQuickFields(q ? q.needs.map((need, i) => fieldsFor(need).find((n) => !(i > 0 && n === fieldsFor(need)[0])) ?? "") : []);
+  };
+  const applyQuick = (fields: string[]) => {
+    if (!quick || fields.some((f) => !f)) return;
+    const built = quick.build(fields);
+    setExpression(built.expression);
+    if (!name.trim()) setName(built.name);
+    setResultTypeOverride("measure");
+  };
+
   const reset = () => {
+    setScope(savedOnDataset ? "dataset" : "dashboard");
+    setQuickPick("");
     setName(existing?.name ?? "");
     setExpression(existing?.expression ?? "");
     setResultTypeOverride(existing?.resultType ?? null);
@@ -92,6 +134,54 @@ export function CalculatedFieldEditor({
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
+        {!existing && (
+          <div className="space-y-1">
+            <select
+              className="h-7 w-full rounded-md border border-input bg-background px-2 text-xs"
+              value={quickPick}
+              onChange={(e) => chooseQuick(e.target.value)}
+              aria-label="Start from a quick measure"
+            >
+              <option value="">Start from a quick measure…</option>
+              {QUICK_MEASURES.map((q) => (
+                <option key={q.id} value={q.id}>
+                  {q.label}
+                </option>
+              ))}
+            </select>
+            {quick && (
+              <div className="space-y-1">
+                <p className="text-[10px] leading-snug text-muted-foreground">{quick.summary}</p>
+                {quick.needs.map((need, i) => (
+                  <select
+                    key={i}
+                    className="h-6 w-full rounded-md border border-input bg-background px-2 text-[11px]"
+                    value={quickFields[i] ?? ""}
+                    onChange={(e) => {
+                      const next = [...quickFields];
+                      next[i] = e.target.value;
+                      setQuickFields(next);
+                      applyQuick(next);
+                    }}
+                    aria-label={`Field ${i + 1}`}
+                  >
+                    <option value="">Choose a field…</option>
+                    {fieldsFor(need).map((n) => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
+                    ))}
+                  </select>
+                ))}
+                {quick.needs.length === 0 && (
+                  <button className="text-[10px] text-primary hover:underline" onClick={() => applyQuick([])}>
+                    Use it
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
         <FormulaEditor
           value={expression}
           onChange={setExpression}
@@ -100,6 +190,29 @@ export function CalculatedFieldEditor({
           placeholder={'e.g. [Sales] - [Discount]\nor IF [Sales] > 5000 THEN "Outlier" ELSE "Normal" END'}
           rows={4}
         />
+        {kind && validation?.ok && (
+          <p className="text-[10px] leading-snug text-muted-foreground">
+            {kind === "measure"
+              ? "A measure: it is worked out for each bar, slice or card, so a rate stays a rate. Charts do not sum it again."
+              : "A calculated column: one value per row, which a chart then sums or averages with the function you pick."}
+          </p>
+        )}
+        {kind === "measure" && canSaveOnDataset && (
+          <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+            <span>Keep it:</span>
+            {(["dashboard", "dataset"] as const).map((s) => (
+              <button
+                key={s}
+                disabled={savedOnDataset && s === "dashboard"}
+                className={`px-1.5 py-0.5 rounded border transition-colors disabled:opacity-40 ${scope === s ? "bg-primary/15 border-primary/40 text-primary" : "border-studio-border"}`}
+                onClick={() => setScope(s)}
+                title={s === "dataset" ? "Every dashboard that uses this dataset sees it, and it is listed in Transform" : "Only this dashboard has it"}
+              >
+                {s === "dashboard" ? "in this dashboard" : "on the dataset"}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
           <span>Result:</span>
           {(["measure", "dimension"] as const).map((rt) => (
@@ -137,7 +250,7 @@ export function CalculatedFieldEditor({
           className="h-7 w-full text-xs"
           disabled={!canSave}
           onClick={() => {
-            onSave(name.trim(), expression.trim(), resultType);
+            onSave(name.trim(), expression.trim(), resultType, kind === "measure" && canSaveOnDataset ? scope : savedOnDataset ? "dataset" : "dashboard");
             setOpen(false);
           }}
         >

@@ -15,6 +15,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyAccessToken } from "@/app/api/auth/_lib";
 import { logger } from "@/lib/logger";
+import { captureServerEvent } from "@/lib/posthog-events";
 
 // Stripe is loaded dynamically so builds don't fail when the key is missing
 async function getStripe() {
@@ -89,6 +90,12 @@ export async function POST(req: NextRequest) {
       },
       "Checkout session created",
     );
+
+    await captureServerEvent({
+      distinctId: decoded.sub,
+      event: "checkout_started",
+      properties: { plan_type: planType },
+    });
 
     return NextResponse.json({ url: session.url });
   } catch (err) {

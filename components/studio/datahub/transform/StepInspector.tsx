@@ -6,11 +6,17 @@ import { inferSchema } from "@/lib/ml/preprocessing/schemaInference";
 import type { DataFrame, PipelineStep, RecipeParameter } from "@/lib/ml/preprocessing/types";
 import { SchemaProvider, type SchemaContextValue } from "@/components/studio/schema/SchemaContext";
 import { ParamsForm } from "@/components/studio/PrepFlowPanel/ParamsForm";
+import { TRANSFORM_WINDOW_FORMS } from "@/components/studio/PrepFlowPanel/canvas/nodeForms/registry";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { loadDatasetSource } from "@/lib/dataHub/transform/loadDatasetSource";
-import { getSecondaryDatasetId } from "@/lib/dataHub/transform/useTransformSession";
+import { getSecondaryDatasetId, SECOND_TABLE_PREVIEW_ROWS } from "@/lib/dataHub/transform/useTransformSession";
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
 import { FieldLabel, Panel, hubSelectClass } from "../ui/hub";
+
+/** The first `count` rows of a table. */
+function headRows(df: DataFrame, count: number): DataFrame {
+  return df.rowCount <= count ? df : { ...df, rowCount: count, columns: df.columns.map((c) => ({ ...c, values: c.values.slice(0, count) })) };
+}
 
 function dataFrameToSchema(df: DataFrame | null): ReturnType<typeof inferSchema> | null {
   if (!df) return null;
@@ -26,6 +32,7 @@ function dataFrameToSchema(df: DataFrame | null): ReturnType<typeof inferSchema>
 export function StepInspector({
   step,
   previewDf,
+  stepOutputDf,
   onParamsChange,
   projectId,
   engine,
@@ -41,6 +48,8 @@ export function StepInspector({
   /** Parameter problems for this step (unknown name, missing value). */
   parameterIssues?: string[];
   previewDf: DataFrame | null;
+  /** What the step produces from `previewDf`, for the forms that show an estimate of their own effect. Null while it is being worked out. */
+  stepOutputDf?: DataFrame | null;
   onParamsChange: (stepId: string, params: Record<string, unknown>) => void;
   /** Only needed for multiInput steps (join/union), to load the secondary dataset's schema. */
   projectId?: string;
@@ -52,29 +61,37 @@ export function StepInspector({
   const schema = useMemo(() => dataFrameToSchema(previewDf), [previewDf]);
   const transform = step ? getTransform(step.transformId) : null;
   const isMultiInput = !!transform?.multiInput;
+  const BespokeForm = step ? TRANSFORM_WINDOW_FORMS[step.transformId] : undefined;
   const secondaryDatasetId = step ? getSecondaryDatasetId(step) : undefined;
 
   const datasetOrder = useDatasetStore((s) => s.datasetOrder);
   const datasets = useDatasetStore((s) => s.datasets);
 
-  const [loadedRightSchema, setLoadedRightSchema] = useState<{ datasetId: string; df: DataFrame } | null>(null);
+  // The second table of a join or append: as much of it as the forms need to say how the two meet (how many rows find a partner, which columns match), and its true size.
+  const [loadedRight, setLoadedRight] = useState<{ datasetId: string; df: DataFrame; total: number } | null>(null);
   useEffect(() => {
     if (!isMultiInput || !secondaryDatasetId || !engine || !projectId) return;
     let cancelled = false;
-    loadDatasetSource(projectId, secondaryDatasetId, engine, sampleRows ?? 200)
-      .then((source) => {
-        if (!cancelled && source) setLoadedRightSchema({ datasetId: secondaryDatasetId, df: source.sampleDf });
-      })
-      .catch(() => {});
+    (async () => {
+      const source = await loadDatasetSource(projectId, secondaryDatasetId, engine, Math.max(sampleRows ?? 200, SECOND_TABLE_PREVIEW_ROWS));
+      if (!source || cancelled) return;
+      let total = source.sampleDf.rowCount;
+      if (total >= Math.max(sampleRows ?? 200, SECOND_TABLE_PREVIEW_ROWS)) {
+        const counted = await engine.query(`SELECT count(*) FROM ${source.tableSql}`).catch(() => null);
+        const value = Number(counted?.rows[0]?.[0]);
+        if (Number.isFinite(value) && value >= total) total = value;
+      }
+      if (!cancelled) setLoadedRight({ datasetId: secondaryDatasetId, df: source.sampleDf, total });
+    })().catch(() => {});
     return () => {
       cancelled = true;
     };
   }, [isMultiInput, secondaryDatasetId, engine, projectId, sampleRows]);
 
-  const rightSchema = useMemo(
-    () => (loadedRightSchema && loadedRightSchema.datasetId === secondaryDatasetId ? dataFrameToSchema(loadedRightSchema.df) : null),
-    [loadedRightSchema, secondaryDatasetId],
-  );
+  const right = loadedRight && loadedRight.datasetId === secondaryDatasetId ? loadedRight : null;
+  // The column pickers need only the shape of the table, not 100,000 rows of it.
+  const rightSchema = useMemo(() => (right ? dataFrameToSchema(headRows(right.df, 2000)) : null), [right]);
+  const secondaryName = secondaryDatasetId ? (datasets[secondaryDatasetId]?.name ?? secondaryDatasetId) : null;
   const previewRows = useMemo(() => {
     if (!previewDf) return undefined;
     return Array.from({ length: Math.min(3, previewDf.rowCount) }, (_, i) => Object.fromEntries(previewDf.columns.map((c) => [c.name, c.values[i] ?? null])));
@@ -118,13 +135,23 @@ export function StepInspector({
         </div>
       )}
       <SchemaProvider value={value}>
-        <ParamsForm
-          step={step}
-          transform={transform}
-          onParamsChange={(params) => onParamsChange(step.id, params)}
-          parameters={parameters ?? []}
-          parameterValues={parameterValues}
-        />
+        {BespokeForm ? (
+          <BespokeForm
+            draftParams={step.params}
+            onChange={(params) => onParamsChange(step.id, params)}
+            inputDfs={previewDf ? (isMultiInput && right ? [previewDf, right.df] : [previewDf]) : []}
+            previewDf={stepOutputDf ?? null}
+            {...(isMultiInput ? { inputLabels: ["the table so far", secondaryName ?? "choose one above"], inputTotals: [undefined, right?.total] } : {})}
+          />
+        ) : (
+          <ParamsForm
+            step={step}
+            transform={transform}
+            onParamsChange={(params) => onParamsChange(step.id, params)}
+            parameters={parameters ?? []}
+            parameterValues={parameterValues}
+          />
+        )}
       </SchemaProvider>
     </Panel>
   );

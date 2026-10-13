@@ -99,8 +99,8 @@ export function ScriptGenPanel({ script, requirementsTxt, datasetCsv, datasetFil
       </pre>
       <p className="text-[11px] text-muted-foreground">
         {remoteConfig
-          ? `${remoteStatus === "ready" ? "Remote compute is ready." : "A remote runtime is attached but not ready."} Add the bundle to the project to install its requirements and look at it there. A kernel's output stream is cut off after a few minutes, so a real fine-tune is better run as its own job (Colab, Kaggle or a GPU machine) than through the editor.`
-          : <>Run this on Colab, a local GPU, or any cloud notebook: <code>pip install -r requirements.txt &amp;&amp; python finetune.py</code>. DLWAY does not run it.</>}
+          ? `${remoteStatus === "ready" ? "Remote compute is ready." : "A remote runtime is attached but not ready."} To have DLWAY run this script there as a job of its own, and bring the adapter back into the project, use "Run it on a kernel" above. This bundle is the same script for running it yourself.`
+          : <>Run this on Colab, a local GPU, or any cloud notebook: <code>pip install -r requirements.txt &amp;&amp; python finetune.py</code>. Or attach a Jupyter or Kaggle kernel and DLWAY runs it for you (&quot;Run it on a kernel&quot;, above).</>}
       </p>
     </div>
   );

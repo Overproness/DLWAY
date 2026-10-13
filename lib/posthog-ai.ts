@@ -23,6 +23,10 @@ export interface AIGenerationCapture {
   baseUrl?: string;
   requestUrl?: string;
   stopReason?: string | null;
+  maxTokens?: number;
+  tools?: unknown;
+  isError?: boolean;
+  error?: string;
 }
 
 function getClient(): PostHog | null {
@@ -61,6 +65,10 @@ export async function captureAIGeneration(capture: AIGenerationCapture): Promise
       $ai_base_url: capture.baseUrl,
       $ai_request_url: capture.requestUrl,
       $ai_stop_reason: capture.stopReason ?? undefined,
+      $ai_max_tokens: capture.maxTokens,
+      $ai_tools: capture.tools,
+      $ai_is_error: capture.isError,
+      $ai_error: capture.error,
     },
   });
   await client.flush();

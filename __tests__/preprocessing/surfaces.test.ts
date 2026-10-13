@@ -20,9 +20,9 @@ describe("transform surface split", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it("is exactly 29 transforms", () => {
-    expect(DATA_HUB_TRANSFORMS).toHaveLength(29);
-    expect(DATA_HUB_TRANSFORM_IDS.size).toBe(29);
+  it("is exactly 50 transforms: the 30 first tools, the 18 wrangling tools added after them, and Remove errors and Replace errors", () => {
+    expect(DATA_HUB_TRANSFORMS).toHaveLength(50);
+    expect(DATA_HUB_TRANSFORM_IDS.size).toBe(50);
   });
 
   it("getTransformsForSurface('dataHub') returns exactly the allowlist", () => {
@@ -30,9 +30,12 @@ describe("transform surface split", () => {
     expect(ids).toEqual([...DATA_HUB_TRANSFORM_IDS].sort());
   });
 
-  it("PrepFlow's surface still contains every transform (nothing removed by default)", () => {
+  it("PrepFlow's surface still contains every transform (nothing removed by default), except the ones hidden on purpose", () => {
     const prepflowIds = new Set(getTransformsForSurface("prepflow").map((t) => t.id));
-    const allIds = getAllTransforms().map((t) => t.id);
+    // Hidden from every palette: Data Hub assigns train / validation / test, so PrepFlow no longer offers its own split.
+    const hiddenOnPurpose = new Set(["split-dataset", "row-split"]);
+    const allIds = getAllTransforms().map((t) => t.id).filter((id) => !hiddenOnPurpose.has(id));
+    for (const id of hiddenOnPurpose) expect(prepflowIds.has(id), `${id} is hidden from PrepFlow's palette`).toBe(false);
     for (const id of allIds) {
       expect(prepflowIds.has(id), `expected ${id} to remain visible on prepflow`).toBe(true);
     }
@@ -61,17 +64,18 @@ describe("transform surface split", () => {
     expect(Object.keys(ribbon).sort()).toEqual(["column", "combine", "quality", "reduce", "row"].sort());
 
     const total = Object.values(ribbon).reduce((n, list) => n + list.length, 0);
-    expect(total).toBe(29);
+    expect(total).toBe(50);
 
     expect(ribbon.column.map((t) => t.id)).toEqual([
       "rename-column", "cast-type", "column-select", "reorder-columns", "split-column",
       "merge-columns", "format-column", "trim-whitespace", "normalize-case",
-      "sanitize-column-names", "derive-column", "hash-column",
+      "sanitize-column-names", "derive-column", "hash-column", "bin",
+      "conditional-column", "index-column", "duplicate-column", "extract-date-parts", "date-difference", "rank-column", "running-total", "percent-of-total",
     ]);
     expect(ribbon.row.map((t) => t.id)).toEqual([
-      "filter-rows", "sort-rows", "deduplicate-rows", "drop-missing-rows", "drop-empty-records",
+      "filter-rows", "sort-rows", "deduplicate-rows", "drop-missing-rows", "drop-empty-records", "keep-rows", "keep-duplicates", "reverse-rows", "remove-errors",
     ]);
-    expect(ribbon.combine.map((t) => t.id)).toEqual(["join", "union", "promote-header", "melt", "pivot"]);
+    expect(ribbon.combine.map((t) => t.id)).toEqual(["join", "union", "promote-header", "melt", "pivot", "transpose", "demote-header"]);
     expect(ribbon.quality.map((t) => t.id)).toEqual(["assert-not-null", "assert-range", "assert-unique"]);
   });
 

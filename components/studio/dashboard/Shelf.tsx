@@ -2,8 +2,10 @@ import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { X, Zap } from "lucide-react";
+import type { ColumnFormatSpec } from "@/lib/ml/preprocessing/columnFormat";
 import type { AggFn, DashboardParameter, Field, ShelfRole } from "./types";
-import { AGG_LABELS, AGG_OPTIONS } from "./aggFns";
+import { ValueFormatEditor } from "./ValueFormatEditor";
+import { AGG_LABELS, aggName, aggOptionsFor, defaultAggFor, ROWS_FIELD_ID } from "./aggFns";
 
 /** Small lightning-bolt affordance that lets a field pill bind to a list-kind parameter,
  *  so its underlying column can be swapped at view time (Tableau's "use as parameter"). */
@@ -77,6 +79,8 @@ interface ShelfProps {
   onDrop: (field: Field, originShelf?: ShelfRole) => void;
   onRemove: (fieldId: string) => void;
   onChangeAgg?: (fieldId: string, agg: AggFn) => void;
+  /** Sets how a value field's numbers are written; undefined puts the chart's automatic format back. */
+  onChangeFormat?: (fieldId: string, format: ColumnFormatSpec | undefined) => void;
   acceptType?: "dimension" | "measure" | "any";
   /** List-kind parameters available for binding — omit/empty to hide the bind affordance entirely. */
   parameters?: DashboardParameter[];
@@ -94,6 +98,7 @@ function AggBadge({
   shelfRole,
   onRemove,
   onChangeAgg,
+  onChangeFormat,
   parameters,
   onChangeParam,
 }: {
@@ -101,13 +106,20 @@ function AggBadge({
   shelfRole: ShelfRole;
   onRemove: (id: string) => void;
   onChangeAgg?: (id: string, agg: AggFn) => void;
+  onChangeFormat?: (id: string, format: ColumnFormatSpec | undefined) => void;
   parameters?: DashboardParameter[];
   onChangeParam?: (fieldId: string, paramId: string | undefined) => void;
 }) {
   const [open, setOpen] = useState(false);
   const agg = field.agg ?? "sum";
   const boundParam = parameters?.find((p) => p.id === field.paramId);
-  const label = boundParam ? boundParam.name : `${AGG_LABELS[agg]}(${field.name})`;
+  // "Number of rows" and a formula measure have no function to pick (the row count is a count, a measure is worked out per bar) and read as
+  // just their name.
+  const isRows = field.id === ROWS_FIELD_ID || !!field.formulaMeasure;
+  const label = boundParam ? boundParam.name : isRows ? field.name : field.booleanWords ? `${aggName(agg, field)} (${field.name})` : `${AGG_LABELS[agg]}(${field.name})`;
+  const canPickAgg = !!onChangeAgg && !isRows;
+  const hasMenu = canPickAgg || !!onChangeFormat;
+  const formatted = !!field.format;
 
   const badge = (
     <Badge
@@ -115,9 +127,10 @@ function AggBadge({
       draggable
       onDragStart={(e) => dragFieldOut(e, field, shelfRole)}
       className={`text-[10px] h-5 gap-1 cursor-grab active:cursor-grabbing bg-primary/10 border-primary/30 text-primary max-w-[10rem]`}
-      onClick={() => onChangeAgg && setOpen(true)}
+      onClick={() => hasMenu && setOpen(true)}
     >
-      <span className="truncate min-w-0" title={label}>{label}</span>
+      <span className="truncate min-w-0" title={formatted ? `${label}, number format set` : label}>{label}</span>
+      {formatted && <span aria-label="Number format set" className="shrink-0 text-[9px] font-semibold leading-none">#</span>}
       {parameters && onChangeParam && (
         <ParamBindButton field={field} parameters={parameters} onChangeParam={onChangeParam} />
       )}
@@ -131,26 +144,33 @@ function AggBadge({
     </Badge>
   );
 
-  if (!onChangeAgg) return badge;
+  if (!hasMenu) return badge;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>{badge}</PopoverTrigger>
-      <PopoverContent className="w-32 p-1" align="start">
-        {AGG_OPTIONS.map((opt) => (
-          <button
-            key={opt}
-            className={`w-full text-left px-2 py-1 text-[10px] rounded hover:bg-muted/50 transition-colors ${
-              agg === opt ? "text-primary font-semibold" : ""
-            }`}
-            onClick={() => {
-              onChangeAgg(field.id, opt);
-              setOpen(false);
-            }}
-          >
-            {AGG_LABELS[opt]}
-          </button>
-        ))}
+      <PopoverContent className={onChangeFormat ? "w-64 p-1" : "w-40 p-1"} align="start">
+        {canPickAgg &&
+          aggOptionsFor(field).map((opt) => (
+            <button
+              key={opt}
+              className={`w-full text-left px-2 py-1 text-[10px] rounded hover:bg-muted/50 transition-colors ${
+                agg === opt ? "text-primary font-semibold" : ""
+              }`}
+              onClick={() => {
+                onChangeAgg!(field.id, opt);
+                setOpen(false);
+              }}
+            >
+              {aggName(opt, field)}
+            </button>
+          ))}
+        {onChangeFormat && (
+          <div className={canPickAgg ? "mt-1 border-t border-border/60 px-2 pb-2 pt-2" : "px-2 pb-2 pt-1"}>
+            <p className="mb-1.5 text-[10px] font-semibold uppercase text-muted-foreground">Number format</p>
+            <ValueFormatEditor value={field.format} onChange={(next) => onChangeFormat(field.id, next)} />
+          </div>
+        )}
       </PopoverContent>
     </Popover>
   );
@@ -163,6 +183,7 @@ export function Shelf({
   onDrop,
   onRemove,
   onChangeAgg,
+  onChangeFormat,
   acceptType = "any",
   parameters,
   onChangeParam,
@@ -188,6 +209,10 @@ export function Shelf({
           const originShelf = (e.dataTransfer.getData(ORIGIN_SHELF_MIME) || undefined) as ShelfRole | undefined;
           if (acceptType === "any" || field.type === acceptType) {
             onDrop(field, originShelf);
+          } else if (acceptType === "measure" && field.type === "dimension") {
+            // Any field can be a value, as in Power BI: a text, date or true/false field is COUNTED (Count of customerID, Count of Churn), and
+            // can be switched to Count (distinct) from its badge.
+            onDrop({ ...field, type: "measure", agg: defaultAggFor(field) }, originShelf);
           }
         } catch {}
       }}
@@ -202,6 +227,7 @@ export function Shelf({
               shelfRole={shelfRole}
               onRemove={onRemove}
               onChangeAgg={onChangeAgg}
+              onChangeFormat={onChangeFormat}
               parameters={parameters}
               onChangeParam={onChangeParam}
             />
@@ -228,7 +254,7 @@ export function Shelf({
         )}
         {fields.length === 0 && (
           <span className="text-[10px] text-muted-foreground/40 italic">
-            Drop {acceptType === "any" ? "fields" : `${acceptType}s`} here
+            {acceptType === "any" ? "Drop fields here" : acceptType === "measure" ? "Drop a measure here, or any field to count" : `Drop ${acceptType}s here`}
           </span>
         )}
       </div>

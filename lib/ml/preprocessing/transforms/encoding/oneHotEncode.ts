@@ -16,9 +16,10 @@ const oneHotEncode: Transform<Params, State> = {
   description: "Convert categorical columns into binary dummy arrays. Essential for neural networks and linear models.",
   workerRequired: false,
   trainingOnly: false,
+  fitsOnTrainRows: true,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Columns (empty = all string)", default: [], columnRole: "input", acceptedColumnTypes: ["string"] },
+      columns: { type: "multiselect", label: "Columns (empty = all text and true/false columns)", default: [], columnRole: "input", acceptedColumnTypes: ["string", "boolean"] },
       handleUnknown: { type: "select", label: "Unknown categories", enum: ["ignore", "error", "all-zeros"], default: "all-zeros" },
       dropFirst: { type: "boolean", label: "Drop first category (avoid multicollinearity)", default: false },
     },

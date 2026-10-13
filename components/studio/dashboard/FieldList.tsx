@@ -5,6 +5,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import type { CalculatedField, Field } from "./types";
 import { calculatedFieldColumnId } from "./calculatedFields";
 import { CalculatedFieldEditor } from "./CalculatedFieldEditor";
+import { BinFieldButton } from "./BinFieldButton";
+import { ROWS_FIELD_ID } from "./aggFns";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { quickMeasuresForField } from "@/lib/formula/datasetMeasures";
 
 interface FieldListProps {
   dimensions: Field[];
@@ -13,8 +17,12 @@ interface FieldListProps {
   onToggleType?: (field: Field) => void;
   calculatedFields?: CalculatedField[];
   sampleRows?: Record<string, unknown>[];
-  onSaveCalculatedField?: (existing: CalculatedField | undefined, name: string, expression: string, resultType: "measure" | "dimension") => void;
+  onSaveCalculatedField?: (existing: CalculatedField | undefined, name: string, expression: string, resultType: "measure" | "dimension", scope?: "dashboard" | "dataset") => void;
+  /** Measures can be kept on the dataset, for every dashboard. */
+  canSaveOnDataset?: boolean;
   onDeleteCalculatedField?: (id: string) => void;
+  /** Keeps a bin on the dataset (every dashboard and Profile see it). Returns false when it cannot (the name is taken), and the bin is then made on this dashboard only. */
+  onSaveBinField?: (field: Field, name: string, definition: { size: number; start: number | null; style: "auto" | "range" | "to" | "start" }) => boolean;
 }
 
 export function FieldList({
@@ -25,16 +33,19 @@ export function FieldList({
   calculatedFields = [],
   sampleRows = [],
   onSaveCalculatedField,
+  canSaveOnDataset,
   onDeleteCalculatedField,
+  onSaveBinField,
 }: FieldListProps) {
   const canCreateCalc = !!onSaveCalculatedField;
-  const allFields = [...dimensions, ...measures];
+  // "Number of rows" is the dashboard's own count, not a column a formula can read.
+  const allFields = [...dimensions, ...measures].filter((f) => f.id !== ROWS_FIELD_ID);
   const findCalc = (field: Field): CalculatedField | undefined =>
     field.calc ? calculatedFields.find((cf) => calculatedFieldColumnId(cf.id) === field.id) : undefined;
 
   const renderField = (field: Field) => {
     const calc = findCalc(field);
-    const row = (
+    const rawRow = (
       <div
         key={field.id}
         draggable
@@ -52,7 +63,10 @@ export function FieldList({
           <div className={`h-2 w-2 rounded-sm shrink-0 ${field.type === "dimension" ? "bg-accent" : "bg-primary"}`} />
         )}
         <span className="truncate flex-1">{field.name}</span>
-        {onToggleType && !calc && (
+        {onSaveCalculatedField && !calc && field.type === "measure" && field.id !== ROWS_FIELD_ID && (
+          <BinFieldButton field={field} sampleRows={sampleRows} onCreate={(name, expression, definition) => { if (!onSaveBinField?.(field, name, definition)) onSaveCalculatedField(undefined, name, expression, "dimension"); }} />
+        )}
+        {onToggleType && !calc && field.id !== ROWS_FIELD_ID && (
           <Tooltip>
             <TooltipTrigger asChild>
               <button
@@ -73,6 +87,29 @@ export function FieldList({
       </div>
     );
 
+    // Right-click a field: New quick measure, written for you (percent of total, running total, difference from the previous row, rank, average per category).
+    const quick = !calc && field.id !== ROWS_FIELD_ID && onSaveCalculatedField ? quickMeasuresForField(field) : [];
+    const row =
+      quick.length > 0 ? (
+        <ContextMenu key={field.id}>
+          <ContextMenuTrigger asChild>{rawRow}</ContextMenuTrigger>
+          <ContextMenuContent className="w-52">
+            <ContextMenuSub>
+              <ContextMenuSubTrigger className="text-xs">New quick measure</ContextMenuSubTrigger>
+              <ContextMenuSubContent className="w-56">
+                {quick.map((q) => (
+                  <ContextMenuItem key={q.id} className="text-xs" onSelect={() => onSaveCalculatedField!(undefined, q.name, q.expression, "measure", q.shape === "measure" && canSaveOnDataset ? "dataset" : "dashboard")}>
+                    {q.label}
+                  </ContextMenuItem>
+                ))}
+              </ContextMenuSubContent>
+            </ContextMenuSub>
+          </ContextMenuContent>
+        </ContextMenu>
+      ) : (
+        rawRow
+      );
+
     if (!calc || !onSaveCalculatedField) return row;
 
     return (
@@ -82,8 +119,9 @@ export function FieldList({
         existing={calc}
         availableFields={allFields.filter((f) => f.id !== field.id)}
         sampleRows={sampleRows}
-        onSave={(name, expression, resultType) => onSaveCalculatedField(calc, name, expression, resultType)}
+        onSave={(name, expression, resultType, scope) => onSaveCalculatedField(calc, name, expression, resultType, scope)}
         onDelete={onDeleteCalculatedField ? () => onDeleteCalculatedField(calc.id) : undefined}
+        canSaveOnDataset={canSaveOnDataset}
       />
     );
   };
@@ -105,7 +143,8 @@ export function FieldList({
             }
             availableFields={allFields}
             sampleRows={sampleRows}
-            onSave={(name, expression, resultType) => onSaveCalculatedField(undefined, name, expression, resultType)}
+            onSave={(name, expression, resultType, scope) => onSaveCalculatedField(undefined, name, expression, resultType, scope)}
+            canSaveOnDataset={canSaveOnDataset}
           />
         )}
       </div>

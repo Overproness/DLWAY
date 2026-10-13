@@ -25,6 +25,7 @@ const zScore: Transform<Params, State> = {
   description: "Scale features to zero mean and unit variance. Essential for gradient-based learners.",
   workerRequired: false,
   trainingOnly: false,
+  fitsOnTrainRows: true,
   paramsSchema: {
     properties: {
       columns: { type: "multiselect", label: "Columns (empty = all numeric)", default: [], columnRole: "input", acceptedColumnTypes: ["float64", "int64"] },

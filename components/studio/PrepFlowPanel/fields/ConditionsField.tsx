@@ -20,7 +20,8 @@ const OPERATORS: { value: FilterOperator; label: string }[] = [
   { value: "ends_with", label: "ends with" },
   { value: "is_null", label: "is null" },
   { value: "is_not_null", label: "is not null" },
-  { value: "in_list", label: "in list (comma-separated)" },
+  { value: "in_list", label: "is one of (comma-separated)" },
+  { value: "not_in_list", label: "is none of (comma-separated)" },
   { value: "between", label: "between" },
 ];
 
@@ -58,9 +59,10 @@ export function ConditionsField({ value, onChange }: ConditionsFieldProps) {
           {!NO_VALUE_OPS.has(cond.operator) && (
             <Input
               className="h-8 flex-1 min-w-[100px] text-xs"
-              value={cond.value ?? ""}
-              onChange={(e) => update(i, { value: e.target.value })}
-              placeholder={cond.operator === "in_list" ? "a, b, c" : "value"}
+              // A value list picked from a column header is a real list: shown joined, and edited back into a list.
+              value={cond.values ? cond.values.join(", ") : (cond.value ?? "")}
+              onChange={(e) => update(i, cond.values ? { values: e.target.value.split(",").map((v) => v.trim()).filter(Boolean) } : { value: e.target.value })}
+              placeholder={cond.operator === "in_list" || cond.operator === "not_in_list" ? "a, b, c" : "value"}
             />
           )}
           {cond.operator === "between" && (

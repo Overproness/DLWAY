@@ -8,6 +8,8 @@
 // passes in-app-generated params.
 
 import { quoteIdent, quoteLiteral } from "../engine/sql";
+import { castSpecsOf } from "../../ml/preprocessing/castSpecs";
+import { booleanCastSql } from "./castSql";
 import type { Aggregation, FilterCondition, PipelineStep, SortKey, ValueMapping } from "../../ml/preprocessing/types";
 
 export interface FoldResult {
@@ -37,10 +39,13 @@ function foldRenameColumn(fromSql: string, step: PipelineStep): FoldResult | nul
 // Mirrors filterRows.ts's matchesCondition() exactly, including its numeric-aware eq/neq (compare
 // as numbers when BOTH sides parse as one, else fall back to string equality) and its
 // null/undefined -> "" coercion before the string comparison.
-function translateCondition(cond: FilterCondition): string | null {
+export function translateCondition(cond: FilterCondition, fromSql: string): string | null {
   const ident = quoteIdent(cond.column);
   const asText = `COALESCE(CAST(${ident} AS VARCHAR), '')`;
   const litText = quoteLiteral(cond.value ?? "");
+  // A cell as the number the conditions read it as (NaN, infinity and anything else that is not a number leave it out).
+  const asNumber = `TRY_CAST(CAST(${ident} AS VARCHAR) AS DOUBLE)`;
+  const finiteNumbers = `SELECT x FROM (SELECT ${asNumber} AS x FROM (${fromSql})) WHERE isfinite(x)`;
 
   switch (cond.operator) {
     case "eq":
@@ -61,17 +66,50 @@ function translateCondition(cond: FilterCondition): string | null {
       return `TRY_CAST(CAST(${ident} AS VARCHAR) AS DOUBLE) >= TRY_CAST(${litText} AS DOUBLE)`;
     case "lte":
       return `TRY_CAST(CAST(${ident} AS VARCHAR) AS DOUBLE) <= TRY_CAST(${litText} AS DOUBLE)`;
+    // contains / starts_with / ends_with, not LIKE: a % or _ typed into the value is the text it is, not a wildcard.
     case "contains":
-      return `LOWER(${asText}) LIKE '%' || LOWER(${litText}) || '%'`;
+      return `contains(LOWER(${asText}), LOWER(${litText}))`;
+    case "not_contains":
+      return `NOT contains(LOWER(${asText}), LOWER(${litText}))`;
     case "starts_with":
-      return `LOWER(${asText}) LIKE LOWER(${litText}) || '%'`;
+      return `starts_with(LOWER(${asText}), LOWER(${litText}))`;
     case "ends_with":
-      return `LOWER(${asText}) LIKE '%' || LOWER(${litText})`;
+      return `ends_with(LOWER(${asText}), LOWER(${litText}))`;
+    case "top_n":
+    case "bottom_n": {
+      // The n-th largest (smallest) number is the edge: every cell at or beyond it is kept, so ties are kept and a column with fewer than n numbers keeps them all.
+      const raw = (cond.value ?? "").trim();
+      const n = raw === "" ? Number.NaN : Math.floor(Number(raw));
+      if (!(n >= 1)) return "FALSE";
+      if (!Number.isSafeInteger(n)) return null;
+      const top = cond.operator === "top_n";
+      const edge = `(SELECT ${top ? "MIN" : "MAX"}(x) FROM (${finiteNumbers} ORDER BY x ${top ? "DESC" : "ASC"} LIMIT ${n}))`;
+      return `(isfinite(${asNumber}) AND ${asNumber} ${top ? ">=" : "<="} ${edge})`;
+    }
+    case "above_average":
+    case "below_average": {
+      // The same hair of margin as filterRows.ts's AVERAGE_TOLERANCE.
+      const above = cond.operator === "above_average";
+      const mean = `(SELECT AVG(x) ${above ? "+" : "-"} 1e-9 * GREATEST(1.0, ABS(AVG(x))) FROM (${finiteNumbers}))`;
+      return `(isfinite(${asNumber}) AND ${asNumber} ${above ? ">" : "<"} ${mean})`;
+    }
     case "is_null":
       return `(${ident} IS NULL OR CAST(${ident} AS VARCHAR) = '')`;
     case "is_not_null":
       return `NOT (${ident} IS NULL OR CAST(${ident} AS VARCHAR) = '')`;
-    case "in_list": {
+    case "in_list":
+    case "not_in_list": {
+      if (cond.values) {
+        // The same two ways of matching as filterRows.ts's inValueList: the text as written, or — in a number column — the same number.
+        const texts = cond.values.map((v) => quoteLiteral(v));
+        const numbers = cond.values.filter((v) => v.trim() !== "" && Number.isFinite(Number(v))).map((v) => String(Number(v)));
+        const byText = texts.length > 0 ? `CAST(${ident} AS VARCHAR) IN (${texts.join(", ")})` : "FALSE";
+        const byNumber = numbers.length > 0 ? `(typeof(${ident}) <> 'VARCHAR' AND TRY_CAST(${ident} AS DOUBLE) IN (${numbers.join(", ")}))` : "FALSE";
+        const matches = `(${byText} OR ${byNumber})`;
+        const blank = `(${ident} IS NULL OR CAST(${ident} AS VARCHAR) = '')`;
+        return cond.operator === "in_list" ? (cond.includeBlank ? `(${blank} OR COALESCE(${matches}, FALSE))` : `(NOT ${blank} AND COALESCE(${matches}, FALSE))`) : `(${blank} OR NOT COALESCE(${matches}, FALSE))`;
+      }
+      if (cond.operator === "not_in_list") return null;
       const items = (cond.value ?? "")
         .split(",")
         .map((s) => s.trim().toLowerCase())
@@ -92,14 +130,20 @@ function translateCondition(cond: FilterCondition): string | null {
   }
 }
 
+/** The WHERE of a Filter rows step from its conditions. Removing the rows that match keeps every row that does not: a condition that is unknown for a row (a missing value
+ *  compared with something) is not a match, as in the in-memory step. */
+export function filterWhere(clauses: string[], logic: "AND" | "OR" | undefined, action: "keep" | "remove" | undefined): string {
+  const joined = clauses.join(logic === "OR" ? " OR " : " AND ");
+  return action === "remove" ? `NOT COALESCE((${joined}), FALSE)` : joined;
+}
+
 function foldFilterRows(fromSql: string, step: PipelineStep): FoldResult | null {
-  const params = step.params as { conditions?: FilterCondition[]; logic?: "AND" | "OR" };
+  const params = step.params as { conditions?: FilterCondition[]; logic?: "AND" | "OR"; action?: "keep" | "remove" };
   const conditions = params.conditions ?? [];
   if (conditions.length === 0) return null;
-  const clauses = conditions.map(translateCondition);
+  const clauses = conditions.map((c) => translateCondition(c, fromSql));
   if (clauses.some((c) => c === null)) return null;
-  const joiner = params.logic === "OR" ? " OR " : " AND ";
-  return { sql: `SELECT * FROM (${fromSql}) WHERE ${clauses.join(joiner)}` };
+  return { sql: `SELECT * FROM (${fromSql}) WHERE ${filterWhere(clauses as string[], params.logic, params.action)}` };
 }
 
 function foldSortRows(fromSql: string, step: PipelineStep): FoldResult | null {
@@ -172,8 +216,7 @@ function foldNormalizeCase(fromSql: string, step: PipelineStep): FoldResult | nu
 // produces `new Date(v).toISOString()` exactly — replicating that precise format in SQL wasn't
 // verified and getting it subtly wrong would be worse than not folding).
 function foldCastType(fromSql: string, step: PipelineStep): FoldResult | null {
-  const params = step.params as { columns?: Record<string, { targetType?: string; onFailure?: string }> };
-  const specs = Object.entries(params.columns ?? {});
+  const specs = Object.entries(castSpecsOf((step.params as { columns?: unknown }).columns));
   if (specs.length === 0) return null;
   if (specs.some(([, spec]) => spec.onFailure !== "null")) return null;
 
@@ -191,9 +234,8 @@ function foldCastType(fromSql: string, step: PipelineStep): FoldResult | null {
         exprs.push(`CAST(TRUNC(TRY_CAST(REPLACE(${asText}, ',', '') AS DOUBLE)) AS BIGINT) AS ${ident}`);
         break;
       case "boolean":
-        // castType.ts: v === "true" || v === "1" || v === 1 || v === true — casting either a
-        // string or numeric source to VARCHAR first makes both cases collapse into one check.
-        exprs.push(`(${asText} IN ('true', '1')) AS ${ident}`);
+        // The same words as castType.ts (yes/no, y/n, t/f, 1/0, on/off, true/false); anything else becomes NULL.
+        exprs.push(`${booleanCastSql(ident)} AS ${ident}`);
         break;
       case "string":
         exprs.push(`${asText} AS ${ident}`);
@@ -304,7 +346,15 @@ function foldHashColumn(fromSql: string, step: PipelineStep): FoldResult | null 
   return { sql: `SELECT * REPLACE (${exprs.join(", ")}) FROM (${fromSql})` };
 }
 
+// Format changes how a column is SHOWN, never its values, so in SQL it passes every row through untouched. Folding it
+// matters: without a translation, adding a format forced the whole recipe off the fast path into the in-memory one. The
+// format itself is saved with the new version by lib/dataHub/transform/columnFormats.ts.
+function foldFormatColumn(fromSql: string): FoldResult {
+  return { sql: `SELECT * FROM (${fromSql})` };
+}
+
 const FOLDERS: Record<string, StepFolder> = {
+  "format-column": foldFormatColumn,
   "column-select": foldColumnSelect,
   "rename-column": foldRenameColumn,
   "filter-rows": foldFilterRows,

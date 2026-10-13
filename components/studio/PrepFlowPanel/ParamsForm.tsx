@@ -7,6 +7,9 @@ import { useSchemaContext, useConfirmExpensive } from "../schema/SchemaContext";
 import type { Transform, PipelineStep, ParamsFieldSchema, RecipeParameter, RecipeParameterType } from "../../../lib/ml/preprocessing/types";
 import { referenceFor, wholeReferenceName } from "../../../lib/dataHub/transform/parameters";
 import { ColumnTypeIcon } from "./ColumnTypeIcon";
+import { ColumnMultiPicker } from "./fields/ColumnMultiPicker";
+import { NewNamesField } from "./fields/NewNamesField";
+import { SuggestedTextField } from "./fields/SuggestedTextField";
 import { KeyPairsField } from "./fields/KeyPairsField";
 import { SortKeysField } from "./fields/SortKeysField";
 import { ConditionsField } from "./fields/ConditionsField";
@@ -15,7 +18,11 @@ import { RenamesField } from "./fields/RenamesField";
 import { FormulaInput } from "./fields/FormulaInput";
 import { CodeEditorField } from "./fields/CodeEditorField";
 import { AggregationsField } from "./fields/AggregationsField";
+import { NumberListField } from "./fields/NumberListField";
+import { ColumnPairsField } from "./fields/ColumnPairsField";
+import { OrderedColumnsField } from "./fields/OrderedColumnsField";
 import { LARGE_DATASET_THRESHOLD } from "../../../lib/ml/preprocessing/constants";
+import { fieldControl, shownChoices } from "../../../lib/ml/preprocessing/formFields";
 
 interface ParamsFormProps {
   step: PipelineStep;
@@ -80,12 +87,21 @@ export function ParamsForm({ step, transform, onParamsChange, parameters, parame
     return column ? schema.acceptedColumnTypes.includes(column.type) : true;
   };
 
-  return (
-    <div className="space-y-3">
-      {Object.entries(transform.paramsSchema.properties).map(([key, schema]) => {
+  // A setting that only matters under another one's choice (the currency symbol when the format is Currency) is not shown
+  // otherwise. A controlling setting bound to a recipe parameter has no value to test yet, so its dependents stay visible.
+  const isVisible = (schema: ParamsFieldSchema) => {
+    const rule = schema.visibleWhen;
+    if (!rule) return true;
+    const current = step.params[rule.field] ?? transform.paramsSchema.properties[rule.field]?.default;
+    if (typeof current === "string" && /^\{\{.+\}\}$/.test(current)) return true;
+    return rule.in.includes(current as string | number | boolean);
+  };
+
+  const renderField = ([key, schema]: [string, ParamsFieldSchema]) => {
         const value = step.params[key] ?? schema.default;
         const labelText = schema.label ?? key;
         const isRequired = transform.paramsSchema.required?.includes(key);
+        const control = fieldControl(schema);
         const bindableTypes = parameters ? BINDABLE_PARAM_TYPES[schema.type] : undefined;
         const boundName = bindableTypes ? wholeReferenceName(step.params[key]) : null;
         const compatibleParams = bindableTypes ? (parameters ?? []).filter((p) => bindableTypes.includes(p.type)) : [];
@@ -121,6 +137,7 @@ export function ParamsForm({ step, transform, onParamsChange, parameters, parame
                 </button>
               )}
             </div>
+            {schema.description && <p className="text-[11px] leading-snug text-muted-foreground">{schema.description}</p>}
             {boundName !== null ? (
               <div className="flex items-center gap-2">
                 <Select value={boundName} onValueChange={(name) => setParam(key, referenceFor(name))}>
@@ -144,25 +161,31 @@ export function ParamsForm({ step, transform, onParamsChange, parameters, parame
                   = {parameterValues && parameterValues[boundName] !== undefined ? String(parameterValues[boundName]) : "no value"}
                 </span>
               </div>
-            ) : schema.type === "boolean" ? (
+            ) : control === "switch" ? (
               <Switch
                 checked={Boolean(value)}
                 onCheckedChange={(v) => setParam(key, v)}
               />
-            ) : schema.type === "select" && schema.enum ? (
-              <Select value={String(value ?? "")} onValueChange={(v) => setParam(key, v)}>
-                <SelectTrigger className="h-8 text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {schema.enum.map(opt => (
-                    <SelectItem key={String(opt)} value={String(opt)} className="text-xs">
-                      {String(opt)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            ) : schema.type === "number" ? (
+            ) : control === "select" ? (
+              <>
+                <Select value={String(value ?? "")} onValueChange={(v) => setParam(key, v)}>
+                  <SelectTrigger className="h-8 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(schema.options ?? schema.enum!.map((opt) => ({ value: opt, label: String(opt), hint: undefined }))).map((opt) => (
+                      <SelectItem key={String(opt.value)} value={String(opt.value)} className="text-xs">
+                        {opt.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {/* The chosen option's example, so a list of plain names still says what each one does. */}
+                {schema.options?.find((opt) => String(opt.value) === String(value ?? ""))?.hint && (
+                  <p className="text-[11px] text-muted-foreground">{schema.options.find((opt) => String(opt.value) === String(value ?? ""))?.hint}</p>
+                )}
+              </>
+            ) : control === "number" ? (
               <Input
                 type="number"
                 value={String(value ?? "")}
@@ -171,7 +194,7 @@ export function ParamsForm({ step, transform, onParamsChange, parameters, parame
                 onChange={(e) => setParam(key, Number(e.target.value))}
                 className="h-8 text-xs"
               />
-            ) : schema.type === "columns" ? (
+            ) : control === "column" ? (
               <Select value={String(value ?? "")} onValueChange={(v) => setParam(key, v)}>
                 <SelectTrigger className="h-8 text-xs">
                   <SelectValue placeholder="Select column…" />
@@ -190,66 +213,72 @@ export function ParamsForm({ step, transform, onParamsChange, parameters, parame
                   ))}
                 </SelectContent>
               </Select>
-            ) : schema.type === "multiselect" && schema.enum ? (
-              <div className="flex min-h-[32px] flex-wrap gap-1 rounded-md border p-2">
-                {schema.enum.map(opt => {
-                  const optValue = String(opt);
-                  const selected = Array.isArray(value) ? (value as unknown[]).map(String).includes(optValue) : false;
-                  return (
-                    <button
-                      key={optValue}
-                      type="button"
-                      onClick={() => {
-                        const current = Array.isArray(value) ? (value as unknown[]).map(String) : [];
-                        setParam(key, selected ? current.filter(item => item !== optValue) : [...current, optValue]);
-                      }}
-                      className={`rounded border px-2 py-0.5 text-xs ${selected ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}
-                    >
-                      {optValue}
+            ) : control === "choice-chips" ? (
+              <div className="flex flex-col gap-1.5 rounded-md border p-2">
+                {shownChoices(schema).length > 3 && (
+                  <div className="flex items-center gap-1 text-[11px]">
+                    <button type="button" className="rounded px-1.5 py-0.5 text-primary hover:bg-primary/10" onClick={() => setParam(key, schema.enum!.map(String))}>
+                      Select all
                     </button>
-                  );
-                })}
-              </div>
-            ) : schema.type === "multiselect" ? (
-              <div className="flex flex-wrap gap-1 p-2 border rounded-md min-h-[32px]">
-                {availableColumns.length > 0 ? availableColumns.map(col => {
-                  const selected = Array.isArray(value) ? (value as string[]).includes(col.name) : false;
-                  const compatible = isCompatible(schema, col.name);
-                  return (
-                    <button
-                      key={col.name}
-                      type="button"
-                      onClick={() => {
-                        const current = Array.isArray(value) ? (value as string[]) : [];
-                        setParam(key, selected ? current.filter(c => c !== col.name) : [...current, col.name]);
-                      }}
-                      title={`${col.type} · ${col.uniqueCount} unique · ${col.nullable ? "nullable" : "not null"}`}
-                      className={`inline-flex items-center rounded border px-2 py-0.5 text-xs ${selected ? "border-primary bg-primary text-primary-foreground" : compatible ? "border-border" : "border-warning/40 text-warning"}`}
-                    >
-                      <ColumnTypeIcon type={col.type} />
-                      {col.name}
+                    <button type="button" className="rounded px-1.5 py-0.5 text-primary hover:bg-primary/10" onClick={() => setParam(key, [])}>
+                      Clear
                     </button>
-                  );
-                }) : (
-                  <span className="text-xs text-muted-foreground">Load a dataset to see columns</span>
+                  </div>
                 )}
+                <div className="flex min-h-[24px] flex-wrap gap-1">
+                  {shownChoices(schema).map(({ value: opt, label }) => {
+                    const optValue = String(opt);
+                    const selected = Array.isArray(value) ? (value as unknown[]).map(String).includes(optValue) : false;
+                    return (
+                      <button
+                        key={optValue}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => {
+                          const current = Array.isArray(value) ? (value as unknown[]).map(String) : [];
+                          setParam(key, selected ? current.filter(item => item !== optValue) : [...current, optValue]);
+                        }}
+                        className={`rounded border px-2 py-0.5 text-xs ${selected ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            ) : schema.type === "keyPairs" ? (
+            ) : control === "new-names" ? (
+              <NewNamesField value={Array.isArray(value) ? (value as string[]) : []} onChange={(v) => setParam(key, v)} />
+            ) : control === "column-picker" ? (
+              <ColumnMultiPicker
+                columns={availableColumns}
+                value={Array.isArray(value) ? (value as string[]) : []}
+                onChange={(v) => setParam(key, v)}
+                acceptedTypes={schema.acceptedColumnTypes}
+              />
+            ) : control === "key-pairs" ? (
               <KeyPairsField value={(value as never) ?? []} onChange={(v) => setParam(key, v)} />
-            ) : schema.type === "sortKeys" ? (
+            ) : control === "sort-keys" ? (
               <SortKeysField value={(value as never) ?? []} onChange={(v) => setParam(key, v)} />
-            ) : schema.type === "conditions" ? (
+            ) : control === "conditions" ? (
               <ConditionsField value={(value as never) ?? []} onChange={(v) => setParam(key, v)} />
-            ) : schema.type === "mappings" ? (
+            ) : control === "mappings" ? (
               <MappingsField value={(value as never) ?? []} onChange={(v) => setParam(key, v)} />
-            ) : schema.type === "renames" ? (
+            ) : control === "renames" ? (
               <RenamesField value={(value as never) ?? []} onChange={(v) => setParam(key, v)} />
-            ) : schema.type === "formula" ? (
+            ) : control === "formula" ? (
               <FormulaInput value={String(value ?? "")} onChange={(v) => setParam(key, v)} />
-            ) : schema.type === "code" ? (
+            ) : control === "code" ? (
               <CodeEditorField value={String(value ?? "")} onChange={(v) => setParam(key, v)} />
-            ) : schema.type === "aggregations" ? (
+            ) : control === "aggregations" ? (
               <AggregationsField value={(value as never) ?? []} onChange={(v) => setParam(key, v)} />
+            ) : control === "number-list" ? (
+              <NumberListField value={Array.isArray(value) ? (value as number[]) : undefined} onChange={(v) => setParam(key, v)} />
+            ) : control === "column-pairs" ? (
+              <ColumnPairsField value={value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, string>) : undefined} onChange={(v) => setParam(key, v)} choices={schema.options} valueLabel={schema.label} />
+            ) : control === "ordered-columns" ? (
+              <OrderedColumnsField value={Array.isArray(value) ? (value as string[]) : undefined} onChange={(v) => setParam(key, v)} />
+            ) : control === "suggested-text" ? (
+              <SuggestedTextField value={String(value ?? "")} onChange={(v) => setParam(key, v)} suggestions={schema.suggestions ?? []} />
             ) : (
               <Input
                 type="text"
@@ -260,7 +289,20 @@ export function ParamsForm({ step, transform, onParamsChange, parameters, parame
             )}
           </div>
         );
-      })}
+  };
+
+  const entries = Object.entries(transform.paramsSchema.properties).filter(([, schema]) => isVisible(schema));
+  const main = entries.filter(([, schema]) => !schema.advanced);
+  const advanced = entries.filter(([, schema]) => schema.advanced);
+  return (
+    <div className="space-y-3">
+      {main.map(renderField)}
+      {advanced.length > 0 && (
+        <details className="rounded-md border">
+          <summary className="cursor-pointer select-none px-2 py-1.5 text-xs font-medium text-muted-foreground">More options</summary>
+          <div className="space-y-3 border-t p-2">{advanced.map(renderField)}</div>
+        </details>
+      )}
     </div>
   );
 }

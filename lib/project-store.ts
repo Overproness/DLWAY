@@ -89,7 +89,11 @@ export type ProjectAssetType =
   // the layout it was refreshed under — see lib/pipelines/adapters/refreshDashboardAdapter.ts.
   | "reportSnapshot"
   // The outcome of a Validate data step: each rule checked and how many rows broke it — see lib/pipelines/data/validateRules.ts.
-  | "validationReport";
+  | "validationReport"
+  // What drives a model's predictions: SHAP values or permutation importance for a model on a set of rows — see lib/ml/explain/.
+  | "explanation"
+  // A search over a model's settings: the ranges, the method, and every trial with its score — see lib/ml/tune/.
+  | "tuningStudy";
 
 export type ProjectAssetModule =
   | "explorer"
@@ -992,6 +996,10 @@ export async function deleteProject(id: string) {
   }
   await deleteDiskHandle(id).catch(() => {});
   await unlinkAllDatasetSources(id).catch(() => {});
+  // The project's rows in the dataset, file, recipe, job and pipeline stores: small, and never reclaimed otherwise.
+  await import("@/lib/storage/projectRecords")
+    .then((records) => records.deleteProjectRecords(id))
+    .catch((err) => console.warn(`Could not remove the records of project ${id}:`, err));
   saveProjectList(loadSavedProjects().filter((p) => p.id !== id));
   projectCache.delete(id);
   pendingWrites.delete(id);

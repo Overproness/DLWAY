@@ -63,6 +63,7 @@ import {
 } from "@/lib/ml/inferencePipeline";
 import { validateDeployment, type ValidationResult } from "@/lib/ml/deploymentValidation";
 import { buildTrainedStandaloneHtml, safeFileName } from "@/lib/ml/standaloneExport";
+import { ClassicalModelsNote } from "@/components/studio/deployment/ClassicalModelsNote";
 import { PipelinePackages } from "@/components/studio/deployment/PipelinePackages";
 import { browserModelAssetId, browserModelPath, isBrowserModelPath } from "@/lib/ml/browserModels";
 import { designOfModel, openModelDesign } from "@/lib/ml/modelSaving";
@@ -544,6 +545,7 @@ export const DeploymentView = memo(function DeploymentView() {
 
             {/* ── Trained-in-DLWAY path ──────────────────────────────────── */}
             <TabsContent value="trained" className="mt-4 space-y-4">
+              <ClassicalModelsNote projectId={getActiveProjectId()} />
               {!workspace.hasDiskAccess && savedModels.length === 0 ? (
                 <Card className="p-6 text-center space-y-2">
                   <FolderOpen className="h-8 w-8 text-muted-foreground/40 mx-auto" />
@@ -744,10 +746,15 @@ export const DeploymentView = memo(function DeploymentView() {
                     </Select>
                   </div>
                 </div>
-                {deployed.kind === "dlway-tfjs" && (
+                {deployed.kind === "dlway-tfjs" && !deployed.artifact.encoder && (
                   <p className="text-[10px] text-muted-foreground">
                     Detected automatically from the model&apos;s layer graph. This is a best-effort guess, not a
                     guarantee. Change it above if it&apos;s wrong.
+                  </p>
+                )}
+                {deployed.kind === "dlway-tfjs" && deployed.artifact.encoder && (
+                  <p className="text-[11px] leading-snug text-muted-foreground" data-testid="encoder-note">
+                    This model is a head on <span className="font-mono">{deployed.artifact.encoder.modelId}</span>. It reads {deployed.artifact.encoder.kind === "text" ? "text" : "a picture"} through that encoder, here in your browser, and the head answers from the {deployed.artifact.encoder.dimension} numbers the encoder makes of it. The first time, the encoder is downloaded; the browser keeps it.
                   </p>
                 )}
                 {!modalityResolved && (

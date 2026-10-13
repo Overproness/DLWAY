@@ -96,16 +96,51 @@ export const trainClassicalAdapterConfigSchema = z.object({
   modelGraphAssetId: z.string().min(1),
   /** The partition it is scored on; the "train" rows fit it. */
   evaluateOn: z.enum(["test", "val"]),
+  /** Seeds the shuffles and samples inside the algorithm: the same seed on the same rows trains the same model. */
+  seed: z.number().int().min(0).max(4294967295).optional(),
 });
 
 export type TrainClassicalAdapterConfigInput = z.infer<typeof trainClassicalAdapterConfigSchema>;
 
+export const tuneClassicalAdapterConfigSchema = z.object({
+  projectId: z.string().min(1),
+  /** The Model Builder graph (a `modelGraph` asset) holding one classical-ML node to tune. */
+  modelGraphAssetId: z.string().min(1),
+  method: z.enum(["random", "tpe", "grid"]),
+  metric: z.enum(["accuracy", "f1_macro", "roc_auc", "log_loss", "rmse", "mae", "r2"]).optional(),
+  trials: z.number().int().min(1).max(500),
+  timeLimitMinutes: z.number().min(0.1).max(720).optional(),
+  validation: z.enum(["validation", "3", "5"]),
+  seed: z.number().int().min(0).max(4294967295),
+});
+
+export type TuneClassicalAdapterConfigInput = z.infer<typeof tuneClassicalAdapterConfigSchema>;
+
+export const tuneNeuralAdapterConfigSchema = z.object({
+  projectId: z.string().min(1),
+  /** The Model Builder graph (a `modelGraph` asset) holding a neural network to tune. */
+  modelGraphAssetId: z.string().min(1),
+  method: z.enum(["random", "tpe"]),
+  metric: z.enum(["val_loss", "val_accuracy"]).optional(),
+  trials: z.number().int().min(1).max(200),
+  timeLimitMinutes: z.number().min(0.1).max(720).optional(),
+  stopPoorTrials: z.enum(["off", "median", "halving"]).optional(),
+  seed: z.number().int().min(0).max(4294967295),
+});
+
+export type TuneNeuralAdapterConfigInput = z.infer<typeof tuneNeuralAdapterConfigSchema>;
+
 export const evaluateModelAdapterConfigSchema = z.object({
   projectId: z.string().min(1),
-  partition: z.enum(["test", "val"]),
+  /** The rows to score: "test" (never seen), "val" (used to tune), or "train" (what the model learned from, to see how far it overfits). */
+  partition: z.enum(["test", "val", "train"]),
+  /** Score several parts in one step, one record each. When set it replaces `partition`, which is kept so steps saved before still read. */
+  partitions: z.array(z.enum(["test", "val", "train"])).min(1).max(3).optional(),
   targetColumn: z.string().trim().min(1).optional(),
   /** For a model with several outputs: which one to score, by name (the first when omitted). */
   head: z.string().trim().min(1).optional(),
+  /** For a head on an encoder: the text (or `media_ref`) column it reads, when the model does not record one. */
+  inputColumn: z.string().trim().min(1).optional(),
 });
 
 export type EvaluateModelAdapterConfigInput = z.infer<typeof evaluateModelAdapterConfigSchema>;
@@ -114,6 +149,8 @@ export const batchPredictAdapterConfigSchema = z.object({
   projectId: z.string().min(1),
   /** For a model with several outputs: which one to predict, by name (the first when omitted). */
   head: z.string().trim().min(1).optional(),
+  /** For a head on an encoder: the text (or `media_ref`) column it reads, when the model does not record one. */
+  inputColumn: z.string().trim().min(1).optional(),
   batchSize: z.number().int().min(1).max(50_000).optional(),
   includeProbabilities: z.boolean().optional(),
   onBadRows: z.enum(["mark", "fail"]).optional(),

@@ -1,3 +1,5 @@
+import { coerceCell } from "./csv";
+
 export interface FixedWidthColumn {
   name: string;
   start: number;
@@ -31,12 +33,6 @@ export function inferFixedWidthColumns(lines: string[]): FixedWidthColumn[] {
     columns.push({ name: `col_${columns.length + 1}`, start, end });
   }
   return columns;
-}
-
-function coerceCell(raw: string): string | number {
-  if (raw === "") return "";
-  const n = Number(raw);
-  return Number.isNaN(n) ? raw : n;
 }
 
 export function parseFixedWidth(

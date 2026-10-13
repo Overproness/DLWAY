@@ -93,6 +93,7 @@ async function performStructured(connection: AIConnection, system: string, input
       baseUrl: providerEndpoint(connection.provider, connection.baseUrl),
       requestUrl: request.endpoint,
       stopReason: json.stop_reason ?? json.status ?? json.choices?.[0]?.finish_reason ?? null,
+      maxTokens: connection.maxTokens,
     });
   }
   try { return { data: parseStructuredJson(text), provider: connection.provider, model: connection.model, usage: { inputTokens, outputTokens, costUsd: null }, durationMs: Date.now() - started }; } catch { throw new AIError("SCHEMA_INVALID", "Provider returned invalid JSON. Return one complete JSON document with no prose."); }

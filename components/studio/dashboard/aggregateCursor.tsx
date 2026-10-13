@@ -1,6 +1,7 @@
 // dashboard/aggregateCursor.ts
 import type { CursorDataSource, DataHubCell } from "@/lib/dataHub/types";
 import { openCursorForSource } from "@/lib/dataHub/cursor";
+import { cellOf } from "./aggFns";
 
 const CHUNK_SIZE = 5000;
 
@@ -38,7 +39,7 @@ export async function aggregateCursorDataset(
         grouped.set(key, init);
       }
       const g = grouped.get(key)!;
-      measureFields.forEach((m) => { g[m] += Number(rec[m]) || 0; });
+      measureFields.forEach((m) => { g[m] += Number(cellOf(rec, m)) || 0; });
     }
 
     onProgress?.(end, total);

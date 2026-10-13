@@ -12,9 +12,10 @@ const targetEncode: Transform<Params, State> = {
   description: "Replace categories with smoothed target mean. Requires pipeline.targetColumn.",
   workerRequired: false,
   trainingOnly: false,
+  fitsOnTrainRows: true,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Columns to encode (empty = all string)", default: [], columnRole: "input", acceptedColumnTypes: ["string"] },
+      columns: { type: "multiselect", label: "Columns to encode (empty = all text and true/false columns)", default: [], columnRole: "input", acceptedColumnTypes: ["string", "boolean"] },
       smoothingK: { type: "number", label: "Smoothing strength (k)", minimum: 0, default: 10 },
     },
   },

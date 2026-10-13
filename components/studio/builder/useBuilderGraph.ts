@@ -16,7 +16,11 @@ import { createAssetId, getActiveProject, setActiveAsset, subscribeProject, upse
 import { OPEN_VIEW_EVENT, consumeOpenViewRequest, peekOpenViewRequest } from "@/lib/studioNavigation";
 import { applyFileChanges } from "@/lib/workspace-store";
 import { EMPTY_GRAPH, editorReducer, initialEditorState, type AddItem } from "./editorState";
-import { connectionRefusal, hubClassNames, hubColumns, hubParts, hubScriptFromGraph, hubTask, hubTaskIsLabelled, isHubGraph, type HubScript } from "./hubGraph";
+import { connectionRefusal, headDatasetShell, headDimensionFromConfig, headGraphToModelGraph, hubClassNames, hubColumns, hubFamily, hubParts, hubScriptFromGraph, hubTask, hubTaskIsLabelled, isHubGraph, type HubScript } from "./hubGraph";
+import { encoderSupport, type EncoderSupport } from "@/lib/fineTune/head/encoderSupport";
+import { embedGraphRows, type GraphPhase } from "@/lib/fineTune/head/graphData";
+import type { ModelEncoderRef } from "@/lib/ml/modelArtifact";
+import type { RunDataset } from "@/lib/studio/runConsole";
 import { hubFigures, type HubFigures } from "./hubParams";
 import { useHubInfo, type HubInfo } from "./useHubInfo";
 import { autoLayout, freezeThrough, frozenLayers, nextConnectionId, nextNodeId, parseGraphJson, reachableFromInputs, serializeGraph, subgraph, unfreezeAll, type Area, type ParsedGraph } from "./graph";
@@ -258,31 +262,50 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
     return () => window.clearTimeout(timer);
   }, [graph, gridSnap, persist, pinned, training]);
 
+  // ── What the Hugging Face blocks make of the graph ─────────────────────────
+  // A graph of the blocks is one of two kinds (hubGraph.ts's hubFamily). With an adapter and a Task head it is written as a Python script and
+  // run elsewhere. With layers of its own after the Pretrained model it is a head on the encoder: it trains in the browser, as the ordinary graph
+  // that has the encoder's vector for its Input, on a table of the vectors the encoder makes of the texts.
+  const hubGraph = useMemo(() => isHubGraph(graph.nodes), [graph.nodes]);
+  const headGraph = useMemo(() => hubGraph && hubFamily(graph.nodes) === "head", [graph.nodes, hubGraph]);
+  const hubParameters = useMemo(() => (hubGraph ? hubParts(graph) : null), [graph, hubGraph]);
+  const hubModelId = String(hubParameters?.model[0]?.config.modelId ?? "").trim();
+  const hubInfo = useHubInfo(hubGraph ? hubModelId : "");
+  // Whether the chosen model can be an encoder here, once the Hub has said; undefined until then, null when it could not.
+  const support = useMemo<EncoderSupport | null | undefined>(() => (!headGraph || !hubModelId ? undefined : hubInfo === undefined ? undefined : hubInfo?.detail ? encoderSupport(hubInfo.detail) : null), [headGraph, hubInfo, hubModelId]);
+  // How many numbers the encoder makes of a text: from its config until it has run, and then as it said.
+  const [measured, setMeasured] = useState<{ modelId: string; dimension: number } | null>(null);
+  const headDimension = measured && measured.modelId === hubModelId ? measured.dimension : headDimensionFromConfig(hubInfo?.config);
+  const encoderRef = useMemo<ModelEncoderRef | null>(
+    () => (headGraph && hubModelId && support?.usable && support.kind === "text" && headDimension ? { kind: "text", modelId: hubModelId, dtype: support.options[0].dtype, pooling: "mean", normalize: true, dimension: headDimension } : null),
+    [headDimension, headGraph, hubModelId, support],
+  );
+  /** The graph the estimate, the memory check, the problems and the code are about: the one the model trains as. */
+  const modelGraph = useMemo<ModelGraph>(() => (headGraph ? headGraphToModelGraph(graph, headDimension ?? 1) : graph), [graph, headDimension, headGraph]);
+  const modelDataset = useMemo<SharedDataset | null>(() => (headGraph ? headDatasetShell(dataset, graph, headDimension ?? 1) : dataset), [dataset, graph, headDimension, headGraph]);
+
   // ── Derived ───────────────────────────────────────────────────────────────
-  const estimate = useMemo<ModelEstimate | null>(() => (graph.nodes.length === 0 ? null : estimateModelResources(graph.nodes, graph.connections)), [graph]);
-  const reachable = useMemo(() => reachableFromInputs(graph), [graph]);
+  const estimate = useMemo<ModelEstimate | null>(() => (graph.nodes.length === 0 ? null : estimateModelResources(modelGraph.nodes, modelGraph.connections)), [graph.nodes.length, modelGraph]);
+  const reachable = useMemo(() => reachableFromInputs(modelGraph), [modelGraph]);
   // What a run needs at the chosen batch size, against what it may use (memoryEstimate.ts, memoryBudget.ts).
-  const memory = useMemo<MemoryEstimate | null>(() => (estimate ? estimateTrainingMemory(graph, estimate, training.batchSize) : null), [estimate, graph, training.batchSize]);
+  const memory = useMemo<MemoryEstimate | null>(() => (estimate ? estimateTrainingMemory(modelGraph, estimate, training.batchSize) : null), [estimate, modelGraph, training.batchSize]);
   const memoryBudget = useMemoryBudget(runtimeTarget);
   const overBudget = !!memory && memoryBudget.bytes !== null && memory.totalBytes > memoryBudget.bytes;
 
   // The saved model a run starts from, and which layers would take its weights. The Python target
   // is not handed weights yet, so it never starts from one.
-  const start = useStartingModel(training.startFrom, graph, estimate);
+  const start = useStartingModel(training.startFrom, modelGraph, estimate);
   const startName = runtimeTarget === "browser" ? start.name : null;
 
-  // A graph of Hugging Face blocks is not trained here: it is written as a Python script, with the model's
+  // A LoRA graph is not trained here: it is written as a Python script, with the model's
   // own architecture read from the Hub, and what an adapter on it trains worked out from its config.
-  const hubGraph = useMemo(() => isHubGraph(graph.nodes), [graph.nodes]);
-  const hubParameters = useMemo(() => (hubGraph ? hubParts(graph) : null), [graph, hubGraph]);
-  const hubModelId = String(hubParameters?.model[0]?.config.modelId ?? "").trim();
-  const hubInfo = useHubInfo(hubGraph ? hubModelId : "");
+  const scriptGraph = hubGraph && !headGraph;
   const hubScript = useMemo<HubScript | null>(
-    () => (hubGraph ? hubScriptFromGraph(graph, { epochs: training.epochs, batchSize: training.batchSize, outputDir: training.modelName.trim() || "finetuned-model" }, dataset, hubInfo?.detail ?? null) : null),
-    [dataset, graph, hubGraph, hubInfo, training.batchSize, training.epochs, training.modelName],
+    () => (scriptGraph ? hubScriptFromGraph(graph, { epochs: training.epochs, batchSize: training.batchSize, outputDir: training.modelName.trim() || "finetuned-model" }, dataset, hubInfo?.detail ?? null) : null),
+    [dataset, graph, hubInfo, scriptGraph, training.batchSize, training.epochs, training.modelName],
   );
   const hub = useMemo<HubSummary | null>(() => {
-    if (!hubGraph || !hubParameters) return null;
+    if (!scriptGraph || !hubParameters) return null;
     const adapter = hubParameters.adapter[0];
     const { labelColumn } = hubColumns(graph);
     const task = hubTask(graph);
@@ -295,7 +318,12 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
       ? hubFigures({ modelType: hubInfo?.detail?.modelType, config: hubInfo?.config, r: Number(adapter.config.r) || 8, targets, task, classes, labelled: hubTaskIsLabelled(task) })
       : null;
     return { modelId: hubModelId, info: hubInfo, script: hubScript, figures, parameters: hubInfo?.detail?.parameters ?? null, hasAdapter: !!adapter };
-  }, [dataset, graph, hubGraph, hubInfo, hubModelId, hubParameters, hubScript]);
+  }, [dataset, graph, hubInfo, hubModelId, hubParameters, hubScript, scriptGraph]);
+  /** What the canvas shows of a head on an encoder: the model, whether it can run here, and the size of its vectors. */
+  const head = useMemo<HeadSummary | null>(
+    () => (headGraph ? { modelId: hubModelId, info: hubInfo, support, dimension: headDimension, parameters: hubInfo?.detail?.parameters ?? null, encoder: encoderRef } : null),
+    [encoderRef, headDimension, headGraph, hubInfo, hubModelId, support],
+  );
 
   const codegenOptions = useMemo<GenerateTFJSCodeOptions>(
     () => ({
@@ -321,6 +349,10 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
           ? { ok: true, code: hubScript.bundle.script, filename: "finetune.py", requirements: hubScript.bundle.requirementsTxt, requirementsFilename: "requirements-finetune.txt" }
           : { ok: false, error: hubScript.error };
       }
+      if (headGraph) {
+        if (!encoderRef) return { ok: false, error: support?.usable === false ? `${hubModelId} cannot be an encoder here. ${support.reason}` : !hubModelId ? "Choose the encoder in the Pretrained model." : support === undefined ? "Reading what the model holds…" : !headDimension ? "The size of the encoder's vectors is not known until it has run; Train reads it." : "This encoder cannot be used here." };
+        return { ok: true, code: generateTFJSCode(modelGraph.nodes, modelGraph.connections, modelDataset, { ...codegenOptions, encoder: encoderRef }), filename: "generated_model.js", requirements: null, requirementsFilename: null };
+      }
       if (runtimeTarget === "remote") {
         const python = generatePythonModelCode(graph.nodes, graph.connections, dataset, codegenOptions);
         return { ok: true, code: python.code, filename: python.filename, requirements: python.requirements, requirementsFilename: python.requirementsFilename };
@@ -329,7 +361,7 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
-  }, [codegenOptions, dataset, graph, hubScript, runtimeTarget]);
+  }, [codegenOptions, dataset, encoderRef, graph, headDimension, headGraph, hubModelId, hubScript, modelDataset, modelGraph, runtimeTarget, support]);
 
   // Regenerated a moment after the graph settles, and handed to the Code editor's
   // generated_model file. Debounced: it reaches the Studio's top-level state, which re-renders
@@ -356,9 +388,9 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
   const code = !pinned && graph.nodes.length > 0 ? generated : null;
 
   const problems = useMemo<GraphProblem[]>(() => {
-    const found = validateGraph(graph, dataset);
+    const found = validateGraph(graph, dataset, { dimension: headDimension, encoder: support === undefined ? undefined : support ? { usable: support.usable, reason: support.reason, kind: support.kind } : null });
     // A Hugging Face graph says what is wrong itself, in the list below.
-    if (code && !code.ok && !hubGraph) found.unshift({ id: "codegen", severity: "error", message: `Training code cannot be generated: ${code.error}` });
+    if (code && !code.ok && (!hubGraph || (headGraph && encoderRef))) found.unshift({ id: "codegen", severity: "error", message: `Training code cannot be generated: ${code.error}` });
     for (const [index, warning] of (estimate?.warnings ?? []).entries()) found.push({ id: `resource:${index}`, severity: "warning", message: warning });
     if (overBudget && memory && memoryBudget.bytes !== null) {
       found.push({
@@ -378,7 +410,7 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
       }
     }
     return found;
-  }, [code, dataset, estimate, graph, hubGraph, memory, memoryBudget, overBudget, runtimeTarget, start, training.startFrom]);
+  }, [code, dataset, encoderRef, estimate, graph, headDimension, headGraph, hubGraph, memory, memoryBudget, overBudget, runtimeTarget, start, support, training.startFrom]);
 
   // ── Editing ───────────────────────────────────────────────────────────────
 
@@ -449,15 +481,15 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
   const connect = useCallback(
     (from: string, fromPort: number, to: string, toPort: number) => {
       if (readOnly) return;
-      // The Hugging Face blocks and the ordinary layers are separate families; say why a link between them is not made.
-      const reason = connectionRefusal(graph.nodes, from, to);
+      // The Hugging Face blocks have rules about what meets what (a LoRA fine-tune, or a head on the encoder); say why a link is not made.
+      const reason = connectionRefusal(graph.nodes, from, to, graph.connections);
       if (reason) {
         toast.error(`Not connected. ${reason}`);
         return;
       }
       dispatch({ type: "connect", id: nextConnectionId(), from, fromPort, to, toPort });
     },
-    [graph.nodes, readOnly],
+    [graph.connections, graph.nodes, readOnly],
   );
 
   const moveNodes = useCallback(
@@ -612,6 +644,36 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
     return result;
   }, [generate, hubGraph, persist, pinned, push, runtimeTarget, training.modelName]);
 
+  /** For a head on an encoder, what Train does before it runs anything: the encoder reads the dataset's texts (downloaded the first time), and the
+   *  training code is generated for the table of vectors that makes. Nothing is read for any other graph. */
+  const prepareHeadRun = useCallback(
+    async (onPhase?: (phase: GraphPhase) => void, signal?: AbortSignal): Promise<{ ok: true; generated: Extract<Generated, { ok: true }>; dataset: RunDataset; rows: number; dropped: number } | { ok: false; error: string }> => {
+      if (!headGraph) return { ok: false, error: "This graph is not a head on an encoder." };
+      if (!dataset) return { ok: false, error: "Bind a dataset: the encoder reads its texts." };
+      if (!hubModelId || !support?.usable || support.kind !== "text") return { ok: false, error: support?.usable === false ? `${hubModelId} cannot be an encoder here. ${support.reason}` : "Choose a text encoder in the Pretrained model." };
+      const { textColumn, labelColumn } = hubColumns(graph);
+      if (!textColumn || !labelColumn) return { ok: false, error: "Choose the text column in the Text input, and the column of classes in the Output." };
+      try {
+        const embedded = await embedGraphRows({
+          spec: { kind: "text", modelId: hubModelId, dtype: support.options[0].dtype, pooling: "mean", normalize: true },
+          dataset,
+          textColumn,
+          labelColumn,
+          onPhase,
+          signal,
+        });
+        setMeasured({ modelId: hubModelId, dimension: embedded.encoder.dimension });
+        const ordinary = headGraphToModelGraph(graph, embedded.encoder.dimension);
+        const table = { ...embedded.dataset, rows: embedded.dataset.records.map((record) => embedded.dataset.headers.map((header) => record[header])) };
+        const code = generateTFJSCode(ordinary.nodes, ordinary.connections, table, { ...codegenOptions, encoder: embedded.encoder });
+        return { ok: true, generated: { ok: true, code, filename: "generated_model.js", requirements: null, requirementsFilename: null }, dataset: embedded.dataset, rows: embedded.rows, dropped: embedded.dropped };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    },
+    [codegenOptions, dataset, graph, headGraph, hubModelId, support],
+  );
+
   return {
     graph,
     nodes: graph.nodes,
@@ -623,6 +685,8 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
     estimate,
     start,
     hub,
+    head,
+    prepareHeadRun,
     memory,
     memoryBudget,
     overBudget,
@@ -678,6 +742,21 @@ export interface HubSummary {
   /** The model's own total, as the Hub reports it. */
   parameters: number | null;
   hasAdapter: boolean;
+}
+
+/** What the canvas shows of a head on an encoder. */
+export interface HeadSummary {
+  modelId: string;
+  /** What the Hub says about the model: undefined while it is being read, null when it has nothing. */
+  info: HubInfo | null | undefined;
+  /** Whether it can be an encoder here: undefined while the Hub is being asked, null when it could not say. */
+  support: EncoderSupport | null | undefined;
+  /** How many numbers the encoder makes of a text; null until its config (or a run) says. */
+  dimension: number | null;
+  /** The model's own total, as the Hub reports it. */
+  parameters: number | null;
+  /** The encoder as a model trained on it would record it; null while anything it needs is not known. */
+  encoder: ModelEncoderRef | null;
 }
 
 export type BuilderController = ReturnType<typeof useBuilderGraph>;

@@ -1,5 +1,5 @@
 "use client";
-import { useMemo } from "react";
+import { useId, useMemo } from "react";
 import { Label } from "../../../../ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../../../ui/select";
 import { Switch } from "../../../../ui/switch";
@@ -8,15 +8,17 @@ import { RadioGroup, RadioGroupItem } from "../../../../ui/radio-group";
 import { Input } from "../../../../ui/input";
 import { KeyPairsField, type KeyPair } from "../../fields/KeyPairsField";
 import type { JoinType, ConflictStrategy, FuzzyMethod } from "../../../../../lib/ml/preprocessing/transforms/combine/join";
+import { joinMatchStats, matchSentence, suggestKeyPairs } from "../../../../../lib/ml/preprocessing/transforms/combine/combineStats";
 import type { NodeFormProps } from "./types";
 
-const JOIN_TYPES: { value: JoinType; label: string }[] = [
-  { value: "inner", label: "Inner, only matching rows" },
-  { value: "left", label: "Left, all left rows, matched right" },
-  { value: "right", label: "Right, all right rows, matched left" },
-  { value: "outer", label: "Outer, all rows from both" },
-  { value: "anti_left", label: "Anti-left, left rows with no right match" },
-  { value: "anti_right", label: "Anti-right, right rows with no left match" },
+/** The ways to join, each with a picture of which rows are kept and a sentence that says it. The first four are the usual ones. */
+const JOIN_KINDS: { value: JoinType; label: string; sentence: string; more?: boolean }[] = [
+  { value: "inner", label: "Only matching rows", sentence: "Keep the rows that have a partner in both tables." },
+  { value: "left", label: "All of the left table", sentence: "Keep every row of the left table, and add the right table's columns where a row has a partner." },
+  { value: "right", label: "All of the right table", sentence: "Keep every row of the right table, and add the left table's columns where a row has a partner." },
+  { value: "outer", label: "Everything from both", sentence: "Keep every row of both tables, side by side where they have a partner." },
+  { value: "anti_left", label: "Left rows with no partner", sentence: "Keep only the left rows that find nothing in the right table.", more: true },
+  { value: "anti_right", label: "Right rows with no partner", sentence: "Keep only the right rows that find nothing in the left table.", more: true },
 ];
 
 const CONFLICT_OPTIONS: { value: ConflictStrategy; label: string; description: string }[] = [
@@ -26,12 +28,46 @@ const CONFLICT_OPTIONS: { value: ConflictStrategy; label: string; description: s
   { value: "manual", label: "Manual rename", description: "Pick the name for each colliding column" },
 ];
 
-/** Join config (PLAN §4.2): read-only left/right summary, join type, repeatable key-pair rows
- *  (delegates to the existing KeyPairsField, now schema-aware on both sides via
- *  inputSchema/inputSchemaRight), fuzzy match threshold + method, column-collision handling
- *  (including a manual rename table), and a live estimated row-count / %-change banner sourced
- *  from the panel's already-computed preview. */
-export function JoinNodeForm({ draftParams, onChange, inputDfs, previewDf }: NodeFormProps) {
+/** Two overlapping circles, the rows kept filled in: the picture of a join. */
+export function JoinPicture({ kind, className }: { kind: JoinType; className?: string }) {
+  const id = useId().replace(/:/g, "");
+  const leftFilled = kind === "left" || kind === "outer" || kind === "anti_left";
+  const rightFilled = kind === "right" || kind === "outer" || kind === "anti_right";
+  const overlapFilled = kind === "inner" || kind === "left" || kind === "right" || kind === "outer";
+  return (
+    <svg viewBox="0 0 44 28" className={className ?? "h-7 w-11 shrink-0"} role="img" aria-label={`Rows kept: ${JOIN_KINDS.find((k) => k.value === kind)?.label ?? kind}`}>
+      <defs>
+        <clipPath id={`${id}-a`}>
+          <circle cx="16" cy="14" r="11" />
+        </clipPath>
+        <clipPath id={`${id}-b`}>
+          <circle cx="28" cy="14" r="11" />
+        </clipPath>
+        <mask id={`${id}-not-b`}>
+          <rect width="44" height="28" fill="white" />
+          <circle cx="28" cy="14" r="11" fill="black" />
+        </mask>
+        <mask id={`${id}-not-a`}>
+          <rect width="44" height="28" fill="white" />
+          <circle cx="16" cy="14" r="11" fill="black" />
+        </mask>
+      </defs>
+      {leftFilled && <circle cx="16" cy="14" r="11" className="fill-primary/45" mask={kind === "anti_left" ? `url(#${id}-not-b)` : undefined} />}
+      {rightFilled && <circle cx="28" cy="14" r="11" className="fill-primary/45" mask={kind === "anti_right" ? `url(#${id}-not-a)` : undefined} />}
+      {overlapFilled && <circle cx="28" cy="14" r="11" clipPath={`url(#${id}-a)`} className="fill-primary/70" />}
+      <circle cx="16" cy="14" r="11" className="fill-none stroke-muted-foreground" strokeWidth="1" />
+      <circle cx="28" cy="14" r="11" className="fill-none stroke-muted-foreground" strokeWidth="1" />
+    </svg>
+  );
+}
+
+const n = (value: number) => value.toLocaleString();
+
+/** Join config (PLAN §4.2): left/right summary, the way to join as a picture and a sentence, repeatable key-pair rows (KeyPairsField, schema-aware on both
+ *  sides via inputSchema/inputSchemaRight) with the shared columns suggested, how many rows find a partner, fuzzy match threshold + method,
+ *  column-collision handling (including a manual rename table), and a live estimated row-count / %-change banner sourced from the panel's
+ *  already-computed preview. */
+export function JoinNodeForm({ draftParams, onChange, inputDfs, previewDf, inputLabels, inputTotals }: NodeFormProps) {
   const params = draftParams as {
     keyPairs?: KeyPair[];
     joinType?: JoinType;
@@ -43,6 +79,8 @@ export function JoinNodeForm({ draftParams, onChange, inputDfs, previewDf }: Nod
   };
   const [leftDf, rightDf] = inputDfs;
   const fuzzyMethod = params.fuzzyMethod ?? "levenshtein";
+  const joinType = params.joinType ?? "inner";
+  const keyPairs = useMemo(() => params.keyPairs ?? [], [params.keyPairs]);
 
   const set = (patch: Record<string, unknown>) => onChange({ ...draftParams, ...patch });
 
@@ -52,6 +90,12 @@ export function JoinNodeForm({ draftParams, onChange, inputDfs, previewDf }: Nod
     return leftDf.columns.map((c) => c.name).filter((name) => rightNames.has(name));
   }, [leftDf, rightDf]);
 
+  const keysReady = keyPairs.some((k) => k.left && k.right);
+  const suggestions = useMemo(() => (leftDf && rightDf && !keysReady ? suggestKeyPairs(leftDf.columns.map((c) => c.name), rightDf.columns.map((c) => c.name)) : []), [leftDf, rightDf, keysReady]);
+  const stats = useMemo(() => (leftDf && rightDf ? joinMatchStats(leftDf, rightDf, keyPairs) : null), [leftDf, rightDf, keyPairs]);
+  const rightTotal = inputTotals?.[1];
+  const rightCut = rightDf && rightTotal !== undefined && rightTotal > rightDf.rowCount;
+
   const leftDelta = leftDf && previewDf && leftDf.rowCount > 0
     ? Math.round(((previewDf.rowCount - leftDf.rowCount) / leftDf.rowCount) * 1000) / 10
     : null;
@@ -60,32 +104,77 @@ export function JoinNodeForm({ draftParams, onChange, inputDfs, previewDf }: Nod
     : null;
   const bigFanOut = (leftDelta != null && leftDelta > 50) || (rightDelta != null && rightDelta > 50);
 
+  const rows = (df: typeof leftDf, total?: number) => (df ? `${n(total ?? df.rowCount)} rows · ${df.columns.length} cols` : "Not connected");
+  const kind = JOIN_KINDS.find((k) => k.value === joinType) ?? JOIN_KINDS[0];
+  const showMore = kind.more;
+
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-2 text-xs">
-        <div className="rounded border border-studio-border p-2">
-          <p className="font-medium text-muted-foreground">Left input</p>
-          <p>{leftDf ? `${leftDf.rowCount.toLocaleString()} rows · ${leftDf.columns.length} cols` : "Not connected"}</p>
+        <div className="min-w-0 rounded border border-studio-border p-2">
+          <p className="font-medium text-muted-foreground">Left · {inputLabels?.[0] ?? "input"}</p>
+          <p>{rows(leftDf, inputTotals?.[0])}</p>
         </div>
-        <div className="rounded border border-studio-border p-2">
-          <p className="font-medium text-muted-foreground">Right input</p>
-          <p>{rightDf ? `${rightDf.rowCount.toLocaleString()} rows · ${rightDf.columns.length} cols` : "Not connected"}</p>
+        <div className="min-w-0 rounded border border-studio-border p-2">
+          <p className="truncate font-medium text-muted-foreground" title={inputLabels?.[1]}>Right · {inputLabels?.[1] ?? "input"}</p>
+          <p>{rows(rightDf, rightTotal)}</p>
         </div>
       </div>
 
-      <div className="space-y-1">
-        <Label className="text-xs font-medium">Join type</Label>
-        <Select value={params.joinType ?? "inner"} onValueChange={(v) => set({ joinType: v as JoinType })}>
-          <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            {JOIN_TYPES.map((t) => <SelectItem key={t.value} value={t.value} className="text-xs">{t.label}</SelectItem>)}
-          </SelectContent>
-        </Select>
-      </div>
+      <fieldset className="space-y-1.5">
+        <legend className="mb-1 text-xs font-medium">How to combine</legend>
+        <RadioGroup value={joinType} onValueChange={(v) => set({ joinType: v as JoinType })} className="grid gap-1.5" aria-label="How to combine the tables">
+          {JOIN_KINDS.filter((k) => !k.more || showMore).map((k) => (
+            <label key={k.value} className={`flex cursor-pointer items-center gap-2.5 rounded border px-2 py-1.5 text-xs focus-within:ring-1 focus-within:ring-primary/50 ${joinType === k.value ? "border-primary bg-primary/[0.06]" : "border-studio-border hover:bg-muted/40"}`}>
+              <RadioGroupItem value={k.value} className="sr-only" />
+              <JoinPicture kind={k.value} />
+              <span className="min-w-0">
+                <span className="block font-medium">{k.label}</span>
+                <span className="block text-[11px] leading-snug text-muted-foreground">{k.sentence}</span>
+              </span>
+            </label>
+          ))}
+        </RadioGroup>
+        {!showMore && (
+          <button type="button" className="text-[11px] text-primary hover:underline" onClick={() => set({ joinType: "anti_left" })}>
+            Rows with no partner…
+          </button>
+        )}
+        {showMore && (
+          <button type="button" className="text-[11px] text-primary hover:underline" onClick={() => set({ joinType: "inner" })}>
+            Back to the usual ways
+          </button>
+        )}
+      </fieldset>
 
       <div className="space-y-1">
-        <Label className="text-xs font-medium">Join keys{params.keyPairs?.length ? "" : " *"}</Label>
-        <KeyPairsField value={params.keyPairs ?? []} onChange={(v) => set({ keyPairs: v })} />
+        <Label className="text-xs font-medium">Match rows where{keyPairs.length ? "" : " *"}</Label>
+        {suggestions.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="text-muted-foreground">Both tables have</span>
+            {suggestions.slice(0, 4).map((s) => (
+              <button key={`${s.left}|${s.right}`} type="button" className="rounded-full border border-primary/40 bg-primary/[0.06] px-2 py-0.5 text-primary hover:bg-primary/10" onClick={() => set({ keyPairs: [s] })}>
+                {s.left === s.right ? s.left : `${s.left} = ${s.right}`}
+              </button>
+            ))}
+            <span className="text-muted-foreground">— click one to match on it.</span>
+          </div>
+        )}
+        <KeyPairsField value={keyPairs} onChange={(v) => set({ keyPairs: v })} />
+        {stats && leftDf && (
+          <div className="space-y-0.5 rounded border border-studio-border bg-muted/30 px-2 py-1.5 text-[11.5px]">
+            <p>
+              {matchSentence(stats, joinType, `In the ${n(stats.leftRows)} rows shown`)}
+              {params.fuzzyMatch && <span className="text-muted-foreground"> (Counted as exact matches; near matches add to them.)</span>}
+            </p>
+            {stats.repeatedRightKeys > 0 && (
+              <p className="text-warning">
+                {n(stats.repeatedRightKeys)} key{stats.repeatedRightKeys === 1 ? "" : "s"} appear{stats.repeatedRightKeys === 1 ? "s" : ""} on more than one right row, so each left row with {stats.repeatedRightKeys === 1 ? "that key" : "such a key"} is repeated for every one.
+              </p>
+            )}
+            {rightCut && <p className="text-muted-foreground">Counted against the first {n(rightDf!.rowCount)} of the right table&rsquo;s {n(rightTotal!)} rows.</p>}
+          </div>
+        )}
       </div>
 
       <div className="space-y-2 rounded border border-studio-border p-2">
@@ -120,7 +209,13 @@ export function JoinNodeForm({ draftParams, onChange, inputDfs, previewDf }: Nod
       </div>
 
       <div className="space-y-2">
-        <Label className="text-xs font-medium">On column name conflict</Label>
+        <Label className="text-xs font-medium">When both tables have a column of the same name</Label>
+        {collidingNames.length > 0 && (
+          <p className="text-[11px] text-muted-foreground">
+            {collidingNames.length} column{collidingNames.length === 1 ? "" : "s"} in both: {collidingNames.slice(0, 6).join(", ")}
+            {collidingNames.length > 6 ? `, and ${collidingNames.length - 6} more` : ""}.
+          </p>
+        )}
         <RadioGroup
           value={params.columnConflictResolution ?? "suffix_both"}
           onValueChange={(v) => set({ columnConflictResolution: v as ConflictStrategy })}

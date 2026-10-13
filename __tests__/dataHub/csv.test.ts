@@ -50,6 +50,24 @@ describe("parseCSV", () => {
     expect(rows).toEqual([[1, "", 3.5]]);
   });
 
+  it("keeps codes that only look like numbers as the text they were written as", () => {
+    const { rows } = parseCSV("zip,phone,hex,id\n00123,+923001234567,0x1F,007\n01234,+14155550123,0b101,0\n");
+    expect(rows).toEqual([
+      ["00123", "+923001234567", "0x1F", "007"],
+      ["01234", "+14155550123", "0b101", 0],
+    ]);
+  });
+
+  it("still reads ordinary numbers: signs, decimals, exponents, a lone zero", () => {
+    const { rows } = parseCSV("a,b,c,d,e,f\n-5,0.5,.25,1e3,-2.5E-2,0\n");
+    expect(rows).toEqual([[-5, 0.5, 0.25, 1000, -0.025, 0]]);
+  });
+
+  it("leaves a number too long to hold exactly, and words Number() would accept, as text", () => {
+    const { rows } = parseCSV("a,b,c,d\n12345678901234567890,Infinity,1_000,1e999\n");
+    expect(rows).toEqual([["12345678901234567890", "Infinity", "1_000", "1e999"]]);
+  });
+
   it("keeps non-numeric strings as strings", () => {
     const { rows } = parseCSV("name,age\nAlice,30\nBob,twenty\n");
     expect(rows).toEqual([

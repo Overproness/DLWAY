@@ -29,6 +29,8 @@ import {
 import { buttonVariants } from "@/components/ui/button";
 import { toPng } from "html-to-image";
 import { FieldList } from "./dashboard/FieldList";
+import { ROWS_FIELD, ROWS_FIELD_ID } from "./dashboard/aggFns";
+import { booleanCategoryOrder, booleanWordsOf, isBooleanLikeColumn } from "@/lib/ml/preprocessing/booleanWords";
 import { Shelf } from "./dashboard/Shelf";
 import { MarksPanel } from "./dashboard/MarksPanel";
 import { ChartTypePalette } from "./dashboard/ChartTypePalette";
@@ -57,7 +59,12 @@ import type {
   DashboardParameter,
 } from "./dashboard/types";
 import { DEFAULT_MARKS, createDashboardPage, createFilterId, createShelfState, createCalculatedFieldId, SINGLE_FIELD_SHELVES, createParameterId, createStoryId } from "./dashboard/types";
-import { augmentRecordsWithCalculatedFields, calculatedFieldColumnId } from "./dashboard/calculatedFields";
+import { augmentRecordsWithCalculatedFields, calculatedFieldColumnId, compileMeasures } from "./dashboard/calculatedFields";
+import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
+import { createMeasureId, defaultFormatFor, isDatasetMeasureFieldId, measureIdOf, measuresAsFields } from "@/lib/formula/datasetMeasures";
+import { checkField, createFieldId, fieldIdOf, fieldsAsCalculated, isDatasetFieldId } from "@/lib/formula/datasetFields";
+import type { DatasetField } from "@/lib/dataHub/model/types";
+import type { ColumnFormatSpec } from "@/lib/ml/preprocessing/columnFormat";
 import { ParametersPanel } from "./dashboard/ParametersPanel";
 import { getShelfSlots } from "./dashboard/shelfConfig";
 import {
@@ -75,8 +82,11 @@ import { StoryPanel } from "./dashboard/StoryPanel";
 import { loadDashboardDocument, saveDashboardDocument, publishDashboardDraft, clearDashboardDraft, DASHBOARD_EXTERNAL, type DashboardDocument } from "@/lib/dashboard-store";
 import { getActiveProjectId } from '@/lib/project-store';
 import { PipelineRefreshBanner } from "@/components/studio/dashboard/PipelineRefreshBanner";
+import { D4Notice } from "@/components/studio/dashboard/D4Notice";
+import { findD4Impact } from "@/components/studio/dashboard/d4Impact";
 import { DashboardDataVersions } from "@/components/studio/dashboard/DashboardDataVersions";
 import { useDatasetPins, usePinnedSources } from "@/components/studio/dashboard/datasetPins";
+import { useLiveModelSources } from "@/components/studio/dashboard/liveModelSources";
 
 const NO_DATASET = "__none__";
 
@@ -122,6 +132,8 @@ function detectColType(
     .map((r) => r[header])
     .filter((v) => v !== "" && v != null);
   if (vals.length === 0) return "str";
+  // True/false columns (real booleans, or Yes/No text) are categories: Number(true) is 1, so without this a boolean column was a measure.
+  if (isBooleanLikeColumn(vals)) return "str";
   const numericCount = vals.filter(
     (v) => typeof v === "number" || !isNaN(Number(v)),
   ).length;
@@ -241,7 +253,10 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   const { resolvedTheme } = useTheme();
   // The dashboard can be held on one version of a dataset (see dashboard/datasetPins.ts); everything below draws from `sources`.
   const { pins: datasetPins, setPin: setDatasetPin } = useDatasetPins();
-  const sources = usePinnedSources(dataRegistry.sources, datasetPins);
+  const pinnedSources = usePinnedSources(dataRegistry.sources, datasetPins);
+  // The model results (Model results, Model curves, Model confusion) are offered like any dataset once a model has been scored.
+  const liveSources = useLiveModelSources();
+  const sources = useMemo(() => [...pinnedSources, ...liveSources.filter((live) => !pinnedSources.some((s) => s.id === live.id))], [pinnedSources, liveSources]);
   // ── Multi-dashboard pages ────────────────────────────────────────────────────
   // Each page owns its own widgets + filters; everything else (dataset cache,
   // aggregation cache, field-type overrides) is shared across pages since it's
@@ -694,9 +709,30 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   // auto-detector below classifies as measures — keyed by dataset so the same
   // column name in different datasets can't collide.
   const [fieldTypeOverrides, setFieldTypeOverrides] = useState<Record<string, "dimension" | "measure">>({});
+  // One-time notices already dismissed. A dashboard made after the D4 change starts with it; a saved one without the key is told once (see D4Notice).
+  const [acknowledgedNotices, setAcknowledgedNotices] = useState<string[]>(["d4"]);
 
   // ── Calculated fields (Tableau-style formula fields, scoped per dataset) ───
-  const [calculatedFields, setCalculatedFields] = useState<CalculatedField[]>([]);
+  const [ownCalculatedFields, setCalculatedFields] = useState<CalculatedField[]>([]);
+  // The measures saved on the datasets are calculated fields too, so every chart that reads a dashboard's own calculated fields reads these. They live on
+  // the dataset (lib/formula/datasetMeasures.ts), not in the dashboard document, so another dashboard on the same data sees them.
+  const datasets = useDatasetStore((s) => s.datasets);
+  const setDatasetMeasures = useDatasetStore((s) => s.setMeasures);
+  const datasetMeasureFields = useMemo(() => Object.values(datasets).flatMap((d) => measuresAsFields(d.id, d.measures)), [datasets]);
+  // The bins and groups saved on the datasets are calculated dimensions too, for the same reason (lib/formula/datasetFields.ts).
+  const setDatasetFields = useDatasetStore((s) => s.setFields);
+  const datasetFieldCalcs = useMemo(() => Object.values(datasets).flatMap((d) => fieldsAsCalculated(d.id, d.fields)), [datasets]);
+  const calculatedFields = useMemo(() => [...ownCalculatedFields, ...datasetMeasureFields, ...datasetFieldCalcs], [ownCalculatedFields, datasetMeasureFields, datasetFieldCalcs]);
+  // The number format a chart falls back on when it sets none: the measure's own, else its column's format saved with the dataset's current version.
+  const versions = useDatasetStore((s) => s.versions);
+  const defaultFormats = useMemo(() => {
+    const out: Record<string, ReturnType<typeof defaultFormatFor>> = {};
+    for (const w of widgets) {
+      const dataset = w.datasetId ? datasets[w.datasetId] : undefined;
+      out[w.id] = defaultFormatFor([...w.shelves.rows, ...w.shelves.columns], dataset, dataset ? versions[dataset.currentVersionId]?.columnFormats : undefined);
+    }
+    return out;
+  }, [widgets, datasets, versions]);
 
   const addCalculatedField = useCallback(
     (datasetId: string, name: string, expression: string, resultType: "measure" | "dimension") => {
@@ -742,6 +778,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     setParameters(doc.parameters ?? []);
     setFieldTypeOverrides(doc.fieldTypeOverrides ?? {});
     setCalculatedFields(doc.calculatedFields ?? []);
+    setAcknowledgedNotices(doc.acknowledgedNotices ?? []);
     /* eslint-enable react-hooks/set-state-in-effect */
   }, []);
 
@@ -754,6 +791,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       setPages(doc.pages.map(withCanvasSize)); setActivePageId(doc.activePageId);
       setGlobalFilters(doc.globalFilters); setBookmarks(doc.bookmarks); setStories(doc.stories ?? []);
       setParameters(doc.parameters); setCalculatedFields(doc.calculatedFields); setFieldTypeOverrides(doc.fieldTypeOverrides);
+      if (doc.acknowledgedNotices) setAcknowledgedNotices(doc.acknowledgedNotices);
     };
     window.addEventListener(DASHBOARD_EXTERNAL, handle);
     return () => { window.removeEventListener(DASHBOARD_EXTERNAL, handle); clearDashboardDraft(projectId); };
@@ -776,13 +814,14 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         bookmarks,
         stories,
         parameters,
-        calculatedFields,
+        calculatedFields: ownCalculatedFields,
         fieldTypeOverrides,
+        acknowledgedNotices,
       };
     publishDashboardDraft(projectId, document);
     const timer = setTimeout(() => { saveDashboardDocument(document, projectId); }, 800);
     return () => clearTimeout(timer);
-  }, [pages, activePageId, globalFilters, bookmarks, stories, parameters, calculatedFields, fieldTypeOverrides]);
+  }, [pages, activePageId, globalFilters, bookmarks, stories, parameters, ownCalculatedFields, fieldTypeOverrides, acknowledgedNotices]);
 
   // ── Multi-dataset cache ──────────────────────────────────────────────────────
   const [datasetCache, setDatasetCache] = useState<
@@ -790,6 +829,22 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   >({});
   const [loadingIds, setLoadingIds] = useState<Set<string>>(new Set());
   const [errorIds, setErrorIds] = useState<Record<string, string>>({});
+  // The order a dataset keeps for the values of a column or field (Low, Medium, High), for the first field on each chart's category axis.
+  const valueOrders = useMemo(() => {
+    const out: Record<string, string[] | undefined> = {};
+    for (const w of widgets) {
+      const orders = w.datasetId ? datasets[w.datasetId]?.valueOrders : undefined;
+      const category = w.shelves.columns[0];
+      let order = orders && category ? orders[category.name] : undefined;
+      // A true/false category is two entries in a fixed order, No then Yes, so it reads the same on every chart (and its two colours stay put).
+      if (!order && category?.booleanWords && w.datasetId) {
+        const records = datasetCache[w.datasetId]?.records;
+        if (records) order = booleanCategoryOrder(records.map((r) => r[category.id]));
+      }
+      out[w.id] = order;
+    }
+    return out;
+  }, [widgets, datasets, datasetCache]);
 
   // ── Aggregation cache (cursor + database inline) ──────────────────────────
   // Declared before the dataset effect below, which clears entries when a dataset gets a new version.
@@ -897,6 +952,11 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           .map((f) => f.id),
       ];
       if (!groupByField || measureFields.length === 0) return;
+      // A measure needs the rows of each bar, which a streamed or database source does not hand over; the chart says so (chartData.ts).
+      const formulaMeasures = compileMeasures(calculatedFields.filter((cf) => cf.datasetId === widget.datasetId)).byId;
+      if (measureFields.some((id) => formulaMeasures.has(id))) return;
+      // The server-side database sum has no "Number of rows"; those widgets are drawn from the rows loaded here instead.
+      if (isDbSource && measureFields.includes(ROWS_FIELD_ID)) return;
 
       const cacheKey = `${widget.id}:${groupByField}:${measureFields.join(",")}`;
       if (aggregateCache[cacheKey] || aggregating.has(cacheKey)) return;
@@ -940,7 +1000,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           }),
         );
     });
-  }, [widgets, sources, aggregateCache, aggregating, databaseApi]);
+  }, [widgets, sources, aggregateCache, aggregating, databaseApi, calculatedFields]);
 
   // ── Selected widget & its dataset ───────────────────────────────────────────
   const selectedWidget = widgets.find((w) => w.id === selectedId);
@@ -964,16 +1024,22 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       const autoIsMeasure = detectColType(selectedDataset, h) === "float64" && !looksLikeYearColumn(selectedDataset, h);
       const t = override ?? (autoIsMeasure ? "measure" : "dimension");
       if (t === "measure") meas.push({ name: h, type: "measure", id: h });
-      else dims.push({ name: h, type: "dimension", id: h });
+      else {
+        // A true/false column (Yes/No, true/false) can be counted as Yes, as a share of Yes or as No, and keeps the words the data uses.
+        const words = booleanWordsOf(selectedDataset.records.map((r) => r[h]));
+        dims.push({ name: h, type: "dimension", id: h, ...(words ? { booleanWords: words } : {}) });
+      }
     });
-    calculatedFields
-      .filter((cf) => cf.datasetId === datasetId)
-      .forEach((cf) => {
-        const f: Field = { name: cf.name, type: cf.resultType, id: calculatedFieldColumnId(cf.id), calc: true };
+    const forDataset = calculatedFields.filter((cf) => cf.datasetId === datasetId);
+    const formulaMeasures = compileMeasures(forDataset).byId;
+    forDataset.forEach((cf) => {
+        const id = calculatedFieldColumnId(cf.id);
+        const f: Field = { name: cf.name, type: cf.resultType, id, calc: true, ...(formulaMeasures.has(id) ? { formulaMeasure: true } : {}) };
         if (cf.resultType === "measure") meas.push(f);
         else dims.push(f);
-      });
-    return { activeDimensions: dims, activeMeasures: meas };
+    });
+    // "Number of rows" is always offered as a value, first, as in Power BI's "Count of <table>".
+    return { activeDimensions: dims, activeMeasures: [ROWS_FIELD, ...meas] };
   }, [selectedDataset, selectedWidget?.datasetId, fieldTypeOverrides, calculatedFields]);
 
   // Selected dataset's records with calculated-field columns injected — used
@@ -1144,6 +1210,30 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     [selectedId, updateWidget],
   );
 
+  // Sets how a value field's numbers are written. Scans every shelf, as the two handlers around it do.
+  const handleShelfFormatChange = useCallback(
+    (fieldId: string, format: ColumnFormatSpec | undefined) => {
+      if (!selectedId) return;
+      updateWidget(selectedId, (w) => {
+        const apply = (fields: Field[]) => fields.map((f) => (f.id === fieldId ? { ...f, format } : f));
+        return {
+          ...w,
+          shelves: {
+            columns: apply(w.shelves.columns),
+            rows: apply(w.shelves.rows),
+            color: apply(w.shelves.color),
+            size: apply(w.shelves.size),
+            shape: apply(w.shelves.shape),
+            detail: apply(w.shelves.detail),
+            tooltip: apply(w.shelves.tooltip),
+            playAxis: apply(w.shelves.playAxis),
+          },
+        };
+      });
+    },
+    [selectedId, updateWidget],
+  );
+
   // Binds/unbinds a shelf field to a list-kind parameter — scans every shelf for the same
   // reason handleShelfAggChange does (a field can live on more than one shelf role).
   const handleShelfParamChange = useCallback(
@@ -1217,6 +1307,20 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       effectiveConditionsForWidget(widget, { page: { filterConditions: activePage.filterConditions, crossFilter: activePage.crossFilter }, globalFilters, widgets, datasetCache }),
     [activePage.filterConditions, activePage.crossFilter, globalFilters, widgets, datasetCache],
   );
+
+  // ── The D4 notice: which visuals may show other numbers since empty cells, text in arithmetic and a division by 0 changed meaning. Worked out once the data of every dataset the
+  // dashboard draws is loaded; a dashboard with nothing affected is marked as told without saying anything.
+  const d4Pending = !acknowledgedNotices.includes("d4");
+  const d4Findings = useMemo(() => {
+    if (!d4Pending) return null;
+    const ids = [...new Set(pages.flatMap((p) => p.widgets.map((w) => w.datasetId)).filter((id): id is string => !!id))];
+    if (ids.some((id) => !datasetCache[id])) return null; // not loaded yet
+    return findD4Impact({ pages, calculatedFields, records: (id) => (datasetCache[id]?.records as Record<string, unknown>[] | undefined) ?? null });
+  }, [d4Pending, pages, calculatedFields, datasetCache]);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- nothing to tell about: remember that, so a later change is not mistaken for this one
+    if (d4Findings && d4Findings.length === 0) setAcknowledgedNotices((cur) => (cur.includes("d4") ? cur : [...cur, "d4"]));
+  }, [d4Findings]);
 
   // ── Chart data per widget ────────────────────────────────────────────────────
   // The computation itself is in dashboard/chartData.ts; this binds it to the data and settings on screen.
@@ -1374,12 +1478,38 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
             onToggleType={handleToggleFieldType}
             calculatedFields={calculatedFields.filter((cf) => cf.datasetId === selectedWidget?.datasetId)}
             sampleRows={selectedDatasetAugmented?.records.slice(0, 50) ?? []}
-            onSaveCalculatedField={(existing, name, expression, resultType) => {
-              if (!selectedWidget?.datasetId) return;
-              if (existing) updateCalculatedField(existing.id, { name, expression, resultType });
-              else addCalculatedField(selectedWidget.datasetId, name, expression, resultType);
+            canSaveOnDataset={!!selectedWidget?.datasetId && !!datasets[selectedWidget.datasetId]}
+            onSaveBinField={(field, name, definition) => {
+              const datasetId = selectedWidget?.datasetId;
+              const dataset = datasetId ? datasets[datasetId] : undefined;
+              if (!datasetId || !dataset) return false;
+              const bin: DatasetField = { id: createFieldId(), kind: "bin", name, source: field.name, ...definition };
+              const columns = (selectedDataset?.headers ?? []);
+              const taken = [...(dataset.fields ?? []).map((f) => f.name), ...(dataset.measures ?? []).map((m) => m.name)];
+              if (!checkField(bin, columns, taken).ok) return false;
+              void setDatasetFields(datasetId, [...(dataset.fields ?? []), bin]);
+              return true;
             }}
-            onDeleteCalculatedField={removeCalculatedField}
+            onSaveCalculatedField={(existing, name, expression, resultType, scope) => {
+              const datasetId = selectedWidget?.datasetId;
+              if (!datasetId) return;
+              const kept = datasets[datasetId]?.measures ?? [];
+              if (existing && isDatasetMeasureFieldId(existing.id)) {
+                // A measure that lives on the dataset is changed there.
+                const id = measureIdOf(existing.id);
+                void setDatasetMeasures(datasetId, kept.map((m) => (m.id === id ? { ...m, name, expression } : m)));
+              } else if (scope === "dataset") {
+                if (existing) removeCalculatedField(existing.id);
+                void setDatasetMeasures(datasetId, [...kept, { id: createMeasureId(), name, expression }]);
+              } else if (existing) updateCalculatedField(existing.id, { name, expression, resultType });
+              else addCalculatedField(datasetId, name, expression, resultType);
+            }}
+            onDeleteCalculatedField={(id) => {
+              const datasetId = selectedWidget?.datasetId;
+              if (isDatasetFieldId(id) && datasetId) void setDatasetFields(datasetId, (datasets[datasetId]?.fields ?? []).filter((f) => f.id !== fieldIdOf(id)));
+              else if (isDatasetMeasureFieldId(id) && datasetId) void setDatasetMeasures(datasetId, (datasets[datasetId]?.measures ?? []).filter((m) => m.id !== measureIdOf(id)));
+              else removeCalculatedField(id);
+            }}
           />
         </div>
       </div>
@@ -1387,6 +1517,16 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       {/* Center: Shelves + Canvas */}
       <div className="flex-1 flex flex-col overflow-hidden min-w-0 h-full">
         <PipelineRefreshBanner liveResults={liveChartResults} />
+        {d4Pending && d4Findings && d4Findings.length > 0 && (
+          <D4Notice
+            findings={d4Findings}
+            onDismiss={() => setAcknowledgedNotices((cur) => (cur.includes("d4") ? cur : [...cur, "d4"]))}
+            onShow={(finding) => {
+              setActivePageId(finding.pageId);
+              setSelectedId(finding.widgetId);
+            }}
+          />
+        )}
         <DashboardDataVersions
           datasetIds={[...new Set(widgets.map((w) => w.datasetId).filter((id): id is string => !!id))]}
           pins={datasetPins}
@@ -1506,6 +1646,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                   onDrop={(f, origin) => handleShelfDrop(slot.role, f, origin)}
                   onRemove={(id) => handleShelfRemove(slot.role, id)}
                   onChangeAgg={handleShelfAggChange}
+                  onChangeFormat={handleShelfFormatChange}
                   acceptType={slot.acceptType}
                   parameters={listParameters}
                   onChangeParam={handleShelfParamChange}
@@ -1548,7 +1689,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
             </div>
           )}
           {widgets.map((widget) => {
-            const { chartData, measureKeys, hasConfig } =
+            const { chartData, measureKeys, hasConfig, notice, matrix } =
               getWidgetChartData(widget);
             const widgetDataset = widget.datasetId
               ? datasetCache[widget.datasetId]
@@ -1595,6 +1736,8 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                 chartData={chartData}
                 measureKeys={measureKeys}
                 hasConfig={hasConfig}
+                notice={notice}
+                matrix={matrix}
                 rawRecords={widgetDataset?.records}
                 researchFiltersActive={!!widget.research && effectiveConditionsFor(widget).length > 0}
                 researchDataSampled={!!widget.research && source?.access === 'cursor' && (source.totalRows ?? 0) > (widgetDataset?.records.length ?? 0)}
@@ -1612,6 +1755,8 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                 parameters={parameters}
                 onDrillUp={handleDrillUp}
                 zoom={zoom}
+                defaultValueFormat={defaultFormats[widget.id]}
+                valueOrder={valueOrders[widget.id]}
               />
             );
           })}

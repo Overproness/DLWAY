@@ -38,6 +38,7 @@ export const DATA_HUB_TRANSFORMS: readonly DataHubSurfaceEntry[] = [
   { transformId: "sanitize-column-names", group: "column", label: "Clean names", order: 9 },
   { transformId: "derive-column", group: "column", label: "Custom column", order: 10 },
   { transformId: "hash-column", group: "column", label: "Hash", order: 11 },
+  { transformId: "bin", group: "column", label: "Bin", order: 12 },
 
   // row
   { transformId: "filter-rows", group: "row", label: "Filter rows", order: 0 },
@@ -63,6 +64,28 @@ export const DATA_HUB_TRANSFORMS: readonly DataHubSurfaceEntry[] = [
   { transformId: "assert-not-null", group: "quality", label: "Not null", order: 0 },
   { transformId: "assert-range", group: "quality", label: "In range", order: 1 },
   { transformId: "assert-unique", group: "quality", label: "Unique", order: 2 },
+
+  // more wrangling tools (Power Query's Home, Transform and Add column tabs)
+  { transformId: "keep-rows", group: "row", label: "Keep rows", order: 5 },
+  { transformId: "keep-duplicates", group: "row", label: "Keep duplicates", order: 6 },
+  { transformId: "reverse-rows", group: "row", label: "Reverse rows", order: 7 },
+  { transformId: "count-rows", group: "reduce", label: "Count rows", order: 4 },
+  { transformId: "find-replace", group: "reduce", label: "Find and replace", order: 5 },
+  { transformId: "round-numbers", group: "reduce", label: "Round", order: 6 },
+  { transformId: "column-math", group: "reduce", label: "Arithmetic", order: 7 },
+  { transformId: "fill-forward-backward", group: "reduce", label: "Fill down / up", order: 8 },
+  { transformId: "transpose", group: "combine", label: "Transpose", order: 5 },
+  { transformId: "demote-header", group: "combine", label: "Headers as first row", order: 6 },
+  { transformId: "conditional-column", group: "column", label: "Conditional column", order: 13 },
+  { transformId: "index-column", group: "column", label: "Index", order: 14 },
+  { transformId: "duplicate-column", group: "column", label: "Duplicate column", order: 15 },
+  { transformId: "extract-date-parts", group: "column", label: "Date parts", order: 16 },
+  { transformId: "date-difference", group: "column", label: "Time between", order: 17 },
+  { transformId: "rank-column", group: "column", label: "Rank", order: 18 },
+  { transformId: "running-total", group: "column", label: "Running total", order: 19 },
+  { transformId: "percent-of-total", group: "column", label: "Percent of total", order: 20 },
+  { transformId: "remove-errors", group: "row", label: "Remove errors", order: 8 },
+  { transformId: "replace-errors", group: "reduce", label: "Replace errors", order: 9 },
 ];
 
 export const DATA_HUB_TRANSFORM_IDS: ReadonlySet<string> = new Set(

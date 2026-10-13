@@ -95,6 +95,20 @@ export const TEMPLATES: Template[] = [
     training: { epochs: 3, batchSize: 8 },
   },
   {
+    name: "Head on a text encoder",
+    description: "A pretrained encoder reads each text once, in your browser, and the layers after it are trained on what it reads. Quick, and the encoder is not changed",
+    category: "NLP",
+    nodes: [
+      n("hf_text", 400, 40),
+      n("hf_pretrained", 400, 160, { modelId: "Xenova/all-MiniLM-L6-v2" }),
+      // One sigmoid unit is the builder's own way to say two classes; choosing a column with more classes asks for a unit for each, and says so.
+      n("dense", 400, 280, { units: 1, activation: "sigmoid", use_bias: "true" }),
+      n("output", 400, 400),
+    ],
+    connections: [[0,1],[1,2],[2,3]],
+    training: { epochs: 40, batchSize: 32, earlyStoppingEnabled: true, earlyStoppingPatience: 5 },
+  },
+  {
     name: "Autoencoder",
     description: "Symmetric encoder-decoder network",
     category: "Generative",

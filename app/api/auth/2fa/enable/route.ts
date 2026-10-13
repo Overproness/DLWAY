@@ -4,6 +4,7 @@ import { verifyTotp, generateRecoveryCodes, generateEmailCode } from "@/lib/2fa"
 import { enableTwoFactor, getTwoFactorSecret } from "@/lib/db-helpers";
 import { sendTwoFactorCode } from "@/lib/email";
 import { logger } from "@/lib/logger";
+import { captureServerEvent } from "@/lib/posthog-events";
 
 export async function POST(req: NextRequest) {
   try {
@@ -68,6 +69,11 @@ export async function POST(req: NextRequest) {
     const recoveryCodes = generateRecoveryCodes();
 
     logger.info({ userId: decoded.sub, method }, "2FA enabled successfully");
+    await captureServerEvent({
+      distinctId: decoded.sub,
+      event: "two_factor_enabled",
+      properties: { method },
+    });
 
     return NextResponse.json({
       ok: true,

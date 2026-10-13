@@ -56,6 +56,7 @@ const pca: Transform<Params, State> = {
   description: "Project correlated features onto principal axes via power iteration.",
   workerRequired: false,
   trainingOnly: false,
+  fitsOnTrainRows: true,
   paramsSchema: {
     properties: {
       columns: { type: "multiselect", label: "Input columns (empty = all numeric)", default: [], columnRole: "input", acceptedColumnTypes: ["float64", "int64"] },

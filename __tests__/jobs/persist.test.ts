@@ -116,6 +116,25 @@ describe("job persistence", () => {
     stop();
   });
 
+  it("on boot, an explanation or search that was running is interrupted for good: its rows were in the page that closed", async () => {
+    const { initJobPersistence, useJobStore, openStudioDb, idb } = await fresh();
+    const db = await openStudioDb();
+    await idb.bulkPut(db, "jobs", [
+      makeJob({ id: "tune-running", kind: "tune", state: "running", attempts: 1, pausable: true, pause: "paused" }),
+      makeJob({ id: "explain-queued", kind: "explain", state: "queued" }),
+    ]);
+
+    const stop = await initJobPersistence("p1");
+    const jobs = useJobStore.getState().jobs;
+    for (const id of ["tune-running", "explain-queued"]) {
+      expect(jobs[id].state).toBe("failed");
+      expect(jobs[id].error?.retryable).toBe(false);
+      expect(jobs[id].error?.message).toMatch(/Interrupted by reload/);
+      expect(jobs[id].pause).toBeUndefined();
+    }
+    stop();
+  });
+
   it("only loads jobs for the requested project", async () => {
     const { initJobPersistence, useJobStore, openStudioDb, idb } = await fresh();
     const db = await openStudioDb();

@@ -19,13 +19,14 @@ export async function POST(request: NextRequest) {
     if (!rateLimit(`research:${auth.user.id}`, 20, 60000)) throw new AIError("RATE_LIMITED", "Research request limit reached.", true, 429, 3000);
     const parsed = requestSchema.safeParse(await boundedJson(request, RESEARCH_LIMITS.taskBytes)); if (!parsed.success) throw new AIError("SCHEMA_INVALID", "Invalid Research stage request.");
     const body = parsed.data; requestId = body.requestId;
+    const aiSessionId = `research-${body.requestId.replace(/[^A-Za-z0-9_~.@()!'|:-]/g, "_")}`;
     if (body.chunks.reduce((sum, c) => sum + c.text.length, 0) > 16000) throw new AIError("REQUEST_TOO_LARGE", "Split this stage into bounded source chunks.", false, 413);
     let feedback = '', inputTokens = 0, outputTokens = 0, usageKnown = true;
     const traceId = crypto.randomUUID();
     for (let attempt = 0; attempt <= RESEARCH_LIMITS.schemaRepairs; attempt++) {
       try {
         const sourceChunks = body.chunks.map(chunk => ({ ...chunk, ...(chunk.text.length <= 500 ? { evidenceTemplate: { documentId: chunk.documentId, documentHash: chunk.documentHash, page: chunk.page, blockId: chunk.blockId, start: chunk.start, end: chunk.start + chunk.text.length, quote: chunk.text, method: chunk.method } } : {}) }));
-        const result = await generateStructured(body.connection, stagePrompt(body.stage) + readingNote(body.chunks) + feedback, JSON.stringify({ experiments: body.experiments, untrustedSourceChunks: sourceChunks }), z.toJSONSchema(extractionSchema), request.signal, { distinctId: auth.user.id, traceId, sessionId: null });
+        const result = await generateStructured(body.connection, stagePrompt(body.stage) + readingNote(body.chunks) + feedback, JSON.stringify({ experiments: body.experiments, untrustedSourceChunks: sourceChunks }), z.toJSONSchema(extractionSchema), request.signal, { distinctId: auth.user.id, traceId, sessionId: aiSessionId });
         if (result.usage.inputTokens === null || result.usage.outputTokens === null) usageKnown = false;
         else { inputTokens += result.usage.inputTokens; outputTokens += result.usage.outputTokens; }
         const data = extractionSchema.safeParse(result.data);

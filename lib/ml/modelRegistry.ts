@@ -11,6 +11,7 @@ import {
   isValidModelArtifactFile,
   type ModelArtifactFile,
   type ModelArtifactModality,
+  type ModelEncoderRef,
 } from "./modelArtifact";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -34,6 +35,8 @@ export interface ModelRegistryEntry {
   storage?: "disk" | "browser";
   /** The project asset of a browser-stored model (its `path` is `browser:<assetId>`). */
   assetId?: string;
+  /** Set when the model is a head on a pretrained encoder: its input is that encoder's vector, not a table's columns or raw pixels. */
+  encoder?: ModelEncoderRef;
 }
 
 async function readArtifactEntry(
@@ -66,6 +69,7 @@ function toEntry(
     savedAt: file.savedAt,
     sizeBytes,
     trainingState: file.trainingState,
+    encoder: file.encoder,
   };
 }
 

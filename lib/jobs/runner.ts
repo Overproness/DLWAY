@@ -2,7 +2,7 @@
 
 import { useJobStore } from "./jobStore";
 import { advanceThroughput, throughputFields, type ThroughputState } from "./throughput";
-import type { Job, JobHandler, JobKind } from "./types";
+import { LIVE_WORK_KINDS, type Job, type JobHandler, type JobKind } from "./types";
 
 // AbortControllers live here, not in the Zustand store — they aren't JSON-serializable and have
 // no business surviving a hydrate() from IDB.
@@ -143,7 +143,7 @@ export function cancelJob(id: string): void {
  *  in the DAG, its fencing token) — re-running it on its own would write outputs no run knows
  *  about. A failed step is retried by starting a new run. */
 export function isRetryableKind(kind: JobKind): boolean {
-  return kind !== "pipelineStep";
+  return kind !== "pipelineStep" && !LIVE_WORK_KINDS.has(kind);
 }
 
 /** Re-queues a failed or cancelled job for another attempt. No-op for any other state. */

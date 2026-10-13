@@ -1013,44 +1013,6 @@ export const DataHubView = memo(function DataHubView({
     return () => { void engine.close().catch(() => {}); };
   }, [transformWindowSource]);
 
-  const handleOpenTransformWindow = useCallback(async () => {
-    if (!selectedFile) return;
-    const dataset = useDatasetStore.getState().datasets[selectedFile.id];
-    if (!dataset) {
-      toast({ title: "Dataset isn't ready yet", description: "Give it a moment and try again." });
-      return;
-    }
-    let engine = duckdbProfileSource?.engine;
-    let tableSql = duckdbProfileSource?.tableSql;
-    let sampleDf: DataFrame;
-    try {
-      if (engine && tableSql) {
-        sampleDf = engineResultToDataFrame(await engine.query(`SELECT * FROM ${tableSql} LIMIT 10000`));
-      } else {
-        const projectId = getActiveProject()?.id;
-        if (!projectId) return;
-        engine = withScopedFiles(await createEngine());
-        const source = await loadDatasetSource(projectId, selectedFile.id, engine, 10000);
-        if (!source) throw new Error("This file's format cannot be opened in Transform.");
-        tableSql = source.tableSql;
-        sampleDf = source.sampleDf;
-      }
-    } catch (error) {
-      if (!duckdbProfileSource) void engine?.close().catch(() => {});
-      toast({ title: "Can't open in Transform", description: error instanceof Error ? error.message : String(error) });
-      return;
-    }
-    setTransformWindowSource({
-      datasetId: selectedFile.id,
-      baseSampleDf: sampleDf,
-      baseTableSql: tableSql,
-      baseVersionId: dataset.currentVersionId,
-      engine,
-      ownsEngine: engine !== duckdbProfileSource?.engine,
-    });
-    setTransformWindowOpen(true);
-  }, [selectedFile, duckdbProfileSource, toast]);
-
   // A second, dataset-id-keyed way to open the same TransformWindow — for a caller (ProfileView)
   // that already has a real Dataset id and no LoadedFile at all (e.g. a dataset from a prior
   // session that was never loaded into this browser tab's legacy file list). Resolves its own
@@ -1091,6 +1053,15 @@ export const DataHubView = memo(function DataHubView({
     },
     [toast],
   );
+
+  // The file workspace's "Open Transform Window" button. It used to read the workspace's own copy of the file (the one registered for
+  // profiling) while labelling the session with the dataset's current version: after a restore, or a Transform that made a new version,
+  // the two differ, and the new version would have been computed from rows other than the version it names as its parent. It now opens
+  // the same way every other entry point does, from the current version's stored file.
+  const handleOpenTransformWindow = useCallback(async () => {
+    if (!selectedFile) return;
+    await handleOpenTransformForDataset(selectedFile.id);
+  }, [selectedFile, handleOpenTransformForDataset]);
 
   // Helper to generate short IDs
   const genId = () =>

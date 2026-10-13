@@ -1,5 +1,5 @@
 "use client";
-import { memo, useEffect, useMemo, useState, type ComponentType } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetFooter, SheetDescription } from "../../../ui/sheet";
 import { Button } from "../../../ui/button";
@@ -12,28 +12,13 @@ import type { NodeResult } from "../../../../lib/ml/preprocessing/graph/types";
 import { ParamsForm } from "../ParamsForm";
 import { PrepFlowSchemaBridge } from "../PrepFlowSchemaBridge";
 import { MiniGridPreview } from "./MiniGridPreview";
-import { JoinNodeForm } from "./nodeForms/JoinNodeForm";
-import { UnionNodeForm } from "./nodeForms/UnionNodeForm";
-import { StandardizeNodeForm } from "./nodeForms/StandardizeNodeForm";
-import { TypeCastNodeForm } from "./nodeForms/TypeCastNodeForm";
-import type { NodeFormProps } from "./nodeForms/types";
+import { BESPOKE_FORMS } from "./nodeForms/registry";
+import { retiredStepNote } from "../../../../lib/ml/preprocessing/retiredSteps";
 
 interface NodeConfigPanelProps {
   nodeId: string | null;
   onClose: () => void;
 }
-
-// Bespoke, richer forms for the highest-usage transform types (PLAN §4.2-§4.5 / §7 phase 3).
-// Every other transform type still gets a fully dynamic, schema-aware form via the generic
-// ParamsForm below — nothing is hardcoded or unreachable, this just layers better UX on top for
-// these five. Filter Rows has no entry here: ConditionsField (rendered generically) already
-// covers §4.5's condition-rows + AND/OR requirement in full, so a wrapper would add nothing.
-const BESPOKE_FORMS: Record<string, ComponentType<NodeFormProps>> = {
-  join: JoinNodeForm,
-  union: UnionNodeForm,
-  "standardize-values": StandardizeNodeForm,
-  "cast-type": TypeCastNodeForm,
-};
 
 /** Runs a transform once against resolved inputs — shared by the debounced live-preview effect
  *  and the Apply handler so the "preview before saving" and "actually saved" code paths can't
@@ -188,6 +173,12 @@ export const NodeConfigPanel = memo(function NodeConfigPanel({ nodeId, onClose }
           <SheetTitle>{stepData.label ?? transform.name}{paramSummary ? `: ${paramSummary}` : ""}</SheetTitle>
           <SheetDescription>{transform.description}</SheetDescription>
         </SheetHeader>
+
+        {retiredStepNote(stepData.transformId) && (
+          <p role="note" className="rounded border border-primary/40 bg-primary/[0.07] px-2 py-1.5 text-xs">
+            {retiredStepNote(stepData.transformId)}
+          </p>
+        )}
 
         {!inputsReady && (
           <p className="rounded border border-warning/40 bg-warning/10 px-2 py-1.5 text-xs text-warning">

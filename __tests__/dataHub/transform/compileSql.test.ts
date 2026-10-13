@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { compileSteps, isTransformFoldable } from "../../../lib/dataHub/transform/compileSql";
+import { booleanCastSql } from "../../../lib/dataHub/transform/castSql";
 import type { PipelineStep } from "../../../lib/ml/preprocessing/types";
 
 function step(transformId: string, params: Record<string, unknown>, overrides: Partial<PipelineStep> = {}): PipelineStep {
@@ -172,7 +173,8 @@ describe("compileSteps", () => {
       );
       expect(result.sql).toContain(`TRY_CAST(REPLACE(CAST("amount" AS VARCHAR), ',', '') AS DOUBLE) AS "amount"`);
       expect(result.sql).toContain(`CAST(TRUNC(TRY_CAST(REPLACE(CAST("qty" AS VARCHAR), ',', '') AS DOUBLE)) AS BIGINT) AS "qty"`);
-      expect(result.sql).toContain(`(CAST("flag" AS VARCHAR) IN ('true', '1')) AS "flag"`);
+      expect(result.sql).toContain(`${booleanCastSql('"flag"')} AS "flag"`);
+      expect(result.sql).toContain(`'yes'`); // Yes/No convert, not just true/1
       expect(result.sql).toContain(`CAST("label" AS VARCHAR) AS "label"`);
     });
 
@@ -186,8 +188,9 @@ describe("compileSteps", () => {
       expect(result.sql).toBeNull();
     });
 
-    it("does not fold an empty columns spec", () => {
+    it("does not fold an empty columns spec, nor the text \"{}\" a step used to start with", () => {
       expect(compileSteps([step("cast-type", { columns: {} })], "src").sql).toBeNull();
+      expect(compileSteps([step("cast-type", { columns: "{}" })], "src").sql).toBeNull();
     });
   });
 

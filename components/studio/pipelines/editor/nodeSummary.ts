@@ -51,8 +51,14 @@ interface SummarizableConfig {
   modelName?: string;
   // ml.evaluateModel (and where a classical model is scored)
   partition?: string;
+  partitions?: string[];
   evaluateOn?: string;
   head?: string;
+  // ml.tuneClassical, ml.tuneNeural
+  method?: string;
+  stopPoorTrials?: string;
+  trials?: number;
+  validation?: string;
   // ml.batchPredict
   batchSize?: number;
   onBadRows?: string;
@@ -157,8 +163,23 @@ export function summarizeNode(data: OperationNodeData, connectedPorts: string[] 
       return [config.modelName || nameOf(config.modelGraphAssetId) || "unknown model graph", "trains on the train partition"];
     case "ml.trainClassical":
       return [nameOf(config.modelGraphAssetId) || "unknown model graph", `fits on train rows, scored on ${config.evaluateOn === "val" ? "validation" : "test"} rows`, "metrics only, no model kept"];
+    case "ml.tuneClassical": {
+      const how = config.method === "tpe" ? "Bayesian" : config.method === "grid" ? "grid" : "random";
+      const validation = config.validation === "validation" ? "validation rows" : `${config.validation}-fold`;
+      return [nameOf(config.modelGraphAssetId) || "unknown model graph", `${how} search, ${config.trials ?? "?"} trials, scored on ${validation}`, "test rows never used"];
+    }
+    case "ml.tuneNeural": {
+      const how = config.method === "tpe" ? "Bayesian" : "random";
+      const stop = config.stopPoorTrials === "off" ? "no early stopping" : config.stopPoorTrials === "halving" ? "poor trials halved away" : "poor trials stopped early";
+      return [nameOf(config.modelGraphAssetId) || "unknown model graph", `${how} search, ${config.trials ?? "?"} trials, ${stop}`, "test rows never used"];
+    }
     case "ml.evaluateModel":
-      return [`Score on ${config.partition === "val" ? "validation" : "test"} rows`, config.head ? `output "${config.head}"` : "accuracy · F1 · confusion matrix, or MAE · RMSE · R²"];
+      {
+        const names: Record<string, string> = { train: "train", val: "validation", test: "test" };
+        const parts = (config.partitions && config.partitions.length > 0 ? config.partitions : [config.partition ?? "test"]) as string[];
+        const ordered = ["train", "val", "test"].filter((p) => parts.includes(p)).map((p) => names[p]);
+        return [`Score on ${ordered.join(", ")} rows`, config.head ? `output "${config.head}"` : "accuracy · F1 · ROC-AUC · confusion matrix, or MAE · RMSE · R²"];
+      }
     case "ml.batchPredict":
       return [config.head ? `Predict output "${config.head}"` : "Predict every row", `${(config.batchSize ?? 2000).toLocaleString()}-row batches · ${config.onBadRows === "fail" ? "fail on bad rows" : "mark bad rows"}`, outputLine()];
     case "ml.fineTuneModel": {

@@ -1,5 +1,22 @@
 // TS-side (generation-time) data helpers shared by chart generators.
+import { sequenceKeys } from "@/lib/formula/binning";
 import type { ChartDataRow } from "../types";
+
+/** Items whose labels all stand for places in one sequence (bins such as 0–5, 6–11, 12–17; months; weekdays), in that order. Null when any label does
+ *  not, so the caller keeps its own order. A blank label goes last, whichever way the rest run. Ties keep their order. */
+function inSequence<T>(items: readonly T[], labelOf: (item: T) => string, direction: 1 | -1 = 1): T[] | null {
+  const keys = sequenceKeys(items.map(labelOf));
+  if (!keys) return null;
+  return items
+    .map((item, position) => ({ item, key: keys[position], position }))
+    .sort((a, b) => {
+      if (a.key === b.key) return a.position - b.position;
+      if (a.key === Number.POSITIVE_INFINITY) return 1;
+      if (b.key === Number.POSITIVE_INFINITY) return -1;
+      return (a.key - b.key) * direction;
+    })
+    .map((entry) => entry.item);
+}
 
 /**
  * Orders category rows before the chart is generated. Sorting here (at
@@ -20,7 +37,8 @@ export function applySortOrder(
   sortOrder: "none" | "asc" | "desc" | "axis-asc" | "axis-desc" | "custom" | undefined,
   customOrder?: string[],
 ): ChartDataRow[] {
-  if (!sortOrder || sortOrder === "none") return data;
+  // With no sort chosen, bins, months and weekdays still come in their own order rather than the order they first appear in the data.
+  if (!sortOrder || sortOrder === "none") return inSequence(data, (row) => String(row.name)) ?? data;
   if (sortOrder === "custom") {
     if (!customOrder || customOrder.length === 0) return data;
     const rank = new Map(customOrder.map((v, i) => [v, i]));
@@ -31,11 +49,13 @@ export function applySortOrder(
     });
   }
   if (sortOrder === "axis-asc" || sortOrder === "axis-desc") {
-    const allNumeric = data.every((row) => row.name !== "" && !isNaN(Number(row.name)));
     const dir = sortOrder === "axis-asc" ? 1 : -1;
+    const sequence = inSequence(data, (row) => String(row.name), dir);
+    if (sequence) return sequence;
+    const allNumeric = data.every((row) => row.name !== "" && !isNaN(Number(row.name)));
     return [...data].sort((a, b) => {
       if (allNumeric) return (Number(a.name) - Number(b.name)) * dir;
-      return String(a.name).localeCompare(String(b.name)) * dir;
+      return String(a.name).localeCompare(String(b.name), undefined, { numeric: true }) * dir;
     });
   }
   if (!sortKey) return data;
@@ -62,7 +82,7 @@ export function applyColumnSortOrder(
   sortOrder: "none" | "asc" | "desc" | "axis-asc" | "axis-desc" | "custom" | undefined,
   customOrder?: string[],
 ): string[] {
-  if (!sortOrder || sortOrder === "none") return keys;
+  if (!sortOrder || sortOrder === "none") return inSequence(keys, (key) => key) ?? keys;
   if (sortOrder === "custom") {
     if (!customOrder || customOrder.length === 0) return keys;
     const rank = new Map(customOrder.map((v, i) => [v, i]));
@@ -73,9 +93,11 @@ export function applyColumnSortOrder(
     });
   }
   if (sortOrder === "axis-asc" || sortOrder === "axis-desc") {
-    const allNumeric = keys.every((k) => k !== "" && !isNaN(Number(k)));
     const dir = sortOrder === "axis-asc" ? 1 : -1;
-    return [...keys].sort((a, b) => (allNumeric ? (Number(a) - Number(b)) * dir : a.localeCompare(b) * dir));
+    const sequence = inSequence(keys, (key) => key, dir);
+    if (sequence) return sequence;
+    const allNumeric = keys.every((k) => k !== "" && !isNaN(Number(k)));
+    return [...keys].sort((a, b) => (allNumeric ? (Number(a) - Number(b)) * dir : a.localeCompare(b, undefined, { numeric: true }) * dir));
   }
   const total = (k: string) => data.reduce((s, row) => s + (Number(row[k]) || 0), 0);
   return [...keys].sort((a, b) => {

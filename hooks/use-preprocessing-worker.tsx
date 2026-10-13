@@ -103,9 +103,10 @@ export function usePreprocessingWorker() {
   // "run-transform-step" comment for why this calls the transform directly rather than routing
   // through fitTransform/fitStep's PipelineRunner-based paths.
   const runTransformStep = useCallback(
-    (transformId: string, df: DataFrame, params: Record<string, unknown>): Promise<TransformStepResultData> => {
+    (transformId: string, df: DataFrame, params: Record<string, unknown>, fitDf?: DataFrame): Promise<TransformStepResultData> => {
       const sdf = serializeDataFrame(df);
-      return send({ type: "run-transform-step", transformId, params, dataFrame: sdf }, getTransferables(sdf) as Transferable[]) as Promise<TransformStepResultData>;
+      const fitSdf = fitDf ? serializeDataFrame(fitDf) : undefined;
+      return send({ type: "run-transform-step", transformId, params, dataFrame: sdf, ...(fitSdf ? { fitDataFrame: fitSdf } : {}) }, [...getTransferables(sdf), ...(fitSdf ? getTransferables(fitSdf) : [])] as Transferable[]) as Promise<TransformStepResultData>;
     }, [send],
   );
 

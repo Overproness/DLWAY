@@ -27,6 +27,8 @@ const KIND_LABEL: Record<JobKind, string> = {
   pipelineStep: "Pipeline step",
   researchStage: "Research figures",
   ocr: "Research OCR",
+  explain: "Explanation",
+  tune: "Tuning",
 };
 
 /** Jobs that were queued/running in `prev` and are done or failed in `next`. Jobs absent from `prev`

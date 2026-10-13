@@ -11,8 +11,9 @@ vi.mock("../../../lib/dataHub/storage/opfs", () => ({
 
 const addVersionMock = vi.fn();
 let datasetsFixture: Record<string, { currentVersionId: string }> = {};
+let versionsFixture: Record<string, { columnFormats?: Record<string, unknown> }> = {};
 vi.mock("../../../lib/dataHub/store/datasetStore", () => ({
-  useDatasetStore: { getState: () => ({ addVersion: addVersionMock, datasets: datasetsFixture }) },
+  useDatasetStore: { getState: () => ({ addVersion: addVersionMock, datasets: datasetsFixture, versions: versionsFixture }) },
 }));
 
 const saveTransformRecipeMock = vi.fn();
@@ -54,7 +55,8 @@ function makeEngine(overrides: Partial<EngineHandle> = {}): EngineHandle {
     queryArrow: vi.fn(),
     registerFile: vi.fn(async () => {}),
     registerFileURL: vi.fn(async () => {}),
-    readFile: vi.fn(async () => new Uint8Array([1, 2, 3])),
+    // Not a real table, but shaped like a Parquet file (it starts and ends with "PAR1"), which is all the writer checks for.
+    readFile: vi.fn(async () => new Uint8Array([0x50, 0x41, 0x52, 0x31, 0, 0, 0, 0, 0x50, 0x41, 0x52, 0x31])),
     dropFile: vi.fn(async () => {}),
     close: vi.fn(async () => {}),
     ...overrides,
@@ -100,7 +102,7 @@ describe("executeRecipe", () => {
     expect(queries.some((q) => q.startsWith("COPY"))).toBe(true);
   });
 
-  it("falls back to JS and produces CSV when a step doesn't fold", async () => {
+  it("falls back to JS and writes a typed Parquet file when a step doesn't fold", async () => {
     const engine = makeEngine();
     const df = makeDf(3);
     const loadBaseDataFrame = vi.fn(async () => df);
@@ -117,12 +119,53 @@ describe("executeRecipe", () => {
 
     expect(loadBaseDataFrame).toHaveBeenCalledTimes(1);
     expect(result.ok).toBe(true);
-    if (result.ok && result.format === "csv") {
+    if (result.ok && result.format === "parquet") {
       expect(result.rowCount).toBe(3);
       expect(result.bytes).toBeInstanceOf(Uint8Array);
-      expect(new TextDecoder().decode(result.bytes)).toContain("id,name");
+      expect(result.columns).toEqual(["id", "name"]);
       expect(result.folding).toEqual({ totalSteps: 2, foldedCount: 1, blockedAtStepId: "s2" });
-      expect(result.log.length).toBeGreaterThan(0);
+      expect(result.log?.length).toBeGreaterThan(0);
+    } else {
+      throw new Error("expected a parquet result");
+    }
+  });
+
+  it("keeps the declared column types when it writes the JS result (id stays an integer, name text)", async () => {
+    const queries: string[] = [];
+    const engine = makeEngine({
+      query: vi.fn(async (sql: string): Promise<EngineQueryResult> => {
+        queries.push(sql);
+        return { columns: [], rowCount: 0, rows: [] };
+      }),
+    });
+    await executeRecipe({
+      pipeline: pipeline([{ id: "s1", transformId: "cast-type", enabled: true, params: { columns: {} } }]),
+      engine,
+      baseTableSql: "read_csv_auto('f.csv')",
+      loadBaseDataFrame: async () => makeDf(),
+    });
+    const copy = queries.find((q) => q.startsWith("COPY"));
+    expect(copy).toBeDefined();
+    expect(copy).toContain('TRY_CAST("c0" AS BIGINT) AS "id"');
+    expect(copy).toContain('"c1" AS "name"');
+  });
+
+  it("falls back to CSV, and says so in the log, when the engine can't write the Parquet file", async () => {
+    const engine = makeEngine({
+      registerFile: vi.fn(async () => {
+        throw new Error("no memory");
+      }),
+    });
+    const result = await executeRecipe({
+      pipeline: pipeline([{ id: "s1", transformId: "cast-type", enabled: true, params: { columns: {} } }]),
+      engine,
+      baseTableSql: "read_csv_auto('f.csv')",
+      loadBaseDataFrame: async () => makeDf(),
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok && result.format === "csv") {
+      expect(new TextDecoder().decode(result.bytes)).toContain("id,name");
+      expect(result.log.join(" ")).toContain("couldn't be written as Parquet");
     } else {
       throw new Error("expected a csv result");
     }
@@ -138,7 +181,7 @@ describe("executeRecipe", () => {
     });
     expect(result.ok).toBe(true);
     if (result.ok) {
-      expect(result.format).toBe("csv");
+      expect(result.format).toBe("parquet");
       expect(result.folding).toEqual({ totalSteps: 1, foldedCount: 0, blockedAtStepId: "s1" });
     }
   });
@@ -182,7 +225,7 @@ describe("executeRecipe", () => {
     });
 
     expect(result.ok).toBe(true);
-    if (result.ok) expect(result.format).toBe("csv");
+    if (result.ok) expect(result.format).toBe("parquet");
     expect(loadBaseDataFrame).toHaveBeenCalledTimes(1);
   });
 
@@ -247,6 +290,9 @@ describe("executeRecipe, join/union SQL folding (compileStepsWithMultiInput)", (
       query: vi.fn(async (sql: string): Promise<EngineQueryResult> => {
         queries.push(sql);
         if (sql.includes("count(*)")) return { columns: [], rowCount: 1, rows: [[2]] };
+        // DESCRIBE answers with a row per column: its name and its DuckDB type
+        if (sql.startsWith("DESCRIBE") && sql.includes("secondary.parquet")) return { columns: [], rowCount: 2, rows: [["id", "BIGINT"], ["amount", "DOUBLE"]] };
+        if (sql.startsWith("DESCRIBE")) return { columns: [], rowCount: 2, rows: [["id", "BIGINT"], ["name", "VARCHAR"]] };
         if (sql.includes("secondary.parquet")) return { columns: [{ name: "id", type: "Int64" }, { name: "amount", type: "Float64" }], rowCount: 0, rows: [] };
         if (sql.includes("LIMIT 0")) return { columns: [{ name: "id", type: "Int64" }, { name: "name", type: "Utf8" }], rowCount: 0, rows: [] };
         return { columns: [], rowCount: 0, rows: [] };
@@ -295,7 +341,7 @@ describe("executeRecipe, join/union SQL folding (compileStepsWithMultiInput)", (
     expect(loadDatasetSourceMock).not.toHaveBeenCalled(); // fuzzyMatch is checked before ever resolving the secondary
     expect(loadSecondaryDataFrames.s1).toHaveBeenCalledTimes(1);
     expect(result.ok).toBe(true);
-    if (result.ok) expect(result.format).toBe("csv");
+    if (result.ok) expect(result.format).toBe("parquet");
   });
 
   it("folds a union step to SQL by name", async () => {
@@ -353,7 +399,7 @@ describe("executeRecipe, join/union SQL folding (compileStepsWithMultiInput)", (
     expect(loadDatasetSourceMock).not.toHaveBeenCalled();
     expect(loadSecondaryDataFrames.s1).toHaveBeenCalledTimes(1);
     expect(result.ok).toBe(true);
-    if (result.ok) expect(result.format).toBe("csv");
+    if (result.ok) expect(result.format).toBe("parquet");
   });
 });
 
@@ -406,7 +452,7 @@ describe("applyRecipe", () => {
     });
   });
 
-  it("produces a CSV asset for the JS-fallback path", async () => {
+  it("produces a Parquet asset for the JS-fallback path too", async () => {
     putBlobMock.mockReset().mockResolvedValue({ hash: "sha256-def", opfsKey: "k2", size: 10, deduped: true });
     addVersionMock.mockReset().mockResolvedValue({ id: "dsv_2" } as DatasetVersion);
 
@@ -420,8 +466,31 @@ describe("applyRecipe", () => {
     });
 
     const [, file] = putBlobMock.mock.calls[0];
+    expect(file.name).toBe("data.parquet");
+    expect(file.type).toBe("application/vnd.apache.parquet");
+    const [, input] = addVersionMock.mock.calls[0];
+    expect(input.assets[0].formatId).toBe("parquet");
+  });
+
+  it("produces a CSV asset only when the Parquet write fails", async () => {
+    putBlobMock.mockReset().mockResolvedValue({ hash: "sha256-def", opfsKey: "k2", size: 10, deduped: true });
+    addVersionMock.mockReset().mockResolvedValue({ id: "dsv_2" } as DatasetVersion);
+
+    await applyRecipe({
+      projectId: "proj1",
+      datasetId: "ds1",
+      pipeline: pipeline([{ id: "s1", transformId: "cast-type", enabled: true, params: { columns: {} } }]),
+      engine: makeEngine({
+        registerFile: vi.fn(async () => {
+          throw new Error("no memory");
+        }),
+      }),
+      baseTableSql: "read_csv_auto('f.csv')",
+      loadBaseDataFrame: async () => makeDf(),
+    });
+
+    const [, file] = putBlobMock.mock.calls[0];
     expect(file.name).toBe("data.csv");
-    expect(file.type).toBe("text/csv");
     const [, input] = addVersionMock.mock.calls[0];
     expect(input.assets[0].formatId).toBe("csv");
   });
@@ -737,5 +806,71 @@ describe("applyRecipe", () => {
 
     expect(profileTableSqlMock).not.toHaveBeenCalled();
     expect(putCachedProfileMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("applyRecipe: display formats", () => {
+  const countingEngine = (largest: number) =>
+    makeEngine({
+      query: vi.fn(async (sql: string): Promise<EngineQueryResult> => {
+        if (sql.includes("max(abs(")) return { columns: [], rowCount: 1, rows: [[largest]] };
+        if (sql.includes("count(*)")) return { columns: [], rowCount: 1, rows: [[2]] };
+        if (sql.includes("LIMIT 0")) return { columns: [{ name: "id", type: "Int64" }, { name: "rate", type: "Float64" }], rowCount: 0, rows: [] };
+        return { columns: [], rowCount: 0, rows: [] };
+      }),
+    });
+  const keepIdRate: PipelineStep = { id: "s1", transformId: "column-select", enabled: true, params: { action: "keep", columns: ["id", "rate"] } };
+  const setup = () => {
+    putBlobMock.mockReset().mockResolvedValue({ hash: "sha256-abc", opfsKey: "k1", size: 42, deduped: false });
+    addVersionMock.mockReset().mockResolvedValue({ id: "dsv_1" } as DatasetVersion);
+    saveTransformRecipeMock.mockReset().mockResolvedValue({ assetId: "recipe-1", recipeHash: "sha256-r" });
+    getFormatMock.mockReset().mockReturnValue({ duckdbReader: (name: string) => `read_parquet('${name}')` });
+    datasetsFixture = { ds1: { currentVersionId: "dsv_0" } };
+    versionsFixture = {};
+  };
+  const apply = (steps: PipelineStep[], engine: EngineHandle, extra: Record<string, unknown> = {}) =>
+    applyRecipe({ projectId: "proj1", datasetId: "ds1", pipeline: pipeline(steps), engine, baseTableSql: "read_csv_auto('f.csv')", loadBaseDataFrame: async () => makeDf(), ...extra });
+
+  it("saves a Format step with the new version even though the recipe ran as SQL, with no table in memory", async () => {
+    setup();
+    await apply([keepIdRate, { id: "s2", transformId: "format-column", enabled: true, params: { column: "rate", formatKind: "currency", currencySymbol: "€" } }], countingEngine(1));
+    const [, input] = addVersionMock.mock.calls[0];
+    expect(input.columnFormats).toEqual({ rate: { kind: "currency", currencySymbol: "€", decimalPlaces: 2, thousandsSeparator: true } });
+  });
+
+  it("decides a percentage from the finished file: a column holding 26.5 is saved as already-percent", async () => {
+    setup();
+    await apply([keepIdRate, { id: "s2", transformId: "format-column", enabled: true, params: { column: "rate", formatKind: "percentage" } }], countingEngine(74));
+    const [, input] = addVersionMock.mock.calls[0];
+    expect(input.columnFormats.rate).toMatchObject({ kind: "percentage", percentageAlreadyScaled: true });
+  });
+
+  it("keeps the formats the base version already had for columns that are still there", async () => {
+    setup();
+    versionsFixture = { dsv_0: { columnFormats: { rate: { kind: "percentage", percentageAlreadyScaled: true }, gone: { kind: "currency" } } } };
+    await apply([keepIdRate], countingEngine(1), { baseVersionId: "dsv_0" });
+    const [, input] = addVersionMock.mock.calls[0];
+    expect(Object.keys(input.columnFormats)).toEqual(["rate"]);
+  });
+
+  it("saves no formats when nothing is formatted", async () => {
+    setup();
+    await apply([{ id: "s1", transformId: "column-select", enabled: true, params: { action: "keep", columns: ["id"] } }], countingEngine(1));
+    const [, input] = addVersionMock.mock.calls[0];
+    expect(input.columnFormats).toEqual({});
+  });
+
+  it("a Format step no longer stops the recipe from running as SQL", async () => {
+    setup();
+    const result = await executeRecipe({
+      pipeline: pipeline([keepIdRate, { id: "s2", transformId: "format-column", enabled: true, params: { column: "rate", formatKind: "percentage" } }]),
+      engine: countingEngine(1),
+      baseTableSql: "read_csv_auto('f.csv')",
+      loadBaseDataFrame: async () => {
+        throw new Error("the JavaScript path must not run");
+      },
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.folding).toEqual({ totalSteps: 2, foldedCount: 2, blockedAtStepId: null });
   });
 });

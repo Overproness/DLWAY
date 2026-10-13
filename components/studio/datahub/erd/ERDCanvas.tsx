@@ -54,11 +54,12 @@ import {
 import { checkReferentialIntegrity } from "@/lib/dataHub/erd/referentialIntegrity";
 import { detectRelationshipSuggestions, looksLikeKeyName, type TableColumns } from "@/lib/dataHub/erd/detectRelations";
 import { generateJsonExport, generateSqlDdl, generatePanderaSchema, generatePydanticModels, type ModelExportConfig, type ExportTable } from "@/lib/dataHub/erd/modelExport";
-import { formatFieldValue, FIELD_FORMAT_KINDS, FIELD_FORMAT_LABEL, type FieldFormatKind } from "@/lib/dataHub/erd/fieldFormat";
+import { formatFieldValue, FIELD_FORMAT_KINDS, FIELD_FORMAT_LABEL, fieldFormatToSpec, specToFieldFormat, type FieldFormatKind } from "@/lib/dataHub/erd/fieldFormat";
 import { parseFormula } from "@/lib/dataHub/measures/parseFormula";
 import { validateFormula, type MeasureTable } from "@/lib/dataHub/measures/validateFormula";
 import { compileFormula, type MeasureTableSql } from "@/lib/dataHub/measures/compileFormula";
 import { TableNode, type TableNodeData, type TableNodeColumn } from "./TableNode";
+import { missingFor } from "@/lib/formula/datasetMeasures";
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
 import type { ColumnType, DataFrame } from "@/lib/ml/preprocessing/types";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -133,6 +134,7 @@ function FormulaText({ formula }: { formula: string }) {
 function ERDCanvasInner({ onClose }: { onClose: () => void }) {
   const projectId = getActiveProject()?.id ?? null;
   const datasets = useDatasetStore((s) => s.datasets);
+  const versions = useDatasetStore((s) => s.versions);
   const datasetOrder = useDatasetStore((s) => s.datasetOrder);
 
   const [model, setModel] = useState<SemanticModel | null>(null);
@@ -373,8 +375,11 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
     setSaved(false);
   }, []);
 
+  // A column has ONE format: the one saved with its dataset's current version, which Transform, Profile, dashboards and PrepFlow read too. Picking one here sets it there; the model's own
+  // per-field format (what this screen kept before) is read as a fallback for a column with none, and is dropped once the column has one.
   const setColumnFormat = useCallback((datasetId: string, column: string, format: FieldFormatKind) => {
-    setModel((prev) => (prev ? setFieldFormat(prev, datasetId, column, format) : prev));
+    void useDatasetStore.getState().setColumnFormat(datasetId, column, fieldFormatToSpec(format));
+    setModel((prev) => (prev ? setFieldFormat(prev, datasetId, column, "none") : prev));
     setSaved(false);
   }, []);
 
@@ -433,6 +438,17 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
       .filter((t): t is MeasureTable => t !== null);
   }, [model, tables, datasets]);
 
+  // The measures saved on the model's datasets (the same ones the Transform window lists and dashboards use), with the columns a formula needs that its table no longer has.
+  const datasetMeasures = useMemo(
+    () =>
+      (model?.datasetIds ?? []).flatMap((id) => {
+        const measures = datasets[id]?.measures ?? [];
+        const names = measures.map((m) => m.name);
+        const columns = (tables[id]?.columns ?? []).map((c) => c.name);
+        return measures.map((measure) => ({ datasetName: datasets[id]?.name ?? id, measure, missing: tables[id]?.loading ? [] : missingFor(measure, columns, names) }));
+      }),
+    [model?.datasetIds, datasets, tables],
+  );
   const measureTableSql: MeasureTableSql = useMemo(() => {
     const map: MeasureTableSql = {};
     if (!model) return map;
@@ -526,6 +542,10 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
   const { nodes, edges } = useMemo(() => {
     if (!model) return { nodes: [] as RFNode[], edges: [] as RFEdge[] };
     const formatByKey = new Map((model.fieldFormats ?? []).map((f) => [`${f.datasetId}::${f.column}`, f.format]));
+    for (const datasetId of model.datasetIds) {
+      const saved = versions[datasets[datasetId]?.currentVersionId ?? ""]?.columnFormats;
+      for (const [column, spec] of Object.entries(saved ?? {})) formatByKey.set(`${datasetId}::${column}`, specToFieldFormat(spec));
+    }
     const confirmed = model.relationships.filter((r) => !r.suggested);
     const rfNodes: RFNode[] = model.datasetIds.map((datasetId) => {
       const table = tables[datasetId];
@@ -597,7 +617,8 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
 
   const fieldTable = selectedField ? tables[selectedField.datasetId] : undefined;
   const fieldColumn = fieldTable?.columns.find((c) => c.name === selectedField?.column);
-  const fieldFormat = selectedField ? ((model?.fieldFormats ?? []).find((f) => f.datasetId === selectedField.datasetId && f.column === selectedField.column)?.format ?? "none") : "none";
+  const savedSpec = selectedField ? versions[datasets[selectedField.datasetId]?.currentVersionId ?? ""]?.columnFormats?.[selectedField.column] : undefined;
+  const fieldFormat: FieldFormatKind = selectedField ? (savedSpec ? specToFieldFormat(savedSpec) : ((model?.fieldFormats ?? []).find((f) => f.datasetId === selectedField.datasetId && f.column === selectedField.column)?.format ?? "none")) : "none";
   const tableCount = model?.datasetIds.length ?? 0;
 
   return (
@@ -801,7 +822,7 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
 
             <SectionLabel className="mt-2">Measures</SectionLabel>
             <div className="flex flex-col gap-1.5">
-              {(model?.measures ?? []).length === 0 && <span className="text-xs text-muted-foreground">A measure is a named formula like SUM(orders.amount).</span>}
+              {(model?.measures ?? []).length === 0 && datasetMeasures.length === 0 && <span className="text-xs text-muted-foreground">A measure is a named formula like SUM(orders.amount).</span>}
               {(model?.measures ?? []).map((m) => {
                 const preview = measurePreview[m.id];
                 return (
@@ -825,6 +846,24 @@ function ERDCanvasInner({ onClose }: { onClose: () => void }) {
                 );
               })}
             </div>
+            {datasetMeasures.length > 0 && (
+              <>
+                <SectionLabel className="mt-1" right="saved on the datasets">
+                  On the tables
+                </SectionLabel>
+                <div className="flex flex-col gap-1.5" aria-label="Measures saved on the datasets">
+                  {datasetMeasures.map(({ datasetName, measure, missing }) => (
+                    <div key={measure.id} className={`flex flex-col gap-0.5 rounded-[9px] border bg-card/55 px-3 py-[9px] font-mono text-[11.5px] ${missing.length > 0 ? "border-hub-warn/50" : "border-border"}`}>
+                      <span className="min-w-0 break-words">
+                        <span className="text-foreground">{measure.name}</span> <span className="text-muted-foreground">=</span> <span className="text-muted-foreground">{measure.expression}</span>
+                      </span>
+                      <span className="font-sans text-[10.5px] text-muted-foreground">on {datasetName}</span>
+                      {missing.length > 0 && <span className="font-sans text-[10.5px] text-hub-warn">Broken: {datasetName} has no column {missing.map((m) => `“${m}”`).join(", ")}. Edit the measure in the Transform window.</span>}
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
             <HubButton variant="outline" size="sm" className="self-start" disabled={measureTables.length === 0} onClick={() => setMeasuresOpen(true)} title={measureTables.length === 0 ? "Add a table first" : undefined}>
               ＋ New measure
             </HubButton>

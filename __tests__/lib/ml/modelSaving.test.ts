@@ -85,6 +85,25 @@ describe("lib/ml/modelSaving.ts, a run of the builder", () => {
     expect(projectStore.getAsset(record.id, "proj-1")!.outputs).toContain(model!.id);
   });
 
+  it("remembers the text column of a head drawn on an encoder, which the steps that score a model on a table read it from", async () => {
+    const { projectStore, saving } = await freshEnv();
+    const headGraph = projectStore.upsertAsset(
+      {
+        type: "modelGraph", name: "review-head", status: "ready", module: "modelBuilder", inputs: [],
+        metadata: { graph: { nodes: [{ id: "t", type: "hf_text", x: 0, y: 0, config: { column: " review " } }, { id: "o", type: "output", x: 0, y: 0, config: { targetColumn: "sentiment" } }], connections: [], training: { modelName: "review-head", epochs: 5, batchSize: 16 } } },
+      },
+      "proj-1",
+    )!;
+    projectStore.setActiveAsset("modelGraphId", headGraph.id);
+    const encoder = { kind: "text" as const, modelId: "Xenova/all-MiniLM-L6-v2", dtype: "q8" as const, pooling: "mean" as const, normalize: true, dimension: 2 };
+    const head = await saving.keepTrainedModel({ ...artifact("review-head"), featureNames: undefined, encoder }, { filename: "generated_model.js", run: run(2) });
+    expect(head!.metadata).toMatchObject({ inputColumn: "review", targetColumn: "sentiment", encoder });
+
+    // A model that is not a head on an encoder reads table columns, so it has no single input column to remember.
+    const plain = await saving.keepTrainedModel(artifact("plain-net"), { filename: "generated_model.js", run: run(2) });
+    expect(plain!.metadata.inputColumn).toBeUndefined();
+  });
+
   it("announces what it kept, for the run that kept it", async () => {
     const { saving, graph } = await freshEnv();
     const seen: unknown[] = [];

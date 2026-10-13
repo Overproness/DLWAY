@@ -3,7 +3,7 @@
 import { getAllByIndex, bulkPut, del } from "@/lib/idb/db";
 import { openStudioDb } from "@/lib/idb/schema";
 import { useJobStore } from "./jobStore";
-import type { Job } from "./types";
+import { LIVE_WORK_KINDS, type Job } from "./types";
 
 const PERSISTED_STATES = new Set<Job["state"]>(["queued", "running", "failed"]);
 const DEBOUNCE_MS = 500;
@@ -65,6 +65,10 @@ export async function initJobPersistence(projectId: string): Promise<() => void>
     // would publish outputs nothing accounts for.
     if (job.kind === "pipelineStep" && (job.state === "running" || job.state === "queued")) {
       return { ...job, state: "failed" as const, error: { message: "Interrupted by reload", retryable: false }, updatedAt: now };
+    }
+    // A search or an explanation lives in the page that started it: nothing is left to run again, so it is shown as interrupted and started afresh (a search is continued from its saved trials).
+    if (LIVE_WORK_KINDS.has(job.kind) && (job.state === "running" || job.state === "queued")) {
+      return { ...job, state: "failed" as const, pause: undefined, error: { message: "Interrupted by reload. Start it again from its screen; a search is continued from the trials it saved.", retryable: false }, updatedAt: now };
     }
     return job.state === "running"
       ? { ...job, state: "failed" as const, error: { message: "Interrupted by reload", retryable: true }, updatedAt: now }

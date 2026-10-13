@@ -16,9 +16,10 @@ const ordinalEncode: Transform<Params, State> = {
   description: "Map categorical values to integers. Use ordered param to specify ranking.",
   workerRequired: false,
   trainingOnly: false,
+  fitsOnTrainRows: true,
   paramsSchema: {
     properties: {
-      columns: { type: "multiselect", label: "Columns (empty = all string)", default: [], columnRole: "input", acceptedColumnTypes: ["string"] },
+      columns: { type: "multiselect", label: "Columns (empty = all text and true/false columns)", default: [], columnRole: "input", acceptedColumnTypes: ["string", "boolean"] },
       unknownValue: { type: "number", label: "Integer for unknown categories", default: -1 },
     },
   },

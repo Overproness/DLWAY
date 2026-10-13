@@ -39,6 +39,9 @@ import { NO_FOLDER_SUPPORT_EXPLANATION, canSaveToFolder } from "@/lib/studio/fol
 import { confirmLeaveProject } from "@/lib/pipelines/runtime/projectSwitchGuard";
 import { requestProject } from "@/lib/studio/projectRequests";
 import { requestRunner } from "@/lib/studio/runConsole";
+import { Segmented } from "@/components/studio/datahub/ui/hub";
+import { StorageView } from "@/components/studio/projects/StorageView";
+import { OPEN_VIEW_EVENT, consumeOpenViewRequest, peekOpenViewRequest } from "@/lib/studioNavigation";
 import posthog from "posthog-js";
 
 /** What a project card says about what is in the project: counts, and the datasets by name. The way items
@@ -65,6 +68,17 @@ export function ProjectsView({
   const [deleteTarget, setDeleteTarget] = useState<SavedSession | null>(null);
   const [newOpen, setNewOpen] = useState(false);
   const [newName, setNewName] = useState("my-project");
+  // Another view can ask for the Storage tab (Deployment's "Manage storage"); the request is read once here, and again when the view is already open.
+  const [tab, setTab] = useState<"projects" | "storage">(() => (typeof window !== "undefined" && peekOpenViewRequest("projects")?.tab === "storage" ? "storage" : "projects"));
+  useEffect(() => {
+    consumeOpenViewRequest("projects");
+    const onOpenView = () => {
+      const request = consumeOpenViewRequest("projects");
+      if (request?.tab === "storage" || request?.tab === "projects") setTab(request.tab);
+    };
+    window.addEventListener(OPEN_VIEW_EVENT, onOpenView);
+    return () => window.removeEventListener(OPEN_VIEW_EVENT, onOpenView);
+  }, []);
 
   const refresh = useCallback(() => {
     setProjects(loadSavedProjects());
@@ -169,12 +183,25 @@ export function ProjectsView({
           <span className="text-xs text-muted-foreground">
             {projects.length} saved
           </span>
+          <Segmented
+            size="sm"
+            value={tab}
+            onChange={setTab}
+            className="ml-2"
+            options={[
+              { value: "projects", label: "Projects" },
+              { value: "storage", label: "Storage", title: "What each module stores in this browser, and what you can delete" },
+            ]}
+          />
         </div>
         <Button size="sm" onClick={() => setNewOpen(true)} className="gap-1.5">
           <Plus className="h-4 w-4" /> New Project
         </Button>
       </div>
 
+      {tab === "storage" && <StorageView />}
+
+      {tab === "projects" && <>
       <div className="px-6 py-3 border-b border-studio-border shrink-0">
         <div className="relative max-w-sm">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
@@ -338,6 +365,7 @@ export function ProjectsView({
           </motion.div>
         )}
       </div>
+      </>}
 
       {/* New Project dialog */}
       <Dialog open={newOpen} onOpenChange={setNewOpen}>

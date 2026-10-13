@@ -3,7 +3,7 @@
 // them in `ModelArtifactFile.heads`, in the order the model returns them, and a step picks one by name (the first by default).
 // Pure, and shared by the Evaluate and Batch-predict steps so the two read a model the same way.
 
-import type { ModelArtifactFile } from "./modelArtifact";
+import type { ModelArtifactFile, ModelEncoderRef } from "./modelArtifact";
 
 export interface ResolvedModelHead {
   /** Position among the model's outputs (0 for a single-output model). */
@@ -36,8 +36,14 @@ export function resolveModelHead(input: {
   headName?: string;
   /** For a single-output model that doesn't record its target (one imported from disk). */
   targetOverride?: string;
+  /** A step that reads a head on an encoder by running the encoder over a text or picture column (`encoderInputColumn`) says so; any other
+   *  step refuses such a model, since the columns of its table are not what it reads. */
+  allowEncoder?: boolean;
 }): ResolveHeadResult {
   const { artifact, metadata, modelName } = input;
+  if (artifact.encoder && !input.allowEncoder) {
+    return { ok: false, message: `Model "${modelName}" is a head on the encoder ${artifact.encoder.modelId}: it reads that encoder's vectors for a ${artifact.encoder.kind === "text" ? "text" : "picture"}, not the columns of a table, so this step cannot feed it. Use it in Deployment.` };
+  }
   const heads = artifact.heads ?? [];
 
   if (heads.length > 1) {
@@ -56,4 +62,14 @@ export function resolveModelHead(input: {
   if (taskType !== "regression" && classNames.length < 2) return { ok: false, message: `Model "${modelName}" doesn't record its class labels.` };
   const targetColumn = input.targetOverride?.trim() || (metadata.targetColumn as string | undefined);
   return { ok: true, head: { index: 0, name: null, targetColumn, taskType, classNames, multi: false } };
+}
+
+/** The column a head on an encoder reads from a table: the step's own choice, else the one the model recorded when it was tuned. A picture
+ *  model's pictures are named by the manifest's `media_ref`. Null when a text model recorded no column and the step names none. */
+export function encoderInputColumn(encoder: Pick<ModelEncoderRef, "kind">, metadata: Record<string, unknown>, override?: string): string | null {
+  const chosen = override?.trim();
+  if (chosen) return chosen;
+  const recorded = typeof metadata.inputColumn === "string" ? metadata.inputColumn.trim() : "";
+  if (recorded) return recorded;
+  return encoder.kind === "image" ? "media_ref" : null;
 }

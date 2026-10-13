@@ -38,6 +38,14 @@ function graphTarget(graph: ProjectAsset | null): string | null {
   return targets.length === 1 ? targets[0] : null;
 }
 
+/** The text column a head drawn on an encoder reads, for the model to remember: the steps that score a model on a table need it. */
+function graphTextColumn(graph: ProjectAsset | null): string | null {
+  const nodes = (graph?.metadata?.graph as { nodes?: { type?: unknown; config?: Record<string, unknown> }[] } | undefined)?.nodes;
+  if (!Array.isArray(nodes)) return null;
+  const column = nodes.find((node) => node?.type === "hf_text")?.config?.column;
+  return typeof column === "string" && column.trim() ? column.trim() : null;
+}
+
 const isBuilderRun = (filename: string | undefined) => !!filename && /^generated_model\./.test(filename);
 
 /** What a run's model is linked to: the graph it was generated from and the dataset it trained on. */
@@ -163,6 +171,7 @@ export async function keepTrainedModel(artifact: unknown, options: KeepModelOpti
     metadata: {
       source: "run",
       ...(targetColumn ? { targetColumn } : {}),
+      ...(artifact.encoder && graphTextColumn(graph) ? { inputColumn: graphTextColumn(graph) } : {}),
       ...(graph ? { modelGraphId: graph.id } : {}),
       ...(run ? { trainingRunId: run.id } : {}),
       ...(dataset ? { datasetAssetId: dataset.id } : {}),

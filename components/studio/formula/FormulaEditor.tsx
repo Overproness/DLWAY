@@ -23,7 +23,7 @@ interface FormulaEditorProps {
   id?: string;
 }
 
-const WHOLE_COLUMN_CALL = /\b(SUM|AVG|AVERAGE|COUNT|MEDIAN|STDEV)\s*\(|\b(MIN|MAX)\s*\(\s*\[[^\]]*\]\s*\)/i;
+const WHOLE_COLUMN_CALL = /\b(SUM|AVG|AVERAGE|MEAN|TOTAL|COUNT|COUNTA|COUNTROWS|COUNTBLANK|DISTINCTCOUNT|COUNTD|NUNIQUE|MEDIAN|MODE|STDEV|STD|STDDEV|STDEVP|VAR|VARP|PRODUCT|PERCENTILE|COUNTIF|SUMIF|AVERAGEIF|MINIF|MAXIF|DISTINCTCOUNTIF)\s*\(|\b(MIN|MAX)\s*\(\s*\[[^\]]*\]\s*\)/i;
 
 function useDebounced<T>(value: T, ms: number): T {
   const [settled, setSettled] = useState(value);

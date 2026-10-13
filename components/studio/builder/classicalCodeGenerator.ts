@@ -107,20 +107,27 @@ function datasetPrelude(dataset: DatasetLike, targetIsNumeric: boolean): string[
     lines.push('// This dataset already has a "split" column (PrepFlow\'s Dataset Split step):');
     lines.push("// train on train rows, evaluate on the rest (val+test), instead of re-splitting.");
     lines.push('const trainIdx = hubData.map((r, i) => i).filter((i) => String(hubData[i].split) === "train");');
-    lines.push('const testIdx = hubData.map((r, i) => i).filter((i) => String(hubData[i].split) !== "train");');
+    lines.push("// With train, val and test all present they stay apart: the model is scored on the test rows and the val rows are");
+    lines.push("// kept for tuning and pruning. With only train and one other partition, that one is what it is scored on.");
+    lines.push('const valIdx = hubData.map((r, i) => i).filter((i) => String(hubData[i].split) === "val");');
+    lines.push('const __hasTest = hubData.some((r) => String(r.split) === "test");');
+    lines.push('const testIdx = hubData.map((r, i) => i).filter((i) => (__hasTest ? String(hubData[i].split) === "test" : String(hubData[i].split) !== "train"));');
   } else {
     lines.push("// No pre-made split column, shuffle-split 80/20 here.");
     lines.push("const __idx = X_all.map((_, i) => i);");
     lines.push("for (let i = __idx.length - 1; i > 0; i--) {");
-    lines.push("  const j = Math.floor(Math.random() * (i + 1));");
+    lines.push("  const j = Math.floor(__rand() * (i + 1));");
     lines.push("  [__idx[i], __idx[j]] = [__idx[j], __idx[i]];");
     lines.push("}");
     lines.push("const __split = Math.round(__idx.length * 0.8);");
     lines.push("const trainIdx = __idx.slice(0, __split);");
+    lines.push("const valIdx = [];");
     lines.push("const testIdx = __idx.slice(__split);");
   }
   lines.push("const X_train = trainIdx.map((i) => X_all[i]);");
   lines.push("const y_train = trainIdx.map((i) => y_all[i]);");
+  lines.push("const X_val = valIdx.map((i) => X_all[i]);");
+  lines.push("const y_val = valIdx.map((i) => y_all[i]);");
   lines.push("const X_test = testIdx.map((i) => X_all[i]);");
   lines.push("const y_test = testIdx.map((i) => y_all[i]);");
   lines.push(
@@ -161,20 +168,27 @@ function mixedFeaturePrelude(dataset: DatasetLike, targetIsNumeric: boolean = fa
     lines.push('// This dataset already has a "split" column (PrepFlow\'s Dataset Split step):');
     lines.push("// train on train rows, evaluate on the rest (val+test), instead of re-splitting.");
     lines.push('const trainIdx = hubData.map((r, i) => i).filter((i) => String(hubData[i].split) === "train");');
-    lines.push('const testIdx = hubData.map((r, i) => i).filter((i) => String(hubData[i].split) !== "train");');
+    lines.push("// With train, val and test all present they stay apart: the model is scored on the test rows and the val rows are");
+    lines.push("// kept for tuning and pruning. With only train and one other partition, that one is what it is scored on.");
+    lines.push('const valIdx = hubData.map((r, i) => i).filter((i) => String(hubData[i].split) === "val");');
+    lines.push('const __hasTest = hubData.some((r) => String(r.split) === "test");');
+    lines.push('const testIdx = hubData.map((r, i) => i).filter((i) => (__hasTest ? String(hubData[i].split) === "test" : String(hubData[i].split) !== "train"));');
   } else {
     lines.push("// No pre-made split column, shuffle-split 80/20 here.");
     lines.push("const __idx = X_all.map((_, i) => i);");
     lines.push("for (let i = __idx.length - 1; i > 0; i--) {");
-    lines.push("  const j = Math.floor(Math.random() * (i + 1));");
+    lines.push("  const j = Math.floor(__rand() * (i + 1));");
     lines.push("  [__idx[i], __idx[j]] = [__idx[j], __idx[i]];");
     lines.push("}");
     lines.push("const __split = Math.round(__idx.length * 0.8);");
     lines.push("const trainIdx = __idx.slice(0, __split);");
+    lines.push("const valIdx = [];");
     lines.push("const testIdx = __idx.slice(__split);");
   }
   lines.push("const X_train = trainIdx.map((i) => X_all[i]);");
   lines.push("const y_train = trainIdx.map((i) => y_all[i]);");
+  lines.push("const X_val = valIdx.map((i) => X_all[i]);");
+  lines.push("const y_val = valIdx.map((i) => y_all[i]);");
   lines.push("const X_test = testIdx.map((i) => X_all[i]);");
   lines.push("const y_test = testIdx.map((i) => y_all[i]);");
   lines.push(
@@ -555,7 +569,7 @@ function rfLeafValue(labels, mode) { return mode === "regression" ? rfMean(label
 function rfBootstrapSample(n) {
   const idxs = [];
   const inBag = new Set();
-  for (let i = 0; i < n; i++) { const s = Math.floor(Math.random() * n); idxs.push(s); inBag.add(s); }
+  for (let i = 0; i < n; i++) { const s = Math.floor(__rand() * n); idxs.push(s); inBag.add(s); }
   const oobIdxs = [];
   for (let i = 0; i < n; i++) if (!inBag.has(i)) oobIdxs.push(i);
   return { idxs, oobIdxs };
@@ -563,7 +577,7 @@ function rfBootstrapSample(n) {
 function rfSampleFeatures(pool, k) {
   const arr = [...pool];
   for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = Math.floor(__rand() * (i + 1));
     [arr[i], arr[j]] = [arr[j], arr[i]];
   }
   return arr.slice(0, Math.min(k, arr.length));
@@ -607,6 +621,9 @@ function rfEvalNumericSplit(rows, labels, fIdx, mode, criterion) {
 }
 function rfBuildTree(rows, labels, featureIdxPool, depth, opts) {
   const leafVal = rfLeafValue(labels, opts.mode);
+  // Every node remembers what its rows looked like (class counts, or their mean for a number), so a saved forest can give a share per class at a
+  // leaf and explain its predictions without the training rows.
+  const stats = opts.mode === "regression" ? { value: rfMean(labels) } : { classCounts: classCounts(labels) };
   if (
     labels.length === 0 ||
     rfImpurity(labels, opts.mode, opts.criterion) <= 1e-12 ||
@@ -614,7 +631,7 @@ function rfBuildTree(rows, labels, featureIdxPool, depth, opts) {
     labels.length < opts.minSamplesSplit ||
     featureIdxPool.length === 0
   ) {
-    return { leaf: true, prediction: leafVal, samples: labels.length };
+    return { leaf: true, prediction: leafVal, samples: labels.length, ...stats };
   }
   const candidatePool = rfSampleFeatures(featureIdxPool, opts.maxFeatures);
   let best = null;
@@ -624,12 +641,12 @@ function rfBuildTree(rows, labels, featureIdxPool, depth, opts) {
       : rfEvalCategoricalSplit(rows, labels, fIdx, opts.mode, opts.criterion);
     if (candidate && (!best || candidate.score > best.score)) best = candidate;
   }
-  if (!best || best.score <= 1e-12) return { leaf: true, prediction: leafVal, samples: labels.length };
+  if (!best || best.score <= 1e-12) return { leaf: true, prediction: leafVal, samples: labels.length, ...stats };
   if (best.type === "numeric") {
     const leRows = best.leIdxs.map((i) => rows[i]), leLabels = best.leIdxs.map((i) => labels[i]);
     const gtRows = best.gtIdxs.map((i) => rows[i]), gtLabels = best.gtIdxs.map((i) => labels[i]);
     return {
-      leaf: false, type: "numeric", featureIdx: best.featureIdx, threshold: best.threshold, gain: best.score, samples: labels.length,
+      leaf: false, type: "numeric", featureIdx: best.featureIdx, threshold: best.threshold, gain: best.score, samples: labels.length, ...stats,
       children: {
         le: rfBuildTree(leRows, leLabels, featureIdxPool, depth + 1, opts),
         gt: rfBuildTree(gtRows, gtLabels, featureIdxPool, depth + 1, opts),
@@ -641,7 +658,7 @@ function rfBuildTree(rows, labels, featureIdxPool, depth, opts) {
   for (const [value, groupIdxs] of Object.entries(best.groups)) {
     children[value] = rfBuildTree(groupIdxs.map((i) => rows[i]), groupIdxs.map((i) => labels[i]), nextPool, depth + 1, opts);
   }
-  return { leaf: false, type: "categorical", featureIdx: best.featureIdx, gain: best.score, samples: labels.length, children };
+  return { leaf: false, type: "categorical", featureIdx: best.featureIdx, gain: best.score, samples: labels.length, ...stats, children };
 }
 function rfLargestChild(children) {
   let bestChild = null, bestSize = -1;
@@ -787,21 +804,21 @@ function kmeansDist2(a, b) {
 function kmeansInitRandom(X, k) {
   const idxs = X.map((_, i) => i);
   for (let i = idxs.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = Math.floor(__rand() * (i + 1));
     [idxs[i], idxs[j]] = [idxs[j], idxs[i]];
   }
   return idxs.slice(0, k).map((i) => [...X[i]]);
 }
 function kmeansInitPlusPlus(X, k) {
-  const centroids = [[...X[Math.floor(Math.random() * X.length)]]];
+  const centroids = [[...X[Math.floor(__rand() * X.length)]]];
   while (centroids.length < k) {
     const dists = X.map((x) => Math.min(...centroids.map((c) => kmeansDist2(x, c))));
     const total = dists.reduce((s, d) => s + d, 0);
     if (total <= 0) {
-      centroids.push([...X[Math.floor(Math.random() * X.length)]]);
+      centroids.push([...X[Math.floor(__rand() * X.length)]]);
       continue;
     }
-    let r = Math.random() * total;
+    let r = __rand() * total;
     let chosen = dists.length - 1;
     for (let i = 0; i < dists.length; i++) {
       r -= dists[i];
@@ -837,7 +854,7 @@ function runKMeans(X, k, initMethod, maxIterations) {
       for (let d = 0; d < dims; d++) sums[assignments[i]][d] += X[i][d];
     }
     centroids = centroids.map((_, c) =>
-      counts[c] > 0 ? sums[c].map((s) => s / counts[c]) : [...X[Math.floor(Math.random() * X.length)]],
+      counts[c] > 0 ? sums[c].map((s) => s / counts[c]) : [...X[Math.floor(__rand() * X.length)]],
     );
   }
   const counts = new Array(k).fill(0);
@@ -1111,6 +1128,7 @@ function buildLinearRegressionCode(node: BuilderNodeData, dataset: DatasetLike):
   lines.push("dlway.reportMetrics({");
   lines.push('  kind: "regression",');
   lines.push('  algorithm: "linear_regression",');
+  lines.push("  model: { encoding: { mode: 'numeric', headers: featureHeaders }, intercept, coefficients },");
   lines.push("  intercept,");
   lines.push("  coefficients,");
   lines.push("  featureHeaders,");
@@ -1265,6 +1283,8 @@ function buildLogisticRegressionCode(node: BuilderNodeData, dataset: DatasetLike
   lines.push("  dlway.reportMetrics({");
   lines.push('    kind: "classification",');
   lines.push('    algorithm: "logistic_regression",');
+  lines.push("    model: { encoding: { mode: 'numeric', headers: featureHeaders }, classes, intercept, weights, threshold: THRESHOLD },");
+  lines.push("    testPredictions: testPred.map((p) => classes[p]),");
   lines.push("    intercept,");
   lines.push("    weights,");
   lines.push("    featureHeaders,");
@@ -1323,6 +1343,8 @@ function buildLogisticRegressionCode(node: BuilderNodeData, dataset: DatasetLike
   lines.push("  dlway.reportMetrics({");
   lines.push('    kind: "classification",');
   lines.push('    algorithm: "logistic_regression_ovr",');
+  lines.push("    model: { encoding: { mode: 'numeric', headers: featureHeaders }, classes, byClass: modelsByClass.map((m) => ({ class: m.cls, intercept: m.intercept, weights: m.weights })) },");
+  lines.push("    testPredictions: y_pred,");
   lines.push("    classes,");
   lines.push("    weightsByClass: modelsByClass.map((m) => ({ class: m.cls, intercept: m.intercept, weights: m.weights })),");
   lines.push("    featureHeaders,");
@@ -1368,7 +1390,7 @@ function buildDecisionTreeCode(node: BuilderNodeData, dataset: DatasetLike): str
     lines.push("// the held-out test set stays untouched by this, it's purely for deciding which subtrees to collapse.");
     lines.push("const __prIdx = X_train.map((_, i) => i);");
     lines.push("for (let i = __prIdx.length - 1; i > 0; i--) {");
-    lines.push("  const j = Math.floor(Math.random() * (i + 1));");
+    lines.push("  const j = Math.floor(__rand() * (i + 1));");
     lines.push("  [__prIdx[i], __prIdx[j]] = [__prIdx[j], __prIdx[i]];");
     lines.push("}");
     lines.push("const __prSplit = Math.round(__prIdx.length * 0.8);");
@@ -1417,6 +1439,8 @@ function buildDecisionTreeCode(node: BuilderNodeData, dataset: DatasetLike): str
   lines.push("dlway.reportMetrics({");
   lines.push('  kind: "classification",');
   lines.push(`  algorithm: "decision_tree_${algorithm}",`);
+  lines.push("  model: { encoding: { mode: 'mixed', headers: featureHeaders, isNumeric: featureIsNumeric }, classes, tree },");
+  lines.push("  testPredictions: y_pred,");
   lines.push("  tree,");
   lines.push("  featureHeaders,");
   lines.push("  classes,");
@@ -1546,6 +1570,7 @@ function buildRandomForestCode(node: BuilderNodeData, dataset: DatasetLike): str
     lines.push("dlway.reportMetrics({");
     lines.push('  kind: "regression",');
     lines.push('  algorithm: "random_forest_regressor",');
+    lines.push("  model: { encoding: { mode: 'mixed', headers: featureHeaders, isNumeric: featureIsNumeric }, forest },");
     lines.push("  numTrees: NUM_TREES,");
     lines.push("  featureHeaders,");
     lines.push("  featureImportance: featureHeaders.map((h, j) => ({ feature: h, importance: (importance[j] || 0) / importanceTotal })),");
@@ -1570,6 +1595,8 @@ function buildRandomForestCode(node: BuilderNodeData, dataset: DatasetLike): str
     lines.push("dlway.reportMetrics({");
     lines.push('  kind: "classification",');
     lines.push('  algorithm: "random_forest_classifier",');
+    lines.push("  model: { encoding: { mode: 'mixed', headers: featureHeaders, isNumeric: featureIsNumeric }, classes, forest },");
+    lines.push("    testPredictions: y_pred,");
     lines.push("  numTrees: NUM_TREES,");
     lines.push("  featureHeaders,");
     lines.push("  classes,");
@@ -1669,6 +1696,8 @@ function buildAdaBoostCode(node: BuilderNodeData, dataset: DatasetLike): string 
   lines.push("dlway.reportMetrics({");
   lines.push('  kind: "classification",');
   lines.push('  algorithm: "adaboost",');
+  lines.push("  model: { encoding: { mode: 'mixed', headers: featureHeaders, isNumeric: featureIsNumeric }, classes, stumps, alphas },");
+  lines.push("  testPredictions: y_pred,");
   lines.push("  numEstimators: NUM_ESTIMATORS,");
   lines.push("  featureHeaders,");
   lines.push("  classes,");
@@ -1734,6 +1763,8 @@ function buildKNNCode(node: BuilderNodeData, dataset: DatasetLike): string {
   lines.push("dlway.reportMetrics({");
   lines.push('  kind: "classification",');
   lines.push('  algorithm: "knn",');
+  lines.push("  model: { encoding: { mode: 'mixed', headers: featureHeaders, isNumeric: featureIsNumeric }, classes, k: K, metric: METRIC, p: MINKOWSKI_P, weighting: WEIGHTING, rows: X_train, labels: y_train },");
+  lines.push("  testPredictions: y_pred,");
   lines.push("  k: K,");
   lines.push("  metric: METRIC,");
   lines.push("  featureHeaders,");
@@ -1824,7 +1855,9 @@ function buildNaiveBayesCode(node: BuilderNodeData, dataset: DatasetLike): strin
   const variant = ["bernoulli", "multinomial", "gaussian"].includes(String(node.config.variant))
     ? String(node.config.variant)
     : "gaussian";
-  const alpha = Math.max(0, Number(node.config.alpha) ?? 1);
+  // A missing smoothing setting is 1 (Laplace): Number(undefined) is NaN, which "?? 1" would not catch.
+  const alphaSetting = Number(node.config.alpha);
+  const alpha = Math.max(0, Number.isFinite(alphaSetting) ? alphaSetting : 1);
 
   const lines: string[] = [];
   lines.push("// ─── Naive Bayes (from scratch) ──────────────────────────────────────────────");
@@ -1877,6 +1910,8 @@ function buildNaiveBayesCode(node: BuilderNodeData, dataset: DatasetLike): strin
   lines.push("dlway.reportMetrics({");
   lines.push('  kind: "classification",');
   lines.push(`  algorithm: "naive_bayes_${variant}",`);
+  lines.push("  model: { encoding: { mode: 'mixed', headers: featureHeaders, isNumeric: featureIsNumeric }, classes, variant: VARIANT, numericIdxs, params },");
+  lines.push("  testPredictions: y_pred,");
   lines.push("  featureHeaders: nbFeatureHeaders,");
   lines.push("  classes,");
   lines.push("  classPriors: params.map((p) => ({ class: p.class, prior: p.prior })),");
@@ -2023,7 +2058,7 @@ function buildSVMCode(node: BuilderNodeData, dataset: DatasetLike): string {
     lines.push("    for (const j of supportVectorIdxs) s += alpha[j] * ySigned[j] * kernelFn(X_train[j], row);");
     lines.push("    return s;");
     lines.push("  };");
-    lines.push("  return { bias, lossHistory, supportVectorCount: supportVectorIdxs.length, predictScore };");
+    lines.push("  return { bias, lossHistory, supportVectorCount: supportVectorIdxs.length, predictScore, vectors: supportVectorIdxs.map((j) => X_train[j]), coefs: supportVectorIdxs.map((j) => alpha[j] * ySigned[j]) };");
     lines.push("}");
   }
   lines.push("");
@@ -2071,6 +2106,12 @@ function buildSVMCode(node: BuilderNodeData, dataset: DatasetLike): string {
   lines.push("  dlway.reportMetrics({");
   lines.push('    kind: "classification",');
   lines.push(`    algorithm: ${JSON.stringify(kernel === "linear" ? "svm" : `svm_${kernel}`)},`);
+  lines.push(
+    kernel === "linear"
+      ? "    model: { encoding: { mode: 'mixed', headers: featureHeaders, isNumeric: featureIsNumeric }, classes, kernel: KERNEL, weights: model.weights, bias: model.bias },"
+      : "    model: { encoding: { mode: 'mixed', headers: featureHeaders, isNumeric: featureIsNumeric }, classes, kernel: KERNEL, gamma: GAMMA, degree: DEGREE, bias: model.bias, vectors: model.vectors, coefs: model.coefs },",
+  );
+  lines.push("    testPredictions: y_pred,");
   if (kernel === "linear") {
     lines.push("    weights: model.weights,");
   }
@@ -2120,6 +2161,12 @@ function buildSVMCode(node: BuilderNodeData, dataset: DatasetLike): string {
   lines.push("  dlway.reportMetrics({");
   lines.push('    kind: "classification",');
   lines.push(`    algorithm: ${JSON.stringify(kernel === "linear" ? "svm_ovr" : `svm_${kernel}_ovr`)},`);
+  lines.push(
+    kernel === "linear"
+      ? "    model: { encoding: { mode: 'mixed', headers: featureHeaders, isNumeric: featureIsNumeric }, classes, kernel: KERNEL, byClass: modelsByClass.map((m) => ({ class: m.cls, weights: m.weights, bias: m.bias })) },"
+      : "    model: { encoding: { mode: 'mixed', headers: featureHeaders, isNumeric: featureIsNumeric }, classes, kernel: KERNEL, gamma: GAMMA, degree: DEGREE, byClass: modelsByClass.map((m) => ({ class: m.cls, bias: m.bias, vectors: m.vectors, coefs: m.coefs })) },",
+  );
+  lines.push("    testPredictions: y_pred,");
   lines.push("    classes,");
   lines.push(
     kernel === "linear"
@@ -2240,9 +2287,36 @@ function collectConfiguredTargets(nodes: BuilderNodeData[]): string[] {
     .map((n) => String(n.config.targetColumn).trim());
 }
 
+/** The seed a classical script uses when none is given: runs are repeatable by default, so two runs of the same model on the same rows give the same numbers. */
+export const DEFAULT_CLASSICAL_SEED = 42;
+
+/** A small seeded random generator (mulberry32) every script draws from instead of Math.random(), so the shuffle that makes a split, the bootstrap
+ *  samples of a forest and the starting points of k-means are the same on every run with the same seed. */
+export function seededRandomSnippet(seed: number): string {
+  return [
+    "// ── Seeded randomness: the same seed gives the same shuffles, bootstrap samples and starting points on every run ──",
+    `const __SEED = ${Math.trunc(seed) >>> 0};`,
+    "let __rngState = __SEED;",
+    "function __rand() {",
+    "  __rngState = (__rngState + 0x6D2B79F5) >>> 0;",
+    "  let t = __rngState;",
+    "  t = Math.imul(t ^ (t >>> 15), t | 1);",
+    "  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);",
+    "  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;",
+    "}",
+    "",
+  ].join("\n");
+}
+
+export interface ClassicalCodeOptions {
+  /** Seeds every random draw in the script. Defaults to DEFAULT_CLASSICAL_SEED. */
+  seed?: number;
+}
+
 export function generateClassicalCode(
   nodes: BuilderNodeData[],
   dataset: DatasetLike | null | undefined,
+  options: ClassicalCodeOptions = {},
 ): string {
   const node = nodes.find((n) => CLASSICAL_ALGORITHM_TYPES.has(n.type));
   if (!node) {
@@ -2302,5 +2376,11 @@ export function generateClassicalCode(
     }
   })();
 
-  return multiTargetWarning + code;
+  // Every script reports the seed it ran with, beside its results, so a run can be repeated exactly.
+  const seed = options.seed ?? DEFAULT_CLASSICAL_SEED;
+  // They also report which rows went into each part (indexes into the data the script was given) and which column they predict, so a run can be
+  // scored afterwards on exactly the same train / validation / test rows.
+  const report = "dlway.reportMetrics({ seed: __SEED, partitions: typeof trainIdx === 'undefined' ? undefined : { train: trainIdx, val: valIdx, test: testIdx }, targetColumn: typeof targetHeader === 'undefined' ? undefined : targetHeader,";
+  const seeded = code.split("dlway.reportMetrics({").join(report);
+  return multiTargetWarning + seededRandomSnippet(seed) + seeded;
 }

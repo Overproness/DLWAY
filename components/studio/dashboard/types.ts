@@ -5,12 +5,13 @@ import type { AnnotationSpec } from "./chartGenerators/shared/annotations";
 import type { TrendLineModel, ForecastModel } from "./chartGenerators/shared/trend";
 import type { GeoScope } from "./chartGenerators/shared/geo";
 import type { DisplayUnit, NumberFormatKind } from "./chartGenerators/shared/format";
+import type { ColumnFormatSpec } from "@/lib/ml/preprocessing/columnFormat";
 import type { ConditionalFormatConfig } from "./chartGenerators/shared/conditionalFormat";
 import { DEFAULT_CANVAS } from "./canvasView";
 
 export type ChartType = ChartTypeMeta["key"]; // union of all registry keys
 
-export type AggFn = "sum" | "avg" | "count" | "min" | "max" | "median";
+export type AggFn = "sum" | "avg" | "count" | "distinct" | "min" | "max" | "median" | "countYes" | "percentYes" | "countNo";
 
 export interface Field {
   name: string;
@@ -18,8 +19,16 @@ export interface Field {
   id: string;
   /** True when this field is backed by a CalculatedField rather than a raw dataset column. */
   calc?: boolean;
+  /** A formula measure (a formula over whole columns, such as a rate): worked out on the rows of each bar, slice or card, so it is never
+   *  aggregated again and has no Sum / Average to pick. */
+  formulaMeasure?: boolean;
   /** Aggregation function for measures (default "sum" when unset — preserves prior behavior). */
   agg?: AggFn;
+  /** Set on a true/false field: the words the data uses for true and false (Yes, No), for "Count of Yes" and the order No, Yes on an axis or legend. */
+  booleanWords?: [string, string];
+  /** How this field's numbers are written (a percentage, a currency). The first value field of a chart decides the chart's number format, after a format
+   *  set on the chart itself and before the measure's own or the column's (lib/formula/datasetMeasures.ts `defaultFormatFor`). */
+  format?: ColumnFormatSpec;
   /** When set, this field's actual column (id/name) is resolved at data-read time from a
    *  list-kind DashboardParameter's current value instead of being fixed — e.g. a "Measure"
    *  parameter listing Sales/Profit/Quantity lets the user swap which one drives this shelf
@@ -150,6 +159,8 @@ export interface MarksConfig {
   binsParamId?: string;
   /** Donut: show the center total + caption. */
   showCenterTotal?: boolean;
+  /** Matrix: whether to add a Total row and column. On unless set to false; off suits a table of ratios or scores, where a sum means nothing. */
+  showTotals?: boolean;
   /** Named palette preset id (see chartGenerators/shared/palettes.ts), or "custom" to use customPalette. */
   paletteId?: string;
   titleColor?: string;
@@ -168,6 +179,9 @@ export interface MarksConfig {
   /** Overrides the default K/M/B compact formatter. */
   displayUnit?: DisplayUnit;
   numberFormat?: NumberFormatKind;
+  /** How every number in this visual is written: labels, axes, tooltips and totals. The same description the data grids use, so a percentage or
+   *  currency set here reads like one set on a column. Supersedes displayUnit and numberFormat, which older visuals still carry. */
+  valueFormat?: ColumnFormatSpec;
   /** Constant/average/min/max reference lines + shaded bands. */
   referenceMarks?: ReferenceLineSpec[];
   /** Point annotations — a marker + callout label pinned to one category's value. */
@@ -224,6 +238,8 @@ export interface DashboardWidget {
   height: number;
   /** Only used when chartType === "slicer" — the field's currently selected values. */
   sliceSelection?: (string | number)[];
+  /** Slicers (by widget id) that do not filter this visual, as Power BI's "Edit interactions" turns one off for a chart: a train against validation chart ignores a slicer that picks one part. */
+  slicerExclusions?: string[];
   /** Background image behind the chart (tile chrome, not the chart's own SVG). */
   customBackground?: { url: string; opacity: number };
   /** Drill-down state (treemap/matrix/bar/column): when Columns holds 2+ dimension fields

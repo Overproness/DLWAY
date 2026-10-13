@@ -5,6 +5,7 @@ import { rateLimit } from "@/lib/rate-limit";
 import { assertSafeExternalUrl, allowPrivateHostsFor } from "@/lib/net/ssrf-guard";
 import { generateStructured } from "@/lib/ai/providers/transport";
 import { errorEnvelope } from "@/lib/ai/errors";
+import { captureAIGeneration } from "@/lib/posthog-ai";
 
 export const runtime = "nodejs";
 const RATE_LIMIT_PER_MINUTE = 20;
@@ -12,6 +13,41 @@ const RATE_LIMIT_PER_MINUTE = 20;
 interface ChatMessage {
   role: "system" | "user" | "assistant";
   content: string;
+}
+
+interface AIObservabilityContext {
+  distinctId: string;
+  traceId: string;
+  sessionId: string;
+}
+
+async function captureStreamingGeneration(
+  settings: AISettings,
+  messages: ChatMessage[],
+  observability: AIObservabilityContext,
+  endpoint: string,
+  output: string,
+  startedAt: number,
+  httpStatus: number,
+  error?: string,
+) {
+  await captureAIGeneration({
+    distinctId: observability.distinctId,
+    traceId: observability.traceId,
+    sessionId: observability.sessionId,
+    provider: settings.provider,
+    model: settings.model,
+    input: messages,
+    output: output ? [{ role: "assistant", content: output }] : [],
+    latencyMs: Date.now() - startedAt,
+    stream: true,
+    httpStatus,
+    baseUrl: cleanBaseUrl(settings.baseUrl),
+    requestUrl: endpoint,
+    maxTokens: settings.maxTokens,
+    isError: Boolean(error),
+    error,
+  });
 }
 
 function streamChunk(text: string): string {
@@ -35,7 +71,8 @@ async function readError(response: Response): Promise<string> {
   }
 }
 
-async function openAICompatible(settings: AISettings, messages: ChatMessage[]) {
+async function openAICompatible(settings: AISettings, messages: ChatMessage[], observability: AIObservabilityContext) {
+  const startedAt = Date.now();
   const base = cleanBaseUrl(settings.baseUrl);
   const validated = await assertSafeExternalUrl(base, {
     allowedProtocols: ["https:", "http:"],
@@ -60,14 +97,53 @@ async function openAICompatible(settings: AISettings, messages: ChatMessage[]) {
     }),
   });
 
-  if (!upstream.ok) {
-    return Response.json(
-      { error: await readError(upstream) },
-      { status: upstream.status },
-    );
+  if (!upstream.ok || !upstream.body) {
+    const error = await readError(upstream);
+    await captureStreamingGeneration(settings, messages, observability, endpoint, "", startedAt, upstream.status || 502, error);
+    return Response.json({ error }, { status: upstream.status || 502 });
   }
 
-  return new Response(upstream.body, {
+  const decoder = new TextDecoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const reader = upstream.body!.getReader();
+      let buffer = "";
+      let output = "";
+      let streamError: string | undefined;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          controller.enqueue(value);
+          buffer += decoder.decode(value, { stream: true });
+          let boundary = buffer.indexOf("\n\n");
+          while (boundary !== -1) {
+            const event = buffer.slice(0, boundary);
+            buffer = buffer.slice(boundary + 2);
+            for (const line of event.split(/\r?\n/)) {
+              if (!line.startsWith("data:")) continue;
+              const raw = line.slice(5).trim();
+              if (!raw || raw === "[DONE]") continue;
+              try {
+                const content = JSON.parse(raw).choices?.[0]?.delta?.content;
+                if (typeof content === "string") output += content;
+              } catch {
+                // Preserve the provider stream even if an individual event is malformed.
+              }
+            }
+            boundary = buffer.indexOf("\n\n");
+          }
+        }
+      } catch (error) {
+        streamError = error instanceof Error ? error.message : String(error);
+        controller.error(error);
+      } finally {
+        await captureStreamingGeneration(settings, messages, observability, endpoint, output, startedAt, upstream.status, streamError);
+      }
+    },
+  });
+
+  return new Response(stream, {
     headers: {
       "Content-Type": "text/event-stream; charset=utf-8",
       "Cache-Control": "no-cache, no-transform",
@@ -76,7 +152,13 @@ async function openAICompatible(settings: AISettings, messages: ChatMessage[]) {
   });
 }
 
-async function anthropic(settings: AISettings, messages: ChatMessage[], endpoint = "https://api.anthropic.com/v1/messages") {
+async function anthropic(
+  settings: AISettings,
+  messages: ChatMessage[],
+  observability: AIObservabilityContext,
+  endpoint = "https://api.anthropic.com/v1/messages",
+) {
+  const startedAt = Date.now();
   const system = messages
     .filter((message) => message.role === "system")
     .map((message) => message.content)
@@ -107,10 +189,9 @@ async function anthropic(settings: AISettings, messages: ChatMessage[], endpoint
   });
 
   if (!upstream.ok || !upstream.body) {
-    return Response.json(
-      { error: await readError(upstream) },
-      { status: upstream.status || 502 },
-    );
+    const error = await readError(upstream);
+    await captureStreamingGeneration(settings, messages, observability, endpoint, "", startedAt, upstream.status || 502, error);
+    return Response.json({ error }, { status: upstream.status || 502 });
   }
 
   const encoder = new TextEncoder();
@@ -119,6 +200,8 @@ async function anthropic(settings: AISettings, messages: ChatMessage[], endpoint
     async start(controller) {
       const reader = upstream.body!.getReader();
       let buffer = "";
+      let output = "";
+      let streamError: string | undefined;
 
       try {
         while (true) {
@@ -143,7 +226,10 @@ async function anthropic(settings: AISettings, messages: ChatMessage[], endpoint
                   parsed.delta?.type === "text_delta"
                     ? parsed.delta.text
                     : "";
-                if (text) controller.enqueue(encoder.encode(streamChunk(text)));
+                if (text) {
+                  output += text;
+                  controller.enqueue(encoder.encode(streamChunk(text)));
+                }
               } catch {
                 // Ignore malformed partial provider events.
               }
@@ -154,17 +240,11 @@ async function anthropic(settings: AISettings, messages: ChatMessage[], endpoint
         }
         controller.enqueue(encoder.encode(streamDone()));
       } catch (error) {
-        controller.enqueue(
-          encoder.encode(
-            streamChunk(
-              `\n\nCopilot stream failed: ${
-                error instanceof Error ? error.message : String(error)
-              }`,
-            ),
-          ),
-        );
+        streamError = error instanceof Error ? error.message : String(error);
+        controller.enqueue(encoder.encode(streamChunk(`\n\nCopilot stream failed: ${streamError}`)));
         controller.enqueue(encoder.encode(streamDone()));
       } finally {
+        await captureStreamingGeneration(settings, messages, observability, endpoint, output, startedAt, upstream.status, streamError);
         controller.close();
       }
     },
@@ -190,9 +270,16 @@ export async function POST(request: NextRequest) {
   const body = (await request.json()) as {
     settings?: AISettings;
     messages?: ChatMessage[];
+    aiSessionId?: string;
+    aiTraceId?: string;
   };
   const settings = body.settings;
   const messages = body.messages ?? [];
+  const observability: AIObservabilityContext = {
+    distinctId: auth.user.id,
+    sessionId: body.aiSessionId ?? crypto.randomUUID(),
+    traceId: body.aiTraceId ?? crypto.randomUUID(),
+  };
 
   if (!settings?.apiKey?.trim()) {
     return Response.json({ error: "Missing AI API key" }, { status: 400 });
@@ -202,11 +289,11 @@ export async function POST(request: NextRequest) {
   }
 
   if (settings.provider === "anthropic") {
-    return anthropic(settings, messages);
+    return anthropic(settings, messages, observability);
   }
   if (settings.provider === "gemini") {
     try {
-      const result = await generateStructured({ provider: "gemini", baseUrl: settings.baseUrl, apiKey: settings.apiKey, model: settings.model, maxTokens: settings.maxTokens }, "Answer the chat in the answer field.", JSON.stringify(messages), { type: "object", properties: { answer: { type: "string" } }, required: ["answer"], additionalProperties: false }, request.signal, { distinctId: auth.user.id, traceId: crypto.randomUUID(), sessionId: null });
+      const result = await generateStructured({ provider: "gemini", baseUrl: settings.baseUrl, apiKey: settings.apiKey, model: settings.model, maxTokens: settings.maxTokens }, "Answer the chat in the answer field.", JSON.stringify(messages), { type: "object", properties: { answer: { type: "string" } }, required: ["answer"], additionalProperties: false }, request.signal, observability);
       const answer = (result.data as { answer?: string }).answer; if (typeof answer !== "string") return Response.json({ error: "Gemini returned an invalid chat response." }, { status: 502 });
       return new Response(streamChunk(answer) + streamDone(), { headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" } });
     } catch (error) { return Response.json({ error: errorEnvelope(error).message }, { status: 502 }); }
@@ -221,7 +308,7 @@ export async function POST(request: NextRequest) {
     if (!validated.ok) {
       return Response.json({ error: `Invalid AI provider base URL: ${validated.error}` }, { status: 400 });
     }
-    return anthropic(settings, messages, `${base}/v1/messages`);
+    return anthropic(settings, messages, observability, `${base}/v1/messages`);
   }
-  return openAICompatible(settings, messages);
+  return openAICompatible(settings, messages, observability);
 }

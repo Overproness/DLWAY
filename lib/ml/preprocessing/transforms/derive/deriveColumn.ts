@@ -43,7 +43,9 @@ const deriveColumn: Transform<Params, State> = {
   },
 
   transform(df: DataFrame, params: Params): TransformResult {
-    const { values, error } = evaluateFormulaColumn(df, params.formulaExpression);
+    // A step just added has no name and no formula yet: the table stays as it is, and the form says what is missing.
+    if (!params.outputName || !String(params.formulaExpression ?? "").trim()) return { df, diagnostics: [!params.outputName ? "Name the output column." : "Enter a formula."] };
+    const { values, error, empty } = evaluateFormulaColumn(df, params.formulaExpression);
     if (error) {
       return { df, diagnostics: [`Formula error: ${error}`], assertionPassed: false };
     }
@@ -51,7 +53,10 @@ const deriveColumn: Transform<Params, State> = {
     const newCol = { name: params.outputName, type, values };
     return {
       df: { ...df, columns: [...df.columns.filter((c) => c.name !== params.outputName), newCol] },
-      diagnostics: [`Derived "${params.outputName}" (${type})`],
+      diagnostics: [
+        `Derived "${params.outputName}" (${type})`,
+        ...(empty > 0 ? [`${empty} of ${df.rowCount} rows could not be calculated and are empty: a value was empty, text stood where a number was needed, or a divisor was 0.`] : []),
+      ],
     };
   },
 

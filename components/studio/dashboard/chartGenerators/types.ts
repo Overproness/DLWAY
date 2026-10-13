@@ -66,6 +66,12 @@ export interface VisualChartConfig {
   /** Overrides the default K/M/B compact formatter. */
   displayUnit?: DisplayUnit;
   numberFormat?: NumberFormatKind;
+  /** Matrix: add a Total row and column (default true). */
+  showTotals?: boolean;
+  /** What each measure is called, by the key it has in the data, for captions. */
+  measureLabels?: Record<string, string>;
+  /** The data is a correlation matrix (r between each pair of fields), not a value per category. */
+  correlationMatrix?: boolean;
   /** Constant/average/min/max reference lines + shaded bands. */
   referenceMarks?: ReferenceLineSpec[];
   /** Point annotations — a marker + callout label pinned to one category's value. */

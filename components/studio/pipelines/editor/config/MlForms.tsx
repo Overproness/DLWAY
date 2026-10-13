@@ -2,6 +2,7 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { hubSelectClass } from "@/components/studio/datahub/ui/hub";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
@@ -10,10 +11,12 @@ import { traceLinearChain } from "@/lib/pipelines/assets/prepFlowSources";
 import type { ApplyPreprocessingAdapterConfig } from "@/lib/pipelines/adapters/applyPreprocessingAdapter";
 import type { FitPreprocessingAdapterConfig } from "@/lib/pipelines/adapters/fitPreprocessingAdapter";
 import type { BatchPredictAdapterConfig } from "@/lib/pipelines/adapters/batchPredictAdapter";
-import type { EvaluateModelAdapterConfig } from "@/lib/pipelines/adapters/evaluateModelAdapter";
+import { partitionsOf, type EvaluateModelAdapterConfig } from "@/lib/pipelines/adapters/evaluateModelAdapter";
 import type { SplitDatasetAdapterConfig } from "@/lib/pipelines/adapters/splitDatasetAdapter";
 import type { TrainModelGraphAdapterConfig } from "@/lib/pipelines/adapters/trainModelGraphAdapter";
 import type { TrainClassicalAdapterConfig } from "@/lib/pipelines/adapters/trainClassicalAdapter";
+import type { TuneClassicalAdapterConfig } from "@/lib/pipelines/adapters/tuneClassicalAdapter";
+import type { TuneNeuralAdapterConfig } from "@/lib/pipelines/adapters/tuneNeuralAdapter";
 import type { QualityGateAdapterConfig } from "@/lib/pipelines/adapters/qualityGateAdapter";
 import type { BuildPackageAdapterConfig } from "@/lib/pipelines/adapters/buildPackageAdapter";
 import type { PackageTarget } from "@/lib/ml/deploymentPackages";
@@ -99,14 +102,14 @@ export function SplitDatasetForm({
         <FieldLabel htmlFor={modeId}>Split mode</FieldLabel>
         <select id={modeId} className={`${hubSelectClass} w-full`} value={config.splitMode} onChange={(e) => update({ ...config, splitMode: e.target.value as SplitMode })}>
           <option value="random">Random (shuffled)</option>
-          <option value="stratified">Stratified (keeps class proportions)</option>
+          <option value="stratified">Balanced by class (each split gets the same share of every class)</option>
           <option value="sequential">Sequential (keeps row order, for time series)</option>
         </select>
       </div>
 
       {config.splitMode === "stratified" && (
         <div className="space-y-1">
-          <FieldLabel htmlFor={`${modeId}-stratify`}>Stratify on column</FieldLabel>
+          <FieldLabel htmlFor={`${modeId}-stratify`}>Balance on column</FieldLabel>
           <Input
             id={`${modeId}-stratify`}
             list={datalistId}
@@ -187,8 +190,8 @@ export function TrainClassicalForm({ config, update }: { config: TrainClassicalA
         </p>
       </div>
       <p className="text-[11px] text-muted-foreground">
-        Fits the algorithm on the rows marked &ldquo;train&rdquo; by the connected Split step and scores it on the rows you choose below. It hands on the metrics (accuracy and F1, or MAE and R²), a
-        classical model isn&rsquo;t kept, so there is nothing to evaluate or package afterwards. The target comes from the graph&rsquo;s Output node or the Schema Editor.
+        Fits the algorithm on the rows marked &ldquo;train&rdquo; by the connected Split step and scores it on the rows you choose below. It hands on the metrics (accuracy, F1 and ROC-AUC, or MAE and R²)
+        and the fitted model, which an Evaluate step can score on the train, validation and test rows. The target comes from the graph&rsquo;s Output node or the Schema Editor.
       </p>
       <div className="space-y-1">
         <FieldLabel htmlFor={selectId}>Score it on</FieldLabel>
@@ -197,29 +200,169 @@ export function TrainClassicalForm({ config, update }: { config: TrainClassicalA
           <option value="val">The validation rows</option>
         </select>
       </div>
+      <div className="space-y-1">
+        <FieldLabel htmlFor={`${selectId}-seed`}>Random seed</FieldLabel>
+        <Input
+          id={`${selectId}-seed`}
+          type="number"
+          min={0}
+          step={1}
+          value={config.seed ?? ""}
+          onChange={(e) => update({ ...config, seed: e.target.value === "" ? undefined : Math.max(0, Math.floor(Number(e.target.value))) })}
+          placeholder="42"
+          className="h-8 text-xs"
+        />
+        <p className="text-[10px] text-muted-foreground">The same seed on the same rows trains the same model, so two runs can be compared fairly. Change it to see how much the result depends on chance.</p>
+      </div>
     </>
   );
 }
 
+export function TuneClassicalForm({ config, update }: { config: TuneClassicalAdapterConfig; update: (config: TuneClassicalAdapterConfig) => void }) {
+  const asset = config.modelGraphAssetId ? getAsset(config.modelGraphAssetId, config.projectId) : null;
+  const graph = asset?.metadata?.graph as { nodes?: { type?: string }[] } | undefined;
+  const algorithm = graph?.nodes?.find((n) => n.type && !["input", "output", "comment", "group_box"].includes(n.type))?.type;
+  const id = useId();
+  if (!asset) {
+    return <p className="text-xs text-muted-foreground">This node&rsquo;s model graph no longer exists, drag a model graph from the &ldquo;Existing work&rdquo; tab to replace it.</p>;
+  }
+  return (
+    <>
+      <div className="rounded-md border border-border bg-card/55 p-2.5 text-xs">
+        <p className="font-medium">{asset.name}</p>
+        <p className="mt-0.5 text-[11px] text-muted-foreground">{algorithm ? algorithm.replace(/_/g, " ") : "classical-ML graph"}</p>
+      </div>
+      <p className="text-[11px] text-muted-foreground">
+        Tries many settings of the algorithm, scores each on rows the model did not train on, and hands on the study with the best settings. The test rows are never used. It does not change the graph:
+        apply the best settings in Model Builder&rsquo;s Tune tab.
+      </p>
+      <div className="space-y-1">
+        <FieldLabel htmlFor={`${id}-method`}>Search</FieldLabel>
+        <select id={`${id}-method`} className={`${hubSelectClass} w-full`} value={config.method} onChange={(e) => update({ ...config, method: e.target.value as TuneClassicalAdapterConfig["method"] })}>
+          <option value="tpe">Bayesian (learns where good settings lie)</option>
+          <option value="random">Random</option>
+          <option value="grid">Grid (every combination of a few values)</option>
+        </select>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <div className="space-y-1">
+          <FieldLabel htmlFor={`${id}-trials`}>Trials</FieldLabel>
+          <Input id={`${id}-trials`} type="number" min={1} max={500} step={1} value={config.trials} onChange={(e) => update({ ...config, trials: Math.max(1, Math.min(500, Math.floor(Number(e.target.value) || 1))) })} className="h-8 text-xs" />
+        </div>
+        <div className="space-y-1">
+          <FieldLabel htmlFor={`${id}-minutes`}>Time limit (minutes)</FieldLabel>
+          <Input id={`${id}-minutes`} type="number" min={0} step={1} value={config.timeLimitMinutes ?? ""} placeholder="none" onChange={(e) => update({ ...config, timeLimitMinutes: e.target.value === "" || Number(e.target.value) <= 0 ? undefined : Number(e.target.value) })} className="h-8 text-xs" />
+        </div>
+      </div>
+      <div className="space-y-1">
+        <FieldLabel htmlFor={`${id}-validation`}>Score each trial on</FieldLabel>
+        <select id={`${id}-validation`} className={`${hubSelectClass} w-full`} value={config.validation} onChange={(e) => update({ ...config, validation: e.target.value as TuneClassicalAdapterConfig["validation"] })}>
+          <option value="validation">The validation rows</option>
+          <option value="3">3-fold cross-validation</option>
+          <option value="5">5-fold cross-validation</option>
+        </select>
+      </div>
+      <div className="space-y-1">
+        <FieldLabel htmlFor={`${id}-seed`}>Random seed</FieldLabel>
+        <Input id={`${id}-seed`} type="number" min={0} step={1} value={config.seed} onChange={(e) => update({ ...config, seed: Math.max(0, Math.floor(Number(e.target.value) || 0)) })} className="h-8 text-xs" />
+        <p className="text-[10px] text-muted-foreground">The same seed on the same rows tries the same settings and gets the same scores.</p>
+      </div>
+    </>
+  );
+}
+
+export function TuneNeuralForm({ config, update }: { config: TuneNeuralAdapterConfig; update: (config: TuneNeuralAdapterConfig) => void }) {
+  const asset = config.modelGraphAssetId ? getAsset(config.modelGraphAssetId, config.projectId) : null;
+  const id = useId();
+  if (!asset) {
+    return <p className="text-xs text-muted-foreground">This node&rsquo;s model graph no longer exists, drag a model graph from the &ldquo;Existing work&rdquo; tab to replace it.</p>;
+  }
+  const graph = asset.metadata?.graph as { nodes?: { type?: string; config?: Record<string, unknown> }[] } | undefined;
+  const regression = graph?.nodes?.some((n) => n.type === "output" && String(n.config?.taskType ?? "") === "regression");
+  return (
+    <>
+      <div className="rounded-md border border-border bg-card/55 p-2.5 text-xs">
+        <p className="font-medium">{asset.name}</p>
+        <p className="mt-0.5 text-[11px] text-muted-foreground">neural-network graph</p>
+      </div>
+      <p className="text-[11px] text-muted-foreground">
+        Trains the network with many settings (learning rate, batch size, epochs, each hidden layer&rsquo;s units, each dropout&rsquo;s rate) on the train rows, scores each on the validation rows, and hands on the study with
+        the best settings. The test rows are never used. It does not change the graph: apply the best settings in Model Builder&rsquo;s Tune tab. Trials run one after another, the network taking the GPU for itself.
+      </p>
+      <div className="space-y-1">
+        <FieldLabel htmlFor={`${id}-method`}>Search</FieldLabel>
+        <select id={`${id}-method`} className={`${hubSelectClass} w-full`} value={config.method} onChange={(e) => update({ ...config, method: e.target.value as TuneNeuralAdapterConfig["method"] })}>
+          <option value="tpe">Bayesian (learns where good settings lie)</option>
+          <option value="random">Random</option>
+        </select>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <div className="space-y-1">
+          <FieldLabel htmlFor={`${id}-trials`}>Trials</FieldLabel>
+          <Input id={`${id}-trials`} type="number" min={1} max={200} step={1} value={config.trials} onChange={(e) => update({ ...config, trials: Math.max(1, Math.min(200, Math.floor(Number(e.target.value) || 1))) })} className="h-8 text-xs" />
+        </div>
+        <div className="space-y-1">
+          <FieldLabel htmlFor={`${id}-minutes`}>Time limit (minutes)</FieldLabel>
+          <Input id={`${id}-minutes`} type="number" min={0} step={1} value={config.timeLimitMinutes ?? ""} placeholder="none" onChange={(e) => update({ ...config, timeLimitMinutes: e.target.value === "" || Number(e.target.value) <= 0 ? undefined : Number(e.target.value) })} className="h-8 text-xs" />
+        </div>
+      </div>
+      <div className="space-y-1">
+        <FieldLabel htmlFor={`${id}-metric`}>Score each trial by</FieldLabel>
+        <select id={`${id}-metric`} className={`${hubSelectClass} w-full`} value={regression ? "val_loss" : (config.metric ?? "val_loss")} disabled={regression} onChange={(e) => update({ ...config, metric: e.target.value as NonNullable<TuneNeuralAdapterConfig["metric"]> })}>
+          <option value="val_loss">Validation loss (lower is better)</option>
+          {!regression && <option value="val_accuracy">Validation accuracy (higher is better)</option>}
+        </select>
+        <p className="text-[10px] text-muted-foreground">The score after the last epoch, on the validation rows.</p>
+      </div>
+      <div className="space-y-1">
+        <FieldLabel htmlFor={`${id}-stop`}>Stop poor trials</FieldLabel>
+        <select id={`${id}-stop`} className={`${hubSelectClass} w-full`} value={config.stopPoorTrials ?? "median"} onChange={(e) => update({ ...config, stopPoorTrials: e.target.value as NonNullable<TuneNeuralAdapterConfig["stopPoorTrials"]> })}>
+          <option value="median">When below the median of the earlier trials</option>
+          <option value="halving">By successive halving (only the best third go on)</option>
+          <option value="off">Never</option>
+        </select>
+        <p className="text-[10px] text-muted-foreground">A trial clearly behind the others is stopped after an epoch or two and its time goes to a new one.</p>
+      </div>
+      <div className="space-y-1">
+        <FieldLabel htmlFor={`${id}-seed`}>Random seed</FieldLabel>
+        <Input id={`${id}-seed`} type="number" min={0} step={1} value={config.seed} onChange={(e) => update({ ...config, seed: Math.max(0, Math.floor(Number(e.target.value) || 0)) })} className="h-8 text-xs" />
+      </div>
+    </>
+  );
+}
+
+const EVALUATE_PARTITIONS: { value: EvaluateModelAdapterConfig["partition"]; label: string }[] = [
+  { value: "train", label: "The train rows (what it learned from)" },
+  { value: "val", label: "The validation rows" },
+  { value: "test", label: "The test rows (never seen)" },
+];
+
 export function EvaluateModelForm({ config, update }: { config: EvaluateModelAdapterConfig; update: (config: EvaluateModelAdapterConfig) => void }) {
   const groupId = useId();
+  const chosen = partitionsOf(config);
+  const toggle = (value: EvaluateModelAdapterConfig["partition"], on: boolean) => {
+    const next = EVALUATE_PARTITIONS.map((p) => p.value).filter((p) => (p === value ? on : chosen.includes(p)));
+    // At least one part must stay ticked. `partition` follows the first so a step read by older code still scores something.
+    if (next.length === 0) return;
+    const headline = (["test", "val", "train"] as const).find((p) => next.includes(p)) ?? "test";
+    update({ ...config, partition: headline, partitions: next });
+  };
   return (
     <div className="space-y-2">
       <FieldLabel>Score the model on</FieldLabel>
-      <RadioGroup value={config.partition} onValueChange={(partition) => update({ ...config, partition: partition as EvaluateModelAdapterConfig["partition"] })}>
-        <div className="flex items-center gap-2">
-          <RadioGroupItem value="test" id={`${groupId}-test`} />
-          <Label htmlFor={`${groupId}-test`} className="text-xs font-normal">
-            The test partition (rows the model never saw)
-          </Label>
-        </div>
-        <div className="flex items-center gap-2">
-          <RadioGroupItem value="val" id={`${groupId}-val`} />
-          <Label htmlFor={`${groupId}-val`} className="text-xs font-normal">
-            The validation partition
-          </Label>
-        </div>
-      </RadioGroup>
+      <div className="space-y-1.5">
+        {EVALUATE_PARTITIONS.map(({ value, label }) => (
+          <div key={value} className="flex items-center gap-2">
+            <Checkbox id={`${groupId}-${value}`} checked={chosen.includes(value)} onCheckedChange={(on) => toggle(value, on === true)} />
+            <Label htmlFor={`${groupId}-${value}`} className="text-xs font-normal">
+              {label}
+            </Label>
+          </div>
+        ))}
+      </div>
+      <p className="text-[10px] text-muted-foreground">
+        Each one gets its own score. Train against validation shows how far a model overfits; test is rows it never saw. A part the data has no rows for is skipped. The step hands on the test score, else validation, else train.
+      </p>
       <div className="space-y-1">
         <FieldLabel htmlFor={`${groupId}-head`}>Output to score (optional)</FieldLabel>
         <Input
@@ -230,6 +373,17 @@ export function EvaluateModelForm({ config, update }: { config: EvaluateModelAda
           className="h-8 text-xs"
         />
         <p className="text-[10px] text-muted-foreground">A model with several outputs is scored one at a time, by the output&rsquo;s name (the first when this is empty), add a step per output to score them all.</p>
+      </div>
+      <div className="space-y-1">
+        <FieldLabel htmlFor={`${groupId}-input`}>Input column (optional)</FieldLabel>
+        <Input
+          id={`${groupId}-input`}
+          value={config.inputColumn ?? ""}
+          onChange={(e) => update({ ...config, inputColumn: e.target.value.trim() || undefined })}
+          placeholder="only for a head on a text or picture encoder"
+          className="h-8 text-xs"
+        />
+        <p className="text-[10px] text-muted-foreground">A head tuned on a pretrained encoder reads one text (or one picture, named in <code>media_ref</code>) per row, through that encoder. The model remembers its column; name it here if it does not.</p>
       </div>
       <div className="space-y-1">
         <FieldLabel htmlFor={`${groupId}-target`}>Target column (optional)</FieldLabel>
@@ -268,6 +422,18 @@ export function BatchPredictForm({
           className="h-8 text-xs"
         />
         <p className="text-[10px] text-muted-foreground">A model with several outputs adds one output&rsquo;s columns per step, named for it (prediction_&lt;output&gt;); the first output when this is empty.</p>
+      </div>
+
+      <div className="space-y-1">
+        <FieldLabel htmlFor={`${id}-input`}>Input column (optional)</FieldLabel>
+        <Input
+          id={`${id}-input`}
+          value={config.inputColumn ?? ""}
+          onChange={(e) => update({ ...config, inputColumn: e.target.value.trim() || undefined })}
+          placeholder="only for a head on a text or picture encoder"
+          className="h-8 text-xs"
+        />
+        <p className="text-[10px] text-muted-foreground">A head tuned on a pretrained encoder reads one text (or one picture, named in <code>media_ref</code>) per row, through that encoder. The model remembers its column; name it here if it does not.</p>
       </div>
 
       <div className="space-y-1">

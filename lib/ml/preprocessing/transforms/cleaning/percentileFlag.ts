@@ -30,11 +30,12 @@ const percentileFlag: Transform<Params, State> = {
   description: "Label each row Low/Mid/High (or custom buckets) by where its value falls against percentile cutoffs of that column.",
   workerRequired: false,
   trainingOnly: false,
+  fitsOnTrainRows: true,
   paramsSchema: {
     properties: {
       column: { type: "columns", label: "Column", required: true, columnRole: "input", minColumns: 1, maxColumns: 1, acceptedColumnTypes: ["float64", "int64"] },
-      cutoffs: { type: "multiselect", label: "Percentile cutoffs (0-1, ascending)", default: [0.25, 0.75] },
-      labels: { type: "multiselect", label: "Bucket labels (cutoffs.length + 1)", default: ["Low", "Mid", "High"] },
+      cutoffs: { type: "numberList", label: "Percentile cut points", description: "Numbers from 0 to 1, smallest first: 0.25, 0.75 splits the rows at the lowest quarter and the highest quarter.", default: [0.25, 0.75] },
+      labels: { type: "multiselect", label: "Names of the buckets", description: "One more than there are cut points, lowest first.", typedNames: true, default: ["Low", "Mid", "High"] },
       outputColumn: { type: "string", label: "Output column name", default: "", allowNewColumn: true },
     },
     required: ["column"],

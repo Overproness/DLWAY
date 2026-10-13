@@ -14,7 +14,7 @@ const reorderColumns: Transform<Params, State> = {
   trainingOnly: false,
   paramsSchema: {
     properties: {
-      orderedColumns: { type: "multiselect", label: "Column order", default: [], columnRole: "input" },
+      orderedColumns: { type: "orderedColumns", label: "Column order", default: [], columnRole: "input", description: "Drag a column, or use the arrows. Columns not listed keep their place after the ones that are." },
     },
   },
 

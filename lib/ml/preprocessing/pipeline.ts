@@ -7,11 +7,21 @@ import type {
   TransformResult,
 } from "./types";
 import { requireTransform } from "./registry";
+import { appendRowsByName, resampledNote, trainRowsOf } from "./trainRows";
+
+/** What one step said about its own run: the messages it gave, and whether an assertion it makes failed. */
+export interface StepNote {
+  messages: string[];
+  /** False when the step is an assertion (or a check) and what it checked did not hold; absent otherwise. */
+  assertionPassed?: false;
+}
 
 export interface PipelineRunResult {
   pipeline: PreprocessingPipeline;
   df: DataFrame;
   log: string[];
+  /** Each step that ran, by id, with what it said. (The log holds the same words in one list; this keeps them with their step.) */
+  stepNotes?: Record<string, StepNote>;
   /** Set only in strict mode, when a step threw — the id of the step that failed. The pipeline
    *  stops there (no later steps run); `df`/`pipeline.fittedStates` reflect state as of the last
    *  successful step. Absent in non-strict mode, where a thrown step is logged and skipped (its
@@ -74,6 +84,19 @@ async function fitStep(
     }
     return runFitTransformMulti(t, [currentDf, ...secondary], step.params);
   }
+  // A resampling step works on the train rows only, and the other rows follow as they were (trainRows.ts).
+  const resampleFrom = t.resamplesRows ? trainRowsOf(currentDf) : null;
+  if (resampleFrom) {
+    const { result, state } = await runFitTransform(t, resampleFrom.train, step.params);
+    return { result: { ...result, df: appendRowsByName(result.df, resampleFrom.rest), diagnostics: [resampledNote(resampleFrom), ...result.diagnostics] }, state };
+  }
+  // A transform that learns from the rows learns from the train rows when the table has been split, then is applied to all of them (trainRows.ts).
+  const learnFrom = t.fitsOnTrainRows && !t.fitAsync ? trainRowsOf(currentDf) : null;
+  if (learnFrom) {
+    const state = t.fit(learnFrom.train, step.params as never);
+    const result = t.transform(currentDf, step.params as never, state);
+    return { result: { ...result, diagnostics: [`Fitted on the ${learnFrom.trainCount.toLocaleString()} train rows (of ${learnFrom.totalCount.toLocaleString()}), applied to all of them`, ...result.diagnostics] }, state };
+  }
   return runFitTransform(t, currentDf, step.params);
 }
 
@@ -134,6 +157,7 @@ export class PipelineRunner {
     options?: PipelineRunOptions,
   ): Promise<PipelineRunResult> {
     const log: string[] = [];
+    const stepNotes: Record<string, StepNote> = {};
     let currentDf = df;
     const fittedStates = { ...pipeline.fittedStates };
 
@@ -142,6 +166,7 @@ export class PipelineRunner {
       try {
         const t = requireTransform(step.transformId);
         const { result, state } = await fitStep(t, currentDf, step, options?.secondaryInputs);
+        stepNotes[step.id] = { messages: result.diagnostics, ...(result.assertionPassed === false ? { assertionPassed: false as const } : {}) };
         fittedStates[step.id] = {
           stepId: step.id,
           transformId: step.transformId,
@@ -162,6 +187,7 @@ export class PipelineRunner {
             pipeline: { ...pipeline, fittedStates, updatedAt: Date.now() },
             df: currentDf,
             log,
+            stepNotes,
             failedStepId: step.id,
             failedError: String(err),
           };
@@ -174,6 +200,7 @@ export class PipelineRunner {
       pipeline: { ...pipeline, fittedStates, updatedAt: Date.now() },
       df: currentDf,
       log,
+      stepNotes,
     };
   }
 

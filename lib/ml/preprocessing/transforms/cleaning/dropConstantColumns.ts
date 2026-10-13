@@ -9,7 +9,7 @@ const dropConstantColumns: Transform<Params, State> = {
   name: "Constant Column Removal",
   category: "cleaning",
   priority: 8,
-  description: "Drop columns with zero variance (all values identical).",
+  description: "Drop columns that hold only one value (empty cells aside). Needs at least two rows to tell whether a column varies.",
   workerRequired: false,
   trainingOnly: false,
   paramsSchema: {
@@ -21,6 +21,8 @@ const dropConstantColumns: Transform<Params, State> = {
   fit(df: DataFrame, params: Params): State {
     const ignore = new Set(params.ignoreColumns ?? []);
     const keep: string[] = [];
+    // With no rows, or one, nothing can vary: every column would look constant and the whole table would go. Nothing is judged.
+    if (df.rowCount < 2) return { columnsToKeep: df.columns.map((c) => c.name) };
     for (const col of df.columns) {
       if (ignore.has(col.name)) { keep.push(col.name); continue; }
       const nonNull = col.values.filter(v => v != null);
@@ -33,6 +35,7 @@ const dropConstantColumns: Transform<Params, State> = {
   },
 
   transform(df: DataFrame, _params: Params, state: State): TransformResult {
+    if (df.rowCount < 2) return { df, diagnostics: [`The table has ${df.rowCount} row${df.rowCount === 1 ? "" : "s"}: it takes at least 2 to tell whether a column varies, so nothing was dropped`] };
     const keepSet = new Set(state.columnsToKeep);
     const dropped = df.columns.filter(c => !keepSet.has(c.name)).map(c => c.name);
     const columns = df.columns.filter(c => keepSet.has(c.name));

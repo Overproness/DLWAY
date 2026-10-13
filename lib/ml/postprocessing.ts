@@ -1,15 +1,15 @@
 import * as tf from "@tensorflow/tfjs";
-import type { ModalityOutput } from "./modelArtifact";
+import type { ModalityOutput, ModelHeadInfo } from "./modelArtifact";
+import { classificationScores, formatHeadResult, type ClassificationResult, type HeadResult } from "./decodeOutputs";
 
-export interface ClassificationResult {
-  label: string;
-  score: number;
-}
+export type { ClassificationResult, HeadResult };
 
 export interface FormattedResult {
   kind: ModalityOutput;
   classification?: ClassificationResult[];
   regression?: number;
+  /** One result per output, for a model that has several. */
+  heads?: HeadResult[];
   text?: string;
   imageDataUrl?: string;
   raw: unknown;
@@ -32,25 +32,29 @@ async function tensorToImageDataUrl(tensor: tf.Tensor): Promise<string> {
   return canvas.toDataURL();
 }
 
-/** Turns a dlway-tfjs model's raw output tensor into a display-ready result, based on its detected output modality. */
+/** Turns a dlway-tfjs model's raw output tensor(s) into a display-ready result, based on its detected output modality. */
 export async function formatModelOutput(
   output: tf.Tensor | tf.Tensor[],
   outputKind: ModalityOutput,
-  opts: { classNames?: string[] } = {},
+  opts: { classNames?: string[]; heads?: ModelHeadInfo[] } = {},
 ): Promise<FormattedResult> {
-  const tensor = Array.isArray(output) ? output[0] : output;
+  const outputs = Array.isArray(output) ? output : [output];
+  const heads = opts.heads ?? [];
 
+  // A model with several outputs: each is read by its own head, never just the first.
+  if (heads.length > 1) {
+    if (outputs.length !== heads.length) {
+      throw new Error(`The model returned ${outputs.length} output${outputs.length === 1 ? "" : "s"}, but its record lists ${heads.length}.`);
+    }
+    const rows = await Promise.all(outputs.map(async (t) => Array.from(await t.data())));
+    return { kind: outputKind, heads: heads.map((head, i) => formatHeadResult(head, rows[i])), raw: rows };
+  }
+
+  const tensor = outputs[0];
   switch (outputKind) {
     case "classification": {
       const scores = Array.from(await tensor.data());
-      const labels =
-        opts.classNames && opts.classNames.length === scores.length
-          ? opts.classNames
-          : scores.map((_, i) => `class_${i}`);
-      const classification = labels
-        .map((label, i) => ({ label, score: scores[i] }))
-        .sort((a, b) => b.score - a.score);
-      return { kind: outputKind, classification, raw: scores };
+      return { kind: outputKind, classification: classificationScores(scores, opts.classNames), raw: scores };
     }
     case "regression": {
       const data = Array.from(await tensor.data());

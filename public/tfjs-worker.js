@@ -291,6 +291,7 @@ async function dlwaySerializeModel(model, meta) {
     featureNames: meta.featureNames,
     heads: meta.heads,
     tokenizer: meta.tokenizer,
+    encoder: meta.encoder,
     topology: captured.modelTopology,
     weightSpecs: captured.weightSpecs || [],
     weightDataBase64: dlwayArrayBufferToBase64(weightData),
@@ -475,7 +476,7 @@ const dlway = {
 
   /** Saves a fully-trained model to <project>/models/<name>.json, and/or hands it back to the main
    *  thread when the run asked for artifacts. No-ops with a warning if neither applies. `meta` may
-   *  carry { featureNames, classNames, inputShape } for the artifact. */
+   *  carry { featureNames, classNames, inputShape, heads, encoder } for the artifact. */
   async saveModel(model, name, modality, meta) {
     if (!modelsDirHandle && !captureModelArtifacts) {
       self.console.warn(`dlway.saveModel("${name}") skipped, no project folder open. Open a folder to persist trained models.`);
@@ -491,6 +492,7 @@ const dlway = {
         classNames: extra.classNames,
         heads: extra.heads,
         inputShape: extra.inputShape,
+        encoder: extra.encoder,
       });
       if (captureModelArtifacts) {
         self.postMessage({ type: "model-artifact", id: activeRunId, name, artifact });

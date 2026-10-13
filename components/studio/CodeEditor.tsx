@@ -42,7 +42,9 @@ import {
   setMonacoInstance,
   takePendingEditorRequests,
 } from "@/lib/workspace-store";
-import { keepTrainedModel, recordFolderModel } from "@/lib/ml/modelSaving";
+import { keepTrainedModel, modelSources, recordFolderModel } from "@/lib/ml/modelSaving";
+import { isValidModelArtifactFile } from "@/lib/ml/modelArtifact";
+import { recordClassicalRun, recordNeuralRunEvaluations } from "@/lib/ml/runEvaluation";
 import { listSavedModels, readModelArtifact } from "@/lib/ml/modelRegistry";
 import {
   STOP_RUN_EVENT,
@@ -1451,11 +1453,43 @@ export function CodeEditorView({
           onMetrics: (metrics) => {
             sawTraining = true;
             reportRunMetrics(metrics);
+            // A classical model's report carries the model it fitted. Keep it, and score it on the train, validation and test rows it used, so
+            // it can be compared with the others (Compare models).
+            const report = metrics as { model?: unknown; algorithm?: unknown } | null;
+            if (report && typeof report === "object" && report.model && typeof report.algorithm === "string" && data && activeProjectId) {
+              const sources = modelSources({ filename, datasetName });
+              void recordClassicalRun({
+                projectId: activeProjectId,
+                payload: report,
+                records: data.records,
+                name: sources.graph?.name ?? String(report.algorithm).replace(/_/g, " "),
+                inputs: [sources.graph?.id, sources.dataset?.id].filter((id): id is string => !!id),
+                targetColumn: sources.targetColumn ?? undefined,
+              }).then((result) => {
+                if (result.ok) toast.success(`Saved the model and scored it (${result.message.replace(/\.$/, "")})`, { description: "It appears in Compare models, with the other models trained here." });
+                else appendTerminal(`[info] ${result.message}`);
+              });
+            }
           },
           captureModelArtifacts: keepInBrowser,
           onModelArtifact: ({ name, artifact }) => {
             void keepTrainedModel(artifact, { filename, datasetName, module: /^generated_model\./.test(filename) ? "modelBuilder" : "code" }).then((kept) => {
               if (kept) {
+                // Score the model on the train, validation and test rows it used, so it can be compared with the others (Compare models).
+                if (data && activeProjectId && isValidModelArtifactFile(artifact)) {
+                  const sources = modelSources({ filename, datasetName });
+                  void recordNeuralRunEvaluations({
+                    projectId: activeProjectId,
+                    modelAssetId: kept.id,
+                    artifact,
+                    records: data.records,
+                    headers: data.headers,
+                    inputs: [sources.graph?.id, sources.dataset?.id].filter((id): id is string => !!id),
+                  }).then((result) => {
+                    if (result.ok) appendTerminal(`[info] Scored "${name}": ${result.message} See Compare models.`);
+                    else appendTerminal(`[info] "${name}" was not scored: ${result.message}`);
+                  });
+                }
                 logActivity(`Kept model "${name}" in this browser`);
                 toast.success(`Model "${name}" saved in this browser`, {
                   description: canSaveToFolder()

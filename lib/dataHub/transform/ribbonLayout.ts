@@ -25,8 +25,8 @@ export const RIBBON_LAYOUT: readonly RibbonTabLayout[] = [
     label: "Home",
     groups: [
       { caption: "Manage columns", transformIds: ["column-select", "reorder-columns", "rename-column", "cast-type"] },
-      { caption: "Reduce rows", transformIds: ["filter-rows", "deduplicate-rows", "drop-missing-rows", "drop-empty-records"] },
-      { caption: "Sort & group", transformIds: ["sort-rows", "aggregate-group-by"] },
+      { caption: "Reduce rows", transformIds: ["filter-rows", "keep-rows", "deduplicate-rows", "keep-duplicates", "drop-missing-rows", "drop-empty-records", "remove-errors"] },
+      { caption: "Sort & group", transformIds: ["sort-rows", "reverse-rows", "aggregate-group-by", "count-rows"] },
       { caption: "Combine", transformIds: ["join", "union"] },
     ],
   },
@@ -35,8 +35,9 @@ export const RIBBON_LAYOUT: readonly RibbonTabLayout[] = [
     label: "Transform",
     groups: [
       { caption: "Text", transformIds: ["trim-whitespace", "normalize-case", "format-column", "split-column", "merge-columns"] },
-      { caption: "Values", transformIds: ["standardize-values", "regex-extract", "cast-type"] },
-      { caption: "Reshape", transformIds: ["pivot", "melt", "promote-header"] },
+      { caption: "Values", transformIds: ["standardize-values", "find-replace", "regex-extract", "cast-type", "fill-forward-backward", "replace-errors"] },
+      { caption: "Numbers", transformIds: ["round-numbers", "column-math"] },
+      { caption: "Reshape", transformIds: ["pivot", "melt", "transpose", "promote-header", "demote-header"] },
       { caption: "Column names", transformIds: ["sanitize-column-names", "rename-column"] },
     ],
   },
@@ -44,8 +45,11 @@ export const RIBBON_LAYOUT: readonly RibbonTabLayout[] = [
     id: "add-column",
     label: "Add column",
     groups: [
-      { caption: "From scratch", transformIds: ["derive-column"] },
-      { caption: "From existing columns", transformIds: ["merge-columns", "split-column", "regex-extract", "hash-column"] },
+      { caption: "From scratch", transformIds: ["derive-column", "conditional-column", "index-column"] },
+      { caption: "From existing columns", transformIds: ["duplicate-column", "merge-columns", "split-column", "regex-extract", "hash-column"] },
+      { caption: "Dates", transformIds: ["extract-date-parts", "date-difference"] },
+      { caption: "Calculate", transformIds: ["rank-column", "running-total", "percent-of-total"] },
+      { caption: "Group numbers", transformIds: ["bin"] },
     ],
   },
   {

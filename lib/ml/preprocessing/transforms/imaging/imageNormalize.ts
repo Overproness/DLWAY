@@ -22,8 +22,8 @@ const imageNormalize: Transform<Params, State> = {
   paramsSchema: {
     properties: {
       column: { type: "columns", label: "Image column", required: true, columnRole: "input", acceptedColumnTypes: ["string"], minColumns: 1, maxColumns: 1 },
-      channelMeans: { type: "string", label: "Channel means (JSON array, omit for ImageNet defaults)" },
-      channelStds: { type: "string", label: "Channel stds (JSON array, omit for ImageNet defaults)" },
+      channelMeans: { type: "numberList", label: "Mean of each colour channel", description: "One number per channel, such as 0.485, 0.456, 0.406. Leave empty for the ImageNet averages." },
+      channelStds: { type: "numberList", label: "Spread of each colour channel", description: "One number per channel, such as 0.229, 0.224, 0.225. Leave empty for the ImageNet values." },
     },
     required: ["column"],
   },

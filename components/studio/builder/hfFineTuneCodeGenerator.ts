@@ -43,6 +43,9 @@ export interface HFFineTuneOptions {
   mixedPrecision?: "auto" | "off";
   /** The layers LoRA adapts, when the person named them; otherwise the architecture's own attention layers. */
   targetModules?: string[];
+  /** Written to run as a background job on a kernel DLWAY started (lib/fineTune/kernel): it reports each step and epoch as a line of
+   *  `metrics.jsonl`, stops when a `STOP` file appears, keeps its checkpoints apart from the adapter, and writes the adapter and a short note on using it. */
+  kernel?: boolean;
 }
 
 const CAUSAL_LM_TASKS = new Set(["text-generation", "summarization", "translation", "fill-mask"]);
@@ -105,6 +108,161 @@ export function suggestMaxLength(texts: readonly unknown[]): number {
 
 const py = (value: string) => JSON.stringify(value);
 
+// ── The kernel mode ──────────────────────────────────────────────────────────
+// What the script adds when DLWAY runs it as a background job on a kernel. Everything it reports is one JSON object per line of
+// metrics.jsonl, which DLWAY reads a little at a time (lib/fineTune/kernel/protocol.ts says what each line means).
+
+function kernelPreamble(): string[] {
+  return [
+    'CHECKPOINT_DIR = "checkpoints"',
+    'METRICS_FILE = "metrics.jsonl"  # one JSON object per line: what DLWAY reads to show the run',
+    'STOP_FILE = "STOP"  # DLWAY creates this file to ask the run to stop after the current step',
+    "",
+    "def dlway_note(kind, **fields):",
+    '    with open(METRICS_FILE, "a", encoding="utf-8") as handle:',
+    '        handle.write(json.dumps({"kind": kind, "t": time.time(), **fields}) + "\\n")',
+    "",
+    "class DlwayCallback(TrainerCallback):",
+    "    def __init__(self):",
+    "        self.losses = []",
+    "        self.reporting = True  # switched off once training is over, so the evaluation made afterwards is not taken for another epoch",
+    "",
+    "    def on_train_begin(self, args, state, control, **kwargs):",
+    '        dlway_note("stage", stage="training", message="Training", maxSteps=int(state.max_steps), totalEpochs=int(round(args.num_train_epochs)))',
+    "",
+    "    def on_log(self, args, state, control, logs=None, **kwargs):",
+    '        if self.reporting and logs and "loss" in logs:',
+    '            self.losses.append(float(logs["loss"]))',
+    '            dlway_note("step", step=int(state.global_step), maxSteps=int(state.max_steps), epoch=float(state.epoch or 0), loss=float(logs["loss"]), learningRate=logs.get("learning_rate"))',
+    "",
+    "    def on_evaluate(self, args, state, control, metrics=None, **kwargs):",
+    "        if not self.reporting or state.global_step <= 0:",
+    "            return  # the evaluations made before and after training are reported on their own",
+    "        metrics = metrics or {}",
+    "        loss = sum(self.losses) / len(self.losses) if self.losses else None",
+    "        self.losses = []",
+    '        dlway_note("epoch", epoch=int(round(state.epoch or 0)), totalEpochs=int(round(args.num_train_epochs)), loss=loss, valLoss=metrics.get("eval_loss"), valAccuracy=metrics.get("eval_accuracy"), valMacroF1=metrics.get("eval_macro_f1"))',
+    "",
+    "    def on_step_end(self, args, state, control, **kwargs):",
+    "        if os.path.exists(STOP_FILE):",
+    "            control.should_training_stop = True",
+    "        return control",
+  ];
+}
+
+function kernelRowsAndBaseline(classify: boolean): string[] {
+  if (!classify) return ['dlway_note("rows", train=int(len(train_df)), val=int(len(eval_df)), classNames=[])'];
+  return [
+    'dlway_note("rows", train=int(len(train_df)), val=int(len(eval_df)), classNames=label_names)',
+    "# What always answering the most common class scores on the validation rows: the bar a tuned model has to clear.",
+    'counts = train_df["label"].value_counts()',
+    "majority = int(counts.idxmax())",
+    "prior = (counts / counts.sum()).to_dict()",
+    'baseline_loss = float(-np.mean([np.log(max(prior.get(int(c), 0.0), 1e-12)) for c in eval_df["label"]]))',
+    "baseline_confusion = [[0] * len(label_names) for _ in label_names]",
+    'for c in eval_df["label"]:',
+    "    baseline_confusion[int(c)][majority] += 1",
+    'dlway_note("baseline", accuracy=float((eval_df["label"] == majority).mean()), loss=baseline_loss, confusion=baseline_confusion)',
+  ];
+}
+
+/** The part that runs: train, say how it ended, save the adapter with a note on using it, and say it is done. A failure is reported
+ *  in the same file, so DLWAY can show why a run stopped even when nobody was watching. */
+function kernelMain(modelId: string, classify: boolean): string[] {
+  const lines = [
+    'if __name__ == "__main__":',
+    "    try:",
+  ];
+  if (!classify) {
+    lines.push("        # The language model's own loss before any tuning: what the tuned loss is compared with.");
+    lines.push("        before = trainer.evaluate()");
+    lines.push('        dlway_note("baseline", loss=float(before["eval_loss"]))');
+  }
+  lines.push(
+    "        trainer.train()",
+    "        dlway_callback.reporting = False",
+    "        stopped = os.path.exists(STOP_FILE)",
+    "        final = trainer.evaluate()",
+    "        print(final)",
+    "        best_epoch = None",
+    "        if trainer.state.best_model_checkpoint:",
+    '            best_step = int(str(trainer.state.best_model_checkpoint).rsplit("-", 1)[-1])',
+    "            for entry in trainer.state.log_history:",
+    '                if entry.get("step") == best_step and "eval_loss" in entry:',
+    '                    best_epoch = int(round(entry.get("epoch") or 0))',
+    '        result = {"bestEpoch": best_epoch, "loss": final.get("eval_loss"), "stopped": stopped}',
+  );
+  if (classify) {
+    lines.push(
+      '        result["accuracy"] = final.get("eval_accuracy")',
+      '        result["macroF1"] = final.get("eval_macro_f1")',
+      "        predicted = trainer.predict(eval_ds)",
+      "        guesses = np.argmax(predicted.predictions, axis=-1)",
+      "        labels = predicted.label_ids",
+      '        result["confusion"] = [[int(((labels == a) & (guesses == p)).sum()) for p in range(len(label_names))] for a in range(len(label_names))]',
+    );
+  }
+  lines.push(
+    '        dlway_note("stage", stage="saving", message="Saving the adapter")',
+    "        trainer.save_model(OUTPUT_DIR)",
+    "        tokenizer.save_pretrained(OUTPUT_DIR)",
+    '        if os.path.exists(os.path.join(OUTPUT_DIR, "training_args.bin")):',
+    '            os.remove(os.path.join(OUTPUT_DIR, "training_args.bin"))  # a pickle of the settings: not part of the adapter, and not something to load',
+    '        with open(os.path.join(OUTPUT_DIR, "README.md"), "w", encoding="utf-8") as note:',
+    '            note.write(ADAPTER_README)',
+    "        shutil.rmtree(CHECKPOINT_DIR, ignore_errors=True)  # the adapter is what is kept; the checkpoints only made the best epoch possible",
+    '        dlway_note("result", **result)',
+    '        dlway_note("saved", files=[{"name": name, "size": os.path.getsize(os.path.join(OUTPUT_DIR, name))} for name in sorted(os.listdir(OUTPUT_DIR)) if os.path.isfile(os.path.join(OUTPUT_DIR, name))])',
+    '        dlway_note("done")',
+    "    except BaseException as error:",
+    '        dlway_note("error", message=str(error)[:600] or error.__class__.__name__, detail=traceback.format_exc()[-3000:])',
+    "        raise",
+  );
+  return [
+    ...adapterReadme(modelId, classify),
+    "",
+    ...lines,
+  ];
+}
+
+/** The note saved beside the adapter: how to use it, since DLWAY cannot run it. Written as a Python string literal (JSON's escapes are Python's),
+ *  with the class names put in when the script runs, since the script may only learn them from the data. */
+function adapterReadme(modelId: string, classify: boolean): string[] {
+  const load = classify
+    ? [
+        "from transformers import AutoModelForSequenceClassification, AutoTokenizer",
+        "from peft import PeftModel",
+        "",
+        "LABELS = __CLASSES__  # the order the model answers in",
+        'ADAPTER = "."  # this folder',
+        "tokenizer = AutoTokenizer.from_pretrained(ADAPTER)",
+        `base = AutoModelForSequenceClassification.from_pretrained("${modelId}", num_labels=len(LABELS), id2label=dict(enumerate(LABELS)), label2id={name: i for i, name in enumerate(LABELS)})`,
+        "model = PeftModel.from_pretrained(base, ADAPTER)",
+      ]
+    : [
+        "from transformers import AutoModelForCausalLM, AutoTokenizer",
+        "from peft import PeftModel",
+        "",
+        'ADAPTER = "."  # this folder',
+        "tokenizer = AutoTokenizer.from_pretrained(ADAPTER)",
+        `base = AutoModelForCausalLM.from_pretrained("${modelId}")`,
+        "model = PeftModel.from_pretrained(base, ADAPTER)",
+      ];
+  const text = [
+    `# LoRA adapter for ${modelId}`,
+    "",
+    "Made by DLWAY on a kernel. This folder is an adapter: it holds only the weights LoRA trained, so it needs the base model to run.",
+    "",
+    "Use it with PEFT, in a Python environment that has transformers and peft:",
+    "",
+    "```python",
+    ...load,
+    "```",
+    "",
+  ].join("\n");
+  return [`ADAPTER_README = ${JSON.stringify(text)}${classify ? '.replace("__CLASSES__", json.dumps(label_names))' : ""}`];
+}
+
 export function generateHFFineTuneScript(selection: HFModelSelection, options: HFFineTuneOptions): string {
   const causal = isCausalLM(selection.task);
   const classify = !causal;
@@ -121,14 +279,15 @@ export function generateHFFineTuneScript(selection: HFModelSelection, options: H
     lines.push("# template. Check the model/head setup below before running.");
   }
   lines.push("");
+  if (options.kernel) lines.push("import json, os, shutil, time, traceback");
   lines.push("import numpy as np");
   lines.push("import pandas as pd");
   lines.push("import torch");
   lines.push("from datasets import Dataset");
   if (causal) {
-    lines.push("from transformers import AutoModelForCausalLM, AutoTokenizer, TrainingArguments, Trainer, DataCollatorForLanguageModeling");
+    lines.push(`from transformers import AutoModelForCausalLM, AutoTokenizer, TrainingArguments, Trainer, DataCollatorForLanguageModeling${options.kernel ? ", TrainerCallback" : ""}`);
   } else {
-    lines.push("from transformers import AutoModelForSequenceClassification, AutoTokenizer, TrainingArguments, Trainer, DataCollatorWithPadding");
+    lines.push(`from transformers import AutoModelForSequenceClassification, AutoTokenizer, TrainingArguments, Trainer, DataCollatorWithPadding${options.kernel ? ", TrainerCallback" : ""}`);
   }
   lines.push("from peft import LoraConfig, get_peft_model, TaskType");
   lines.push("");
@@ -142,7 +301,9 @@ export function generateHFFineTuneScript(selection: HFModelSelection, options: H
   lines.push(`SPLIT_COLUMN = ${options.splitColumn ? py(options.splitColumn) : "None"}  # a column of "train" / "val"; None holds out 10%`);
   lines.push(`MAX_LENGTH = ${maxLength}  # longer texts are cut here; each batch is padded only to its own longest text`);
   lines.push(`OUTPUT_DIR = ${py(options.outputDir)}`);
+  if (options.kernel) lines.push(...kernelPreamble());
   lines.push("");
+  if (options.kernel) lines.push('dlway_note("stage", stage="loading", message="Reading the data and loading " + MODEL_ID)');
   lines.push("tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)");
   lines.push("if tokenizer.pad_token is None:");
   lines.push("    tokenizer.pad_token = tokenizer.eos_token or tokenizer.unk_token");
@@ -175,6 +336,7 @@ export function generateHFFineTuneScript(selection: HFModelSelection, options: H
     lines.push("    train_df = df.drop(eval_df.index)");
   }
   lines.push('print(f"{len(train_df)} rows to train on, {len(eval_df)} to validate on")');
+  if (options.kernel) lines.push(...kernelRowsAndBaseline(classify));
   lines.push("");
   lines.push("def tokenize(batch):");
   lines.push("    return tokenizer(batch[TEXT_COLUMN], truncation=True, max_length=MAX_LENGTH)");
@@ -220,7 +382,7 @@ export function generateHFFineTuneScript(selection: HFModelSelection, options: H
   }
 
   lines.push("training_args = TrainingArguments(");
-  lines.push("    output_dir=OUTPUT_DIR,");
+  lines.push(options.kernel ? "    output_dir=CHECKPOINT_DIR,  # the checkpoints stay here; only the adapter goes to OUTPUT_DIR" : "    output_dir=OUTPUT_DIR,");
   lines.push(`    num_train_epochs=${options.epochs},`);
   lines.push(`    per_device_train_batch_size=${options.batchSize},`);
   lines.push(`    per_device_eval_batch_size=${options.batchSize},`);
@@ -231,11 +393,16 @@ export function generateHFFineTuneScript(selection: HFModelSelection, options: H
   lines.push(`    metric_for_best_model=${classify ? '"macro_f1"' : '"eval_loss"'},`);
   lines.push(`    greater_is_better=${classify ? "True" : "False"},`);
   lines.push("    save_total_limit=2,");
-  lines.push("    logging_steps=10,");
+  // A run of a few steps an epoch still reports its loss each epoch: log about four times an epoch, at most every tenth step.
+  lines.push(options.kernel ? `    logging_steps=max(1, min(10, len(train_ds) // ${options.batchSize * 4})),` : "    logging_steps=10,");
   if ((options.mixedPrecision ?? "auto") === "auto") lines.push("    fp16=torch.cuda.is_available(),  # half precision on a CUDA GPU; full precision elsewhere");
   lines.push("    report_to=[],");
   lines.push(")");
   lines.push("");
+  if (options.kernel) {
+    lines.push("dlway_callback = DlwayCallback()");
+    lines.push("");
+  }
   lines.push("trainer = Trainer(");
   lines.push("    model=model,");
   lines.push("    args=training_args,");
@@ -243,14 +410,19 @@ export function generateHFFineTuneScript(selection: HFModelSelection, options: H
   lines.push("    eval_dataset=eval_ds,");
   lines.push(causal ? "    data_collator=DataCollatorForLanguageModeling(tokenizer=tokenizer, mlm=False)," : "    data_collator=DataCollatorWithPadding(tokenizer=tokenizer),");
   if (classify) lines.push("    compute_metrics=compute_metrics,");
+  if (options.kernel) lines.push("    callbacks=[dlway_callback],");
   lines.push(")");
   lines.push("");
-  lines.push('if __name__ == "__main__":');
-  lines.push("    trainer.train()");
-  lines.push("    print(trainer.evaluate())");
-  lines.push("    trainer.save_model(OUTPUT_DIR)");
-  lines.push("    tokenizer.save_pretrained(OUTPUT_DIR)");
-  lines.push('    print(f"Saved the fine-tuned adapter to {OUTPUT_DIR}")');
+  if (options.kernel) {
+    lines.push(...kernelMain(selection.modelId, classify));
+  } else {
+    lines.push('if __name__ == "__main__":');
+    lines.push("    trainer.train()");
+    lines.push("    print(trainer.evaluate())");
+    lines.push("    trainer.save_model(OUTPUT_DIR)");
+    lines.push("    tokenizer.save_pretrained(OUTPUT_DIR)");
+    lines.push('    print(f"Saved the fine-tuned adapter to {OUTPUT_DIR}")');
+  }
 
   return lines.join("\n");
 }

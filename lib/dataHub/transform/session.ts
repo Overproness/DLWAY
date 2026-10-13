@@ -22,7 +22,29 @@ export interface TransformSession {
   /** Values for the pipeline's parameters in this session. A parameter missing here uses its
    *  default. Kept off the pipeline so saving a template never bakes one run's values in. */
   parameterValues: ParameterValues;
+  /** What Undo and Redo walk through: the steps as they were before each change. Absent until the first change. */
+  history?: History;
 }
+
+/** The part of a session a change alters: the steps, the parameters and the preview position. */
+export interface HistoryEntry {
+  steps: PipelineStep[];
+  parameters?: RecipeParameter[];
+  parameterValues: ParameterValues;
+  previewAtStep: number | null;
+}
+
+export interface History {
+  past: HistoryEntry[];
+  future: HistoryEntry[];
+  /** The last change that was recorded, so typing in one setting is one undo step and not one per keystroke. */
+  last?: { key: string; at: number };
+}
+
+/** How many changes Undo can walk back. */
+export const HISTORY_LIMIT = 100;
+/** Changes of the same kind to the same thing closer together than this are one undo step. */
+export const HISTORY_COALESCE_MS = 800;
 
 /** The minimal spec for a step to be created — shared by addSteps/replaceSteps (the code
  *  drawer's SQL→steps) and by a pre-seeded initial pipeline (ProfileView's "Fix in Transform"). */
@@ -192,6 +214,17 @@ export function removeStep(session: TransformSession, stepId: string): Transform
   return { ...withoutStep, pipeline: { ...withoutStep.pipeline, fittedStates }, previewAtStep };
 }
 
+/** Removes the step at `index` and every step after it: the way back to how the recipe was before that step, in one change. */
+export function removeStepsFrom(session: TransformSession, index: number): TransformSession {
+  if (index < 0 || index >= session.pipeline.steps.length) return session;
+  const steps = session.pipeline.steps.slice(0, index);
+  const fittedStates = { ...session.pipeline.fittedStates };
+  for (const step of session.pipeline.steps.slice(index)) delete fittedStates[step.id];
+  const shortened = withPipeline(session, steps, index);
+  const previewAtStep = shortened.previewAtStep === null ? null : Math.min(shortened.previewAtStep, steps.length - 1);
+  return { ...shortened, pipeline: { ...shortened.pipeline, fittedStates }, previewAtStep: previewAtStep !== null && previewAtStep < 0 ? null : previewAtStep };
+}
+
 /** Moves the step to `toIndex` (clamped to the valid range). Dirty-marks from the earlier of the
  *  two positions, since everything between them changes its upstream input. */
 export function moveStep(session: TransformSession, stepId: string, toIndex: number): TransformSession {
@@ -332,4 +365,63 @@ export function loadTemplate(session: TransformSession, template: PreprocessingP
 
 export function isDirty(session: TransformSession): boolean {
   return session.dirtyFromStep < session.pipeline.steps.length;
+}
+
+// ---- undo and redo ----------------------------------------------------------------------------------------------------------------------
+
+const snapshot = (session: TransformSession): HistoryEntry => ({
+  steps: session.pipeline.steps,
+  parameters: session.pipeline.parameters,
+  parameterValues: session.parameterValues,
+  previewAtStep: session.previewAtStep,
+});
+
+const emptyHistory = (): History => ({ past: [], future: [] });
+
+/** Records `next` as a change made to `prev`, so Undo can come back to `prev`. A change that leaves the steps and parameters as they were (moving the
+ *  preview cursor) is not recorded. `key` names the kind of change and what it touched ("params:step-3"): a second change with the same key within a
+ *  moment replaces the first instead of adding another undo step. A new change clears Redo. */
+export function recordHistory(prev: TransformSession, next: TransformSession, key?: string, at: number = now()): TransformSession {
+  if (prev.pipeline.steps === next.pipeline.steps && prev.pipeline.parameters === next.pipeline.parameters && prev.parameterValues === next.parameterValues) return next;
+  const history = prev.history ?? emptyHistory();
+  if (key && history.last?.key === key && at - history.last.at < HISTORY_COALESCE_MS && history.past.length > 0) {
+    return { ...next, history: { past: history.past, future: [], last: { key, at } } };
+  }
+  const past = [...history.past, snapshot(prev)].slice(-HISTORY_LIMIT);
+  return { ...next, history: { past, future: [], ...(key ? { last: { key, at } } : {}) } };
+}
+
+export const canUndo = (session: TransformSession): boolean => (session.history?.past.length ?? 0) > 0;
+export const canRedo = (session: TransformSession): boolean => (session.history?.future.length ?? 0) > 0;
+
+function restore(session: TransformSession, entry: HistoryEntry, history: History): TransformSession {
+  const steps = entry.steps;
+  const kept = new Set(steps.map((st) => st.id));
+  const fittedStates = Object.fromEntries(Object.entries(session.pipeline.fittedStates).filter(([id]) => kept.has(id)));
+  return {
+    ...session,
+    pipeline: { ...session.pipeline, steps, parameters: entry.parameters, fittedStates, version: session.pipeline.version + 1, updatedAt: now() },
+    parameterValues: entry.parameterValues,
+    previewAtStep: entry.previewAtStep === null ? null : Math.max(0, Math.min(entry.previewAtStep, steps.length - 1)),
+    // Everything after the change is stale; the steps may have changed anywhere.
+    dirtyFromStep: 0,
+    history,
+  };
+}
+
+/** Goes back to how the steps were before the last change. */
+export function undo(session: TransformSession): TransformSession {
+  const history = session.history;
+  if (!history || history.past.length === 0) return session;
+  const past = history.past.slice(0, -1);
+  const entry = history.past[history.past.length - 1];
+  return restore(session, entry, { past, future: [snapshot(session), ...history.future].slice(0, HISTORY_LIMIT) });
+}
+
+/** Does again what Undo took back. */
+export function redo(session: TransformSession): TransformSession {
+  const history = session.history;
+  if (!history || history.future.length === 0) return session;
+  const [entry, ...future] = history.future;
+  return restore(session, entry, { past: [...history.past, snapshot(session)].slice(-HISTORY_LIMIT), future });
 }

@@ -4,6 +4,8 @@ import { registerTransform } from "../../registry";
 interface Params {
   groupByColumns: string[];
   aggregations: Aggregation[];
+  /** Keep every row and give each its group's result in a new column, instead of one row per group. */
+  keepAllRows?: boolean;
 }
 type State = object;
 
@@ -69,6 +71,12 @@ const aggregateGroupBy: Transform<Params, State> = {
     properties: {
       groupByColumns: { type: "multiselect", label: "Group by", default: [], columnRole: "input", required: true },
       aggregations: { type: "aggregations", label: "Aggregations", default: [], required: true },
+      keepAllRows: {
+        type: "boolean",
+        label: "Keep every row and add the results as new columns",
+        default: false,
+        description: "Each row gets its group's result beside it (a customer's row gets the total of their segment), so nothing is collapsed. A new column named like an existing one replaces it.",
+      },
     },
     required: ["groupByColumns", "aggregations"],
   },
@@ -92,6 +100,23 @@ const aggregateGroupBy: Transform<Params, State> = {
       const bucket = groups.get(key);
       if (bucket) bucket.push(i);
       else groups.set(key, [i]);
+    }
+
+    if (params.keepAllRows) {
+      // No row is removed: each one gets its group's result. A result named like a column replaces it (and goes last, as a Custom column does).
+      const taken = new Set(params.aggregations.map((a) => a.outputName));
+      const added = params.aggregations.map((a) => ({ name: a.outputName, type: "float64" as const, values: new Array<CellValue>(df.rowCount).fill(null) }));
+      for (const indices of groups.values()) {
+        params.aggregations.forEach((agg, ai) => {
+          const col = df.columns.find((c) => c.name === agg.column);
+          const result = computeAggregation(indices.map((i) => col?.values[i] ?? null), agg.function);
+          for (const i of indices) added[ai].values[i] = result;
+        });
+      }
+      return {
+        df: { ...df, columns: [...df.columns.filter((c) => !taken.has(c.name)), ...added] },
+        diagnostics: [`Added ${added.length} column${added.length === 1 ? "" : "s"} with each row's group result (${groups.size} group${groups.size === 1 ? "" : "s"}, ${df.rowCount} rows kept)`],
+      };
     }
 
     const outColumns: Column[] = [

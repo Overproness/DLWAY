@@ -15,6 +15,7 @@ import { Card, Facts, SectionHeader } from "../research/kit";
 import { HubScriptSection } from "./HubScript";
 import { ProgressPanel, ResultPanel } from "./RunPanels";
 import { RunsRail } from "./RunsRail";
+import { HeadChecksCard, HeadDataCard, HeadModeCard, HeadSettingsCard, HeadStartBar } from "./HeadPanels";
 import { BaseModelCard, ChecksCard, DatasetCard, MethodCallout, SettingsCard } from "./SetupPanels";
 import { useFineTune, type FineTuneController } from "./useFineTune";
 import type { RunView } from "./runView";
@@ -59,7 +60,9 @@ function Setup({ ft }: { ft: FineTuneController }) {
     <>
       <BaseModelCard ft={ft} />
       <DatasetCard ft={ft} />
-      <MethodCallout ft={ft} />
+      <HeadModeCard ft={ft} />
+      {/* A model that can be an encoder says what each choice does itself; the plan's one-line reason is for the rest. */}
+      {!(ft.source === "huggingface" && ft.head.canTuneHead) && <MethodCallout ft={ft} />}
       {plan.method === "continue" && (
         <>
           <SettingsCard ft={ft} />
@@ -67,7 +70,15 @@ function Setup({ ft }: { ft: FineTuneController }) {
           <StartBar ft={ft} />
         </>
       )}
-      {plan.method === "export-script" && (
+      {plan.method === "export-script" && ft.head.mode === "head" && (
+        <>
+          <HeadDataCard ft={ft} />
+          <HeadSettingsCard ft={ft} />
+          <HeadChecksCard ft={ft} />
+          <HeadStartBar ft={ft} />
+        </>
+      )}
+      {plan.method === "export-script" && ft.head.mode === "script" && (
         <>
           <ChecksCard ft={ft} />
           <HubScriptSection ft={ft} />
@@ -94,6 +105,17 @@ function ScriptRecord({ view }: { view: RunView }) {
 
 function RunScreen({ ft, view }: { ft: FineTuneController; view: RunView }) {
   const status = STATUS[view.status];
+  // What a LoRA run on a kernel can be asked to do from here; the live run is looked at again where it is, a recorded one is picked up from its record.
+  const kernel = view.method === "lora"
+    ? {
+        connected: ft.kernel.ready,
+        onReconnect: () => void (view.key === "current" ? ft.kernel.reconnect() : view.runAssetId ? ft.kernel.resume(view.runAssetId) : undefined),
+        onDetach: ft.kernel.detach,
+        onDownload: (bundleAssetId: string, name: string) => void ft.kernel.downloadAdapter(bundleAssetId, name),
+        onFetchAgain: (runAssetId: string) => void ft.kernel.fetchAgain(runAssetId),
+        onRemove: (runAssetId: string) => void ft.kernel.removeFromKernel(runAssetId),
+      }
+    : undefined;
   return (
     <>
       <div className="flex flex-wrap items-center gap-3">
@@ -102,7 +124,7 @@ function RunScreen({ ft, view }: { ft: FineTuneController; view: RunView }) {
             <Dot tone={status.tone} glow={view.status === "running"} size={8} />
             <span className="truncate">{view.title}</span>
           </h2>
-          <p className="mt-1 text-[12.5px] text-muted-foreground">{view.baseModelName ? `Fine-tuned from ${view.baseModelName}` : "A fine-tuning run"}</p>
+          <p className="mt-1 text-[12.5px] text-muted-foreground">{view.method === "head" ? `A head on ${view.encoder?.modelId ?? view.baseModelName}` : view.method === "lora" ? `A LoRA adapter for ${view.baseModelName}, trained on ${view.kernel?.label ?? "a kernel"}` : view.baseModelName ? `Fine-tuned from ${view.baseModelName}` : "A fine-tuning run"}</p>
         </div>
         <Tag tone={status.tone} filled>{status.label}</Tag>
         <HubButton size="sm" variant="outline" onClick={ft.newFineTune} disabled={ft.running} title={ft.running ? "Stop the run first" : undefined}>
@@ -113,8 +135,8 @@ function RunScreen({ ft, view }: { ft: FineTuneController; view: RunView }) {
         <ScriptRecord view={view} />
       ) : (
         <>
-          {(view.status === "running" || view.epochs.length > 0) && <ProgressPanel view={view} waiting={ft.waiting} onStop={ft.stop} />}
-          {view.status !== "running" && <ResultPanel view={view} onTuneAgain={ft.tuneAgain} />}
+          {(view.status === "running" || view.epochs.length > 0) && <ProgressPanel view={view} waiting={ft.waiting} onStop={ft.stop} kernel={kernel} />}
+          {view.status !== "running" && <ResultPanel view={view} onTuneAgain={ft.tuneAgain} kernel={kernel} />}
         </>
       )}
     </>

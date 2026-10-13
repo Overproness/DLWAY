@@ -27,6 +27,10 @@ const standardizeValues: Transform<Params, State> = {
       unmappedBehavior: {
         type: "select", label: "Values not covered by any mapping", default: "leave_as_is",
         enum: ["leave_as_is", "set_null"],
+        options: [
+          { value: "leave_as_is", label: "Leave them as they are" },
+          { value: "set_null", label: "Make them empty" },
+        ],
       },
     },
     required: ["column", "mappings"],

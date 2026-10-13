@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useJobStore, selectJobsForProject } from "@/lib/jobs/jobStore";
 import { cancelJob, retryJob, pauseQueue, resumeQueue, getRunnerStats } from "@/lib/jobs/runner";
+import { pauseJob, resumeJob } from "@/lib/jobs/liveWork";
 import type { Job, JobState } from "@/lib/jobs/types";
 import { groupPipelineRuns, isRunRow, runRowInput } from "@/lib/jobs/pipelineRunRows";
 import { listDefinitionsByProject } from "@/lib/pipelines/definitions/revisionStore";
@@ -260,6 +261,10 @@ export function JobCentre({
                     ? queuePosition > 0 || running.length > 0
                       ? `queued behind ${queuePosition + running.length} job${queuePosition + running.length === 1 ? "" : "s"}`
                       : "starting next"
+                    : job.state === "running" && job.pause
+                      ? job.pause === "paused"
+                        ? "paused · nothing is running"
+                        : "pausing · the running trial finishes first"
                     : job.state === "running"
                       ? [job.progress.stage ?? (job.progress.total ? `${job.progress.done.toLocaleString()} / ${job.progress.total.toLocaleString()} ${job.progress.unit}` : "working…"), rate ? formatRate(rate) : null]
                           .filter(Boolean)
@@ -310,6 +315,14 @@ export function JobCentre({
                         <button type="button" onClick={() => cancelRun(runRowInput(job)!.pipelineRunId)} className="text-muted-foreground hover:text-foreground">
                           Cancel run
                         </button>
+                      )}
+                      {!isRunRow(job) && job.state === "running" && job.pausable && (
+                        <>
+                          <button type="button" onClick={() => (job.pause ? resumeJob(job.id) : pauseJob(job.id))} className="text-primary hover:opacity-80">
+                            {job.pause ? "Resume" : "Pause"}
+                          </button>
+                          <span className="text-muted-foreground/60">·</span>
+                        </>
                       )}
                       {!isRunRow(job) && job.state === "running" && (
                         <button type="button" onClick={() => cancelJob(job.id)} className="text-muted-foreground hover:text-foreground">

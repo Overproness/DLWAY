@@ -252,6 +252,7 @@ export const newRowsAdapter: OperationAdapter<NewRowsAdapterConfig> = {
     const version = await publishDataFrameAsVersion({
       projectId: config.projectId,
       commit: { runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId },
+      engine,
       datasetId: outputDatasetId,
       df,
       createdBy: "transform",

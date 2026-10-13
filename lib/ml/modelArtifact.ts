@@ -61,6 +61,31 @@ export interface ModelArtifactTrainingState {
   optimizerNote: "weights-and-topology-only";
 }
 
+/** The pretrained encoder a model sits on. A model with one reads the vector the encoder makes of its input —
+ *  a sentence embedding, an image embedding — rather than the input itself, so using the model means running
+ *  the encoder first, with exactly the settings the model was trained with: a head trained on quantized
+ *  vectors is given quantized vectors, and a different pooling is a different space. The encoder's weights are
+ *  not in the artifact; they are fetched from the Hugging Face Hub by id and cached by the browser. */
+export interface ModelEncoderRef {
+  /** What the encoder reads: sentences, or pictures. */
+  kind: "text" | "image";
+  /** The Hugging Face Hub model id, e.g. "Xenova/all-MiniLM-L6-v2". */
+  modelId: string;
+  /** The precision of the weights the vectors were made with. */
+  dtype: "q8" | "fp32" | "fp16" | "q4";
+  /** How a text's token vectors were reduced to one; absent for images. */
+  pooling?: "mean" | "cls";
+  /** Whether each vector was scaled to length 1. */
+  normalize: boolean;
+  /** How many numbers the encoder makes of one input — what the model's first layer takes. */
+  dimension: number;
+}
+
+export const isModelEncoderRef = (value: unknown): value is ModelEncoderRef => {
+  const v = value as Partial<ModelEncoderRef> | null | undefined;
+  return !!v && (v.kind === "text" || v.kind === "image") && typeof v.modelId === "string" && v.modelId.length > 0 && typeof v.dtype === "string" && typeof v.normalize === "boolean" && typeof v.dimension === "number" && v.dimension > 0;
+};
+
 /** One output of a multi-output model: what it predicts and how to read it. The array's order is the order of the model's outputs. */
 export interface ModelHeadInfo {
   name: string;
@@ -86,6 +111,8 @@ export interface ModelArtifactFile {
   heads?: ModelHeadInfo[];
   /** Tokenization scheme used for text input/output, so deployment can reconstruct it deterministically. */
   tokenizer?: { scheme: string; vocabSize: number };
+  /** Set when the model is a head on a pretrained encoder: its input is the encoder's vector for a text or an image. */
+  encoder?: ModelEncoderRef;
   topology: unknown;
   weightSpecs: tf.io.WeightsManifestEntry[];
   weightDataBase64: string;
@@ -103,6 +130,7 @@ export interface SaveModelArtifactMeta {
   featureNames?: string[];
   heads?: ModelHeadInfo[];
   tokenizer?: { scheme: string; vocabSize: number };
+  encoder?: ModelEncoderRef;
   trainingState?: ModelArtifactTrainingState;
   prepFlow?: PrepFlowArtifact;
 }
@@ -189,6 +217,7 @@ export async function serializeModelArtifact(
     featureNames: meta.featureNames,
     heads: meta.heads,
     tokenizer: meta.tokenizer,
+    encoder: meta.encoder,
     topology: artifacts.modelTopology,
     weightSpecs: artifacts.weightSpecs ?? [],
     weightDataBase64: arrayBufferToBase64(weightData),

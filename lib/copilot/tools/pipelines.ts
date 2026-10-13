@@ -228,6 +228,8 @@ const OPERATION_ASSET_HINT: Record<string, string> = {
   "ml.readFitted": 'Give it as { "asset": { "type": "fittedPreprocessing", "id": "<id>" } }.',
   "ml.readModel": 'Give it as { "asset": { "type": "modelArtifact", "id": "<model id>" } }.',
   "ml.trainModelGraph": 'Give it as { "asset": { "type": "modelGraph", "id": "<model graph id>" } }.',
+  "ml.tuneClassical": 'Give it as { "asset": { "type": "modelGraph", "id": "<id of a graph built around a classical-ML node>" } } and add "method", "trials", "validation", "seed" to its config. It searches settings of that model on the validation rows (never the test rows) and hands on the study with the best settings; it does not change the graph.',
+  "ml.tuneNeural": 'Set "modelGraphAssetId" in its config to the id of a neural-network graph (pipelines_assets lists them) and add "method", "trials", "seed". It trains the network with many settings on the train rows, scores each on the validation rows (never the test rows), stops poor trials early and hands on the study with the best settings; it does not change the graph.',
   "ml.trainClassical": 'Give it as { "asset": { "type": "modelGraph", "id": "<id of a graph built around a classical-ML node>" } }, dropping such a graph makes this step, not a neural-network training step. It scores the model (metrics only).',
 };
 

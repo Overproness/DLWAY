@@ -18,6 +18,7 @@ if (!token) {
 } else {
   posthog.init(token, {
     api_host: host,
+    tracing_headers: [window.location.hostname],
     defaults: "2026-01-30",
     capture_exceptions: true,
     debug: process.env.NODE_ENV === "development",

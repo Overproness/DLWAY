@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { PipelineRunner } from "../../ml/preprocessing/pipeline";
+import { PipelineRunner, type StepNote } from "../../ml/preprocessing/pipeline";
 import { getTransform } from "../../ml/preprocessing/registry";
 import type { DataFrame, PipelineStep, PreprocessingPipeline, RecipeParameter } from "../../ml/preprocessing/types";
 import { resolvePipeline, type ParameterIssue, type ParameterValues } from "./parameters";
@@ -22,13 +22,16 @@ export function getSecondaryDatasetId(step: PipelineStep): string | undefined {
   return (step.params as { secondaryDatasetId?: string }).secondaryDatasetId;
 }
 
+/** Rows of the second table of a join or append that a preview (and the forms that describe it) read. Apply always uses the whole table. */
+export const SECOND_TABLE_PREVIEW_ROWS = 20_000;
+
 /** Resolves every enabled multiInput step's secondary dataset (if one is picked) into a sample
  *  DataFrame, keyed by step id — PipelineRunner.fitTransform's own secondaryInputs shape. A step
  *  with multiInput:true but no secondaryDatasetId picked yet, or whose dataset fails to resolve,
  *  is left out of the map entirely: fitStep's own "needs a secondary input configured" error then
  *  surfaces it exactly like any other failed step, through the same strict-mode path already
  *  wired to AppliedStepsList — no separate error channel needed for this case. */
-async function resolveSecondaryInputs(
+export async function resolveSecondaryInputs(
   steps: PipelineStep[],
   projectId: string,
   engine: EngineHandle,
@@ -41,7 +44,8 @@ async function resolveSecondaryInputs(
     if (!t?.multiInput) continue;
     const datasetId = getSecondaryDatasetId(step);
     if (!datasetId) continue;
-    const source = await loadDatasetSource(projectId, datasetId, engine, sampleRows).catch(() => null);
+    // The second table is read further than the preview's own rows: a join against its first few hundred rows would find almost no partners.
+    const source = await loadDatasetSource(projectId, datasetId, engine, Math.max(sampleRows, SECOND_TABLE_PREVIEW_ROWS)).catch(() => null);
     if (source) secondaryInputs[step.id] = [source.sampleDf];
   }
   return secondaryInputs;
@@ -55,6 +59,8 @@ export interface UseTransformSessionResult {
    *  resolves (or forever, if baseSampleDf itself is null). */
   previewDf: DataFrame | null;
   previewLog: string[];
+  /** What each step of the preview said about its own run, by step id (see StepNote). */
+  previewStepNotes: Record<string, StepNote>;
   previewError: string | null;
   isPreviewLoading: boolean;
   /** The step PipelineRunner's strict-mode fit failed on, or null when the last fit succeeded
@@ -80,12 +86,21 @@ export interface UseTransformSessionResult {
   /** Swaps the whole step list — the code drawer's "replace pipeline from edited SQL". */
   replaceSteps(specs: { transformId: string; params: Record<string, unknown>; label?: string }[]): void;
   removeStep(stepId: string): void;
+  /** Removes the step at this position and every one after it, as one change. */
+  removeStepsFrom(index: number): void;
   moveStep(stepId: string, toIndex: number): void;
   toggleStepEnabled(stepId: string): void;
   updateStepParams(stepId: string, params: Record<string, unknown>): void;
   renameStep(stepId: string, label: string): void;
   setPreviewAtStep(index: number | null): void;
+  /** Go back to how the steps were before the last change, and forward again. */
+  undo(): void;
+  redo(): void;
+  canUndo: boolean;
+  canRedo: boolean;
   setPreviewMode(mode: TransformSession["previewMode"]): void;
+  /** Runs the preview again from the source, as if a step had changed (the second table of a join may have been updated, for one). */
+  refreshPreview(): void;
 }
 
 /** Wires session.ts's pure state machine into React state, plus the plan's preview loop: on any
@@ -110,8 +125,10 @@ export function useTransformSession(
   const [session, setSession] = useState<TransformSession>(() => Session.createSession(initial));
   const [previewDf, setPreviewDf] = useState<DataFrame | null>(null);
   const [previewLog, setPreviewLog] = useState<string[]>([]);
+  const [previewStepNotes, setPreviewStepNotes] = useState<Record<string, StepNote>>({});
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
+  const [refreshTick, setRefreshTick] = useState(0);
   // Distinct from previewError (a thrown exception outside PipelineRunner's own per-step try/
   // catch, e.g. a bad baseSampleDf): this is PipelineRunner.fitTransform's own strict-mode
   // failedStepId — a step that threw internally and was *not* swallowed, so AppliedStepsList can
@@ -180,6 +197,7 @@ export function useTransformSession(
           if (!result || sessionRef.current.pipeline.version !== versionAtStart) return; // superseded
           setPreviewDf(result.df);
           setPreviewLog(result.log);
+          setPreviewStepNotes(result.stepNotes ?? {});
           setPreviewError(null);
           setPreviewFailedStepId(result.failedStepId ?? null);
           setPreviewFailedError(result.failedError ?? null);
@@ -195,7 +213,8 @@ export function useTransformSession(
     }, DEBOUNCE_MS);
 
     return () => clearTimeout(timer);
-  }, [resolvedSession, baseSampleDf, baseTableSql, projectId, engine]);
+    // refreshTick only asks for another run
+  }, [resolvedSession, baseSampleDf, baseTableSql, projectId, engine, refreshTick]);
 
   const addStep = useCallback<UseTransformSessionResult["addStep"]>((transformId, params, options) => {
     // The id is generated *before* setSession, not read back out of its updater afterward: in
@@ -208,36 +227,40 @@ export function useTransformSession(
     // id and passing it through options.stepId sidesteps the timing question entirely: the
     // caller already knows the id synchronously, with nothing to read back after the fact.
     const stepId = Session.genStepId();
-    setSession((current) => Session.addStep(current, transformId, params, { ...options, stepId }).session);
+    setSession((current) => Session.recordHistory(current, Session.addStep(current, transformId, params, { ...options, stepId }).session));
     return stepId;
   }, []);
 
   const addSteps = useCallback<UseTransformSessionResult["addSteps"]>((specs) => {
-    setSession((current) => Session.addSteps(current, specs).session);
+    setSession((current) => Session.recordHistory(current, Session.addSteps(current, specs).session));
   }, []);
 
   const replaceSteps = useCallback<UseTransformSessionResult["replaceSteps"]>((specs) => {
-    setSession((current) => Session.replaceSteps(current, specs).session);
+    setSession((current) => Session.recordHistory(current, Session.replaceSteps(current, specs).session));
   }, []);
 
   const removeStep = useCallback((stepId: string) => {
-    setSession((current) => Session.removeStep(current, stepId));
+    setSession((current) => Session.recordHistory(current, Session.removeStep(current, stepId)));
+  }, []);
+
+  const removeStepsFrom = useCallback((index: number) => {
+    setSession((current) => Session.recordHistory(current, Session.removeStepsFrom(current, index)));
   }, []);
 
   const moveStep = useCallback((stepId: string, toIndex: number) => {
-    setSession((current) => Session.moveStep(current, stepId, toIndex));
+    setSession((current) => Session.recordHistory(current, Session.moveStep(current, stepId, toIndex)));
   }, []);
 
   const toggleStepEnabled = useCallback((stepId: string) => {
-    setSession((current) => Session.toggleStepEnabled(current, stepId));
+    setSession((current) => Session.recordHistory(current, Session.toggleStepEnabled(current, stepId)));
   }, []);
 
   const updateStepParams = useCallback((stepId: string, params: Record<string, unknown>) => {
-    setSession((current) => Session.updateStepParams(current, stepId, params));
+    setSession((current) => Session.recordHistory(current, Session.updateStepParams(current, stepId, params), `params:${stepId}`));
   }, []);
 
   const renameStep = useCallback((stepId: string, label: string) => {
-    setSession((current) => Session.renameStep(current, stepId, label));
+    setSession((current) => Session.recordHistory(current, Session.renameStep(current, stepId, label), `label:${stepId}`));
   }, []);
 
   const setPreviewAtStep = useCallback((index: number | null) => {
@@ -249,21 +272,27 @@ export function useTransformSession(
   }, []);
 
   const setParameters = useCallback((parameters: RecipeParameter[], renames?: Record<string, string>) => {
-    setSession((current) => Session.setParameters(current, parameters, renames));
+    setSession((current) => Session.recordHistory(current, Session.setParameters(current, parameters, renames), "parameters"));
   }, []);
 
   const setParameterValue = useCallback((name: string, value: unknown) => {
-    setSession((current) => Session.setParameterValue(current, name, value));
+    setSession((current) => Session.recordHistory(current, Session.setParameterValue(current, name, value), `value:${name}`));
   }, []);
 
+  const refreshPreview = useCallback(() => setRefreshTick((tick) => tick + 1), []);
+
+  const undo = useCallback(() => setSession((current) => Session.undo(current)), []);
+  const redo = useCallback(() => setSession((current) => Session.redo(current)), []);
+
   const loadTemplate = useCallback((template: PreprocessingPipeline) => {
-    setSession((current) => Session.loadTemplate(current, template));
+    setSession((current) => Session.recordHistory(current, Session.loadTemplate(current, template)));
   }, []);
 
   return {
     session,
     previewDf,
     previewLog,
+    previewStepNotes,
     previewError,
     isPreviewLoading,
     previewFailedStepId,
@@ -280,11 +309,17 @@ export function useTransformSession(
     addSteps,
     replaceSteps,
     removeStep,
+    removeStepsFrom,
     moveStep,
     toggleStepEnabled,
     updateStepParams,
     renameStep,
     setPreviewAtStep,
     setPreviewMode,
+    refreshPreview,
+    undo,
+    redo,
+    canUndo: Session.canUndo(session),
+    canRedo: Session.canRedo(session),
   };
 }

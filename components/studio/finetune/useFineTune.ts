@@ -12,7 +12,7 @@ import { loadDatasetRows } from "@/lib/fineTune/load";
 import { planFineTune, type BaseChoice, type DatasetChoice, type FineTunePlan } from "@/lib/fineTune/plan";
 import { recordFineTune, recordScriptExport } from "@/lib/fineTune/records";
 import { fetchHubDetail, type HubModelDetail } from "@/lib/fineTune/hubSearch";
-import { runFineTune, type EpochPoint, type EvalNumbers, type FineTuneOutcome, type FineTuneSettings } from "@/lib/fineTune/run";
+import { runFineTune, type FineTuneSettings } from "@/lib/fineTune/run";
 import { listFineTuneRecipes, readFineTuneRecipe, saveFineTuneRecipe } from "@/lib/ml/fineTuneRecipes";
 import type { HFModelSelection } from "@/lib/ml/huggingFacePipeline";
 import type { ModelArtifactFile } from "@/lib/ml/modelArtifact";
@@ -22,7 +22,9 @@ import { getActiveProject, getAsset, getProjectAssets, subscribeProject, type Pr
 import type { DataRegistry } from "@/lib/dataHub/types";
 import { OPEN_VIEW_EVENT, consumeOpenViewRequest, peekOpenViewRequest } from "@/lib/studioNavigation";
 import { getSavedModels, requestModelArtifact, requestSavedModels, subscribeModelArtifact, subscribeSavedModels } from "@/lib/workspace-store";
-import { isFineTuneRunAsset, viewFromAsset, type RunStatus, type RunView } from "./runView";
+import { isFineTuneRunAsset, viewFromAsset, viewFromLive, type LiveRun, type RunStatus, type RunView } from "./runView";
+import { useHeadTune, type RunSlot } from "./useHeadTune";
+import { useKernelRun } from "./useKernelRun";
 
 /** What a project model's own record says: the target and classes its training run noted. */
 function recordedFor(entry: ModelRegistryEntry | undefined) {
@@ -35,20 +37,6 @@ function recordedFor(entry: ModelRegistryEntry | undefined) {
 }
 
 export type ArtifactState = { path: string; status: "loading" | "ready" | "missing"; file: ModelArtifactFile | null };
-
-interface LiveRun {
-  status: RunStatus;
-  title: string;
-  baseModelName: string;
-  epochs: EpochPoint[];
-  base: EvalNumbers | null;
-  outcome: FineTuneOutcome | null;
-  settings: FineTuneSettings;
-  classNames: string[];
-  rows: RunView["rows"];
-  tunedModelAssetId: string | null;
-  runAssetId: string | null;
-}
 
 export type Screen = { kind: "setup" } | { kind: "run"; key: string };
 
@@ -195,6 +183,7 @@ export function useFineTune(dataRegistry: DataRegistry) {
   const [live, setLive] = useState<LiveRun | null>(null);
   const [waiting, setWaiting] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
+  const stopper = useRef<(() => void) | null>(null);
   const running = live?.status === "running";
 
   const start = useCallback(async () => {
@@ -210,7 +199,7 @@ export function useFineTune(dataRegistry: DataRegistry) {
     const runSettings = settings;
     const name = outputName;
     setWaiting(null);
-    setLive({ status: "running", title: name, baseModelName: facts.modelName, epochs: [], base: null, outcome: null, settings: runSettings, classNames, rows: rowSummary, tunedModelAssetId: null, runAssetId: null });
+    setLive({ status: "running", method: "continue", title: name, baseModelName: facts.modelName, encoder: null, phase: null, epochs: [], base: null, outcome: null, settings: runSettings, hyperparams: { epochs: runSettings.epochs, batchSize: runSettings.batchSize, learningRate: runSettings.learningRate, trainableLayers: runSettings.trainableLayers }, classNames, rows: rowSummary, tunedModelAssetId: null, runAssetId: null });
     setScreen({ kind: "run", key: "current" });
 
     const outcome = await runFineTune({
@@ -240,7 +229,35 @@ export function useFineTune(dataRegistry: DataRegistry) {
     else if (!outcome.artifact) toast.error("The run finished without producing a model.");
   }, [running, plan, artifact, datasetAssetId, entry, settings, outputName]);
 
-  const stop = useCallback(() => abort.current?.abort(), []);
+  const stop = useCallback(() => (stopper.current ? stopper.current() : abort.current?.abort()), []);
+
+  // A head tuned on an encoder's vectors makes its run in the same place, and is shown by the same panels.
+  const slot = useMemo<RunSlot>(
+    () => ({
+      running,
+      begin: (run) => {
+        setLive(run);
+        setScreen({ kind: "run", key: "current" });
+      },
+      patch: (update) => setLive((current) => (current ? update(current) : current)),
+      setWaiting,
+      setAbort: (controller) => {
+        abort.current = controller;
+      },
+      setStopper: (stopRun) => {
+        stopper.current = stopRun;
+      },
+      clear: () => {
+        abort.current = null;
+        stopper.current = null;
+        setLive(null);
+        setScreen({ kind: "setup" });
+      },
+    }),
+    [running],
+  );
+  const head = useHeadTune({ hub, hubDetail, dataset, datasetAssetId, outputName, slot });
+  const kernel = useKernelRun({ slot });
 
   // ── Runs the project has recorded ─────────────────────────────────────────
   const [revision, setRevision] = useState(0);
@@ -256,26 +273,7 @@ export function useFineTune(dataRegistry: DataRegistry) {
     [revision],
   );
 
-  const currentView: RunView | null = live
-    ? {
-        key: "current",
-        title: live.title,
-        status: live.status,
-        method: "continue",
-        baseModelName: live.baseModelName,
-        epochs: live.epochs,
-        base: live.base,
-        result: live.outcome?.result ?? null,
-        classNames: live.classNames,
-        rows: live.rows,
-        hyperparams: { epochs: live.settings.epochs, batchSize: live.settings.batchSize, learningRate: live.settings.learningRate, trainableLayers: live.settings.trainableLayers },
-        earlyStopPatience: live.settings.earlyStopPatience,
-        error: live.outcome?.error ?? null,
-        tunedModelAssetId: live.tunedModelAssetId,
-        runAssetId: live.runAssetId,
-        at: 0,
-      }
-    : null;
+  const currentView: RunView | null = live ? viewFromLive(live) : null;
   // The run in this session is shown from its live state; once recorded, the list has it too.
   const listed = recorded.filter((view) => view.key !== live?.runAssetId);
   const viewed: RunView | null = screen.kind === "run" ? (screen.key === "current" ? currentView : (recorded.find((view) => view.key === screen.key) ?? null)) : null;
@@ -401,6 +399,8 @@ export function useFineTune(dataRegistry: DataRegistry) {
     hubScript,
     setHubScript,
     // plan and run
+    head,
+    kernel,
     plan,
     live,
     running,

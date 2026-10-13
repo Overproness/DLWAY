@@ -1,9 +1,15 @@
 import type { DataFrame } from "../../../../lib/ml/preprocessing/types";
+import { resolveFormatSpec, type ColumnFormatSpec } from "../../../../lib/ml/preprocessing/columnFormat";
 import { compareCellValues, matchesPredicate } from "../cellCompare";
 import type { GridColumn, GridDataSource, GridPage, GridPredicate, GridSortKey } from "../types";
 
 function columnsFromDataFrame(df: DataFrame): GridColumn[] {
-  return df.columns.map((c) => ({ key: c.name, label: c.name, type: c.type }));
+  const formats = (df.metadata?.columnFormats as Record<string, ColumnFormatSpec> | undefined) ?? {};
+  return df.columns.map((c) => {
+    const format = formats[c.name];
+    // A percentage left to "decide from the data" is decided on these rows.
+    return { key: c.name, label: c.name, type: c.type, ...(format ? { format: resolveFormatSpec(format, c.values) } : {}) };
+  });
 }
 
 function identityOrder(rowCount: number): number[] {

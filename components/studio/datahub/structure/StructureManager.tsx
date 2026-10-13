@@ -125,6 +125,7 @@ import { dataFrameToCsv } from "@/lib/dataHub/transform/dataFrameToCsv";
 import { parseCocoJson, checkCocoLinks, type CocoLinkReport, type ParsedCoco } from "@/lib/dataHub/structure/cocoLinks";
 import { verifyCocoDetectionFromText, type CocoVerificationResult } from "@/lib/dataHub/structure/verifyCocoDetection";
 import { deriveClassLabelByImagePath, computeSplitClassStats } from "@/lib/dataHub/structure/deriveClassLabels";
+import { RowSplitPanel } from "./RowSplitPanel";
 import { checkYoloLinks } from "@/lib/dataHub/structure/yoloLinks";
 import { checkVocLinks } from "@/lib/dataHub/structure/vocLinks";
 import { buildCocoAnnotationTable } from "@/lib/dataHub/structure/annotationTable";
@@ -301,7 +302,24 @@ async function saveDataFrameAsFileDataset(projectId: string, fileName: string, d
   await saveBytesAsFileDataset(projectId, fileName, content, contentType, format, df.columns.map((c) => c.name), df.rowCount, df.columns.length);
 }
 
-export function StructureManager({ datasetId, initialDetection, onClose }: { datasetId: string; initialDetection?: TemplateDetectionResult; onClose: () => void }) {
+/** Splits for the rows of a table, in the same place as the file splits below: the screen looks at the dataset and shows the right one. */
+function TableSplitsScreen({ datasetId, onClose }: { datasetId: string; onClose: () => void }) {
+  const dataset = useDatasetStore((s) => s.datasets[datasetId]);
+  if (!dataset) return null;
+  return (
+    <HubScreen className="z-40">
+      <HubTopBar crumbs={[{ label: "DataHub", onClick: onClose }, { label: dataset.name, strong: true }, { label: "Splits" }]} onClose={onClose} closeTitle="Close the splits screen" />
+      <RowSplitPanel datasetId={datasetId} onSaved={onClose} />
+    </HubScreen>
+  );
+}
+
+export function StructureManager(props: { datasetId: string; initialDetection?: TemplateDetectionResult; onClose: () => void }) {
+  const kind = useDatasetStore((s) => s.datasets[props.datasetId]?.kind);
+  return kind === "tabular" ? <TableSplitsScreen datasetId={props.datasetId} onClose={props.onClose} /> : <FileStructureManager {...props} />;
+}
+
+function FileStructureManager({ datasetId, initialDetection, onClose }: { datasetId: string; initialDetection?: TemplateDetectionResult; onClose: () => void }) {
   const dataset = useDatasetStore((s) => s.datasets[datasetId]);
   const version = useDatasetStore((s) => (dataset ? s.versions[dataset.currentVersionId] : undefined));
   const listAllAssets = useDatasetStore((s) => s.listAllAssets);
@@ -1210,8 +1228,8 @@ export function StructureManager({ datasetId, initialDetection, onClose }: { dat
     },
     {
       key: "stratified",
-      title: "Stratified",
-      description: hasClassLabels ? "preserve class balance per split" : "needs COCO category labels to balance on",
+      title: "Balanced by class",
+      description: hasClassLabels ? "each split gets the same share of every class" : "needs COCO category labels to balance on",
       active: splitConfig.strategy === "stratified",
       disabled: !hasClassLabels,
       title2: hasClassLabels ? undefined : "Assign an annotation-role COCO file on the Roles tab first",

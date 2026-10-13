@@ -6,7 +6,7 @@
 
 import { isClassicalGraph } from "./classicalCodeGenerator";
 import { fedFeatureColumns, isImageManifest, needsTarget } from "./datasetHints";
-import { hubGraphProblems, isHubGraph } from "./hubGraph";
+import { headDatasetShell, headGraphToModelGraph, hubFamily, hubGraphProblems, isHubGraph, type HubContext } from "./hubGraph";
 import { getLayerDef } from "./layerRegistry";
 import { nodeTitle } from "./nodeMeta";
 import { collectOutputHeads, computeLabelValues, topoSort } from "./tfCodeGenerator";
@@ -44,9 +44,23 @@ function parseShape(value: unknown): number[] {
     .filter((n) => !isNaN(n) && n > 0);
 }
 
-export function validateGraph(graph: ModelGraph, dataset?: SharedDataset | null): GraphProblem[] {
+/** What a head on an encoder is told of the encoder: whether it can run here, and how many numbers it makes of a text. */
+export interface HubValidation extends HubContext {
+  /** The size of the encoder's vectors, once known (from its config, or from running it). */
+  dimension?: number | null;
+}
+
+export function validateGraph(graph: ModelGraph, dataset?: SharedDataset | null, encoder: HubValidation = {}): GraphProblem[] {
   const { nodes, connections } = graph;
   if (nodes.length === 0) return [];
+  // A head on an encoder is two checks. The blocks (a Text input, a Pretrained model) and how they meet the data are hubGraph.ts's; the
+  // layers after the model are the builder's own, and are checked as any model's are, on the graph training will run: the encoder's
+  // vector as the Input, and a table of vectors for the data.
+  if (isHubGraph(nodes) && hubFamily(nodes) === "head") {
+    const dimension = encoder.dimension && encoder.dimension > 0 ? encoder.dimension : 1;
+    const ordinary = headGraphToModelGraph(graph, dimension);
+    return [...hubGraphProblems(graph, dataset, encoder), ...validateGraph(ordinary, headDatasetShell(dataset, graph, dimension))];
+  }
   const problems: GraphProblem[] = [];
 
   // A graph of Hugging Face blocks starts at its Text input and is checked by hubGraph.ts's own rules.

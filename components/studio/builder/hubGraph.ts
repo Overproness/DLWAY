@@ -4,10 +4,13 @@
 // Fine-Tune form's settings amount to, and the Python script a graph is written as.
 //
 // The blocks are a family of their own: a pretrained transformer is not a stack of the builder's
-// layers, and its fine-tune runs as a Python script elsewhere (a GPU machine, Colab), never in the
-// browser. So the two families do not mix: ordinary layers cannot follow these blocks, and these blocks
-// accept nothing but each other. `connectionRefusal` says which connections are refused, and why; the
-// same rules are checked again on a graph that arrives by import or paste.
+// layers. A graph of them is one of two kinds. With a LoRA adapter and a Task head it is a fine-tune that
+// runs as a Python script elsewhere (a GPU machine, Colab), never in the browser. With ordinary layers
+// after the model instead it is a head on the encoder: the model reads each text once, in the browser,
+// and the layers are trained on what it reads (`hubFamily`; `headGraphToModelGraph` makes the ordinary
+// graph that training runs). A graph is one kind or the other, and `connectionRefusal` says which
+// connections are refused, and why; the same rules are checked again on a graph that arrives by import
+// or paste.
 //
 // The script itself is written by hfFineTuneCodeGenerator.ts. This module only reads the blocks'
 // settings into that generator's options — the Fine-Tune form builds the same small graph behind its
@@ -19,7 +22,7 @@ import { findSplitColumn } from "@/lib/fineTune/plan";
 import { generateHFFineTuneNotebook, generateHFFineTuneScript, generateHFRequirementsTxt, suggestMaxLength, type HFFineTuneOptions } from "./hfFineTuneCodeGenerator";
 import { getLayerDef } from "./layerRegistry";
 import { isAnnotation, nodeTitle } from "./nodeMeta";
-import type { BuilderNodeData, ModelGraph } from "./types";
+import type { BuilderNodeData, ModelGraph, SharedDataset } from "./types";
 import type { GraphProblem } from "./validation";
 
 /** The rows a script is written with. A builder dataset and a Data Hub table both fit. */
@@ -54,21 +57,51 @@ const TAKES: Record<string, string[]> = {
 
 const label = (type: string) => getLayerDef(type)?.label ?? type;
 
+/** Layers a vector can go through: what may follow a Pretrained model in a head on the encoder. */
+const HEAD_LAYERS: ReadonlySet<string> = new Set(["dense", "dropout", "batch_norm", "layer_norm"]);
+export const isHeadLayer = (type: string): boolean => HEAD_LAYERS.has(type) || getLayerDef(type)?.category === "Activation";
+
+/** A layer of the builder's own: not one of these blocks, not an Output, not a note. */
+const isOrdinaryLayer = (type: string): boolean => !isHubType(type) && type !== "output" && !isAnnotation(type);
+
+const hasAdapter = (nodes: readonly { type: string }[]): boolean => nodes.some((node) => node.type === "hf_lora" || node.type === "hf_head");
+
+export type HubFamily = "lora" | "head";
+
+/** Which kind of fine-tune a graph of these blocks is: a head on the encoder once ordinary layers are drawn and there is no adapter or
+ *  Task head, a LoRA fine-tune otherwise (including a graph that has only begun, and one that mixes the two, which says so). */
+export function hubFamily(nodes: readonly { type: string }[]): HubFamily {
+  return nodes.some((node) => isOrdinaryLayer(node.type)) && !hasAdapter(nodes) ? "head" : "lora";
+}
+
 /** Why `from → to` may not be drawn, or null when it may. Only connections that cross between the
- *  Hugging Face blocks and anything else, or skip a step among them, are refused. */
-export function connectionRefusal(nodes: readonly { id: string; type: string }[], from: string, to: string): string | null {
+ *  Hugging Face blocks and anything else, or skip a step among them, are refused. `connections` are the graph's own, which tell whether
+ *  ordinary layers already follow the model: an adapter or a Task head may not then be added (a graph is one kind of fine-tune). */
+export function connectionRefusal(nodes: readonly { id: string; type: string }[], from: string, to: string, connections: readonly { fromNode: string; toNode: string }[] = []): string | null {
   const source = nodes.find((node) => node.id === from);
   const target = nodes.find((node) => node.id === to);
   if (!source || !target) return null;
   if (isHubType(target.type)) {
     const accepted = TAKES[target.type] ?? [];
-    if (accepted.includes(source.type)) return null;
+    if (accepted.includes(source.type)) {
+      const headStarted = connections.some((link) => {
+        const [first, second] = [nodes.find((node) => node.id === link.fromNode), nodes.find((node) => node.id === link.toNode)];
+        return first?.type === "hf_pretrained" && !!second && isOrdinaryLayer(second.type);
+      });
+      if ((target.type === "hf_lora" || target.type === "hf_head") && headStarted) return `${label(target.type)} belongs to a LoRA fine-tune, and this model already has layers of its own after the Pretrained model: a head on the encoder. A graph is one or the other.`;
+      return null;
+    }
     if (accepted.length === 0) return `${label(target.type)} starts a Hugging Face model; it takes no input.`;
     return `${label(target.type)} takes ${accepted.map((type) => `a ${label(type)}`).join(" or ")}, not ${isHubType(source.type) ? `a ${label(source.type)}` : `${label(source.type)}, an ordinary layer`}.`;
   }
   if (isHubType(source.type)) {
-    if (target.type === "output") return source.type === "hf_head" ? null : `Output follows a Task head in a Hugging Face model, not a ${label(source.type)}.`;
-    return `${label(target.type)} cannot follow a ${label(source.type)}. Training a head of ordinary layers on a pretrained model's output is not available yet; the Task head is its head.`;
+    if (target.type === "output") return source.type === "hf_head" ? null : `Output follows a Task head in a LoRA fine-tune, or a Dense layer in a head on the encoder, not a ${label(source.type)}.`;
+    if (source.type === "hf_pretrained") {
+      if (!isHeadLayer(target.type)) return `${label(target.type)} cannot follow a Pretrained model: it makes one vector for each text, and ${label(target.type)} does not read a vector. A head on the encoder is made of Dense, Dropout, normalization and activation layers.`;
+      if (hasAdapter(nodes)) return `${label(target.type)} cannot follow the Pretrained model while the graph has a LoRA adapter or a Task head. A graph is a LoRA fine-tune or a head on the encoder, not both.`;
+      return null;
+    }
+    return `${label(target.type)} cannot follow a ${label(source.type)}. Only the Pretrained model, whose output is a vector for each text, can be followed by layers of your own.`;
   }
   return null;
 }
@@ -118,15 +151,26 @@ export function hubClassNames(dataset: Pick<HubData, "records">, column: string)
 
 // ─── What is wrong with it ──────────────────────────────────────────────────
 
-/** Problems of a graph of Hugging Face blocks. Errors stop a script being written; warnings do not. */
-export function hubGraphProblems(graph: ModelGraph, dataset?: HubData | null): GraphProblem[] {
+/** A head graph trains on a table of vectors that goes into the generated code as text (about 8 characters a number), so it takes fewer rows
+ *  than Fine-Tune's head tuner, which hands the vectors over as arrays. */
+export const HEAD_GRAPH_MAX_ROWS = 5_000;
+
+/** What the problems of a graph may be told about the world outside it. */
+export interface HubContext {
+  /** Whether the chosen model can be an encoder here, once the Hub has said (lib/fineTune/head/encoderSupport.ts); null when it could not. */
+  encoder?: { usable: boolean; reason: string; kind: "text" | "image" | null } | null;
+}
+
+/** Problems of a graph of Hugging Face blocks. Errors stop a script being written (or a head being trained); warnings do not. */
+export function hubGraphProblems(graph: ModelGraph, dataset?: HubData | null, context: HubContext = {}): GraphProblem[] {
   if (!isHubGraph(graph.nodes)) return [];
+  if (hubFamily(graph.nodes) === "head") return headGraphProblems(graph, dataset, context);
   const problems: GraphProblem[] = [];
   const parts = hubParts(graph);
   const error = (id: string, message: string, nodeId?: string) => problems.push({ id, severity: "error", message, ...(nodeId ? { nodeId } : null) });
 
   for (const connection of graph.connections) {
-    const reason = connectionRefusal(graph.nodes, connection.fromNode, connection.toNode);
+    const reason = connectionRefusal(graph.nodes, connection.fromNode, connection.toNode, graph.connections);
     if (reason) error(`refused:${connection.id}`, reason, connection.toNode);
   }
   for (const stranger of parts.strangers) {
@@ -162,6 +206,105 @@ export function hubGraphProblems(graph: ModelGraph, dataset?: HubData | null): G
   return problems;
 }
 
+/** Problems of a head on the encoder: a Text input, a Pretrained model, and layers of the builder's own that end in an Output naming
+ *  the classes. What the layers themselves get wrong (units against classes, an unconnected layer) is said by the ordinary checks,
+ *  run on `headGraphToModelGraph`'s graph; these are what is wrong with the blocks and with how they meet the data. */
+function headGraphProblems(graph: ModelGraph, dataset: HubData | null | undefined, context: HubContext): GraphProblem[] {
+  const problems: GraphProblem[] = [];
+  const parts = hubParts(graph);
+  const error = (id: string, message: string, nodeId?: string) => problems.push({ id, severity: "error", message, ...(nodeId ? { nodeId } : null) });
+
+  for (const connection of graph.connections) {
+    const reason = connectionRefusal(graph.nodes, connection.fromNode, connection.toNode, graph.connections);
+    if (reason) error(`refused:${connection.id}`, reason, connection.toNode);
+  }
+  for (const layer of graph.nodes.filter((node) => isOrdinaryLayer(node.type) && !isHeadLayer(node.type))) {
+    error(`stranger:${layer.id}`, `${nodeTitle(layer)} does not read a vector. After a pretrained model, a head is made of Dense, Dropout, normalization and activation layers.`, layer.id);
+  }
+  const exactly = (nodes: BuilderNodeData[], what: string, advice: string) => {
+    if (nodes.length === 0) error(`missing:${what}`, `The model has no ${what}. ${advice}`);
+    else if (nodes.length > 1) error(`several:${what}`, `The model has ${nodes.length} ${what}s; a head on an encoder has one.`, nodes[1].id);
+  };
+  exactly(parts.text, "Text input", "Add one and choose the column that holds the text.");
+  exactly(parts.model, "Pretrained model", "Add one and choose an encoder from the Hub.");
+  exactly(parts.output, "Output layer", "Add one and choose the column that holds the classes.");
+
+  if (parts.model[0] && !text(parts.model[0].config.modelId)) error(`no-model:${parts.model[0].id}`, "No Hub model is chosen. Search the Hub in the layer's settings, or type a model id.", parts.model[0].id);
+  const context_ = context.encoder;
+  if (parts.model[0] && text(parts.model[0].config.modelId) && context_) {
+    if (!context_.usable) error(`encoder:${parts.model[0].id}`, `${text(parts.model[0].config.modelId)} cannot be an encoder here. ${context_.reason}`, parts.model[0].id);
+    else if (context_.kind !== "text") error(`encoder-kind:${parts.model[0].id}`, `${text(parts.model[0].config.modelId)} reads pictures, and the Text input reads text. Choose a text encoder, such as Xenova/all-MiniLM-L6-v2.`, parts.model[0].id);
+  }
+  if (parts.model[0] && !graph.connections.some((link) => link.toNode === parts.model[0].id)) {
+    error(`unconnected:${parts.model[0].id}`, "The Pretrained model has no input. Connect the Text input into it.", parts.model[0].id);
+  }
+  // An Output that says nothing about its task is read as a classifier, as the generator reads it; one that says it is something else is refused.
+  if (parts.output[0] && text(parts.output[0].config.taskType) && !["classification", "binary"].includes(text(parts.output[0].config.taskType))) {
+    error(`regression:${parts.output[0].id}`, "A head on an encoder classifies: set the Output's task type to classification. Predicting a number from an encoder's vector is not available yet.", parts.output[0].id);
+  }
+
+  if (dataset) {
+    if (parts.text[0] && !text(parts.text[0].config.column)) error(`no-column:${parts.text[0].id}`, "No text column is chosen.", parts.text[0].id);
+    if (parts.output.length === 1 && !text(parts.output[0].config.targetColumn)) error(`no-label:${parts.output[0].id}`, "The Output layer has no target column. Choose the column that holds the classes.", parts.output[0].id);
+    const { textColumn, labelColumn } = hubColumns(graph);
+    if (textColumn && !dataset.headers.includes(textColumn)) error(`text-missing:${parts.text[0].id}`, `${dataset.name} has no column “${textColumn}”.`, parts.text[0].id);
+    if (labelColumn && !dataset.headers.includes(labelColumn)) error(`label-missing:${parts.output[0].id}`, `${dataset.name} has no column “${labelColumn}”.`, parts.output[0].id);
+    if (labelColumn && labelColumn === textColumn) error(`same-column:${parts.output[0].id}`, "The classes cannot be the text column.", parts.output[0].id);
+    if (dataset.records.length > HEAD_GRAPH_MAX_ROWS) error("too-many-rows", `${dataset.name} has ${dataset.records.length.toLocaleString()} rows; a head drawn as a graph reads up to ${HEAD_GRAPH_MAX_ROWS.toLocaleString()} (Fine-Tune tunes a head on up to 20,000). Take a sample in PrepFlow first.`);
+  }
+  return problems;
+}
+
+// ─── A head on the encoder, as an ordinary graph ────────────────────────────
+
+/** The Input that stands in for a Text input and a Pretrained model once they have turned each text into a vector. */
+export const HEAD_VECTOR_ID = "hf_vector";
+
+/** How many numbers an encoder makes of one text, as its `config.json` says; null when it does not. Used until the encoder has run and
+ *  has said for itself. */
+export function headDimensionFromConfig(config: Record<string, unknown> | null | undefined): number | null {
+  for (const key of ["hidden_size", "dim", "d_model", "n_embd"]) {
+    const value = config?.[key];
+    if (typeof value === "number" && Number.isInteger(value) && value > 0) return value;
+  }
+  return null;
+}
+
+/** The ordinary graph a head on the encoder trains as: one Input of the encoder's vector size where the Text input and the Pretrained
+ *  model were, and every other layer as drawn. The memory check, the validation and the code generator all run on it. */
+export function headGraphToModelGraph(graph: ModelGraph, dimension: number): ModelGraph {
+  const model = graph.nodes.find((node) => node.type === "hf_pretrained");
+  const dropped = new Set(graph.nodes.filter((node) => node.type === "hf_text" || node.type === "hf_pretrained").map((node) => node.id));
+  const input: BuilderNodeData = { id: HEAD_VECTOR_ID, type: "input", x: model?.x ?? 0, y: model?.y ?? 0, config: { ...defaultsOf("input"), shape: String(dimension) } };
+  const connections = graph.connections.flatMap((link) => {
+    if (link.fromNode === model?.id) return dropped.has(link.toNode) ? [] : [{ ...link, fromNode: HEAD_VECTOR_ID, fromPort: 0 }];
+    return dropped.has(link.fromNode) || dropped.has(link.toNode) ? [] : [link];
+  });
+  return { nodes: [input, ...graph.nodes.filter((node) => !dropped.has(node.id))], connections };
+}
+
+/** The columns an embedded table has for each vector: e0, e1… (emb_0… when the classes' column is itself called like that). */
+export function headVectorColumns(dimension: number, labelColumn: string): string[] {
+  const prefix = /^e\d+$/.test(labelColumn) ? "emb_" : "e";
+  return Array.from({ length: dimension }, (_, index) => `${prefix}${index}`);
+}
+
+/** A table with the headers and the classes of the embedded one, and zeros for vectors, so the code a head graph generates, and the
+ *  checks made on it, are the ones the run will have, before the encoder has read a single text. One row for each class (and each
+ *  split value, when the data has a split column). Null while the data has no columns for the graph. */
+export function headDatasetShell(dataset: HubData | null | undefined, graph: ModelGraph, dimension: number): SharedDataset | null {
+  if (!dataset) return null;
+  const { textColumn, labelColumn } = hubColumns(graph);
+  if (!labelColumn || !textColumn || !dataset.headers.includes(labelColumn) || !dataset.headers.includes(textColumn)) return null;
+  const vectors = headVectorColumns(dimension, labelColumn);
+  const splitColumn = dataset.headers.find((header) => header.trim().toLowerCase() === "split") ?? null;
+  const splits = splitColumn ? [...new Set(dataset.records.map((record) => String(record[splitColumn] ?? "")))] : [null];
+  const headers = [...vectors, labelColumn, ...(splitColumn ? [splitColumn] : [])];
+  const zeros = Object.fromEntries(vectors.map((column) => [column, 0]));
+  const records = hubClassNames(dataset, labelColumn).flatMap((name) => splits.map((split) => ({ ...zeros, [labelColumn]: name, ...(splitColumn ? { [splitColumn]: split ?? "" } : null) })));
+  return { name: dataset.name, headers, rows: records.map((record) => headers.map((header) => record[header])), records };
+}
+
 // ─── The script a graph is written as ───────────────────────────────────────
 
 export const HUB_DATASET_FILE = "dataset.csv";
@@ -188,6 +331,8 @@ export interface HubRunSettings {
   batchSize: number;
   /** The folder the script writes the tuned adapter to. */
   outputDir: string;
+  /** Write the script that DLWAY runs as a background job on a kernel: it reports to a file, stops when asked, and saves into `output`. */
+  kernel?: boolean;
 }
 
 /** The script, requirements, notebook and rows for a graph. Refused, with the first thing that is wrong, while it is incomplete. */
@@ -219,7 +364,8 @@ export function hubScriptFromGraph(graph: ModelGraph, run: HubRunSettings, datas
     textColumn,
     labelColumn: labelColumn ?? undefined,
     classNames: labelColumn ? classNames : undefined,
-    outputDir: run.outputDir || "finetuned-model",
+    outputDir: run.kernel ? "output" : run.outputDir || "finetuned-model",
+    ...(run.kernel ? { kernel: true } : null),
     modelType: detail?.modelType,
     maxLength,
     splitColumn: findSplitColumn({ name: dataset.name, headers: dataset.headers, records: dataset.records }) ?? undefined,
@@ -278,6 +424,35 @@ export function hubGraphFromSettings(settings: HubSettings): ModelGraph {
   const ids = nodes.map((candidate) => candidate.id);
   const connections = ids.slice(1).map((to, index) => ({ id: `hf_link_${index + 1}`, fromNode: ids[index], fromPort: 0, toNode: to, toPort: 0 }));
   return { nodes, connections };
+}
+
+export interface HeadGraphSettings {
+  modelId: string;
+  textColumn: string;
+  /** The column of classes. */
+  labelColumn: string;
+  /** How many classes the label column has: the units of the last layer. */
+  classes: number;
+  /** A hidden layer of this many units between the encoder and the classes; 0 is a linear probe. */
+  hidden?: number;
+  dropout?: number;
+}
+
+/** The graph a head tuned in Fine-Tune amounts to: the same blocks a person would draw, to be opened on the canvas and edited there. */
+export function headGraphFromSettings(settings: HeadGraphSettings): ModelGraph {
+  const at = (index: number) => ({ x: 400, y: 40 + index * STEP });
+  const node = (id: string, type: string, index: number, config: BuilderNodeData["config"]): BuilderNodeData => ({ id, type, ...at(index), config: { ...defaultsOf(type), ...config } });
+  const nodes: BuilderNodeData[] = [node("hf_text", "hf_text", 0, { column: settings.textColumn }), node("hf_model", "hf_pretrained", 1, { modelId: settings.modelId })];
+  if (settings.hidden && settings.hidden > 0) {
+    nodes.push(node("head_hidden", "dense", nodes.length, { units: settings.hidden, activation: "relu" }));
+    if (settings.dropout && settings.dropout > 0) nodes.push(node("head_dropout", "dropout", nodes.length, { p: settings.dropout }));
+  }
+  // Two classes are one sigmoid unit and a binary Output, as the builder draws them; more are a unit for each, softmax, and categorical loss.
+  const binary = settings.classes <= 2;
+  nodes.push(node("head_classes", "dense", nodes.length, binary ? { units: 1, activation: "sigmoid" } : { units: settings.classes, activation: "softmax" }));
+  nodes.push(node("hf_output", "output", nodes.length, { name: settings.labelColumn, targetColumn: settings.labelColumn, taskType: binary ? "binary" : "classification", lossFn: binary ? "binary_crossentropy" : "categorical_crossentropy" }));
+  const ids = nodes.map((candidate) => candidate.id);
+  return { nodes, connections: ids.slice(1).map((to, index) => ({ id: `hf_link_${index + 1}`, fromNode: ids[index], fromPort: 0, toNode: to, toPort: 0 })) };
 }
 
 function defaultsOf(type: string): BuilderNodeData["config"] {

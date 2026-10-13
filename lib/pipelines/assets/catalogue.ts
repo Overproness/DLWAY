@@ -55,6 +55,9 @@ const TYPE_BUCKET: Record<ProjectAssetType, AssetCatalogueBucket> = {
   reportSnapshot: "historical-evidence-only",
   // The record a Validate data step leaves of what it checked; evidence, not a step.
   validationReport: "historical-evidence-only",
+  // What explains a model (SHAP values, permutation importance) and the record of a settings search; results, not steps.
+  explanation: "historical-evidence-only",
+  tuningStudy: "historical-evidence-only",
   // What ml.batchPredict produces (registered with the predictions' lineage); a result, not a step.
   predictionDataset: "historical-evidence-only",
   // What deploy.buildPackage produces (a generated package's files and manifest); a result, not a step.

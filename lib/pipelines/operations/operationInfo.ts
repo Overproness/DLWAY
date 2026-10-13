@@ -9,6 +9,8 @@ export const OPERATION_LABELS: Record<string, string> = {
   "ml.splitDataset": "Split Dataset",
   "ml.trainModelGraph": "Train Model",
   "ml.trainClassical": "Train Classical Model",
+  "ml.tuneClassical": "Tune Classical Model",
+  "ml.tuneNeural": "Tune Neural Network",
   "ml.evaluateModel": "Evaluate Model",
   "ml.batchPredict": "Batch Predict",
   "ml.fitPreprocessing": "Fit Preprocessing",

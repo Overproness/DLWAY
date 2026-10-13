@@ -26,7 +26,7 @@ import { useDatasetProfile } from "./useDatasetProfile";
 import { warmEngine } from "@/lib/dataHub/engine";
 import { LOCAL_PROFILE_MAX_BYTES } from "@/lib/dataHub/profile/localTable";
 import type { DatasetAsset, DatasetVersion } from "@/lib/dataHub/model/types";
-import type { DataFrame } from "@/lib/ml/preprocessing/types";
+import { dfToRecords, type DataFrame } from "@/lib/ml/preprocessing/types";
 import { dataFrameSource } from "@/components/studio/grid/adapters/dataFrameSource";
 import { DataGrid } from "@/components/studio/grid/DataGrid";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -57,6 +57,9 @@ import {
 import { formatBytes, formatCompact, formatNumber, formatPercent, formatRelativeTime, formatShortDate } from "./ui/format";
 import { MODALITY_BADGE, ORIGIN_LABEL, modalityOf, qualityFromProfiles } from "./ui/datasetMeta";
 import { HuggingFaceProvenance } from "./HuggingFaceProvenance";
+import { ConvertToMeasureDialog } from "./ConvertToMeasureDialog";
+import { withColumnFormats } from "@/lib/dataHub/transform/columnFormats";
+import { DatasetFieldsPanel } from "./DatasetFieldsPanel";
 
 export type ProfileTab = "preview" | "columns" | "files" | "versions" | "lineage";
 
@@ -147,7 +150,7 @@ export function ProfileView({
   const [activeTab, setActiveTab] = useState<ProfileTab>(initialTab);
   const [leftSlot, setLeftSlot] = useState<HTMLDivElement | null>(null);
   const [rightSlot, setRightSlot] = useState<HTMLDivElement | null>(null);
-  const { result, preview, loading, profiling: reprofiling, stage, error, runProfile, readIssueRows, retryPreview } = useDatasetProfile(getActiveProject()?.id, version, activeTab === "preview");
+  const { result, preview, loading, profiling: reprofiling, stage, error, runProfile, readIssueRows, retryPreview } = useDatasetProfile(getActiveProject()?.id, version, activeTab === "preview" || activeTab === "columns");
   const profiles = result?.profiles ?? null;
   const profiledAt = result?.computedAt ?? null;
   const qualityIssues = useMemo(() => result?.analysis?.qualityIssues ?? [], [result]);
@@ -158,6 +161,8 @@ export function ProfileView({
   const [search, setSearch] = useState("");
   const [sortKey, setSortKey] = useState<"missing" | "name" | "issues">("missing");
   const [selectedColumn, setSelectedColumn] = useState<string | null>(null);
+  // The column whose "Convert to measure" dialog is open.
+  const [convertColumn, setConvertColumn] = useState<string | null>(null);
   const [lineageColumn, setLineageColumn] = useState<string | null>(null);
   const [rowsView, setRowsView] = useState<{ title: string; sql: string; issue: QualityIssue; profile: ColumnProfile | null } | null>(null);
   const [rowsResult, setRowsResult] = useState<{ sql: string; df?: DataFrame; error?: string } | null>(null);
@@ -250,7 +255,10 @@ export function ProfileView({
   const otherIssueCount = qualityIssues.filter((q) => q.kind !== "outliers" && q.kind !== "outliers-iqr").length;
   const analysisIsStale = !!result?.analysis && result.analysis.revision !== ANALYSIS_REVISION;
 
-  const previewSource = useMemo(() => (preview && versionId ? dataFrameSource(`profile-preview-${versionId}`, preview) : null), [preview, versionId]);
+  // The rows loaded for the preview, for the dialogs that show bins and groups on real values.
+  const fieldRows = useMemo(() => (preview ? dfToRecords(preview) : []), [preview]);
+  // The formats saved with this version (a currency, a percentage) show on the preview rows as they do in Transform and on dashboards.
+  const previewSource = useMemo(() => (preview && versionId ? dataFrameSource(`profile-preview-${versionId}`, withColumnFormats(preview, version?.columnFormats)) : null), [preview, versionId, version?.columnFormats]);
   const shownRows = rowsView && rowsResult?.sql === rowsView.sql ? rowsResult : null;
   const rowsSource = useMemo(() => (shownRows?.df ? dataFrameSource(`profile-rows-${shownRows.sql}`, shownRows.df) : null), [shownRows]);
 
@@ -302,8 +310,8 @@ export function ProfileView({
         <div ref={setRightSlot} className="flex items-center gap-2 empty:hidden" />
         {!tabCrumb && (
           <>
-            <HubButton variant="ghost" onClick={() => onOpenStructure(dataset.id)} title="Files, roles and splits">
-              Structure
+            <HubButton variant="ghost" onClick={() => onOpenStructure(dataset.id)} title={dataset.kind === "tabular" ? "Split the rows into train, validation and test" : "Files, roles and splits"}>
+              {dataset.kind === "tabular" ? "Splits" : "Structure"}
             </HubButton>
             {getActiveProject()?.id && (
               <AddToPipelineMenu projectId={getActiveProject()!.id!} what="this dataset" label="Add to pipeline" suggestedName={suggestedPipelineName(dataset.name)} step={() => stepForAsset(getActiveProject()!.id!, "dataSource", dataset.id)} />
@@ -659,6 +667,29 @@ export function ProfileView({
                     );
                   })}
 
+                  {selectedProfile.numeric && selectedProfile.distinct === 1 && selectedProfile.missing === 0 && selectedProfile.count > 1 && (
+                    <>
+                      <Callout
+                        tone="accent"
+                        actions={
+                          <HubButton variant="outline" size="sm" onClick={() => setConvertColumn(selectedProfile.header)}>
+                            Convert to measure…
+                          </HubButton>
+                        }
+                      >
+                        <span className="font-semibold">Same number on every row</span>: a total or a rate saved as a column is a measure. A measure follows the rows in view.
+                      </Callout>
+                      <ConvertToMeasureDialog
+                        datasetId={dataset.id}
+                        column={selectedProfile.header}
+                        value={selectedProfile.numeric.min}
+                        columns={(profiles ?? []).map((p) => p.header)}
+                        open={convertColumn === selectedProfile.header}
+                        onOpenChange={(open) => !open && setConvertColumn(null)}
+                      />
+                    </>
+                  )}
+
                   {selectedProfile.numeric && selectedCorrelations.length > 0 && (
                     <>
                       <SectionLabel className="mt-1.5">Correlated columns</SectionLabel>
@@ -682,6 +713,12 @@ export function ProfileView({
                       </div>
                     </>
                   )}
+
+                  <DatasetFieldsPanel
+                    datasetId={dataset.id}
+                    columns={(profiles ?? []).map((p) => ({ name: p.header, kind: p.kind, ...(p.numeric ? { min: p.numeric.min, max: p.numeric.max } : {}) }))}
+                    rows={fieldRows}
+                  />
 
                   {sortedHistory.length > 0 && (
                     <>

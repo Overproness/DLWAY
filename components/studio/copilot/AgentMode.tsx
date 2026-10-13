@@ -592,6 +592,7 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
               model: modelOverride ?? fallbackModel(settings, settings.agentMode.defaultModel),
               apiKey: settings.apiKey,
               maxTokens: settings.maxTokens || 8192,
+              aiSessionId: aiSessionIdRef.current,
               ...providerRoute(settings),
               customInstructions: instructions,
               signal: controller.signal,

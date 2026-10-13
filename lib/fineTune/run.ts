@@ -56,6 +56,8 @@ export interface FineTuneOutcome {
   /** The failure was the worker failing to start, which a pipeline retries on its own. */
   transient: boolean;
   code: string;
+  /** Things worth saying about a run that did not stop it (a head tune notes an encoder whose vectors look like a classifier's scores). */
+  warnings?: string[];
 }
 
 /** The script that continues `artifact` on the rows. It reads the model and the rows from the run's
@@ -83,8 +85,9 @@ export function buildContinueScript(artifact: ModelArtifactFile, facts: ProjectM
   );
 }
 
-const isEpoch = (m: unknown): m is EpochPoint & { kind: "fineTune" } => !!m && (m as { kind?: unknown }).kind === "fineTune" && typeof (m as { epoch?: unknown }).epoch === "number";
-const isResult = (m: unknown): m is FineTuneResult & { kind: "fineTuneResult" } => !!m && (m as { kind?: unknown }).kind === "fineTuneResult";
+/** What a script reports at the end of each epoch, and when it is finished: shared with the head tuner (lib/fineTune/head/run.ts). */
+export const isEpoch = (m: unknown): m is EpochPoint & { kind: "fineTune" } => !!m && (m as { kind?: unknown }).kind === "fineTune" && typeof (m as { epoch?: unknown }).epoch === "number";
+export const isResult = (m: unknown): m is FineTuneResult & { kind: "fineTuneResult" } => !!m && (m as { kind?: unknown }).kind === "fineTuneResult";
 
 export interface RunFineTuneInput {
   artifact: ModelArtifactFile;

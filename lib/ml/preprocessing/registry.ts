@@ -46,7 +46,8 @@ export function defaultParams(transformId: string): Record<string, unknown> {
   if (!t) return {};
   const result: Record<string, unknown> = {};
   for (const [key, field] of Object.entries(t.paramsSchema.properties)) {
-    if (field.default !== undefined) result[key] = field.default;
+    // A default that is an object or a list is copied, so editing one step's settings can never change another step's (or the schema's) default.
+    if (field.default !== undefined) result[key] = typeof field.default === "object" && field.default !== null ? structuredClone(field.default) : field.default;
   }
   return result;
 }

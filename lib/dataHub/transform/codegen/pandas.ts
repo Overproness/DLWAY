@@ -17,11 +17,21 @@
 // PipelineStep prefix to generate code from in the first place.
 
 import type { Aggregation, FilterCondition, PipelineStep, SortKey, ValueMapping } from "../../../ml/preprocessing/types";
+import { FALSE_WORDS, TRUE_WORDS } from "../../../ml/preprocessing/booleanWords";
+import { castSpecsOf } from "../../../ml/preprocessing/castSpecs";
+import { deriveColumnLines, formulaToPandas } from "../../../formula/pandas";
+import { FORMULA_PYTHON_RUNTIME } from "../../../formula/pythonRuntime";
+import { FORMULA_PYTHON_DATES } from "../../../formula/pythonDates";
+import { FORMULA_PYTHON_ROWS } from "../../../formula/pythonRows";
+import { FORMULA_PYTHON_TEXT } from "../../../formula/pythonText";
+import { COMMON_HELPERS, TOOL_EMITTERS, TOOL_GROUP_ORDER, TOOL_HELPERS, filterMask, type ToolEmitter } from "./pandasTools";
 
 export interface PandasStepResult {
   lines: string[];
   /** Which shared prelude helper groups this step's lines reference. */
-  needs?: { helpers?: boolean; re?: boolean };
+  needs?: { helpers?: boolean; re?: boolean; formula?: boolean; dates?: boolean; text?: boolean; rows?: boolean; tools?: boolean };
+  /** Helper groups of pandasTools.ts this step calls. */
+  groups?: string[];
 }
 
 type StepEmitter = (step: PipelineStep) => PandasStepResult | null;
@@ -39,12 +49,13 @@ function pyList(items: string[]): string {
 }
 
 const HELPERS = `def _dh_num(v):
+    # An empty cell is neither greater nor smaller than anything, so it is NaN, not 0.
     if pd.isna(v):
-        return 0.0
+        return float("nan")
     if isinstance(v, str):
         s = v.strip()
         if s == "":
-            return 0.0
+            return float("nan")
         try:
             return float(s)
         except ValueError:
@@ -101,9 +112,38 @@ def _dh_cast_int(v):
 
 
 def _dh_cast_bool(v):
-    if pd.isna(v):
+    if not isinstance(v, str) and pd.isna(v):
         return None
-    return v == "true" or v == "1" or v == 1 or v == True  # noqa: E712, mirrors JS's === set
+    if isinstance(v, bool) or type(v).__name__ == "bool_":
+        return bool(v)
+    s = str(v).strip().lower()
+    if s in ${JSON.stringify(TRUE_WORDS)}:
+        return True
+    if s in ${JSON.stringify(FALSE_WORDS)}:
+        return False
+    try:
+        n = float(s)  # "1.0" and "0.0", a number column written to text
+    except ValueError:
+        return None
+    return True if n == 1 else False if n == 0 else None  # anything else can't be converted
+
+
+def _dh_try_float(s):
+    try:
+        return float(s)
+    except (TypeError, ValueError):
+        return None
+
+
+def _dh_in_values(v, values):
+    # One of the exact picked values: the same text, or, for a number, the same number (so 1 matches "1.0").
+    if pd.isna(v) or v == "":
+        return False
+    if str(v) in values:
+        return True
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return any(_dh_try_float(x) == v for x in values)
+    return False
 
 
 def _dh_cast_str(v):
@@ -174,8 +214,7 @@ function emitNormalizeCase(step: PipelineStep): PandasStepResult | null {
 }
 
 function emitCastType(step: PipelineStep): PandasStepResult | null {
-  const params = step.params as { columns?: Record<string, { targetType?: string; onFailure?: string }> };
-  const specs = Object.entries(params.columns ?? {});
+  const specs = Object.entries(castSpecsOf((step.params as { columns?: unknown }).columns));
   if (specs.length === 0) return null;
   if (specs.some(([, spec]) => spec.onFailure !== "null")) return null;
 
@@ -230,6 +269,8 @@ function translateConditionPy(cond: FilterCondition): string | null {
     }
     case "contains":
       return `(${pyStr(raw.toLowerCase())} in _dh_str(${rowRef}).lower())`;
+    case "not_contains":
+      return `(${pyStr(raw.toLowerCase())} not in _dh_str(${rowRef}).lower())`;
     case "starts_with":
       return `_dh_str(${rowRef}).lower().startswith(${pyStr(raw.toLowerCase())})`;
     case "ends_with":
@@ -238,7 +279,14 @@ function translateConditionPy(cond: FilterCondition): string | null {
       return `(pd.isna(${rowRef}) or ${rowRef} == "")`;
     case "is_not_null":
       return `(not (pd.isna(${rowRef}) or ${rowRef} == ""))`;
-    case "in_list": {
+    case "in_list":
+    case "not_in_list": {
+      if (cond.values) {
+        const blank = `(pd.isna(${rowRef}) or ${rowRef} == "")`;
+        const listed = `_dh_in_values(${rowRef}, ${pyList(cond.values)})`;
+        return cond.operator === "in_list" ? (cond.includeBlank ? `(${blank} or ${listed})` : `(${listed})`) : `(${blank} or not ${listed})`;
+      }
+      if (cond.operator === "not_in_list") return null;
       const items = raw.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
       if (items.length === 0) return "False";
       return `(_dh_str(${rowRef}).lower() in ${pyList(items)})`;
@@ -256,15 +304,66 @@ function translateConditionPy(cond: FilterCondition): string | null {
   }
 }
 
+/** Conditional column: one value where a condition is true, another where it is not (or what the column already held). The condition is the Filter rows one. */
+function emitConditionalColumn(step: PipelineStep): PandasStepResult | null {
+  const params = step.params as Record<string, unknown>;
+  const column = Array.isArray(params.column) ? String(params.column[0] ?? "") : String(params.column ?? "");
+  const outputName = String(params.outputName ?? "");
+  if (column === "" || outputName === "") return null;
+  const clause = translateConditionPy({ column, operator: String(params.operator ?? "eq") as FilterCondition["operator"], value: String(params.value ?? "") });
+  if (clause === null) return null;
+  // A value typed in the form is a number when it reads as one, as in the step.
+  const literal = (v: string): string => (v.trim() !== "" && Number.isFinite(Number(v)) ? String(Number(v)) : pyStr(v));
+  const then = literal(String(params.thenValue ?? ""));
+  const elseText = String(params.elseValue ?? "");
+  const otherwise = elseText !== "" ? literal(elseText) : "_old";
+  const name = pyStr(outputName);
+  return {
+    lines: [
+      `_hit = df.apply(lambda row: ${clause}, axis=1) if len(df) else pd.Series([], dtype=bool)`,
+      `_old = df[${name}].tolist() if ${name} in df.columns else [None] * len(df)`,
+      `df[${name}] = pd.Series([${then} if hit else (${elseText !== "" ? otherwise : "None if pd.isna(old) else old"}) for hit, old in zip(_hit, _old)], index=df.index)`,
+    ],
+    needs: { helpers: true },
+  };
+}
+
 function emitFilterRows(step: PipelineStep): PandasStepResult | null {
-  const params = step.params as { conditions?: FilterCondition[]; logic?: "AND" | "OR" };
+  const params = step.params as { conditions?: FilterCondition[]; logic?: "AND" | "OR"; action?: "keep" | "remove" };
   const conditions = params.conditions ?? [];
   if (conditions.length === 0) return null;
+  const removing = params.action === "remove";
+  // A condition that compares a cell with its whole column (top 10, above average) or reads dates is a boolean Series over the table, not a test on one row: a step with
+  // one of them combines a Series for each condition. Other steps keep the single per-row test.
+  const columnWide = conditions.map(filterMask);
+  if (columnWide.some((m) => m !== null)) {
+    const parts: string[] = [];
+    const groups = new Set<string>();
+    let runtime: { formula?: boolean; dates?: boolean } = {};
+    for (const [i, cond] of conditions.entries()) {
+      const mask = columnWide[i];
+      if (mask) {
+        parts.push(mask.expr);
+        mask.groups.forEach((g) => groups.add(g));
+        runtime = { ...runtime, ...mask.runtime };
+      } else {
+        const clause = translateConditionPy(cond);
+        if (clause === null) return null;
+        parts.push(`(df.apply(lambda row: ${clause}, axis=1).astype(bool) if len(df) else pd.Series([], dtype=bool, index=df.index))`);
+      }
+    }
+    const combined = parts.join(params.logic === "OR" ? " | " : " & ");
+    return {
+      lines: [removing ? `df = df[~(${combined})]` : `df = df[${combined}]`],
+      needs: { helpers: true, tools: true, ...runtime },
+      groups: [...groups],
+    };
+  }
   const clauses = conditions.map(translateConditionPy);
   if (clauses.some((c) => c === null)) return null;
   const joiner = params.logic === "OR" ? " or " : " and ";
   return {
-    lines: [`df = df[df.apply(lambda row: ${clauses.join(joiner)}, axis=1)]`],
+    lines: [removing ? `df = df[df.apply(lambda row: not (${clauses.join(joiner)}), axis=1)]` : `df = df[df.apply(lambda row: ${clauses.join(joiner)}, axis=1)]`],
     needs: { helpers: true },
   };
 }
@@ -327,11 +426,22 @@ const AGG_FUNCTIONS: Record<string, string | null> = {
 };
 
 function emitAggregateGroupBy(step: PipelineStep): PandasStepResult | null {
-  const params = step.params as { groupByColumns?: string[]; aggregations?: Aggregation[] };
+  const params = step.params as { groupByColumns?: string[]; aggregations?: Aggregation[]; keepAllRows?: boolean };
   const groupBy = params.groupByColumns ?? [];
   const aggregations = params.aggregations ?? [];
   if (groupBy.length === 0 || aggregations.length === 0) return null;
   if (aggregations.some((a) => !(a.function in AGG_FUNCTIONS) || !a.column || !a.outputName)) return null;
+
+  if (params.keepAllRows) {
+    // Every row stays: each gets its group's result. All results are worked out from the table as it is, then a column named like one of them is replaced (and goes last).
+    const lines = ["_added = {}"];
+    for (const a of aggregations) {
+      const series = `df.groupby(${pyList(groupBy)}, dropna=False)[${pyStr(a.column)}].transform(${pyStr(AGG_FUNCTIONS[a.function]!)})`;
+      lines.push(`_added[${pyStr(a.outputName)}] = ${a.function === "std_dev" ? `${series}.fillna(0)` : series}`);
+    }
+    lines.push("df = df.drop(columns=[_n for _n in _added if _n in df.columns])", "for _n, _s in _added.items():", "    df[_n] = _s");
+    return { lines };
+  }
 
   const aggArgs = aggregations.map((a) => `${a.outputName}=(${pyStr(a.column)}, ${pyStr(AGG_FUNCTIONS[a.function]!)})`);
   const lines = [
@@ -363,7 +473,20 @@ function emitStandardizeValues(step: PipelineStep): PandasStepResult | null {
   };
 }
 
+// --- derive ---------------------------------------------------------------
+
+/** Custom column: the formula as a chain of helper calls (lib/formula/pandas.ts). Null for a formula the Python runtime does not implement yet, which ends the code view there. */
+function emitDeriveColumn(step: PipelineStep): PandasStepResult | null {
+  const params = step.params as { outputName?: string; formulaExpression?: string };
+  if (!params.outputName || !params.formulaExpression) return null;
+  const translated = formulaToPandas(params.formulaExpression);
+  if (!translated.ok) return null;
+  return { lines: deriveColumnLines(params.outputName, translated.expression), needs: { formula: true, dates: translated.dates, text: translated.text, rows: translated.rows } };
+}
+
 const EMITTERS: Record<string, StepEmitter> = {
+  "derive-column": emitDeriveColumn,
+  "conditional-column": emitConditionalColumn,
   "column-select": emitColumnSelect,
   "rename-column": emitRenameColumn,
   "filter-rows": emitFilterRows,
@@ -379,7 +502,7 @@ const EMITTERS: Record<string, StepEmitter> = {
 };
 
 export function isTransformPandasFoldable(transformId: string): boolean {
-  return transformId in EMITTERS;
+  return transformId in EMITTERS || transformId in TOOL_EMITTERS;
 }
 
 export interface CompilePandasResult {
@@ -401,22 +524,40 @@ export function compilePandasSteps(steps: PipelineStep[], sourceExpr = 'pd.read_
   let blockedAtStepId: string | null = null;
   let needsHelpers = false;
   let needsRe = false;
+  let needsFormula = false;
+  let needsDates = false;
+  let needsText = false;
+  let needsRows = false;
+  const toolGroups = new Set<string>();
 
   for (const step of steps) {
     if (!step.enabled) continue;
-    const emitter = EMITTERS[step.transformId];
-    if (!emitter) {
+    const emitter = EMITTERS[step.transformId] as StepEmitter | undefined;
+    const toolEmitter = emitter ? undefined : (TOOL_EMITTERS[step.transformId] as ToolEmitter | undefined);
+    if (!emitter && !toolEmitter) {
       blockedAtStepId = step.id;
       break;
     }
-    const result = emitter(step);
+    const result: PandasStepResult | null = emitter
+      ? emitter(step)
+      : (() => {
+          const tool = toolEmitter!(step);
+          if (!tool) return null;
+          tool.groups.forEach((group) => toolGroups.add(group));
+          return { lines: tool.lines, needs: { helpers: tool.needsHelpers, ...(tool.groups.length > 0 ? { tools: true } : {}), ...tool.runtime } };
+        })();
     if (!result) {
       blockedAtStepId = step.id;
       break;
     }
     body.push(...result.lines);
+    result.groups?.forEach((group) => toolGroups.add(group));
     if (result.needs?.helpers) needsHelpers = true;
     if (result.needs?.re) needsRe = true;
+    if (result.needs?.formula) needsFormula = true;
+    if (result.needs?.dates) needsDates = true;
+    if (result.needs?.text) needsText = true;
+    if (result.needs?.rows) needsRows = true;
     foldedCount++;
   }
 
@@ -424,6 +565,13 @@ export function compilePandasSteps(steps: PipelineStep[], sourceExpr = 'pd.read_
 
   const header: string[] = ["import pandas as pd"];
   if (needsRe) header.push("import re");
+  // The formula helpers bring their own imports (numpy, decimal); they sit above the data so the script reads imports, helpers, then steps.
+  if (needsFormula || needsDates || needsText || needsRows) header.push("", FORMULA_PYTHON_RUNTIME.trim());
+  if (needsDates) header.push("", FORMULA_PYTHON_DATES.trim());
+  if (needsText) header.push("", FORMULA_PYTHON_TEXT.trim());
+  if (needsRows) header.push("", FORMULA_PYTHON_ROWS.trim());
+  // The helpers of the other tools: the common ones once, then the groups a step called.
+  if (toolGroups.size > 0) header.push("", COMMON_HELPERS.trim(), ...TOOL_GROUP_ORDER.filter((group) => toolGroups.has(group)).flatMap((group) => ["", "", TOOL_HELPERS[group].trim()]));
   header.push("", `df = ${sourceExpr}`, "");
 
   const prelude = needsHelpers ? [HELPERS, ""] : [];

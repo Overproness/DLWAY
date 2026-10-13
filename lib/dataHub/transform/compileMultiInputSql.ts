@@ -15,7 +15,9 @@
 
 import { quoteIdent } from "../engine/sql";
 import { foldStep, type FoldResult } from "./compileSql";
+import { foldTypedStep } from "./compileTypedSql";
 import { loadDatasetSource } from "./loadDatasetSource";
+import { columnFromDuckType } from "../../formula/sql";
 import { getTransform } from "../../ml/preprocessing/registry";
 import { joinManualRenames, unionColumnMappings } from "../../ml/preprocessing/recordParam";
 import type { PipelineStep } from "../../ml/preprocessing/types";
@@ -37,6 +39,9 @@ export interface JoinSqlOptions {
   leftSql: string;
   rightSql: string;
   keyPairs: JoinKeyPair[];
+  /** Whether each key pair's columns hold text (same order as keyPairs). Text keys also never match on an empty text, as an empty cell never matches in the in-memory join;
+   *  a number or true/false column has no empty text to exclude. Missing means text, the safe side. */
+  keyIsText?: boolean[];
   joinType: JoinType;
   /** Every left/right output column name, in source order — needed to detect collisions and
    *  produce the same combined output schema join.ts's own transformMulti always emits (right
@@ -98,8 +103,9 @@ function projectSide(
  *  checked by the caller before ever calling this (see compileStepsWithMultiInput below). */
 export function compileJoinSql(options: JoinSqlOptions): string | null {
   if (options.keyPairs.length === 0) return null;
+  // A blank key (an empty cell, or an empty text) never matches another one: NULL = NULL is not true in SQL, and the in-memory join agrees.
   const onClause = options.keyPairs
-    .map((kp) => `_l.${quoteIdent(kp.left)} = _r.${quoteIdent(kp.right)}`)
+    .map((kp, i) => `_l.${quoteIdent(kp.left)} = _r.${quoteIdent(kp.right)}${options.keyIsText?.[i] === false ? "" : ` AND _l.${quoteIdent(kp.left)} <> ''`}`)
     .join(" AND ");
 
   const leftNames = new Set(options.leftColumns);
@@ -173,94 +179,117 @@ interface MultiInputContext {
   engine: EngineHandle;
 }
 
-async function probeColumns(engine: EngineHandle, sql: string): Promise<string[]> {
-  const result = await engine.query(`${sql} LIMIT 0`);
-  return result.columns.map((c) => c.name);
+/** The columns of a SELECT and their types, as DuckDB names them. */
+async function describeSql(engine: EngineHandle, sql: string): Promise<{ names: string[]; types: Map<string, string> }> {
+  const described = await engine.query(`DESCRIBE ${sql}`);
+  const types = new Map<string, string>(described.rows.map((row) => [String(row[0]), String(row[1])]));
+  return { names: [...types.keys()], types };
 }
 
-/** Folds one join/union step against the already-folded `leftSql`, or null when it can't be
- *  folded: no secondary dataset picked yet, the secondary fails to resolve, fuzzy matching is on
- *  (join — no SQL equivalent), a non-trivial per-input column mapping is set (union — needs
- *  per-input SELECT renaming this pass doesn't build, scoped out same as compileSql.ts's other
- *  "needs more than a string transform" refusals), or a schema probe throws. Never throws itself —
- *  every failure mode just means "don't fold this step," matching every other folder's contract. */
+/** What a column holds, for deciding whether two columns can be compared in SQL as the in-memory step compares them (by the text they show). Null for kinds with no safe reading. */
+function kindOfType(type: string): "number" | "text" | "boolean" | null {
+  const column = columnFromDuckType(type);
+  if (!column) return null;
+  return column.kind === "integer" || column.kind === "number" ? "number" : column.kind;
+}
+
+/** Two columns that SQL compares and appends the way the in-memory steps do: the same type, or both numbers, both text, or both true/false. Anything else (a number against text,
+ *  a date against text) is decided by JavaScript's rules for converting one to the other, which SQL does not share. */
+function sameKind(a: string, b: string): boolean {
+  if (a === b) return true;
+  const [ka, kb] = [kindOfType(a), kindOfType(b)];
+  return ka !== null && ka === kb;
+}
+
+/** Folds one join step against already-built left and right SELECTs, or null when it cannot be folded: no key pairs, fuzzy matching (no SQL equivalent), a key pair whose two
+ *  columns are of kinds SQL would compare differently, or a probe that throws. */
+export async function foldJoin(params: Record<string, unknown>, leftSql: string, rightSql: string, engine: EngineHandle): Promise<FoldResult | null> {
+  const p = params as { keyPairs?: JoinKeyPair[]; joinType?: JoinType; fuzzyMatch?: boolean; columnConflictResolution?: ConflictStrategy; manualRenames?: Record<string, string> };
+  if (p.fuzzyMatch) return null;
+  const keyPairs = p.keyPairs ?? [];
+  if (keyPairs.length === 0) return null;
+  try {
+    const [left, right] = await Promise.all([describeSql(engine, leftSql), describeSql(engine, rightSql)]);
+    const keyIsText: boolean[] = [];
+    for (const pair of keyPairs) {
+      const [lt, rt] = [left.types.get(pair.left), right.types.get(pair.right)];
+      if (lt === undefined || rt === undefined || !sameKind(lt, rt)) return null; // a key column that is not there, or of a kind SQL would compare differently
+      keyIsText.push(kindOfType(lt) === "text" || kindOfType(lt) === null);
+    }
+    const sql = compileJoinSql({
+      leftSql,
+      rightSql,
+      keyPairs,
+      keyIsText,
+      joinType: p.joinType ?? "inner",
+      leftColumns: left.names,
+      rightColumns: right.names,
+      columnConflictResolution: p.columnConflictResolution ?? "suffix_both",
+      manualRenames: joinManualRenames(p.manualRenames),
+    });
+    return sql ? { sql } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Folds one union step against already-built SELECTs, or null when it cannot be folded: a per-input column mapping (needs a per-input rename pass this does not build), columns
+ *  that line up by name or position but hold different kinds of value (the in-memory step converts them by JavaScript's rules), a different number of columns by position, or a
+ *  mismatch the step is set to refuse. */
+export async function foldUnion(params: Record<string, unknown>, leftSql: string, rightSql: string, engine: EngineHandle): Promise<FoldResult | null> {
+  const p = params as { columnAlignment?: ColumnAlignment; schemaMismatchStrategy?: SchemaMismatchStrategy; columnMappings?: Record<number, Record<string, string | null>> };
+  const hasMapping = Object.values(unionColumnMappings(p.columnMappings)).some((m) => Object.keys(m).length > 0);
+  if (hasMapping) return null;
+  try {
+    const [left, right] = await Promise.all([describeSql(engine, leftSql), describeSql(engine, rightSql)]);
+    const alignment = p.columnAlignment ?? "by_name";
+    if (alignment === "by_position") {
+      if (left.names.length !== right.names.length) return null;
+      if (left.names.some((name, i) => !sameKind(left.types.get(name)!, right.types.get(right.names[i])!))) return null;
+    } else {
+      for (const name of left.names) {
+        const other = right.types.get(name);
+        if (other !== undefined && !sameKind(left.types.get(name)!, other)) return null;
+      }
+    }
+    const sql = compileUnionSql({
+      inputSql: [leftSql, rightSql],
+      columnAlignment: alignment,
+      schemaMismatchStrategy: p.schemaMismatchStrategy ?? "fill_null",
+      inputColumns: [left.names, right.names],
+    });
+    return sql ? { sql } : null;
+  } catch {
+    return null;
+  }
+}
+
+interface MultiInputContext {
+  projectId: string;
+  engine: EngineHandle;
+}
+
+/** Folds one join/union step against the already-folded `leftSql`, or null when it can't be folded: no secondary dataset picked yet, the secondary fails to resolve, or the step's
+ *  settings fall outside what foldJoin / foldUnion write exactly. Never throws: every failure mode just means "don't fold this step," matching every other folder's contract. */
 async function foldMultiInputStep(step: PipelineStep, leftSql: string, ctx: MultiInputContext): Promise<FoldResult | null> {
   const secondaryDatasetId = (step.params as { secondaryDatasetId?: string }).secondaryDatasetId;
   if (!secondaryDatasetId) return null;
-
+  if (step.transformId !== "join" && step.transformId !== "union") return null;
+  // What can be told from the settings alone is decided before the other table is even opened.
+  const params = step.params as { fuzzyMatch?: boolean; keyPairs?: unknown[]; columnMappings?: unknown };
+  if (step.transformId === "join" && (params.fuzzyMatch || (params.keyPairs ?? []).length === 0)) return null;
   try {
-    if (step.transformId === "join") {
-      const params = step.params as {
-        keyPairs?: JoinKeyPair[];
-        joinType?: JoinType;
-        fuzzyMatch?: boolean;
-        columnConflictResolution?: ConflictStrategy;
-        manualRenames?: Record<string, string>;
-      };
-      if (params.fuzzyMatch) return null; // no SQL equivalent — same refusal as compileSql.ts's other fuzzy case
-      const keyPairs = params.keyPairs ?? [];
-      if (keyPairs.length === 0) return null;
-
-      const secondary = await loadDatasetSource(ctx.projectId, secondaryDatasetId, ctx.engine, 0);
-      if (!secondary) return null;
-      const rightSql = `SELECT * FROM ${secondary.tableSql}`;
-
-      const [leftColumns, rightColumns] = await Promise.all([
-        probeColumns(ctx.engine, leftSql),
-        probeColumns(ctx.engine, rightSql),
-      ]);
-
-      const sql = compileJoinSql({
-        leftSql,
-        rightSql,
-        keyPairs,
-        joinType: params.joinType ?? "inner",
-        leftColumns,
-        rightColumns,
-        columnConflictResolution: params.columnConflictResolution ?? "suffix_both",
-        manualRenames: joinManualRenames(params.manualRenames),
-      });
-      return sql ? { sql } : null;
-    }
-
-    if (step.transformId === "union") {
-      const params = step.params as {
-        columnAlignment?: ColumnAlignment;
-        schemaMismatchStrategy?: SchemaMismatchStrategy;
-        columnMappings?: Record<number, Record<string, string | null>>;
-      };
-      // A non-empty per-input column mapping needs a per-input SELECT ... AS rename/drop pass
-      // before the union — real, buildable, but a separate, larger addition than this pass's
-      // scope; refuse rather than silently ignore the mapping the user configured.
-      const hasMapping = Object.values(unionColumnMappings(params.columnMappings)).some((m) => Object.keys(m).length > 0);
-      if (hasMapping) return null;
-
-      const secondary = await loadDatasetSource(ctx.projectId, secondaryDatasetId, ctx.engine, 0);
-      if (!secondary) return null;
-      const rightSql = `SELECT * FROM ${secondary.tableSql}`;
-
-      const [leftColumns, rightColumns] = await Promise.all([
-        probeColumns(ctx.engine, leftSql),
-        probeColumns(ctx.engine, rightSql),
-      ]);
-
-      const sql = compileUnionSql({
-        inputSql: [leftSql, rightSql],
-        columnAlignment: params.columnAlignment ?? "by_name",
-        schemaMismatchStrategy: params.schemaMismatchStrategy ?? "fill_null",
-        inputColumns: [leftColumns, rightColumns],
-      });
-      return sql ? { sql } : null;
-    }
+    const secondary = await loadDatasetSource(ctx.projectId, secondaryDatasetId, ctx.engine, 0);
+    if (!secondary) return null;
+    const rightSql = `SELECT * FROM ${secondary.tableSql}`;
+    return step.transformId === "join" ? await foldJoin(step.params, leftSql, rightSql, ctx.engine) : await foldUnion(step.params, leftSql, rightSql, ctx.engine);
   } catch {
     return null; // a probe/registration failure just means "don't fold this step"
   }
-
-  return null;
 }
 
 /** compileSql.ts's compileSteps(), extended to actually fold past a join/union step instead of
- *  always stopping there — a strict superset for any pipeline: every single-input step folds
+ *  always stopping there, and to fold the steps that need the column types of the table (a Custom column) — a strict superset for any pipeline: every single-input step folds
  *  exactly as compileSteps() already does (via its own foldStep), and a join/union step now folds
  *  too whenever its secondary dataset is picked and its params fall inside the scope documented on
  *  foldMultiInputStep above, letting folding continue into whatever comes after it. Async only
@@ -279,7 +308,13 @@ export async function compileStepsWithMultiInput(
   for (const step of steps) {
     if (!step.enabled) continue;
     const isMultiInput = getTransform(step.transformId)?.multiInput === true;
-    const result = isMultiInput ? await foldMultiInputStep(step, sql, ctx) : foldStep(sql, step);
+    let result: FoldResult | null;
+    if (isMultiInput) result = await foldMultiInputStep(step, sql, ctx);
+    else {
+      // A step that needs the table's column types (a Custom column) asks the engine; every other step folds from its parameters alone.
+      const typed = await foldTypedStep(step, sql, ctx.engine);
+      result = typed !== undefined ? typed : foldStep(sql, step);
+    }
     if (!result) {
       blockedAtStepId = step.id;
       break;

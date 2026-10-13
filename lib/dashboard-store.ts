@@ -80,6 +80,9 @@ export interface DashboardDocument {
   parameters: DashboardParameter[];
   calculatedFields: CalculatedField[];
   fieldTypeOverrides: Record<string, "dimension" | "measure">;
+  /** One-time notices the person has dismissed ("d4": some numbers may have changed). A dashboard saved before a notice existed lacks it, so the notice shows once; a dashboard
+   *  made since starts with it. */
+  acknowledgedNotices?: string[];
 }
 
 const canUseStorage = () => typeof window !== "undefined";
