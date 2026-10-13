@@ -1,10 +1,10 @@
 # Deployment module plan
 
-**Status:** Decided, not started. Written on 7 October 2026. The decisions in [section 8](#8-decisions) were answered on 10 October 2026, in two rounds, and are folded into the text below. Nothing in this plan is built.
+**Status:** Phases 0 and 1 are built and tested (13 October 2026). Phase 2 onwards is not started. Written on 7 October 2026. The decisions in [section 8](#8-decisions) were answered on 10 October 2026, in two rounds, and are folded into the text below. The plan is kept as written, and each finished phase has a **Built** note at its head that says what was done, where it differs from the plan, and what was left.
 
-**Repository reviewed:** DLWAY Web Studio, `main` at `5422057` on 7 October. File and line references were checked again on 10 October at `ab513db`, and those that had moved are corrected.
+**Repository reviewed:** DLWAY Web Studio, `main` at `5422057` on 7 October. File and line references were checked again on 10 October at `ab513db`, and those that had moved are corrected. Phases 0 and 1 were built on 13 October against `781e8c8`.
 
-**How the findings were checked:** By reading the code. The dev server was not running, so none were reproduced in a browser. Phase 0 begins with a smoke script that reproduces them.
+**How the findings were checked:** By reading the code on 7 October. On 13 October the fixes for the first findings were run in a browser: [scripts/deploy-ui-smoke.mjs](scripts/deploy-ui-smoke.mjs) trains models in the Studio and exports their pages, and [scripts/deploy-bundle-smoke.mjs](scripts/deploy-bundle-smoke.mjs) opens built bundles from a plain static server and from disk. The findings themselves were not reproduced before they were fixed (see the Phase 0 note).
 
 **Objective:** Make Deployment the place where a trained model becomes something other people can use: a web page, a widget on the developer's own site, a Streamlit or Gradio app, or an API. The app is built from the model without configuration, checked, and published with one click.
 
@@ -42,8 +42,8 @@ DLWAY hosts none of these (decided 10 October). A published app lives in the per
 
 | Phase | Ships | Size |
 | --- | --- | --- |
-| 0 | Today's module made honest and working for binary and multi-output models | Small |
-| 1 | Signature, runtime, bundle format, records. No new screen | Large |
+| 0 | Today's module made honest and working for binary and multi-output models. **Built 13 Oct** | Small |
+| 1 | Signature, runtime, bundle format, records. No new screen. **Built 13 Oct** | Large |
 | 2 | Artboards first, then the new screen, the web app with inputs chosen by model type, download, widget, bundle trimming shown in the Projects storage manager | Large |
 | 3 | Sign in with Hugging Face. One-click publish to a static Space and GitHub Pages. Releases and rollback | Medium |
 | 4 | Streamlit, Gradio, FastAPI and notebook apps, running the model on Keras | Medium to large |
@@ -138,9 +138,9 @@ The old view stays in place until phase 2 replaces it in one step. The ten files
 | A TF.js model from the Model Builder, the Code editor, a pipeline or Fine-Tune | Yes, with the faults in section 2 | TF.js. ONNX Runtime too after phase 7 | 1 and 2 |
 | A Hugging Face Hub model that transformers.js can run | Partly | transformers.js | 6 |
 | An imported file: a TF.js `model.json` (Teachable Machine included), an ONNX file, a DLWAY model file | No | TF.js or ONNX Runtime | 7 |
-| A classical model (tree, forest, SVM and the rest) | No. There is no artifact | A small format of its own | 9 |
+| A classical model (tree, forest, SVM and the rest) | Not offered. Classical models are now saved as files of their own, and Deployment lists them with a note saying why they are not deployable here (`ClassicalModelsNote`) | A small format of its own | 9 |
 | A model trained on an attached kernel (`.keras`, `.joblib`) | No. The file stays on the kernel | Python targets only | 9 |
-| A Hub encoder with a DLWAY head | Built into the current Deployment view (12 October): `runInference` embeds the input through the encoder, then the head answers; the standalone page does the same | transformers.js with TF.js | Carry it into the new screen |
+| A Hub encoder with a DLWAY head | Built into the current Deployment view (12 October): `runInference` embeds the input through the encoder, then the head answers; the standalone page does the same | transformers.js with TF.js | Carried into the runtime (13 October) as an `encoded` input: the encoder runs first, from the pinned transformers.js. Unit-tested for its pooling, and not yet run in a browser |
 
 ### 4.4 The signature
 
@@ -184,7 +184,9 @@ type Output =
 
 `resolve()` returns the signature with a list of findings, each either blocking ("the output is unknown: say whether it is classes or a number") or a warning ("three columns were not numeric and were trained as 0: they are left out of the form"). Corrections are saved on the deployment and offered back to the model's asset, so the next deployment of that model starts correct.
 
-**Recording more at training time.** From phase 1, `dlway.saveModel` passes through what deployment needs and training already knows: the target column, the task and output activation, the image size and scaling, the columns that were not numeric, and the `prepFlow` and `tokenizer` fields that exist in the format and are never filled today. All are optional, so older models still load and the format version stays 1. The worker's hand-ported copy of the serialiser in [public/tfjs-worker.js](public/tfjs-worker.js) changes with [modelArtifact.ts](lib/ml/modelArtifact.ts).
+**Recording more at training time.** `dlway.saveModel` would pass through what deployment needs and training already knows: the target column, the task and output activation, the image size and scaling, the columns that were not numeric, and the `prepFlow` and `tokenizer` fields that exist in the format and are never filled today. All are optional, so older models still load and the format version stays 1. The worker's hand-ported copy of the serialiser in [public/tfjs-worker.js](public/tfjs-worker.js) changes with [modelArtifact.ts](lib/ml/modelArtifact.ts). **Not done in phase 1** (see its note): the signature gets what it needs from the saved topology, which says whether an output is one sigmoid unit, a softmax or a number, and from the model's asset. What remains to record is for phase 5.
+
+**As built (13 October)**, in [lib/deploy/signature/](lib/deploy/signature/). The types differ from the sketch in four ways. There is an `encoded` input kind for a head on a pretrained encoder. `prep` and an output's `inverse` are left out until phase 5. A `sigmoid` form is a multi-label output, as `softmax` and `logits` are. And a model's output form is read from its saved topology ([topology.ts](lib/deploy/signature/topology.ts)), which is how a binary model is told from a regression model: both are one unit. `resolveSignature()` returns the signature, the findings and whether any of them blocks a build.
 
 ### 4.5 The runtime
 
@@ -197,7 +199,7 @@ const result = await model.predict({ age: 42, plan: "pro" });
 ```
 
 - **Back ends:** TF.js first. ONNX Runtime Web in phase 7 (`onnxruntime-web` is already installed as a dependency of transformers.js). transformers.js for Hub models in phase 6.
-- **Steps:** validate the input against the signature, preprocess, predict in a Web Worker, decode each output. Decoding is `lib/ml/predictions.ts`, moved in.
+- **Steps:** validate the input against the signature, preprocess, predict in a Web Worker, decode each output. **As built:** the runtime has its own decoder, held to `lib/ml/predictions.ts` and `lib/ml/decodeOutputs.ts` by tests on the same rows, because the file that ships cannot import the app. It predicts on the main thread; the worker arrives with the preview frame in phase 2.
 - **Hardware:** WebGPU, then WebGL, then WASM, chosen at load with the choice reported.
 - **Libraries:** pinned versions from the CDN with integrity hashes by default. A "self-contained" option copies them into the bundle, for offline use and for hosts that block CDNs.
 - **Files:** it fetches files relative to itself by default. The Studio's preview hands it the same files from memory instead.
@@ -380,36 +382,42 @@ The header is not made wider than `self`, and the frame is not given same-origin
 
 ### 4.13 Code layout
 
+What is built (13 October) is marked ✓. The rest is the plan.
+
 ```
 lib/deploy/
-  signature/     types.ts, resolve.ts, findings.ts, lowerPrep.ts (phase 5)
-  runtime/       index.ts, backends/{tfjs,onnx,transformers}.ts, prep/{image,tabular,text,audio,program}.ts, decode.ts, worker.ts
-  app/           spec.ts, defaults.ts, shell/ (the web components), theme.css
-  bundle/        manifest.ts, build.ts, tests.ts, singleFile.ts
-  targets/       webApp.ts, widget.ts, module.ts, modelFiles.ts, streamlit.ts, gradio.ts, fastapi.ts, notebook.ts, python/dlway_runtime.py
-  publish/       huggingface.ts, huggingfaceAuth.ts, github.ts, projectFolder.ts
-  checks/        run.ts, evaluateBundle.ts
+  pins.ts ✓                the CDN libraries a page loads, pinned (TF.js with its integrity hash, transformers.js)
+  signature/     ✓ types.ts, topology.ts, resolve.ts      · lowerPrep.ts (phase 5)
+  runtime/       ✓ decode.ts, prep.ts, files.ts, model.ts, shell.ts, index.ts
+                   backends/{onnx,transformers}.ts, worker.ts (later)
+  app/           spec.ts, defaults.ts, shell/ (the web components), theme.css      (phase 2)
+  bundle/        ✓ manifest.ts, files.ts, modelFiles.ts, tests.ts, runtimeFiles.ts, build.ts, zip.ts
+  targets/       ✓ html.ts, webApp.ts, singleFile.ts, page.ts
+                   widget.ts, module.ts, modelFiles.ts (phase 2) · streamlit.ts, gradio.ts, fastapi.ts, notebook.ts, python/dlway_runtime.py (phase 4)
+  publish/       huggingface.ts, huggingfaceAuth.ts, github.ts, projectFolder.ts   (phase 3)
+  checks/        ✓ run.ts                                  · evaluateBundle.ts (phase 5)
   export/onnx/   writer.ts, layers/, parity.ts (phase 7)
-  records.ts, storage.ts (trimming, and what the Projects storage manager is given)
+  records.ts ✓, storage.ts ✓   (releases and trimming; the storage manager's provider and the size check before a build)
+lib/ml/decodeOutputs.ts ✓   the one decoder the playground and exported pages use
 lib/huggingface/token.ts           the existing token store, extended for sign-in: expiry, scopes, account
 app/oauth/callback/huggingface/    the page that finishes a Hugging Face sign-in
 app/.well-known/oauth-cimd/        the metadata document Hugging Face reads
 components/studio/deployment/   the screen, one file per section
-design/Deployment.dc.html          the artboards the screen is built from
-public/deploy-runtime/<version>/   built runtime, shell, preview page, vendored libraries
-scripts/build-deploy-runtime.mjs, scripts/deploy-ui-smoke.mjs
+design/Deployment.dc.html ✓        the artboards the screen is built from
+public/deploy-runtime/ ✓           the built runtime and latest.json, committed (see below)
+scripts/build-deploy-runtime.mjs ✓, scripts/deploy-ui-smoke.mjs ✓, scripts/deploy-bundle-smoke.mjs ✓
 ```
 
-The runtime imports nothing from React, Next or the rest of `lib/`. The build script needs a bundler listed in `devDependencies`: `rolldown` is in `node_modules` today only because Vite depends on it. The bundler and `@huggingface/hub` are added with the lock-only procedure this repository needs, because a plain `npm install` has damaged `node_modules` here before.
+The runtime imports only types from the rest of `lib/`. It is built by [scripts/build-deploy-runtime.mjs](scripts/build-deploy-runtime.mjs) with `esbuild`, which is now listed in `devDependencies` (it was added with `npm install --package-lock-only`, the procedure this repository needs because a plain `npm install` has damaged `node_modules` here before). **The build is committed**, like a lock file, so a fresh checkout works with no build step. Its folder is named by a hash of the runtime's *source*, not of esbuild's output, so a different esbuild minifying the same code does not change it. `npm run check:deploy-runtime` fails when the source has changed and nobody rebuilt, it runs before every `npm run build`, and a test runs it too. After changing anything in `lib/deploy/runtime/`, run `npm run build:deploy-runtime`. `@huggingface/hub` is added in phase 3 the same way.
 
 ### 4.14 Fit with the other plans
 
 [trust_and_gpu_plan.md](trust_and_gpu_plan.md) was written two days after this plan. The two agree, and four points connect them:
 
-- **Free, with no tiers.** There is no deployment limit to enforce. `modelsLimit` in [lib/plans.ts](lib/plans.ts) goes with that plan's pricing work.
-- **No account needed.** Building, checking and publishing use the person's own tokens from the browser, so the module works unchanged in that plan's local mode.
-- **Libraries from DLWAY's own origin.** The Studio's preview loads TF.js and the runtime from `public/deploy-runtime/`, never from a CDN. A published bundle is the person's own file set. It loads libraries from the CDN by default and can carry them instead, which is the option that plan asks exported pages to have.
-- **Network inventory.** Publishing sends a bundle's files to `huggingface.co` or `api.github.com`, into the person's own account. Signing in talks to `huggingface.co` as well. Each gets an entry in that plan's inventory when phase 3 is built.
+- **Free, with no tiers.** There is no deployment limit to enforce. `modelsLimit` in [lib/plans.ts](lib/plans.ts) is unread and nothing in this module uses it. The pricing page is switched off, and that plan leaves it alone.
+- **A DLWAY account, and the person's own tokens.** That plan keeps the account required to open the Studio (it dropped a signed-out mode on 10 October), and no downloadable or self-hostable build is planned. Neither changes this module: building, checking and publishing use the person's own Hugging Face or GitHub credentials from the browser, which are separate from their DLWAY sign-in, and nothing passes through DLWAY's server.
+- **Libraries from DLWAY's own origin.** The Studio's preview loads TF.js and the runtime from `public/deploy-runtime/`, never from a CDN. A published bundle is the person's own file set. It loads libraries from the CDN by default, with integrity hashes on the TF.js tag, and can carry them instead (phase 2).
+- **Network inventory.** Publishing sends a bundle's files to `huggingface.co` or `api.github.com`, into the person's own account. Signing in talks to `huggingface.co` as well. Each gets an entry in that plan's network inventory when phase 3 is built.
 
 **The Projects storage manager** is designed in [finetune_module_plan.md](finetune_module_plan.md) section 9 and was built on 12 October. [4.11](#411-records-and-storage) says what Deployment gives it and expects of it.
 
@@ -515,6 +523,16 @@ Each phase leaves the module working. Before any change to [proxy.ts](proxy.ts),
 
 The rebuild is confirmed, so the three rows marked "No" are work on a screen and an export that phase 2 deletes. They are small, and they stop the current module misleading people while phases 1 and 2 are built. Skip them only if those phases follow without a gap.
 
+**Built (13 October).** Every row is done, and the done-when holds: [scripts/deploy-ui-smoke.mjs](scripts/deploy-ui-smoke.mjs) trains a two-class model with one sigmoid output, a three-class model and a model with two outputs in the Explorer with no folder, opens Deployment, checks each, tries each in the playground, exports each page, and opens that page on a separate origin in Edge. Each page loaded TF.js under its integrity hash and gave the answer the Studio had given, with the same class names.
+
+- **The decoder** is `lib/ml/decodeOutputs.ts`, built on `lib/ml/predictions.ts`. The exported page cannot import it, so the page carries a copy (`decodeScores`) and `__tests__/lib/ml/exportedPages.test.ts` runs the two on seven kinds of row.
+- **The check** judges with `judgeSmokeOutput` and `judgeSmokeHeads`. A model with several outputs is judged output by output, and one whose record lists a different number of outputs than it returns fails by saying so.
+- **The page** builds its form with DOM calls, and the Hub page moved from the view into `lib/ml/standaloneExport.ts` so it can be tested: its model id is escaped, in markup and in script. Both pages' library versions are pinned in one file, `lib/deploy/pins.ts`, and a test holds them to the installed packages.
+- **Beyond the plan:** the TF.js tag of a trained model's page now carries an integrity hash (the file the CDN serves is byte-identical to the installed package's, which a test checks), and a model with several outputs no longer needs an output kind chosen for it before it can be checked.
+- **The four Hub tasks** that need more than one input (zero-shot text and image classification, question answering, object detection) are listed in the task menu, not selectable, with the reason beside each.
+- **Differs from the plan:** the plan said the smoke script would fail first. It was written after the fixes, so it has only ever passed. The binary case is pinned by a unit test that would have failed against the old check, but I did not run it against the old code. The findings themselves were never reproduced in a browser.
+- **Left as it was, on purpose:** the old playground still turns a blank field into 0, and the old page still guesses a picture's size. Both are replaced by the runtime, which asks for a value and reads the size from the signature.
+
 ### Phase 1: foundations
 
 No new screen. The old playground is re-pointed at the runtime to prove it.
@@ -531,6 +549,33 @@ No new screen. The old playground is re-pointed at the runtime to prove it.
 
 Phases 0 and 1 need no new screen, so Claude draws the artboards for phase 2 while they are built and shows them to you before phase 2's screen work starts.
 
+**Built (13 October).** All of it except the three items under "Differs from the plan". 123 new tests (`__tests__/deploy/`, `__tests__/lib/ml/`), and the full suite passes apart from one test of someone else's unfinished McNemar transform.
+
+- **Signature** ([lib/deploy/signature/](lib/deploy/signature/)): types, a reader for the saved topology's outputs, and `resolveSignature()`. Tested on real topologies that TF.js saved, for a binary model, a softmax, a softmax that is its own layer, a regression, a model with two outputs, pictures, text, an encoder head, audio, and each missing fact.
+- **Runtime** ([lib/deploy/runtime/](lib/deploy/runtime/)): decoding, preprocessing by the signature (a blank field is an error, never 0), loading a bundle from an address or from memory, the bundle's own test cases, and the basic web app a bundle shows. It builds to one 15 KB script.
+- **Bundle** ([lib/deploy/bundle/](lib/deploy/bundle/)): the model as standard TF.js files (`tf.loadLayersModel("model/model.json")` loads it with no DLWAY code, which a test does), `dlway.json`, sample inputs with the answers the Studio got (made from the signature, never from training rows), the runtime, the page, a README, and a zip. The same model builds the same bytes every time. Single-file pages are in `lib/deploy/targets/singleFile.ts`.
+- **Checks** ([lib/deploy/checks/run.ts](lib/deploy/checks/run.ts)): the signature is known, the bundle loads in the runtime that ships, every output is the right form, the sample inputs reproduce. Broken bundles (bad JSON, wrong-size weights, NaN weights, altered expected answers) each fail the right check and skip the ones that cannot run.
+- **Records and storage** ([lib/deploy/records.ts](lib/deploy/records.ts), [lib/deploy/storage.ts](lib/deploy/storage.ts)): a deployment per model, releases kept in the blob store with one reference per file, automatic trimming, a provider that lists releases in the Projects storage manager (one item per release, the runtime every bundle carries counted once, deleted through `dropRelease`), and the size check before a build with what could be deleted to make room. This was planned for phase 2. It is done now because the manager had been built.
+- **The pipeline step** now builds its page through all of this: [lib/deploy/targets/page.ts](lib/deploy/targets/page.ts), `buildSingleFilePage()`. The package's manifest records which bundle the page came from.
+- **In a real browser** ([scripts/deploy-bundle-smoke.mjs](scripts/deploy-bundle-smoke.mjs)): two bundles (a model with one sigmoid output, a model with two outputs) served from a plain static file server, and their single-file pages opened from disk. TF.js loaded under its integrity hash on WebGL, all four sample inputs passed against what the CPU had answered, and the form gave the CPU's answer. This is what the done-when asked for.
+- **Artboards** ([design/Deployment.dc.html](design/Deployment.dc.html)): 13 boards in both themes. One proposal, with option A (five sections as tabs beside a fixed preview) and option B (one page, preview docked) for the main view. The brief was 4.12.
+
+**Differs from the plan:**
+
+- **No worker.** The runtime predicts on the main thread. Moving it into a worker belongs with the sandboxed preview frame in phase 2, which has to solve loading scripts inside that frame anyway.
+- **The old playground was not re-pointed at the runtime.** Phase 2 deletes it. What proves "what is tested is what ships" is the runtime reading a bundle, in tests and in a browser, and the pipeline step building its page through it.
+- **Recording more at training time was not done** (see 4.4): it would have changed the generated code's exact text, which five tests pin, to record a fact the model's asset already holds. The signature does not need it. Preprocessing and the tokenizer wait for phase 5.
+- **The existing package adapter tests did not pass unedited, and could not.** A page built through the runtime is proven to load its model, and those tests used made-up models (`topology: { marker: "x" }`) that nothing can load. Their behaviours are unchanged. The edits were: real untrained models in the fixtures (`__tests__/helpers/realModel.ts`), a test-setup shim that serves `/deploy-runtime/` from `public/` as the dev server does, and four assertions about the old page's internals (`tf.loadLayersModel`, `formatHead(ARTIFACT.heads[h]`, `2 outputs (species, width)`) replaced by assertions about the new page.
+- **The check engine is not yet what the pipeline step uses.** The step keeps its worker-based smoke check, whose tests pin how it works. The Deployment screen is the engine's first user (phase 2), and the two judge outputs the same way for every model either can read.
+
+**Not exercised in a browser, only in tests:** a picture model, a text model, and a head on an encoder through the runtime; the camera. The browser runs covered a table model with one output and one with two.
+
+**Found on the way, for later:**
+
+- A model with a made-up topology can no longer be packaged. That is the intent, and the message says why and how to package the model file alone.
+- The jsdom test environment is a second JavaScript realm, so TF.js (which tests arrays with `instanceof`) fails on arrays that jsdom's `JSON.parse` makes. The tests that run a page in jsdom give the page Node's `JSON`, `Array` and typed arrays. A browser has one realm.
+- A write tool turned the escape ` ` inside a regular expression into the character itself. The two places that need those characters build them from code points.
+
 ### Phase 2: the screen and the web app
 
 - **Before the screen: the artboards.** `design/Deployment.dc.html`, drawn by Claude during phases 0 and 1 from the brief in [4.12](#412-the-screen) and shown to you. The screen is built from them, with the chosen option for the main view. The spike and the web app shell below do not wait for them.
@@ -539,7 +584,7 @@ Phases 0 and 1 need no new screen, so Claude draws the artboards for phase 2 whi
 - The web app builder from [4.9](#49-the-web-app-builder), with the starting page per model type.
 - Targets: web app, single file, widget, JavaScript module, model files. Download as a zip.
 - The measured checks and the model card.
-- Storage, from [4.11](#411-records-and-storage): the automatic trimming, the size check before a build, and the adapter that lists Deployment's bundles in the Projects storage manager. The manager has been read and packages are listed in it already (4.11); what is left is the bundles' own provider, the trimming and the check.
+- Storage, from [4.11](#411-records-and-storage): **built in phase 1** (the trimming, the size check before a build, and the provider that lists Deployment's bundles in the Projects storage manager). What is left for this phase is to call them: trim after each build, refuse a build that would not fit, show each deployment's one line of storage with its link, and add a test in the screen's smoke that a deployment's bundles appear in the manager.
 - Camera and microphone: the header change in [next.config.ts](next.config.ts) and the capture hand-over from the Studio page to the preview.
 - "Deploy" on the Model Builder's kept-model strip, the Fine-Tune result and a pipeline run opens a ready deployment. The old view, its nine replaced companions and the old export's test file are deleted.
 
@@ -549,7 +594,7 @@ Phases 0 and 1 need no new screen, so Claude draws the artboards for phase 2 whi
 
 - **First task, a spike on sign-in**, run on a preview deployment with `@huggingface/hub`'s own helpers. It tries the metadata-document route, then the registered-app route. It also finds out what `contribute-repos` really allows on a static Space: creating it, updating it and deleting it.
 - **Sign in with Hugging Face**, as set out in [4.8](#48-destinations): the popup, the callback page, the redirect fallback, the token store extended with expiry, scopes and account, the expired state, and "Use a token instead". The Data Hub's import wizard gets the same control.
-- **The callback page is kept out of analytics.** PostHog starts on every page today ([instrumentation-client.ts](instrumentation-client.ts)) and by default would record the callback's address, sign-in code included. The page also removes the code from its address as soon as it has read it.
+- **The callback page and analytics.** The Studio's own analytics ([lib/analytics/](lib/analytics/), on every page through `AnalyticsProvider`) records module names, click labels, timings and error messages, not addresses, so the sign-in code in the callback's address is not sent. The page still removes the code from its address as soon as it has read it, shows an error that never contains it, and is checked for this: a test loads it with a code in its address and asserts that nothing the analytics client sends contains the code.
 - Hugging Face publishing: create or update a static Space, publish a model repository. With a pasted token, check that it can write and name the missing permission when it cannot.
 - GitHub: create or update a repository through the REST API with the token already in Settings, and switch Pages on. The screen lists the three permissions a fine-grained token needs.
 - Project folder: write the bundle to `deploy/<name>/`.
@@ -609,13 +654,22 @@ This phase can move ahead of phase 4 if tabular web apps matter more than Python
 
 - A pipeline step, `deploy.publish`, that publishes a deployment's newest bundle to its destination after a quality gate approves. A scheduled retrain can then update a published app unattended, while the tab is open and a pasted Hugging Face token is saved. A sign-in token expires within hours, so with only that the step stops and asks for one click to sign in again.
 - Copilot tools to create, inspect and publish a deployment. Command-palette actions.
-- Docs and tutorial rewritten to match what was built. Pricing text belongs to [trust_and_gpu_plan.md](trust_and_gpu_plan.md).
+- Docs and tutorial rewritten to match what was built. (The docs and README were corrected to what exists in phase 0, and are rewritten again as each phase lands.) The pricing page is switched off and no plan touches it.
 
 ### Phase 9: after launch
 
 Each is its own piece of work, to be planned when reached: visitor feedback and its import into the Data Hub; monitoring and drift from prediction logs; explanations; password-encrypted weights; a serialisation format for classical models; deploying models trained on a kernel, which needs binary file transfer from the kernel first.
 
 ## 7. Verification
+
+**What runs today (13 October):**
+
+- `npx vitest run __tests__/deploy` and the deployment tests in `__tests__/lib/ml/`: signature, runtime parity, bundles, checks, records, storage, exported pages.
+- `node scripts/deploy-ui-smoke.mjs`: the Studio's Deployment screen, in a browser, with a dev server (`RESEARCH_TEST_URL=http://localhost:3005/studio/projects`). It needs the network for TF.js.
+- `DLWAY_BUNDLE_FIXTURE=.research-validation/bundle-fixture npx vitest run __tests__/deploy/fixture.test.ts`, then `node scripts/deploy-bundle-smoke.mjs`: bundles from a plain static server and from disk, in a browser. No Studio and no login.
+- `npm run check:deploy-runtime`: whether the committed runtime matches its source.
+
+**Planned for the rest:**
 
 - **Unit:** the resolver's findings for each kind of model and each missing fact. Decoding for softmax, single sigmoid, several heads and regression. Bundle builds are deterministic and hash the same twice. Each generator's output for each model type, as snapshots. The prep program against `PipelineRunner.transform` on the same rows. The ONNX writer's bytes for small fixed models.
 - **Browser smoke:** `scripts/deploy-ui-smoke.mjs`: train, deploy, predict in the preview, download, serve the zip from a throwaway static server, open it, and compare predictions and test cases. Run in Chromium and Firefox; a published site must not depend on Chromium-only APIs.
@@ -643,7 +697,7 @@ All seven were answered on 10 October 2026. A second round the same day settled 
 
 **What the plan now needs from outside itself:**
 
-- **The Projects storage manager, before phase 2's storage work.** Built (12 October). [4.11](#411-records-and-storage) lists what Deployment gives it and expects of it; packages are listed in it already (4.11); the provider for bundles and releases waits for them.
+- **The Projects storage manager, before phase 2's storage work.** Built (12 October), and Deployment's provider for bundles and releases is written (13 October, [lib/deploy/storage.ts](lib/deploy/storage.ts)). Nothing is needed from outside any more for storage.
 - **One registration on Hugging Face, before sign-in can be tested on this machine.** A public OAuth app, created by you in Hugging Face's settings without a secret, with `http://localhost/oauth/callback/huggingface` among its redirect addresses. Its client id is not a secret. If the metadata-document route works in phase 3's spike, production needs nothing more. If it does not, the same app also gets the production address.
 
 **Still open, and not blocking:**
@@ -665,6 +719,9 @@ All seven were answered on 10 October 2026. A second round the same day settled 
 - **The camera preview is not the published path.** In the Studio a photo is captured by the Studio page and handed to the preview. A published site opens the camera itself. The model's input is the same, the widget around it is not, so the live camera widget is checked on a served bundle with a fake camera in the smoke script.
 - **Nothing hosted means nothing DLWAY can take down or count.** A published site stays up until the person removes it, from the Studio or on the host. DLWAY sees none of its traffic.
 - **Storage belongs to the browser.** Clearing site data removes the project's models and bundles. Published apps are unaffected, and the project folder destination is the copy that survives.
+- **The runtime is a committed build.** Every change to `lib/deploy/runtime/` needs `npm run build:deploy-runtime`, or a published bundle carries old code. `npm run build` and a test both refuse a stale one. Bundles already published keep the runtime they were built with, and that runtime reads format 1 of `dlway.json`: a future format has to keep reading format 1, or a bundle's own runtime has to stay beside it.
+- **TF.js runs on the main thread when a bundle is built in the Studio, or in a pipeline step.** The model is loaded once, to get the answers the sample inputs are expected to give, and disposed. For a small model that takes milliseconds; for a model of hundreds of megabytes it holds that much GPU memory for a moment. Phase 2's size check should refuse models above a limit it measures, and the worker (4.5) is the longer answer.
+- **A bundle is only as checked as the browser that built it.** The sample inputs' expected answers come from the TF.js backend of the browser that built the bundle. A different backend rounds differently, so the comparison has a tolerance (`abs 0.001 + rel 0.001`), which held between a CPU and WebGL here for small models and is untested for large ones.
 - **Other people's services.** Hugging Face's plan rules for Spaces, GitHub's API and Streamlit's deploy page can change. Each destination is one file in `lib/deploy/publish/`, and the facts in 4.8 carry the date they were checked.
 - **Sign-in rests on two things not yet run.** The metadata-document route is documented by Hugging Face and untested with the library here. What `contribute-repos` allows on a Space, deleting in particular, is taken from its one-line description. Phase 3's spike settles both. The registered app and the pasted token are the fallbacks.
 - **A sign-in reaches only what it created.** A Space published with a pasted token cannot be updated through sign-in. A Space published from one copy of DLWAY is expected not to be reachable from a copy at another address, because each address is a different app to Hugging Face. Each destination records which connection published it, and the screen says so when they do not match.

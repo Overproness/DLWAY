@@ -86,6 +86,25 @@ export const DATA_HUB_TRANSFORMS: readonly DataHubSurfaceEntry[] = [
   { transformId: "percent-of-total", group: "column", label: "Percent of total", order: 20 },
   { transformId: "remove-errors", group: "row", label: "Remove errors", order: 8 },
   { transformId: "replace-errors", group: "reduce", label: "Replace errors", order: 9 },
+
+  // statistics and generated rows (Excel's Analysis ToolPak, KNIME's Statistics nodes, Alteryx's Generate Rows)
+  { transformId: "describe-statistics", group: "reduce", label: "Describe", order: 10 },
+  { transformId: "correlation-matrix", group: "reduce", label: "Correlation", order: 11 },
+  { transformId: "statistical-test", group: "reduce", label: "Statistical test", order: 12 },
+  { transformId: "regression-analysis", group: "reduce", label: "Regression", order: 13 },
+  { transformId: "forecast-series", group: "reduce", label: "Forecast", order: 14 },
+  { transformId: "adjust-p-values", group: "reduce", label: "Correct p-values", order: 15 },
+  { transformId: "bootstrap-interval", group: "reduce", label: "Bootstrap", order: 16 },
+  { transformId: "sample-size-calculator", group: "reduce", label: "Sample size", order: 17 },
+  { transformId: "goal-seek", group: "reduce", label: "Goal seek", order: 18 },
+  { transformId: "what-if-table", group: "reduce", label: "What-if table", order: 19 },
+  { transformId: "linear-solver", group: "reduce", label: "Solver", order: 20 },
+  { transformId: "generate-sequence", group: "row", label: "Generate sequence", order: 9 },
+  { transformId: "expand-rows", group: "row", label: "Expand rows", order: 10 },
+
+  // the tables a data model is built from
+  { transformId: "generate-date-table", group: "row", label: "Date table", order: 11 },
+  { transformId: "flatten-hierarchy", group: "combine", label: "Flatten hierarchy", order: 8 },
 ];
 
 export const DATA_HUB_TRANSFORM_IDS: ReadonlySet<string> = new Set(

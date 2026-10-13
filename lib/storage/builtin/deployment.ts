@@ -3,8 +3,8 @@
 // the model they were built from, whether their check passed) and says what a delete leaves alone, which is the rule Deployment's own plan
 // states: a package that was downloaded or published depends on nothing here. It claims the assets it lists, so nothing is counted twice.
 //
-// Deployment's bundles and releases (deployment_module_plan.md, 4.11) do not exist yet. When they do, they register a provider of their own
-// (lib/deploy/storage.ts) beside this one; the manager needs no change.
+// Deployment's bundles and releases (deployment_module_plan.md, 4.11) have a provider of their own (lib/deploy/storage.ts) beside this one;
+// the manager needed no change for it.
 
 import { describePackage, isPipelinePackageAsset, type PackageTarget, type PipelinePackage } from "@/lib/ml/deploymentPackages";
 import { getProjectAssets, removeAsset } from "@/lib/project-store";

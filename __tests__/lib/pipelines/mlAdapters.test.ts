@@ -691,7 +691,7 @@ describe("multi-output models: train, evaluate and predict one output at a time"
     // The page is the deployment module's web app, and its signature lists both outputs, each read by its own task.
     expect(page).toContain("DLWAY.mountApp");
     expect(manifest.page).toMatchObject({ kind: "dlway-web-app" });
-    const bundle = JSON.parse(JSON.parse(page.match(/var files = (\{.*\});\nvar binary/s)![1])["dlway.json"]);
+    const bundle = JSON.parse(JSON.parse(page.match(/var files = (\{[\s\S]*?\});\nvar binary/)![1])["dlway.json"]);
     expect(bundle.signature.outputs.map((o: { kind: string; name: string }) => [o.name, o.kind])).toEqual([["species", "classes"], ["width", "number"]]);
   });
 

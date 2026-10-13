@@ -5,9 +5,12 @@
 // The inputs are made from what the signature knows (each field's starting value, its range, random values inside it),
 // never from the training data's rows: a bundle is public, and a row of someone's data is not ours to publish.
 
-import type { ModelSignature, SignatureInput } from "../signature/types";
+import type { ModelSignature, SignatureField, SignatureInput } from "../signature/types";
 import type { BundleTestCase, BundleTestFile } from "./manifest";
 import type { LoadedModel } from "../runtime/model";
+
+/** A test case before the model has answered it. (`Omit` alone does not distribute over a union.) */
+type Sample = BundleTestCase extends infer T ? (T extends unknown ? Omit<T, "expected"> : never) : never;
 
 /** How far a copy's answer may be from the expected one: `abs + rel × |expected|`. A GPU may round differently from a CPU. */
 export const TEST_TOLERANCE = { abs: 1e-3, rel: 1e-3 } as const;
@@ -46,13 +49,13 @@ export function zeroShape(input: SignatureInput): number[] {
 
 /** Inputs for a signature, before the model has answered. A table model gets its starting row, the two ends of every range and
  *  some random rows inside it; a text model gets two sentences; every kind of model gets zeros. */
-export function sampleInputs(signature: ModelSignature, seed: number): Omit<BundleTestCase, "expected">[] {
+export function sampleInputs(signature: ModelSignature, seed: number): Sample[] {
   const input = signature.input;
-  const cases: Omit<BundleTestCase, "expected">[] = [];
+  const cases: Sample[] = [];
   if (input.kind === "tabular") {
     const random = mulberry32(seed);
-    const middle = (f: (typeof input.fields)[number]) => (typeof f.default === "number" ? f.default : f.min !== undefined && f.max !== undefined ? (f.min + f.max) / 2 : 0);
-    const row = (pick: (f: (typeof input.fields)[number]) => number) => Object.fromEntries(input.fields.map((f) => [f.name, rounded(pick(f))]));
+    const middle = (f: SignatureField) => (typeof f.default === "number" ? f.default : f.min !== undefined && f.max !== undefined ? (f.min + f.max) / 2 : 0);
+    const row = (pick: (f: SignatureField) => number) => Object.fromEntries(input.fields.map((f) => [f.name, rounded(pick(f))]));
     cases.push({ kind: "values", label: "the starting values", values: row(middle) });
     if (input.fields.some((f) => f.min !== undefined && f.max !== undefined)) {
       cases.push({ kind: "values", label: "the low end of each range", values: row((f) => f.min ?? middle(f)) });

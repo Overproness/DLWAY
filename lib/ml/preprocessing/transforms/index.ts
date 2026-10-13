@@ -27,6 +27,10 @@ export * from "./row/sortRows";
 
 export * from "./aggregate/aggregateGroupBy";
 
+export * from "./analysis/analysisTools";
+export * from "./structural/generateRows";
+export * from "./structural/modelTools";
+
 export * from "./derive/deriveColumn";
 
 export * from "./code/customCode";

@@ -37,7 +37,7 @@ export const RIBBON_LAYOUT: readonly RibbonTabLayout[] = [
       { caption: "Text", transformIds: ["trim-whitespace", "normalize-case", "format-column", "split-column", "merge-columns"] },
       { caption: "Values", transformIds: ["standardize-values", "find-replace", "regex-extract", "cast-type", "fill-forward-backward", "replace-errors"] },
       { caption: "Numbers", transformIds: ["round-numbers", "column-math"] },
-      { caption: "Reshape", transformIds: ["pivot", "melt", "transpose", "promote-header", "demote-header"] },
+      { caption: "Reshape", transformIds: ["pivot", "melt", "transpose", "flatten-hierarchy", "promote-header", "demote-header"] },
       { caption: "Column names", transformIds: ["sanitize-column-names", "rename-column"] },
     ],
   },
@@ -50,6 +50,17 @@ export const RIBBON_LAYOUT: readonly RibbonTabLayout[] = [
       { caption: "Dates", transformIds: ["extract-date-parts", "date-difference"] },
       { caption: "Calculate", transformIds: ["rank-column", "running-total", "percent-of-total"] },
       { caption: "Group numbers", transformIds: ["bin"] },
+    ],
+  },
+  {
+    id: "analyze",
+    label: "Analyze",
+    groups: [
+      { caption: "Describe", transformIds: ["describe-statistics", "correlation-matrix", "count-rows"] },
+      { caption: "Test", transformIds: ["statistical-test", "adjust-p-values", "bootstrap-interval", "sample-size-calculator"] },
+      { caption: "Model", transformIds: ["regression-analysis", "forecast-series"] },
+      { caption: "What-if", transformIds: ["goal-seek", "what-if-table", "linear-solver"] },
+      { caption: "Make rows", transformIds: ["generate-sequence", "generate-date-table", "expand-rows"] },
     ],
   },
   {

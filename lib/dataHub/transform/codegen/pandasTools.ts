@@ -1254,9 +1254,151 @@ def _dh_filter_dates(series, mode, low, high, branches, keep_blank=False):
             written = "%04d-%02d-%02d" % (moment.year, moment.month, moment.day)
             hits.append(any(written.startswith(b) for b in branches))
     return pd.Series(hits, index=series.index, dtype=bool)`,
+  analysis: String.raw`def _dh_numeric_columns(df, columns):
+    """The columns asked for, or every column that holds numbers."""
+    if columns:
+        return list(columns)
+    return [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c]) and not pd.api.types.is_bool_dtype(df[c])]
+
+
+def _dh_describe_statistics(df, columns, confidence, layout):
+    """The descriptive statistics of number columns, as Excel's Descriptive Statistics tool gives them (sample forms: standard deviation, variance, skewness, kurtosis)."""
+    from scipy import stats as _st
+    names = [
+        "Count", "Missing", "Mean", "Standard error", "Median", "Mode", "Standard deviation", "Sample variance", "Kurtosis", "Skewness", "Range", "Minimum",
+        "First quartile", "Third quartile", "Maximum", "Sum", "Confidence level (%.1f%%)" % (confidence * 100),
+    ]
+    results = {}
+    for name in _dh_numeric_columns(df, columns):
+        x = pd.to_numeric(df[name], errors="coerce")
+        v = x.dropna()
+        n = len(v)
+        counts = v.value_counts(sort=False)
+        mode = next((value for value in v if counts[value] > 1 and counts[value] == counts.max()), None)
+        results[name] = [
+            n, len(x) - n, v.mean() if n else None, v.sem() if n > 1 else None, v.median() if n else None, mode,
+            v.std() if n > 1 else None, v.var() if n > 1 else None, v.kurt() if n > 3 else None, v.skew() if n > 2 else None,
+            v.max() - v.min() if n else None, v.min() if n else None, v.quantile(0.25) if n else None, v.quantile(0.75) if n else None,
+            v.max() if n else None, v.sum() if n else None,
+            _st.t.ppf(1 - (1 - confidence) / 2, n - 1) * v.std() / math.sqrt(n) if n > 1 else None,
+        ]
+    if layout == "columns-down":
+        out = pd.DataFrame(results, index=names).T
+        out.insert(0, "column", out.index)
+        return out.reset_index(drop=True)
+    out = pd.DataFrame(results, index=names)
+    out.insert(0, "statistic", out.index)
+    return out.reset_index(drop=True)
+
+
+def _dh_correlation_matrix(df, columns, method, layout):
+    """The correlation of every pair of number columns (rows where both have a number), as a matrix or as pairs with p-values."""
+    from scipy import stats as _st
+    names = _dh_numeric_columns(df, columns)
+    data = df[names].apply(pd.to_numeric, errors="coerce")
+    if layout == "pairs":
+        rows = []
+        for i, a in enumerate(names):
+            for b in names[i + 1:]:
+                both = data[[a, b]].dropna()
+                n = len(both)
+                if n < 3:
+                    rows.append([a, b, None, None, n])
+                    continue
+                test = {"pearson": _st.pearsonr, "spearman": _st.spearmanr, "kendall": _st.kendalltau}[method]
+                result = test(both[a], both[b])
+                rows.append([a, b, float(result[0]), float(result[1]), n])
+        return pd.DataFrame(rows, columns=["column_a", "column_b", "correlation", "p_value", "rows_used"])
+    matrix = data.corr(method=method, min_periods=3)
+    matrix.insert(0, "column", matrix.index)
+    return matrix.reset_index(drop=True)
+
+
+def _dh_generate_sequence(kind, name, start, stop, step, start_date, end_date, unit):
+    """A column of numbers or dates, replacing the table."""
+    if kind == "numbers":
+        values = []
+        i = 0
+        while (start + i * step <= stop + 1e-12) if step > 0 else (start + i * step >= stop - 1e-12):
+            values.append(round(start + i * step, 12))
+            i += 1
+        return pd.DataFrame({name: values})
+    first = pd.Timestamp(start_date)
+    last = pd.Timestamp(end_date)
+    offsets = {"day": pd.DateOffset(days=1), "week": pd.DateOffset(weeks=1), "month": pd.DateOffset(months=1), "quarter": pd.DateOffset(months=3), "year": pd.DateOffset(years=1)}
+    values = []
+    k = 0
+    while True:
+        moment = first + (offsets[unit] * k if unit in ("day", "week") else pd.DateOffset(months={"month": 1, "quarter": 3, "year": 12}[unit] * k))
+        if moment > last:
+            break
+        values.append(moment.strftime("%Y-%m-%d"))
+        k += 1
+    return pd.DataFrame({name: values})
+
+
+def _dh_flatten_hierarchy(df, id_column, parent_column, label_column, separator, prefix):
+    """A parent-child table as its levels: the path from the top, the depth, and Level1 … LevelN."""
+    def key(v):
+        return "" if pd.isna(v) else str(v).strip()
+    ids = [key(v) for v in df[id_column]]
+    parents = [key(v) for v in df[parent_column]]
+    row_of = {}
+    for i, v in enumerate(ids):
+        if v != "" and v not in row_of:
+            row_of[v] = i
+    labels = df[label_column] if label_column else df[id_column]
+    chains = []
+    for i in range(len(df)):
+        chain = [i]
+        seen = {i}
+        at = i
+        while parents[at] != "":
+            nxt = row_of.get(parents[at])
+            if nxt is None:
+                break
+            if nxt in seen:
+                raise ValueError(f"The hierarchy loops: {ids[i]} is its own ancestor.")
+            seen.add(nxt)
+            chain.insert(0, nxt)
+            at = nxt
+        chains.append(chain)
+    out = df.copy()
+    out["path"] = [separator.join(ids[r] for r in c) for c in chains]
+    out["depth"] = [len(c) for c in chains]
+    for level in range(1, max([len(c) for c in chains] + [0]) + 1):
+        out[f"{prefix}{level}"] = [labels.iloc[c[level - 1]] if len(c) >= level else None for c in chains]
+    children = set(p for p in parents if p != "")
+    out["is_leaf"] = [v not in children for v in ids]
+    return out
+
+
+def _dh_expand_rows(df, mode, count_column, start_column, end_column, unit, new_column):
+    """One row turned into several: repeated by a count, or one row for each day, week or month between two dates."""
+    if mode == "count":
+        counts = pd.to_numeric(df[count_column], errors="coerce").fillna(0).clip(lower=0).astype(int)
+        out = df.loc[df.index.repeat(counts)].copy()
+        out[new_column or "copy"] = out.groupby(level=0).cumcount() + 1
+        return out.reset_index(drop=True)
+    rows = []
+    for index, row in df.iterrows():
+        first = pd.to_datetime(row[start_column], errors="coerce")
+        last = pd.to_datetime(row[end_column], errors="coerce")
+        if pd.isna(first) or pd.isna(last):
+            continue
+        k = 0
+        while True:
+            moment = first + (pd.DateOffset(days=k) if unit == "day" else pd.DateOffset(weeks=k) if unit == "week" else pd.DateOffset(months=k))
+            if moment > last:
+                break
+            copy = row.copy()
+            copy[new_column or "date"] = moment.strftime("%Y-%m-%d")
+            rows.append(copy)
+            k += 1
+    return pd.DataFrame(rows).reset_index(drop=True) if rows else df.iloc[0:0].assign(**{new_column or "date": []})`,
 };
 
-export const TOOL_GROUP_ORDER = ["rows", "columns", "fill", "shape", "values", "derive", "text", "structure", "checks", "combine", "bin", "dates", "filters", "edits", "errors"];
+export const TOOL_GROUP_ORDER = ["rows", "columns", "fill", "shape", "values", "derive", "text", "structure", "checks", "combine", "bin", "dates", "filters", "edits", "errors", "analysis"];
 
 /** A value as a Python literal. */
 const pyValue = (v: unknown): string => (v === null || v === undefined ? "None" : typeof v === "boolean" ? pyBool(v) : typeof v === "number" ? pyNum(v) : py(String(v)));
@@ -1608,4 +1750,29 @@ const ERRORS: Record<string, ToolEmitter> = {
   },
 };
 
-Object.assign(TOOL_EMITTERS, SECOND_BATCH, WHEN, ERRORS);
+// ---- statistics and generated rows -------------------------------------------------------------------------------------------------------------------
+const ANALYSIS: Record<string, ToolEmitter> = {
+  "describe-statistics": (step) => {
+    const p = step.params as Record<string, unknown>;
+    return call([`df = _dh_describe_statistics(df, ${pyList(names(p.columns))}, ${pyNum(numberOf(p.confidence, 0.95))}, ${py(text(p.layout, "statistics-down"))})`], ["analysis"]);
+  },
+  "correlation-matrix": (step) => {
+    const p = step.params as Record<string, unknown>;
+    return call([`df = _dh_correlation_matrix(df, ${pyList(names(p.columns))}, ${py(text(p.method, "pearson"))}, ${py(text(p.layout, "matrix"))})`], ["analysis"]);
+  },
+  "generate-sequence": (step) => {
+    const p = step.params as Record<string, unknown>;
+    const args = [py(text(p.kind, "numbers")), py(text(p.columnName, "value") || "value"), pyNum(numberOf(p.start, 1)), pyNum(numberOf(p.stop, 10)), pyNum(numberOf(p.step, 1)), py(text(p.startDate)), py(text(p.endDate)), py(text(p.unit, "day"))];
+    return call([`df = _dh_generate_sequence(${args.join(", ")})`], ["analysis"]);
+  },
+  "flatten-hierarchy": (step) => {
+    const p = step.params as Record<string, unknown>;
+    return call([`df = _dh_flatten_hierarchy(df, ${py(first(p.idColumn))}, ${py(first(p.parentColumn))}, ${py(first(p.labelColumn))}, ${py(text(p.separator, "|") || "|")}, ${py(text(p.levelPrefix, "Level") || "Level")})`], ["analysis"]);
+  },
+  "expand-rows": (step) => {
+    const p = step.params as Record<string, unknown>;
+    return call([`df = _dh_expand_rows(df, ${py(text(p.mode, "count"))}, ${py(first(p.countColumn))}, ${py(first(p.startColumn))}, ${py(first(p.endColumn))}, ${py(text(p.unit, "day"))}, ${py(text(p.newColumn))})`], ["analysis"]);
+  },
+};
+
+Object.assign(TOOL_EMITTERS, SECOND_BATCH, WHEN, ERRORS, ANALYSIS);

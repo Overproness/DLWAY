@@ -20,9 +20,9 @@ describe("transform surface split", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it("is exactly 50 transforms: the 30 first tools, the 18 wrangling tools added after them, and Remove errors and Replace errors", () => {
-    expect(DATA_HUB_TRANSFORMS).toHaveLength(50);
-    expect(DATA_HUB_TRANSFORM_IDS.size).toBe(50);
+  it("is exactly 63 transforms: the 30 first tools, the 18 wrangling tools added after them, Remove errors and Replace errors, and the 13 statistics, what-if, solver and row-making tools, and the date table and hierarchy tools of a data model", () => {
+    expect(DATA_HUB_TRANSFORMS).toHaveLength(65);
+    expect(DATA_HUB_TRANSFORM_IDS.size).toBe(65);
   });
 
   it("getTransformsForSurface('dataHub') returns exactly the allowlist", () => {
@@ -64,7 +64,7 @@ describe("transform surface split", () => {
     expect(Object.keys(ribbon).sort()).toEqual(["column", "combine", "quality", "reduce", "row"].sort());
 
     const total = Object.values(ribbon).reduce((n, list) => n + list.length, 0);
-    expect(total).toBe(50);
+    expect(total).toBe(65);
 
     expect(ribbon.column.map((t) => t.id)).toEqual([
       "rename-column", "cast-type", "column-select", "reorder-columns", "split-column",
@@ -73,9 +73,9 @@ describe("transform surface split", () => {
       "conditional-column", "index-column", "duplicate-column", "extract-date-parts", "date-difference", "rank-column", "running-total", "percent-of-total",
     ]);
     expect(ribbon.row.map((t) => t.id)).toEqual([
-      "filter-rows", "sort-rows", "deduplicate-rows", "drop-missing-rows", "drop-empty-records", "keep-rows", "keep-duplicates", "reverse-rows", "remove-errors",
+      "filter-rows", "sort-rows", "deduplicate-rows", "drop-missing-rows", "drop-empty-records", "keep-rows", "keep-duplicates", "reverse-rows", "remove-errors", "generate-sequence", "expand-rows", "generate-date-table",
     ]);
-    expect(ribbon.combine.map((t) => t.id)).toEqual(["join", "union", "promote-header", "melt", "pivot", "transpose", "demote-header"]);
+    expect(ribbon.combine.map((t) => t.id)).toEqual(["join", "union", "promote-header", "melt", "pivot", "transpose", "demote-header", "flatten-hierarchy"]);
     expect(ribbon.quality.map((t) => t.id)).toEqual(["assert-not-null", "assert-range", "assert-unique"]);
   });
 
