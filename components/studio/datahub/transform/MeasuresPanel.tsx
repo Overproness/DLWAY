@@ -40,6 +40,8 @@ export function MeasuresPanel({ datasetId, columns, rows }: { datasetId: string;
 
   const check = editing ? checkMeasure(editing.name, editing.expression, columns, list, editing.id) : null;
   const columnTypes = useMemo(() => columns.map((name) => ({ name, type: "dimension" as const })), [columns]);
+  // Every other measure can be named in this one's formula, like a column: [Total Customers].
+  const otherMeasures = useMemo(() => list.filter((m) => m.id !== editing?.id), [list, editing?.id]);
 
   const save = async () => {
     if (!editing || !check?.ok) return;
@@ -67,19 +69,19 @@ export function MeasuresPanel({ datasetId, columns, rows }: { datasetId: string;
         const missing = missingFor(m, columns, everyName);
         return (
           <div key={m.id} className="rounded-md border border-border px-2 py-1.5" aria-label={`Measure ${m.name}`}>
-            <div className="flex items-center gap-1.5">
-              <button type="button" className="min-w-0 flex-1 truncate text-left text-[11.5px] font-semibold hover:text-primary" onClick={() => setEditing({ id: m.id, name: m.name, expression: m.expression, format: m.format })} title="Edit">
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              <button type="button" className="min-w-0 flex-1 basis-24 break-words text-left text-[11.5px] font-semibold hover:text-primary" onClick={() => setEditing({ id: m.id, name: m.name, expression: m.expression, format: m.format })} title="Edit">
                 {m.name}
               </button>
-              {missing.length === 0 && <span className="font-mono text-[11.5px] tabular-nums text-primary">{shown(valueOf(m.expression), m.format)}</span>}
+              {missing.length === 0 && <span className="max-w-full break-all font-mono text-[11.5px] tabular-nums text-primary">{shown(valueOf(m.expression), m.format)}</span>}
               <button type="button" aria-label={`Remove ${m.name}`} className="text-muted-foreground hover:text-hub-danger" onClick={() => void setMeasures(datasetId, list.filter((x) => x.id !== m.id))}>
                 <X className="h-3 w-3" />
               </button>
             </div>
-            <div className="truncate font-mono text-[10px] text-muted-foreground" title={m.expression}>
+            <div className="break-words font-mono text-[10px] text-muted-foreground [overflow-wrap:anywhere]" title={m.expression}>
               {m.expression}
             </div>
-            {missing.length > 0 && <div className="text-[10.5px] text-hub-danger">Broken: this dataset has no {missing.map((n) => `[${n}]`).join(", ")}.</div>}
+            {missing.length > 0 && <div className="break-words text-[10.5px] text-hub-danger">Broken: this dataset has no {missing.map((n) => `[${n}]`).join(", ")}.</div>}
           </div>
         );
       })}
@@ -87,13 +89,13 @@ export function MeasuresPanel({ datasetId, columns, rows }: { datasetId: string;
       {editing ? (
         <div className="flex flex-col gap-1.5 rounded-md border border-primary/40 p-2">
           <input className={smallInput} placeholder="Measure name" value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} aria-label="Measure name" />
-          <FormulaEditor value={editing.expression} onChange={(expression) => setEditing({ ...editing, expression })} columns={columnTypes} sampleRows={rows.slice(0, 3)} placeholder={'DIVIDE(COUNTIF([Churn] = "Yes"), COUNTROWS())'} rows={3} />
+          <FormulaEditor value={editing.expression} onChange={(expression) => setEditing({ ...editing, expression })} columns={columnTypes} measures={otherMeasures} sampleRows={rows.slice(0, 3)} placeholder={'DIVIDE(COUNTIF([Churn] = "Yes"), COUNTROWS())'} rows={3} />
           <div className="flex flex-col gap-1">
             <span className="text-[10px] uppercase tracking-wide text-muted-foreground">Number format</span>
             <ValueFormatEditor value={editing.format} onChange={(format) => setEditing({ ...editing, format })} />
           </div>
-          {check && !check.ok ? <span className="text-[10.5px] text-hub-warn">{check.message}</span> : check?.ok ? <span className="text-[10.5px] text-muted-foreground">On the preview rows: <span className="font-mono text-foreground">{shown(valueOf(editing.expression))}</span></span> : null}
-          <div className="flex gap-1.5">
+          {check && !check.ok ? <span className="break-words text-[10.5px] text-hub-warn">{check.message}</span> : check?.ok ? <span className="break-words text-[10.5px] text-muted-foreground">On the preview rows: <span className="font-mono text-foreground">{shown(valueOf(editing.expression))}</span></span> : null}
+          <div className="flex flex-wrap gap-1.5">
             <HubButton variant="solid" size="sm" disabled={!check?.ok} onClick={() => void save()}>
               Save measure
             </HubButton>
@@ -103,11 +105,11 @@ export function MeasuresPanel({ datasetId, columns, rows }: { datasetId: string;
           </div>
         </div>
       ) : (
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <HubButton variant="outline" size="sm" onClick={() => setEditing({ name: "", expression: "" })}>
             + Measure
           </HubButton>
-          <select className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background px-1.5 text-[11px]" value={quick} onChange={(e) => startQuick(e.target.value)} aria-label="Start from a quick measure">
+          <select className="h-7 min-w-[8rem] flex-1 rounded-md border border-border bg-background px-1.5 text-[11px]" value={quick} onChange={(e) => startQuick(e.target.value)} aria-label="Start from a quick measure">
             <option value="">Quick measure…</option>
             {QUICK_MEASURES.map((q) => (
               <option key={q.id} value={q.id}>

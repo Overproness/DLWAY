@@ -49,7 +49,8 @@ export function CalculatedFieldEditor({
   const [quickPick, setQuickPick] = useState("");
   const [quickFields, setQuickFields] = useState<string[]>([]);
 
-  const fieldColumns = useMemo(() => availableFields.map((f) => ({ name: f.name, type: f.type })), [availableFields]);
+  // A measure (saved on the dataset or made here) is named in a formula like a column, so the editor suggests it and lists it as a measure.
+  const fieldColumns = useMemo(() => availableFields.map((f) => ({ name: f.name, type: f.type, kind: f.formulaMeasure ? ("measure" as const) : ("column" as const) })), [availableFields]);
   const validation = expression.trim() ? inferResultType(expression, sampleRows) : null;
   // A formula built from whole-column functions is a measure: worked out for each bar, slice or card. One that reads each row is a column.
   const measureNames = useMemo(() => new Set(availableFields.filter((f) => f.formulaMeasure).map((f) => f.name)), [availableFields]);
@@ -103,7 +104,7 @@ export function CalculatedFieldEditor({
     >
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       <PopoverContent
-        className="w-80 p-3 space-y-2.5"
+        className="w-80 max-h-[var(--radix-popover-content-available-height)] overflow-y-auto p-3 space-y-2.5"
         align="start"
         // The Formulas window opens from inside this popover. Clicking in it is not "outside".
         onInteractOutside={(e) => {

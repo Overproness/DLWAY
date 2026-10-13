@@ -69,7 +69,7 @@ export function ValueFormatEditor({ value, onChange }: ValueFormatEditorProps) {
 
       {value && kind !== "auto" && (
         <>
-          <div className="grid grid-cols-2 gap-1.5">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(6.5rem,1fr))] gap-1.5">
             <label className="text-[10px] text-muted-foreground">
               Decimals
               <Input
@@ -103,7 +103,7 @@ export function ValueFormatEditor({ value, onChange }: ValueFormatEditorProps) {
           </div>
 
           {kind === "currency" && (
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(6.5rem,1fr))] gap-1.5">
               <label className="text-[10px] text-muted-foreground">
                 Symbol
                 <Input
@@ -152,7 +152,7 @@ export function ValueFormatEditor({ value, onChange }: ValueFormatEditorProps) {
             </label>
           )}
 
-          <div className="grid grid-cols-2 gap-1.5">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(6.5rem,1fr))] gap-1.5">
             <label className="text-[10px] text-muted-foreground">
               Before
               <Input className="mt-0.5 h-7 text-xs" aria-label="Text before the number" value={value.prefix ?? ""} onChange={(e) => set({ prefix: e.target.value || undefined })} />
@@ -163,7 +163,7 @@ export function ValueFormatEditor({ value, onChange }: ValueFormatEditorProps) {
             </label>
           </div>
 
-          <div className="rounded border border-studio-border px-2 py-1 text-[10px] text-muted-foreground" aria-live="polite">
+          <div className="break-words rounded border border-studio-border px-2 py-1 text-[10px] text-muted-foreground" aria-live="polite">
             Example: <span className="font-medium text-foreground">{example(value)}</span>
           </div>
         </>
