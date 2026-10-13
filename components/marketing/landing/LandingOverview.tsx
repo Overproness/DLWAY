@@ -59,7 +59,7 @@ export function LandingOverview() {
             </h2>
             <div className="mt-6 space-y-4 text-[17px] leading-relaxed text-muted-foreground">
               <p>
-                <strong className="font-semibold text-foreground">DLWAY</strong> (written DLWΛY, short for &ldquo;Deep Learning, Your Way&rdquo;) is a
+                <strong className="font-semibold text-foreground">DLWAY</strong> (short for &ldquo;Deep Learning, Your Way&rdquo;) is a
                 machine learning workspace that runs entirely in your browser. Load a dataset, clean it, design a neural network, train it on
                 your own GPU, chart the results and export the model, without leaving the tab and without installing anything.
               </p>

@@ -7,6 +7,8 @@ export const metadata = pageMetadata({
   description:
     "Create a DLWAY account and start building machine learning projects in your browser. Nothing to install.",
   path: "/signup",
+  // A sign-up form has nothing for a search to find, and thin pages in the index count against the rest of the site.
+  noindex: true,
 });
 
 export default function SignupLayout({ children }: { children: ReactNode }) {
