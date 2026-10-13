@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { Logo } from "@/components/brand/Logo";
-import type { LucideIcon } from "lucide-react";
-// import { Github, Twitter, Linkedin } from "lucide-react"; // for the profile links below, once they exist
+import { SocialLinks } from "@/components/layout/SocialLinks";
 import { timeAgo } from "@/lib/timeAgo";
 import version from "@/public/version.json";
 
@@ -26,14 +25,6 @@ const footerLinks = {
   ],
 };
 
-const socialLinks: { label: string; href: string; icon: LucideIcon }[] = [
-  // These pointed at the front pages of the three sites, not at DLWAY's own profiles. Add the real
-  // profile addresses back here (and in lib/seo.ts as sameAs) once they exist.
-  // { label: "GitHub", href: "https://github.com", icon: Github },
-  // { label: "Twitter", href: "https://twitter.com", icon: Twitter },
-  // { label: "LinkedIn", href: "https://linkedin.com", icon: Linkedin },
-];
-
 export function Footer() {
   return (
     <footer className="border-t border-border bg-background">
@@ -57,20 +48,9 @@ export function Footer() {
                 Last updated: {timeAgo(version.buildTime)}
               </span>
             </div>
-            <div className="flex items-center gap-1">
-              {socialLinks.map((s) => (
-                <a
-                  key={s.label}
-                  href={s.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label={`DLWAY on ${s.label}`}
-                  className="h-9 w-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-                >
-                  <s.icon className="h-4 w-4" />
-                </a>
-              ))}
-            </div>
+            <SocialLinks
+              linkClassName="h-9 w-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+            />
           </div>
 
           {Object.entries(footerLinks).map(([category, links]) => (

@@ -5,7 +5,6 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { useReducedMotion } from "framer-motion";
 import { ArrowDown, ArrowRight } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { Wordmark } from "@/components/brand/Logo";
 import { SnapScroller } from "./snapScroll";
 import { chapterPresentation, followStage } from "./sceneMotion";
 import type { ForwardPassScene } from "./forwardPassScene";
@@ -60,7 +59,7 @@ const CHAPTERS: Chapter[] = [
     content: (
       <>
         <p className="mb-6 inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/10 px-3.5 py-1.5 text-[13px] font-medium text-primary">
-          <span className="landing-brand h-1.5 w-1.5 rounded-full" /> Introducing <Wordmark />
+          <span className="landing-brand h-1.5 w-1.5 rounded-full" /> Introducing DLWAY
         </p>
         <h1 className="mb-[22px] font-display text-[length:clamp(42px,min(6.2vw,9vh),78px)] font-bold leading-[1.04] tracking-[-0.022em]">
           Deep learning,
@@ -188,7 +187,12 @@ const CHAPTERS: Chapter[] = [
   },
 ];
 
-export function ForwardPassLanding() {
+/**
+ * `crawler` is set by the page when the visitor is a crawler (lib/crawlers.ts). It gets the same plain
+ * stacked page that reduced motion gets, and nothing else: the scene is never imported (so three.js is
+ * never downloaded), no WebGL context is made, and neither the scroll driver nor the frame loop starts.
+ */
+export function ForwardPassLanding({ crawler = false }: { crawler?: boolean }) {
   const reduceMotion = useReducedMotion();
   const sceneHostRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
@@ -203,7 +207,7 @@ export function ForwardPassLanding() {
     const outro = outroRef.current;
     const rail = railRef.current;
     const progressBar = progressRef.current;
-    if (!host || !main || !outro || !rail || !progressBar) return;
+    if (!main || !outro || !rail || !progressBar) return;
 
     const reduce = reduceMotion === true;
     const sections = Array.from(main.querySelectorAll<HTMLElement>("[data-chapter]"));
@@ -220,6 +224,13 @@ export function ForwardPassLanding() {
       if (readout.acc) readout.acc.textContent = r.acc;
       readout.spark?.setAttribute("stroke-dashoffset", r.dashOffset);
     };
+
+    if (crawler) {
+      // Nothing will ever advance the readout, so show a finished run, as reduced motion does.
+      writeReadout(1);
+      return;
+    }
+    if (!host) return;
 
     const scroller = reduce
       ? null
@@ -405,12 +416,13 @@ export function ForwardPassLanding() {
       }
       cue?.style.removeProperty("opacity");
     };
-  }, [reduceMotion]);
+  }, [reduceMotion, crawler]);
 
   return (
-    <div className="landing-root relative">
+    <div className="landing-root relative" data-crawler={crawler ? "" : undefined}>
       <div className="landing-backdrop fixed inset-0" aria-hidden="true" />
-      <div ref={sceneHostRef} className="fixed inset-0" aria-hidden="true" />
+      {/* The scene's canvas goes in here. A crawler has no scene, so it has no host either. */}
+      {!crawler && <div ref={sceneHostRef} className="fixed inset-0" aria-hidden="true" />}
       <div className="landing-atmosphere pointer-events-none fixed inset-0 z-[1]" aria-hidden="true" />
 
       <div className="fixed inset-x-0 top-0 z-[60] h-0.5 bg-foreground/[0.07]" aria-hidden="true">
@@ -422,7 +434,7 @@ export function ForwardPassLanding() {
         ref={railRef}
         aria-hidden="true"
         data-visible="false"
-        className="group/rail fixed right-[26px] top-1/2 z-[45] hidden -translate-y-1/2 flex-col gap-1 opacity-0 transition-opacity duration-400 data-[visible=true]:opacity-100 data-[visible=false]:pointer-events-none min-[1080px]:flex motion-reduce:!hidden"
+        className="group/rail fixed right-[26px] top-1/2 z-[45] hidden -translate-y-1/2 flex-col gap-1 opacity-0 transition-opacity duration-400 data-[visible=true]:opacity-100 data-[visible=false]:pointer-events-none min-[1080px]:flex motion-reduce:!hidden crawler:!hidden"
       >
         {CHAPTERS.map((chapter, i) => (
           <button
@@ -449,21 +461,21 @@ export function ForwardPassLanding() {
             id={chapter.id}
             data-chapter
             aria-label={chapter.label}
-            className="relative h-svh motion-reduce:h-auto motion-reduce:py-[12vh]"
+            className="relative h-svh motion-reduce:h-auto crawler:h-auto motion-reduce:py-[12vh] crawler:py-[12vh]"
           >
-            <div className="pointer-events-none fixed inset-0 pt-16 motion-reduce:static motion-reduce:pt-0">
+            <div className="pointer-events-none fixed inset-0 pt-16 motion-reduce:static crawler:static motion-reduce:pt-0 crawler:pt-0">
               {/* Beside the scene on landscape screens. On phones and portrait tablets the copy sits
                   low and the scene frames each subject above it (sceneFraming.ts). */}
               <div
                 className={cn(
-                  "container relative mx-auto flex h-full px-6 pb-[12vh] md:landscape:pb-0 motion-reduce:h-auto motion-reduce:items-start motion-reduce:pb-0",
-                  chapter.side === "right" && "md:landscape:justify-end motion-reduce:justify-start",
+                  "container relative mx-auto flex h-full px-6 pb-[12vh] md:landscape:pb-0 motion-reduce:h-auto crawler:h-auto motion-reduce:items-start crawler:items-start motion-reduce:pb-0 crawler:pb-0",
+                  chapter.side === "right" && "md:landscape:justify-end motion-reduce:justify-start crawler:justify-start",
                 )}
               >
                 <div
                   data-block
                   className={cn(
-                    "landing-copy pointer-events-auto max-w-[33rem] will-change-[opacity,transform] motion-reduce:!visible motion-reduce:!transform-none motion-reduce:!opacity-100",
+                    "landing-copy pointer-events-auto max-w-[33rem] will-change-[opacity,transform] motion-reduce:!visible crawler:!visible motion-reduce:!transform-none crawler:!transform-none motion-reduce:!opacity-100 crawler:!opacity-100",
                     // Low on the screen, or centred beside the scene. Auto margins rather than
                     // align-items: copy taller than a short screen then starts below the header
                     // and runs off the bottom, instead of disappearing under the header.
@@ -481,7 +493,7 @@ export function ForwardPassLanding() {
                   <div
                     data-cue
                     aria-hidden="true"
-                    className="absolute bottom-[6vh] left-6 flex items-center gap-3 text-[11.5px] uppercase tracking-[0.14em] text-muted-foreground motion-reduce:hidden"
+                    className="absolute bottom-[6vh] left-6 flex items-center gap-3 text-[11.5px] uppercase tracking-[0.14em] text-muted-foreground motion-reduce:hidden crawler:hidden"
                   >
                     <span>Scroll to enter</span>
                     <i className="block h-px w-11 bg-[linear-gradient(90deg,hsl(var(--muted-foreground)),transparent)] animate-[landing-cue_2s_ease-in-out_infinite]" />
