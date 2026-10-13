@@ -1,5 +1,5 @@
 import { ImageResponse } from "next/og";
-import { SITE_NAME_PLAIN, SOCIAL_IMAGE } from "@/lib/site";
+import { SITE_NAME, SOCIAL_IMAGE } from "@/lib/site";
 
 // The card shown when a link to the site is shared. One image for every public page.
 // Every public page names this image in its own metadata (pageMetadata in lib/seo.ts).
@@ -39,7 +39,7 @@ export default function OpenGraphImage() {
             <path d="M8.5 11L12.25 21L16 13.5L19.75 21L23.5 11" stroke="white" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
           {/* Latin letters only: the card's font is not guaranteed to carry a Greek lambda. */}
-          <div style={{ fontSize: 40, fontWeight: 700, letterSpacing: 5 }}>{SITE_NAME_PLAIN}</div>
+          <div style={{ fontSize: 40, fontWeight: 700, letterSpacing: 5 }}>{SITE_NAME}</div>
         </div>
 
         <div style={{ display: "flex", flexDirection: "column" }}>

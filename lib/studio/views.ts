@@ -3,7 +3,7 @@
 // with the History API instead of being navigated to: the address bar, a reload and back/forward
 // all follow the view without the workspace being rebuilt.
 
-import { SITE_NAME_PLAIN } from "@/lib/site";
+import { SITE_NAME } from "@/lib/site";
 
 export type StudioView =
   | "projects"
@@ -67,7 +67,7 @@ export function studioTitle(view: StudioView): string {
 
 /** The full tab title. The same string the route's metadata produces, so a switch made in the page and a fresh load agree. */
 export function studioDocumentTitle(view: StudioView): string {
-  return `${studioTitle(view)} | ${SITE_NAME_PLAIN}`;
+  return `${studioTitle(view)} | ${SITE_NAME}`;
 }
 
 /** Tools that belong to a module and are only offered in the sidebar while that module is open. */
