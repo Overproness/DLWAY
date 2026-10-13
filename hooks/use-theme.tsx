@@ -15,16 +15,21 @@ function getSystemTheme(): "light" | "dark" {
   return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
+const THEME_KEY = "dlway-theme";
+// Where the preference was saved before: under the pre-rebrand name, and under the name spelled with a
+// Greek lambda (written as an escape, so the source holds only one spelling of the name).
+const LEGACY_THEME_KEYS = ["DLW\u039BY-theme", "ai-studio-theme"];
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<Theme>(() => {
     if (typeof window === "undefined") return "system";
-    // Migrate preference saved under the pre-rebrand key
-    const legacy = localStorage.getItem("ai-studio-theme");
-    if (legacy && !localStorage.getItem("DLWΛY-theme")) {
-      localStorage.setItem("DLWΛY-theme", legacy);
-      localStorage.removeItem("ai-studio-theme");
+    // Carry a preference saved under an older key over to the current one
+    for (const key of LEGACY_THEME_KEYS) {
+      const legacy = localStorage.getItem(key);
+      if (legacy && !localStorage.getItem(THEME_KEY)) localStorage.setItem(THEME_KEY, legacy);
+      localStorage.removeItem(key);
     }
-    return (localStorage.getItem("DLWΛY-theme") as Theme) || "system";
+    return (localStorage.getItem(THEME_KEY) as Theme) || "system";
   });
 
   const resolvedTheme = theme === "system" ? getSystemTheme() : theme;
@@ -33,7 +38,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     const root = document.documentElement;
     root.classList.remove("light", "dark");
     root.classList.add(resolvedTheme);
-    localStorage.setItem("DLWΛY-theme", theme);
+    localStorage.setItem(THEME_KEY, theme);
   }, [theme, resolvedTheme]);
 
   useEffect(() => {

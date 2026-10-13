@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+/* `crawler:` styles the landing page for a crawler, which is served `data-crawler` and a page that never
+   draws the 3D scene. It is used next to `motion-reduce:`, with the same classes: a crawler gets the plain,
+   stacked page that a visitor who asks for reduced motion gets. */
+@custom-variant crawler (&:where([data-crawler], [data-crawler] *));
+
 /* The page's colour scheme follows the app's theme (the `.dark`/`.light` class hooks/use-theme sets),
    not just the operating system's. Embedded documents — the dashboard's chart frames — must declare
    the same scheme to stay transparent; a frame whose scheme differs from its parent's is painted
@@ -14,8 +19,20 @@
   color-scheme: dark;
 }
 
+/* The logo comes as two files (components/brand/Logo.tsx): dark artwork for a light page, white artwork
+   for a dark one. The `.dark` class decides, as it does for the rest of the page. */
+.brand-logo-for-dark {
+  display: none;
+}
+.dark .brand-logo-for-light {
+  display: none;
+}
+.dark .brand-logo-for-dark {
+  display: block;
+}
+
 /* ------------------------------------------------------------------
-   DLWΛY Design Tokens
+   DLWAY Design Tokens
    Brand: iris violet primary, orchid accent, near-black neutrals.
    ------------------------------------------------------------------ */
 

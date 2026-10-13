@@ -7,6 +7,8 @@ export const metadata = pageMetadata({
   description:
     "Sign in to DLWAY Studio, the machine learning workspace that runs in your browser.",
   path: "/login",
+  // A sign-in form has nothing for a search to find, and thin pages in the index count against the rest of the site.
+  noindex: true,
 });
 
 export default function LoginLayout({ children }: { children: ReactNode }) {
