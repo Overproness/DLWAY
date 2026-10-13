@@ -420,6 +420,11 @@ const AGG_FUNCTIONS: Record<string, string | null> = {
   min: "min",
   max: "max",
   median: "median",
+  count_all: "size",
+  var: "var", // ddof=1 (sample), as the step's own variance
+  product: "prod",
+  skewness: "skew", // pandas' skew and kurt are the bias-corrected ones, as Excel's SKEW and KURT and the step's own
+  kurtosis: "kurt",
   std_dev: "std", // ddof=1 (sample) by default, matching aggregateGroupBy.ts's own convention
   first: "first", // pandas' GroupBy.first() already skips NaN, matching the SQL FILTER (WHERE ... IS NOT NULL)
   last: "last",
@@ -429,8 +434,20 @@ function emitAggregateGroupBy(step: PipelineStep): PandasStepResult | null {
   const params = step.params as { groupByColumns?: string[]; aggregations?: Aggregation[]; keepAllRows?: boolean };
   const groupBy = params.groupByColumns ?? [];
   const aggregations = params.aggregations ?? [];
-  if (groupBy.length === 0 || aggregations.length === 0) return null;
+  if (aggregations.length === 0) return null;
   if (aggregations.some((a) => !(a.function in AGG_FUNCTIONS) || !a.column || !a.outputName)) return null;
+
+  // no group-by column: one row for the whole table
+  if (groupBy.length === 0) {
+    if (params.keepAllRows) return null;
+    const items = aggregations.map((a) => {
+      const column = `df[${pyStr(a.column)}]`;
+      // a group of fewer than 2 values has a standard deviation of 0 in the step, where pandas gives NaN
+      const value = a.function === "std_dev" ? `(${column}.std() if ${column}.count() >= 2 else 0.0)` : `${column}.agg(${pyStr(AGG_FUNCTIONS[a.function]!)})`;
+      return `${pyStr(a.outputName)}: [${value}]`;
+    });
+    return { lines: [`df = pd.DataFrame({${items.join(", ")}})`] };
+  }
 
   if (params.keepAllRows) {
     // Every row stays: each gets its group's result. All results are worked out from the table as it is, then a column named like one of them is replaced (and goes last).

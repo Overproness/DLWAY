@@ -4,9 +4,10 @@
 
 import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from "vitest";
 import { installLocalStorageShim, uninstallLocalStorageShim } from "../../helpers/localStorageShim";
 import { installOpfsShim, uninstallOpfsShim } from "../../helpers/opfsShim";
+import { realModelParts } from "../../helpers/realModel";
 import type { ModelArtifactFile } from "../../../lib/ml/modelArtifact";
 import type { TfjsWorkerLike } from "../../../lib/runtime/tfjsClient";
 import type { ArtifactReference, ExecuteContext } from "../../../lib/pipelines/types";
@@ -55,13 +56,21 @@ async function freshEnv() {
 }
 type Env = Awaited<ReturnType<typeof freshEnv>>;
 
-const classifier: ModelArtifactFile = {
-  formatVersion: 1, kind: "model", modelName: "flower-net", savedAt: "2026-01-01T00:00:00.000Z", framework: "tfjs",
-  modality: { input: "tabular", output: "classification" }, inputShape: [2],
-  featureNames: ["sepal_length", "sepal_width"], classNames: ["setosa", "versicolor", "virginica"], topology: { m: 1 }, weightSpecs: [], weightDataBase64: "",
+// The package's page is proven to load its model, so these are real (untrained) models, not made-up topologies. What each answers is
+// still faked, by the worker, as before.
+const shared = {
+  formatVersion: 1 as const, kind: "model" as const, modelName: "flower-net", savedAt: "2026-01-01T00:00:00.000Z", framework: "tfjs" as const,
+  modality: { input: "tabular", output: "classification" } as ModelArtifactFile["modality"], inputShape: [2],
+  featureNames: ["sepal_length", "sepal_width"] as string[] | undefined, classNames: ["setosa", "versicolor", "virginica"],
 };
-const imageModel: ModelArtifactFile = { ...classifier, modelName: "pixel-net", modality: { input: "image", output: "classification" }, inputShape: [8, 8, 1], featureNames: undefined };
-const textModel: ModelArtifactFile = { ...classifier, modelName: "word-net", modality: { input: "text", output: "classification" }, inputShape: [16], featureNames: undefined };
+let classifier: ModelArtifactFile;
+let imageModel: ModelArtifactFile;
+let textModel: ModelArtifactFile;
+beforeAll(async () => {
+  classifier = { ...shared, ...(await realModelParts({ kind: "tabular", inputs: 2, classes: 3 })) };
+  imageModel = { ...shared, ...(await realModelParts({ kind: "image", height: 8, width: 8, channels: 1, classes: 3 })), modelName: "pixel-net", modality: { input: "image", output: "classification" }, inputShape: [8, 8, 1], featureNames: undefined };
+  textModel = { ...shared, ...(await realModelParts({ kind: "text", length: 16, classes: 3 })), modelName: "word-net", modality: { input: "text", output: "classification" }, inputShape: [16], featureNames: undefined };
+});
 
 async function registerModel(env: Env, artifact: ModelArtifactFile): Promise<{ ref: ArtifactReference; assetId: string }> {
   const registered = await env.browserModels.registerBrowserModel("proj-1", artifact, { metadata: { targetColumn: "species" } });
@@ -109,7 +118,11 @@ describe("deploy.buildPackage", () => {
 
     // Every stored file reads back with the bytes it was hashed from.
     const html = await (await env.packages.readPackageFile("proj-1", pkg.files[0]))!.text();
-    expect(html).toContain("tf.loadLayersModel");
+    // The page is the deployment module's web app: its runtime, with the model (standard TF.js files) and its signature inside.
+    expect(html).toContain("DLWAY.mountApp");
+    expect(html).toContain('"model/model.json"');
+    expect(html).toContain("sepal_length");
+    expect(html).toContain("setosa");
     const manifest = JSON.parse(await (await env.packages.readPackageFile("proj-1", pkg.files[2]))!.text());
     expect(manifest.kind).toBe("dlway-deployment-package");
     expect(manifest.readiness).toBe("ready-to-use");

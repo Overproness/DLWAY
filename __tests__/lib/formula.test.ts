@@ -26,7 +26,7 @@ describe("catalog", () => {
   });
 
   it("every example passes the formula check against a table with those columns", () => {
-    const cols = ["price", "sales", "score", "name", "country", "email", "city", "code", "phone", "first", "last", "notes", "sku", "file", "discount", "mobile", "home", "income", "change", "hours", "age", "area", "side", "rate", "profit", "cap", "quantity", "churn", "total", "tag", "state", "plan", "rating", "signup", "signup_text", "year", "month", "cancelled", "invoice", "ordered_at", "order"];
+    const cols = ["price", "sales", "score", "name", "country", "email", "city", "code", "phone", "first", "last", "notes", "sku", "file", "discount", "mobile", "home", "income", "change", "hours", "age", "area", "side", "rate", "profit", "cap", "quantity", "churn", "total", "tag", "state", "plan", "rating", "signup", "signup_text", "year", "month", "cancelled", "invoice", "ordered_at", "order", "a", "b", "birth", "cash", "comment", "cost", "created", "date", "end", "epoch", "expected", "express", "flag", "growth", "id", "lat", "m", "month_no", "n", "numerals", "observed", "order_date", "path", "price_text", "qty", "refund", "serial", "ship_date", "ship_mode", "speed", "standard", "start", "status", "text", "ts", "unit_price", "x", "y"];
     for (const fn of FORMULA_FUNCTIONS) expect(validateFormula(fn.example, cols), fn.example).toEqual([]);
   });
 
@@ -195,7 +195,9 @@ describe("validateFormula", () => {
   it("allows MIN and MAX both ways but wants one column for SUM", () => {
     expect(validateFormula("MIN([price], [quantity])", cols)).toEqual([]);
     expect(validateFormula("MIN([price])", cols)).toEqual([]);
-    expect(validateFormula("SUM([price] * 2)", cols)[0].message).toMatch(/one column/);
+    // an expression over columns is summarised row by row, as in Excel (SUM(price * quantity)); one that reads no column is not a column
+    expect(validateFormula("SUM([price] * 2)", cols)).toEqual([]);
+    expect(validateFormula("SUM(2 * 3)", cols)[0].message).toMatch(/one column/);
     expect(validateFormula("SUM([price], [quantity])", cols)[0].message).toMatch(/one column/);
   });
 

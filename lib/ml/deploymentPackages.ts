@@ -40,6 +40,8 @@ export interface PackageManifest {
   files: Omit<PackageFileEntry, "role">[];
   gate?: { approved: true; summary: string };
   smokeCheck: SmokeCheckResult;
+  /** For a package with a browser demo: the deployment bundle the page was made from (lib/deploy/), by its hash. */
+  page?: { kind: "dlway-web-app"; bundleHash: string; runtimeVersion: string; sampleInputs: number };
 }
 
 export const PACKAGE_NOTE = "A generated package, ready to use. It is not a running endpoint, host or open the files yourself.";

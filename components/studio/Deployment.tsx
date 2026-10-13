@@ -19,7 +19,6 @@ import {
   FolderOpen,
   Sparkles,
   Globe,
-  Rocket,
   RefreshCw,
   Image as ImageIcon,
   Type,
@@ -49,9 +48,9 @@ import {
 } from "@/lib/ml/modelArtifact";
 import {
   HF_TASK_OPTIONS,
+  deployBlocker,
   loadHFPipeline,
   inferModalityFromTask,
-  type HFModelSelection,
   type HFPipeline,
   type HFProgressInfo,
 } from "@/lib/ml/huggingFacePipeline";
@@ -62,7 +61,7 @@ import {
   type InferenceResult,
 } from "@/lib/ml/inferencePipeline";
 import { validateDeployment, type ValidationResult } from "@/lib/ml/deploymentValidation";
-import { buildTrainedStandaloneHtml, safeFileName } from "@/lib/ml/standaloneExport";
+import { buildHubStandaloneHtml, buildTrainedStandaloneHtml, safeFileName } from "@/lib/ml/standaloneExport";
 import { ClassicalModelsNote } from "@/components/studio/deployment/ClassicalModelsNote";
 import { PipelinePackages } from "@/components/studio/deployment/PipelinePackages";
 import { browserModelAssetId, browserModelPath, isBrowserModelPath } from "@/lib/ml/browserModels";
@@ -71,7 +70,7 @@ import { getActiveProjectId } from "@/lib/project-store";
 import { AddToPipelineMenu } from "@/components/studio/pipelines/AddToPipelineMenu";
 import { stepForAsset, suggestedPipelineName } from "@/lib/pipelines/operations/addToPipeline";
 import { OPEN_VIEW_EVENT, consumeOpenViewRequest, peekOpenViewRequest } from "@/lib/studioNavigation";
-import { bumpCounter, logActivity } from "@/lib/account-store";
+import { logActivity } from "@/lib/account-store";
 
 // ── Modality display metadata ────────────────────────────────────────────────
 const INPUT_LABEL: Record<ModalityInput, string> = {
@@ -115,78 +114,6 @@ function downloadBlob(blob: Blob, filename: string) {
   URL.revokeObjectURL(url);
 }
 
-function buildHFStandaloneHtml(selection: HFModelSelection): string {
-  const modality = inferModalityFromTask(selection.task);
-  const scriptLines = [
-    'import { pipeline } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers";',
-    "var MODALITY_INPUT = " + JSON.stringify(modality.input) + ";",
-    "var inputArea = document.getElementById('inputArea');",
-    "var output = document.getElementById('output');",
-    "var runBtn = document.getElementById('run');",
-    "function buildInputUI() {",
-    "  if (MODALITY_INPUT === 'image') inputArea.innerHTML = '<input type=\"file\" id=\"fileInput\" accept=\"image/*\" />';",
-    "  else if (MODALITY_INPUT === 'audio') inputArea.innerHTML = '<input type=\"file\" id=\"fileInput\" accept=\"audio/*\" />';",
-    "  else inputArea.innerHTML = '<textarea id=\"textInput\" placeholder=\"Enter text\"></textarea>';",
-    "}",
-    "var pipe = null;",
-    "buildInputUI();",
-    "runBtn.disabled = true;",
-    "pipeline(" + JSON.stringify(selection.task) + ", " + JSON.stringify(selection.modelId) + ", {",
-    "  progress_callback: function(p) { output.textContent = 'Loading: ' + (p.status || '') + ' ' + (p.file || ''); },",
-    "}).then(function(p) { pipe = p; runBtn.disabled = false; output.textContent = 'Model ready.'; });",
-    "runBtn.onclick = async function() {",
-    "  output.textContent = 'Running...';",
-    "  try {",
-    "    var input;",
-    "    if (MODALITY_INPUT === 'image' || MODALITY_INPUT === 'audio') {",
-    "      var file = document.getElementById('fileInput').files[0];",
-    "      if (!file) throw new Error('Choose a file first.');",
-    "      input = URL.createObjectURL(file);",
-    "    } else {",
-    "      input = document.getElementById('textInput').value;",
-    "    }",
-    "    var result = await pipe(input);",
-    "    output.textContent = JSON.stringify(result, null, 2);",
-    "  } catch (e) {",
-    "    output.textContent = 'Error: ' + (e && e.message ? e.message : e);",
-    "  }",
-    "};",
-  ];
-
-  return [
-    "<!DOCTYPE html>",
-    '<html lang="en">',
-    "<head>",
-    '<meta charset="UTF-8">',
-    '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    `<title>${selection.modelId}: DLWAY Deployment</title>`,
-    "<style>",
-    "body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;margin:0;background:#0f1117;color:#f8fafc}",
-    "main{max-width:720px;margin:0 auto;padding:32px}",
-    "textarea,input[type=file]{width:100%;box-sizing:border-box;border:1px solid #334155;border-radius:8px;background:#111827;color:#e5e7eb;padding:10px}",
-    "textarea{min-height:100px}",
-    "button{border:0;border-radius:6px;background:#6366f1;color:white;padding:10px 16px;font-weight:600;cursor:pointer;margin-top:14px}",
-    "button:disabled{opacity:.5;cursor:not-allowed}",
-    "pre{white-space:pre-wrap;background:#111827;border:1px solid #334155;border-radius:8px;padding:14px;margin-top:14px}",
-    ".meta{color:#94a3b8;font-size:13px}",
-    "</style>",
-    "</head>",
-    "<body>",
-    "<main>",
-    `<h1>${selection.modelId}</h1>`,
-    `<p class="meta">Task: ${selection.task} · Input: ${modality.input} · Output: ${modality.output} · Exported from DLWAY</p>`,
-    '<div id="inputArea">Loading model…</div>',
-    '<button id="run">Run Inference</button>',
-    '<pre id="output"></pre>',
-    '<script type="module">',
-    scriptLines.join("\n"),
-    "</" + "script>",
-    "</main>",
-    "</body>",
-    "</html>",
-  ].join("\n");
-}
-
 // ── Small presentational helpers ─────────────────────────────────────────────
 function ModalityBadge({ input, output }: { input: ModalityInput; output: ModalityOutput }) {
   const InIcon = INPUT_ICON[input];
@@ -207,7 +134,7 @@ function ValidationChecklist({ validating, result }: { validating: boolean; resu
   if (validating) {
     return (
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
-        <Loader2 className="h-3.5 w-3.5 animate-spin" /> Validating model on a sample input…
+        <Loader2 className="h-3.5 w-3.5 animate-spin" /> Checking the model on a sample input…
       </div>
     );
   }
@@ -216,6 +143,26 @@ function ValidationChecklist({ validating, result }: { validating: boolean; resu
     <div className={`flex items-start gap-2 text-xs ${result.ok ? "text-success" : "text-destructive"}`}>
       {result.ok ? <CheckCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" /> : <XCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" />}
       <span>{result.message}</span>
+    </div>
+  );
+}
+
+/** A bar per class with its probability, most likely first. */
+function ClassScores({ scores }: { scores: { label: string; score: number }[] }) {
+  return (
+    <div className="space-y-2.5">
+      {scores.slice(0, 8).map((r) => (
+        <div key={r.label} className="flex items-center gap-3">
+          <span className="text-sm w-28 truncate capitalize">{r.label}</span>
+          <div className="flex-1 h-6 bg-muted rounded-full overflow-hidden">
+            <div
+              className="h-full bg-primary rounded-full transition-all duration-500"
+              style={{ width: `${Math.max(0, Math.min(1, r.score)) * 100}%` }}
+            />
+          </div>
+          <span className="text-xs font-mono w-14 text-right">{(r.score * 100).toFixed(1)}%</span>
+        </div>
+      ))}
     </div>
   );
 }
@@ -234,23 +181,28 @@ function ResultView({ result }: ResultViewProps) {
     );
   }
   const formatted = display as Exclude<InferenceResult["display"], { kind: "huggingface" }>;
-  if (formatted.classification) {
+  // A model with several outputs: one block per output, each read by its own task.
+  if (formatted.heads) {
     return (
-      <div className="space-y-2.5">
-        {formatted.classification.slice(0, 8).map((r) => (
-          <div key={r.label} className="flex items-center gap-3">
-            <span className="text-sm w-28 truncate capitalize">{r.label}</span>
-            <div className="flex-1 h-6 bg-muted rounded-full overflow-hidden">
-              <div
-                className="h-full bg-primary rounded-full transition-all duration-500"
-                style={{ width: `${Math.max(0, Math.min(1, r.score)) * 100}%` }}
-              />
+      <div className="space-y-4">
+        {formatted.heads.map((head) => (
+          <div key={head.name} className="space-y-2">
+            <div className="text-xs font-medium text-muted-foreground">
+              {head.name}
+              {head.targetColumn && head.targetColumn !== head.name ? ` (${head.targetColumn})` : ""}
             </div>
-            <span className="text-xs font-mono w-14 text-right">{(r.score * 100).toFixed(1)}%</span>
+            {head.classification ? (
+              <ClassScores scores={head.classification} />
+            ) : (
+              <div className="text-2xl font-semibold">{(head.regression ?? 0).toFixed(4)}</div>
+            )}
           </div>
         ))}
       </div>
     );
+  }
+  if (formatted.classification) {
+    return <ClassScores scores={formatted.classification} />;
   }
   if (formatted.regression !== undefined) {
     return <div className="text-3xl font-semibold">{formatted.regression.toFixed(4)}</div>;
@@ -351,6 +303,11 @@ export const DeploymentView = memo(function DeploymentView() {
       toast.error("Enter a Hugging Face model ID first (e.g. \"Xenova/distilbert-base-uncased-finetuned-sst-2-english\")");
       return;
     }
+    const blocker = deployBlocker(hfTask);
+    if (blocker) {
+      toast.error(`${HF_TASK_OPTIONS.find((t) => t.value === hfTask)?.label ?? hfTask} can't be run here yet: ${blocker}.`);
+      return;
+    }
     setHfLoading(true);
     setHfPipeline(null);
     setHfProgress(null);
@@ -419,12 +376,17 @@ export const DeploymentView = memo(function DeploymentView() {
     };
   }, [deployed, modalityOverride]);
 
-  const modalityResolved = effectiveModality.input !== "unknown" && effectiveModality.output !== "unknown";
+  // A model with several outputs reads each one by its own task, so it has no single output kind to pick.
+  const outputCount = deployed?.kind === "dlway-tfjs" ? (deployed.artifact.heads?.length ?? 0) : 0;
+  const hasSeveralOutputs = outputCount > 1;
+  const modalityResolved = effectiveModality.input !== "unknown" && (effectiveModality.output !== "unknown" || hasSeveralOutputs);
 
-  // ── Validation / "go live" ─────────────────────────────────────────────────
+  // ── The check ──────────────────────────────────────────────────────────────
+  // A pass means the model loads and answers in the form its record says. It is not a publication: nothing is
+  // reachable by anyone else, and nothing is counted as deployed.
   const [validating, setValidating] = useState(false);
   const [validation, setValidation] = useState<ValidationResult | null>(null);
-  const [deploymentStatus, setDeploymentStatus] = useState<"idle" | "live" | "failed">("idle");
+  const [deploymentStatus, setDeploymentStatus] = useState<"idle" | "checked" | "failed">("idle");
 
   useEffect(() => {
     setValidation(null);
@@ -443,12 +405,11 @@ export const DeploymentView = memo(function DeploymentView() {
           : deployed;
       const result = await validateDeployment(target);
       setValidation(result);
-      setDeploymentStatus(result.ok ? "live" : "failed");
+      setDeploymentStatus(result.ok ? "checked" : "failed");
       if (result.ok) {
-        bumpCounter("modelsDeployed");
         const name = deployed.kind === "dlway-tfjs" ? deployed.artifact.modelName : deployed.selection.modelId;
-        logActivity(`Deployed "${name}", validated and live`);
-        toast.success("Deployment is live, try it in the playground below.");
+        logActivity(`Checked "${name}" on a sample input`);
+        toast.success("Check passed. Try the model in the playground below.");
       } else {
         toast.error(result.message);
       }
@@ -511,7 +472,7 @@ export const DeploymentView = memo(function DeploymentView() {
         const html = buildTrainedStandaloneHtml({ ...deployed.artifact, modality: effectiveModality });
         downloadBlob(new Blob([html], { type: "text/html" }), `${safeFileName(deployed.artifact.modelName)}-playground.html`);
       } else {
-        const html = buildHFStandaloneHtml(deployed.selection);
+        const html = buildHubStandaloneHtml(deployed.selection);
         downloadBlob(new Blob([html], { type: "text/html" }), `${safeFileName(deployed.selection.modelId)}-playground.html`);
       }
       const name = deployed.kind === "dlway-tfjs" ? deployed.artifact.modelName : deployed.selection.modelId;
@@ -652,9 +613,16 @@ export const DeploymentView = memo(function DeploymentView() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {HF_TASK_OPTIONS.map((t) => (
-                        <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
-                      ))}
+                      {HF_TASK_OPTIONS.map((t) => {
+                        // A task that needs more than one input is listed, but not selectable, and says why.
+                        const blocker = deployBlocker(t.value);
+                        return (
+                          <SelectItem key={t.value} value={t.value} disabled={!!blocker}>
+                            {t.label}
+                            {blocker ? ` (not available yet: ${blocker})` : ""}
+                          </SelectItem>
+                        );
+                      })}
                     </SelectContent>
                   </Select>
                 </div>
@@ -704,9 +672,9 @@ export const DeploymentView = memo(function DeploymentView() {
               <Card className="p-5 space-y-4">
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-semibold">Modality</h3>
-                  {deploymentStatus === "live" && (
+                  {deploymentStatus === "checked" && (
                     <Badge className="bg-success/10 text-success border-success/20 text-[10px]">
-                      <Rocket className="h-3 w-3 mr-1" /> Live
+                      <CheckCircle className="h-3 w-3 mr-1" /> Checked
                     </Badge>
                   )}
                 </div>
@@ -733,7 +701,7 @@ export const DeploymentView = memo(function DeploymentView() {
                     <Select
                       value={effectiveModality.output}
                       onValueChange={(v) => setModalityOverride((p) => ({ ...p, output: v as ModalityOutput }))}
-                      disabled={deployed.kind === "huggingface"}
+                      disabled={deployed.kind === "huggingface" || hasSeveralOutputs}
                     >
                       <SelectTrigger className="h-8 text-xs bg-studio-bg border-studio-border">
                         <SelectValue />
@@ -757,22 +725,28 @@ export const DeploymentView = memo(function DeploymentView() {
                     This model is a head on <span className="font-mono">{deployed.artifact.encoder.modelId}</span>. It reads {deployed.artifact.encoder.kind === "text" ? "text" : "a picture"} through that encoder, here in your browser, and the head answers from the {deployed.artifact.encoder.dimension} numbers the encoder makes of it. The first time, the encoder is downloaded; the browser keeps it.
                   </p>
                 )}
+                {hasSeveralOutputs && deployed.kind === "dlway-tfjs" && (
+                  <p className="text-[10px] text-muted-foreground">
+                    This model has {outputCount} outputs ({deployed.artifact.heads?.map((h) => h.name).join(", ")}). Each is read by its own task,
+                    so there is no single output kind to choose.
+                  </p>
+                )}
                 {!modalityResolved && (
                   <p className="text-[10px] text-warning">
-                    Select a concrete input and output modality above to validate and deploy this model.
+                    Select a concrete input and output modality above to check this model.
                   </p>
                 )}
 
                 <div className="flex items-center gap-3">
                   <Button size="sm" className="h-8 text-xs gap-1.5" onClick={runValidation} disabled={validating || !modalityResolved}>
                     {validating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle className="h-3.5 w-3.5" />}
-                    Validate
+                    Check model
                   </Button>
                   <ValidationChecklist validating={validating} result={validation} />
                 </div>
               </Card>
 
-              {deploymentStatus === "live" && (
+              {deploymentStatus === "checked" && (
                 <div>
                   <h2 className="text-lg font-semibold mb-4 flex items-center gap-2">
                     <Sparkles className="h-5 w-5 text-primary" /> Inference Playground
@@ -843,7 +817,7 @@ export const DeploymentView = memo(function DeploymentView() {
                     )}
                     {effectiveModality.input === "unknown" && (
                       <p className="text-xs text-destructive">
-                        Unknown input modality, this shouldn&apos;t be reachable once validated.
+                        Unknown input modality. This shouldn&apos;t be reachable once the model has been checked.
                       </p>
                     )}
 
@@ -873,7 +847,7 @@ export const DeploymentView = memo(function DeploymentView() {
                 </div>
               )}
 
-              {deploymentStatus === "live" && (
+              {deploymentStatus === "checked" && (
                 <Card className="p-5 space-y-3">
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-semibold">Export & Documentation</h3>
@@ -882,7 +856,7 @@ export const DeploymentView = memo(function DeploymentView() {
                     </Button>
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    Downloads a self-contained HTML file that runs this exact deployment in any modern browser: {deployed.kind === "dlway-tfjs"
+                    Downloads a self-contained HTML file that runs this model in any modern browser: {deployed.kind === "dlway-tfjs"
                       ? " the model artifact is embedded directly, loaded via TensorFlow.js from a CDN."
                       : ` it fetches "${deployed.selection.modelId}" from the Hugging Face Hub via transformers.js the first time it's opened.`}
                   </p>

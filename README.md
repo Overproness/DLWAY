@@ -99,7 +99,7 @@ A Tableau/Power BI–style drag-and-drop builder with a Rows/Columns/Marks shelf
 Multi-PDF/arXiv sources, source-linked review, editable configuration and concrete PyTorch, TensorFlow.js or logistic-regression projects. Real training/evaluation produces automatic editable Dashboard figures with frozen run provenance. See the [Research guide](docs/research.md) for supported models, licensed tutorial fixtures, execution, recovery and validation limits.
 
 ### Deployment
-Package trained models for a target: browser bundle, standalone export, or a serving wrapper — with validation and a smoke check before you ship.
+Check a trained model on a sample input, try it in a playground, and export it as a standalone web page that runs in the browser. A pipeline's Build package step makes the same page with the model file and a manifest, after a smoke check. DLWAY hosts nothing: you take the files. Publishing, Streamlit and Gradio apps and ONNX export are planned (see [deployment_module_plan.md](deployment_module_plan.md)).
 
 ### AI Copilot
 A coding **agent**, not a bolted-on chat box. Chat mode proxies to an OpenAI-compatible endpoint; agent mode runs the loop *in the browser* while the server route is a stateless SSE relay. Tools cover filesystem, editor, git, Python, notebooks, search, todos, and web; it also supports subagents, MCP clients, custom agents and slash commands, a tool-approval model, checkpoints/diffs for undo, and context compaction.

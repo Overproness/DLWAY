@@ -2,6 +2,7 @@
 // (formulaPandasParity.live.test.ts) so both are held to the same values: numbers written as text, Yes/No words, empty and blank cells, thousands commas, hex and
 // underscores that only look like numbers, decimals that round differently in binary, non-ASCII letters. Data and a seeded generator of random formulas; no database here.
 import type { DataFrame } from "../../lib/ml/preprocessing/types";
+import { LIBRARY_FORMULAS } from "./formulaFuzzLibrary";
 
 export const NUMBERS: (number | null)[] = [null, 0, 1, -1, 2, 2.5, -2.5, 0.5, 1.005, 2.675, 0.285, 1.255, -1.005, 3.14159, 100, 1234.5678, -1234.5678, 1e-7, 4.5e-7, 5e-7, 123456789.123, 1e15, 1e16, 0.1, 0.2, 0.3, 1 / 3, 7, 10, 99.99, -0.4, 0.49999999999999994, 4.35, 8.345, 123456789012345.6];
 export const INTEGERS: (number | null)[] = [null, 0, 1, 2, 3, -5, 100, -7, 2147483647, 12, 10];
@@ -170,6 +171,7 @@ const TEXT_FORMULAS: { formula: string; tolerance?: number }[] = [
 
 /** Everything the pandas side translates on top of FIXED. */
 export const EXTRA: { formula: string; tolerance?: number }[] = [
+  ...LIBRARY_FORMULAS,
   ...TEXT_FORMULAS,
   ...DATE_FORMULAS,
   { formula: "EXP([i] / 10)", tolerance: 1e-12 }, { formula: "LN([n])", tolerance: 1e-12 }, { formula: "LOG10([n])", tolerance: 1e-12 }, { formula: "LOG([n], 2)", tolerance: 1e-12 }, { formula: "LOG2([n])", tolerance: 1e-12 },
