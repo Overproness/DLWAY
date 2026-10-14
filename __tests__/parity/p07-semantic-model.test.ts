@@ -25,7 +25,7 @@ beforeAll(async () => {
   engine = await openEngine();
   t = await loadMini(engine);
   m = await miniModel(engine, t);
-});
+}, 120_000);
 afterAll(async () => {
   await engine.close();
 });

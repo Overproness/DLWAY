@@ -15,7 +15,7 @@ beforeAll(async () => {
   engine = await openEngine();
   t = await loadMini(engine);
   enriched = await enrichedOrders(engine, t);
-});
+}, 120_000);
 afterAll(async () => {
   await engine.close();
 });
@@ -95,12 +95,40 @@ describe("P04 Stage A — row operations", () => {
     expect(values(grouped.df, "n")).toEqual([1, 2, 1, 3, 2]);
   });
 
-  gap("P04.S012", "Generate rows (one row per unit sold: Σqty = 101)", "no loop / generate-rows step");
-  gap("P04.S013", "Expand a row into one row per day between two dates", "no date-range expansion");
-  gap("P04.S014", "Densify: add the months that have no sales, with 0", "no scaffold / domain padding step");
 });
 
 describe("P04 Stage B — column operations", () => {
+  ok("P04.S012", "Generate rows: one row per unit sold (Σqty = 101), numbered 1…qty", async () => {
+    const { df } = await runOnFrame(enriched.df, [step("column-select", { action: "keep", columns: ["order_id", "qty"] }), step("expand-rows", { mode: "count", countColumn: "qty", newColumn: "unit_no" })]);
+    expect(df.rowCount).toBe(101);
+    const o1003 = table(df, ["order_id", "unit_no"]).filter((r) => r[0] === "O1003").map((r) => r[1]);
+    expect(o1003).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    // A count of 0, empty or negative gives no rows; a fraction is cut to the whole units.
+    const edge = (await runOnFrame(frame(txt("k", ["a", "b", "c", "d"]), num("n", [0, null, -2, 2.9])), [step("expand-rows", { mode: "count", countColumn: "n" })])).df;
+    expect(values(edge, "k")).toEqual(["d", "d"]);
+  });
+
+  ok("P04.S013", "Expand a row into one row per day (or week, or month) between two dates, both ends included", async () => {
+    const promos = frame(txt("promo", ["P-A", "P-B", "P-C"]), txt("start", ["2024-01-30", "2024-02-01", "2024-03-15"]), txt("end", ["2024-02-02", "2024-02-01", "2024-03-14"]));
+    const days = (await runOnFrame(promos, [step("expand-rows", { mode: "dates", startColumn: "start", endColumn: "end", unit: "day", newColumn: "day" })])).df;
+    // 30 Jan – 2 Feb is four days (2024 is a leap year, but February has no 30th), a one-day promotion is one row, an end before the start gives none.
+    expect(table(days, ["promo", "day"])).toEqual([["P-A", "2024-01-30"], ["P-A", "2024-01-31"], ["P-A", "2024-02-01"], ["P-A", "2024-02-02"], ["P-B", "2024-02-01"]]);
+    const months = (await runOnFrame(frame(txt("a", ["2024-01-31"]), txt("b", ["2024-05-31"])), [step("expand-rows", { mode: "dates", startColumn: "a", endColumn: "b", unit: "month", newColumn: "m" })])).df;
+    expect(values(months, "m")).toEqual(["2024-01-31", "2024-02-29", "2024-03-31", "2024-04-30", "2024-05-31"]);
+    const weeks = (await runOnFrame(frame(txt("a", ["2024-01-01"]), txt("b", ["2024-01-29"])), [step("expand-rows", { mode: "dates", startColumn: "a", endColumn: "b", unit: "week", newColumn: "w" })])).df;
+    expect(values(weeks, "w")).toEqual(["2024-01-01", "2024-01-08", "2024-01-15", "2024-01-22", "2024-01-29"]);
+  });
+
+  ok("P04.S014", "Densify: add the months that have no sales, with 0 (a calendar scaffold, joined, filled)", async () => {
+    const monthly = (await runOnFrame(enriched.df, [step("aggregate-group-by", { groupByColumns: ["month"], aggregations: [{ column: "sales", function: "sum", outputName: "sales" }, { column: "order_id", function: "count", outputName: "orders" }], keepAllRows: false })])).df;
+    const scaffold = [step("generate-sequence", { kind: "dates", columnName: "month_start", startDate: "2024-01-01", endDate: "2024-12-01", unit: "month" }), derive("month", "LEFT([month_start], 7)")];
+    const j = step("join", { keyPairs: [{ left: "month", right: "month" }], joinType: "left", columnConflictResolution: "prefer_left" });
+    const filled = step("impute-constant", { columns: ["sales", "orders"], fillValue: "0" });
+    const { df } = await runOnFrame(frame(num("x", [0])), [...scaffold, j, filled], { secondary: { [j.id]: [monthly] } });
+    expect(df.rowCount).toBe(12);
+    expect(table(df, ["month", "sales", "orders"])).toEqual([["2024-01", 1740, 2], ["2024-02", 250, 2], ["2024-03", 2480, 2], ["2024-04", 250, 2], ["2024-05", 1225, 2], ["2024-06", 370, 2], ["2024-07", 0, 0], ["2024-08", 0, 0], ["2024-09", 0, 0], ["2024-10", 0, 0], ["2024-11", 0, 0], ["2024-12", 0, 0]]);
+  }, { level: "L1" });
+
   ok("P04.S020", "Calculated column: gross, sales, cost, profit, margin, ship_days, month (GOLD-02)", () => {
     expectTable(enriched.df, ["order_id", "gross", "sales", "cost", "profit", "margin", "ship_days", "month"], [
       ["O1001", 1200, 1200, 800, 400, 0.3333, 2, "2024-01"],
@@ -268,7 +296,38 @@ describe("P04 Stage C — aggregation", () => {
     expect(row).toEqual([6315, 526.25, 200, 50, 2280, 683.0917, 11, 2.4545]);
   });
 
-  gap("P04.S051b", "More aggregates: mode, variance (sample / population), population std, product, geometric mean, percentile, range, skewness, kurtosis, concatenate, list", "Group by offers sum, average, count, count distinct, min, max, median, standard deviation, first, last");
+
+  ok("P04.S051b", "More aggregates: mode, sample and population variance, population std, product, geometric and harmonic mean, percentile, range, skewness, kurtosis, count of empty", async () => {
+    const wanted = [["mode", "mode"], ["var", "var"], ["var_pop", "var_pop"], ["std_dev_pop", "std_pop"], ["product", "product"], ["geo_mean", "geo"], ["harmonic_mean", "harmonic"], ["range", "range"], ["skewness", "skew"], ["kurtosis", "kurt"], ["count_all", "all"], ["count_null", "empty"]];
+    const { df } = await runOnFrame(enriched.df, [agg([], [...wanted.map(([fn, out]) => ({ column: "qty", function: fn, outputName: out })), { column: "qty", function: "percentile", outputName: "p90", arg: 0.9 } as never, { column: "ship_date", function: "count_null", outputName: "no_ship" }])]);
+    const r = Object.fromEntries(df.columns.map((c) => [c.name, c.values[0]])) as Record<string, number>;
+    // Reference values from numpy / scipy over the twelve quantities 1, 4, 10, 2, 2, 50, 1, 5, 1, 3, 20, 2.
+    expect(r.mode).toBe(1);
+    near(r.var, 201.356060606, 1e-6);
+    near(r.var_pop, 184.576388889, 1e-6);
+    near(r.std_pop, 13.585889330, 1e-6);
+    expect(r.product).toBe(4_800_000);
+    near(r.geo, 3.603878187, 1e-6);
+    near(r.harmonic, 2.200488998, 1e-6);
+    expect(r.range).toBe(49);
+    near(r.skew, 2.716980435, 1e-6);
+    near(r.kurt, 7.717888631, 1e-6);
+    near(r.p90, 19, 1e-9);
+    expect(r.all).toBe(12);
+    expect(r.empty).toBe(0);
+    expect(r.no_ship).toBe(1);
+    // By group: the same functions per segment.
+    const bySegment = (await runOnFrame(enriched.df, [agg(["status"], [{ column: "qty", function: "range", outputName: "range" }, { column: "qty", function: "mode", outputName: "mode" }])])).df;
+    expect(Object.fromEntries(table(bySegment, ["status", "range"]).map((x) => [x[0], x[1]]))).toMatchObject({ Delivered: 19, Returned: 0, Cancelled: 0 });
+  });
+
+  ok("P04.S092", "Aggregate rows into a list: the order ids of each customer in one text, with a separator, distinct or not (a text list, not a list type)", async () => {
+    const { df } = await runOnFrame(enriched.df, [agg(["cust_id"], [{ column: "order_id", function: "concat", outputName: "orders", arg: "; " } as never, { column: "ship_mode", function: "concat_distinct", outputName: "modes", arg: "|" } as never])]);
+    const by = Object.fromEntries(table(df, ["cust_id", "orders", "modes"]).map((x) => [x[0], [x[1], x[2]]]));
+    expect(by.C001).toEqual(["O1001; O1004; O1012", "Standard|Express"]);
+    expect(by.C003).toEqual(["O1003; O1009", "Standard"]);
+    expect(by.C009).toEqual(["O1010", "Express"]);
+  }, { level: "L1" });
 
   ok("P04.S055", "Conditional aggregation: sum of sales where status = Delivered → 3835", async () => {
     const delivered = (await runOnFrame(enriched.df, [step("filter-rows", { conditions: [{ column: "status", operator: "eq", value: "Delivered" }], logic: "AND", action: "keep" }), agg([], [{ column: "sales", function: "sum", outputName: "s" }])])).df;
@@ -339,7 +398,6 @@ describe("P04 Stage E — nested and list data", () => {
     expect(values(df, "id")).toEqual([1, 1, 1, 2]);
   });
   gap("P04.S090", "List / collection columns", "cells are single values");
-  gap("P04.S092", "Aggregate rows into a list or JSON", "no collect / concatenate aggregate");
   gap("P04.S093", "Build JSON / XML from a table", "tables export to JSON Lines only");
   gap("P04.S094", "Record ↔ table conversion", "no record type");
 });

@@ -382,6 +382,8 @@ function evalNumericSplit(rows, labels, fIdx, algorithm, criterion) {
   const sorted = [...idxs].sort((a, b) => rows[a][fIdx] - rows[b][fIdx]);
   const parentImpurity = impurityOf(sorted.map((i) => labels[i]), criterion);
   const n = sorted.length;
+  // The cut-off is the one with the largest impurity decrease (as C4.5 does for a number column); the gain ratio is worked out for that cut-off only, to compare this column with the others. Choosing the
+  // cut-off by gain ratio would favour a cut-off that splits off a handful of rows, where the split information is tiny.
   let best = null;
   for (let i = 0; i < sorted.length - 1; i++) {
     const a = rows[sorted[i]][fIdx], b = rows[sorted[i + 1]][fIdx];
@@ -393,15 +395,15 @@ function evalNumericSplit(rows, labels, fIdx, algorithm, criterion) {
     const pLe = leIdxs.length / n, pGt = gtIdxs.length / n;
     const weighted = pLe * impurityOf(leIdxs.map((idx) => labels[idx]), criterion) + pGt * impurityOf(gtIdxs.map((idx) => labels[idx]), criterion);
     const infoGain = parentImpurity - weighted;
-    let splitInfo = 0;
-    if (pLe > 0) splitInfo -= pLe * Math.log2(pLe);
-    if (pGt > 0) splitInfo -= pGt * Math.log2(pGt);
-    let score = algorithm === "c45" && splitInfo > 1e-12 ? infoGain / splitInfo : infoGain;
-    if (!best || score > best.score) best = { score, infoGain, threshold, leIdxs, gtIdxs };
+    if (!best || infoGain > best.infoGain) best = { infoGain, threshold, leIdxs, gtIdxs, pLe, pGt };
   }
   if (!best) return null;
-  best.score *= n / rows.length;
-  return { ...best, type: "numeric", featureIdx: fIdx };
+  let splitInfo = 0;
+  if (best.pLe > 0) splitInfo -= best.pLe * Math.log2(best.pLe);
+  if (best.pGt > 0) splitInfo -= best.pGt * Math.log2(best.pGt);
+  let score = algorithm === "c45" && splitInfo > 1e-12 ? best.infoGain / splitInfo : best.infoGain;
+  score *= n / rows.length;
+  return { score, infoGain: best.infoGain, threshold: best.threshold, leIdxs: best.leIdxs, gtIdxs: best.gtIdxs, type: "numeric", featureIdx: fIdx };
 }
 function buildTree(rows, labels, featureIdxPool, depth, opts) {
   const majority = majorityClass(labels);
@@ -415,15 +417,20 @@ function buildTree(rows, labels, featureIdxPool, depth, opts) {
   ) {
     return { leaf: true, prediction: majority, samples: labels.length, classCounts: counts };
   }
-  let best = null;
+  const candidates = [];
   for (const fIdx of featureIdxPool) {
     const isNumeric = opts.featureIsNumeric[fIdx];
     const candidate =
       opts.algorithm === "c45" && isNumeric
         ? evalNumericSplit(rows, labels, fIdx, opts.algorithm, opts.criterion)
         : evalCategoricalSplit(rows, labels, fIdx, opts.algorithm, opts.criterion);
-    if (candidate && (!best || candidate.score > best.score)) best = candidate;
+    if (candidate) candidates.push(candidate);
   }
+  // C4.5 compares columns by gain ratio, but only among those whose gain is at least the average: a column that splits off a few rows has a big ratio and almost no gain.
+  const meanGain = candidates.length ? candidates.reduce((s, c) => s + c.infoGain, 0) / candidates.length : 0;
+  const eligible = opts.algorithm === "c45" ? candidates.filter((c) => c.infoGain >= meanGain - 1e-12) : candidates;
+  let best = null;
+  for (const candidate of eligible) if (!best || candidate.score > best.score) best = candidate;
   if (!best || best.score <= 1e-12) {
     return { leaf: true, prediction: majority, samples: labels.length, classCounts: counts };
   }
@@ -1943,7 +1950,10 @@ function buildSVMCode(node: BuilderNodeData, dataset: DatasetLike): string {
   lines.push("// 2-class targets train a single classifier; 3+ classes automatically train one binary");
   lines.push("// classifier per class (one-vs-rest) and predict via argmax of the decision score.");
   lines.push("");
-  lines.push(...mixedFeaturePrelude(dataset));
+  lines.push(...datasetPrelude(dataset, false));
+  lines.push("// A support vector machine works on numbers: every column is read as one (text is 0), so a text column adds nothing. Encode it first (one-hot) to use it.");
+  lines.push("const __textColumns = featureHeaders.filter((h) => hubData.some((r) => r[h] !== undefined && r[h] !== null && String(r[h]).trim() !== '' && !Number.isFinite(Number(r[h]))));");
+  lines.push("if (__textColumns.length > 0) console.warn(`Text columns are read as 0 by the SVM and add nothing: ${__textColumns.join(', ')}. Encode them first (one-hot) to use them.`);");
   lines.push("const classes = Array.from(new Set(y_train));");
   lines.push("if (classes.length < 2) {");
   lines.push('  console.error("SVM needs a target column with at least 2 distinct values in the training split.");');
@@ -2108,8 +2118,8 @@ function buildSVMCode(node: BuilderNodeData, dataset: DatasetLike): string {
   lines.push(`    algorithm: ${JSON.stringify(kernel === "linear" ? "svm" : `svm_${kernel}`)},`);
   lines.push(
     kernel === "linear"
-      ? "    model: { encoding: { mode: 'mixed', headers: featureHeaders, isNumeric: featureIsNumeric }, classes, kernel: KERNEL, weights: model.weights, bias: model.bias },"
-      : "    model: { encoding: { mode: 'mixed', headers: featureHeaders, isNumeric: featureIsNumeric }, classes, kernel: KERNEL, gamma: GAMMA, degree: DEGREE, bias: model.bias, vectors: model.vectors, coefs: model.coefs },",
+      ? "    model: { encoding: { mode: 'numeric', headers: featureHeaders }, classes, kernel: KERNEL, weights: model.weights, bias: model.bias },"
+      : "    model: { encoding: { mode: 'numeric', headers: featureHeaders }, classes, kernel: KERNEL, gamma: GAMMA, degree: DEGREE, bias: model.bias, vectors: model.vectors, coefs: model.coefs },",
   );
   lines.push("    testPredictions: y_pred,");
   if (kernel === "linear") {
@@ -2163,8 +2173,8 @@ function buildSVMCode(node: BuilderNodeData, dataset: DatasetLike): string {
   lines.push(`    algorithm: ${JSON.stringify(kernel === "linear" ? "svm_ovr" : `svm_${kernel}_ovr`)},`);
   lines.push(
     kernel === "linear"
-      ? "    model: { encoding: { mode: 'mixed', headers: featureHeaders, isNumeric: featureIsNumeric }, classes, kernel: KERNEL, byClass: modelsByClass.map((m) => ({ class: m.cls, weights: m.weights, bias: m.bias })) },"
-      : "    model: { encoding: { mode: 'mixed', headers: featureHeaders, isNumeric: featureIsNumeric }, classes, kernel: KERNEL, gamma: GAMMA, degree: DEGREE, byClass: modelsByClass.map((m) => ({ class: m.cls, bias: m.bias, vectors: m.vectors, coefs: m.coefs })) },",
+      ? "    model: { encoding: { mode: 'numeric', headers: featureHeaders }, classes, kernel: KERNEL, byClass: modelsByClass.map((m) => ({ class: m.cls, weights: m.weights, bias: m.bias })) },"
+      : "    model: { encoding: { mode: 'numeric', headers: featureHeaders }, classes, kernel: KERNEL, gamma: GAMMA, degree: DEGREE, byClass: modelsByClass.map((m) => ({ class: m.cls, bias: m.bias, vectors: m.vectors, coefs: m.coefs })) },",
   );
   lines.push("    testPredictions: y_pred,");
   lines.push("    classes,");

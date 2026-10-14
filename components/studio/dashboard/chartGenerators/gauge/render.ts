@@ -23,6 +23,8 @@ const keyTarget = ${JSON.stringify(keyTarget ?? null)};
 const total = d3.sum(data, d => +d[keyValue] || 0);
 const target = keyTarget ? (d3.sum(data, d => +d[keyTarget] || 0) || 1) : ${fallbackTarget};
 const pct = Math.max(0, Math.min(1, total / target));
+// The arc stops at a full circle; the label says how far past the target the value is (118% of 3.0K).
+const rawPct = Math.max(0, total / target);
 
 const svgWidth = Math.max(width, 180);
 const svgHeight = Math.max(height, 140);
@@ -50,7 +52,7 @@ g.append("text").attr("text-anchor", "middle").attr("y", -6)
   .text(fmt(total));
 g.append("text").attr("text-anchor", "middle").attr("y", 16)
   .style("font-size", "10px").style("fill", "${TEXT_DIM}")
-  .text((pct * 100).toFixed(0) + "% of " + fmt(target));
+  .text((rawPct * 100).toFixed(0) + "% of " + fmt(target));
 
 ${showTooltip ? `
 fg.on("mouseover", function(event) {
@@ -72,6 +74,6 @@ window.addEventListener("message", function(e) {
   }
 });
 
-svg_.attr("role", "img").attr("aria-label", \`Gauge showing ${keyValue} at \${(pct*100).toFixed(0)}% of target\`);
+svg_.attr("role", "img").attr("aria-label", \`Gauge showing ${keyValue} at \${(rawPct*100).toFixed(0)}% of target\`);
 `.trim();
 }

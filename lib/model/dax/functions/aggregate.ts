@@ -113,6 +113,12 @@ export const AGGREGATE: Record<string, Fn> = {
   AVERAGEX: iterate((xs) => (xs.length === 0 ? null : mean(xs))),
   MEDIANX: iterate((xs) => median(xs)),
   PRODUCTX: iterate((xs) => (xs.length === 0 ? null : xs.reduce((a, b) => a * b, 1))),
+  GEOMEAN: (it, a, env) => {
+    const xs = numbersOf(numericColumn(it, a[0], env, "GEOMEAN"));
+    if (xs.length === 0) return null;
+    if (xs.some((x) => x <= 0)) throw new DaxError("GEOMEAN needs numbers above zero.");
+    return Math.exp(mean(xs.map(Math.log)));
+  },
   GEOMEANX: iterate((xs) => (xs.length === 0 ? null : Math.exp(mean(xs.map(Math.log))))),
   "STDEVX.S": iterate((xs) => { const v = variance(xs, true); return v === null ? null : Math.sqrt(v); }),
   "STDEVX.P": iterate((xs) => { const v = variance(xs, false); return v === null ? null : Math.sqrt(v); }),

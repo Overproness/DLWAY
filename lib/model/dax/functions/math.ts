@@ -1,6 +1,7 @@
 // Math functions: ROUND, DIVIDE, MOD, POWER, CEILING…
 
 import { roundDigits } from "../../../formula/rounding";
+import { erf, normalInv } from "../../../stats/special";
 import { DaxError } from "../value";
 import type { Fn } from "../interp";
 import type { Node } from "../ast";
@@ -14,7 +15,40 @@ const unary = (f: (x: number) => number): Fn => (it, a, env) => {
 
 const gcd = (a: number, b: number): number => (b === 0 ? Math.abs(a) : gcd(b, a % b));
 
+const normalCdf = (z: number): number => 0.5 * (1 + erf(z / Math.SQRT2));
+const normalPdf = (z: number): number => Math.exp((-z * z) / 2) / Math.sqrt(2 * Math.PI);
+
 export const MATH: Record<string, Fn> = {
+  /** The standard normal distribution: its cumulative probability, or its density when `cumulative` is false. */
+  "NORM.S.DIST": (it, a, env) => {
+    const z = it.num(a[0], env);
+    if (z === null) return null;
+    return it.bool(a[1], env) ? normalCdf(z) : normalPdf(z);
+  },
+  "NORM.DIST": (it, a, env) => {
+    const x = it.num(a[0], env);
+    const mean = it.num(a[1], env);
+    const sd = it.num(a[2], env);
+    if (x === null || mean === null || sd === null) return null;
+    if (sd <= 0) throw new DaxError("NORM.DIST needs a standard deviation above zero.");
+    const z = (x - mean) / sd;
+    return it.bool(a[3], env) ? normalCdf(z) : normalPdf(z) / sd;
+  },
+  "NORM.S.INV": (it, a, env) => {
+    const p = it.num(a[0], env);
+    if (p === null) return null;
+    if (p <= 0 || p >= 1) throw new DaxError("NORM.S.INV needs a probability between 0 and 1.");
+    return normalInv(p);
+  },
+  "NORM.INV": (it, a, env) => {
+    const p = it.num(a[0], env);
+    const mean = it.num(a[1], env);
+    const sd = it.num(a[2], env);
+    if (p === null || mean === null || sd === null) return null;
+    if (p <= 0 || p >= 1) throw new DaxError("NORM.INV needs a probability between 0 and 1.");
+    if (sd <= 0) throw new DaxError("NORM.INV needs a standard deviation above zero.");
+    return mean + sd * normalInv(p);
+  },
   ABS: unary(Math.abs),
   SQRT: (it, a, env) => {
     const x = it.num(a[0], env);

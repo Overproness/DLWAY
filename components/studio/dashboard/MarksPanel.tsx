@@ -1139,6 +1139,14 @@ export function MarksPanel({
                   <p className="text-[9px] text-muted-foreground/60 mt-1.5">
                     A measure on Columns switches this to a numeric range slider automatically.
                   </p>
+                  <label className="flex items-center gap-1.5 text-[10px] mt-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={marks.slicerRelevantOnly ?? false}
+                      onChange={(e) => onMarksChange({ ...marks, slicerRelevantOnly: e.target.checked })}
+                    />
+                    Only values left by the other filters
+                  </label>
                 </Section>
               )}
 

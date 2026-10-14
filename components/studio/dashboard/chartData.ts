@@ -9,7 +9,7 @@ import { augmentRecordsWithCalculatedFields, compileMeasures, evaluateMeasure } 
 import { correlationMatrix, usableFields } from "@/lib/formula/correlation";
 import { aggregateCells, cellOf, ROWS_FIELD_ID } from "./aggFns";
 import { SIZE_CHART_TYPES } from "./shelfConfig";
-import { applyRowFilters, applyTopNFilters, conditionsForWidget } from "./filterEngine";
+import { applyRowFilters, applyTopNFilters, conditionsForWidget, resolveTopNParameters } from "./filterEngine";
 
 // Chart types whose natural unit is a raw row (a point, a value, a distribution)
 // rather than a value summed per dimension member. These can render with just
@@ -174,7 +174,29 @@ export interface WidgetChartResult {
   matrix?: { kind: "correlation"; note?: string };
 }
 
-export function computeWidgetChartData(rawWidget: DashboardWidget, ctx: WidgetChartContext): WidgetChartResult {
+const AGGREGATE_FILTER_OPS = new Set<FilterCondition["op"]>(["gt", "gte", "lt", "lte"]);
+
+/**
+ * The rows behind a chart. A filter set in the Filters well on a measure that is on the chart (Sales above 1,000) is a filter on what each bar shows — the bar's total — as in Tableau and Power BI, so it is
+ * applied to the aggregated rows, after the totals are worked out; every other filter is applied to the rows of the data before they are totalled. (A range slicer on a measure picks rows, so it stays
+ * a row filter.)
+ */
+export function computeWidgetChartData(rawWidget: DashboardWidget, context: WidgetChartContext): WidgetChartResult {
+  const ctx: WidgetChartContext = { ...context, conditionsFor: (w) => resolveTopNParameters(context.conditionsFor(w), context.parameters) };
+  const widget = resolveWidgetShelvesForParams(rawWidget, ctx.parameters);
+  const shown = new Set([...widget.shelves.rows, ...widget.shelves.columns].filter((f) => f.type === "measure").map((f) => f.id));
+  const aggregate = ctx.conditionsFor(rawWidget).filter((c) => c.fieldType === "measure" && AGGREGATE_FILTER_OPS.has(c.op) && shown.has(c.field) && !c.id.startsWith("__slicer_"));
+  if (aggregate.length === 0) return computeChartRows(rawWidget, ctx);
+  const result = computeChartRows(rawWidget, { ...ctx, conditionsFor: (w) => ctx.conditionsFor(w).filter((c) => !aggregate.includes(c)) });
+  const passes = (row: WidgetChartResult["chartData"][number], c: FilterCondition): boolean => {
+    const v = Number(row[c.field]);
+    const limit = c.numValue ?? 0;
+    return c.op === "gt" ? v > limit : c.op === "gte" ? v >= limit : c.op === "lt" ? v < limit : v <= limit;
+  };
+  return { ...result, chartData: result.chartData.filter((row) => aggregate.every((c) => row[c.field] === undefined || passes(row, c))) };
+}
+
+function computeChartRows(rawWidget: DashboardWidget, ctx: WidgetChartContext): WidgetChartResult {
   const { parameters, sources, datasetCache, aggregateCache, calculatedFields } = ctx;
   const effectiveConditionsFor = ctx.conditionsFor;
   const widget = resolveWidgetShelvesForParams(rawWidget, parameters);
