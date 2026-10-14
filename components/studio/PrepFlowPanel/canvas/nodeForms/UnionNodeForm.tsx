@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import { Label } from "../../../../ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../../../ui/select";
 import { RadioGroup, RadioGroupItem } from "../../../../ui/radio-group";
+import { Input } from "../../../../ui/input";
 import { unionShape } from "../../../../../lib/ml/preprocessing/transforms/combine/combineStats";
 import type { NodeFormProps } from "./types";
 
@@ -33,6 +34,8 @@ export function UnionNodeForm({ draftParams, onChange, inputDfs, previewDf, inpu
     columnAlignment?: ColumnAlignment;
     schemaMismatchStrategy?: MismatchStrategy;
     columnMappings?: Record<number, Record<string, string | null>>;
+    sourceColumnName?: string;
+    sourceLabels?: string;
   };
   const alignment = params.columnAlignment ?? "by_name";
   const set = (patch: Record<string, unknown>) => onChange({ ...draftParams, ...patch });
@@ -171,6 +174,14 @@ export function UnionNodeForm({ draftParams, onChange, inputDfs, previewDf, inpu
           ))}
         </details>
       )}
+
+      <div className="space-y-1">
+        <Label className="text-xs font-medium">A column that says which table a row came from</Label>
+        <Input className="h-8 text-xs" placeholder="e.g. source_table (empty: none)" value={params.sourceColumnName ?? ""} onChange={(e) => set({ sourceColumnName: e.target.value })} />
+        {(params.sourceColumnName ?? "").trim() !== "" && (
+          <Input className="h-8 text-xs" placeholder={`Names, comma separated, e.g. ${inputDfs.map((_, i) => `Table ${i + 1}`).slice(0, 2).join(", ")}`} value={params.sourceLabels ?? ""} onChange={(e) => set({ sourceLabels: e.target.value })} />
+        )}
+      </div>
 
       {previewDf && (
         <p className="rounded border border-studio-border bg-muted/40 px-2 py-1.5 text-xs text-muted-foreground">

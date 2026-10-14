@@ -1,11 +1,40 @@
 // Logical and information functions: IF, SWITCH, AND, OR, ISBLANK, IFERROR, COALESCE…
 
-import { DaxError, cellsEqual } from "../value";
+import { DaxError, cellsEqual, text, toNumber } from "../value";
 import type { Fn } from "../interp";
 
 const absent = (args: { t: string }[], i: number): boolean => i >= args.length || args[i].t === "empty";
 
 export const LOGICAL: Record<string, Fn> = {
+  /** A value read as another type: INTEGER (rounded), DOUBLE, CURRENCY (four decimals), STRING, BOOLEAN or DATETIME (a date's day number). A value that cannot be read is an error. */
+  CONVERT: (it, a, env) => {
+    const kind = a[1]?.t === "ident" ? a[1].name.toUpperCase() : a[1]?.t === "col" ? a[1].name.toUpperCase() : "";
+    const value = it.scalar(a[0], env);
+    if (value === null) return null;
+    if (kind === "STRING") return text(value);
+    if (kind === "BOOLEAN") {
+      if (typeof value === "boolean") return value;
+      if (typeof value === "string") {
+        const t = value.trim().toLowerCase();
+        if (["true", "yes", "1"].includes(t)) return true;
+        if (["false", "no", "0"].includes(t)) return false;
+        throw new DaxError(`CONVERT cannot read "${value}" as true or false.`);
+      }
+      return value !== 0;
+    }
+    const n = toNumber(value);
+    if (n === null) throw new DaxError(`CONVERT cannot read "${text(value)}" as a number.`);
+    if (kind === "INTEGER") return Math.sign(n) * Math.round(Math.abs(n));
+    if (kind === "CURRENCY") return Math.round(n * 1e4) / 1e4;
+    if (kind === "DOUBLE" || kind === "DATETIME") return n;
+    throw new DaxError(`CONVERT does not know the type ${kind || "given"}; use INTEGER, DOUBLE, CURRENCY, STRING, BOOLEAN or DATETIME.`);
+  },
+  /** The name of a column or measure as text, to use in a calculation group: [Sales] or Orders[qty]. */
+  NAMEOF: (_it, a) => {
+    const n = a[0];
+    if (!n || n.t !== "col") throw new DaxError("NAMEOF needs a column or a measure.");
+    return n.table ? `${n.table}[${n.name}]` : `[${n.name}]`;
+  },
   TRUE: () => true,
   FALSE: () => false,
   BLANK: () => null,

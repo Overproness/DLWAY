@@ -73,7 +73,8 @@ import {
 } from "./dashboard/aggregateCursor";
 import { aggregateDatabaseDataset } from "@/components/studio/dashboard/aggregate";
 import { useAccountStore } from "@/lib/account-store";
-import { getDistinctValues } from "./dashboard/filterEngine";
+import { getDistinctValues, slicerRecords } from "./dashboard/filterEngine";
+import { applyBookmarkToPages, bookmarkOfPage, drillthroughCondition, drillthroughTargets, nextCrossFilter, storyStep, withoutDrillthrough } from "./dashboard/interactions";
 import { computeWidgetChartData as computeChartData, effectiveConditionsFor as effectiveConditionsForWidget } from "./dashboard/chartData";
 import { computeResultsForDataset } from "@/lib/pipelines/report/chartResults";
 import { FiltersShelf } from "./dashboard/FiltersShelf";
@@ -531,10 +532,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       }
       if (!msg.field) return;
       if (msg.type === "cross-filter") {
-        const cf = activePage.crossFilter;
-        const isSame =
-          cf && cf.field === msg.field && String(cf.value) === String(msg.value) && cf.sourceWidgetId === msg.widgetId;
-        setCrossFilter(activePageId, isSame ? null : { field: msg.field, value: msg.value, sourceWidgetId: msg.widgetId });
+        setCrossFilter(activePageId, nextCrossFilter(activePage.crossFilter, { field: msg.field, value: msg.value, widgetId: msg.widgetId }));
         setDrillthroughMenu(null);
       } else if (msg.type === "drillthrough") {
         const sourceWidget = widgets.find((w) => w.id === msg.widgetId);
@@ -561,10 +559,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       if (!drillthroughMenu) return;
       const { field, value } = drillthroughMenu;
       setDrillthroughContext({ field, value, returnPageId: activePageId });
-      setFilterConditionsForPage(targetPageId, (prev) => [
-        ...prev,
-        { id: createFilterId(), field, fieldType: "dimension", op: "in", values: [value], scope: "page" },
-      ]);
+      setFilterConditionsForPage(targetPageId, (prev) => [...prev, drillthroughCondition(createFilterId(), field, value)]);
       setActivePageId(targetPageId);
       setSelectedId(null);
       setDrillthroughMenu(null);
@@ -574,11 +569,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
 
   const goBackFromDrillthrough = useCallback(() => {
     if (!drillthroughContext) return;
-    setFilterConditionsForPage(activePageId, (prev) =>
-      prev.filter(
-        (c) => !(c.field === drillthroughContext.field && c.op === "in" && String(c.values?.[0]) === String(drillthroughContext.value)),
-      ),
-    );
+    setFilterConditionsForPage(activePageId, (prev) => withoutDrillthrough(prev, drillthroughContext));
     setActivePageId(drillthroughContext.returnPageId);
     setSelectedId(null);
     setDrillthroughContext(null);
@@ -593,37 +584,14 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
 
   const captureBookmark = useCallback(
     (name: string) => {
-      const sliceSelections: Record<string, (string | number)[]> = {};
-      widgets.forEach((w) => {
-        if (w.chartType === "slicer" && w.sliceSelection) sliceSelections[w.id] = w.sliceSelection;
-      });
-      const bookmark: DashboardBookmark = {
-        id: createFilterId(),
-        name,
-        pageId: activePageId,
-        filterConditions: activePage.filterConditions,
-        crossFilter: activePage.crossFilter,
-        sliceSelections,
-        selectedWidgetId: selectedId,
-      };
+      const bookmark = bookmarkOfPage(createFilterId(), name, { id: activePageId, widgets, filterConditions: activePage.filterConditions, crossFilter: activePage.crossFilter }, selectedId);
       setBookmarks((prev) => [...prev, bookmark]);
     },
     [widgets, activePageId, activePage.filterConditions, activePage.crossFilter, selectedId],
   );
 
   const applyBookmark = useCallback((b: DashboardBookmark) => {
-    setPages((prev) =>
-      prev.map((p) =>
-        p.id === b.pageId
-          ? {
-              ...p,
-              filterConditions: b.filterConditions,
-              crossFilter: b.crossFilter,
-              widgets: p.widgets.map((w) => (b.sliceSelections[w.id] ? { ...w, sliceSelection: b.sliceSelections[w.id] } : w)),
-            }
-          : p,
-      ),
-    );
+    setPages((prev) => applyBookmarkToPages(prev, b));
     setActivePageId(b.pageId);
     setSelectedId(b.selectedWidgetId);
   }, []);
@@ -641,10 +609,9 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     (storyId: string, stepIndex: number) => {
       const story = stories.find((s) => s.id === storyId);
       if (!story) return;
-      const clamped = Math.max(0, Math.min(stepIndex, story.pointBookmarkIds.length - 1));
-      const bookmark = bookmarks.find((b) => b.id === story.pointBookmarkIds[clamped]);
-      if (bookmark) applyBookmark(bookmark);
-      setActiveStory({ storyId, stepIndex: clamped });
+      const step = storyStep(story, bookmarks, stepIndex);
+      if (step.bookmark) applyBookmark(step.bookmark);
+      setActiveStory({ storyId, stepIndex: step.stepIndex });
     },
     [stories, bookmarks, applyBookmark],
   );
@@ -1744,7 +1711,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                 hasConfig={hasConfig}
                 notice={notice}
                 matrix={matrix}
-                rawRecords={widgetDataset?.records}
+                rawRecords={widget.chartType === "slicer" && widgetDataset ? slicerRecords(widget, widgetDataset.records, effectiveConditionsFor(widget)) : widgetDataset?.records}
                 researchFiltersActive={!!widget.research && effectiveConditionsFor(widget).length > 0}
                 researchDataSampled={!!widget.research && source?.access === 'cursor' && (source.totalRows ?? 0) > (widgetDataset?.records.length ?? 0)}
                 isAggregating={isAggregating}
@@ -1769,7 +1736,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
 
           {/* Drill-through menu — appears after right-clicking a mark */}
           {drillthroughMenu && (() => {
-            const targets = pages.filter((p) => p.id !== activePageId && p.drillthroughFields?.includes(drillthroughMenu.field));
+            const targets = drillthroughTargets(pages, drillthroughMenu.field, activePageId);
             return (
               <div
                 className="absolute z-30 w-56 rounded border border-studio-border bg-studio-panel shadow-xl text-xs py-1"
@@ -2096,6 +2063,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                 selectedWidgetId={selectedId}
                 records={selectedDatasetAugmented?.records ?? []}
                 measureFields={activeMeasures}
+                parameters={parameters}
                 onAdd={(scope, condition) =>
                   scope === "all_pages"
                     ? setGlobalFilters((prev) => [...prev, { ...condition, id: createFilterId(), scope }])

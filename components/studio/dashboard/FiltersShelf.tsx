@@ -12,7 +12,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Checkbox } from "@/components/ui/checkbox";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { X, Filter as FilterIcon } from "lucide-react";
-import type { Field, FilterCondition, FilterOp, FilterScope } from "./types";
+import type { DashboardParameter, Field, FilterCondition, FilterOp, FilterScope } from "./types";
 import { getDistinctValues } from "./filterEngine";
 
 interface FiltersShelfProps {
@@ -22,6 +22,8 @@ interface FiltersShelfProps {
   selectedWidgetId: string | null;
   records: Record<string, unknown>[];
   measureFields: Field[];
+  /** The dashboard's parameters: a Top N filter can take N from a number parameter. */
+  parameters?: DashboardParameter[];
   onAdd: (scope: FilterScope, condition: Omit<FilterCondition, "id" | "scope">) => void;
   onUpdate: (id: string, updater: (c: FilterCondition) => FilterCondition) => void;
   onRemove: (id: string) => void;
@@ -46,12 +48,14 @@ function FilterChip({
   condition,
   records,
   measureFields,
+  parameters,
   onUpdate,
   onRemove,
 }: {
   condition: FilterCondition;
   records: Record<string, unknown>[];
   measureFields: Field[];
+  parameters: DashboardParameter[];
   onUpdate: (id: string, updater: (c: FilterCondition) => FilterCondition) => void;
   onRemove: (id: string) => void;
 }) {
@@ -65,6 +69,7 @@ function FilterChip({
     [condition.fieldType, condition.field, records],
   );
 
+  const numberParameters = parameters.filter((p) => p.kind === "number");
   const summary = (() => {
     switch (condition.op) {
       case "in":
@@ -74,7 +79,7 @@ function FilterChip({
       case "contains":
         return `contains "${condition.values?.[0] ?? ""}"`;
       case "top_n":
-        return `top ${condition.topN ?? 10}`;
+        return `top ${numberParameters.find((p) => p.id === condition.topNParamId)?.name ?? condition.topN ?? 10}`;
       default:
         return `${OP_LABELS[condition.op]} ${condition.numValue ?? 0}`;
     }
@@ -174,6 +179,20 @@ function FilterChip({
               value={condition.topN ?? 10}
               onChange={(e) => onUpdate(condition.id, (c) => ({ ...c, topN: Number(e.target.value) }))}
             />
+            {numberParameters.length > 0 && (
+              <select
+                className="h-7 w-full text-xs rounded border border-studio-border bg-studio-bg px-1"
+                value={condition.topNParamId ?? ""}
+                onChange={(e) => onUpdate(condition.id, (c) => ({ ...c, topNParamId: e.target.value || undefined }))}
+              >
+                <option value="">N is the number above</option>
+                {numberParameters.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    N is parameter {p.name}
+                  </option>
+                ))}
+              </select>
+            )}
             {measureFields.length > 0 && (
               <select
                 className="h-7 w-full text-xs rounded border border-studio-border bg-studio-bg px-1"
@@ -199,6 +218,7 @@ function FilterZone({
   conditions,
   records,
   measureFields,
+  parameters,
   onDropField,
   onUpdate,
   onRemove,
@@ -207,6 +227,7 @@ function FilterZone({
   conditions: FilterCondition[];
   records: Record<string, unknown>[];
   measureFields: Field[];
+  parameters: DashboardParameter[];
   onDropField: (field: Field) => void;
   onUpdate: (id: string, updater: (c: FilterCondition) => FilterCondition) => void;
   onRemove: (id: string) => void;
@@ -240,6 +261,7 @@ function FilterZone({
             condition={c}
             records={records}
             measureFields={measureFields}
+            parameters={parameters}
             onUpdate={onUpdate}
             onRemove={onRemove}
           />
@@ -259,6 +281,7 @@ export function FiltersShelf({
   selectedWidgetId,
   records,
   measureFields,
+  parameters = [],
   onAdd,
   onUpdate,
   onRemove,
@@ -271,6 +294,7 @@ export function FiltersShelf({
           conditions={visualConditions}
           records={records}
           measureFields={measureFields}
+          parameters={parameters}
           onDropField={(field) =>
             selectedWidgetId &&
             onAdd("visual", { field: field.name, fieldType: field.type, op: defaultOpFor(field.type), values: [], widgetId: selectedWidgetId })
@@ -283,6 +307,7 @@ export function FiltersShelf({
           conditions={pageConditions}
           records={records}
           measureFields={measureFields}
+          parameters={parameters}
           onDropField={(field) => onAdd("page", { field: field.name, fieldType: field.type, op: defaultOpFor(field.type), values: [] })}
           onUpdate={onUpdate}
           onRemove={onRemove}
@@ -292,6 +317,7 @@ export function FiltersShelf({
           conditions={allPagesConditions}
           records={records}
           measureFields={measureFields}
+          parameters={parameters}
           onDropField={(field) => onAdd("all_pages", { field: field.name, fieldType: field.type, op: defaultOpFor(field.type), values: [] })}
           onUpdate={onUpdate}
           onRemove={onRemove}
