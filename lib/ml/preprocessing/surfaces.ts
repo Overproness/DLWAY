@@ -105,6 +105,48 @@ export const DATA_HUB_TRANSFORMS: readonly DataHubSurfaceEntry[] = [
   // the tables a data model is built from
   { transformId: "generate-date-table", group: "row", label: "Date table", order: 11 },
   { transformId: "flatten-hierarchy", group: "combine", label: "Flatten hierarchy", order: 8 },
+
+  // how an amount is spread, time to an event, events grouped into sessions
+  { transformId: "lorenz-curve", group: "reduce", label: "Lorenz and Gini", order: 21 },
+  { transformId: "kaplan-meier", group: "reduce", label: "Survival curve", order: 22 },
+  { transformId: "sessionize", group: "column", label: "Sessionize", order: 22 },
+
+  // numbers and dates written in another convention
+  { transformId: "parse-values", group: "column", label: "Parse numbers and dates", order: 23 },
+  { transformId: "parse-structured", group: "column", label: "Parse JSON / XML", order: 24 },
+
+  // the columns worth giving a model
+  { transformId: "select-features", group: "column", label: "Select features", order: 25 },
+
+  // groups of rows, odd rows, and what is bought together
+  { transformId: "cluster-rows", group: "column", label: "Cluster rows", order: 26 },
+  { transformId: "detect-anomalies", group: "column", label: "Detect anomalies", order: 27 },
+  { transformId: "cluster-quality", group: "reduce", label: "Cluster quality", order: 23 },
+  { transformId: "association-rules", group: "reduce", label: "Market basket rules", order: 24 },
+
+  // places on a map
+  { transformId: "geo-calculate", group: "column", label: "Geo calculate", order: 28 },
+
+  // networks
+  { transformId: "graph-analysis", group: "reduce", label: "Graph analysis", order: 25 },
+  { transformId: "shortest-paths", group: "reduce", label: "Shortest paths", order: 26 },
+
+  // time series
+  { transformId: "rolling-window", group: "column", label: "Rolling window", order: 30 },
+  { transformId: "difference-series", group: "column", label: "Difference", order: 31 },
+  { transformId: "decompose-series", group: "column", label: "Decompose", order: 32 },
+  { transformId: "detect-changepoints", group: "column", label: "Detect change points", order: 33 },
+  { transformId: "resample-series", group: "reduce", label: "Resample to a period", order: 27 },
+  { transformId: "autocorrelation", group: "reduce", label: "Autocorrelation", order: 28 },
+  { transformId: "event-paths", group: "reduce", label: "Event paths", order: 29 },
+
+  // text mining
+  { transformId: "text-tokens", group: "column", label: "Text tokens", order: 34 },
+  { transformId: "detect-language", group: "column", label: "Detect language", order: 35 },
+  { transformId: "score-sentiment", group: "column", label: "Score sentiment", order: 36 },
+  { transformId: "topic-model", group: "column", label: "Topic model", order: 37 },
+  { transformId: "text-similarity", group: "column", label: "Text similarity", order: 38 },
+  { transformId: "extract-keywords", group: "column", label: "Extract keywords", order: 39 },
 ];
 
 export const DATA_HUB_TRANSFORM_IDS: ReadonlySet<string> = new Set(

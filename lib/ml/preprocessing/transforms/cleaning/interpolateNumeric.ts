@@ -48,7 +48,11 @@ function interpolateColumn(values: (number | string | boolean | null)[], method:
       continue;
     }
     const points: [number, number][] = neighborIdx.map((idx) => [idx, values[idx] as number]);
-    out[i] = lagrangeAt(points, i);
+    // Between two known values: the weighted sum over one division, which is exact where the line passes through whole numbers (10, ?, ?, 40 gives 20 and 30, not 29.999999999999996).
+    if (points.length === 2) {
+      const [[x0, y0], [x1, y1]] = points;
+      out[i] = (y0 * (x1 - i) + y1 * (i - x0)) / (x1 - x0);
+    } else out[i] = lagrangeAt(points, i);
     filled++;
   }
   return { values: out, filled };

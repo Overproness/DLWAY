@@ -22,7 +22,7 @@ let enriched: Enriched;
 beforeAll(async () => {
   engine = await openEngine();
   enriched = await enrichedOrders(engine, await loadMini(engine));
-});
+}, 120_000);
 afterAll(async () => {
   await engine.close();
 });

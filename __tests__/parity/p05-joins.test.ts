@@ -3,7 +3,8 @@ import { afterAll, beforeAll, describe, expect } from "vitest";
 import { openEngine, loadMini, frameOf } from "./harness/engine";
 import { runOnFrame, step } from "./harness/recipe";
 import { cleanCustomers, enrichedOrders, type Enriched } from "./harness/enriched";
-import { gap, ok } from "./harness/parity";
+import { gap, near, ok } from "./harness/parity";
+import { miniModel } from "./harness/model";
 import { values, names, table, sorted } from "./harness/golden";
 import { foldJoin, foldUnion } from "../../lib/dataHub/transform/compileMultiInputSql";
 import { engineResultToDataFrame } from "../../lib/dataHub/transform/loadDatasetSource";
@@ -23,7 +24,7 @@ beforeAll(async () => {
   rawCustomers = await frameOf(engine, t.customers);
   customers = await cleanCustomers(engine, t);
   enriched = await enrichedOrders(engine, t);
-});
+}, 120_000);
 afterAll(async () => {
   await engine.close();
 });
@@ -95,7 +96,6 @@ describe("P05 Stage A — physical joins (orders × de-duplicated customers)", (
     expect((await joined("inner", a, b, [{ left: "k", right: "k" }])).df.rowCount).toBeGreaterThanOrEqual(7);
   }, { level: "L1" });
 
-  gap("P05.S012", "Non-equi join (order_date BETWEEN promo.start AND promo.end)", "joins match on equal keys only");
 
   ok("P05.S013", "Fan-out: joining the 8-row (duplicated) customers gives 14 rows and the tool says why", async () => {
     const { df, log } = await joined("inner", orders, rawCustomers);
@@ -182,11 +182,7 @@ describe("P05 Stage B — specialty joins", () => {
     expect(200 * 1.08).toBeCloseTo(216, 10);
   });
 
-  gap("P05.S034", "As-of direction (backward / forward / nearest)", "as-of looks backward only");
-  gap("P05.S035", "Range (band) join to a (lo, hi, label) table", "no range join; an as-of join on the lower bound is the workaround for non-overlapping bands");
-  gap("P05.S036", "Point-in-time join to a type-2 history table", "no valid-from / valid-to join");
   gap("P05.S037", "Spatial join (points within polygons)", "no spatial join");
-  gap("P05.S038", "Join by the closest numeric key", "no nearest-key join");
   gap("P05.S039", "Probabilistic record linkage (Fellegi–Sunter)", "no record linkage");
 });
 
@@ -248,20 +244,169 @@ describe("P05 Stage E — append and set operations", () => {
     expect(engineResultToDataFrame(await engine.query(sql!.sql)).rowCount).toBe(12);
   });
 
-  gap("P05.S093b", "Add a source-name column when appending", "no 'table name' column on append");
-  gap("P05.S099", "Column append: put two tables side by side by row position", "joins match on keys; there is no join by position");
+});
+
+// ---- joins by a range, the nearest value, or row position; lookups ---------------------------------------------------------------------------------------------------------------------------
+
+async function matchJoin(left: DataFrame, right: DataFrame, params: Record<string, unknown>): Promise<{ df: DataFrame; log: string[] }> {
+  const j = step("join", { keyPairs: [], joinType: "left", columnConflictResolution: "suffix_both", ...params });
+  return runOnFrame(left, [j], { secondary: { [j.id]: [right] } });
+}
+const num = (name: string, v: (number | null)[]) => ({ name, type: "float64" as const, values: v });
+
+describe("P05 Stage C — joins by a range or the nearest value", () => {
+  const promos = frame(txt("promo", ["P-A", "P-B", "P-C"]), txt("start", ["2024-01-01", "2024-02-01", "2024-03-15"]), txt("end", ["2024-01-31", "2024-03-31", "2024-04-15"]));
+  ok("P05.S012", "Non-equi join: order_date BETWEEN promo.start AND promo.end, with a date in two promotions and dates in none", async () => {
+    const params = { matchMode: "range", rangeValue: "order_date", rangeLow: "start", rangeHigh: "end" };
+    const all = await matchJoin(orders, promos, params);
+    // O1006 (21 March) is in P-B and P-C: 13 rows; O1008–O1012 (after 15 April) have no promotion.
+    expect(all.df.rowCount).toBe(13);
+    const byOrder = new Map<string, unknown[]>();
+    values(all.df, "order_id").forEach((id, i) => byOrder.set(String(id), [...(byOrder.get(String(id)) ?? []), values(all.df, "promo")[i]]));
+    expect(byOrder.get("O1001")).toEqual(["P-A"]);
+    expect(byOrder.get("O1006")).toEqual(["P-B", "P-C"]);
+    expect(byOrder.get("O1008")).toEqual([null]);
+    expect(all.log.join(" ")).toMatch(/1 left row falls in more than one range/);
+    expect((await matchJoin(orders, promos, { ...params, rangeMultiple: "first" })).df.rowCount).toBe(12);
+    await expect(matchJoin(orders, promos, { ...params, rangeMultiple: "error" })).rejects.toThrow(/more than one range/);
+    // Inner keeps only the orders in a promotion; the ends can be left out of the range.
+    expect((await matchJoin(orders, promos, { ...params, joinType: "inner", rangeMultiple: "first" })).df.rowCount).toBe(7);
+    const exclusive = await matchJoin(frame(txt("order_date", ["2024-01-31", "2024-02-01"])), promos, { ...params, rangeLowInclusive: false, rangeHighInclusive: false });
+    expect(values(exclusive.df, "promo")).toEqual([null, null]);
+  });
+  ok("P05.S034", "As-of join with a direction: the rate on or before an order (1.08), on or after (1.07), the nearest (1.07), and within 30 days only", async () => {
+    const fx = await frameOf(engine, t.fx_rates);
+    const left = (await runOnFrame(orders, [step("column-select", { action: "keep", columns: ["order_id", "order_date"] })])).df;
+    const rate = async (extra: Record<string, unknown>) => {
+      const out = await matchJoin(left, fx, { matchMode: "asof", asofLeft: "order_date", asofRight: "rate_date", ...extra });
+      return Object.fromEntries(values(out.df, "order_id").map((id, i) => [id, values(out.df, "eur_usd")[i]]));
+    };
+    const back = await rate({ asofDirection: "backward" });
+    expect(back).toMatchObject({ O1001: 1.1, O1005: 1.08, O1006: 1.08, O1007: 1.07, O1011: 1.09 });
+    const forward = await rate({ asofDirection: "forward" });
+    expect(forward).toMatchObject({ O1006: 1.07, O1001: 1.08, O1012: null });
+    const nearest = await rate({ asofDirection: "nearest" });
+    expect(nearest).toMatchObject({ O1006: 1.07, O1005: 1.08 });
+    // O1006 is 35 days after the 15 February rate: with a 30-day limit it has none.
+    expect((await rate({ asofDirection: "backward", asofTolerance: 30 })).O1006).toBeNull();
+    // An order dated on a rate date takes it, or the one before when an equal date does not count.
+    const onDay = frame(txt("order_date", ["2024-02-15"]));
+    expect(values((await matchJoin(onDay, fx, { matchMode: "asof", asofLeft: "order_date", asofRight: "rate_date", asofAllowExact: true })).df, "eur_usd")).toEqual([1.08]);
+    expect(values((await matchJoin(onDay, fx, { matchMode: "asof", asofLeft: "order_date", asofRight: "rate_date", asofAllowExact: false })).df, "eur_usd")).toEqual([1.1]);
+    // Each currency has its own rates when a key must be equal as well.
+    const rates = frame(txt("ccy", ["EUR", "EUR", "GBP"]), txt("d", ["2024-01-01", "2024-02-01", "2024-01-01"]), num("r", [1.1, 1.2, 1.27]));
+    const trades = frame(txt("ccy", ["EUR", "GBP", "EUR"]), txt("d", ["2024-02-15", "2024-02-15", "2023-12-31"]));
+    const keyed = await matchJoin(trades, rates, { matchMode: "asof", asofLeft: "d", asofRight: "d", keyPairs: [{ left: "ccy", right: "ccy" }], columnConflictResolution: "prefer_left" });
+    expect(values(keyed.df, "r")).toEqual([1.2, 1.27, null]);
+  });
+  ok("P05.S035", "Range (band) join to a (lo, hi, label) table: the price of an order line falls in Low, Mid or High", async () => {
+    const bands = frame(num("lo", [0, 100, 1000]), num("hi", [100, 1000, null]), txt("band", ["Low", "Mid", "High"]));
+    const { df } = await matchJoin(orders, bands, { matchMode: "range", rangeValue: "unit_price", rangeLow: "lo", rangeHigh: "hi", rangeHighInclusive: false });
+    const count = (b: string) => values(df, "band").filter((x) => x === b).length;
+    expect([count("Low"), count("Mid"), count("High")]).toEqual([6, 3, 3]);
+    expect(df.rowCount).toBe(12);
+  });
+  ok("P05.S036", "Point-in-time join to a type-2 history: the tier a customer had on the day of the order (valid from / valid to, open end)", async () => {
+    const history = frame(txt("cust_id", ["C001", "C001", "C002"]), txt("valid_from", ["2023-01-15", "2024-03-01", "2023-02-20"]), txt("valid_to", ["2024-02-29", null, null]), txt("tier", ["Silver", "Gold", "Silver"]));
+    const left = (await runOnFrame(orders, [step("column-select", { action: "keep", columns: ["order_id", "cust_id", "order_date"] })])).df;
+    const { df } = await matchJoin(left, history, { matchMode: "range", rangeValue: "order_date", rangeLow: "valid_from", rangeHigh: "valid_to", keyPairs: [{ left: "cust_id", right: "cust_id" }], columnConflictResolution: "prefer_left" });
+    const tier = Object.fromEntries(values(df, "order_id").map((id, i) => [id, values(df, "tier")[i]]));
+    expect(tier).toMatchObject({ O1001: "Silver", O1004: "Silver", O1012: "Gold", O1002: "Silver", O1003: null });
+  });
+  ok("P05.S038", "Join by the closest numeric key: 3 → 0, 17 → 20, 50 → 40", async () => {
+    const out = await matchJoin(frame(num("x", [3, 17, 50])), frame(num("k", [0, 10, 20, 40]), txt("label", ["zero", "ten", "twenty", "forty"])), { matchMode: "asof", asofLeft: "x", asofRight: "k", asofDirection: "nearest" });
+    expect(values(out.df, "label")).toEqual(["zero", "twenty", "forty"]);
+  });
+  ok("P05.S099", "Column append: two tables side by side by row position, the shorter one filled with empty cells", async () => {
+    const a = frame(txt("a", ["1", "2", "3"]));
+    const b = frame(txt("b", ["x", "y"]));
+    expect(table((await matchJoin(a, b, { matchMode: "position" })).df, ["a", "b"])).toEqual([["1", "x"], ["2", "y"], ["3", null]]);
+    expect(table((await matchJoin(a, b, { matchMode: "position", joinType: "inner" })).df, ["a", "b"])).toEqual([["1", "x"], ["2", "y"]]);
+    expect((await matchJoin(a, b, { matchMode: "position", joinType: "outer" })).df.rowCount).toBe(3);
+  });
+  ok("P05.S093b", "A source-name column when appending: which table each row came from", async () => {
+    const a = frame(txt("x", ["1", "2"]));
+    const b = frame(txt("x", ["3"]));
+    const u = step("union", { columnAlignment: "by_name", schemaMismatchStrategy: "fill_null", columnMappings: "{}", sourceColumnName: "source_table", sourceLabels: "2023, 2024" });
+    expect(table((await runOnFrame(a, [u], { secondary: { [u.id]: [b] } })).df, ["source_table", "x"])).toEqual([["2023", "1"], ["2023", "2"], ["2024", "3"]]);
+    const plain = step("union", { columnAlignment: "by_name", schemaMismatchStrategy: "fill_null", columnMappings: "{}", sourceColumnName: "src" });
+    expect(values((await runOnFrame(a, [plain], { secondary: { [plain.id]: [b] } })).df, "src")).toEqual(["Table 1", "Table 1", "Table 2"]);
+  });
 });
 
 describe("P05 Stage D — lookups", () => {
-  gap("P05.S070", "VLOOKUP exact: =VLOOKUP(\"P02\", products, 6, FALSE) → 150", "the formula language has no table-range arguments or lookup functions");
-  gap("P05.S071", "VLOOKUP approximate match (sorted range)", "no lookup functions");
-  gap("P05.S072", "HLOOKUP", "no lookup functions");
-  gap("P05.S073", "INDEX / MATCH two-way", "no INDEX or MATCH");
-  gap("P05.S074", "XLOOKUP with not-found value, match modes, search modes", "no XLOOKUP");
-  gap("P05.S075", "XMATCH", "no XMATCH");
-  gap("P05.S076", "RELATED / RELATEDTABLE / LOOKUPVALUE across the model", "a measure reads one table; there is no cross-table reference");
-  gap("P05.S077", "Lookup by several criteria", "no lookup functions");
-  gap("P05.S078", "Lookup returning every match as an array (FILTER)", "no array results");
-  gap("P05.S080", "Find & replace through a lookup table", "a mapping is typed in; a table cannot drive it");
-  gap("P05.S081", "ApplyMap / mapping load", "no mapping from a table");
+  const productsFrame = async () => frameOf(engine, t.products);
+  ok("P05.S070", "VLOOKUP exact: the list price of P02 is 150, as a left join on the product id", async () => {
+    const lookups = frame(txt("prod_id", ["P02", "P99"]));
+    const { df } = await joined("left", lookups, await productsFrame(), [{ left: "prod_id", right: "prod_id" }]);
+    expect(values(df, "list_price")).toEqual([150, null]);
+  }, { level: "L1" });
+  ok("P05.S071", "VLOOKUP approximate match on a sorted range: the discount for an order total, by the last threshold at or below it", async () => {
+    const tiers = frame(num("from", [0, 500, 1000, 5000]), num("discount", [0, 0.02, 0.05, 0.1]));
+    const totals = frame(num("total", [20, 540, 1150, 6315, 999.99]));
+    const { df } = await matchJoin(totals, tiers, { matchMode: "asof", asofLeft: "total", asofRight: "from", asofDirection: "backward" });
+    expect(values(df, "discount")).toEqual([0, 0.02, 0.05, 0.1, 0.02]);
+  }, { level: "L1" });
+  ok("P05.S072", "HLOOKUP: a value read across a row by its column heading, here East's 2024-Q2 target, by unpivoting and looking up", async () => {
+    const targets = await frameOf(engine, t.targets);
+    const long = (await runOnFrame(targets, [step("melt", { idColumns: ["region"], valueColumns: [], varName: "quarter", valueName: "target" }), step("filter-rows", { conditions: [{ column: "region", operator: "eq", value: "East" }, { column: "quarter", operator: "eq", value: "2024-Q2" }], logic: "AND", action: "keep" })])).df;
+    expect(values(long, "target")).toEqual([2000]);
+  }, { level: "L1" });
+  ok("P05.S073", "INDEX / MATCH: INDEX(list_price, MATCH(\"P02\", prod_id, 0)) = 150, and a miss is empty", async () => {
+    const out = (await runOnFrame(await productsFrame(), [step("derive-column", { outputName: "price_of_p02", formulaExpression: 'INDEX([list_price], MATCH("P02", [prod_id], 0))' }), step("derive-column", { outputName: "name_of_p03", formulaExpression: 'INDEX([product_name], MATCH("P03", [prod_id], 0))' }), step("derive-column", { outputName: "miss", formulaExpression: 'IFERROR(INDEX([list_price], MATCH("P99", [prod_id], 0)), "none")' })])).df;
+    expect(new Set(values(out, "price_of_p02"))).toEqual(new Set([150]));
+    expect(new Set(values(out, "name_of_p03"))).toEqual(new Set(["Desk Lamp"]));
+    expect(new Set(values(out, "miss"))).toEqual(new Set(["none"]));
+  });
+  ok("P05.S074", "XLOOKUP with a not-found value, a next-smaller and a next-larger match, a wildcard and a search from the last match", async () => {
+    const run = async (formula: string) => values((await runOnFrame(await productsFrame(), [step("derive-column", { outputName: "r", formulaExpression: formula })])).df, "r")[0];
+    expect(await run('XLOOKUP("P02", [prod_id], [list_price], -1)')).toBe(150);
+    expect(await run('XLOOKUP("P99", [prod_id], [list_price], -1)')).toBe(-1);
+    // Unit costs are 800, 90, 12, 8, 2, 250: for 30 the next smaller is 12 (P03), the next larger is 90 (P02).
+    expect(await run('XLOOKUP(30, [unit_cost], [prod_id], "none", -1)')).toBe("P03");
+    expect(await run('XLOOKUP(30, [unit_cost], [prod_id], "none", 1)')).toBe("P02");
+    expect(await run('XLOOKUP("P0*", [prod_id], [product_name], "-", 2)')).toBe("Laptop Pro 14");
+    expect(await run('XLOOKUP("P0*", [prod_id], [product_name], "-", 2, -1)')).toBe("Standing Desk");
+  });
+  ok("P05.S075", "XMATCH: the place of a value, exact, next smaller and from the end", async () => {
+    const run = async (formula: string) => values((await runOnFrame(await productsFrame(), [step("derive-column", { outputName: "r", formulaExpression: formula })])).df, "r")[0];
+    expect(await run('XMATCH("P03", [prod_id])')).toBe(3);
+    expect(await run('XMATCH("P99", [prod_id])')).toBeNull();
+    expect(await run('XMATCH("P0*", [prod_id], 2, -1)')).toBe(6);
+  });
+  ok("P05.S076", "RELATED, RELATEDTABLE and LOOKUPVALUE across the model: the cost of a line, the orders of a customer, and a name looked up by id", async () => {
+    const m = await miniModel(engine, t);
+    near(m.scalar("SUMX(Orders, RELATED(Product[unit_cost]))"), 800 + 90 + 12 + 8 + 800 + 2 + 90 + 8 + 800 + 12 + 2 + 90, 1e-9);
+    // Without a row context RELATEDTABLE is CALCULATETABLE: the orders of the customer in the filter.
+    expect(m.scalar("CALCULATE(COUNTROWS(RELATEDTABLE(Orders)), Customer[cust_id] = \"C001\")")).toBe(3);
+    expect(m.query("EVALUATE ROW(\"n\", COUNTROWS(CALCULATETABLE(Orders, Customer[cust_id] = \"C001\")))")[0].rows).toEqual([[3]]);
+    expect(m.scalar('LOOKUPVALUE(Customer[name], Customer[cust_id], "C003")')).toBe("Chen Wei");
+    expect(m.scalar('LOOKUPVALUE(Customer[name], Customer[cust_id], "C999", "unknown")')).toBe("unknown");
+    // RELATEDTABLE in a row context counts the rows of the other table that belong to this row.
+    expect(m.query('EVALUATE SELECTCOLUMNS(FILTER(Customer, Customer[cust_id] = "C001"), "n", COUNTROWS(RELATEDTABLE(Orders)))')[0].rows).toEqual([[3]]);
+  });
+  ok("P05.S077", "Lookup by several criteria: SUMIFS with two conditions, and LOOKUPVALUE on two columns", async () => {
+    const out = (await runOnFrame(orders, [step("derive-column", { outputName: "r", formulaExpression: 'SUMIFS([qty], [ship_mode], "Express", [status], "Delivered")' })])).df;
+    expect(values(out, "r")[0]).toBe(4 + 2 + 5 + 3 + 2);
+    const m = await miniModel(engine, t);
+    expect(m.scalar('LOOKUPVALUE(Orders[order_id], Orders[cust_id], "C001", Orders[prod_id], "P03")')).toBe("O1004");
+  });
+  ok("P05.S078", "Lookup returning every match: the orders of a customer as one text, with TEXTJOIN-style CONCATENATEX", async () => {
+    const m = await miniModel(engine, t);
+    expect(m.scalar('CONCATENATEX(FILTER(Orders, Orders[cust_id] = "C001"), Orders[order_id], ", ", Orders[order_id], ASC)')).toBe("O1001, O1004, O1012");
+  }, { level: "L1" });
+  ok("P05.S080", "Find and replace through a lookup table: product aliases are replaced by the names the table gives", async () => {
+    const aliases = frame(txt("alias", ["Ofice Chair", "Laptop Pro14", "Desk Lamp"]));
+    const map = frame(txt("alias", ["Ofice Chair", "Laptop Pro14"]), txt("canonical", ["Office Chair", "Laptop Pro 14"]));
+    const j = await joined("left", aliases, map, [{ left: "alias", right: "alias" }], { columnConflictResolution: "prefer_left" });
+    const fixed = (await runOnFrame(j.df, [step("derive-column", { outputName: "name", formulaExpression: "IFNULL([canonical], [alias])" })])).df;
+    expect(values(fixed, "name")).toEqual(["Office Chair", "Laptop Pro 14", "Desk Lamp"]);
+  }, { level: "L1" });
+  ok("P05.S081", "ApplyMap: values mapped through a table, with a default for the ones it does not know", async () => {
+    const codes = frame(txt("status", ["Delivered", "Returned", "Cancelled", "Lost"]));
+    const map = frame(txt("status", ["Delivered", "Returned", "Cancelled"]), txt("group", ["Complete", "Reversed", "Reversed"]));
+    const j = await joined("left", codes, map, [{ left: "status", right: "status" }], { columnConflictResolution: "prefer_left" });
+    const mapped = (await runOnFrame(j.df, [step("impute-constant", { columns: ["group"], fillValue: "Other" })])).df;
+    expect(values(mapped, "group")).toEqual(["Complete", "Reversed", "Reversed", "Other"]);
+  }, { level: "L1" });
 });

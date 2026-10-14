@@ -322,13 +322,45 @@ function summarizeColumns(it: Interp, a: Node[], env: Env): Tbl {
   const ctx0 = outer.ctx;
   const shadow = ctx0;
 
-  // The options each group item offers: the rows its columns have in view, and a total row when it is rolled up.
+  // Columns of one table that are not rolled up are grouped together: only the combinations the table has are listed (auto-exists), not every pairing of their values.
+  interface Unit {
+    cols: ColRt[];
+    /** Where each of the columns goes in the result. */
+    slots: number[];
+    flag: string | null;
+    rollup: boolean;
+  }
+  const units: Unit[] = [];
+  const unitOfTable = new Map<string, Unit>();
+  let slot = 0;
+  const slotCols: ColRt[] = [];
+  for (const item of items) {
+    const slots = item.cols.map((c) => {
+      slotCols[slot] = c;
+      return slot++;
+    });
+    if (item.rollup) {
+      units.push({ cols: item.cols, slots, flag: item.flag, rollup: true });
+      continue;
+    }
+    const key = item.cols[0].table.lower;
+    let unit = unitOfTable.get(key);
+    if (!unit) {
+      unit = { cols: [], slots: [], flag: null, rollup: false };
+      unitOfTable.set(key, unit);
+      units.push(unit);
+    }
+    unit.cols.push(...item.cols);
+    unit.slots.push(...slots);
+  }
+
+  // The options each unit offers: the rows its columns have in view, and a total row when it is rolled up.
   type Option = { values: Cell[]; total: boolean };
-  const options: Option[][] = items.map((item) => {
-    const table = item.cols[0].table;
-    if (item.cols.some((c) => c.table !== table)) throw new DaxError("The columns of one group have to be from the same table.");
+  const options: Option[][] = units.map((unit) => {
+    const table = unit.cols[0].table;
+    if (unit.cols.some((c) => c.table !== table)) throw new DaxError("The columns of one group have to be from the same table.");
     const ids = ctx0.ids(it.model, table);
-    const arrays = item.cols.map((c) => it.model.valuesOf(c));
+    const arrays = unit.cols.map((c) => it.model.valuesOf(c));
     const seen = new Set<string>();
     const rows: Cell[][] = [];
     for (let k = 0; k < ids.length; k++) {
@@ -347,29 +379,33 @@ function summarizeColumns(it: Interp, a: Node[], env: Env): Tbl {
     });
     // A table that rows of another point at with no match has a blank member; it is listed when any relationship (even one a measure switches on) leaves rows unmatched, and dropped below when nothing is there.
     const hasBlank = rows.some((r) => r.every((v) => v === null));
-    const blankPossible = !hasBlank && it.model.relationships().some((rel) => rel.one.table === table && rel.kind !== "many-to-many" && rel.hasOrphans);
-    if (blankPossible) rows.unshift(item.cols.map(() => null));
+    // A filter the query applies to one of the columns (FILTER(ALL(col), …)) that leaves BLANK out leaves the blank member out too.
+    const blankFiltered = unit.cols.some((c) => {
+      const set = ctx0.colFilter(c.table.name, c.name);
+      return set !== undefined && !set.has(null);
+    });
+    const blankPossible = !hasBlank && !blankFiltered && it.model.relationships().some((rel) => rel.one.table === table && rel.kind !== "many-to-many" && rel.hasOrphans);
+    if (blankPossible) rows.unshift(unit.cols.map(() => null));
     const out: Option[] = rows.map((values) => ({ values, total: false }));
-    if (item.rollup && item.flag !== null) out.push({ values: item.cols.map(() => null), total: true });
+    if (unit.rollup && unit.flag !== null) out.push({ values: unit.cols.map(() => null), total: true });
     return out;
   });
 
-  const flagItems = items.map((item, k) => ({ item, k })).filter((x) => x.item.flag !== null);
+  const flagUnits = units.map((unit, k) => ({ unit, k })).filter((x) => x.unit.flag !== null);
   const outCols: TCol[] = [
-    ...items.flatMap((item) => item.cols.map((c) => ({ name: c.name, table: c.table.name, column: c.name, type: c.type }))),
-    ...flagItems.map(({ item }) => ({ name: item.flag as string, table: null, column: null, type: "boolean" as ColumnType })),
+    ...slotCols.map((c) => ({ name: c.name, table: c.table.name, column: c.name, type: c.type })),
+    ...flagUnits.map(({ unit }) => ({ name: unit.flag as string, table: null, column: null, type: "boolean" as ColumnType })),
   ];
-  const rows: Cell[][] = [];
   const measureValues: Cell[][] = measures.map(() => []);
   const kept: Cell[][] = [];
 
   const walk = (k: number, chosen: Option[]): void => {
-    if (k === items.length) {
+    if (k === units.length) {
       let ctx = ctx0;
       const scope = new Set<string>();
-      chosen.forEach((opt, ik) => {
+      chosen.forEach((opt, ui) => {
         if (opt.total) return;
-        items[ik].cols.forEach((c, ci) => {
+        units[ui].cols.forEach((c, ci) => {
           ctx = ctx.withCol(c.table.name, c.name, [norm(opt.values[ci])]);
           scope.add(colKey(c.table.name, c.name));
         });
@@ -377,10 +413,10 @@ function summarizeColumns(it: Interp, a: Node[], env: Env): Tbl {
       const e: Env = { ...outer, ctx, scope, shadow, frames: [] };
       const values = measures.map((m) => it.scalar(m.expr, e));
       if (measures.length > 0 ? values.every((v) => v === null) : !rowExists(it, ctx)) return;
-      kept.push([
-        ...chosen.flatMap((o) => o.values),
-        ...flagItems.map(({ k: ik }) => chosen[ik].total),
-      ]);
+      const row: Cell[] = new Array(slotCols.length + flagUnits.length).fill(null);
+      chosen.forEach((opt, ui) => units[ui].slots.forEach((sl, ci) => (row[sl] = opt.values[ci])));
+      flagUnits.forEach(({ k: ui }, fi) => (row[slotCols.length + fi] = chosen[ui].total));
+      kept.push(row);
       values.forEach((v, mi) => measureValues[mi].push(v));
       return;
     }
@@ -389,7 +425,7 @@ function summarizeColumns(it: Interp, a: Node[], env: Env): Tbl {
   const total = options.reduce((p, o) => p * Math.max(1, o.length), 1);
   if (total > 2_000_000) throw new DaxError("SUMMARIZECOLUMNS would have to look at more than 2 million combinations of the columns it groups by.");
   walk(0, []);
-  rows.push(...kept);
+  const rows = kept;
   const g = outCols.length;
   const cols = [...outCols, ...measures.map((m, k) => tcolOf(m.name, measureValues[k]))];
   return new Tbl(cols, rows.length, (r, c) => (c < g ? rows[r][c] : measureValues[c - g][r]));

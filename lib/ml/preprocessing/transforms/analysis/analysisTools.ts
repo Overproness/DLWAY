@@ -19,7 +19,7 @@ import { evaluateFormulaColumn } from "../../expressionEngine";
 type Params = Record<string, unknown>;
 type State = Record<string, never>;
 
-function stateless(def: { id: string; name: string; description: string; paramsSchema: Transform["paramsSchema"]; validateParams?: (p: Params) => string | null; transform: (df: DataFrame, p: Params) => TransformResult }): Transform<Params, State> {
+export function stateless(def: { id: string; name: string; description: string; paramsSchema: Transform["paramsSchema"]; validateParams?: (p: Params) => string | null; transform: (df: DataFrame, p: Params) => TransformResult }): Transform<Params, State> {
   const tool: Transform<Params, State> = {
     id: def.id,
     name: def.name,
@@ -40,24 +40,24 @@ function stateless(def: { id: string; name: string; description: string; paramsS
   return tool;
 }
 
-const names = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x !== "") : []);
-const text = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : v === undefined || v === null ? fallback : String(v));
-const num = (v: unknown, fallback: number): number => {
+export const names = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x !== "") : []);
+export const text = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : v === undefined || v === null ? fallback : String(v));
+export const num = (v: unknown, fallback: number): number => {
   const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : Number.NaN;
   return Number.isFinite(n) ? n : fallback;
 };
-const find = (df: DataFrame, name: string): Column => {
+export const find = (df: DataFrame, name: string): Column => {
   const c = df.columns.find((x) => x.name === name);
   if (!c) throw new Error(`There is no column "${name}".`);
   return c;
 };
 /** A column as numbers (null where a cell is empty or not a number). A date column is read as its days. */
-const numbers = (c: Column): (number | null)[] => c.values.map((v) => (typeof v === "boolean" ? null : toNumber(v)));
-const present = (xs: readonly (number | null)[]): number[] => xs.filter((x): x is number => x !== null && Number.isFinite(x));
-const isNumeric = (c: Column): boolean => c.type === "float64" || c.type === "int64" || (c.type !== "datetime" && c.values.some((v) => v !== null) && c.values.filter((v) => v !== null && v !== "").every((v) => toNumber(v) !== null));
+export const numbers = (c: Column): (number | null)[] => c.values.map((v) => (typeof v === "boolean" ? null : toNumber(v)));
+export const present = (xs: readonly (number | null)[]): number[] => xs.filter((x): x is number => x !== null && Number.isFinite(x));
+export const isNumeric = (c: Column): boolean => c.type === "float64" || c.type === "int64" || (c.type !== "datetime" && c.values.some((v) => v !== null) && c.values.filter((v) => v !== null && v !== "").every((v) => toNumber(v) !== null));
 
-const column = (name: string, type: ColumnType, values: CellValue[]): Column => ({ name, type, values });
-const table = (cols: Column[]): DataFrame => ({ columns: cols, rowCount: cols[0]?.values.length ?? 0 });
+export const column = (name: string, type: ColumnType, values: CellValue[]): Column => ({ name, type, values });
+export const table = (cols: Column[]): DataFrame => ({ columns: cols, rowCount: cols[0]?.values.length ?? 0 });
 
 const requireColumn = (p: Params, key: string, label: string): string => {
   const name = text(p[key]);

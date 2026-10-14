@@ -27,7 +27,7 @@ beforeAll(async () => {
   enriched = await enrichedOrders(engine, t);
   const probe = await engine.query(`SELECT * FROM ${t.orders} LIMIT 0`);
   ordersProfile = await profileDataset({ kind: "duckdb", engine, tableSql: t.orders, columns: probe.columns });
-});
+}, 120_000);
 afterAll(async () => {
   await engine.close();
 });

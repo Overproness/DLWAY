@@ -60,6 +60,7 @@ const decodeEntities = (s: string): string =>
     return NAMED_ENTITIES[body.toLowerCase()] ?? m;
   });
 
+const STROKED: Record<string, string> = { Ł: "L", ł: "l", Ø: "O", ø: "o", Đ: "D", đ: "d", Ħ: "H", ħ: "h", ß: "ss", Æ: "AE", æ: "ae", Œ: "OE", œ: "oe" };
 const EMOJI = /(?:\p{Extended_Pictographic}|\p{Regional_Indicator}|[‍️⃣]|[\u{1f3fb}-\u{1f3ff}])+/gu;
 
 export const TEXT_EXTRA_FUNCTIONS: Record<string, Fn> = {
@@ -131,7 +132,8 @@ export const TEXT_EXTRA_FUNCTIONS: Record<string, Fn> = {
     return Array.from(source.slice(0, at)).length + 1;
   },
   // Cleaning functions.
-  REMOVEACCENTS: (a) => text(a[0]).normalize("NFD").replace(/\p{M}+/gu, "").normalize("NFC"),
+  // The letters with a stroke or a ligature (Ł, Ø, ß, Æ) do not decompose into a letter and a mark, so they are written out.
+  REMOVEACCENTS: (a) => text(a[0]).normalize("NFD").replace(/\p{M}+/gu, "").replace(/[ŁłØøĐđĦħßÆæŒœ]/g, (c) => STROKED[c]).normalize("NFC"),
   NORMALIZE: (a) => {
     const form = (text(a[1]) || "NFC").toUpperCase();
     return ["NFC", "NFD", "NFKC", "NFKD"].includes(form) ? text(a[0]).normalize(form as "NFC") : null;

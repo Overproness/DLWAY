@@ -4,7 +4,7 @@
 // aggregate-level filter distinction (see applyTopNFilters) is easy to reason
 // about and unit-test in isolation.
 import type { ChartDataRow } from "./chartGenerators/types";
-import type { FilterCondition } from "./types";
+import type { DashboardParameter, DashboardWidget, FilterCondition } from "./types";
 
 /** Filters that can be evaluated per-row, before aggregation. */
 export function applyRowFilters(
@@ -52,6 +52,25 @@ export function applyTopNFilters(data: ChartDataRow[], conditions: FilterConditi
       .slice(0, c.topN);
   }
   return rows;
+}
+
+/** The rows a slicer offers its values from: every row of the table, or — when the slicer is set to relevant values only — the rows that pass `conditions` (the filters on the page other than the slicer's own). */
+export function slicerRecords(
+  widget: Pick<DashboardWidget, "marks">,
+  records: Record<string, unknown>[],
+  conditions: FilterCondition[],
+): Record<string, unknown>[] {
+  return widget.marks.slicerRelevantOnly ? applyRowFilters(records, conditions) : records;
+}
+
+/** Top-N conditions bound to a number parameter take N from the parameter's current value. */
+export function resolveTopNParameters(conditions: FilterCondition[], parameters: DashboardParameter[]): FilterCondition[] {
+  if (!conditions.some((c) => c.topNParamId)) return conditions;
+  return conditions.map((c) => {
+    if (!c.topNParamId) return c;
+    const n = Math.floor(Number(parameters.find((p) => p.id === c.topNParamId && p.kind === "number")?.currentValue));
+    return Number.isFinite(n) && n > 0 ? { ...c, topN: n } : c;
+  });
 }
 
 /** Merges visual-scoped + page-scoped + all-pages conditions relevant to one widget. */

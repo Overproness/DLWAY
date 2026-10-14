@@ -15,7 +15,7 @@ beforeAll(async () => {
   engine = await openEngine();
   enriched = await enrichedOrders(engine, await loadMini(engine));
   nonCancelled = (await runOnFrame(enriched.df, [step("filter-rows", { conditions: [{ column: "status", operator: "neq", value: "Cancelled" }], logic: "AND", action: "keep" })])).df;
-});
+}, 120_000);
 afterAll(async () => {
   await engine.close();
 });

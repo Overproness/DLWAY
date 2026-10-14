@@ -404,11 +404,21 @@ export const FILTER_FUNCTIONS: Record<string, Fn> = {
     return table.asTbl(ctx.ids(it.model, table));
   },
   ALLSELECTED: (it, a, env) => {
-    const op = a.length ? filterOp(it, { t: "call", name: "ALLSELECTED", args: a }, env) : ({ k: "selected" } as Op);
+    if (a.length === 0) throw new DaxError("ALLSELECTED() with no arguments can only be used as a filter argument of CALCULATE.");
+    // The values (or rows) there would be if only the filters outside the visual were on.
+    const op = filterOp(it, { t: "call", name: "ALLSELECTED", args: a }, env);
     const ctx = applyOp(it, env.ctx, op, env);
-    const target = a[0];
-    if (!target) throw new DaxError("ALLSELECTED() with no arguments can only be used as a filter argument of CALCULATE.");
-    return it.tbl(target.t === "ident" || target.t === "col" ? { t: "call", name: "VALUES", args: [target] } : target, { ...env, ctx });
+    const first = a[0];
+    if (first.t === "ident" && it.model.findTable(first.name)) {
+      const t = it.model.table(first.name);
+      return t.asTbl(ctx.ids(it.model, t));
+    }
+    if (first.t === "col") {
+      const cols = columnArgs(it, a);
+      const { cols: tcols, rows } = distinctRows(it, cols, ctx.ids(it.model, cols[0].table), true);
+      return Tbl.fromRows(tcols, rows);
+    }
+    return it.tbl(first, { ...env, ctx });
   },
   VALUES: (it, a, env) => {
     const first = a[0];

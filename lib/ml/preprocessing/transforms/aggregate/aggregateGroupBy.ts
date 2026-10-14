@@ -27,6 +27,9 @@ function extreme(values: CellValue[], which: "min" | "max"): CellValue {
   return texts.reduce((best, t) => (which === "min" ? (t < best ? t : best) : t > best ? t : best));
 }
 
+/** The calculations Group by can do. An unknown one is refused rather than giving an empty column. */
+const KNOWN_AGGREGATIONS = new Set<string>(["count", "count_all", "count_null", "count_distinct", "first", "last", "sum", "avg", "min", "max", "median", "std_dev", "std_dev_pop", "var", "var_pop", "product", "range", "mode", "percentile", "skewness", "kurtosis", "geo_mean", "harmonic_mean", "concat", "concat_distinct"]);
+
 /** The calculations over a group's values. Where there is nothing to calculate from (no numbers, one number for a spread) the result is empty; sum and the counts are 0. */
 export function computeAggregation(values: CellValue[], fn: Aggregation["function"], arg?: number | string): CellValue {
   switch (fn) {
@@ -196,6 +199,8 @@ const aggregateGroupBy: Transform<Params, State> = {
   validateParams(params: Params): string | null {
     if (!params.aggregations?.length) return "Add at least one aggregation.";
     if (params.aggregations.some((a) => !a.column || !a.outputName)) return "Every aggregation needs a column and an output name.";
+    const unknown = params.aggregations.find((a) => !KNOWN_AGGREGATIONS.has(a.function));
+    if (unknown) return `"${unknown.function}" is not a calculation Group by knows; use one of ${[...KNOWN_AGGREGATIONS].join(", ")}.`;
     return null;
   },
 

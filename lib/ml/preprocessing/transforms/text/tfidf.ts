@@ -8,6 +8,8 @@ interface Params {
   minDocFreq: number;
   maxDocFreq: number;
   outputPrefix: string;
+  /** "l2" scales each row to unit length, as scikit-learn's TfidfVectorizer does. Steps saved without it are not normalized. */
+  norm?: "none" | "l2";
 }
 interface State {
   vocab: Record<string, number>;
@@ -15,6 +17,7 @@ interface State {
   maxFeatures: number;
   sublinearTf: boolean;
   outputPrefix: string;
+  norm?: "none" | "l2";
 }
 
 function tokenizeText(text: string): string[] {
@@ -37,7 +40,8 @@ const tfidf: Transform<Params, State> = {
       sublinearTf: { type: "boolean", label: "Sublinear TF (log(1+tf))", default: true },
       minDocFreq: { type: "number", label: "Min document frequency (fraction)", minimum: 0, maximum: 1, default: 0.0 },
       maxDocFreq: { type: "number", label: "Max document frequency (fraction)", minimum: 0, maximum: 1, default: 1.0 },
-      outputPrefix: { type: "string", label: "Output column prefix", default: "tfidf" },
+      norm: { type: "select", label: "Row length", enum: ["l2", "none"], default: "l2", options: [{ value: "l2", label: "Scale each row to length 1", hint: "As scikit-learn does, so long and short texts weigh the same" }, { value: "none", label: "As weighted" }] },
+      outputPrefix: { type: "string", label: "Output column prefix (the term is added: tfidf_late)", default: "tfidf" },
     },
     required: ["column"],
   },
@@ -50,24 +54,28 @@ const tfidf: Transform<Params, State> = {
     const minDf = Math.floor((params.minDocFreq ?? 0) * N);
     const maxDf = Math.ceil((params.maxDocFreq ?? 1) * N);
 
-    // Count document frequency per term
+    // Count document frequency per term, and how often each term occurs in all
     const dfCount = new Map<string, number>();
+    const totalCount = new Map<string, number>();
     for (const v of col.values) {
       if (v == null || typeof v !== "string") continue;
-      const terms = new Set(tokenizeText(v));
-      for (const t of terms) dfCount.set(t, (dfCount.get(t) ?? 0) + 1);
+      const tokens = tokenizeText(v);
+      for (const t of tokens) totalCount.set(t, (totalCount.get(t) ?? 0) + 1);
+      for (const t of new Set(tokens)) dfCount.set(t, (dfCount.get(t) ?? 0) + 1);
     }
 
-    // Filter by doc freq thresholds, compute IDF, sort by IDF descending (rarest first)
-    const termIdfs: { term: string; idf: number }[] = [];
+    // Filter by doc freq thresholds and compute IDF. A vocabulary limit keeps the terms used most often in the corpus (ties: alphabetical), as scikit-learn's max_features does; the columns are then in alphabetical order.
+    const termIdfs: { term: string; idf: number; count: number }[] = [];
     for (const [term, df_t] of dfCount) {
       if (df_t < minDf || df_t > maxDf) continue;
       const idfVal = Math.log((1 + N) / (1 + df_t)) + 1;
-      termIdfs.push({ term, idf: idfVal });
+      termIdfs.push({ term, idf: idfVal, count: totalCount.get(term) ?? 0 });
     }
-    termIdfs.sort((a, b) => b.idf - a.idf);
     const maxFeatures = params.maxFeatures ?? 1000;
-    const selected = termIdfs.slice(0, maxFeatures);
+    const selected = termIdfs
+      .sort((a, b) => b.count - a.count || (a.term < b.term ? -1 : 1))
+      .slice(0, maxFeatures)
+      .sort((a, b) => (a.term < b.term ? -1 : a.term > b.term ? 1 : 0));
 
     const vocab: Record<string, number> = {};
     const idf: number[] = [];
@@ -76,7 +84,7 @@ const tfidf: Transform<Params, State> = {
       idf.push(selected[i].idf);
     }
 
-    return { vocab, idf, maxFeatures, sublinearTf: params.sublinearTf ?? true, outputPrefix: params.outputPrefix ?? "tfidf" };
+    return { vocab, idf, maxFeatures, sublinearTf: params.sublinearTf ?? true, outputPrefix: params.outputPrefix ?? "tfidf", norm: params.norm ?? "none" };
   },
 
   transform(df: DataFrame, params: Params, state: State): TransformResult {
@@ -108,9 +116,28 @@ const tfidf: Transform<Params, State> = {
       }
     }
 
+    if (state.norm === "l2") {
+      for (let rowIdx = 0; rowIdx < df.rowCount; rowIdx++) {
+        let sum = 0;
+        for (let t = 0; t < vocabSize; t++) sum += (termArrays[t][rowIdx] as number) ** 2;
+        const length = Math.sqrt(sum);
+        if (length > 0) for (let t = 0; t < vocabSize; t++) termArrays[t][rowIdx] = (termArrays[t][rowIdx] as number) / length;
+      }
+    }
+
+    // A column is named for its term (tfidf_late); a term that makes the same name as another (punctuation is dropped from the name) or one the table has already gets its position added.
+    const termAt: string[] = [];
+    for (const [term, at] of Object.entries(vocab)) termAt[at] = term;
+    const taken = new Set(df.columns.filter(c => c.name !== params.column).map(c => c.name));
+    const newNames = termAt.map((term, i) => {
+      const base = `${outputPrefix}_${term.replace(/[^\p{L}\p{N}]+/gu, "_") || i}`;
+      const name = taken.has(base) ? `${base}_${i}` : base;
+      taken.add(name);
+      return name;
+    });
     const existingCols = df.columns.filter(c => c.name !== params.column);
     const newCols = termArrays.map((vals, i) => ({
-      name: `${outputPrefix}_${i}`,
+      name: newNames[i],
       type: "float64" as const,
       values: vals,
     }));
