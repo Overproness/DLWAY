@@ -62,7 +62,7 @@ const PALETTES: Record<"dark" | "light", Palette> = {
     additive: false,
     fogNear: 16,
     fogFar: 92,
-    opacity: { dust: 0.34, edge: 0.22, frame: 0.2, halo: 0.22, pulse: 0.85, ring: 0.4, orbit: 0.45 },
+    opacity: { dust: 0.26, edge: 0.22, frame: 0.2, halo: 0.22, pulse: 0.85, ring: 0.4, orbit: 0.45 },
     emissive: 0.16,
     hemiSky: 0xffffff,
     hemiGround: 0xc9c9d6,
@@ -79,7 +79,8 @@ const LIGHT_SCALE = Math.PI;
 
 /* One station per chapter plus the exit station. The camera rests at
    station i while chapter i is on screen. */
-const STATION_Z = [14, -18, -62, -96, -172, -206, -246];
+// Ingest rests beyond the portal's last ring; the other chapters keep their original stations.
+const STATION_Z = [14, -32, -62, -96, -172, -206, -246];
 const STATION_X = [-1.6, -1.8, 2.0, -2.0, 2.2, -1.6, 0];
 const STATION_Y = [0.3, -0.5, 0.6, -0.6, 0.5, -0.3, 0];
 export const EXIT_STAGE = STATION_Z.length - 1;
@@ -89,7 +90,7 @@ const LOOK_FOLLOW = 0.3;
 const FOV = 46;
 
 const LAYER_Z = [-100, -113, -126, -139, -150, -160];
-const LAYER_GRID: [number, number][] = [[7, 5], [8, 6], [8, 6], [7, 5], [5, 4], [3, 3]];
+const LAYER_COUNTS = [35, 48, 48, 35, 20, 9];
 const LAYER_HW = [5.5, 5.5, 5.2, 4.6, 3.6, 2.4];
 const LAYER_HH = [3.6, 3.6, 3.4, 3.0, 2.4, 1.6];
 
@@ -105,7 +106,7 @@ const SUBJECTS: { at: [number, number, number]; rx: number; ry: number }[] = [
   { at: [0, 0, 2], rx: 4, ry: 4 }, // the portal's mouth
   { at: [0, 0, -56], rx: 9.3, ry: 5.3 }, // the lattice ahead
   { at: [0, 0, LAYER_Z[0]], rx: 6.6, ry: 4.7 }, // the network, seen through the lattice
-  { at: [0, 0, LAYER_Z[1]], rx: 5.8, ry: 3.9 }, // its second layer, just past the first
+  { at: [0, 0, LAYER_Z[1]], rx: 5.8, ry: 3.9 }, // the original tangled network, beyond the foreground layer
   { at: [0, 0, CORE_Z], rx: 4.6, ry: 4.6 }, // the training core inside its rings
   { at: [0, 0, HUB_Z], rx: 0.9, ry: 0.9 }, // the trained model at the hub
 ];
@@ -344,8 +345,8 @@ export function createForwardPassScene(container: HTMLElement, dark: boolean): F
   }
 
   /** Lit instanced spheres — real shading and occlusion as the camera passes. */
-  function buildNodes(items: NodeItem[], radius: number) {
-    const geo = track(new THREE.IcosahedronGeometry(radius, 1));
+  function buildNodes(items: NodeItem[], radius: number, detail = 1) {
+    const geo = track(new THREE.IcosahedronGeometry(radius, detail));
     const mat = track(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42, metalness: 0.1 }));
     nodeMaterials.push(mat);
 
@@ -364,23 +365,6 @@ export function createForwardPassScene(container: HTMLElement, dark: boolean): F
     });
 
     scene.add(mesh);
-  }
-
-  function roundedRect(hw: number, hh: number, r: number, z: number, t: number, seg: number): Segment[] {
-    const pts: THREE.Vector3[] = [];
-    const corners: [number, number, number][] = [
-      [hw - r, hh - r, 0],
-      [-hw + r, hh - r, Math.PI / 2],
-      [-hw + r, -hh + r, Math.PI],
-      [hw - r, -hh + r, Math.PI * 1.5],
-    ];
-    for (const [cx, cy, a0] of corners) {
-      for (let i = 0; i <= seg; i++) {
-        const a = a0 + (i / seg) * (Math.PI / 2);
-        pts.push(new THREE.Vector3(cx + Math.cos(a) * r, cy + Math.sin(a) * r, z));
-      }
-    }
-    return pts.map((a, j) => ({ a, b: pts[(j + 1) % pts.length], ta: t, tb: t, mix: 0.35 }));
   }
 
   /* ==================================================================
@@ -494,29 +478,33 @@ export function createForwardPassScene(container: HTMLElement, dark: boolean): F
     buildNodes(nodes, 0.09);
   }
 
-  // 03 the network: six layers you physically fly through.
+  // 03 the network: organic, loosely layered clusters you physically fly through.
   {
     const layers: NodeItem[][] = [];
     const allNodes: NodeItem[] = [];
+    const scatter = makeRng(SEED + 303);
+    const goldenAngle = Math.PI * (3 - Math.sqrt(5));
     LAYER_Z.forEach((layerZ, li) => {
-      const [cols, rows] = LAYER_GRID[li];
+      const count = LAYER_COUNTS[li];
       const t = li / (LAYER_Z.length - 1);
       const layer: NodeItem[] = [];
-      for (let y = 0; y < rows; y++) {
-        for (let x = 0; x < cols; x++) {
-          const item: NodeItem = {
-            p: new THREE.Vector3(
-              lerp(-LAYER_HW[li], LAYER_HW[li], x / (cols - 1)),
-              lerp(-LAYER_HH[li], LAYER_HH[li], y / (rows - 1)),
-              layerZ + (rng() - 0.5) * 0.5,
-            ),
-            t,
-            mix: 0,
-            s: 0.9 + rng() * 0.45,
-          };
-          layer.push(item);
-          allNodes.push(item);
-        }
+      for (let n = 0; n < count; n++) {
+        // Even coverage without rows or columns; jitter breaks the spiral's regularity.
+        const angle = n * goldenAngle + li * 0.65 + (scatter() - 0.5) * 1.2;
+        const radius = Math.sqrt((n + 0.5) / count) * (0.8 + scatter() * 0.2);
+        const depth = li === 0 ? -scatter() * 3 : (scatter() - 0.5) * 4;
+        const item: NodeItem = {
+          p: new THREE.Vector3(
+            Math.cos(angle) * radius * LAYER_HW[li],
+            Math.sin(angle) * radius * LAYER_HH[li],
+            layerZ + depth + (rng() - 0.5) * 0.5,
+          ),
+          t,
+          mix: 0,
+          s: (li === 0 ? 0.55 : 0.8) + rng() * 0.45,
+        };
+        layer.push(item);
+        allNodes.push(item);
       }
       layers.push(layer);
     });
@@ -524,22 +512,25 @@ export function createForwardPassScene(container: HTMLElement, dark: boolean): F
     const segments: Segment[] = [];
     for (let i = 0; i < layers.length - 1; i++) {
       const next = layers[i + 1];
-      for (const node of layers[i]) {
+      for (const [nodeIndex, node] of layers[i].entries()) {
+        const connected = new Set<NodeItem>();
         for (let k = 0; k < 3; k++) {
           const target = next[Math.floor(rng() * next.length)];
           const seg: Segment = { a: node.p, b: target.p, ta: node.t, tb: target.t, mix: 0.1 };
-          segments.push(seg);
-          if (rng() < 0.05) pulseSegments.push(seg);
+          const pulsing = rng() < 0.05;
+          // Keep the original random wiring, with one fewer link on alternate nodes.
+          // Consume the same random values so the rest of the original world stays identical.
+          if ((k < 2 || nodeIndex % 2 === 0) && !connected.has(target)) {
+            connected.add(target);
+            segments.push(seg);
+            if (pulsing) pulseSegments.push(seg);
+          }
         }
       }
     }
     buildLines(segments, "edge");
 
-    const frames = LAYER_Z.flatMap((z, f) =>
-      roundedRect(LAYER_HW[f] + 0.85, LAYER_HH[f] + 0.85, 0.6, z, f / (LAYER_Z.length - 1), 5),
-    );
-    buildLines(frames, "frame");
-    buildNodes(allNodes, 0.13);
+    buildNodes(allNodes, 0.13, 2);
     buildPoints(allNodes, 0.7, "halo");
   }
 
@@ -599,11 +590,30 @@ export function createForwardPassScene(container: HTMLElement, dark: boolean): F
   haloGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array([0, 0, 0]), 3));
   coreGroup.add(new THREE.Points(haloGeo, haloMat));
 
-  // 05 deployment: one model fanning out to many destinations.
+  // 05 deployment: the trained core broadcasts packets along branching export routes.
+  const exportRoutes: { curve: THREE.CubicBezierCurve3; tone: number }[] = [];
+  const exportShell = new THREE.Group();
+  exportShell.position.set(0, 0, HUB_Z);
+  scene.add(exportShell);
   {
-    const hub: NodeItem = { p: new THREE.Vector3(0, 0, HUB_Z), t: 0.55, mix: 0, s: 2.4 };
+    const hub: NodeItem = { p: new THREE.Vector3(0, 0, HUB_Z), t: 0.55, mix: 0, s: 1.9 };
     const nodes: NodeItem[] = [hub];
     const segments: Segment[] = [];
+    function route(a: THREE.Vector3, b: THREE.Vector3, ta: number, tb: number, bend: number) {
+      const delta = b.clone().sub(a);
+      const sideways = new THREE.Vector3(-delta.y, delta.x, 0).normalize().multiplyScalar(bend);
+      const curve = new THREE.CubicBezierCurve3(
+        a.clone(),
+        a.clone().addScaledVector(delta, 0.28).add(sideways),
+        a.clone().addScaledVector(delta, 0.72).add(sideways),
+        b.clone(),
+      );
+      exportRoutes.push({ curve, tone: tb });
+      const points = curve.getPoints(32);
+      for (let j = 0; j < points.length - 1; j++) {
+        segments.push({ a: points[j], b: points[j + 1], ta, tb, mix: 0.08 });
+      }
+    }
     const count = 9;
     for (let i = 0; i < count; i++) {
       const a = (i / count) * Math.PI * 2 + 0.2;
@@ -615,9 +625,7 @@ export function createForwardPassScene(container: HTMLElement, dark: boolean): F
         s: 1.7,
       };
       nodes.push(end);
-      const seg: Segment = { a: hub.p, b: end.p, ta: hub.t, tb: end.t, mix: 0.12 };
-      segments.push(seg);
-      pulseSegments.push(seg);
+      route(hub.p, end.p, hub.t, end.t, i % 2 ? 1.8 : -1.8);
 
       for (let s = 0; s < 3; s++) {
         const sat: NodeItem = {
@@ -627,13 +635,51 @@ export function createForwardPassScene(container: HTMLElement, dark: boolean): F
           s: 0.85,
         };
         nodes.push(sat);
-        segments.push({ a: end.p, b: sat.p, ta: end.t, tb: sat.t, mix: 0.4 });
+        route(end.p, sat.p, end.t, sat.t, (s - 1) * 0.65);
       }
     }
     buildLines(segments, "edge");
-    buildNodes(nodes, 0.16);
+    buildNodes(nodes, 0.16, 2);
     buildPoints(nodes, 0.95, "halo");
+
+    // An open orbital shell makes the source read as a packaged, broadcasting model.
+    for (let i = 0; i < 2; i++) {
+      const mat = themeMat(new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }), "orbit");
+      repaints.push(() => mat.color.copy(rampColor(0.35 + i * 0.45, 0)));
+      const ring = new THREE.Mesh(track(new THREE.TorusGeometry(0.57 + i * 0.16, 0.008, 5, 100, Math.PI * 1.65)), mat);
+      ring.rotation.set(0.7 + i * 0.9, i * 0.8, i * 1.9);
+      exportShell.add(ring);
+    }
   }
+
+  // Every export route has its own outbound stream, including the final branches.
+  const exportPacketCount = exportRoutes.length * 3;
+  const exportPositions = new Float32Array(exportPacketCount * 5 * 3);
+  const exportColors = new Float32Array(exportPositions.length);
+  const exportGeo = track(new THREE.BufferGeometry());
+  exportGeo.setAttribute("position", new THREE.BufferAttribute(exportPositions, 3));
+  exportGeo.setAttribute("color", new THREE.BufferAttribute(exportColors, 3));
+  const exportMat = sprite(themeMat(new THREE.PointsMaterial({
+    size: 0.22, map: GLOW, vertexColors: true, transparent: true, depthWrite: false,
+    sizeAttenuation: true,
+  }), "pulse"));
+  const exportPackets = new THREE.Points(exportGeo, exportMat);
+  // Dynamic bounds would otherwise be computed from the initial zero-filled buffer.
+  exportPackets.frustumCulled = false;
+  scene.add(exportPackets);
+  const exportPoint = new THREE.Vector3();
+  repaints.push(() => {
+    exportRoutes.forEach((route, r) => {
+      for (let packet = 0; packet < 3; packet++) {
+        for (let tail = 0; tail < 5; tail++) {
+          const c = rampColor(route.tone, 0).clone().lerp(WHITE, 0.22);
+          c.multiplyScalar(1 - tail * 0.16);
+          exportColors.set([c.r, c.g, c.b], ((r * 3 + packet) * 5 + tail) * 3);
+        }
+      }
+    });
+    exportGeo.attributes.color.needsUpdate = true;
+  });
 
   // Data pulses riding the edges.
   const PULSE_COUNT = Math.min(30, pulseSegments.length);
@@ -820,6 +866,25 @@ export function createForwardPassScene(container: HTMLElement, dark: boolean): F
       const breathe = 1 + Math.sin(clock * 1.1) * 0.035;
       coreMesh.scale.set(breathe, breathe, breathe);
       coreWire.rotation.y -= dt * 0.09;
+    }
+
+    // Outbound signals are staggered so the destinations receive a continuous stream.
+    const exportEnergy = smoothstep((stage - 4.25) / 0.65);
+    exportMat.opacity = palette.opacity.pulse * exportEnergy;
+    exportShell.rotation.z = Math.sin(clock * 0.24) * 0.18;
+    exportShell.rotation.y = clock * 0.16;
+    if (exportEnergy > 0.01) {
+      exportRoutes.forEach((route, r) => {
+        for (let packet = 0; packet < 3; packet++) {
+          const phase = clock * (r % 4 === 0 ? 0.17 : 0.22) + packet / 3 + r * 0.137;
+          for (let tail = 0; tail < 5; tail++) {
+            const t = ((phase - tail * 0.009) % 1 + 1) % 1;
+            route.curve.getPoint(t, exportPoint);
+            exportPositions.set([exportPoint.x, exportPoint.y, exportPoint.z], ((r * 3 + packet) * 5 + tail) * 3);
+          }
+        }
+      });
+      exportGeo.attributes.position.needsUpdate = true;
     }
 
     // Pulses only exist once you are inside the network.

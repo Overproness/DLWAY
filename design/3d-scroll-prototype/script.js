@@ -1,5 +1,5 @@
 /* ==================================================================
-   DLWΛY — "The Forward Pass"
+   DLWAY — "The Forward Pass"
 
    One fixed WebGL corridor. Scrolling flies the camera forward through
    it: past a portal, through a cloud of raw data, into a structured

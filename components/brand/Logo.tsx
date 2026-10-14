@@ -1,7 +1,8 @@
+import Image from "next/image";
 import { cn } from "@/lib/utils";
 
 /**
- * DLWΛY brand mark — a "W" stroke that doubles as a gradient-descent
+ * DLWAY brand mark: a "W" stroke that doubles as a gradient-descent
  * trajectory, set on an iris→orchid gradient tile.
  */
 export function LogoMark({ className }: { className?: string }) {
@@ -14,12 +15,12 @@ export function LogoMark({ className }: { className?: string }) {
       aria-hidden="true"
     >
       <defs>
-        <linearGradient id="DLWΛY-mark-gradient" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+        <linearGradient id="dlway-mark-gradient" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
           <stop stopColor="#6C47FF" />
           <stop offset="1" stopColor="#C84BE7" />
         </linearGradient>
       </defs>
-      <rect width="32" height="32" rx="8" fill="url(#DLWΛY-mark-gradient)" />
+      <rect width="32" height="32" rx="8" fill="url(#dlway-mark-gradient)" />
       <path
         d="M8.5 11L12.25 21L16 13.5L19.75 21L23.5 11"
         stroke="white"
@@ -31,60 +32,33 @@ export function LogoMark({ className }: { className?: string }) {
   );
 }
 
-/**
- * The Λ in the wordmark, drawn rather than typeset. Space Grotesk (the display face) has no Greek
- * glyphs, so a typed "Λ" is borrowed from whatever system font the browser falls back to, which
- * has a taller cap height than Space Grotesk and sticks out above its neighbours. Space Grotesk's
- * capitals are 0.7em tall; this is sized to match, and follows the surrounding colour and weight.
- */
-export function LambdaGlyph({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 66 70"
-      fill="currentColor"
-      xmlns="http://www.w3.org/2000/svg"
-      className={cn("inline-block h-[0.7em] w-[0.66em] mr-[0.08em] align-baseline", className)}
-      aria-hidden="true"
-    >
-      <path d="M0 70L24 0H42L66 70H48L33 26.2L18 70Z" />
-    </svg>
-  );
+/** The name, typed. The name is spelled DLWAY wherever it is written, so that is what search engines and readers see. */
+export function Wordmark({ className }: { className?: string }) {
+  return <span className={className}>DLWAY</span>;
 }
 
-/** The wordmark with the drawn Λ. Reads as "DLWAY" to assistive tech and search engines. */
-export function Wordmark({ className }: { className?: string }) {
-  return (
-    <span className={className}>
-      <span className="sr-only">DLWAY</span>
-      <span aria-hidden="true">
-        DLW
-        <LambdaGlyph />
-        Y
-      </span>
-    </span>
-  );
-}
+// The logo's artwork is 410.64 by 101.77. It comes in two files, drawn for the two backgrounds:
+// the dark one for a light page, the white one for a dark page.
+const LOGO_RATIO = 410.64 / 101.77;
+const LOGO_HEIGHT = 32;
 
 interface LogoProps {
   className?: string;
-  markClassName?: string;
-  wordClassName?: string;
-  /** Hide the wordmark and render only the tile */
-  markOnly?: boolean;
+  /** Sizes the artwork. It is as tall as the old mark was, and as wide as its shape makes it. */
+  imgClassName?: string;
 }
 
-export function Logo({ className, markClassName, wordClassName, markOnly = false }: LogoProps) {
+/**
+ * The DLWAY logo: the wordmark, drawn, in its own colours. Both files are in the page and the theme
+ * picks one (the `.dark` class, as everything else follows it; see .brand-logo in globals.css), so
+ * switching theme never waits on a download. Only one has alt text, so it is named once.
+ */
+export function Logo({ className, imgClassName }: LogoProps) {
+  const size = { width: Math.round(LOGO_HEIGHT * LOGO_RATIO), height: LOGO_HEIGHT, unoptimized: true, loading: "eager" } as const;
   return (
-    <span className={cn("inline-flex items-center gap-2.5", className)}>
-      <LogoMark className={markClassName} />
-      {!markOnly && (
-        <Wordmark
-          className={cn(
-            "font-display text-lg font-bold tracking-[0.08em] text-foreground leading-none",
-            wordClassName
-          )}
-        />
-      )}
+    <span className={cn("inline-flex items-center", className)}>
+      <Image src="/brand/dlway-logo-black.svg" alt="DLWAY" {...size} className={cn("brand-logo brand-logo-for-light h-8 w-auto", imgClassName)} />
+      <Image src="/brand/dlway-logo-white.svg" alt="" aria-hidden="true" {...size} className={cn("brand-logo brand-logo-for-dark h-8 w-auto", imgClassName)} />
     </span>
   );
 }

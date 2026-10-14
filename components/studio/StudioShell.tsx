@@ -43,6 +43,7 @@ import { CommandPalette } from "@/components/studio/editor/CommandPalette";
 import { ProjectLockOverlay } from "@/components/studio/ProjectLockOverlay";
 import { useAccountStore } from "@/lib/account-store";
 import { storeBlob } from "@/lib/dataHub/storage";
+import { warmEngineInBackground } from "@/lib/dataHub/engine";
 import { legacyDataRegistryFromProject } from "@/lib/dataHub/model/legacyDataRegistry";
 import { mergeDataRegistry } from "@/lib/dataHub/model/mergeDataRegistry";
 import { JobToasts } from "@/components/studio/jobs/JobToasts";
@@ -654,6 +655,10 @@ export function Studio() {
       stop?.();
     };
   }, []);
+
+  // Start downloading the data engine as soon as the studio is up, in the background, so profiling, Transform and dashboards find it ready instead of
+  // downloading it at the moment someone clicks (the "Preparing dataset…" wait).
+  useEffect(() => warmEngineInBackground(), []);
 
   // Desktop alerts / webhook when jobs finish (lib/jobs/notify.ts). Also starts once for the app.
   useEffect(() => startJobNotifier(), []);
@@ -1272,8 +1277,8 @@ export function Studio() {
       <ProjectLockOverlay />
 
       {/* Top Bar */}
-      <header className="h-16 bg-studio-panel border-b border-studio-border flex items-center justify-between px-4 shrink-0">
-        <div className="flex items-center gap-3.5">
+      <header className="min-h-16 bg-studio-panel border-b border-studio-border flex items-center justify-between px-4 shrink-0">
+        <div className="flex min-w-0 shrink-0 items-center gap-3.5">
           <Link
             href="/"
             className="flex items-center gap-2"
@@ -1281,29 +1286,29 @@ export function Studio() {
           >
             <LogoMark className="h-8 w-8" />
           </Link>
-          <Wordmark className="text-sm font-display font-semibold tracking-[0.08em] text-muted-foreground hidden sm:inline" />
+          <Wordmark className="text-sm font-display font-semibold tracking-[0.08em] text-muted-foreground hidden sm:inline whitespace-nowrap" />
           <ChevronLeft className="h-4 w-4 text-muted-foreground/40 hidden sm:inline" />
           <span className="text-sm text-muted-foreground hidden sm:inline max-w-[180px] truncate">
             {workspaceName}
           </span>
         </div>
 
-        <div className="flex-1 max-w-xl mx-5">
+        <div className="@container min-w-0 flex-1 max-w-xl mx-5">
           <button
-            className="w-full h-10 text-sm bg-studio-bg border border-studio-border rounded-md text-muted-foreground hover:border-primary/50 hover:text-foreground transition-colors flex items-center px-3.5 gap-2.5"
+            className="w-full h-10 overflow-hidden text-sm bg-studio-bg border border-studio-border rounded-md text-muted-foreground hover:border-primary/50 hover:text-foreground transition-colors flex items-center px-3.5 gap-2.5"
             onClick={() => setCommandPaletteOpen(true)}
           >
             <Search className="h-4 w-4 shrink-0" />
-            <span className="flex-1 text-left">
+            <span className="min-w-0 flex-1 truncate text-left">
               Search files and commands...
             </span>
-            <kbd className="text-[9px] font-mono bg-muted px-1 py-0.5 rounded">
+            <kbd className="hidden shrink-0 text-[9px] font-mono bg-muted px-1 py-0.5 rounded @[11rem]:inline">
               {`${cmdKey}⇧P`}
             </kbd>
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           {/* <Badge
               variant="outline"
               className="text-xs h-6 border-primary/30 text-primary hidden sm:inline-flex"

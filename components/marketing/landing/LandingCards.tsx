@@ -5,11 +5,11 @@ import { cn } from "@/lib/utils";
    (design/3d-scroll-prototype). Purely presentational. */
 
 const CARD = "landing-card mb-5 max-w-[27rem] overflow-hidden rounded-2xl border border-border";
-const ROW = "flex items-baseline gap-2.5 px-4 py-[7px] font-mono text-[12.5px]";
+const ROW = "landing-snippet-row flex items-baseline gap-2.5 px-4 py-[7px] font-mono text-[12.5px]";
 
 function CardHead({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-[11px] font-mono text-xs text-muted-foreground">
+    <div className="landing-card-head flex items-center justify-between gap-3 border-b border-border px-4 py-[11px] font-mono text-xs text-muted-foreground">
       <span>{title}</span>
       {children}
     </div>
@@ -17,7 +17,7 @@ function CardHead({ title, children }: { title: string; children: ReactNode }) {
 }
 
 function Tag({ children, className }: { children: ReactNode; className?: string }) {
-  return <span className={cn("rounded-full bg-primary/12 px-[9px] py-[3px] text-[11px] text-primary", className)}>{children}</span>;
+  return <span className={cn("landing-card-tag shrink-0 whitespace-nowrap rounded-full bg-primary/12 px-[9px] py-[3px] text-[11px] text-primary", className)}>{children}</span>;
 }
 
 export function Chips({ items }: { items: string[] }) {
@@ -116,7 +116,7 @@ export function MetricsCard() {
       </CardHead>
       <div className="grid grid-cols-3 gap-px border-b border-border bg-border">
         {METRICS.map((m) => (
-          <div key={m.key} className="landing-solid px-4 py-[13px]">
+          <div key={m.key} className="landing-metric landing-solid px-4 py-[13px]">
             <span className="mb-[5px] block text-[10.5px] uppercase tracking-[0.1em] text-muted-foreground">{m.label}</span>
             <output data-metric={m.key} className="font-mono text-base font-medium tabular-nums">
               {initial[m.key]}

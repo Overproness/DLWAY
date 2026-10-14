@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+/* `crawler:` styles the landing page for a crawler, which is served `data-crawler` and a page that never
+   draws the 3D scene. It is used next to `motion-reduce:`, with the same classes: a crawler gets the plain,
+   stacked page that a visitor who asks for reduced motion gets. */
+@custom-variant crawler (&:where([data-crawler], [data-crawler] *));
+
 /* The page's colour scheme follows the app's theme (the `.dark`/`.light` class hooks/use-theme sets),
    not just the operating system's. Embedded documents — the dashboard's chart frames — must declare
    the same scheme to stay transparent; a frame whose scheme differs from its parent's is painted
@@ -14,8 +19,20 @@
   color-scheme: dark;
 }
 
+/* The logo comes as two files (components/brand/Logo.tsx): dark artwork for a light page, white artwork
+   for a dark one. The `.dark` class decides, as it does for the rest of the page. */
+.brand-logo-for-dark {
+  display: none;
+}
+.dark .brand-logo-for-light {
+  display: none;
+}
+.dark .brand-logo-for-dark {
+  display: block;
+}
+
 /* ------------------------------------------------------------------
-   DLWΛY Design Tokens
+   DLWAY Design Tokens
    Brand: iris violet primary, orchid accent, near-black neutrals.
    ------------------------------------------------------------------ */
 
@@ -485,22 +502,20 @@
     background: hsl(240 8% 97% / 0.04);
   }
 
-  /* A feathered wash of page background behind each chapter's copy, so the nodes the camera flies
-     past read as behind the words rather than across them. The scene frames each chapter's
-     subject clear of the copy (sceneFraming.ts); this is for everything else. Stronger where the
-     copy sits under the scene instead of beside it, as it then covers most of the screen. */
+  /* An opaque, feathered wash behind the copy keeps the original scene visible around it
+     while passing nodes and edges stay behind readable text. */
   .landing-copy {
     position: relative;
   }
 
   .landing-copy::before {
-    --feather: 40px;
+    --feather: 48px;
     content: "";
     position: absolute;
-    inset: -24px -32px;
+    inset: -48px -64px;
     z-index: -1;
     pointer-events: none;
-    background: hsl(var(--background) / 0.62);
+    background: hsl(var(--background));
     -webkit-mask-image:
       linear-gradient(to right, transparent, #000 var(--feather), #000 calc(100% - var(--feather)), transparent),
       linear-gradient(to bottom, transparent, #000 var(--feather), #000 calc(100% - var(--feather)), transparent);
@@ -511,11 +526,6 @@
     mask-composite: intersect;
   }
 
-  @media (min-width: 768px) and (orientation: landscape) {
-    .landing-copy::before {
-      background: hsl(var(--background) / 0.45);
-    }
-  }
 }
 
 /* Firefox blurs a backdrop again every time what is behind it changes, and behind the landing
@@ -770,4 +780,125 @@
     animation: none;
     box-shadow: 0 0 0 2px hsl(var(--primary) / 0.7);
   }
+}
+
+/* Keep the original chapter composition readable on the smallest phones, with
+   space above the copy for the same 3D journey. Desktop typography stays intact. */
+@media (max-width: 380px) {
+  .landing-chapter-layout {
+    padding-inline: 20px;
+    padding-bottom: 8svh;
+  }
+
+  .landing-copy {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .landing-root [data-cue] {
+    left: 20px;
+    bottom: 1svh;
+  }
+
+  .landing-title {
+    font-size: 36px;
+    margin-bottom: 18px;
+  }
+
+  .landing-heading {
+    font-size: 30px;
+    margin-bottom: 16px;
+  }
+
+  .landing-description {
+    font-size: 14.5px;
+    line-height: 1.5;
+    margin-bottom: 18px;
+  }
+
+  .landing-action {
+    min-height: 44px;
+    padding: 11px 12px;
+    font-size: 13px;
+  }
+
+  .landing-card-head {
+    gap: 8px;
+    padding: 10px 12px;
+    font-size: 10px;
+  }
+
+  .landing-card-tag {
+    padding-inline: 7px;
+    font-size: 9px;
+  }
+
+  .landing-snippet-row {
+    gap: 6px;
+    padding: 6px 12px;
+    font-size: 11px;
+  }
+
+  .landing-snippet-row > span,
+  .landing-snippet-row > em {
+    font-size: 10px;
+  }
+
+  .landing-metric {
+    min-width: 0;
+    padding: 11px 8px;
+  }
+
+  .landing-metric > span {
+    font-size: 9px;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+
+  .landing-metric > output {
+    font-size: 13px;
+    white-space: nowrap;
+  }
+
+  .landing-chip {
+    padding: 7px 10px;
+    font-size: 11.5px;
+  }
+}
+
+@media (max-width: 380px) and (max-height: 660px) {
+  .landing-chapter-layout {
+    padding-bottom: 5svh;
+  }
+
+  .landing-heading {
+    font-size: 28px;
+    margin-bottom: 12px;
+  }
+
+  .landing-description {
+    font-size: 14px;
+    line-height: 1.45;
+    margin-bottom: 14px;
+  }
+
+  .landing-snippet-row {
+    padding-block: 4px;
+  }
+
+  .landing-copy .landing-card {
+    margin-bottom: 12px;
+  }
+}
+
+/* Static chapters participate in document layout, so their feathered backdrop
+   must stay within the copy column rather than extending the scroll width. */
+@media (prefers-reduced-motion: reduce) {
+  .landing-copy::before {
+    inset: -32px 0;
+  }
+}
+
+.landing-root[data-crawler] .landing-copy::before {
+  inset: -32px 0;
 }

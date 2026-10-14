@@ -383,7 +383,7 @@ export function ProfileView({
         </div>
       )}
 
-      <div className="flex shrink-0 items-center gap-5 border-b border-border/70 px-[18px]">
+      <div className="flex shrink-0 flex-wrap items-center gap-x-5 border-b border-border/70 px-[18px]">
         {TABS.map((t) => (
           <button
             key={t.id}
@@ -399,7 +399,7 @@ export function ProfileView({
         ))}
         <Spacer />
         {profiledAt && showSummary && (
-          <span className="font-mono text-[11px] text-muted-foreground/80">
+          <span className="py-1 font-mono text-[11px] text-muted-foreground/80">
             profiled {formatRelativeTime(profiledAt)} ·{" "}
             <button type="button" onClick={() => requestProfile(true)} disabled={reprofiling} className="text-primary hover:underline disabled:opacity-50">
               {reprofiling ? "re-profiling…" : "re-profile"}
