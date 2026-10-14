@@ -20,9 +20,9 @@ describe("transform surface split", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it("is exactly 63 transforms: the 30 first tools, the 18 wrangling tools added after them, Remove errors and Replace errors, and the 13 statistics, what-if, solver and row-making tools, and the date table and hierarchy tools of a data model", () => {
-    expect(DATA_HUB_TRANSFORMS).toHaveLength(65);
-    expect(DATA_HUB_TRANSFORM_IDS.size).toBe(65);
+  it("is exactly 91 transforms: the 30 first tools, the 18 wrangling tools added after them, Remove errors and Replace errors, and the 13 statistics, what-if, solver and row-making tools, the date table and hierarchy tools of a data model, the Lorenz, survival and session tools, Parse Values, Parse JSON / XML, Select Features, Cluster Rows, Detect Anomalies, Cluster Quality, Market Basket Rules, Geo Calculate, Graph Analysis, Shortest Paths the seven time-series tools and six text-mining tools", () => {
+    expect(DATA_HUB_TRANSFORMS).toHaveLength(91);
+    expect(DATA_HUB_TRANSFORM_IDS.size).toBe(91);
   });
 
   it("getTransformsForSurface('dataHub') returns exactly the allowlist", () => {
@@ -64,13 +64,13 @@ describe("transform surface split", () => {
     expect(Object.keys(ribbon).sort()).toEqual(["column", "combine", "quality", "reduce", "row"].sort());
 
     const total = Object.values(ribbon).reduce((n, list) => n + list.length, 0);
-    expect(total).toBe(65);
+    expect(total).toBe(91);
 
     expect(ribbon.column.map((t) => t.id)).toEqual([
       "rename-column", "cast-type", "column-select", "reorder-columns", "split-column",
       "merge-columns", "format-column", "trim-whitespace", "normalize-case",
       "sanitize-column-names", "derive-column", "hash-column", "bin",
-      "conditional-column", "index-column", "duplicate-column", "extract-date-parts", "date-difference", "rank-column", "running-total", "percent-of-total",
+      "conditional-column", "index-column", "duplicate-column", "extract-date-parts", "date-difference", "rank-column", "running-total", "percent-of-total", "sessionize", "parse-values", "parse-structured", "select-features", "cluster-rows", "detect-anomalies", "geo-calculate", "rolling-window", "difference-series", "decompose-series", "detect-changepoints", "text-tokens", "detect-language", "score-sentiment", "topic-model", "text-similarity", "extract-keywords",
     ]);
     expect(ribbon.row.map((t) => t.id)).toEqual([
       "filter-rows", "sort-rows", "deduplicate-rows", "drop-missing-rows", "drop-empty-records", "keep-rows", "keep-duplicates", "reverse-rows", "remove-errors", "generate-sequence", "expand-rows", "generate-date-table",

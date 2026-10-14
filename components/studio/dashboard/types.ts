@@ -204,6 +204,8 @@ export interface MarksConfig {
   conditionalFormat?: ConditionalFormatConfig;
   /** Slicer layout — checkbox list (default) or a tile/button grid. */
   slicerStyle?: "list" | "tile";
+  /** Slicer: list only the values that remain once every other filter on the page is applied (cascading slicers; Tableau's "only relevant values"), not every value of the table. */
+  slicerRelevantOnly?: boolean;
   /** Templated URL opened on mark click, e.g. "https://example.com/{field}". */
   urlAction?: string;
   /** Bookmark id this Button widget applies when clicked. */
@@ -262,6 +264,8 @@ export interface FilterCondition {
   numValue?: number; // gt / gte / lt / lte
   topN?: number; // top_n
   topNMeasure?: string; // measure to rank by, for top_n
+  /** A number parameter that gives N: the viewer changes the parameter and the visual shows that many (top_n only; `topN` is used when the parameter is gone). */
+  topNParamId?: string;
   scope: FilterScope;
   /** Set when scope === "visual" — which widget this filter is scoped to. */
   widgetId?: string;

@@ -843,8 +843,120 @@ def _dh_assert_unique(df, columns, compound, failure_mode):
     return "\x01".join(_dh_text(row[i]) for i in positions)
 
 
-def _dh_join(df, other, key_pairs, join_type, conflict, manual):
-    """Join two tables on key columns. Keys are compared as the text they show and an empty key matches nothing; a left row's matches come in the right table's order, unmatched right rows last."""
+def _dh_comparable(v):
+    """A cell as a point on a line: a number as it is, a date or a date-time in days, numeric text as a number; None when it is neither."""
+    import datetime as _dt
+    import re as _re
+    if v is None or (isinstance(v, float) and v != v) or isinstance(v, bool) or v == "":
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    if hasattr(v, "timestamp"):
+        return v.timestamp() / 86400.0
+    text = str(v).strip()
+    if _re.fullmatch(r"-?\d+(\.\d+)?", text) and len(text) != 8:
+        return float(text)
+    iso = _re.match(r"(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?", text)
+    if iso:
+        parts = [int(x) if x else 0 for x in iso.groups()]
+        moment = _dt.datetime(parts[0], parts[1], parts[2], parts[3], parts[4], parts[5], tzinfo=_dt.timezone.utc)
+        return moment.timestamp() / 86400.0
+    try:
+        return float(text.replace(",", ""))
+    except ValueError:
+        return None
+
+
+def _dh_positional(match, left_names, right_names, right_rows, left_keys, right_keys):
+    """The right rows a left row pairs with when rows are matched by a range or by the nearest value (after the keys that must be equal)."""
+    import bisect
+    if match["mode"] == "position":
+        return lambda row, index: [index] if index < len(right_rows) else []
+    buckets = {}
+    for i, row in enumerate(right_rows):
+        key = _dh_join_key(row, right_keys) if right_keys else ""
+        if key is not None:
+            buckets.setdefault(key, []).append(i)
+
+    def left_key(row):
+        return _dh_join_key(row, left_keys) if left_keys else ""
+
+    if match["mode"] == "range":
+        low_i = right_names.index(match["rangeLow"]) if match["rangeLow"] else None
+        high_i = right_names.index(match["rangeHigh"]) if match["rangeHigh"] else None
+        value_i = left_names.index(match["rangeValue"])
+        entries = {}
+        for key, ids in buckets.items():
+            listing = []
+            for i in ids:
+                low = _dh_comparable(right_rows[i][low_i]) if low_i is not None else None
+                high = _dh_comparable(right_rows[i][high_i]) if high_i is not None else None
+                listing.append((float("-inf") if low is None else low, float("inf") if high is None else high, i))
+            listing.sort(key=lambda e: (e[0], e[2]))
+            entries[key] = listing
+
+        def find_range(row, index):
+            key = left_key(row)
+            v = _dh_comparable(row[value_i])
+            if key is None or v is None:
+                return []
+            out = []
+            for low, high, i in entries.get(key, []):
+                if low > v:
+                    break
+                if (low <= v if match["rangeLowInclusive"] else low < v) and (v <= high if match["rangeHighInclusive"] else v < high):
+                    out.append(i)
+            if len(out) > 1 and match["rangeMultiple"] == "first":
+                return out[:1]
+            if len(out) > 1 and match["rangeMultiple"] == "error":
+                raise ValueError("A value matches more than one range (%d rows of the other table): the ranges overlap." % len(out))
+            return out
+
+        return find_range
+    left_i = left_names.index(match["asofLeft"])
+    right_i = right_names.index(match["asofRight"])
+    ordered = {}
+    for key, ids in buckets.items():
+        listing = [(_dh_comparable(right_rows[i][right_i]), i) for i in ids]
+        listing = sorted((e for e in listing if e[0] is not None), key=lambda e: (e[0], e[1]))
+        ordered[key] = ([e[0] for e in listing], [e[1] for e in listing])
+
+    def find_asof(row, index):
+        key = left_key(row)
+        v = _dh_comparable(row[left_i])
+        if key is None or v is None or key not in ordered:
+            return []
+        points, ids = ordered[key]
+        if not points:
+            return []
+        after = bisect.bisect_right(points, v)
+        back = after - 1
+        if not match["asofAllowExact"]:
+            while back >= 0 and points[back] == v:
+                back -= 1
+        forward = bisect.bisect_left(points, v) if match["asofAllowExact"] else after
+        b = back if back >= 0 else None
+        f = forward if forward < len(points) else None
+        direction = match["asofDirection"]
+        if direction == "backward":
+            pick = b
+        elif direction == "forward":
+            pick = f
+        elif b is not None and f is not None:
+            pick = b if v - points[b] <= points[f] - v else f
+        else:
+            pick = b if b is not None else f
+        if pick is None:
+            return []
+        if match["asofTolerance"] > 0 and abs(v - points[pick]) > match["asofTolerance"]:
+            return []
+        return [ids[pick]]
+
+    return find_asof
+
+
+def _dh_join(df, other, key_pairs, join_type, conflict, manual, match=None):
+    """Join two tables on key columns, or by a range or the nearest value after them. Keys are compared as the text they show and an empty key matches nothing; a left row's matches come in the right table's order, unmatched right rows last."""
     left_names, right_names = list(df.columns), list(other.columns)
     left_set, right_set = set(left_names), set(right_names)
 
@@ -864,6 +976,7 @@ def _dh_join(df, other, key_pairs, join_type, conflict, manual):
     right_rows = list(other.itertuples(index=False, name=None))
     left_keys = [left_names.index(k["left"]) for k in key_pairs]
     right_keys = [right_names.index(k["right"]) for k in key_pairs]
+    positional = _dh_positional(match, left_names, right_names, right_rows, left_keys, right_keys) if match and match["mode"] != "equal" else None
     index = {}
     for i, row in enumerate(right_rows):
         key = _dh_join_key(row, right_keys)
@@ -873,9 +986,12 @@ def _dh_join(df, other, key_pairs, join_type, conflict, manual):
     unmatched_left = join_type in ("left", "outer", "anti_left")
     unmatched_right = join_type in ("right", "outer", "anti_right")
     out, matched_right = [], set()
-    for row in left_rows:
-        key = _dh_join_key(row, left_keys)
-        matches = index.get(key, []) if key is not None else []
+    for position, row in enumerate(left_rows):
+        if positional is not None:
+            matches = positional(row, position)
+        else:
+            key = _dh_join_key(row, left_keys)
+            matches = index.get(key, []) if key is not None else []
         matched_right.update(matches)
         if matches:
             if pairs_wanted:
@@ -1337,6 +1453,108 @@ def _dh_generate_sequence(kind, name, start, stop, step, start_date, end_date, u
     return pd.DataFrame({name: values})
 
 
+def _dh_lorenz_curve(df, column, output):
+    """The Lorenz curve of an amount (the share held by the smallest rows) or its summary with the Gini coefficient."""
+    x = pd.to_numeric(df[column], errors="coerce").dropna().sort_values().reset_index(drop=True)
+    n = len(x)
+    if n == 0:
+        raise ValueError("There are no numbers in the column.")
+    if (x < 0).any():
+        raise ValueError("The Lorenz curve needs amounts that are not negative.")
+    total = float(x.sum())
+    gini = (2 * float(((x.index + 1) * x).sum())) / (n * total) - (n + 1) / n if total else 0.0
+    if output == "summary":
+        def share(a, b):
+            return float(x.iloc[int(math.floor(a * n + 0.5)):int(math.floor(b * n + 0.5))].sum()) / total if total else 0.0
+        return pd.DataFrame({"rows": [n], "total": [total], "gini": [gini], "top_10_share": [share(0.9, 1)], "bottom_50_share": [share(0, 0.5)]})
+    population = (x.index + 1) / n
+    cumulative = x.cumsum() / total if total else population
+    return pd.DataFrame({"rank": x.index + 1, "amount": x, "cumulative_population": population, "cumulative_share": cumulative, "equality_line": population})
+
+
+def _dh_kaplan_meier(df, duration, event, group):
+    """The Kaplan-Meier survival curve (Greenwood standard error, 95% interval on the log-log scale), one curve for each group."""
+    def truthy(v):
+        if v is None or v == "" or (isinstance(v, float) and math.isnan(v)):
+            return None
+        if isinstance(v, (bool, int, float)):
+            return bool(v)
+        t = str(v).strip().lower()
+        if t in ("true", "yes", "y", "1", "event", "died", "churned"):
+            return True
+        if t in ("false", "no", "n", "0", "censored", "alive", "active"):
+            return False
+        return None
+    rows = []
+    parts = list(df.groupby(group, dropna=False, sort=False)) if group else [(None, df)]
+    for key, part in parts:
+        t = pd.to_numeric(part[duration], errors="coerce")
+        e = part[event].map(truthy)
+        keep = t.notna() & e.notna()
+        times = [float(v) for v in t[keep]]
+        events = [bool(v) for v in e[keep]]
+        at_risk = len(times)
+        s = 1.0
+        green = 0.0
+        label = "(blank)" if group and pd.isna(key) else str(key)
+        for time in sorted(set(times)):
+            idx = [i for i, v in enumerate(times) if v == time]
+            d = sum(1 for i in idx if events[i])
+            c = len(idx) - d
+            if d:
+                s *= 1 - d / at_risk
+                green += d / (at_risk * (at_risk - d)) if at_risk - d > 0 else 0.0
+            if d or c:
+                lower = upper = s
+                if 0 < s < 1 and green > 0:
+                    ll = math.log(-math.log(s))
+                    se_ll = math.sqrt(green) / abs(math.log(s))
+                    lower = math.exp(-math.exp(ll + 1.959964 * se_ll))
+                    upper = math.exp(-math.exp(ll - 1.959964 * se_ll))
+                rows.append(([label] if group else []) + [time, at_risk, d, c, s, s * math.sqrt(green), lower, upper])
+            at_risk -= len(idx)
+    columns = ([group] if group else []) + ["time", "at_risk", "events", "censored", "survival", "std_error", "ci_lower", "ci_upper"]
+    return pd.DataFrame(rows, columns=columns)
+
+
+def _dh_sessionize(df, users, time_column, gap, unit, session_column):
+    """A new session starts when the gap since the same user's previous event is longer than the limit."""
+    per = {"seconds": 1, "minutes": 60, "hours": 3600}[unit]
+    col = df[time_column]
+    if pd.api.types.is_numeric_dtype(col):
+        secs = pd.to_numeric(col, errors="coerce") * per
+    else:
+        when = pd.to_datetime(col, errors="coerce")
+        secs = when.map(lambda moment: moment.timestamp() if pd.notna(moment) else float("nan")).astype(float)
+    keys = list(zip(*[df[u] for u in users])) if users else [()] * len(df)
+    groups = {}
+    for i, key in enumerate(keys):
+        if pd.notna(secs.iloc[i]):
+            groups.setdefault(key, []).append(i)
+    session = [None] * len(df)
+    position = [None] * len(df)
+    since = [None] * len(df)
+    limit = gap * per
+    for idx in groups.values():
+        idx.sort(key=lambda i: (secs.iloc[i], i))
+        current = 0
+        inside = 0
+        for n, i in enumerate(idx):
+            span = None if n == 0 else secs.iloc[i] - secs.iloc[idx[n - 1]]
+            if n == 0 or span > limit:
+                current += 1
+                inside = 0
+            inside += 1
+            session[i] = current
+            position[i] = inside
+            since[i] = None if span is None else span / per
+    out = df.copy()
+    out[session_column] = session
+    out["event_in_session"] = position
+    out[unit + "_since_previous"] = since
+    return out
+
+
 def _dh_flatten_hierarchy(df, id_column, parent_column, label_column, separator, prefix):
     """A parent-child table as its levels: the path from the top, the depth, and Level1 … LevelN."""
     def key(v):
@@ -1644,14 +1862,17 @@ const SECOND_BATCH: Record<string, ToolEmitter> = {
     const p = step.params as Record<string, unknown>;
     const second = secondTable(p);
     const pairs = Array.isArray(p.keyPairs) ? (p.keyPairs as { left?: string; right?: string }[]).filter((k) => k.left && k.right) : [];
-    if (!second || pairs.length === 0 || p.fuzzyMatch) return null;
+    const mode = text(p.matchMode, "equal");
+    if (!second || p.fuzzyMatch || mode === "spatial") return null;
+    if (mode === "equal" ? pairs.length === 0 : mode === "position" ? false : mode === "range" ? !text(p.rangeValue) || !(text(p.rangeLow) || text(p.rangeHigh)) : !text(p.asofLeft) || !text(p.asofRight)) return null;
     const manual = (p.manualRenames && typeof p.manualRenames === "object" ? p.manualRenames : {}) as Record<string, string>;
-    return call([second.load, `df = _dh_join(df, other, ${pyDict(pairs.map((k) => ({ left: k.left, right: k.right })))}, ${py(text(p.joinType, "inner"))}, ${py(text(p.columnConflictResolution, "suffix_both"))}, ${pyDict(manual)})`], ["combine"]);
+    const match = mode === "equal" ? "None" : pyDict({ mode, rangeValue: text(p.rangeValue), rangeLow: text(p.rangeLow), rangeHigh: text(p.rangeHigh), rangeLowInclusive: p.rangeLowInclusive !== false, rangeHighInclusive: p.rangeHighInclusive !== false, rangeMultiple: text(p.rangeMultiple, "all"), asofLeft: text(p.asofLeft), asofRight: text(p.asofRight), asofDirection: text(p.asofDirection, "backward"), asofTolerance: numberOf(p.asofTolerance, 0), asofAllowExact: p.asofAllowExact !== false });
+    return call([second.load, `df = _dh_join(df, other, ${pyDict(pairs.map((k) => ({ left: k.left, right: k.right })))}, ${py(text(p.joinType, "inner"))}, ${py(text(p.columnConflictResolution, "suffix_both"))}, ${pyDict(manual)}, ${match})`], ["combine"]);
   },
   union: (step) => {
     const p = step.params as Record<string, unknown>;
     const second = secondTable(p);
-    if (!second) return null;
+    if (!second || text(p.sourceColumnName).trim() !== "") return null;
     return call([second.load, `df = _dh_union(df, other, ${py(text(p.columnAlignment, "by_name"))}, ${py(text(p.schemaMismatchStrategy, "fill_null"))}, ${pyDict(p.columnMappings && typeof p.columnMappings === "object" ? p.columnMappings : {})})`], ["combine"]);
   },
 };
@@ -1764,6 +1985,18 @@ const ANALYSIS: Record<string, ToolEmitter> = {
     const p = step.params as Record<string, unknown>;
     const args = [py(text(p.kind, "numbers")), py(text(p.columnName, "value") || "value"), pyNum(numberOf(p.start, 1)), pyNum(numberOf(p.stop, 10)), pyNum(numberOf(p.step, 1)), py(text(p.startDate)), py(text(p.endDate)), py(text(p.unit, "day"))];
     return call([`df = _dh_generate_sequence(${args.join(", ")})`], ["analysis"]);
+  },
+  "lorenz-curve": (step) => {
+    const p = step.params as Record<string, unknown>;
+    return call([`df = _dh_lorenz_curve(df, ${py(first(p.valueColumn))}, ${py(text(p.output, "curve"))})`], ["analysis"]);
+  },
+  "kaplan-meier": (step) => {
+    const p = step.params as Record<string, unknown>;
+    return call([`df = _dh_kaplan_meier(df, ${py(first(p.durationColumn))}, ${py(first(p.eventColumn))}, ${first(p.groupColumn) ? py(first(p.groupColumn)) : "None"})`], ["analysis"]);
+  },
+  sessionize: (step) => {
+    const p = step.params as Record<string, unknown>;
+    return call([`df = _dh_sessionize(df, ${pyList(names(p.userColumns))}, ${py(first(p.timeColumn))}, ${pyNum(numberOf(p.gap, 30))}, ${py(text(p.unit, "minutes"))}, ${py(text(p.sessionColumn, "session_id") || "session_id")})`], ["analysis"]);
   },
   "flatten-hierarchy": (step) => {
     const p = step.params as Record<string, unknown>;

@@ -276,7 +276,11 @@ async function foldMultiInputStep(step: PipelineStep, leftSql: string, ctx: Mult
   if (!secondaryDatasetId) return null;
   if (step.transformId !== "join" && step.transformId !== "union") return null;
   // What can be told from the settings alone is decided before the other table is even opened.
-  const params = step.params as { fuzzyMatch?: boolean; keyPairs?: unknown[]; columnMappings?: unknown };
+  const params = step.params as { fuzzyMatch?: boolean; keyPairs?: unknown[]; columnMappings?: unknown; matchMode?: string; sourceColumnName?: string };
+  // A union that adds a column naming the table each row came from is worked out in memory.
+  if (step.transformId === "union" && typeof params.sourceColumnName === "string" && params.sourceColumnName.trim() !== "") return null;
+  // A join by a range or by the nearest value is worked out in memory.
+  if (step.transformId === "join" && (params.matchMode === "range" || params.matchMode === "asof" || params.matchMode === "position" || params.matchMode === "spatial")) return null;
   if (step.transformId === "join" && (params.fuzzyMatch || (params.keyPairs ?? []).length === 0)) return null;
   try {
     const secondary = await loadDatasetSource(ctx.projectId, secondaryDatasetId, ctx.engine, 0);

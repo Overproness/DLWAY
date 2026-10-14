@@ -22,6 +22,7 @@ export const DATE_COLUMNS: CalculatedColumnDef[] = [
   { table: "Date", name: "Weekday #", expression: "WEEKDAY([Date], 2)" },
   { table: "Date", name: "Weekday", expression: 'FORMAT([Date], "dddd")', sortByColumn: "Weekday #" },
   { table: "Date", name: "ISO Week", expression: "WEEKNUM([Date], 21)" },
+  { table: "Date", name: "ISO Year", expression: "YEAR([Date] - WEEKDAY([Date], 2) + 4)" },
   { table: "Date", name: "US Week", expression: "WEEKNUM([Date], 1)" },
   { table: "Date", name: "Day of Year", expression: "[Date] - DATE(YEAR([Date]), 1, 1) + 1" },
   { table: "Date", name: "Is Weekend", expression: "WEEKDAY([Date], 2) > 5" },

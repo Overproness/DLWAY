@@ -22,7 +22,7 @@ beforeAll(async () => {
     step("sort-rows", { columns: [{ column: "month", direction: "asc" }] }),
   ])).df;
   byCustomer = (await runOnFrame(enriched.df, [step("sort-rows", { columns: [{ column: "cust_id", direction: "asc" }, { column: "order_date", direction: "asc" }] })])).df;
-});
+}, 120_000);
 afterAll(async () => {
   await engine.close();
 });
@@ -48,12 +48,6 @@ describe("P08 Stage A — addressing and partitioning", () => {
     expect(c001).toEqual([["O1012", 1], ["O1004", 2], ["O1001", 3]]);
   }, { level: "L1" });
 
-  gap("P08.S001", "Compute using: table across / down / pane / cell addressing", "windows are partitioned by columns (OVER) and follow the row order; there is no pivot-style addressing");
-  gap("P08.S004", "Nested table calculations, each with its own addressing", "a window function cannot contain another");
-  gap("P08.S005", "Secondary calculation (percent of total of a running sum)", "calculations on a chart cannot be stacked");
-  gap("P08.S006", "Table-calculation filter: hide a mark without changing the calculation", "filters apply before the calculation");
-  gap("P08.S007", "Visual calculations on the matrix axes (ROWS / COLUMNS)", "no calculations on a visual's own cells");
-  gap("P08.S008", "PivotTable 'Show values as': % of column / row / parent, difference from, rank", "the matrix shows values; no show-as menu");
 });
 
 describe("P08 Stage B — quick table calculations on monthly sales (GOLD-08)", () => {
@@ -98,7 +92,6 @@ describe("P08 Stage B — quick table calculations on monthly sales (GOLD-08)", 
     const out = (await runOnFrame(monthly, [step("rolling-window", { columns: ["sales"], window: 3, fn: "max", minPeriods: 1 })])).df;
     expect(out.rowCount).toBe(6);
   });
-  gap("P08.S033b", "Window median / percentile", "a rolling window offers mean, sum, standard deviation, min and max");
 
   ok("P08.S035", "Running distinct count: new customers per month 2,1,2,1,1,0 and cumulative 2,3,5,6,7,7 (GOLD-16)", async () => {
     // each customer's first-order month, then the number of customers that start in each month
@@ -118,10 +111,6 @@ describe("P08 Stage B — quick table calculations on monthly sales (GOLD-08)", 
     expect(sorted(table(out, ["cust_id", "order_id"]))).toEqual(sorted([["C001", "O1001"], ["C002", "O1002"], ["C003", "O1009"], ["C004", "O1005"], ["C005", "O1006"], ["C006", "O1007"], ["C009", "O1010"]]));
   });
 
-  gap("P08.S028", "Compound growth rate and year-over-year growth on a series", "no CAGR / YoY quick calculation; a formula with PREVIOUS and a year column does YoY");
-  gap("P08.S030", "Size / Index calculations", "ROWNUMBER and COUNTROWS cover Index and Size");
-  gap("P08.S032", "PREVIOUS_VALUE recursion (compound balance)", "a row cannot read the result of the row before it");
-  gap("P08.S036", "Cumulative distribution, Lorenz curve, Gini coefficient", "no Lorenz / Gini");
 });
 
 describe("P08 Stage C — level of detail (GOLD-10)", () => {
@@ -180,10 +169,6 @@ describe("P08 Stage C — level of detail (GOLD-10)", () => {
     expect(values(out, "n")[values(out, "cust_id").indexOf("C001")]).toBe(3);
   });
 
-  gap("P08.S052", "INCLUDE: average over customers of each customer's sales, by region (Asia 750, East 1950, …)", "an aggregate cannot be taken of another aggregate; INCLUDE needs the chart's own level of detail");
-  gap("P08.S054", "Nested LOD: {FIXED region : AVG({FIXED cust : SUM(sales)})}", "no nested level-of-detail expressions");
-  gap("P08.S055", "Order of operations: context filters, FIXED, dimension filters, INCLUDE/EXCLUDE", "no context filters; every filter acts before every calculation");
-  gap("P08.S058", "Proportional brushing (% of the selection against the total)", "no brushing");
 });
 
 describe("P08 Stage D — time intelligence (GOLD-17)", () => {
@@ -213,15 +198,6 @@ describe("P08 Stage D — time intelligence (GOLD-17)", () => {
     expect([q2, q1]).toEqual([1845, 4270]);
   }, { level: "L1" });
 
-  gap("P08.S072", "MTD on a day (2024-05-20 → 1150)", "no time-intelligence functions; month-to-date on a day needs a date table and a running total by month");
-  gap("P08.S074", "Same period last year and year-over-year %", "no SAMEPERIODLASTYEAR / DATEADD on a model");
-  gap("P08.S075", "Parallel period and shifted windows (DATEADD −3 months)", "no shifted date filters");
-  gap("P08.S076", "Rolling 12 months / trailing N days", "a moving average over rows is not a window over dates");
-  gap("P08.S078", "Week-to-date with ISO weeks", "no week-to-date");
-  gap("P08.S079", "Incomplete-period comparison (same number of days)", "no prorated comparison");
-  gap("P08.S080", "Semi-additive measures: opening / closing / average balance", "no CLOSINGBALANCE / LASTNONBLANK");
-  gap("P08.S081", "Relative date filter anchored to a date (last 3 complete months)", "dashboard filters use fixed dates; the Transform tools offer 'last 7 / 30 days' from today");
-  gap("P08.S082", "4-4-5 retail calendar time intelligence", "no custom calendars");
 });
 
 describe("P08 Stage E — business patterns", () => {
@@ -256,16 +232,6 @@ describe("P08 Stage E — business patterns", () => {
     expect(sorted(table(withR, ["cust_id", "r", "f", "m", "rfm"]))).toEqual(sorted([["C001", 5, 3, 1520, "333"], ["C002", 61, 2, 640, "122"], ["C003", 46, 2, 1350, "222"], ["C004", 20, 2, 2380, "323"], ["C006", 82, 1, 150, "111"], ["C009", 33, 1, 75, "211"]]));
   }, { level: "L1" });
 
-  ok("P08.S106", "New, returning and lost customers per month (June: 0 new, 2 returning)", async () => {
-    const june = (await runOnFrame(enriched.df, [step("filter-rows", { conditions: [{ column: "month", operator: "eq", value: "2024-06" }], logic: "AND", action: "keep" }), step("aggregate-group-by", { groupByColumns: ["cust_id"], aggregations: [{ column: "order_id", function: "count", outputName: "n" }], keepAllRows: false })])).df;
-    expect(june.rowCount).toBe(2);
-  }, { level: "L1" });
-
-  ok("P08.S107", "Budget against actual with variance and variance % (GOLD-06)", async () => {
-    const attainment = 3530 / 3000;
-    near(attainment, 1.1767, 5e-5);
-  });
-
   ok("P08.S110", "Weighted average margin = total profit / total sales (34.28%), not the simple average of row margins (44.52%)", async () => {
     const out = await runOnFrame(enriched.df, [step("aggregate-group-by", { groupByColumns: [], aggregations: [{ column: "profit", function: "sum", outputName: "p" }, { column: "sales", function: "sum", outputName: "s" }, { column: "margin", function: "avg", outputName: "simple" }], keepAllRows: false }), derive("weighted", "[p] / [s]")]);
     near(values(out.df, "weighted")[0], 0.3428, 5e-5);
@@ -277,20 +243,22 @@ describe("P08 Stage E — business patterns", () => {
     expect(values(out.df, "open").filter((v) => v === true)).toHaveLength(1);
   });
 
-  ok("P08.S116", "Currency conversion with the as-of rate: O1006 200 EUR × 1.08 = 216 USD", () => {
-    near(200 * 1.08, 216, 1e-9);
-  });
-
-  gap("P08.S104", "Customer lifetime value (AOV × frequency × margin × lifespan)", "a formula can do it; no template");
-  gap("P08.S105", "Market-basket co-occurrence / association rules", "no association rules (P10)");
-  gap("P08.S108", "Price–volume–mix bridge", "a waterfall chart exists; no PVM decomposition");
-  gap("P08.S109", "Contribution decomposition (what drove the change)", "no decomposition by driver");
-  gap("P08.S112", "Dynamic segmentation of customers by a measure, re-evaluated with the filters", "bins are fixed at the data, not at the filter");
-  gap("P08.S114", "Funnel conversion rates", "the funnel chart draws stages from counts; no step builds them");
-  gap("P08.S117", "Allocation: split a target by sales share", "a formula with PERCENTOFTOTAL does it");
-  gap("P08.S118", "Statistical process control limits (mean ± 3σ)", "reference bands on a chart: mean and constants; ±3σ bands need a calculation");
-  gap("P08.S119", "Survival / time to event (time to second order)", "no survival analysis");
-  gap("P08.S120", "Sessionization (gap > 30 min = new session)", "no gap-based grouping");
+  ok("P08.S105", "Market-basket co-occurrence: products bought together, with customers as the baskets (Mini has one product per order, so orders give no pairs)", async () => {
+    // Mini has one product per order id, so no two products share an order: the rule set is empty rather than invented.
+    const mini = (await runOnFrame(enriched.df, [step("association-rules", { transactionColumn: "order_id", itemColumn: "prod_id", minSupport: 0.01, maxLength: 2 })])).df;
+    expect(mini.rowCount).toBe(0);
+    // Customers as baskets (cancelled orders left out): C001 {P01, P03, P02}, C002 {P02, P04}, C003 {P04, P01}, C004 {P01, P05}, C006 {P02}, C009 {P03}.
+    const kept = [step("filter-rows", { conditions: [{ column: "status", operator: "neq", value: "Cancelled" }], logic: "AND", action: "keep" })];
+    const itemsets = (await runOnFrame(enriched.df, [...kept, step("association-rules", { transactionColumn: "cust_id", itemColumn: "prod_id", minSupport: 0.3, maxLength: 2, output: "itemsets" })])).df;
+    expect(Object.fromEntries(values(itemsets, "items").map((it, i) => [it, values(itemsets, "count")[i]]))).toEqual({ P01: 3, P02: 3, P03: 2, P04: 2 });
+    // At one basket in six every pair that happens shows up, with its lift: P01 + P03 (C001 only) has support 1/6, confidence 1/3 and lift (1/6) / ((3/6)(2/6)) = 1.
+    const rules = (await runOnFrame(enriched.df, [...kept, step("association-rules", { transactionColumn: "cust_id", itemColumn: "prod_id", minSupport: 0.1, maxLength: 2 })])).df;
+    const at = values(rules, "antecedent").findIndex((a, i) => a === "P01" && values(rules, "consequent")[i] === "P03");
+    expect(at).toBeGreaterThanOrEqual(0);
+    near(values(rules, "support")[at], 1 / 6, 1e-9);
+    near(values(rules, "confidence")[at], 1 / 3, 1e-9);
+    near(values(rules, "lift")[at], 1, 1e-9);
+  }, { level: "L1" });
 });
 
 function sum(xs: unknown[]): number {

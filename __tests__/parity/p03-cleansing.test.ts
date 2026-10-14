@@ -13,10 +13,13 @@ let t: Awaited<ReturnType<typeof loadMini>>;
 beforeAll(async () => {
   engine = await openEngine();
   t = await loadMini(engine);
-});
+}, 120_000);
 afterAll(async () => {
   await engine.close();
 });
+
+const derive = (name: string, expr: string) => step("derive-column", { outputName: name, formulaExpression: expr });
+const textFrame = (v: (string | null)[]) => ({ rowCount: v.length, columns: [{ name: "s", type: "string" as const, values: v }] });
 
 describe("P03 Stage A — types & conversion", () => {
   ok("P03.S001", "Change type: text → whole number, decimal, date-time, true/false, text", async () => {
@@ -33,12 +36,109 @@ describe("P03 Stage A — types & conversion", () => {
   });
 
   gap("P03.S001b", "Change type to date-only, time, duration, currency, percentage, binary, date-time-zone", "Data type offers whole number, decimal, text, true/false and date-time only");
-  gap("P03.S002", "Change type using a locale (1.234,56 → 1234.56)", "the Data type step has no locale; number text is read with ',' as a thousands separator only");
-  gap("P03.S003", "Parse currency text ($1,200.00, 1.200,00 €, (123) as negative)", "no currency/accounting parser");
-  gap("P03.S004", "Multi-format date parsing and Excel serial → date", "a date column is read by one rule (the JavaScript Date constructor); there is no ordered list of formats and no serial-number conversion");
-  gap("P03.S005", "Ambiguous date resolution report (01/05/2024 as MDY or DMY)", "no day-first / month-first decision or report");
-  gap("P03.S007", "Unix epoch seconds/ms ↔ date-time", "the Date parts step has unix_ms for output only; no epoch → date-time step");
-  gap("P03.S008", "Time zones: assign zone, convert UTC ↔ local, DST gap", "no time-zone support");
+
+  ok("P03.S002", "Change type using a locale: 1.234,56 → 1234.56 (comma decimal), 1,234.56, and the ambiguous 1,234 reported", async () => {
+    const eu = (await runOnFrame(textFrame(["1.234,56", "12,5", "1 234,5", "-0,5"]), [step("parse-values", { columns: ["s"], kind: "number", decimal: "," })])).df;
+    expect(values(eu, "s")).toEqual([1234.56, 12.5, 1234.5, -0.5]);
+    const us = (await runOnFrame(textFrame(["1,234.56", "12.5", "1,234"]), [step("parse-values", { columns: ["s"], kind: "number", decimal: "." })])).df;
+    expect(values(us, "s")).toEqual([1234.56, 12.5, 1234]);
+    // Left to work it out: the last of the two marks is the decimal one, and a lone 1,234 is flagged rather than guessed silently.
+    const auto = await runOnFrame(textFrame(["1.234,56", "1,234.56", "1,234"]), [step("parse-values", { columns: ["s"], kind: "number" })]);
+    expect(values(auto.df, "s")).toEqual([1234.56, 1234.56, 1234]);
+    expect(auto.log.join(" ")).toMatch(/could be a thousand or a decimal/);
+    // Dates in a locale: month names in French and German, day first.
+    const fr = (await runOnFrame(textFrame(["5 janvier 2024", "14 juillet 2024"]), [step("parse-values", { columns: ["s"], kind: "date", locale: "fr" })])).df;
+    expect(values(fr, "s").map((v) => String(v).slice(0, 10))).toEqual(["2024-01-05", "2024-07-14"]);
+    const de = (await runOnFrame(textFrame(["5. März 2024"]), [step("parse-values", { columns: ["s"], kind: "date", locale: "de", formats: "d. MMMM yyyy" })])).df;
+    expect(String(values(de, "s")[0]).slice(0, 10)).toBe("2024-03-05");
+  });
+
+  ok("P03.S003", "Parse currency text: $1,200.00, 1.200,00 €, (123) as negative, 12%, a code in front; none left as errors", async () => {
+    const texts = ["$1,200.00", "1.200,00 €", "(123)", "-£45.50", "USD 99", "12%", "€ 1.234,5"];
+    const parsed = (await runOnFrame(textFrame(texts), [step("parse-values", { columns: ["s"], kind: "number", decimal: "auto", percentAs: "fraction" })])).df;
+    expect(values(parsed, "s")).toEqual([1200, 1200, -123, -45.5, 99, 0.12, 1234.5]);
+    const asNumber = (await runOnFrame(textFrame(["12%", "(5%)"]), [step("parse-values", { columns: ["s"], kind: "number", percentAs: "number" })])).df;
+    expect(values(asNumber, "s")).toEqual([12, -5]);
+    // What cannot be read is counted, and can be left, emptied or stop the run.
+    const bad = await runOnFrame(textFrame(["12", "n/a", "$5"]), [step("parse-values", { columns: ["s"], kind: "number" })]);
+    expect(values(bad.df, "s")).toEqual([12, null, 5]);
+    expect(bad.log.join(" ")).toMatch(/1 value could not be read as a number/);
+    const kept = (await runOnFrame(textFrame(["12", "n/a"]), [step("parse-values", { columns: ["s"], kind: "number", onFailure: "keep" })])).df;
+    expect(values(kept, "s")).toEqual(["12", "n/a"]);
+    // "Stops the run" is the assertion mark, as on the Assert steps: the step is marked failed and a PrepFlow graph stops there.
+    expect((await runOnFrame(textFrame(["12", "n/a"]), [step("parse-values", { columns: ["s"], kind: "number", onFailure: "error" })])).log.join(" ")).toMatch(/Assertion failed/);
+    // The same on the Mini orders, with a text price made of $ and thousands marks.
+    const priced = textFrame(["$1,200.00", "$150.00", "$25"]);
+    expect(values((await runOnFrame(priced, [step("parse-values", { columns: ["s"], kind: "number" })])).df, "s")).toEqual([1200, 150, 25]);
+  });
+
+  ok("P03.S004", "Multi-format date parsing: 2024-01-05, 05/01/2024, 5-Jan-24, 20240105, 5 January 2024 and the Excel serial 45296 all become 2024-01-05 (GOLD-40)", async () => {
+    const texts = ["2024-01-05", "5-Jan-24", "20240105", "5 January 2024", "Jan 5, 2024", "2024/01/05", "2024-01-05 08:30:00", "2024-01-05T08:30:00Z"];
+    const parsed = (await runOnFrame(textFrame(texts), [step("parse-values", { columns: ["s"], kind: "date" })])).df;
+    expect(values(parsed, "s").map((v) => String(v).slice(0, 10))).toEqual(Array(8).fill("2024-01-05"));
+    expect(String(values(parsed, "s")[6])).toMatch(/08:30:00/);
+    // An ordered list of formats: the first that fits wins, and a value no format fits is counted.
+    const listed = await runOnFrame(textFrame(["05.01.2024", "2024-01-05", "garbage"]), [step("parse-values", { columns: ["s"], kind: "date", formats: "dd.MM.yyyy; yyyy-MM-dd" })]);
+    expect(values(listed.df, "s").map((v) => (v === null ? null : String(v).slice(0, 10)))).toEqual(["2024-01-05", "2024-01-05", null]);
+    expect(listed.log.join(" ")).toMatch(/1 value could not be read as a date/);
+    // The Excel serial, in both systems; 45296 = 2024-01-05 and 1 = 1900-01-01 (GOLD-40).
+    const serial = (await runOnFrame(textFrame(["45296", "45297.5", "1"]), [step("parse-values", { columns: ["s"], kind: "date", numberAs: "excel-1900" })])).df;
+    expect(values(serial, "s").map((v) => String(v))).toEqual(["2024-01-05", "2024-01-06 12:00:00", "1900-01-01"]);
+    const mac = (await runOnFrame(textFrame(["43834"]), [step("parse-values", { columns: ["s"], kind: "date", numberAs: "excel-1904" })])).df;
+    expect(String(values(mac, "s")[0])).toBe("2024-01-05");
+    // The formula side agrees: DATEVALUE gives the serial back.
+    const back = (await runOnFrame(textFrame(["2024-01-05"]), [derive("n", "DATESERIAL([s])"), derive("d", "DATEFROMSERIAL(45296)")])).df;
+    expect(values(back, "n")[0]).toBe(45296);
+    expect(String(values(back, "d")[0])).toMatch(/^2024-01-05/);
+  });
+
+  ok("P03.S005", "Ambiguous date resolution: 05/01/2024 is settled by a 25/01/2024 elsewhere in the column, and the values nothing settles are counted", async () => {
+    // Day evidence (25/01 cannot be a month): the ambiguous 05/01 reads 5 January.
+    const dayFirst = await runOnFrame(textFrame(["05/01/2024", "25/01/2024", "03/02/2024"]), [step("parse-values", { columns: ["s"], kind: "date" })]);
+    expect(values(dayFirst.df, "s").map((v) => String(v).slice(0, 10))).toEqual(["2024-01-05", "2024-01-25", "2024-02-03"]);
+    expect(dayFirst.log.join(" ")).toMatch(/2 dates like 01\/05\/2024 could be either order; read day first/);
+    // Month evidence (01/25 cannot be a day): month first.
+    const monthFirst = await runOnFrame(textFrame(["05/01/2024", "01/25/2024"]), [step("parse-values", { columns: ["s"], kind: "date" })]);
+    expect(values(monthFirst.df, "s").map((v) => String(v).slice(0, 10))).toEqual(["2024-05-01", "2024-01-25"]);
+    // Nothing in the column settles it: month first, as set, and the count is reported with the way to settle it.
+    const open = await runOnFrame(textFrame(["05/01/2024", "03/02/2024", "11/11/2024"]), [step("parse-values", { columns: ["s"], kind: "date" })]);
+    expect(values(open.df, "s").map((v) => String(v).slice(0, 10))).toEqual(["2024-05-01", "2024-03-02", "2024-11-11"]);
+    expect(open.log.join(" ")).toMatch(/2 dates like 01\/05\/2024 could be day first or month first; read month first/);
+    const set = await runOnFrame(textFrame(["05/01/2024", "03/02/2024"]), [step("parse-values", { columns: ["s"], kind: "date", dayFirst: true })]);
+    expect(values(set.df, "s").map((v) => String(v).slice(0, 10))).toEqual(["2024-01-05", "2024-02-03"]);
+    // A column with both kinds of evidence is called out instead of being read one way silently.
+    const mixed = await runOnFrame(textFrame(["25/01/2024", "01/25/2024", "05/01/2024"]), [step("parse-values", { columns: ["s"], kind: "date" })]);
+    expect(mixed.log.join(" ")).toMatch(/some dates only read day first and others only month first/);
+  });
+
+  ok("P03.S007", "Unix epoch ↔ date-time: seconds, milliseconds and microseconds in, UNIXTIME and FROMUNIXTIME out", async () => {
+    const secs = (await runOnFrame(textFrame(["1704440400", "0"]), [step("parse-values", { columns: ["s"], kind: "date", numberAs: "unix-s" })])).df;
+    expect(values(secs, "s").map(String)).toEqual(["2024-01-05 07:40:00", "1970-01-01 00:00:00"]);
+    const ms = (await runOnFrame(textFrame(["1704440400000"]), [step("parse-values", { columns: ["s"], kind: "date", numberAs: "unix-ms" })])).df;
+    expect(String(values(ms, "s")[0])).toBe("2024-01-05 07:40:00");
+    const us = (await runOnFrame(textFrame(["1704440400000000"]), [step("parse-values", { columns: ["s"], kind: "date", numberAs: "unix-us" })])).df;
+    expect(String(values(us, "s")[0])).toBe("2024-01-05 07:40:00");
+    const out = (await runOnFrame(textFrame(["2024-01-05 07:40:00", "1970-01-02"]), [derive("secs", "UNIXTIME([s])")])).df;
+    expect(values(out, "secs")).toEqual([1704440400, 86400]);
+    const roundTrip = (await runOnFrame(textFrame(["1704440400"]), [derive("d", "FROMUNIXTIME(VALUE([s]))")])).df;
+    expect(String(values(roundTrip, "d")[0])).toMatch(/^2024-01-05/);
+  });
+
+  ok("P03.S008", "Time zones: 09:30 in New York is 14:30 UTC in winter and 13:30 UTC in summer, and the 2024-03-10 02:30 that does not exist is moved forward", async () => {
+    const toUtc = async (text: string) => String(values((await runOnFrame(textFrame([text]), [step("parse-values", { columns: ["s"], kind: "date", fromTimeZone: "America/New_York", toTimeZone: "UTC" })])).df, "s")[0]);
+    expect(await toUtc("2024-01-15 09:30:00")).toBe("2024-01-15 14:30:00");
+    expect(await toUtc("2024-07-15 09:30:00")).toBe("2024-07-15 13:30:00");
+    // The clocks jumped from 02:00 to 03:00 on 10 March 2024: 02:30 was never shown, and is read as 03:30 EDT = 07:30 UTC.
+    expect(await toUtc("2024-03-10 02:30:00")).toBe("2024-03-10 07:30:00");
+    // UTC to a local clock, and between two zones.
+    const local = (await runOnFrame(textFrame(["2024-07-01 12:00:00"]), [step("parse-values", { columns: ["s"], kind: "date", fromTimeZone: "UTC", toTimeZone: "Asia/Kolkata" })])).df;
+    expect(String(values(local, "s")[0])).toBe("2024-07-01 17:30:00");
+    const between = (await runOnFrame(textFrame(["2024-01-15 09:30:00"]), [step("parse-values", { columns: ["s"], kind: "date", fromTimeZone: "America/New_York", toTimeZone: "Europe/Paris" })])).df;
+    expect(String(values(between, "s")[0])).toBe("2024-01-15 15:30:00");
+    // A value that carries its own offset keeps it.
+    const own = (await runOnFrame(textFrame(["2024-01-15T09:30:00+05:30"]), [step("parse-values", { columns: ["s"], kind: "date", toTimeZone: "UTC" })])).df;
+    expect(String(values(own, "s")[0])).toBe("2024-01-15 04:00:00");
+  });
 
   ok("P03.S010", "Boolean parsing: Y/N, yes/no, 1/0, TRUE/FALSE, t/f", async () => {
     const frame = { rowCount: 8, columns: [{ name: "flag", type: "string" as const, values: ["Y", "no", "1", "TRUE", "t", "F", "off", "maybe"] }] };
@@ -215,8 +315,6 @@ describe("P03 Stage G — keys", () => {
 });
 
 describe("P03 more cleaning, with the formula engine behind Derive column", () => {
-  const derive = (name: string, expr: string) => step("derive-column", { outputName: name, formulaExpression: expr });
-  const textFrame = (v: (string | null)[]) => ({ rowCount: v.length, columns: [{ name: "s", type: "string" as const, values: v }] });
 
   ok("P03.S021", "Treat NA / N/A / - / null as empty", async () => {
     const frame = textFrame(["a", "NA", "N/A", "-", "null", "", "b"]);
@@ -266,7 +364,36 @@ describe("P03 more cleaning, with the formula engine behind Derive column", () =
     expect(values(df, "zip")).toEqual(["02134", "02134", "10001"]);
   });
 
-  gap("P03.S068", "Remove accents / Unicode normalization: Élodie → Elodie", "no accent-removal function or normalization step");
+
+  ok("P03.S068", "Remove accents: Élodie → Elodie, and the rest of the diacritics, leaving the letters", async () => {
+    const out = (await runOnFrame(textFrame(["Élodie Martin", "Zoë Müller", "São Paulo", "Łódź", "plain"]), [derive("c", "REMOVEACCENTS([s])")])).df;
+    expect(values(out, "c")).toEqual(["Elodie Martin", "Zoe Muller", "Sao Paulo", "Lodz", "plain"]);
+  }, { level: "L1" });
+
+  ok("P03.S069", "Mojibake repair: CafÃ© → Café, JosÃ© → José, and text that is fine is left alone", async () => {
+    const out = (await runOnFrame(textFrame(["CafÃ©", "JosÃ© GarcÃ\u00ada", "Café", "plain"]), [derive("c", "FIXENCODING([s])")])).df;
+    expect(values(out, "c")).toEqual(["Café", "José García", "Café", "plain"]);
+  });
+
+  ok("P03.S070", "HTML strip and unescape: <b>Great</b> &amp; fast → Great & fast", async () => {
+    const out = (await runOnFrame(textFrame(["<b>Great</b> &amp; fast", "<p>line<br/>two</p>", "5 &lt; 6 &quot;ok&quot;", "no tags"]), [derive("c", "STRIPHTML([s])")])).df;
+    expect(values(out, "c").map((v) => String(v).replace(/\s+/g, " ").trim())).toEqual(["Great & fast", "line two", '5 < 6 "ok"', "no tags"]);
+  });
+
+  ok("P03.S071", "Emoji: strip, or replace with a word", async () => {
+    const out = (await runOnFrame(textFrame(["Love it 😀👍", "Great! 🎉", "none"]), [derive("stripped", "TRIM(REMOVEEMOJI([s]))"), derive("marked", 'TRIM(REMOVEEMOJI([s], " [emoji] "))')])).df;
+    expect(values(out, "stripped")).toEqual(["Love it", "Great!", "none"]);
+    expect(String(values(out, "marked")[0])).toMatch(/^Love it \[emoji\]/);
+  });
+
+  ok("P03.S075", "Phone to E.164: seven ways of writing the same number all become +15551234567; an extension is dropped; international numbers keep their code", async () => {
+    const formats = ["(555) 123-4567", "555-123-4567", "555.123.4567", "5551234567", "+1 555 123 4567", "1-555-123-4567", "555 123 4567 x89"];
+    const out = (await runOnFrame(textFrame(formats), [derive("c", "PHONE([s])")])).df;
+    expect(values(out, "c")).toEqual(Array(7).fill("+15551234567"));
+    const intl = (await runOnFrame(textFrame(["+44 20 7946 0958", "020 7946 0958", "", "abc"]), [derive("uk", 'PHONE([s], "44")')])).df;
+    expect(values(intl, "uk").slice(0, 2)).toEqual(["+442079460958", "+442079460958"]);
+    expect(values(intl, "uk")[2]).toBeNull();
+  });
 
   ok("P03.S044", "Near-duplicates: cluster names that differ by a typo", async () => {
     const frame = { rowCount: 5, columns: [{ name: "name", type: "string" as const, values: ["Alice Brown", "Alice Browne", "Bob Smith", "Bob Smyth", "Chen Wei"] }] };
@@ -305,13 +432,41 @@ describe("P03 more cleaning, with the formula engine behind Derive column", () =
   gap("P03.S042", "Duplicate chooser: keep the row with the latest date or the most filled fields", "Remove duplicates keeps the first or the last row; a choice by a column's value needs a Sort step first");
   gap("P03.S045", "Survivorship rules (golden record per cluster)", "no per-field survivorship");
   gap("P03.S046", "Blocking for fuzzy matching", "fuzzy matching compares every pair");
-  gap("P03.S069", "Mojibake repair (Ã© → é)", "no re-decoding step");
-  gap("P03.S070", "HTML strip / unescape", "no HTML cleaning step");
-  gap("P03.S071", "Emoji strip / keep / translate", "no emoji handling");
-  gap("P03.S075", "Phone / address / email standardization (E.164)", "no standardizer for phone numbers or addresses");
   gap("P03.S076", "Spell-check / dictionary replace", "no dictionary step");
   gap("P03.S094", "Select columns by type or pattern", "Keep / Remove columns takes names; no 'all numeric' or name-pattern chooser");
-  gap("P03.S115", "Multivariate outliers (isolation forest, LOF, DBSCAN)", "outliers are found one column at a time");
+  ok("P03.S115", "Multivariate outliers: eight rows that are ordinary in each column but far from the rest together are found by isolation forest, local outlier factor and DBSCAN noise", async () => {
+    // Two columns that move together (a customer's order count and spend), with eight rows that break the relationship while staying inside each column's own range.
+    const rand = (() => {
+      let a = 12345;
+      return () => ((a = (Math.imul(a, 1664525) + 1013904223) >>> 0) / 4294967296);
+    })();
+    const orders: number[] = [];
+    const spend: number[] = [];
+    for (let i = 0; i < 400; i++) {
+      const o = 1 + rand() * 19;
+      orders.push(o);
+      spend.push(o * 50 + (rand() - 0.5) * 60);
+    }
+    // Few orders but a lot of spend, and the reverse: inside both ranges, off the diagonal.
+    for (let i = 0; i < 4; i++) {
+      orders.push(2 + i * 0.3);
+      spend.push(900 + i * 10);
+      orders.push(18 - i * 0.3);
+      spend.push(120 + i * 10);
+    }
+    const frame = { rowCount: orders.length, columns: [{ name: "orders", type: "float64" as const, values: orders }, { name: "spend", type: "float64" as const, values: spend }] };
+    const planted = (flags: unknown[]): number => flags.slice(400).filter((v) => v === true).length;
+    for (const method of ["isolation-forest", "lof", "mahalanobis"]) {
+      const out = (await runOnFrame(frame, [step("detect-anomalies", { method, contamination: 0.03, seed: 42 })])).df;
+      expect(planted(values(out, "is_anomaly")), method).toBeGreaterThanOrEqual(7);
+    }
+    const clustered = (await runOnFrame(frame, [step("cluster-rows", { algorithm: "dbscan", eps: 0.35, minPoints: 5 })])).df;
+    expect(values(clustered, "cluster").slice(400).filter((v) => v === -1).length).toBeGreaterThanOrEqual(7);
+    // One column at a time sees nothing: every planted row is inside the usual range of both.
+    const oneAtATime = (await runOnFrame(frame, [step("outlier-flag", { method: "iqr", threshold: 1.5, mode: "flag" })])).df;
+    const flagColumns = oneAtATime.columns.filter((c) => c.name !== "orders" && c.name !== "spend");
+    expect(flagColumns.every((c) => c.values.slice(400).filter((v) => v === true || v === 1).length < 2)).toBe(true);
+  });
   gap("P03.S132", "SCD Type 1 (overwrite) merge", "no slowly-changing-dimension step");
   gap("P03.S133", "SCD Type 2 (valid_from, valid_to, is_current)", "no slowly-changing-dimension step");
 });

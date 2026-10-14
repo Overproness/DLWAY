@@ -14,6 +14,10 @@ interface Params {
    *  matched by name is filled null for that input's rows instead). Only consulted when set;
    *  by-name auto-matching still applies to any column not mentioned here. */
   columnMappings: Record<number, Record<string, string | null>>;
+  /** A column naming the input each row came from; empty for none. */
+  sourceColumnName?: string;
+  /** The names to write in it, one for each input, separated by commas: "2023, 2024". Left empty, "Table 1", "Table 2"… */
+  sourceLabels?: string;
 }
 type State = Params;
 
@@ -47,6 +51,81 @@ function applyColumnMapping(frame: DataFrame, mapping: Record<string, string | n
   return { ...frame, columns };
 }
 
+/** The rows of the inputs stacked, as the settings say. */
+function unionCore(inputs: DataFrame[], state: State): TransformResult {
+  const diagnostics: string[] = [];
+  const frames = inputs.map((frame, i) => applyColumnMapping(frame, state.columnMappings[i]));
+  const [primary] = frames;
+
+  if (state.columnAlignment === "by_position") {
+    const width = primary.columns.length;
+    const outColumns: Column[] = primary.columns.map((c) => ({ name: c.name, type: c.type, values: [...c.values] }));
+    for (let fi = 1; fi < frames.length; fi++) {
+      const frame = frames[fi];
+      if (frame.columns.length !== width) {
+        if (state.schemaMismatchStrategy === "error") {
+          diagnostics.push(`Input ${fi} has ${frame.columns.length} columns, expected ${width}, skipped.`);
+          continue;
+        }
+        diagnostics.push(`Input ${fi} has ${frame.columns.length} columns (expected ${width}); padded/truncated.`);
+      }
+      for (let c = 0; c < width; c++) {
+        const srcCol = frame.columns[c];
+        for (let r = 0; r < frame.rowCount; r++) {
+          outColumns[c].values.push(srcCol ? coerceValue(srcCol.values[r], outColumns[c].type) : null);
+        }
+      }
+    }
+    const rowCount = outColumns[0]?.values.length ?? 0;
+    diagnostics.unshift(`Unioned ${frames.length} inputs by position → ${rowCount} rows`);
+    return { df: { columns: outColumns, rowCount }, diagnostics };
+  }
+
+  // by_name
+  const allNames: string[] = [];
+  const seen = new Set<string>();
+  const typeByName = new Map<string, ColumnType>();
+  for (const frame of frames) {
+    for (const col of frame.columns) {
+      if (!seen.has(col.name)) {
+        seen.add(col.name);
+        allNames.push(col.name);
+        typeByName.set(col.name, col.type);
+      } else {
+        typeByName.set(col.name, widenType(typeByName.get(col.name)!, col.type));
+      }
+    }
+  }
+
+  if (state.schemaMismatchStrategy === "error") {
+    const gaps = frames
+      .map((frame, i) => {
+        const names = new Set(frame.columns.map((c) => c.name));
+        const missing = allNames.filter((n) => !names.has(n));
+        return missing.length ? `input ${i}: missing ${missing.join(", ")}` : null;
+      })
+      .filter((g): g is string => g != null);
+    if (gaps.length) {
+      return { df: primary, diagnostics: [`Union blocked, schema mismatch (${gaps.join("; ")})`], assertionPassed: false };
+    }
+  }
+
+  const outColumns: Column[] = allNames.map((name) => ({ name, type: typeByName.get(name)!, values: [] }));
+  let totalRows = 0;
+  for (const frame of frames) {
+    const colByName = new Map(frame.columns.map((c) => [c.name, c]));
+    for (let r = 0; r < frame.rowCount; r++) {
+      for (const outCol of outColumns) {
+        const srcCol = colByName.get(outCol.name);
+        outCol.values.push(srcCol ? coerceValue(srcCol.values[r], outCol.type) : null);
+      }
+    }
+    totalRows += frame.rowCount;
+  }
+  diagnostics.push(`Unioned ${frames.length} inputs by name → ${totalRows} rows, ${allNames.length} columns`);
+  return { df: { columns: outColumns, rowCount: totalRows }, diagnostics };
+}
+
 const union: Transform<Params, State> = {
   id: "union",
   name: "Union / Append",
@@ -78,6 +157,8 @@ const union: Transform<Params, State> = {
       // Edited via the bespoke Union node panel's per-input mapping table (a nested record
       // keyed by input index — doesn't map onto any existing generic field type).
       columnMappings: { type: "string", label: "Column mappings (JSON)", default: "{}" },
+      sourceColumnName: { type: "string", label: "Add a column that says which table a row came from (its name; empty for none)", default: "", allowNewColumn: true },
+      sourceLabels: { type: "string", label: "The names to write in it, one for each table, separated by commas", default: "" },
     },
     required: ["columnAlignment"],
   },
@@ -104,81 +185,23 @@ const union: Transform<Params, State> = {
       columnAlignment: params.columnAlignment ?? "by_name",
       schemaMismatchStrategy: params.schemaMismatchStrategy ?? "fill_null",
       columnMappings: unionColumnMappings(params.columnMappings),
+      sourceColumnName: params.sourceColumnName ?? "",
+      sourceLabels: params.sourceLabels ?? "",
     };
   },
 
   transformMulti(inputs: DataFrame[], _params: Params, state: State): TransformResult {
-    const diagnostics: string[] = [];
-    const frames = inputs.map((frame, i) => applyColumnMapping(frame, state.columnMappings[i]));
-    const [primary] = frames;
-
-    if (state.columnAlignment === "by_position") {
-      const width = primary.columns.length;
-      const outColumns: Column[] = primary.columns.map((c) => ({ name: c.name, type: c.type, values: [...c.values] }));
-      for (let fi = 1; fi < frames.length; fi++) {
-        const frame = frames[fi];
-        if (frame.columns.length !== width) {
-          if (state.schemaMismatchStrategy === "error") {
-            diagnostics.push(`Input ${fi} has ${frame.columns.length} columns, expected ${width}, skipped.`);
-            continue;
-          }
-          diagnostics.push(`Input ${fi} has ${frame.columns.length} columns (expected ${width}); padded/truncated.`);
-        }
-        for (let c = 0; c < width; c++) {
-          const srcCol = frame.columns[c];
-          for (let r = 0; r < frame.rowCount; r++) {
-            outColumns[c].values.push(srcCol ? coerceValue(srcCol.values[r], outColumns[c].type) : null);
-          }
-        }
-      }
-      const rowCount = outColumns[0]?.values.length ?? 0;
-      diagnostics.unshift(`Unioned ${frames.length} inputs by position → ${rowCount} rows`);
-      return { df: { columns: outColumns, rowCount }, diagnostics };
-    }
-
-    // by_name
-    const allNames: string[] = [];
-    const seen = new Set<string>();
-    const typeByName = new Map<string, ColumnType>();
-    for (const frame of frames) {
-      for (const col of frame.columns) {
-        if (!seen.has(col.name)) {
-          seen.add(col.name);
-          allNames.push(col.name);
-          typeByName.set(col.name, col.type);
-        } else {
-          typeByName.set(col.name, widenType(typeByName.get(col.name)!, col.type));
-        }
-      }
-    }
-
-    if (state.schemaMismatchStrategy === "error") {
-      const gaps = frames
-        .map((frame, i) => {
-          const names = new Set(frame.columns.map((c) => c.name));
-          const missing = allNames.filter((n) => !names.has(n));
-          return missing.length ? `input ${i}: missing ${missing.join(", ")}` : null;
-        })
-        .filter((g): g is string => g != null);
-      if (gaps.length) {
-        return { df: primary, diagnostics: [`Union blocked, schema mismatch (${gaps.join("; ")})`], assertionPassed: false };
-      }
-    }
-
-    const outColumns: Column[] = allNames.map((name) => ({ name, type: typeByName.get(name)!, values: [] }));
-    let totalRows = 0;
-    for (const frame of frames) {
-      const colByName = new Map(frame.columns.map((c) => [c.name, c]));
-      for (let r = 0; r < frame.rowCount; r++) {
-        for (const outCol of outColumns) {
-          const srcCol = colByName.get(outCol.name);
-          outCol.values.push(srcCol ? coerceValue(srcCol.values[r], outCol.type) : null);
-        }
-      }
-      totalRows += frame.rowCount;
-    }
-    diagnostics.push(`Unioned ${frames.length} inputs by name → ${totalRows} rows, ${allNames.length} columns`);
-    return { df: { columns: outColumns, rowCount: totalRows }, diagnostics };
+    const result = unionCore(inputs, state);
+    const name = (state.sourceColumnName ?? "").trim();
+    if (!name) return result;
+    // A column that says which input each row came from (a table name, or the label given for it).
+    const labels = (state.sourceLabels ?? "").split(",").map((l) => l.trim());
+    const origin: string[] = [];
+    inputs.forEach((frame, i) => {
+      for (let r = 0; r < frame.rowCount; r++) origin.push(labels[i] || `Table ${i + 1}`);
+    });
+    if (origin.length !== result.df.rowCount) return { ...result, diagnostics: [...result.diagnostics, `The source column was not added: an input was skipped.`] };
+    return { ...result, df: { ...result.df, columns: [{ name, type: "string", values: origin }, ...result.df.columns] } };
   },
 
   fitTransformMulti(inputs: DataFrame[], params: Params) {

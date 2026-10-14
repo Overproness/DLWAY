@@ -6,6 +6,8 @@ export * from "./combine/union";
 export * from "./row/filterRows";
 
 export * from "./structural/castType";
+export * from "./structural/parseValues";
+export * from "./structural/parseStructured";
 export * from "./structural/editCells";
 export * from "./structural/pivot";
 export * from "./structural/melt";
@@ -28,6 +30,13 @@ export * from "./row/sortRows";
 export * from "./aggregate/aggregateGroupBy";
 
 export * from "./analysis/analysisTools";
+export * from "./analysis/sequenceTools";
+export * from "./analysis/featureSelection";
+export * from "./analysis/mlTools";
+export * from "./analysis/geoTools";
+export * from "./analysis/graphTools";
+export * from "./analysis/timeSeriesTools";
+export * from "./analysis/textTools";
 export * from "./structural/generateRows";
 export * from "./structural/modelTools";
 

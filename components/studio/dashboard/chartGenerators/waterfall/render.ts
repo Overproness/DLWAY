@@ -57,7 +57,8 @@ export function buildWaterfallCode(data: ChartDataRow[], cfg: WaterfallChartConf
 ${frame}
 
 const key = ${JSON.stringify(key)};
-const steps = data.map(d => ({ name: d.name, delta: +d[key] || 0 }));
+// The last row of data is the empty "Total" slot added for the axis (it is drawn as the closing bar below), not a step.
+const steps = data.slice(0, ${withTotalLabels.length - 1}).map(d => ({ name: d.name, delta: +d[key] || 0 }));
 let running = 0;
 const bars = steps.map(s => {
   const start = running;
