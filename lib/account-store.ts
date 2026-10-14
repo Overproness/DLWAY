@@ -297,6 +297,35 @@ interface AuthState {
 let _refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let _rehydrating: Promise<void> | null = null;
 
+const AUTH_LOCK = "dlway-auth-refresh";
+
+/**
+ * Runs `fn` while holding a lock shared by every tab of this origin. Refresh
+ * tokens rotate: the first request to arrive with the cookie wins and every
+ * other one sent with that same cookie is told it was already used. Tabs share
+ * one cookie jar but not this module's `_rehydrating` dedupe, so two tabs
+ * loading together (a restored browser session, "open all in tabs") race — and
+ * since the server expires the cookie on a rejected token, the loser would
+ * sign the winner out too. Taking turns means the second tab's request carries
+ * the cookie the first tab just received. Without the Web Locks API (or if the
+ * lock can't be taken at all) it just runs `fn`, as before.
+ */
+async function withAuthLock<T>(fn: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+  if (!locks) return fn();
+
+  let started = false;
+  try {
+    return await locks.request(AUTH_LOCK, () => {
+      started = true;
+      return fn();
+    });
+  } catch (err) {
+    if (started) throw err;
+    return fn();
+  }
+}
+
 function scheduleRefresh(
   expiresAt: number,
   refresh: () => Promise<void>,
@@ -424,7 +453,7 @@ export const useAccountStore = create<AuthState>((set, get) => ({
     // every caller shares the same promise so the refresh token rotates once.
     if (_rehydrating) return _rehydrating;
 
-    _rehydrating = (async () => {
+    _rehydrating = withAuthLock(async () => {
       try {
         const res = await fetchWithTimeout("/api/auth/status", { credentials: "include" });
         if (!res.ok) throw new Error("status check failed");
@@ -445,10 +474,10 @@ export const useAccountStore = create<AuthState>((set, get) => ({
         void get().fetchProfile();
       } catch {
         set({ user: null, accessToken: null, expiresAt: null, loading: false, rehydrated: true });
-      } finally {
-        _rehydrating = null;
       }
-    })();
+    }).finally(() => {
+      _rehydrating = null;
+    });
 
     return _rehydrating;
   },
