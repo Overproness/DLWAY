@@ -2,9 +2,9 @@
 
 <br/>
 
-<img src="app/icon.svg" alt="DLWΛY logo" width="64" height="64" />
+<img src="app/icon.svg" alt="DLWAY logo" width="64" height="64" />
 
-# DLWΛY
+# DLWAY
 
 **A local-first, zero-install AI/ML, data-engineering, and analytics workspace.**
 
@@ -21,15 +21,15 @@
 
 ---
 
-## What is DLWΛY?
+## What is DLWAY?
 
-DLWΛY is a unified workspace that covers the whole data-to-deployment lifecycle — **ingest, clean, visualize, build, train, evaluate, deploy, and automate** — in one continuous, synchronized application that runs on hardware you already own.
+DLWAY is a unified workspace that covers the whole data-to-deployment lifecycle — **ingest, clean, visualize, build, train, evaluate, deploy, and automate** — in one continuous, synchronized application that runs on hardware you already own.
 
-Today a data practitioner's work is scattered: Jupyter or VS Code for code, a visual pipeline tool for no-code workflows, Power BI for dashboards, Kaggle and Hugging Face in browser tabs for data and models, and a paid cloud notebook underneath it all. Every hop means re-uploading or re-exporting data. DLWΛY collapses that chain into one workspace with one project format, and no cloud dependency is required to get value from it.
+Today a data practitioner's work is scattered: Jupyter or VS Code for code, a visual pipeline tool for no-code workflows, Power BI for dashboards, Kaggle and Hugging Face in browser tabs for data and models, and a paid cloud notebook underneath it all. Every hop means re-uploading or re-exporting data. DLWAY collapses that chain into one workspace with one project format, and no cloud dependency is required to get value from it.
 
-The name uses a Greek lambda (Λ) in place of the "A" — a nod to Python's `lambda` and to functional, data-pipeline thinking.
+The name is short for "Deep Learning, Your Way".
 
-### The DLWΛY suite
+### The DLWAY suite
 
 | Product | What it is | Status |
 |---|---|---|

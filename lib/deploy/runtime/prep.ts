@@ -125,8 +125,8 @@ export function loadEncoder(ref: ModelEncoderRef, onProgress?: (message: string)
   let loading = encoders.get(key);
   if (!loading) {
     loading = (async () => {
-      // A variable, so a bundler leaves the address alone: this is fetched in the visitor's browser.
-      const hf = await import(/* @vite-ignore */ library);
+      // Keep this browser-fetched URL external in Next's bundlers and in Vite-based tests.
+      const hf = await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ /* @vite-ignore */ library);
       const task = ref.kind === "text" ? "feature-extraction" : "image-feature-extraction";
       const pipe = await hf.pipeline(task, ref.modelId, {
         dtype: ref.dtype,

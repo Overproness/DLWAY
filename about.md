@@ -1,14 +1,14 @@
-# About DLWΛY — Web Studio
+# About DLWAY — Web Studio
 
 **One line:** A zero-install, browser-based AI/ML, data-engineering, and BI workspace — Monaco editor, visual model builder, live database connectors, a drag-drop dashboard builder, and an agentic AI copilot, all running client-side.
 
-**Status:** Live in production (Product 1 of the DLWΛY suite — shipped, not a prototype). Companion product: [DLWAY-IDE](../DLWAY-IDE/about.md) (the native Desktop IDE, Product 2).
+**Status:** Live in production (Product 1 of the DLWAY suite — shipped, not a prototype). Companion product: [DLWAY-IDE](../DLWAY-IDE/about.md) (the native Desktop IDE, Product 2).
 
 ---
 
 ## 1. What it actually is
 
-DLWΛY Web Studio is a Next.js single-page "Studio" application that reimplements the core of an IDE + Jupyter/Colab + Tableau/Power BI + Kaggle/Hugging Face browser as one app, with almost all heavy computation pushed into the browser itself (WebAssembly, WebGL/WebGPU, Web Workers) rather than a backend. The backend that does exist is thin: auth, billing, live external database proxying, and an SSE relay for the AI copilot's model calls — not the ML/data workloads themselves.
+DLWAY Web Studio is a Next.js single-page "Studio" application that reimplements the core of an IDE + Jupyter/Colab + Tableau/Power BI + Kaggle/Hugging Face browser as one app, with almost all heavy computation pushed into the browser itself (WebAssembly, WebGL/WebGPU, Web Workers) rather than a backend. The backend that does exist is thin: auth, billing, live external database proxying, and an SSE relay for the AI copilot's model calls — not the ML/data workloads themselves.
 
 ## 2. Technology stack
 
@@ -83,9 +83,9 @@ A scroll-driven, five-act marketing narrative (Ingest → Prepare → Architect 
 
 ## 5. Roadmap — committed, not yet built
 
-These aren't speculative — they're features this FYP commits to shipping. Listed here in full (and mirrored in [`docs/backlog.md`](docs/backlog.md)) so this file gives the complete picture of where the whole DLWΛY suite is going, including the pieces that land on the Desktop side:
+These aren't speculative — they're features this FYP commits to shipping. Listed here in full (and mirrored in [`docs/backlog.md`](docs/backlog.md)) so this file gives the complete picture of where the whole DLWAY suite is going, including the pieces that land on the Desktop side:
 
-- **Research-paper/dataset upload → automatic baseline generation** (Web Studio, primary): upload a paper or dataset, and DLWΛY auto-trains a battery of baseline models (e.g. logistic regression, random forest, a small neural net) and generates comparison charts and result tables — cutting "found a dataset" to "have a baseline to beat" from a day of boilerplate to minutes.
+- **Research-paper/dataset upload → automatic baseline generation** (Web Studio, primary): upload a paper or dataset, and DLWAY auto-trains a battery of baseline models (e.g. logistic regression, random forest, a small neural net) and generates comparison charts and result tables — cutting "found a dataset" to "have a baseline to beat" from a day of boilerplate to minutes.
 - **Real-time multi-user collaboration** (Desktop-only): no CRDT/multiplayer code exists in either product today; this ships on Desktop specifically.
 - **Distributed / multi-machine training** (Desktop-only): Desktop's training studio is single-machine only today; multi-GPU/multi-node training is next.
 - **Python version and library/environment management** (Desktop-only, by design — the browser has no real filesystem or interpreter to manage): a real conda/venv/pyenv interpreter switcher and a pip/conda package-manager UI, replacing Desktop's current PATH-only detection.

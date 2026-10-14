@@ -88,6 +88,15 @@ describe("frameSubject above the copy", () => {
     expect(f.zoom).toBe(MIN_ZOOM);
     expect(place(subject, f, cramped).bottom).toBeCloseTo(120 - framingGap(390));
   });
+
+  it("fits a network above long phone copy without cutting it off behind the header", () => {
+    const architect = layout(390, 844, { left: 24, top: 215, right: 366, bottom: 740 });
+    const subject = { x: 210, y: 422, rx: 365, ry: 260 };
+    const f = frameSubject(subject, architect.copy[0], architect);
+    const placed = place(subject, f, architect);
+    expect(placed.top).toBeGreaterThanOrEqual(HEADER + framingGap(390) / 2 - 1e-6);
+    expect(placed.bottom).toBeLessThanOrEqual(215 - framingGap(390) + 1e-6);
+  });
 });
 
 describe("frameSubject edge cases", () => {

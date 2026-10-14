@@ -97,7 +97,7 @@ export function CodeDrawer({
 
   return (
     <div className="shrink-0 border-t border-border">
-      <div className="flex items-center gap-3.5 border-b border-border/55 px-3.5 py-1.5">
+      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 border-b border-border/55 px-3.5 py-1.5">
         <button type="button" onClick={() => setOpen((v) => !v)} className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground/80 hover:text-foreground">
           {open ? "▾" : "▸"} code
         </button>
@@ -113,7 +113,7 @@ export function CodeDrawer({
         )}
         <span className="flex-1" />
         <span className="hidden text-[11px] text-muted-foreground/80 md:inline">two-way: edit SQL ⇄ steps update</span>
-        <span className="font-mono text-[10.5px] text-muted-foreground/70">{status}</span>
+        <span className="min-w-0 break-words font-mono text-[10.5px] text-muted-foreground/70">{status}</span>
       </div>
 
       {open &&

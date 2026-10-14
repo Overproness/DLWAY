@@ -31,7 +31,7 @@ export const DOC_GROUPS: DocGroup[] = [
           "What DLWAY is: a machine learning workspace in your browser, with a code editor, a visual model builder, a data hub, dashboards and model export.",
         readTime: "3 min read",
         content: `## What is DLWAY?
-DLWAY (the logo draws the A as a Λ, short for "Deep Learning, Your Way") is a browser-based development environment for machine learning and data work. It combines a Monaco-powered code editor, a visual model builder, a data hub, a preparation and pipeline engine, dashboards, and deployment tooling in a single tab. There is nothing to install.
+DLWAY (short for "Deep Learning, Your Way") is a browser-based development environment for machine learning and data work. It combines a Monaco-powered code editor, a visual model builder, a data hub, a preparation and pipeline engine, dashboards, and deployment tooling in a single tab. There is nothing to install.
 
 ## Key features
 - **Code Editor:** Monaco-powered editor with Python and JavaScript runtimes, multi-file workspaces, and an integrated terminal

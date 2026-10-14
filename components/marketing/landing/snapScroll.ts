@@ -21,6 +21,8 @@
    finger distance. See SnapScroller.onWheel.
    ------------------------------------------------------------------ */
 
+import { flightDuration } from "./sceneMotion";
+
 /** Quiet time between wheel events that ends a gesture. */
 export const GESTURE_GAP_MS = 180;
 /** Travel (px) a gesture needs before it commits a step. */
@@ -199,7 +201,7 @@ export class SnapScroller {
   private readonly duration: (steps: number) => number;
 
   constructor(private readonly options: SnapScrollerOptions) {
-    this.duration = options.duration ?? ((steps) => Math.min(1700, 900 + (steps - 1) * 200));
+    this.duration = options.duration ?? flightDuration;
   }
 
   attach() {
@@ -244,7 +246,7 @@ export class SnapScroller {
     if (!this.points.length) return;
     const i = Math.max(0, Math.min(this.points.length - 1, index));
     this.queued = 0;
-    const steps = Math.max(1, Math.round(Math.abs(this.progress() - i)));
+    const steps = Math.max(1, Math.abs(this.progress() - i));
     this.animateTo(i, this.duration(steps));
   }
 
@@ -252,6 +254,13 @@ export class SnapScroller {
 
   private step(dir: -1 | 1) {
     if (this.anim) {
+      if (dir !== Math.sign(this.anim.to - window.scrollY)) {
+        // A reversal is a new destination, not a request to finish a long flight first.
+        const target = pickTarget(this.points, window.scrollY, dir, TOLERANCE);
+        this.queued = 0;
+        if (target >= 0) this.animateTo(target, this.duration(Math.max(1, Math.abs(this.progress() - target))));
+        return;
+      }
       // One step of look-ahead: a deliberate new gesture mid-flight runs next
       // instead of being dropped, but can never stack into a multi-skip.
       this.queued = dir;

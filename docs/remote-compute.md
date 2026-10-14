@@ -1,6 +1,6 @@
 # Remote compute architecture and operations
 
-DLWΛY treats remote compute as one shared Python execution provider, not as a Kaggle-only branch in each feature. With no attachment, existing Pyodide/WASM execution remains unchanged.
+DLWAY treats remote compute as one shared Python execution provider, not as a Kaggle-only branch in each feature. With no attachment, existing Pyodide/WASM execution remains unchanged.
 
 ## Provider spike (verified September 2026)
 
@@ -11,24 +11,24 @@ Kaggle documents an experimental Jupyter Server panel with both “Colab Compati
 1. Start a Kaggle notebook session and keep it running.
 2. Open **Run → Kaggle Jupyter Server**.
 3. Copy the **VS Code Compatible URL**, not the Colab-compatible value.
-4. Sign in to DLWΛY, open **Compute runtime**, and paste the URL. Public providers use the authenticated relay.
-5. Treat the URL as a credential. It expires when Kaggle ends the session, and detaching DLWΛY does not stop the Kaggle session or its quota usage.
+4. Sign in to DLWAY, open **Compute runtime**, and paste the URL. Public providers use the authenticated relay.
+5. Treat the URL as a credential. It expires when Kaggle ends the session, and detaching DLWAY does not stop the Kaggle session or its quota usage.
 
-See [Kaggle Notebooks: Kaggle Jupyter Server](https://www.kaggle.com/docs/notebooks). Because Kaggle marks this feature experimental, its URL or behavior may change independently of DLWΛY.
+See [Kaggle Notebooks: Kaggle Jupyter Server](https://www.kaggle.com/docs/notebooks). Because Kaggle marks this feature experimental, its URL or behavior may change independently of DLWAY.
 
 ### Standard Jupyter: supported with prerequisites
 
-Compatible servers need token/query authentication, the Kernels REST API, Contents API, and kernel WebSocket endpoint. DLWΛY reuses the first running kernel; when none exists, it starts the configured `python3` kernelspec. There is no kernel picker yet. Project sync/save additionally requires a writable Contents API.
+Compatible servers need token/query authentication, the Kernels REST API, Contents API, and kernel WebSocket endpoint. DLWAY reuses the first running kernel; when none exists, it starts the configured `python3` kernelspec. There is no kernel picker yet. Project sync/save additionally requires a writable Contents API.
 
-Password forms, cookie-only login, and provider-specific OAuth flows are not supported by the URL field. Public relay targets must use HTTPS and pass the server-side SSRF check. Direct browser targets must permit the DLWΛY origin for both CORS and WebSockets; an HTTPS DLWΛY page cannot connect to an untrusted/self-signed or mixed-content HTTP endpoint. Consult the [Jupyter Server REST API](https://jupyter-server.readthedocs.io/en/latest/developers/rest-api.html), [WebSocket protocol](https://jupyter-server.readthedocs.io/en/latest/developers/websocket-protocols.html), and [security guidance](https://jupyter-server.readthedocs.io/en/latest/operators/security.html).
+Password forms, cookie-only login, and provider-specific OAuth flows are not supported by the URL field. Public relay targets must use HTTPS and pass the server-side SSRF check. Direct browser targets must permit the DLWAY origin for both CORS and WebSockets; an HTTPS DLWAY page cannot connect to an untrusted/self-signed or mixed-content HTTP endpoint. Consult the [Jupyter Server REST API](https://jupyter-server.readthedocs.io/en/latest/developers/rest-api.html), [WebSocket protocol](https://jupyter-server.readthedocs.io/en/latest/developers/websocket-protocols.html), and [security guidance](https://jupyter-server.readthedocs.io/en/latest/operators/security.html).
 
 Accepted input is a full HTTP(S) URL (including `?token=...`), a URL plus token override, or JSON containing `url`/`serverUrl`/`baseUrl` and optional `token`.
 
 ### Hosted Colab: not supported in the web IDE
 
-Google's hosted Colab compute uses Google OAuth and runtime-proxy credentials rather than a pasteable standard Jupyter token. Do not paste a Colab notebook/runtime URL into DLWΛY. Google's supported routes today are its [Colab VS Code extension](https://github.com/googlecolab/colab-vscode) and [`google-colab-cli`](https://github.com/googlecolab/google-colab-cli), whose `colab ssh` command tunnels SSH over WebSocket. A native Desktop integration is the appropriate follow-up; the web IDE does not imitate or scrape Google's authentication flow.
+Google's hosted Colab compute uses Google OAuth and runtime-proxy credentials rather than a pasteable standard Jupyter token. Do not paste a Colab notebook/runtime URL into DLWAY. Google's supported routes today are its [Colab VS Code extension](https://github.com/googlecolab/colab-vscode) and [`google-colab-cli`](https://github.com/googlecolab/google-colab-cli), whose `colab ssh` command tunnels SSH over WebSocket. A native Desktop integration is the appropriate follow-up; the web IDE does not imitate or scrape Google's authentication flow.
 
-A user-controlled Jupyter server configured as a Colab local runtime is still a standard Jupyter connection and can work when it permits DLWΛY's origin.
+A user-controlled Jupyter server configured as a Colab local runtime is still a standard Jupyter connection and can work when it permits DLWAY's origin.
 
 ## What uses the attached kernel
 
@@ -53,8 +53,8 @@ are visible in the Code Editor (`generated_model.py` or `generated/prepflow.py`)
 into the attached kernel before running.
 
 Generated source files never contain the selected dataset or a browser/database access token.
-DLWΛY injects the current in-memory rows only into the transient execution request. A generated
-Model Builder script run outside DLWΛY can instead read `DLWAY_DATASET_PATH` (CSV, JSON, JSONL,
+DLWAY injects the current in-memory rows only into the transient execution request. A generated
+Model Builder script run outside DLWAY can instead read `DLWAY_DATASET_PATH` (CSV, JSON, JSONL,
 or Parquet); a generated PrepFlow script can read `DLWAY_PREPFLOW_INPUT` (a JSON map from source
 node IDs to record arrays). Multi-input TensorFlow graphs consume consecutive flattened feature
 ranges in graph-input order and validate every declared tensor shape before training.
@@ -77,9 +77,9 @@ What this has been checked against: a local Jupyter server (Linux), with a real 
 
 ## Transport and trust boundary
 
-- Public HTTPS servers use the authenticated DLWΛY relay because browser CORS and WebSocket Origin checks commonly reject third-party web editors. The relay's URL input uses the shared SSRF guard; private, loopback, link-local, and cloud-metadata addresses are rejected.
-- Local/private servers use a direct browser connection and must explicitly allow the DLWΛY web origin.
-- Connection values are persisted only in the current tab's `sessionStorage` and are removed by **Use browser Python**. In relay mode, the credential, code, synced files, and pulled content still pass through DLWΛY's backend while requests are processed.
+- Public HTTPS servers use the authenticated DLWAY relay because browser CORS and WebSocket Origin checks commonly reject third-party web editors. The relay's URL input uses the shared SSRF guard; private, loopback, link-local, and cloud-metadata addresses are rejected.
+- Local/private servers use a direct browser connection and must explicitly allow the DLWAY web origin.
+- Connection values are persisted only in the current tab's `sessionStorage` and are removed by **Use browser Python**. In relay mode, the credential, code, synced files, and pulled content still pass through DLWAY's backend while requests are processed.
 - A remote kernel can execute arbitrary code and access whatever its Jupyter account can access. Only connect trusted servers and treat copied connection URLs as secrets.
 
 ## Project files versus the remote filesystem
@@ -88,7 +88,7 @@ When **Sync project files** is on, a Python run uploads changed editor-buffer te
 
 Sync is incremental within the tab. Remote edits remain when the corresponding local buffer has not changed. Connecting, restarting, switching projects, or reloading the tab clears the in-memory hash cache, so the next run republishes current text; files deleted before that cache was established cannot be inferred and may remain remotely. Sanitized project names can collide, so users handling similarly named projects should choose distinct names.
 
-The remote filesystem is provider-controlled and may be temporary or durable. DLWΛY does not clean it up or shut it down.
+The remote filesystem is provider-controlled and may be temporary or durable. DLWAY does not clean it up or shut it down.
 
 **Save to project** is an explicit, one-file pull. Enter the exact text-file path from the Jupyter Contents root—files created from the synced working directory normally begin with `.dlway/<project-name>/`. There is no remote path browser. Pulling is limited to 4 MB, overwrites the selected project path without confirmation, and writes through to the opened project directory when disk access is available. Binary artifacts and directories require a future streamed artifact-transfer path.
 
@@ -97,12 +97,12 @@ The remote filesystem is provider-controlled and may be temporary or durable. DL
 - A dropped WebSocket/request reports the current run as disconnected and attempts to establish a usable kernel for the next run. Code is never retried automatically because it may already have produced side effects.
 - Reconnect lists kernels and reuses the first available one, or starts `python3`; it does not guarantee the same in-memory state.
 - Same-tab reload restores the session-scoped connection and attempts to reconnect. New tabs and later browser sessions do not inherit it.
-- **Stop** interrupts the shared kernel and can also interrupt work started from the provider UI or another DLWΛY surface.
-- The shared kernel runs one DLWΛY request at a time. Editor, Model Builder, PrepFlow, Copilot, and
+- **Stop** interrupts the shared kernel and can also interrupt work started from the provider UI or another DLWAY surface.
+- The shared kernel runs one DLWAY request at a time. Editor, Model Builder, PrepFlow, Copilot, and
   pipeline requests made while it is busy are rejected with a busy message instead of replacing
   the active run's interrupt handle.
 - **Restart kernel** clears Python memory and the local sync cache, but does not delete remote files, uninstall packages, end the provider session, or release provider quota.
-- **Use browser Python** detaches DLWΛY and clears its session value. It does not shut down the remote kernel.
+- **Use browser Python** detaches DLWAY and clears its session value. It does not shut down the remote kernel.
 - A timeout or lost stream does not prove execution stopped; inspect provider state before rerunning side-effecting work. (A LoRA run's process is not tied to any stream: it is looked at again, not rerun.)
 
 ## Known limits

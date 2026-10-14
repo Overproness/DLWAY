@@ -1,22 +1,20 @@
 // What the public site says about itself. Page metadata, the sitemap, robots.txt, the social
 // card and the structured data all read from here, so they cannot drift apart.
 
-/** The name as it is drawn, with a Greek lambda. */
-export const SITE_NAME = "DLWΛY";
 /**
- * The name as people type it. Search engines do not treat Λ as A, so titles, descriptions and
- * structured data lead with this spelling and give the drawn one as an alternate.
+ * The name, spelled one way everywhere it is written: titles, descriptions, structured data and the
+ * pages themselves. Search engines do not treat a Greek Λ as an A, so a second spelling splits what
+ * they know about the site in two.
  */
-export const SITE_NAME_PLAIN = "DLWAY";
+export const SITE_NAME = "DLWAY";
 export const SITE_TAGLINE = "Deep Learning, Your Way";
 
-export const SITE_TITLE = `${SITE_NAME_PLAIN}: ${SITE_TAGLINE} | ML Workspace in Your Browser`;
+export const SITE_TITLE = `${SITE_NAME}: ${SITE_TAGLINE} | ML Workspace in Your Browser`;
 export const SITE_DESCRIPTION =
   "DLWAY is a zero-install ML workspace in your browser: prepare data, design neural networks visually, train on your own GPU, and keep your data on your device.";
 
 export const SITE_KEYWORDS = [
   "DLWAY",
-  "DLWΛY",
   "machine learning in the browser",
   "browser-based ML IDE",
   "visual neural network builder",
@@ -37,8 +35,21 @@ export const SOCIAL_IMAGE = {
   url: "/opengraph-image",
   width: 1200,
   height: 630,
-  alt: `${SITE_NAME_PLAIN}: ${SITE_TAGLINE}. A machine learning workspace that runs in your browser.`,
+  alt: `${SITE_NAME}: ${SITE_TAGLINE}. A machine learning workspace that runs in your browser.`,
 };
+
+/**
+ * DLWAY's own profiles on other sites. The footer and the contact page link to them, and the structured
+ * data lists them as `sameAs`, which is how a search engine learns that those pages and this site are one
+ * organisation. Add each profile's address here once it exists, e.g.
+ * { label: "LinkedIn", href: "https://www.linkedin.com/company/<your-page>" }. Leave the list empty until
+ * then: a link to a site's front page says nothing about DLWAY.
+ */
+export interface SocialProfile {
+  label: "GitHub" | "LinkedIn" | "X";
+  href: string;
+}
+export const SOCIAL_PROFILES: SocialProfile[] = [];
 
 /** The public contact address: the contact page, the privacy page, the structured data and the contact form's inbox. */
 export const CONTACT_EMAIL = "info@dlway.org";
