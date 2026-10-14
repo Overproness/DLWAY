@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { deleteRefreshToken } from "@/app/api/auth/_lib";
+import { deleteRefreshToken, clearRefreshCookie } from "@/app/api/auth/_lib";
 import { logger } from "@/lib/logger";
 
 const COOKIE = "dlway_refresh";
@@ -24,13 +24,7 @@ export async function POST(req: NextRequest) {
 
     const res = NextResponse.json({ ok: true });
 
-    res.cookies.set(COOKIE, "", {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: "/",
-      maxAge: 0,
-    });
+    clearRefreshCookie(res);
 
     logger.info(
       {
