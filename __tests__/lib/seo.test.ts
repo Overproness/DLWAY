@@ -1,9 +1,20 @@
 import { describe, it, expect } from "vitest";
+import type { Metadata } from "next";
+import { BLOG_POSTS } from "../../lib/content/blog";
 import { DOC_PAGES } from "../../lib/content/docs";
 import { LANDING_FAQ, LANDING_MODULES } from "../../lib/content/landing";
 import { TUTORIALS } from "../../lib/content/tutorials";
 import { faqPage, pageMetadata, siteGraph, softwareApplication } from "../../lib/seo";
-import { PUBLIC_PAGES, SITE_DESCRIPTION, SITE_KEYWORDS, SITE_NAME, SITE_TAGLINE, SITE_TITLE, SOCIAL_IMAGE, SOCIAL_PROFILES } from "../../lib/site";
+import { PUBLIC_PAGES, SITE_DESCRIPTION, SITE_KEYWORDS, SITE_NAME, SITE_TAGLINE, SITE_TITLE, SOCIAL_IMAGE, SOCIAL_PROFILES, absoluteUrl } from "../../lib/site";
+import sitemap from "../../app/sitemap";
+import { metadata as homeMetadata } from "../../app/page";
+import { metadata as docsMetadata } from "../../app/docs/page";
+import { metadata as tutorialsMetadata } from "../../app/tutorials/page";
+import { metadata as aboutMetadata } from "../../app/about/layout";
+import { metadata as blogMetadata } from "../../app/blog/page";
+import { metadata as contactMetadata } from "../../app/contact/layout";
+import { metadata as feedbackMetadata } from "../../app/feedback/page";
+import { metadata as privacyMetadata } from "../../app/privacy/layout";
 import { metadata as loginMetadata } from "../../app/login/layout";
 import { metadata as signupMetadata } from "../../app/signup/layout";
 import { metadata as forgotMetadata } from "../../app/forgot-password/layout";
@@ -68,5 +79,41 @@ describe("pages that stay out of search results", () => {
 
   it("leave a normal page indexable", () => {
     expect(pageMetadata({ title: "Docs", description: "d", path: "/docs" }).robots).toBeUndefined();
+  });
+});
+
+// Search Console reports "Excluded by 'noindex' tag" for a page that carries the tag. Every page the
+// site lists as public has to be free of it, and has to be in the sitemap, whatever it has on it today.
+describe("the public pages", () => {
+  const sitemapUrls = () => sitemap().map((entry) => entry.url);
+
+  it("are all in the sitemap, including the blog index while it has no posts", () => {
+    expect(BLOG_POSTS).toHaveLength(0);
+    for (const page of PUBLIC_PAGES) expect(sitemapUrls()).toContain(absoluteUrl(page.path));
+    expect(sitemapUrls()).toContain(absoluteUrl("/blog"));
+  });
+
+  it("are indexable: none carries a noindex tag", () => {
+    const metadata: Record<string, Metadata> = {
+      "/": homeMetadata,
+      "/docs": docsMetadata,
+      "/tutorials": tutorialsMetadata,
+      "/about": aboutMetadata,
+      "/blog": blogMetadata,
+      "/contact": contactMetadata,
+      "/feedback": feedbackMetadata,
+      "/privacy": privacyMetadata,
+    };
+    // A page added to PUBLIC_PAGES has to be added above, so it cannot slip in unchecked.
+    expect(Object.keys(metadata).sort()).toEqual(PUBLIC_PAGES.map((page) => page.path).sort());
+    for (const [path, meta] of Object.entries(metadata)) {
+      expect(meta.robots, path).toBeUndefined();
+    }
+  });
+
+  it("keep the private pages out of the sitemap", () => {
+    for (const path of ["/studio", "/login", "/signup", "/forgot-password", "/reset-password"]) {
+      expect(sitemapUrls()).not.toContain(absoluteUrl(path));
+    }
   });
 });
