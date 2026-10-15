@@ -2,15 +2,14 @@ import { Footer } from "@/components/layout/Footer";
 import { Navbar } from "@/components/layout/Navbar";
 import { JsonLd } from "@/components/marketing/JsonLd";
 import { BlogIndex } from "@/components/marketing/blog/BlogIndex";
-import { BLOG_POSTS } from "@/lib/content/blog";
 import { breadcrumbs, pageMetadata } from "@/lib/seo";
 
+// Always indexable, with or without posts: it used to carry `noindex` while the list was empty, which
+// Search Console reports as "Excluded by 'noindex' tag" and which keeps the page out until a post exists.
 export const metadata = pageMetadata({
   title: "Blog",
   description: "Product updates, research notes and tutorials from the team building DLWAY, the machine learning workspace that runs in your browser.",
   path: "/blog",
-  // An index with nothing in it is not worth a place in search results; it joins them with the first post.
-  noindex: BLOG_POSTS.length === 0,
 });
 
 export default function BlogPage() {
