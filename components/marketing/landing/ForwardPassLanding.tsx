@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { useReducedMotion } from "framer-motion";
 import { ArrowDown, ArrowRight } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { hasHardwareWebGL } from "@/lib/hardwareWebGL";
 import { SnapScroller } from "./snapScroll";
 import { chapterPresentation, followStage } from "./sceneMotion";
 import type { ForwardPassScene } from "./forwardPassScene";
@@ -187,13 +188,26 @@ const CHAPTERS: Chapter[] = [
   },
 ];
 
+const subscribeToNothing = () => () => {};
+const lacksHardwareWebGL = () => !hasHardwareWebGL();
+const notAsked = () => false;
+
 /**
  * `crawler` is set by the page when the visitor is a crawler (lib/crawlers.ts). It gets the same plain
  * stacked page that reduced motion gets, and nothing else: the scene is never imported (so three.js is
  * never downloaded), no WebGL context is made, and neither the scroll driver nor the frame loop starts.
+ *
+ * A browser that cannot draw the scene on a graphics card (lib/hardwareWebGL.ts) gets the same page, but
+ * only the browser can tell: it is found out after hydration, with one throwaway WebGL context, before
+ * the scene is imported or anything else above is started.
  */
 export function ForwardPassLanding({ crawler = false }: { crawler?: boolean }) {
   const reduceMotion = useReducedMotion();
+  // The browser's answer never changes, so there is nothing to subscribe to. The server, and the render
+  // that hydrates its markup, assume a graphics card; the render after that has the real answer. A crawler
+  // is never asked: it already gets the plain page, and asking makes a WebGL context.
+  const noGraphicsCard = useSyncExternalStore(subscribeToNothing, crawler ? notAsked : lacksHardwareWebGL, notAsked);
+  const plain = crawler || noGraphicsCard;
   const sceneHostRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
   const outroRef = useRef<HTMLElement>(null);
@@ -225,7 +239,9 @@ export function ForwardPassLanding({ crawler = false }: { crawler?: boolean }) {
       readout.spark?.setAttribute("stroke-dashoffset", r.dashOffset);
     };
 
-    if (crawler) {
+    // Asked here too: the first run of this effect, in the render that hydrates the page, still has the
+    // server's answer, and must not start the scene (or download three.js) on the strength of it.
+    if (plain || !hasHardwareWebGL()) {
       // Nothing will ever advance the readout, so show a finished run, as reduced motion does.
       writeReadout(1);
       return;
@@ -416,13 +432,13 @@ export function ForwardPassLanding({ crawler = false }: { crawler?: boolean }) {
       }
       cue?.style.removeProperty("opacity");
     };
-  }, [reduceMotion, crawler]);
+  }, [reduceMotion, plain]);
 
   return (
-    <div className="landing-root relative" data-crawler={crawler ? "" : undefined}>
+    <div className="landing-root relative" data-plain={plain ? "" : undefined}>
       <div className="landing-backdrop fixed inset-0" aria-hidden="true" />
-      {/* The scene's canvas goes in here. A crawler has no scene, so it has no host either. */}
-      {!crawler && <div ref={sceneHostRef} className="fixed inset-0" aria-hidden="true" />}
+      {/* The scene's canvas goes in here. A plain page has no scene, so it has no host either. */}
+      {!plain && <div ref={sceneHostRef} className="fixed inset-0" aria-hidden="true" />}
       <div className="landing-atmosphere pointer-events-none fixed inset-0 z-[1]" aria-hidden="true" />
 
       <div className="fixed inset-x-0 top-0 z-[60] h-0.5 bg-foreground/[0.07]" aria-hidden="true">
@@ -434,7 +450,7 @@ export function ForwardPassLanding({ crawler = false }: { crawler?: boolean }) {
         ref={railRef}
         aria-hidden="true"
         data-visible="false"
-        className="group/rail fixed right-[26px] top-1/2 z-[45] hidden -translate-y-1/2 flex-col gap-1 opacity-0 transition-opacity duration-400 data-[visible=true]:opacity-100 data-[visible=false]:pointer-events-none min-[1080px]:flex motion-reduce:!hidden crawler:!hidden"
+        className="group/rail fixed right-[26px] top-1/2 z-[45] hidden -translate-y-1/2 flex-col gap-1 opacity-0 transition-opacity duration-400 data-[visible=true]:opacity-100 data-[visible=false]:pointer-events-none min-[1080px]:flex motion-reduce:!hidden plain:!hidden"
       >
         {CHAPTERS.map((chapter, i) => (
           <button
@@ -461,21 +477,21 @@ export function ForwardPassLanding({ crawler = false }: { crawler?: boolean }) {
             id={chapter.id}
             data-chapter
             aria-label={chapter.label}
-            className="relative h-svh motion-reduce:h-auto crawler:h-auto motion-reduce:py-[12vh] crawler:py-[12vh]"
+            className="relative h-svh motion-reduce:h-auto plain:h-auto motion-reduce:py-[12vh] plain:py-[12vh]"
           >
-            <div className="pointer-events-none fixed inset-0 pt-16 motion-reduce:static crawler:static motion-reduce:pt-0 crawler:pt-0">
+            <div className="pointer-events-none fixed inset-0 pt-16 motion-reduce:static plain:static motion-reduce:pt-0 plain:pt-0">
               {/* Beside the scene on landscape screens. On phones and portrait tablets the copy sits
                   low and the scene frames each subject above it (sceneFraming.ts). */}
               <div
                 className={cn(
-                  "landing-chapter-layout container relative mx-auto flex h-full px-6 pb-[12vh] md:landscape:pb-0 motion-reduce:h-auto crawler:h-auto motion-reduce:items-start crawler:items-start motion-reduce:pb-0 crawler:pb-0",
-                  chapter.side === "right" && "md:landscape:justify-end motion-reduce:justify-start crawler:justify-start",
+                  "landing-chapter-layout container relative mx-auto flex h-full px-6 pb-[12vh] md:landscape:pb-0 motion-reduce:h-auto plain:h-auto motion-reduce:items-start plain:items-start motion-reduce:pb-0 plain:pb-0",
+                  chapter.side === "right" && "md:landscape:justify-end motion-reduce:justify-start plain:justify-start",
                 )}
               >
                 <div
                   data-block
                   className={cn(
-                    "landing-copy pointer-events-auto max-w-[33rem] will-change-[opacity,transform] motion-reduce:!visible crawler:!visible motion-reduce:!transform-none crawler:!transform-none motion-reduce:!opacity-100 crawler:!opacity-100",
+                    "landing-copy pointer-events-auto max-w-[33rem] will-change-[opacity,transform] motion-reduce:!visible plain:!visible motion-reduce:!transform-none plain:!transform-none motion-reduce:!opacity-100 plain:!opacity-100",
                     // Low on the screen, or centred beside the scene. Auto margins rather than
                     // align-items: copy taller than a short screen then starts below the header
                     // and runs off the bottom, instead of disappearing under the header.
@@ -493,7 +509,7 @@ export function ForwardPassLanding({ crawler = false }: { crawler?: boolean }) {
                   <div
                     data-cue
                     aria-hidden="true"
-                    className="absolute bottom-[6vh] left-6 flex items-center gap-3 text-[11.5px] uppercase tracking-[0.14em] text-muted-foreground motion-reduce:hidden crawler:hidden"
+                    className="absolute bottom-[6vh] left-6 flex items-center gap-3 text-[11.5px] uppercase tracking-[0.14em] text-muted-foreground motion-reduce:hidden plain:hidden"
                   >
                     <span>Scroll to enter</span>
                     <i className="block h-px w-11 bg-[linear-gradient(90deg,hsl(var(--muted-foreground)),transparent)] animate-[landing-cue_2s_ease-in-out_infinite]" />
