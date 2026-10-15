@@ -12,15 +12,12 @@ export default function sitemap(): MetadataRoute.Sitemap {
   const built = new Date(version.buildTime);
 
   return [
-    ...PUBLIC_PAGES
-      // The blog index only earns its place once it has a post.
-      .filter((page) => page.path !== "/blog" || BLOG_POSTS.length > 0)
-      .map((page) => ({
-        url: absoluteUrl(page.path),
-        lastModified: built,
-        changeFrequency: page.changeFrequency,
-        priority: page.priority,
-      })),
+    ...PUBLIC_PAGES.map((page) => ({
+      url: absoluteUrl(page.path),
+      lastModified: built,
+      changeFrequency: page.changeFrequency,
+      priority: page.priority,
+    })),
     ...DOC_PAGES.filter((page) => page.slug !== DOCS_HOME_SLUG).map((page) => ({
       url: absoluteUrl(docPath(page.slug)),
       lastModified: built,
