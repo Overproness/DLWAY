@@ -25,6 +25,27 @@ const ALWAYS_CATEGORICAL = new Set([
 // Intensity/value-encoded — needs a gradient, not discrete swatches.
 const SEQUENTIAL = new Set(["heatmap", "highlight-table", "choropleth"]);
 
+/** What a person can pick colours for on a chart: its categories (each bar of a column chart, each slice of a donut) or its series (each line, each stack
+ *  segment, as in the legend). Null where colour is not a choice of names (a gradient, a single value). */
+export type ColorTarget = "categories" | "series";
+
+// One mark per category, each of which can have its own colour.
+const CATEGORY_COLORED = new Set(["column", "bar", "funnel", "donut", "treemap"]);
+// One colour per series: the measures on the chart, or the values of its Color field.
+const SERIES_COLORED = new Set([
+  "clustered-column", "clustered-bar", "stacked-column", "stacked-bar-100", "stacked-column-100",
+  "stacked-area", "line", "dual-line", "combo",
+]);
+
+export function getColorTarget(chartType: string, seriesCount: number): ColorTarget | null {
+  if (CATEGORY_COLORED.has(chartType)) return "categories";
+  if (SERIES_COLORED.has(chartType) && seriesCount > 0) return "series";
+  return null;
+}
+
+/** Charts whose bars can each take a palette colour of their own, not just the ones the person picked. */
+export const VARY_COLOR_TYPES = new Set(["column", "bar", "funnel"]);
+
 /** `seriesCount` = number of active series (measures, or color-shelf values post-pivot). */
 export function getColorMode(chartType: string, seriesCount: number): ColorMode {
   if (SEQUENTIAL.has(chartType)) return "sequential";

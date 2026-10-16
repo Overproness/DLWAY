@@ -1,4 +1,4 @@
-import { paletteSnippet, fmtSnippet, tooltipDiv, titleSnippet, crossFilterEmitSnippet, TEXT_BRIGHT, BORDER } from "../shared/theme";
+import { paletteSnippet, categoryColorsSnippet, fmtSnippet, tooltipDiv, titleSnippet, crossFilterEmitSnippet, TEXT_BRIGHT, BORDER } from "../shared/theme";
 import { applySortOrder } from "../shared/dataOps";
 import type { ChartDataRow } from "../types";
 import type { TreemapChartConfig } from "./types";
@@ -16,6 +16,7 @@ export function buildTreemapCode(data: ChartDataRow[], cfg: TreemapChartConfig):
 
   return `
 ${paletteSnippet(cfg.palette)}
+${categoryColorsSnippet(cfg.categoryColors)}
 ${fmtSnippet}
 ${showTooltip ? tooltipDiv : "const showTip=()=>{}; const hideTip=()=>{}; const tip={style:()=>tip};"}
 
@@ -46,7 +47,7 @@ const nodes = g.selectAll("g.node")
 nodes.append("rect")
   .attr("width", d => d.x1 - d.x0)
   .attr("height", d => d.y1 - d.y0)
-  .attr("fill", (d, i) => COLORS[i % COLORS.length])
+  .attr("fill", (d, i) => categoryColor(d.data.name, COLORS[i % COLORS.length]))
   .attr("opacity", ${op})
   .attr("rx", 3)
   .attr("stroke", "#0f1117").attr("stroke-width", 1.5);

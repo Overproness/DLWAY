@@ -17,6 +17,8 @@ ${fmtSnippet}
 const data = ${JSON.stringify(data)};
 const keys = ${JSON.stringify(keys)};
 const columns = ["name", ...keys];
+const labels = ${JSON.stringify(cfg.measureLabels ?? {})};
+const labelOf = col => col === "name" ? "name" : (labels[col] ?? col);
 
 ${htmlRootSnippet}
 root.style.height = "100%";
@@ -67,7 +69,8 @@ let sortKey = "name", sortDir = 1;
 
 columns.forEach(col => {
   const th = document.createElement("th");
-  th.textContent = col;
+  th.textContent = labelOf(col);
+  th.dataset.key = col;
   th.style.position = "sticky";
   th.style.top = "0";
   th.style.background = "${PANEL_BG}";
@@ -103,8 +106,8 @@ function renderRows() {
 
   tbody.innerHTML = "";
   thead.querySelectorAll("th").forEach(th => { th.textContent = th.textContent.replace(/ [▲▼]$/, ""); });
-  const activeTh = Array.from(headRow.children).find(th => th.textContent === sortKey);
-  if (activeTh) activeTh.textContent = sortKey + (sortDir === 1 ? " ▲" : " ▼");
+  const activeTh = Array.from(headRow.children).find(th => th.dataset.key === sortKey);
+  if (activeTh) activeTh.textContent = labelOf(sortKey) + (sortDir === 1 ? " ▲" : " ▼");
 
   rows.forEach((d, i) => {
     const tr = document.createElement("tr");
