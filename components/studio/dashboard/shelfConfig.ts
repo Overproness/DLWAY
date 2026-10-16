@@ -83,6 +83,11 @@ const MULTI_MEASURE_HINTS: Record<string, string> = {
   combo: "1st = bars, 2nd = line overlay",
 };
 
+/** Whether a value on this chart can be left as it is ("Don't summarize"). A chart that shows one number has to summarize: a card, a KPI, a gauge. */
+export function allowsRawValues(chartType: string | undefined): boolean {
+  return !chartType || !VALUE_ONLY_TYPES.has(chartType);
+}
+
 export function getShelfSlots(chartType: string | undefined): ShelfSlot[] {
   if (!chartType) return [];
 

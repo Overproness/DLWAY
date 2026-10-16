@@ -9,6 +9,7 @@ import type { DashboardBookmark, DashboardParameter, DashboardWidget } from "./t
 import type { ColumnFormatSpec } from "@/lib/ml/preprocessing/columnFormat";
 import { CHART_REGISTRY } from "@/components/studio/chart-registry";
 import { emptyStateHint } from "./shelfConfig";
+import { valueLabelsFor, type WidgetChartResult } from "./chartData";
 
 interface CanvasWidgetProps {
   widget: DashboardWidget;
@@ -24,6 +25,8 @@ interface CanvasWidgetProps {
   notice?: string;
   /** Set when the chart shows a correlation matrix; `note` says which fields were left out. */
   matrix?: { kind: "correlation"; note?: string };
+  /** A matrix's Total row, worked out over all the rows of each column. */
+  totals?: WidgetChartResult["totals"];
   rawRecords?: Record<string, unknown>[];
   isAggregating?: boolean;   // new prop
   groupByField?: string | null;
@@ -65,6 +68,7 @@ export const CanvasWidget = memo(function CanvasWidget({
   hasConfig,
   notice,
   matrix,
+  totals,
   rawRecords,
   isAggregating = false,    // default false
   groupByField,
@@ -89,11 +93,7 @@ export const CanvasWidget = memo(function CanvasWidget({
   // What this chart type still needs, for the empty chart.
   const emptyHint = useMemo(() => emptyStateHint(widget.chartType, widget.shelves), [widget.chartType, widget.shelves]);
   // What each measure is called, for captions: a calculated field's key in the data is an internal id.
-  const measureLabels = useMemo(() => {
-    const labels: Record<string, string> = {};
-    for (const f of [...widget.shelves.rows, ...widget.shelves.columns]) if (f.type === "measure") labels[f.id] = f.name;
-    return labels;
-  }, [widget.shelves.rows, widget.shelves.columns]);
+  const measureLabels = useMemo(() => valueLabelsFor({ chartType: widget.chartType, shelves: widget.shelves }), [widget.chartType, widget.shelves]);
   // Columns holding 2+ dimension fields forms a drill-down hierarchy (treemap/matrix) —
   // outer->inner, e.g. [Country, Age]. drillPath tracks which values are already selected at
   // the shallower levels; there's a deeper level to drill into while it's shorter than that.
@@ -252,6 +252,7 @@ export const CanvasWidget = memo(function CanvasWidget({
               hasConfig={hasConfig}
               notice={notice}
               matrix={matrix}
+              totals={totals}
               emptyHint={emptyHint}
               measureLabels={measureLabels}
               rawRecords={rawRecords}

@@ -5,9 +5,7 @@ import { getGenerator } from "./chartGenerators";
 import type { VisualChartConfig, ChartDataRow } from "./chartGenerators/types";
 import type { ChartType, MarksConfig } from "./types";
 import type { ColumnFormatSpec } from "@/lib/ml/preprocessing/columnFormat";
-import { getColorMode } from "./colorModes";
-import { resolvePalette, resolveSequentialColors } from "./chartGenerators/shared/palettes";
-import { simulateColorVision } from "./chartGenerators/shared/colorVision";
+import { resolveChartColors } from "./dataColors";
 import { applyValueFormat, legacyValueFormat, resolveValueFormat } from "./chartGenerators/shared/valueFormat";
 import { applyParameterTemplate, type DashboardParameter } from "./types";
 import { Loader2 } from "lucide-react"; // add this import
@@ -25,6 +23,8 @@ interface ChartAreaProps {
   measureLabels?: Record<string, string>;
   /** Set when the data is a correlation matrix; `note` says which fields were left out. */
   matrix?: { kind: "correlation"; note?: string };
+  /** A matrix's Total row, worked out over all the rows of each column. */
+  totals?: VisualChartConfig["totals"];
   /** What this chart type still needs, shown when nothing can be drawn yet. */
   emptyHint?: string;
   rawRecords?: Record<string, unknown>[];
@@ -240,6 +240,7 @@ export function ChartArea({
   notice,
   measureLabels,
   matrix,
+  totals,
   emptyHint,
   rawRecords,
   customPalette,
@@ -268,12 +269,7 @@ export function ChartArea({
     const generator = getGenerator(chartType);
     if (!generator) return `// Unsupported chart type: ${chartType}`;
 
-    const colorMode = getColorMode(chartType, measureKeys.length);
-    const rawPalette =
-      colorMode === "sequential"
-        ? resolveSequentialColors(marks.paletteId)
-        : resolvePalette(marks.paletteId, customPalette);
-    const resolvedPalette = simulateColorVision(rawPalette, marks.colorVisionMode);
+    const { palette: resolvedPalette, categoryColors } = resolveChartColors({ chartType, measureKeys, marks, customPalette });
 
     const config: VisualChartConfig = {
       scientific: marks.scientific,
@@ -293,6 +289,8 @@ export function ChartArea({
       showTooltip: marks.showTooltip,
       isDark,
       palette: resolvedPalette,
+      categoryColors,
+      varyColors: marks.varyColors,
       rawGroupByField: groupByField ?? null,
       drillDownEnabled,
       title: applyParameterTemplate(marks.title, parameters),
@@ -319,6 +317,7 @@ export function ChartArea({
       numberFormat: marks.numberFormat,
       measureLabels,
       showTotals: marks.showTotals,
+      totals,
       correlationMatrix: matrix?.kind === "correlation",
       referenceMarks: marks.referenceMarks,
       annotations: marks.annotations,
@@ -384,6 +383,7 @@ export function ChartArea({
     isDark,
     measureLabels,
     matrix,
+    totals,
     defaultValueFormat,
     valueOrder,
   ]);

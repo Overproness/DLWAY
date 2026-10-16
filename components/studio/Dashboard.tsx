@@ -29,7 +29,7 @@ import {
 import { buttonVariants } from "@/components/ui/button";
 import { toPng } from "html-to-image";
 import { FieldList } from "./dashboard/FieldList";
-import { ROWS_FIELD, ROWS_FIELD_ID } from "./dashboard/aggFns";
+import { canRepeatValue, nextAggFor, ROWS_FIELD, ROWS_FIELD_ID, shelfItemId } from "./dashboard/aggFns";
 import { booleanCategoryOrder, booleanWordsOf, isBooleanLikeColumn } from "@/lib/ml/preprocessing/booleanWords";
 import { Shelf } from "./dashboard/Shelf";
 import { MarksPanel } from "./dashboard/MarksPanel";
@@ -66,7 +66,8 @@ import { checkField, createFieldId, fieldIdOf, fieldsAsCalculated, isDatasetFiel
 import type { DatasetField } from "@/lib/dataHub/model/types";
 import type { ColumnFormatSpec } from "@/lib/ml/preprocessing/columnFormat";
 import { ParametersPanel } from "./dashboard/ParametersPanel";
-import { getShelfSlots } from "./dashboard/shelfConfig";
+import { allowsRawValues, getShelfSlots } from "./dashboard/shelfConfig";
+import { getColorTarget } from "./dashboard/colorModes";
 import {
   aggregateCursorDataset,
   AggregateResult,
@@ -75,7 +76,7 @@ import { aggregateDatabaseDataset } from "@/components/studio/dashboard/aggregat
 import { useAccountStore } from "@/lib/account-store";
 import { getDistinctValues, slicerRecords } from "./dashboard/filterEngine";
 import { applyBookmarkToPages, bookmarkOfPage, drillthroughCondition, drillthroughTargets, nextCrossFilter, storyStep, withoutDrillthrough } from "./dashboard/interactions";
-import { computeWidgetChartData as computeChartData, effectiveConditionsFor as effectiveConditionsForWidget } from "./dashboard/chartData";
+import { computeWidgetChartData as computeChartData, effectiveConditionsFor as effectiveConditionsForWidget, streamedMeasureIds, valueLabelsFor } from "./dashboard/chartData";
 import { computeResultsForDataset } from "@/lib/pipelines/report/chartResults";
 import { FiltersShelf } from "./dashboard/FiltersShelf";
 import { BookmarksPanel } from "./dashboard/BookmarksPanel";
@@ -916,14 +917,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       const groupByField = widget.shelves.columns.find(
         (f) => f.type === "dimension",
       )?.id;
-      const measureFields = [
-        ...widget.shelves.rows
-          .filter((f) => f.type === "measure")
-          .map((f) => f.id),
-        ...widget.shelves.columns
-          .filter((f) => f.type === "measure")
-          .map((f) => f.id),
-      ];
+      const measureFields = streamedMeasureIds(widget.shelves);
       if (!groupByField || measureFields.length === 0) return;
       // A measure needs the rows of each bar, which a streamed or database source does not hand over; the chart says so (chartData.ts).
       const formulaMeasures = compileMeasures(calculatedFields.filter((cf) => cf.datasetId === widget.datasetId)).byId;
@@ -1128,20 +1122,26 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         // so a field can be dragged straight from e.g. Columns to Tooltip.
         const shelves =
           originShelf && originShelf !== shelf
-            ? { ...w.shelves, [originShelf]: w.shelves[originShelf].filter((f) => f.id !== field.id) }
+            ? { ...w.shelves, [originShelf]: w.shelves[originShelf].filter((f) => shelfItemId(f) !== shelfItemId(field)) }
             : w.shelves;
-        return {
-          ...w,
-          shelves: {
-            ...shelves,
-            // Legend/Size/Shape are single-field shelves — a new drop replaces the old one.
-            [shelf]: SINGLE_FIELD_SHELVES.has(shelf)
-              ? [field]
-              : shelves[shelf].some((f) => f.id === field.id)
-                ? shelves[shelf]
-                : [...shelves[shelf], field],
-          },
-        };
+        const onShelf = shelves[shelf];
+        const alreadyThere = onShelf.some((f) => shelfItemId(f) === shelfItemId(field));
+        let next: Field[];
+        if (SINGLE_FIELD_SHELVES.has(shelf)) {
+          // Legend/Size/Shape are single-field shelves — a new drop replaces the old one.
+          next = [field];
+        } else if (!alreadyThere) {
+          next = [...onShelf, field];
+        } else if (originShelf !== shelf && canRepeatValue(field) && (shelf === "rows" || shelf === "columns")) {
+          // The same column dropped on a value well again is another value, as in Power BI: an average and a median of MonthlyCharges side by side. It starts as a
+          // calculation the well does not have yet for that column, and the pill is changed from there.
+          const sameColumn = onShelf.filter((f) => f.id === field.id);
+          const copy: Field = { ...field, uid: `${field.id}#${crypto.randomUUID().slice(0, 8)}`, agg: originShelf ? field.agg : nextAggFor(sameColumn.map((f) => f.agg)) };
+          next = [...onShelf, copy];
+        } else {
+          next = onShelf;
+        }
+        return { ...w, shelves: { ...shelves, [shelf]: next } };
       });
     },
     [selectedId, updateWidget],
@@ -1154,7 +1154,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         ...w,
         shelves: {
           ...w.shelves,
-          [shelf]: w.shelves[shelf].filter((f) => f.id !== fieldId),
+          [shelf]: w.shelves[shelf].filter((f) => shelfItemId(f) !== fieldId),
         },
       }));
     },
@@ -1168,7 +1168,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     (fieldId: string, agg: AggFn) => {
       if (!selectedId) return;
       updateWidget(selectedId, (w) => {
-        const applyAgg = (fields: Field[]) => fields.map((f) => (f.id === fieldId ? { ...f, agg } : f));
+        const applyAgg = (fields: Field[]) => fields.map((f) => (shelfItemId(f) === fieldId ? { ...f, agg } : f));
         return {
           ...w,
           shelves: {
@@ -1188,7 +1188,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     (fieldId: string, format: ColumnFormatSpec | undefined) => {
       if (!selectedId) return;
       updateWidget(selectedId, (w) => {
-        const apply = (fields: Field[]) => fields.map((f) => (f.id === fieldId ? { ...f, format } : f));
+        const apply = (fields: Field[]) => fields.map((f) => (shelfItemId(f) === fieldId ? { ...f, format } : f));
         return {
           ...w,
           shelves: {
@@ -1213,7 +1213,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     (fieldId: string, paramId: string | undefined) => {
       if (!selectedId) return;
       updateWidget(selectedId, (w) => {
-        const applyParam = (fields: Field[]) => fields.map((f) => (f.id === fieldId ? { ...f, paramId } : f));
+        const applyParam = (fields: Field[]) => fields.map((f) => (shelfItemId(f) === fieldId ? { ...f, paramId } : f));
         return {
           ...w,
           shelves: {
@@ -1429,6 +1429,24 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
 
   const isSelected = !!selectedWidget;
 
+  // How many series the selected chart draws, for the Marks panel: two as soon as a Color field splits it, else its values.
+  const selectedSeriesCount = selectedWidget
+    ? selectedWidget.shelves.color[0]
+      ? 2
+      : [...selectedWidget.shelves.rows, ...selectedWidget.shelves.columns].filter((f) => f.type === "measure").length
+    : 1;
+  // The names a colour can be picked for on it: the values of its category field (each bar), or its series (as the legend names them).
+  const colorNames = useMemo(() => {
+    if (!selectedWidget) return [];
+    const target = getColorTarget(selectedWidget.chartType, selectedSeriesCount);
+    if (target === "categories") return sortFieldValues.map((v) => ({ key: String(v), label: String(v) }));
+    if (target === "series") {
+      const labels = valueLabelsFor(selectedWidget);
+      return getWidgetChartData(selectedWidget).measureKeys.map((key) => ({ key, label: labels[key] ?? key }));
+    }
+    return [];
+  }, [selectedWidget, selectedSeriesCount, sortFieldValues, getWidgetChartData]);
+
   // ── Render ──────────────────────────────────────────────────────────────────
   return (
     <div className="flex-1 flex overflow-hidden h-full">
@@ -1571,14 +1589,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
               const groupByField = selectedWidget?.shelves.columns.find(
                 (f) => f.type === "dimension",
               )?.id;
-              const measureFields = [
-                ...(selectedWidget?.shelves.rows
-                  .filter((f) => f.type === "measure")
-                  .map((f) => f.id) ?? []),
-                ...(selectedWidget?.shelves.columns
-                  .filter((f) => f.type === "measure")
-                  .map((f) => f.id) ?? []),
-              ];
+              const measureFields = selectedWidget ? streamedMeasureIds(selectedWidget.shelves) : [];
               const cacheKey =
                 groupByField && measureFields.length
                   ? `${selectedWidget.id}:${groupByField}:${measureFields.join(",")}`
@@ -1621,6 +1632,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                   onChangeAgg={handleShelfAggChange}
                   onChangeFormat={handleShelfFormatChange}
                   acceptType={slot.acceptType}
+                  allowRaw={allowsRawValues(selectedWidget?.chartType)}
                   parameters={listParameters}
                   onChangeParam={handleShelfParamChange}
                 />
@@ -1662,7 +1674,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
             </div>
           )}
           {widgets.map((widget) => {
-            const { chartData, measureKeys, hasConfig, notice, matrix } =
+            const { chartData, measureKeys, hasConfig, notice, matrix, totals } =
               getWidgetChartData(widget);
             const widgetDataset = widget.datasetId
               ? datasetCache[widget.datasetId]
@@ -1683,14 +1695,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
             const hierarchyDims = widget.shelves.columns.filter((f) => f.type === "dimension");
             const activeLevel = Math.min((widget.drillPath ?? []).length, Math.max(hierarchyDims.length - 1, 0));
             const groupByField = hierarchyDims[activeLevel]?.id;
-            const measureFields = [
-              ...widget.shelves.rows
-                .filter((f) => f.type === "measure")
-                .map((f) => f.id),
-              ...widget.shelves.columns
-                .filter((f) => f.type === "measure")
-                .map((f) => f.id),
-            ];
+            const measureFields = streamedMeasureIds(widget.shelves);
             const cacheKey =
               (isCursor || isDbSource) && groupByField && measureFields.length
                 ? `${widget.id}:${groupByField}:${measureFields.join(",")}`
@@ -1711,6 +1716,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                 hasConfig={hasConfig}
                 notice={notice}
                 matrix={matrix}
+                totals={totals}
                 rawRecords={widget.chartType === "slicer" && widgetDataset ? slicerRecords(widget, widgetDataset.records, effectiveConditionsFor(widget)) : widgetDataset?.records}
                 researchFiltersActive={!!widget.research && effectiveConditionsFor(widget).length > 0}
                 researchDataSampled={!!widget.research && source?.access === 'cursor' && (source.totalRows ?? 0) > (widgetDataset?.records.length ?? 0)}
@@ -2041,14 +2047,9 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                 onPaletteChange={updatePalette}
                 filters={filters}
                 onFiltersChange={setFilters}
-                seriesCount={
-                  selectedWidget
-                    ? selectedWidget.shelves.color[0]
-                      ? 2
-                      : [...selectedWidget.shelves.rows, ...selectedWidget.shelves.columns].filter((f) => f.type === "measure").length
-                    : 1
-                }
+                seriesCount={selectedSeriesCount}
                 sortFieldValues={sortFieldValues}
+                colorNames={colorNames}
                 columnSortFieldValues={columnSortFieldValues}
                 bookmarks={bookmarks}
                 customBackground={selectedWidget?.customBackground}
