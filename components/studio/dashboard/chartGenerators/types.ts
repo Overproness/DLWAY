@@ -66,8 +66,15 @@ export interface VisualChartConfig {
   /** Overrides the default K/M/B compact formatter. */
   displayUnit?: DisplayUnit;
   numberFormat?: NumberFormatKind;
+  /** Colours the person chose for particular categories (the bars of a column chart, the slices of a donut), by category name. A category without one takes the palette's. */
+  categoryColors?: Record<string, string>;
+  /** Column, bar and funnel: a different palette colour for each bar instead of one for all of them. */
+  varyColors?: boolean;
   /** Matrix: add a Total row and column (default true). */
   showTotals?: boolean;
+  /** Matrix: the Total row as worked out over every row of each column (null: nothing sensible to show), and whether the values can also be added across a row (a
+   *  sum or a count can; an average or a median cannot). Without it the totals are sums of what is shown. */
+  totals?: { values: Record<string, number | null>; additive: boolean };
   /** What each measure is called, by the key it has in the data, for captions. */
   measureLabels?: Record<string, string>;
   /** The data is a correlation matrix (r between each pair of fields), not a value per category. */

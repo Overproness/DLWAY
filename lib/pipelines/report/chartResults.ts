@@ -67,7 +67,7 @@ function cell(value: unknown): ResultCell {
 function describeWidget(widget: DashboardWidget): string {
   const title = widget.marks?.title?.trim();
   if (title) return title;
-  const measures = [...widget.shelves.rows, ...widget.shelves.columns].filter((f) => f.type === "measure").map((f) => `${f.agg ?? "sum"} of ${f.name}`);
+  const measures = [...widget.shelves.rows, ...widget.shelves.columns].filter((f) => f.type === "measure").map((f) => (f.agg === "none" ? `${f.name} (not summarized)` : `${f.agg ?? "sum"} of ${f.name}`));
   const dimensions = widget.shelves.columns.filter((f) => f.type === "dimension").map((f) => f.name);
   const what = measures.length > 0 ? measures.join(", ") : widget.chartType;
   return dimensions.length > 0 ? `${what} by ${dimensions.join(" › ")}` : what;

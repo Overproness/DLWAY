@@ -4,10 +4,11 @@
 
 import type { DataSource, SharedDataset } from "@/lib/dataHub/types";
 import type { AggregateResult } from "./aggregateCursor";
-import type { AggFn, CalculatedField, DashboardPage, DashboardParameter, DashboardWidget, Field, FilterCondition, ShelfRole } from "./types";
+import type { AggFn, CalculatedField, DashboardPage, DashboardParameter, DashboardWidget, Field, FilterCondition, ShelfRole, ShelfState } from "./types";
 import { augmentRecordsWithCalculatedFields, compileMeasures, evaluateMeasure } from "./calculatedFields";
 import { correlationMatrix, usableFields } from "@/lib/formula/correlation";
-import { aggregateCells, cellOf, ROWS_FIELD_ID } from "./aggFns";
+import { toNumber } from "@/lib/formula/values";
+import { aggregateCells, cellOf, ROWS_FIELD_ID, valueKeysOf, valueTitle } from "./aggFns";
 import { SIZE_CHART_TYPES } from "./shelfConfig";
 import { applyRowFilters, applyTopNFilters, conditionsForWidget, resolveTopNParameters } from "./filterEngine";
 
@@ -31,6 +32,42 @@ const ROW_LEVEL_CHART_TYPES = new Set([
 // would silently truncate a KPI/gauge total on a dataset bigger than the cap.
 const NO_DIMENSION_CHART_TYPES = new Set(["card", "kpi", "gauge"]);
 export const ROW_LEVEL_SAMPLE_SIZE = 5000;
+
+/** Charts that read the dataset's own columns by a value's key (a box plot's quartiles, a histogram's bins, a scatter's points), so a value's key in their data
+ *  must stay the column's id, even when the same column is on the chart twice. */
+const COLUMN_KEYED_CHART_TYPES = new Set(["boxplot", "violin", "gantt", "histogram", "scatter", "scatter-plot", "packed-bubble", "azure-maps"]);
+
+/** Charts drawn as a list of rows: a name that comes up twice is two rows of the list, not two points that clash. */
+export const ROW_LISTING_CHART_TYPES = new Set(["table", "matrix", "highlight-table"]);
+
+/** The values of a chart, in the order they are drawn: what is on Rows, then what is on Columns. */
+export function valueFieldsOf(shelves: Pick<ShelfState, "rows" | "columns">): Field[] {
+  return [...shelves.rows.filter((f) => f.type === "measure"), ...shelves.columns.filter((f) => f.type === "measure")];
+}
+
+/** The columns a streamed or database-backed source is asked to total for a chart: each column once, whatever number of values the chart makes of it. */
+export function streamedMeasureIds(shelves: Pick<ShelfState, "rows" | "columns">): string[] {
+  return [...new Set(valueFieldsOf(shelves).map((f) => f.id))];
+}
+
+/** The key each value of the chart has in its data (and in `measureKeys`): its column's id, unless the chart has the same column more than once, when each copy is
+ *  named by its calculation (see valueKeysOf). */
+export function valueKeysFor(chartType: string, fields: readonly Field[]): string[] {
+  return COLUMN_KEYED_CHART_TYPES.has(chartType) ? fields.map((f) => f.id) : valueKeysOf(fields);
+}
+
+/** What each value is called where the chart names it, by its key in the data. A table, matrix or highlight table names the calculation too ("Average of MonthlyCharges"),
+ *  as its columns are all it has to read; elsewhere a value is its field's name, unless the same field is on the chart twice. */
+export function valueLabelsFor(widget: Pick<DashboardWidget, "chartType" | "shelves">): Record<string, string> {
+  const fields = valueFieldsOf(widget.shelves);
+  const keys = valueKeysFor(widget.chartType, fields);
+  const withCalculation = ROW_LISTING_CHART_TYPES.has(widget.chartType);
+  const labels: Record<string, string> = {};
+  fields.forEach((field, i) => {
+    labels[keys[i]] = withCalculation || keys[i] !== field.id ? valueTitle(field) : field.name;
+  });
+  return labels;
+}
 
 /** The one value a count plot draws: how many rows each category has. */
 export const COUNT_PLOT_MEASURE = "Count";
@@ -172,6 +209,8 @@ export interface WidgetChartResult {
   notice?: string;
   /** The data is a matrix of how strongly the fields move together, not a value per category; `note` says what was left out. */
   matrix?: { kind: "correlation"; note?: string };
+  /** A matrix's Total row, worked out over all of the rows of each column (null: nothing sensible to show). `additive` is whether the values can also be added across a row. */
+  totals?: { values: Record<string, number | null>; additive: boolean };
 }
 
 const AGGREGATE_FILTER_OPS = new Set<FilterCondition["op"]>(["gt", "gte", "lt", "lte"]);
@@ -184,16 +223,20 @@ const AGGREGATE_FILTER_OPS = new Set<FilterCondition["op"]>(["gt", "gte", "lt", 
 export function computeWidgetChartData(rawWidget: DashboardWidget, context: WidgetChartContext): WidgetChartResult {
   const ctx: WidgetChartContext = { ...context, conditionsFor: (w) => resolveTopNParameters(context.conditionsFor(w), context.parameters) };
   const widget = resolveWidgetShelvesForParams(rawWidget, ctx.parameters);
-  const shown = new Set([...widget.shelves.rows, ...widget.shelves.columns].filter((f) => f.type === "measure").map((f) => f.id));
+  const valueFields = valueFieldsOf(widget.shelves);
+  const valueKeys = valueKeysFor(widget.chartType, valueFields);
+  const shown = new Set(valueFields.map((f) => f.id));
+  // A filter names a column; the chart's data names each value by its key, which differs only for a column that is on the chart more than once (the filter then reads its first copy).
+  const keyOf = (column: string): string => valueKeys[valueFields.findIndex((f) => f.id === column)] ?? column;
   const aggregate = ctx.conditionsFor(rawWidget).filter((c) => c.fieldType === "measure" && AGGREGATE_FILTER_OPS.has(c.op) && shown.has(c.field) && !c.id.startsWith("__slicer_"));
   if (aggregate.length === 0) return computeChartRows(rawWidget, ctx);
   const result = computeChartRows(rawWidget, { ...ctx, conditionsFor: (w) => ctx.conditionsFor(w).filter((c) => !aggregate.includes(c)) });
   const passes = (row: WidgetChartResult["chartData"][number], c: FilterCondition): boolean => {
-    const v = Number(row[c.field]);
+    const v = Number(row[keyOf(c.field)]);
     const limit = c.numValue ?? 0;
     return c.op === "gt" ? v > limit : c.op === "gte" ? v >= limit : c.op === "lt" ? v < limit : v <= limit;
   };
-  return { ...result, chartData: result.chartData.filter((row) => aggregate.every((c) => row[c.field] === undefined || passes(row, c))) };
+  return { ...result, chartData: result.chartData.filter((row) => aggregate.every((c) => row[keyOf(c.field)] === undefined || passes(row, c))) };
 }
 
 function computeChartRows(rawWidget: DashboardWidget, ctx: WidgetChartContext): WidgetChartResult {
@@ -211,12 +254,17 @@ function computeChartRows(rawWidget: DashboardWidget, ctx: WidgetChartContext): 
   const drillPath = widget.drillPath ?? [];
   const activeLevel = Math.min(drillPath.length, Math.max(hierarchyDims.length - 1, 0));
   const groupByField = hierarchyDims[activeLevel]?.id;
-  const measureFieldObjs = [
-    ...widget.shelves.rows.filter((f) => f.type === "measure"),
-    ...widget.shelves.columns.filter((f) => f.type === "measure"),
-  ];
-  const measureFields = measureFieldObjs.map((f) => f.id);
-  const aggFor = (id: string): AggFn => measureFieldObjs.find((f) => f.id === id)?.agg ?? "sum";
+  const measureFieldObjs = valueFieldsOf(widget.shelves);
+  // What the dataset calls each value, and what this chart's data calls it: the same, unless a column is on the chart more than once (an average and a median of
+  // MonthlyCharges), when each copy has a name of its own so the two do not share a column of the data.
+  const measureColumns = measureFieldObjs.map((f) => f.id);
+  const measureFields = valueKeysFor(widget.chartType, measureFieldObjs);
+  const fieldByKey = new Map<string, Field>();
+  measureFields.forEach((key, i) => {
+    if (!fieldByKey.has(key)) fieldByKey.set(key, measureFieldObjs[i]);
+  });
+  const columnOf = (key: string): string => fieldByKey.get(key)?.id ?? key;
+  const aggFor = (key: string): AggFn => fieldByKey.get(key)?.agg ?? "sum";
   // A measure (a formula over whole columns, like a churn rate) is worked out on the rows of each bar, slice or card, never once for the
   // whole table and then summed. So for a measure each group keeps its ROWS, and valueOf runs the formula on them; for a plain column it
   // keeps the cells and aggregates them with the field's Sum / Average / Count.
@@ -227,12 +275,17 @@ function computeChartRows(rawWidget: DashboardWidget, ctx: WidgetChartContext): 
     const table = widget.datasetId ? datasetCache[widget.datasetId] : null;
     return (everyRow ??= table ? augmentRecordsWithCalculatedFields(table.records, calculatedFields.filter((cf) => cf.datasetId === widget.datasetId)) : []);
   };
-  const cellFor = (row: Record<string, unknown>, id: string): unknown => (measures.byId.has(id) ? row : cellOf(row, id));
-  const valueOf = (cells: readonly unknown[], id: string, agg: AggFn): number => {
-    const measure = measures.byId.get(id);
+  const cellFor = (row: Record<string, unknown>, key: string): unknown => (measures.byId.has(columnOf(key)) ? row : cellOf(row, columnOf(key)));
+  const valueOf = (cells: readonly unknown[], key: string, agg: AggFn): number => {
+    const measure = measures.byId.get(columnOf(key));
     if (measure) return evaluateMeasure(measure.ast, cells as Record<string, unknown>[], measures.byName, allRows) ?? 0;
     return aggregateCells(cells, agg);
   };
+  // "Don't summarize": values that are drawn as they are, one per row of the data, instead of one number per bar. A measure (a formula) has no such thing, so it is never raw.
+  const rawKeys = measureFields.filter((key) => aggFor(key) === "none" && !measures.byId.has(columnOf(key)));
+  const rawNames = rawKeys.map((key) => fieldByKey.get(key)?.name ?? key).join(", ");
+  // Whether a value can be added to the others and across a category's rows to make a total: a sum or a count of a column. An average, a median or a rate cannot.
+  const isAdditive = (key: string): boolean => !measures.byId.has(columnOf(key)) && (aggFor(key) === "sum" || aggFor(key) === "count");
 
   // A count plot needs no measure: it counts the rows in each category of the Columns dimension.
   if (widget.chartType === "count-plot") {
@@ -252,6 +305,10 @@ function computeChartRows(rawWidget: DashboardWidget, ctx: WidgetChartContext): 
 
   if (measureFields.length === 0) {
     return { chartData: [], measureKeys: measureFields, hasConfig: false };
+  }
+  // One number is what these show, and a value that is not summarized is many.
+  if (rawKeys.length > 0 && NO_DIMENSION_CHART_TYPES.has(widget.chartType)) {
+    return { chartData: [], measureKeys: measureFields, hasConfig: false, notice: `${rawNames} is not summarized, and a ${widget.chartType === "card" ? "card" : "chart like this"} shows one number. Pick a calculation for it (Sum, Average, Median, ...).` };
   }
 
   const drillConditions: FilterCondition[] = drillPath.slice(0, activeLevel).map((value, i) => ({
@@ -274,11 +331,13 @@ function computeChartRows(rawWidget: DashboardWidget, ctx: WidgetChartContext): 
     if (!dataset) return { chartData: [], measureKeys: measureFields, hasConfig: false };
     const records = applyRowFilters(augmentRecordsWithCalculatedFields(dataset.records, calculatedFields.filter((cf) => cf.datasetId === widget.datasetId)), conditions);
     const nameOf = (id: string) => measureFieldObjs.find((f) => f.id === id)?.name ?? id;
-    const candidates = measureFields.filter((id) => id !== ROWS_FIELD_ID && !measures.byId.has(id));
+    // Fields, not values: a field that is on the chart twice is one field to correlate.
+    const columns = [...new Set(measureColumns)];
+    const candidates = columns.filter((id) => id !== ROWS_FIELD_ID && !measures.byId.has(id));
     const { usable, skipped } = usableFields(records, candidates);
     const left: string[] = [
-      ...measureFields.filter((id) => id === ROWS_FIELD_ID).map(() => "Number of rows is the same on every row"),
-      ...measureFields.filter((id) => measures.byId.has(id)).map((id) => `${nameOf(id)} is a measure, which summarises rows`),
+      ...columns.filter((id) => id === ROWS_FIELD_ID).map(() => "Number of rows is the same on every row"),
+      ...columns.filter((id) => measures.byId.has(id)).map((id) => `${nameOf(id)} is a measure, which summarises rows`),
       ...skipped.map((s) => `${nameOf(s.field)} ${s.reason === "constant" ? "never changes" : "is not a number"}`),
     ];
     const note = left.length > 0 ? `Left out: ${left.join("; ")}.` : undefined;
@@ -298,10 +357,10 @@ function computeChartRows(rawWidget: DashboardWidget, ctx: WidgetChartContext): 
     const dataset = widget.datasetId ? datasetCache[widget.datasetId] : null;
     if (!dataset) return { chartData: [], measureKeys: measureFields, hasConfig: false };
     const records = augmentRecordsWithCalculatedFields(dataset.records, calculatedFields.filter(cf => cf.datasetId === widget.datasetId));
-    const rows = applyRowFilters(records, conditions).map((row, index) => ({ name: String(row[groupByField ?? 'name'] ?? index), ...Object.fromEntries(measureFields.filter(key => row[key] !== null && row[key] !== undefined && row[key] !== '').map(key => [key, typeof row[key] === 'number' ? row[key] : String(row[key])])) }));
+    const rows = applyRowFilters(records, conditions).map((row, index) => ({ name: String(row[groupByField ?? 'name'] ?? index), ...Object.fromEntries(measureColumns.filter(key => row[key] !== null && row[key] !== undefined && row[key] !== '').map(key => [key, typeof row[key] === 'number' ? row[key] : String(row[key])])) }));
     // Missing measures remain absent so D3 breaks the curve; scientific observations
     // are neither grouped nor sampled by the ordinary BI aggregation path.
-    return { chartData: applyTopNFilters(rows, conditions), measureKeys: measureFields, hasConfig: true };
+    return { chartData: applyTopNFilters(rows, conditions), measureKeys: measureColumns, hasConfig: true };
   }
 
   // No dimension in Columns — card/kpi/gauge have no Columns well at all
@@ -363,7 +422,8 @@ function computeChartRows(rawWidget: DashboardWidget, ctx: WidgetChartContext): 
     });
     const lodFields = Array.from(lodFieldsMap.values());
 
-    if (SIZE_CHART_TYPES.has(widget.chartType) && lodFields.length > 0) {
+    // A value that is not summarized is one mark per row, so the marks are not merged by Color or Detail either: each row keeps its own point, coloured by its field.
+    if (SIZE_CHART_TYPES.has(widget.chartType) && lodFields.length > 0 && rawKeys.length === 0) {
       const groups = new Map<
         string,
         { keyParts: Record<string, string>; values: Record<string, unknown[]>; firstRow: Record<string, unknown> }
@@ -453,27 +513,32 @@ function computeChartRows(rawWidget: DashboardWidget, ctx: WidgetChartContext): 
   if (source?.access === "cursor" || isDbSource) {
     // A measure is worked out from the rows of each bar. A source that is streamed or kept in a database never holds those rows here, so a
     // measure cannot be worked out on it (yet). Say so instead of drawing a number that would be wrong.
-    const needsRows = measureFields.filter((id) => measures.byId.has(id)).map((id) => measures.byId.get(id)!.name);
+    // The totals come from the source as one sum per column, so a column that is on the chart twice is there once.
+    const streamedColumns = [...new Set(measureColumns)];
+    const needsRows = streamedColumns.filter((id) => measures.byId.has(id)).map((id) => measures.byId.get(id)!.name);
     if (needsRows.length > 0) {
       return {
         chartData: [],
-        measureKeys: measureFields,
+        measureKeys: streamedColumns,
         hasConfig: false,
         notice: `${needsRows.join(", ")} ${needsRows.length === 1 ? "is a measure, which needs" : "are measures, which need"} every row of each bar. This dataset is too large to hold in the browser, so they are not available on it yet.`,
       };
     }
-    const cacheKey = `${widget.id}:${groupByField}:${measureFields.join(",")}`;
+    if (rawKeys.length > 0) {
+      return { chartData: [], measureKeys: streamedColumns, hasConfig: false, notice: `${rawNames} is not summarized, which needs every row. This dataset is too large to hold in the browser, so pick a calculation for it (Sum, Average, ...).` };
+    }
+    const cacheKey = `${widget.id}:${groupByField}:${streamedColumns.join(",")}`;
     const result = aggregateCache[cacheKey];
     if (!result) {
       return {
         chartData: [],
-        measureKeys: measureFields,
+        measureKeys: streamedColumns,
         hasConfig: false,
       }; // still aggregating
     }
     return {
       chartData: applyTopNFilters(result.chartData, conditions),
-      measureKeys: measureFields,
+      measureKeys: streamedColumns,
       hasConfig: true,
     };
   }
@@ -498,6 +563,10 @@ function computeChartRows(rawWidget: DashboardWidget, ctx: WidgetChartContext): 
   if (colorField) {
     const measureField = measureFields[0];
     const agg = aggFor(measureField);
+    // Splitting a bar by Color gives one number per piece; a value that is not summarized has none to give.
+    if (rawKeys.includes(measureField)) {
+      return { chartData: [], measureKeys: measureFields, hasConfig: false, notice: `${fieldByKey.get(measureField)?.name ?? measureField} is not summarized, and splitting by Color needs one number for each piece. Pick a calculation for it (Sum, Average, ...) or take the Color field off.` };
+    }
     const colorTotalValues = new Map<string, unknown[]>();
     const pivoted = new Map<string, Map<string, unknown[]>>();
     for (const row of ds.records) {
@@ -513,11 +582,11 @@ function computeChartRows(rawWidget: DashboardWidget, ctx: WidgetChartContext): 
     }
     // Cap to the top N color values by total so a high-cardinality field
     // (e.g. a free-text column) doesn't explode into hundreds of series.
-    const topColorKeys = Array.from(colorTotalValues.entries())
+    const colorTotals = Array.from(colorTotalValues.entries())
       .map(([k, vals]) => [k, valueOf(vals, measureField, agg)] as const)
       .sort((a, b) => b[1] - a[1])
-      .slice(0, 10)
-      .map(([k]) => k);
+      .slice(0, 10);
+    const topColorKeys = colorTotals.map(([k]) => k);
     const chartData = Array.from(pivoted.entries()).map(([name, vals]) => {
       const row: Record<string, number> = {};
       topColorKeys.forEach((k) => {
@@ -525,32 +594,52 @@ function computeChartRows(rawWidget: DashboardWidget, ctx: WidgetChartContext): 
       });
       return { name, ...row };
     });
-    return { chartData: applyTopNFilters(chartData, conditions), measureKeys: topColorKeys, hasConfig: true };
+    // A matrix's Total row is each column worked out over all of its rows (the average of a column is not the sum of its bars' averages); Total across a row only adds up counts and sums.
+    const totals = widget.chartType === "matrix" ? { values: Object.fromEntries(colorTotals), additive: isAdditive(measureField) } : undefined;
+    return { chartData: applyTopNFilters(chartData, conditions), measureKeys: topColorKeys, hasConfig: true, totals };
   }
 
-  const grouped = new Map<string, Record<string, unknown[]>>();
+  // A value that is not summarized makes a row of its own for each value it takes in a category (as a Power BI table does), so its number is the value itself; every
+  // other value in that row is worked out over the rows that share it.
+  const grouped = new Map<string, { name: string; raw: Record<string, unknown>; values: Record<string, unknown[]> }>();
+  // Only a matrix has a Total row to work out over every row.
+  const everyCell: Record<string, unknown[]> | null = widget.chartType === "matrix" ? Object.fromEntries(measureFields.map((m) => [m, [] as unknown[]])) : null;
   for (const row of ds.records) {
-    const key = String(row[groupByField] ?? "");
-    if (!grouped.has(key)) {
-      const init: Record<string, unknown[]> = {};
-      measureFields.forEach((m) => {
-        init[m] = [];
-      });
-      grouped.set(key, init);
+    const name = String(row[groupByField] ?? "");
+    const raw: Record<string, unknown> = {};
+    for (const m of rawKeys) raw[m] = cellFor(row, m);
+    const groupKey = rawKeys.length === 0 ? name : [name, ...rawKeys.map((m) => String(raw[m] ?? ""))].join("␟");
+    let g = grouped.get(groupKey);
+    if (!g) {
+      g = { name, raw, values: Object.fromEntries(measureFields.map((m) => [m, [] as unknown[]])) };
+      grouped.set(groupKey, g);
     }
-    const g = grouped.get(key)!;
-    measureFields.forEach((m) => {
-      g[m].push(cellFor(row, m));
-    });
+    for (const m of measureFields) {
+      const cell = cellFor(row, m);
+      g.values[m].push(cell);
+      everyCell?.[m].push(cell);
+    }
   }
 
-  const chartData = Array.from(grouped.entries()).map(([name, valsByMeasure]) => {
-    const row: Record<string, number> = {};
-    measureFields.forEach((m) => {
-      row[m] = valueOf(valsByMeasure[m], m, aggFor(m));
+  let chartData: { name: string; [key: string]: number | string }[] = Array.from(grouped.values())
+    // Like a scatter, a chart of raw values stops at a sample: a row per record would be more marks than a tile can show.
+    .slice(0, rawKeys.length > 0 ? ROW_LEVEL_SAMPLE_SIZE : undefined)
+    .map((g) => {
+      const row: Record<string, number> = {};
+      measureFields.forEach((m) => {
+        row[m] = rawKeys.includes(m) ? (toNumber(g.raw[m]) ?? 0) : valueOf(g.values[m], m, aggFor(m));
+      });
+      return { name: g.name, ...row };
     });
-    return { name, ...row };
-  });
+  // A list of rows can repeat a name; a chart has one mark per name, so a repeated one says which value it is ("Female · 29.85").
+  if (rawKeys.length > 0 && !ROW_LISTING_CHART_TYPES.has(widget.chartType)) {
+    const seen = new Map<string, number>();
+    for (const d of chartData) seen.set(d.name, (seen.get(d.name) ?? 0) + 1);
+    chartData = chartData.map((d) => ((seen.get(d.name) ?? 0) > 1 ? { ...d, name: `${d.name} · ${rawKeys.map((m) => d[m]).join(", ")}` } : d));
+  }
 
-  return { chartData: applyTopNFilters(chartData, conditions), measureKeys: measureFields, hasConfig: true };
+  const totals = everyCell
+    ? { values: Object.fromEntries(measureFields.map((m) => [m, rawKeys.includes(m) ? null : valueOf(everyCell[m], m, aggFor(m))])), additive: measureFields.every(isAdditive) }
+    : undefined;
+  return { chartData: applyTopNFilters(chartData, conditions), measureKeys: measureFields, hasConfig: true, totals };
 }
