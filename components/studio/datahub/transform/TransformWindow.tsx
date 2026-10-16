@@ -20,7 +20,7 @@
 // Not built (omitted): scheduling ("on upstream change") and the ML ribbon group with fit-on-train
 // — those live in PrepFlow, not DataHub.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 // Every transform registers itself when its module loads. The ribbon is built from that registry, and PrepFlow and the pipeline steps were the
 // only things loading them, so in a session that had only opened Data Hub the ribbon held just the one or two transforms something else
 // happened to import. The window loads them itself.
@@ -68,10 +68,18 @@ import { DEFAULT_VIEW, clampFrozen, columnDistributions, columnQualities, withVi
 import { fillFromSelection } from "@/lib/dataHub/transform/selectionParams";
 import { StepInspector } from "./StepInspector";
 import { CodeDrawer } from "./CodeDrawer";
+import { Splitter } from "./Splitter";
+import { useTransformLayout } from "./transformLayout";
 import { ParametersPanel } from "./ParametersPanel";
 import { MeasuresPanel } from "./MeasuresPanel";
 
 const FULL_PREVIEW_MAX_ROWS = 200_000;
+
+// Panel sizes, in pixels: a side rail is never dragged narrower than RAIL_MIN; the step editor never shorter than STEP_EDITOR_MIN (its heading and a line); and whatever the
+// panels under the table are dragged to, the table keeps GRID_MIN.
+const RAIL_MIN = 180;
+const STEP_EDITOR_MIN = 64;
+const GRID_MIN = 140;
 
 export interface TransformWindowProps {
   recipeId: string;
@@ -234,6 +242,17 @@ export function TransformWindow({
     },
     [addStep, updateStepParams, removeStep, insertAfter, setPreviewAtStep],
   );
+
+  // Panel sizes the person dragged to (the left and right rails, the step editor, the code panel), remembered in this browser; a panel without one sizes itself.
+  const [layout, setLayout] = useTransformLayout();
+  const leftRailRef = useRef<HTMLElement>(null);
+  const rightRailRef = useRef<HTMLElement>(null);
+  const centerRef = useRef<HTMLDivElement>(null);
+  const stepEditorRef = useRef<HTMLDivElement>(null);
+  const codePanelRef = useRef<HTMLDivElement>(null);
+  const columnHeight = () => centerRef.current?.clientHeight ?? 700;
+  // A rail never takes more than 40% of the window, so the table keeps the rest.
+  const railMax = () => Math.max(RAIL_MIN, Math.min(520, Math.round((typeof window === "undefined" ? 1200 : window.innerWidth) * 0.4)));
 
   // The columns selected in the grid (by their headers, or the columns of the cells selected). A tool picked in the ribbon takes them as its input.
   const [selectedColumns, setSelectedColumns] = useState<string[]>([]);
@@ -734,8 +753,8 @@ export function TransformWindow({
       />
 
       <div className="flex min-h-0 flex-1 items-stretch">
-        {/* ── Left rail ── (never narrower than it was designed for; wider windows give it more room, so measures and formulas have space to be read) */}
-        <aside className="flex w-[clamp(230px,20vw,340px)] shrink-0 flex-col gap-[7px] overflow-y-auto border-r border-border/70 p-3">
+        {/* ── Left rail ── (automatically never narrower than it was designed for; wider windows give it more room, so measures and formulas have space to be read; drag its edge to size it yourself) */}
+        <aside ref={leftRailRef} style={layout.left ? { width: layout.left } : undefined} className={cn("flex shrink-0 flex-col gap-[7px] overflow-y-auto border-r border-border/70 p-3", layout.left === undefined && "w-[clamp(230px,20vw,340px)]")}>
           <SectionLabel>Queries</SectionLabel>
           <div className="flex flex-col gap-0.5 text-[12.5px]">
             <span className="truncate rounded-[7px] bg-primary/[0.12] px-2.5 py-[5px] font-semibold text-primary" title={datasetName}>
@@ -847,15 +866,16 @@ export function TransformWindow({
             </span>
           </Panel>
         </aside>
+        <Splitter orientation="vertical" label="Resize the left panel" getSize={() => leftRailRef.current?.offsetWidth ?? 260} onSize={(left) => setLayout({ left })} min={RAIL_MIN} max={railMax} onReset={() => setLayout({ left: undefined })} />
 
         {/* ── Grid, step editor, code ── */}
-        <div className="flex min-w-0 flex-1 flex-col border-r border-border/70">
+        <div ref={centerRef} className="flex min-w-0 flex-1 flex-col overflow-y-auto border-r border-border/70">
           {previewError && (
             <div className="shrink-0 px-3.5 pt-2.5">
               <Callout tone="danger">{previewError}</Callout>
             </div>
           )}
-          <div className="min-h-0 flex-1">
+          <div className="min-h-[140px] flex-1">
             <DataGrid
               source={gridSource}
               renamingKey={renamingKey}
@@ -947,7 +967,8 @@ export function TransformWindow({
               </HubButton>
             </div>
           )}
-          <div className="flex max-h-[42%] shrink-0 flex-col gap-2 overflow-y-auto border-t border-border/70 px-3.5 py-3">
+          <Splitter orientation="horizontal" label="Resize the step editor" invert getSize={() => stepEditorRef.current?.offsetHeight ?? 120} onSize={(steps) => setLayout({ steps })} min={STEP_EDITOR_MIN} max={() => Math.max(STEP_EDITOR_MIN, columnHeight() - GRID_MIN - (codePanelRef.current?.offsetHeight ?? 0))} onReset={() => setLayout({ steps: undefined })} />
+          <div ref={stepEditorRef} style={layout.steps ? { height: layout.steps } : undefined} className={cn("flex shrink-0 flex-col gap-2 overflow-y-auto border-t border-border/70 px-3.5 py-3", layout.steps === undefined && "max-h-[34%]")}>
             <SectionLabel right={selectedStep ? undefined : `${rowsShown.toLocaleString()} rows in preview`}>
               {selectedStep ? `Step editor · ${stepTitle(selectedStep, getTransform(selectedStep.transformId)?.name)}` : "Step editor"}
             </SectionLabel>
@@ -977,7 +998,11 @@ export function TransformWindow({
               </div>
             )}
           </div>
+          <div ref={codePanelRef} className="shrink-0">
           <CodeDrawer
+            bodyHeight={layout.code}
+            onBodyHeightChange={(code) => setLayout({ code })}
+            maxBodyHeight={() => Math.max(60, columnHeight() - GRID_MIN - (stepEditorRef.current?.offsetHeight ?? 0) - 40)}
             folding={folding}
             sql={folding.sql}
             pandas={pandas}
@@ -987,10 +1012,12 @@ export function TransformWindow({
             onReplaceSteps={replaceSteps}
             resolveDatasetIdByName={resolveDatasetIdByName}
           />
+          </div>
         </div>
 
         {/* ── Applied steps ── */}
-        <aside className="flex w-[clamp(250px,20vw,360px)] shrink-0 flex-col gap-3 overflow-y-auto p-3">
+        <Splitter orientation="vertical" label="Resize the applied steps panel" invert getSize={() => rightRailRef.current?.offsetWidth ?? 280} onSize={(right) => setLayout({ right })} min={RAIL_MIN} max={railMax} onReset={() => setLayout({ right: undefined })} />
+        <aside ref={rightRailRef} style={layout.right ? { width: layout.right } : undefined} className={cn("flex shrink-0 flex-col gap-3 overflow-y-auto p-3", layout.right === undefined && "w-[clamp(250px,20vw,360px)]")}>
           <AppliedStepsList
             steps={session.pipeline.steps}
             previewAtStep={session.previewAtStep}

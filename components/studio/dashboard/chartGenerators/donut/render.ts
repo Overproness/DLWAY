@@ -1,4 +1,4 @@
-import { paletteSnippet, fmtSnippet, tooltipDiv, titleSnippet, crossFilterEmitSnippet, TEXT_DIM, TEXT_BRIGHT, BORDER } from "../shared/theme";
+import { paletteSnippet, categoryColorsSnippet, fmtSnippet, tooltipDiv, titleSnippet, crossFilterEmitSnippet, TEXT_DIM, TEXT_BRIGHT, BORDER } from "../shared/theme";
 import { applySortOrder } from "../shared/dataOps";
 import type { ChartDataRow } from "../types";
 import type { DonutChartConfig } from "./types";
@@ -19,6 +19,7 @@ export function buildDonutCode(data: ChartDataRow[], cfg: DonutChartConfig): str
 
   return `
 ${paletteSnippet(cfg.palette)}
+${categoryColorsSnippet(cfg.categoryColors)}
 ${fmtSnippet}
 ${showTooltip ? tooltipDiv : "const showTip=()=>{}; const hideTip=()=>{}; const tip={style:()=>tip};"}
 
@@ -57,7 +58,7 @@ const cx = plotW / 2, cy = titleH + (svgHeight - titleH) / 2;
 const g = svg_.append("g").attr("transform", \`translate(\${cx},\${cy})\`);
 
 const otherColor = "#64748b";
-const colorFor = (d, i) => d.__other ? otherColor : COLORS[i % COLORS.length];
+const colorFor = (d, i) => d.__other ? otherColor : categoryColor(d.name, COLORS[i % COLORS.length]);
 
 const pie = d3.pie().value(d => d.v).sort(null).padAngle(slices.length > 20 ? 0.004 : 0.012);
 const arcs = pie(slices);

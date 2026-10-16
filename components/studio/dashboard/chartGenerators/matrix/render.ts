@@ -9,7 +9,8 @@ export function buildMatrixCode(data: ChartDataRow[], cfg: MatrixChartConfig): s
   let keys = cfg.measureKeys.slice(0, 10);
   if (keys.length === 0) return `// Matrix needs at least one measure`;
   const showTotals = cfg.showTotals !== false;
-  const showRowTotal = showTotals && keys.length > 1;
+  // A Total across a row adds the row's values together, which only means something for sums and counts: not for an average next to a count.
+  const showRowTotal = showTotals && keys.length > 1 && cfg.totals?.additive !== false;
 
   // Row axis order — "axis-asc"/"axis-desc" sorts rows by name (e.g.
   // Continent); "asc"/"desc" sorts by the row total across all columns.
@@ -25,6 +26,9 @@ const data = ${JSON.stringify(data)};
 const keys = ${JSON.stringify(keys)};
 const showRowTotal = ${showRowTotal};
 const showTotals = ${showTotals};
+const labels = ${JSON.stringify(cfg.measureLabels ?? {})};
+// The Total row as worked out over every row of each column (an average of a column is not the sum of its rows' averages); null shows nothing.
+const givenTotals = ${JSON.stringify(cfg.totals?.values ?? null)};
 ${conditionalFormatSnippet(cfg.conditionalFormat)}
 ${crossFilterEmitSnippet(cfg.rawGroupByField, cfg.widgetId, cfg.urlAction)}
 
@@ -43,7 +47,7 @@ const thead = document.createElement("thead");
 const headRow = document.createElement("tr");
 ["", ...keys, ...(showRowTotal ? ["Total"] : [])].forEach((col, i) => {
   const th = document.createElement("th");
-  th.textContent = col;
+  th.textContent = i >= 1 && i <= keys.length ? (labels[col] ?? col) : col;
   th.style.position = "sticky";
   th.style.top = "0";
   th.style.background = "${PANEL_BG}";
@@ -58,8 +62,8 @@ thead.appendChild(headRow);
 tableEl.appendChild(thead);
 
 const tbody = document.createElement("tbody");
-const colTotals = keys.map(k => d3.sum(data, d => +d[k] || 0));
-const grandTotal = d3.sum(colTotals);
+const colTotals = keys.map(k => givenTotals ? (givenTotals[k] ?? null) : d3.sum(data, d => +d[k] || 0));
+const grandTotal = d3.sum(colTotals, t => t || 0);
 
 data.forEach((d, i) => {
   const tr = document.createElement("tr");
@@ -129,7 +133,7 @@ totalLabelTd.style.color = "${TEXT_BRIGHT}";
 totalRow.appendChild(totalLabelTd);
 colTotals.forEach(t => {
   const td = document.createElement("td");
-  td.textContent = fmt(t);
+  td.textContent = t === null ? "" : fmt(t);
   td.style.padding = "6px 10px";
   td.style.textAlign = "right";
   td.style.fontWeight = "700";

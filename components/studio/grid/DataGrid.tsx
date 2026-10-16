@@ -36,6 +36,8 @@ import { toNumber } from "../../../lib/formula/values";
 const ROW_HEIGHT = 28;
 const DEFAULT_COLUMN_WIDTH = 140;
 const INDEX_COLUMN_WIDTH = 44;
+/** How wide a strip along a scrolling edge is taken to be the scrollbar, in pixels: a press there is not a press on empty space. */
+const SCROLLBAR_ALLOWANCE = 16;
 const SCROLL_HEIGHT_CAP_PX = 15_000_000;
 /** The sticky header's height: rows scrolled into view are kept clear of it. */
 const HEADER_HEIGHT = 34;
@@ -494,6 +496,26 @@ export function DataGrid({
     }
   };
 
+  /** Lets go of the selection: the cells, and the columns picked by their headers. */
+  const clearSelection = () => {
+    setPicked([]);
+    setSelection(null);
+  };
+
+  /** A press on empty space (the grid's own background: beside the last column, below the last row), not on a cell, a header or a scrollbar, lets go of the selection, as
+   *  clicking beside a table does in a spreadsheet. */
+  const onBackgroundMouseDown = (e: MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || e.target !== e.currentTarget) return;
+    const el = parentRef.current;
+    if (el) {
+      const box = el.getBoundingClientRect();
+      // A scrollbar is not empty space, whether it takes room of its own or floats over the edge: where the grid scrolls, the strip along that edge is left alone.
+      if (el.scrollHeight > el.clientHeight && e.clientX >= box.right - SCROLLBAR_ALLOWANCE) return;
+      if (el.scrollWidth > el.clientWidth && e.clientY >= box.bottom - SCROLLBAR_ALLOWANCE) return;
+    }
+    if (selection || picked.length > 0) clearSelection();
+  };
+
   const onGridKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     // Keys typed in the cell editor, a header menu or the jump box are theirs.
     if (e.target !== e.currentTarget) return;
@@ -515,8 +537,7 @@ export function DataGrid({
       e.preventDefault();
       void copy(e.shiftKey);
     } else if (e.key === "Escape" && (selection || picked.length > 0)) {
-      setPicked([]);
-      setSelection(null);
+      clearSelection();
     } else if (e.key === "F2" && onRenameStart && selection && range && range.c0 === range.c1 && range.r0 === 0 && range.r1 === knownTotal - 1 && knownTotal > 1) {
       // A whole column is selected: F2 renames it, as it renames a cell when a cell is.
       const col = orderedColumns[range.c0];
@@ -566,6 +587,12 @@ export function DataGrid({
 
   const onCellMouseDown = (e: MouseEvent, row: number, col: number) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest("input")) return;
+    // Ctrl or Cmd on the one cell that is selected takes the selection away again.
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && selection && selection.anchor.row === row && selection.anchor.col === col && selection.focus.row === row && selection.focus.col === col) {
+      e.preventDefault();
+      clearSelection();
+      return;
+    }
     if (e.shiftKey) e.preventDefault();
     setPicked([]);
     setSelection(selectCell({ row, col }, selection, e.shiftKey));
@@ -746,6 +773,7 @@ export function DataGrid({
         onKeyDown={onGridKeyDown}
         onPaste={onGridPaste}
         onContextMenu={onGridContextMenu}
+        onMouseDown={onBackgroundMouseDown}
       >
         <div
           className="sticky top-0 z-10 flex bg-muted border-b border-studio-border text-xs font-mono"
@@ -810,7 +838,7 @@ export function DataGrid({
         {knownTotal === 0 ? (
           <div className="flex items-center justify-center text-xs text-muted-foreground py-10">No rows</div>
         ) : (
-          <div style={{ height: rowVirtualizer.getTotalSize(), width: bodyWidth, minWidth: "100%", position: "relative" }}>
+          <div style={{ height: rowVirtualizer.getTotalSize(), width: bodyWidth, minWidth: "100%", position: "relative" }} onMouseDown={onBackgroundMouseDown}>
             {virtualRows.map((vr) => {
               const rowData = rows.get(vr.index);
               return (
@@ -819,6 +847,7 @@ export function DataGrid({
                   role="row"
                   className="absolute left-0 flex border-b border-studio-border hover:bg-studio-line-highlight/50 text-xs font-mono"
                   style={{ top: 0, transform: `translateY(${vr.start}px)`, height: vr.size, width: bodyWidth, minWidth: "100%" }}
+                  onMouseDown={onBackgroundMouseDown}
                 >
                   <div
                     className={`shrink-0 cursor-default select-none px-3 py-2 sticky left-0 ${range && vr.index >= range.r0 && vr.index <= range.r1 ? `${SELECTED_BG} text-foreground` : "bg-background text-muted-foreground/50"}`}
@@ -970,7 +999,18 @@ export function DataGrid({
           ) : stats && stats.count > 0 ? (
             <span className="tabular-nums text-foreground">Count {stats.count.toLocaleString()}</span>
           ) : null}
-          <span className="min-w-0 truncate">{notice ?? "Ctrl+C copies, Ctrl+Shift+C copies with column names, Esc clears."}</span>
+          <span className="min-w-0 flex-1 truncate">{notice ?? "Ctrl+C copies, Ctrl+Shift+C copies with column names, Esc clears."}</span>
+          <button
+            type="button"
+            onClick={() => {
+              clearSelection();
+              parentRef.current?.focus({ preventScroll: true });
+            }}
+            className="shrink-0 rounded px-1.5 py-px text-foreground/80 hover:bg-foreground/10 hover:text-foreground"
+            title="Clear the selection (Esc)"
+          >
+            Clear selection
+          </button>
         </div>
       )}
     </div>
