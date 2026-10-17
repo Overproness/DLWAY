@@ -743,9 +743,11 @@ class Translator {
         this.args(node, 1);
         return { k: "num", sql: `CAST(length(${text(t(0))}) AS DOUBLE)` };
       case "TRIM": {
-        this.args(node, 1);
+        this.args(node, 1, 2);
         const v = t(0);
-        return { k: "str", sql: trimFormula(text(v)), nullable: false, cols: colsOf(v) };
+        const mode = node.args.length > 1 ? this.literalText(node.args[1], "a TRIM mode").trim().toLowerCase() : "all";
+        if (mode !== "all" && mode !== "" && mode !== "ends") return refuse("a TRIM mode other than all or ends");
+        return { k: "str", sql: mode === "ends" ? trimText(text(v)) : trimFormula(text(v)), nullable: false, cols: colsOf(v) };
       }
       case "CONCAT": {
         const values = node.args.map((_, i) => t(i));

@@ -94,7 +94,7 @@ export const AGGREGATE: Record<string, Fn> = {
   COUNTROWS: (it, a, env) => {
     if (a.length === 0) throw new DaxError("COUNTROWS needs a table.");
     const n = it.tbl(a[0], env).n;
-    return n === 0 ? null : n;
+    return n === 0 ? (it.model.def.countRowsOfNothing === "zero" ? 0 : null) : n;
   },
   DISTINCTCOUNT: (it, a, env) => {
     const cells = columnCells(it, a[0], env);

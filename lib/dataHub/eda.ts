@@ -13,6 +13,8 @@ export interface NumericSummary {
   mean: number;
   median: number;
   std: number;
+  /** How many values the figures above were worked out from (the profile's std is divided by this; a sample standard deviation divides by one less). */
+  n?: number;
   /** How lopsided the values are (0 is symmetric, positive has a long tail of large values); null for fewer than 3 values or no spread. */
   skewness?: number | null;
   /** How heavy the tails are against a normal curve (0 is as heavy; positive is heavier); null for fewer than 4 values or no spread. */
@@ -126,6 +128,7 @@ export function profileColumn(
         mean,
         median: quantile(sorted, 0.5),
         std: Math.sqrt(variance),
+        n: sorted.length,
         skewness: sampleSkewness(sorted),
         kurtosis: sampleKurtosis(sorted),
         histogram: buildHistogram(sorted),

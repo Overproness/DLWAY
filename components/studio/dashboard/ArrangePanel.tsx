@@ -5,6 +5,7 @@ import { useState } from "react";
 import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceBetween, AlignStartHorizontal, AlignStartVertical, AlignVerticalSpaceBetween, LayoutGrid, Smartphone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { ToolButton } from "./toolbar/ToolButton";
 import type { AlignHow } from "./layout";
 import type { DashboardPage } from "./types";
 
@@ -46,9 +47,7 @@ export function ArrangePanel(p: ArrangePanelProps) {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button size="sm" variant="outline" className="gap-1.5 shadow-lg bg-studio-panel">
-          <LayoutGrid className="h-4 w-4" /> Arrange
-        </Button>
+        <ToolButton icon={LayoutGrid} label="Arrange" hint="Align, distribute, group, order, page size, phone layout" />
       </PopoverTrigger>
       <PopoverContent className="w-72 space-y-3 p-3" align="end">
         <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Arrange · {p.picked} picked</div>

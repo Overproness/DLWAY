@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Layers3 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { ToolButton } from "./toolbar/ToolButton";
 import { getProfile } from "@/lib/account-store";
 import { getActiveProjectId } from "@/lib/project-store";
 import { kvRead, kvWrite } from "@/lib/governance/kv";
@@ -40,7 +41,7 @@ export function StagesPanel({ current }: { current: () => StageContent }) {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button size="sm" variant="outline" className="gap-1.5 shadow-lg bg-studio-panel"><Layers3 className="h-4 w-4" /> Stages</Button>
+        <ToolButton icon={Layers3} label="Stages" hint="Development, test and production copies of the dashboard" />
       </PopoverTrigger>
       <PopoverContent className="w-[26rem] max-h-[75vh] space-y-3 overflow-auto p-3 text-xs" align="end">
         <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Dashboard stages</p>

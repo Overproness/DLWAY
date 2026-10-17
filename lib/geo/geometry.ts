@@ -235,18 +235,42 @@ function ringPerimeter(r: readonly Position[]): number {
   return total;
 }
 
-/** Area in square metres on the sphere: holes are taken off. 0 for a point or a line. */
-export function area(g: Geometry): number {
-  if (g.type === "Polygon") return Math.max(0, ringArea(g.coordinates[0] ?? []) - g.coordinates.slice(1).reduce((s, h) => s + ringArea(h), 0));
-  if (g.type === "MultiPolygon") return g.coordinates.reduce((s, poly) => s + area({ type: "Polygon", coordinates: poly }), 0);
+/** How a shape is measured. "sphere" (the default) works the area on the Earth's curved surface with great-circle edges; "flat" lays each ring on a plane around its own middle (longitude scaled by the cosine of the
+ *  mean latitude), as a map of a small place does, which is close for a town and drifts for a country. "all" (the default) counts every ring of a polygon in its perimeter, holes included; "outer" counts only the outline. */
+export interface MeasureOptions {
+  surface?: "sphere" | "flat";
+  rings?: "all" | "outer";
+}
+
+/** Area of a ring on a plane laid around the ring's own middle, in square metres. */
+function flatRingArea(r: readonly Position[]): number {
+  if (r.length < 4) return 0;
+  const lat0 = r.reduce((s, p) => s + p[1], 0) / r.length;
+  const lon0 = r[0][0];
+  const scale = Math.cos(lat0 * RAD);
+  let twice = 0;
+  for (let i = 0; i < r.length - 1; i++) {
+    const [x1, y1] = [(r[i][0] - lon0) * scale, r[i][1] - lat0];
+    const [x2, y2] = [(r[i + 1][0] - lon0) * scale, r[i + 1][1] - lat0];
+    twice += x1 * y2 - x2 * y1;
+  }
+  return Math.abs(twice / 2) * (RAD * EARTH_RADIUS_M) ** 2;
+}
+
+/** Area in square metres (on the sphere unless asked for "flat"): holes are taken off. 0 for a point or a line. */
+export function area(g: Geometry, options: MeasureOptions = {}): number {
+  const ringOf = options.surface === "flat" ? flatRingArea : ringArea;
+  if (g.type === "Polygon") return Math.max(0, ringOf(g.coordinates[0] ?? []) - g.coordinates.slice(1).reduce((s, h) => s + ringOf(h), 0));
+  if (g.type === "MultiPolygon") return g.coordinates.reduce((s, poly) => s + area({ type: "Polygon", coordinates: poly }, options), 0);
   return 0;
 }
 
-/** Length in metres: the outline of a polygon (all its rings), the length of a line. */
-export function perimeter(g: Geometry): number {
+/** Length in metres: the outline of a polygon (every ring, holes included, unless asked for "outer"), the length of a line. */
+export function perimeter(g: Geometry, options: MeasureOptions = {}): number {
+  const rings = (polygon: Position[][]): Position[][] => (options.rings === "outer" ? polygon.slice(0, 1) : polygon);
   if (g.type === "LineString") return ringPerimeter(g.coordinates);
-  if (g.type === "Polygon") return g.coordinates.reduce((s, r) => s + ringPerimeter(r), 0);
-  if (g.type === "MultiPolygon") return g.coordinates.reduce((s, poly) => s + poly.reduce((t, r) => t + ringPerimeter(r), 0), 0);
+  if (g.type === "Polygon") return rings(g.coordinates).reduce((s, r) => s + ringPerimeter(r), 0);
+  if (g.type === "MultiPolygon") return g.coordinates.reduce((s, poly) => s + rings(poly).reduce((t, r) => t + ringPerimeter(r), 0), 0);
   return 0;
 }
 

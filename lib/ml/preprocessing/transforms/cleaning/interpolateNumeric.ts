@@ -4,8 +4,10 @@ import { registerTransform } from "../../registry";
 interface Params {
   method: "linear" | "quadratic";
   columns?: string[];
+  /** What happens to empty values before the first known one and after the last: "extrapolate" (the default) carries the line or curve on; "empty" leaves them empty. */
+  edges?: "extrapolate" | "empty";
 }
-interface State { method: "linear" | "quadratic"; columns?: string[]; }
+interface State { method: "linear" | "quadratic"; columns?: string[]; edges?: "extrapolate" | "empty"; }
 
 /** Lagrange interpolation through 2 or 3 (index, value) points, evaluated at `at`. */
 function lagrangeAt(points: [number, number][], at: number): number {
@@ -34,12 +36,15 @@ function nearestKnownIndices(values: (number | string | boolean | null)[], at: n
   return known.slice(0, count).sort((a, b) => a - b);
 }
 
-function interpolateColumn(values: (number | string | boolean | null)[], method: "linear" | "quadratic"): { values: (number | string | boolean | null)[]; filled: number } {
+function interpolateColumn(values: (number | string | boolean | null)[], method: "linear" | "quadratic", edges: "extrapolate" | "empty" = "extrapolate"): { values: (number | string | boolean | null)[]; filled: number } {
   const out = [...values];
   let filled = 0;
   const wantPoints = method === "quadratic" ? 3 : 2;
+  const firstKnown = values.findIndex((v) => typeof v === "number");
+  const lastKnown = values.reduce<number>((at, v, i) => (typeof v === "number" ? i : at), -1);
   for (let i = 0; i < out.length; i++) {
     if (out[i] != null) continue;
+    if (edges === "empty" && (i < firstKnown || i > lastKnown)) continue; // before the first known value or after the last: left empty
     const neighborIdx = nearestKnownIndices(values, i, wantPoints);
     if (neighborIdx.length === 0) continue; // no known values at all — nothing to interpolate from
     if (neighborIdx.length === 1) {
@@ -69,13 +74,20 @@ const interpolateNumeric: Transform<Params, State> = {
   paramsSchema: {
     properties: {
       method: { type: "select", label: "Method", enum: ["linear", "quadratic"], default: "linear" },
+      edges: {
+        type: "select",
+        label: "Empty values before the first and after the last known one",
+        enum: ["extrapolate", "empty"],
+        options: [{ value: "extrapolate", label: "Carry the line on", hint: "Filled from the nearest known values, past the ends (the default)" }, { value: "empty", label: "Leave them empty", hint: "Only gaps between two known values are filled" }],
+        default: "extrapolate",
+      },
       columns: { type: "multiselect", label: "Columns (empty = all numeric)", default: [], columnRole: "input", acceptedColumnTypes: ["float64", "int64"] },
     },
     required: ["method"],
   },
 
   fit(_df: DataFrame, params: Params): State {
-    return { method: params.method, columns: params.columns };
+    return { method: params.method, columns: params.columns, edges: params.edges === "empty" ? "empty" : "extrapolate" };
   },
 
   transform(df: DataFrame, _params: Params, state: State): TransformResult {
@@ -84,7 +96,7 @@ const interpolateNumeric: Transform<Params, State> = {
     const columns = df.columns.map((col) => {
       if (col.type !== "float64" && col.type !== "int64") return col;
       if (targets && !targets.has(col.name)) return col;
-      const { values, filled } = interpolateColumn(col.values, state.method);
+      const { values, filled } = interpolateColumn(col.values, state.method, state.edges);
       filledTotal += filled;
       return { ...col, values };
     });

@@ -543,8 +543,14 @@ def _f_fn_LOWER(x):
     return _f_each(lambda v: _f_to_text(v).lower(), x)
 
 
-def _f_fn_TRIM(x):
-    return _f_each(lambda v: re.sub(r" {2,}", " ", _f_to_text(v).strip(_F_SPACE)), x)
+def _f_fn_TRIM(x, mode=None):
+    def one(v, m):
+        name = _f_to_text(m).strip(_F_SPACE).lower()
+        trimmed = _f_to_text(v).strip(_F_SPACE)
+        if name in ("", "all"):
+            return re.sub(r" {2,}", " ", trimmed)
+        return trimmed if name == "ends" else None
+    return _f_each(one, x, mode)
 
 
 def _f_fn_LEFT(x, n):

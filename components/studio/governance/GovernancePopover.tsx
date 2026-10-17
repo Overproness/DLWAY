@@ -6,6 +6,7 @@ import { BadgeCheck, ShieldAlert, Tag, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { ToolButton } from "../dashboard/toolbar/ToolButton";
 import { addWarning, clearWarning, decideCertification, endorsementStatus, promote, requestCertification, retractEndorsement, setLabel, setMask, setOwner, setPrivacy, warningsOf, type WarningKind } from "@/lib/governance/assets";
 import { describeRule as describeMask, MASKS, type MaskKind } from "@/lib/governance/masking";
 import { classifyColumns, DEFAULT_PII_POLICY, PII_CLASSES, planPolicy, type PiiFinding } from "@/lib/governance/classify";
@@ -48,7 +49,7 @@ export function GovernanceChips({ assetId, compact = false }: { assetId: string 
   );
 }
 
-export function GovernancePopover({ assetId, name, columns = [], frame, onErase }: { assetId: string | null | undefined; name: string; columns?: string[]; frame?: DataFrame; onErase?: (step: { transformId: string; params: Record<string, unknown> }, summary: string) => void }) {
+export function GovernancePopover({ assetId, name, columns = [], frame, onErase, toolbar = false }: { assetId: string | null | undefined; name: string; /** Drawn as a button of the dashboard's toolbar. */ toolbar?: boolean; columns?: string[]; frame?: DataFrame; onErase?: (step: { transformId: string; params: Record<string, unknown> }, summary: string) => void }) {
   const { governance, asset, certifiers, me, update } = useGovernance(assetId);
   const [kind, setKind] = useState<WarningKind>("custom");
   const [note, setNote] = useState("");
@@ -72,10 +73,14 @@ export function GovernancePopover({ assetId, name, columns = [], frame, onErase 
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button size="sm" variant="outline" className="h-6 gap-1 px-2 text-[10px]" aria-label={`Governance of ${name}`}>
-          <ShieldAlert className="h-3 w-3" /> Governance
-          <GovernanceChips assetId={assetId} compact />
-        </Button>
+        {toolbar ? (
+          <ToolButton icon={ShieldAlert} label="Governance" hint="Label, owner, endorsement, masks and retention" />
+        ) : (
+          <Button size="sm" variant="outline" className="h-6 gap-1 px-2 text-[10px]" aria-label={`Governance of ${name}`}>
+            <ShieldAlert className="h-3 w-3" /> Governance
+            <GovernanceChips assetId={assetId} compact />
+          </Button>
+        )}
       </PopoverTrigger>
       <PopoverContent className="w-[22rem] max-h-[70vh] space-y-3 overflow-auto p-3 text-xs" align="end">
         <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{name}</p>

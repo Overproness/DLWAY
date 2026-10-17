@@ -22,6 +22,8 @@ import { ANALYSIS_REVISION, type QualityIssue } from "@/lib/dataHub/profile/qual
 import { seedStepsForIssue } from "@/lib/dataHub/profile/quickFix";
 import type { StepSpec } from "@/lib/dataHub/transform/session";
 import type { ColumnProfile } from "@/lib/dataHub/eda";
+import { stdevOf } from "@/lib/dataHub/profile/stdev";
+import { StdevBasisToggle, useStdevBasis } from "./StdevBasisToggle";
 import { useDatasetProfile } from "./useDatasetProfile";
 import { warmEngine } from "@/lib/dataHub/engine";
 import { LOCAL_PROFILE_MAX_BYTES } from "@/lib/dataHub/profile/localTable";
@@ -235,6 +237,9 @@ export function ProfileView({
     if (!profiles || profiles.length === 0) return null;
     return profiles.find((p) => p.header === selectedColumn) ?? filteredSortedProfiles[0] ?? profiles[0];
   }, [profiles, selectedColumn, filteredSortedProfiles]);
+
+  const stdevBasis = useStdevBasis();
+  const sampleOrPopulationStd = selectedProfile?.numeric ? stdevOf(selectedProfile.numeric, stdevBasis) : null;
 
   const selectedIssues = useMemo(
     () => (selectedProfile ? qualityIssues.filter((q) => "column" in q && q.column === selectedProfile.header) : []),
@@ -629,9 +634,10 @@ export function ProfileView({
                         <StatBox label="min" value={formatNumber(selectedProfile.numeric.min)} />
                         <StatBox label="mean" value={formatNumber(selectedProfile.numeric.mean)} />
                         <StatBox label="max" value={formatNumber(selectedProfile.numeric.max)} />
-                        <StatBox label="std" value={formatNumber(selectedProfile.numeric.std)} />
+                        <StatBox label={stdevBasis === "sample" ? "std (sample)" : "std"} value={sampleOrPopulationStd === null ? "n/a" : formatNumber(sampleOrPopulationStd)} />
                         <StatBox label="unique" value={selectedProfile.distinct.toLocaleString()} />
                         <StatBox label="nulls" value={selectedProfile.missing.toLocaleString()} />
+                        <StdevBasisToggle className="col-span-3" />
                       </>
                     ) : (
                       <>

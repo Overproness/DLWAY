@@ -31,7 +31,9 @@ const q = (name: string): string => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? nam
 
 /** A TMDL-style listing: `table Orders`, `column order_id`, `measure Sales = …`, `relationship …`. For reading and review. */
 export function modelToTmdl(def: ModelDefinition): string {
-  const out: string[] = [`model ${q(def.name ?? "Model")}`, ""];
+  const out: string[] = [`model ${q(def.name ?? "Model")}`];
+  if (def.countRowsOfNothing === "zero") out.push("\tannotation countRowsOfNothing = zero");
+  out.push("");
   for (const t of def.tables) {
     out.push(`table ${q(t.name)}`);
     if (t.description) out.push(`\t/// ${t.description}`);
@@ -73,6 +75,7 @@ export function modelToTmdl(def: ModelDefinition): string {
   }
   for (const r of def.roles ?? []) {
     out.push(`role ${q(r.name)}`, "\tmodelPermission: read");
+    if (r.liftWhenAllRowsPass) out.push("\tannotation liftWhenAllRowsPass = true");
     for (const f of r.tableFilters) out.push(`\ttablePermission ${q(f.table)} = ${f.expression}`);
     out.push("");
   }

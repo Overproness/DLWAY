@@ -3,8 +3,8 @@
 // each other visual that picks. Also what triggers a pick (a click, pointing at a mark, a command in its menu), what clearing the selection does, and whether a drill-through keeps the filters.
 import { useState } from "react";
 import { MousePointerClick } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { ToolButton } from "./toolbar/ToolButton";
 import type { ActionTrigger, ClearBehavior, DashboardPage, DashboardWidget, InteractionMode } from "./types";
 
 interface InteractionsPanelProps {
@@ -30,9 +30,7 @@ export function InteractionsPanel({ page, selected, others, onPageChange, onInte
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button size="sm" variant="outline" className="gap-1.5 shadow-lg bg-studio-panel">
-          <MousePointerClick className="h-4 w-4" /> Interactions
-        </Button>
+        <ToolButton icon={MousePointerClick} label="Interactions" hint="What a click or a pick does to the other visuals" />
       </PopoverTrigger>
       <PopoverContent className="w-72 space-y-3 p-3" align="end">
         <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Interactions on this page</div>

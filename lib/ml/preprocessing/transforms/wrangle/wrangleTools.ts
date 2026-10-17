@@ -533,6 +533,14 @@ export const dateDifference = stateless({
         options: [{ value: "day", label: "Days" }, { value: "week", label: "Weeks" }, { value: "month", label: "Months" }, { value: "quarter", label: "Quarters" }, { value: "year", label: "Years" }, { value: "hour", label: "Hours" }, { value: "minute", label: "Minutes" }],
         default: "day",
       },
+      monthCount: {
+        type: "select",
+        label: "Months, quarters and years are",
+        enum: ["complete", "calendar"],
+        options: [{ value: "complete", label: "Complete ones that have passed", hint: "31 Jan to 1 Feb is 0 months, as Excel's DATEDIF counts" }, { value: "calendar", label: "Calendar boundaries crossed", hint: "31 Jan to 1 Feb is 1 month, as DAX, SQL and Tableau count" }],
+        default: "complete",
+        visibleWhen: { field: "unit", in: ["month", "quarter", "year"] },
+      },
       outputName: { type: "string", label: "New column name", allowNewColumn: true, description: "Leave empty to name it from the columns." },
     },
     required: ["startColumn"],
@@ -545,9 +553,10 @@ export const dateDifference = stateless({
     const end = endName ? col(df, endName) : undefined;
     if (!start) return { df, diagnostics: [`Column "${startName}" not found`], assertionPassed: false };
     const unit = text(p.unit, "day");
+    const countUnit = text(p.monthCount) === "calendar" && ["month", "quarter", "year"].includes(unit) ? `calendar-${unit}` : unit;
     let empty = 0;
     const values: CellValue[] = start.values.map((s, i) => {
-      const result = DATE_FUNCTIONS.DATEDIFF([s, end ? end.values[i] : DATE_FUNCTIONS.TODAY([]), unit]);
+      const result = DATE_FUNCTIONS.DATEDIFF([s, end ? end.values[i] : DATE_FUNCTIONS.TODAY([]), countUnit]);
       if (result === null) {
         empty++;
         return null;

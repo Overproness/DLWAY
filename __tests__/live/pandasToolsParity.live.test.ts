@@ -260,6 +260,7 @@ describe.skipIf(!ENABLED)("the Python code view matches the steps, tool by tool"
         for (const labels of [undefined, ["lo", "mid", "hi"]]) {
           if (labels && bins !== 3) continue;
           await same(df, [step("bin", { method, bins, columns, returnType, labelStyle, outputMode: "new", labels })], `bin ${method} ${bins} ${columns} ${returnType} ${labelStyle} ${labels}`);
+          if (method === "equidepth") await same(df, [step("bin", { method, bins, columns, returnType, labelStyle, outputMode: "new", labels, ties: "split" })], `bin ${method} ${bins} ${columns} ${returnType} ${labelStyle} ${labels}, ties split`);
         }
       }
     }
@@ -280,6 +281,7 @@ describe.skipIf(!ENABLED)("the Python code view matches the steps, tool by tool"
       await same(dates, [step("date-difference", { startColumn: "start", endColumn: "stop", unit })], `time between ${unit}`);
       await same(dates, [step("date-difference", { startColumn: ["stop"], endColumn: ["start"], unit, outputName: "gap" })], `time between, backward, named, ${unit}`);
     }
+    for (const unit of ["month", "quarter", "year"]) await same(dates, [step("date-difference", { startColumn: "start", endColumn: "stop", unit, monthCount: "calendar" })], `time between, calendar boundaries, ${unit}`);
     await same(dates, [step("date-difference", { startColumn: "missing", endColumn: "stop", unit: "day" })], "time between with a column that is not there");
   });
 

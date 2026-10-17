@@ -133,9 +133,14 @@ export function applyTopNFilters(data: ChartDataRow[], conditions: FilterConditi
     const measure = c.topNMeasure ?? Object.keys(rows[0] ?? {}).find((k) => k !== "name");
     if (!measure) continue;
     const sign = c.topNDirection === "bottom" ? -1 : 1;
-    const ranked = [...rows].sort((a, b) => sign * ((Number(b[measure]) || 0) - (Number(a[measure]) || 0)));
-    rows = ranked.slice(0, c.topN);
-    const rest = ranked.slice(c.topN);
+    const ties = c.topNTies ?? "data";
+    const value = (r: ChartDataRow): number => Number(r[measure]) || 0;
+    const ranked = [...rows].sort((a, b) => sign * (value(b) - value(a)) || (ties === "name" ? String(a.name).localeCompare(String(b.name)) : 0));
+    let kept = c.topN as number;
+    // "all": every row tied with the last one that fits stays, so the list can be longer than N
+    if (ties === "all" && kept >= 1 && kept < ranked.length) while (kept < ranked.length && value(ranked[kept]) === value(ranked[kept - 1])) kept++;
+    rows = ranked.slice(0, kept);
+    const rest = ranked.slice(kept);
     // the rows left out are not dropped but added up into one more row, so the bars still add up to the total
     if (c.topNOther && rest.length > 0) {
       const other: ChartDataRow = { name: c.topNOther };

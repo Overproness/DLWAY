@@ -6,6 +6,7 @@ import { Bookmark as BookmarkIcon, Plus, User, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { ToolButton } from "./toolbar/ToolButton";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import type { DashboardBookmark } from "./types";
 import { groupBookmarks } from "./interactions";
@@ -32,9 +33,7 @@ export function BookmarksPanel({ bookmarks, onApply, onCapture, onDelete }: Book
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button size="sm" variant="outline" className="gap-1.5 shadow-lg bg-studio-panel">
-          <BookmarkIcon className="h-4 w-4" /> Bookmarks
-        </Button>
+        <ToolButton icon={BookmarkIcon} label="Bookmarks" hint="Keep the filters and picks as a bookmark and come back to it" />
       </PopoverTrigger>
       <PopoverContent className="w-72 p-3 space-y-3" align="end">
         <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Bookmarks</div>

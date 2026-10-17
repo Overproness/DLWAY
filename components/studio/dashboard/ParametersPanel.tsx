@@ -7,6 +7,7 @@ import { SlidersHorizontal, Plus, X, Trash2, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { ToolButton } from "./toolbar/ToolButton";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Slider } from "@/components/ui/slider";
 import type { DashboardParameter } from "./types";
@@ -214,9 +215,7 @@ export function ParametersPanel({ parameters, visuals = [], fieldSources = [], r
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button size="sm" variant="outline" className="gap-1.5 shadow-lg bg-studio-panel">
-          <SlidersHorizontal className="h-4 w-4" /> Parameters
-        </Button>
+        <ToolButton icon={SlidersHorizontal} label="Parameters" hint="Values a viewer can change: numbers, lists, dates" showLabel />
       </PopoverTrigger>
       <PopoverContent className="w-80 p-3 space-y-3" align="end">
         <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Parameters</div>

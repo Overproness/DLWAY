@@ -32,7 +32,7 @@ export type PrepStep =
   /** A date written 2021-03-05, or 2021-03-05 10:11:12, becomes its parts, named `names`; the column stays when `keep` is true. */
   | { op: "dateParts"; column: string; parts: DatePart[]; names: string[]; keep: boolean }
   /** A text becomes its TF-IDF weights over a fitted vocabulary, named `names`; the column goes. */
-  | { op: "tfidf"; column: string; vocab: Record<string, number>; idf: number[]; sublinear: boolean; l2: boolean; names: string[] }
+  | { op: "tfidf"; column: string; vocab: Record<string, number>; idf: number[]; sublinear: boolean; sublinearForm?: "log1p" | "sklearn"; l2: boolean; names: string[] }
   | { op: "rename"; from: string; to: string };
 
 export interface PrepProgram {
@@ -206,7 +206,7 @@ function runStep(row: Row, step: PrepStep): void {
           const at = step.vocab[word];
           counts.set(at, (counts.get(at) ?? 0) + 1);
         }
-        for (const [at, raw] of counts) weights[at] = (step.sublinear ? Math.log(1 + raw) : raw) * step.idf[at];
+        for (const [at, raw] of counts) weights[at] = (step.sublinear ? (step.sublinearForm === "sklearn" ? 1 + Math.log(raw) : Math.log(1 + raw)) : raw) * step.idf[at];
         if (step.l2) {
           let sum = 0;
           for (const w of weights) sum += w ** 2;

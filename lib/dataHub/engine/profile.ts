@@ -77,7 +77,7 @@ async function profileNumericColumn(
     count: total,
     missing: total - nonNull,
     distinct,
-    numeric: { min: lo, max: hi, mean, median, std, skewness, kurtosis, histogram },
+    numeric: { min: lo, max: hi, mean, median, std, n: nonNull, skewness, kurtosis, histogram },
   };
 }
 

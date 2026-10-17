@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ClipboardCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { ToolButton } from "./toolbar/ToolButton";
 import type { InspectionIssue, InspectionReport } from "./inspect";
 
 interface InspectPanelProps {
@@ -26,9 +27,7 @@ export function InspectPanel({ inspect, onGo }: InspectPanelProps) {
   return (
     <Popover onOpenChange={(open) => open && setReport(inspect())}>
       <PopoverTrigger asChild>
-        <Button size="sm" variant="outline" className="gap-1.5 shadow-lg bg-studio-panel">
-          <ClipboardCheck className="h-4 w-4" /> Inspect
-        </Button>
+        <ToolButton icon={ClipboardCheck} label="Inspect" hint="Check the dashboard: accessibility, reading order, empty visuals" />
       </PopoverTrigger>
       <PopoverContent className="w-[28rem] max-h-[70vh] overflow-auto p-3" align="end">
         <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Inspect dashboard</div>

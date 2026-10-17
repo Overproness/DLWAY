@@ -541,7 +541,7 @@ def _apply_step(step_id, frames, params, target_columns):
         return df, ["Filled values " + direction]
     if step_id == "interpolate-numeric":
         chosen = _columns(df, params, kind="numeric")
-        df[chosen] = df[chosen].interpolate(method=params.get("method", "linear"), limit_direction="both")
+        df[chosen] = df[chosen].interpolate(method=params.get("method", "linear"), limit_direction="both", **({"limit_area": "inside"} if params.get("edges") == "empty" else {}))
         return df, ["Interpolated numeric gaps"]
     if step_id in ("winsorize", "outlier-treatment"):
         chosen = _columns(df, params, kind="numeric")
@@ -572,7 +572,8 @@ def _apply_step(step_id, frames, params, target_columns):
         chosen = _columns(df, params, kind="numeric")
         count = int(params.get("bins", 5))
         for name in chosen:
-            values = pd.qcut(df[name], count, duplicates="drop") if params.get("method") == "equidepth" else pd.cut(df[name], count)
+            source = df[name].rank(method="first") if params.get("method") == "equidepth" and params.get("ties") == "split" else df[name]
+            values = pd.qcut(source, count, duplicates="drop") if params.get("method") == "equidepth" else pd.cut(df[name], count)
             df[name] = values.cat.codes if params.get("returnType", "integer") == "integer" else values.astype(str)
         return df, ["Binned numeric columns"]
     if step_id == "standardize-values":

@@ -90,6 +90,8 @@ export class SemanticModel {
       this.interp.forRows(tbl, base, (e, r) => {
         mask[r] = this.interp.bool(expr, e) ? 1 : 0;
       });
+      // A role set to lift the restriction when its filter is true for every row (a "*" rule) leaves the table alone, so the rows that belong to none of its rows stay too.
+      if (role.liftWhenAllRowsPass && table.n > 0 && mask.subarray(0, table.n).every((m) => m === 1)) continue;
       // The blank member passes only when the table is not restricted any other way; a role that filters a dimension hides orphan rows.
       mask[table.n] = 0;
       out = out.withSecurity(table.name, mask);

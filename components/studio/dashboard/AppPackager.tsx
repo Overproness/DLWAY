@@ -5,6 +5,7 @@ import { PackageOpen, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { ToolButton } from "./toolbar/ToolButton";
 import { getActiveProjectId } from "@/lib/project-store";
 import { kvRead, kvWrite } from "@/lib/governance/kv";
 import type { AppAudience } from "@/lib/export/appBundle";
@@ -38,9 +39,7 @@ export function AppPackager({ pages, roles, busy, onBuild }: AppPackagerProps) {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button size="sm" variant="outline" className="gap-1.5 shadow-lg bg-studio-panel" title="Package the dashboard as an app with a folder of pages for each audience">
-          <PackageOpen className="h-4 w-4" /> App
-        </Button>
+        <ToolButton icon={PackageOpen} label="App" hint="Package the dashboard as an app with a folder of pages for each audience" />
       </PopoverTrigger>
       <PopoverContent className="w-[26rem] max-h-[70vh] overflow-auto p-3" align="end">
         <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Audiences</div>

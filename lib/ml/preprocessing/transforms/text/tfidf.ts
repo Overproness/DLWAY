@@ -5,6 +5,8 @@ interface Params {
   column: string;
   maxFeatures: number;
   sublinearTf: boolean;
+  /** How sublinear scaling is written: "log1p" is log(1 + tf) (DLWAY's own, the default), "sklearn" is 1 + log(tf) as scikit-learn's sublinear_tf. */
+  sublinearForm?: "log1p" | "sklearn";
   minDocFreq: number;
   maxDocFreq: number;
   outputPrefix: string;
@@ -16,6 +18,7 @@ interface State {
   idf: number[];
   maxFeatures: number;
   sublinearTf: boolean;
+  sublinearForm?: "log1p" | "sklearn";
   outputPrefix: string;
   norm?: "none" | "l2";
 }
@@ -37,7 +40,8 @@ const tfidf: Transform<Params, State> = {
     properties: {
       column: { type: "columns", label: "Text column", required: true, columnRole: "input", acceptedColumnTypes: ["string"], minColumns: 1, maxColumns: 1 },
       maxFeatures: { type: "number", label: "Max vocabulary size", minimum: 1, default: 1000 },
-      sublinearTf: { type: "boolean", label: "Sublinear TF (log(1+tf))", default: true },
+      sublinearTf: { type: "boolean", label: "Sublinear TF (damp repeated words)", default: true },
+      sublinearForm: { type: "select", label: "Sublinear form", enum: ["log1p", "sklearn"], default: "log1p", options: [{ value: "log1p", label: "log(1 + tf)", hint: "DLWAY's own: a word seen once weighs 0.69" }, { value: "sklearn", label: "1 + log(tf)", hint: "scikit-learn's sublinear_tf: a word seen once weighs 1" }], visibleWhen: { field: "sublinearTf", in: [true] } },
       minDocFreq: { type: "number", label: "Min document frequency (fraction)", minimum: 0, maximum: 1, default: 0.0 },
       maxDocFreq: { type: "number", label: "Max document frequency (fraction)", minimum: 0, maximum: 1, default: 1.0 },
       norm: { type: "select", label: "Row length", enum: ["l2", "none"], default: "l2", options: [{ value: "l2", label: "Scale each row to length 1", hint: "As scikit-learn does, so long and short texts weigh the same" }, { value: "none", label: "As weighted" }] },
@@ -84,7 +88,7 @@ const tfidf: Transform<Params, State> = {
       idf.push(selected[i].idf);
     }
 
-    return { vocab, idf, maxFeatures, sublinearTf: params.sublinearTf ?? true, outputPrefix: params.outputPrefix ?? "tfidf", norm: params.norm ?? "none" };
+    return { vocab, idf, maxFeatures, sublinearTf: params.sublinearTf ?? true, sublinearForm: params.sublinearForm === "sklearn" ? "sklearn" : "log1p", outputPrefix: params.outputPrefix ?? "tfidf", norm: params.norm ?? "none" };
   },
 
   transform(df: DataFrame, params: Params, state: State): TransformResult {
@@ -92,6 +96,7 @@ const tfidf: Transform<Params, State> = {
     if (!col) return { df, diagnostics: [`Column "${params.column}" not found`] };
 
     const { vocab, idf, sublinearTf, outputPrefix } = state;
+    const scikitForm = state.sublinearForm === "sklearn";
     const vocabSize = idf.length;
     if (vocabSize === 0) return { df, diagnostics: ["TF-IDF: empty vocabulary"] };
 
@@ -111,7 +116,7 @@ const tfidf: Transform<Params, State> = {
         tfMap.set(idx, (tfMap.get(idx) ?? 0) + 1);
       }
       for (const [termIdx, tfRaw] of tfMap) {
-        const tf = sublinearTf ? Math.log(1 + tfRaw) : tfRaw;
+        const tf = sublinearTf ? (scikitForm ? 1 + Math.log(tfRaw) : Math.log(1 + tfRaw)) : tfRaw;
         termArrays[termIdx][rowIdx] = tf * idf[termIdx];
       }
     }

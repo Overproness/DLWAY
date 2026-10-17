@@ -84,8 +84,12 @@ function addMonths(ms: Ms, months: number): Ms {
 }
 
 const UNIT_ALIASES: Record<string, string> = { d: "day", days: "day", w: "week", weeks: "week", m: "month", months: "month", q: "quarter", quarters: "quarter", y: "year", years: "year", yy: "year", yyyy: "year", h: "hour", hours: "hour", n: "minute", minutes: "minute", minute: "minute", s: "second", seconds: "second" };
+// "calendar month", "calendar_months", "calendar-month" are one unit: months, quarters or years counted by the calendar boundaries crossed (31 Jan to 1 Feb is 1 month), as DAX, SQL and Tableau do.
+// "month" is the whole months that have passed (31 Jan to 1 Feb is 0), as Excel's DATEDIF does.
 const unitOf = (v: unknown, fallback = "day"): string => {
-  const u = text(v).trim().toLowerCase();
+  const u = text(v).trim().toLowerCase().replace(/[\s_]+/g, "-");
+  const boundary = /^calendar-(month|quarter|year)s?$/.exec(u);
+  if (boundary) return `calendar-${boundary[1]}`;
   return u === "" ? fallback : (UNIT_ALIASES[u] ?? u);
 };
 
@@ -127,6 +131,14 @@ function dateDiff(a: Ms, b: Ms, unit: string): number | null {
       return sign * Math.floor((to - from) / 86_400_000);
     case "week":
       return sign * Math.floor((to - from) / (7 * 86_400_000));
+    case "calendar-month":
+    case "calendar-quarter":
+    case "calendar-year": {
+      const f = fields(from);
+      const t = fields(to);
+      const months = (t.y - f.y) * 12 + (t.mo - f.mo);
+      return sign * (unit === "calendar-month" ? months : unit === "calendar-quarter" ? t.y * 4 + Math.floor((t.mo - 1) / 3) - (f.y * 4 + Math.floor((f.mo - 1) / 3)) : t.y - f.y);
+    }
     case "month":
     case "quarter":
     case "year": {

@@ -284,6 +284,11 @@ function FilterChip({
                 ))}
               </select>
             )}
+            <select className={select} aria-label="Rows tied at the cut-off" value={condition.topNTies ?? "data"} onChange={(e) => set({ topNTies: e.target.value === "name" || e.target.value === "all" ? e.target.value : undefined })}>
+              <option value="data">Tied rows: keep the order of the data</option>
+              <option value="name">Tied rows: order by name</option>
+              <option value="all">Tied rows: keep them all (may show more than N)</option>
+            </select>
             <label className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
               <input type="checkbox" checked={!!condition.topNFirst} onChange={(e) => set({ topNFirst: e.target.checked })} />
               Rank before the other filters narrow the data

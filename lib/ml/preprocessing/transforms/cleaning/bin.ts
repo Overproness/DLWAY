@@ -23,6 +23,8 @@ interface Params {
   columns?: string[];
   labels?: string[];
   returnType: "integer" | "label";
+  /** Equal-count bins only. "together" (the default) keeps equal values in one bin, so the bins can differ in size; "split" deals the rows out by rank so every bin holds the same number, and equal values may land in different bins. */
+  ties?: "together" | "split";
   /** How a label reads. Missing (a recipe saved before this existed) is "numbered": bin_0, bin_1, ... */
   labelStyle?: LabelStyle;
   /** "new" writes the bins to a new column and keeps the original; missing or "replace" overwrites the column, as before. */
@@ -74,6 +76,20 @@ export function equalCountEdges(at: (index: number) => number, count: number, bi
   return edges;
 }
 
+/** Equal-count bins that split ties: each non-empty value gets the bin of its place in the sorted order (equal values in the order the rows came), so every bin holds the same number of rows give or take one. */
+export function equalCountRankBins(values: readonly (number | null)[], bins: number): (number | null)[] {
+  const order: number[] = [];
+  values.forEach((v, i) => {
+    if (v !== null) order.push(i);
+  });
+  order.sort((a, b) => (values[a] as number) - (values[b] as number) || a - b);
+  const out: (number | null)[] = values.map(() => null);
+  order.forEach((row, rank) => {
+    out[row] = Math.min(bins - 1, Math.floor((rank * bins) / order.length));
+  });
+  return out;
+}
+
 /** The edges a value is looked up in: the first and last stand for everything below and above. */
 export const openEdges = (real: number[]): number[] => [-Infinity, ...real.slice(1, -1), Infinity];
 
@@ -123,6 +139,15 @@ const bin: Transform<Params, State> = {
         options: [{ value: "mdlp", label: "MDLP (entropy)", hint: "Split where the information gain is largest; stop when it no longer pays for itself" }, { value: "chimerge", label: "Chi-merge", hint: "Merge neighbouring values with alike class mixes until they differ significantly" }, { value: "caim", label: "CAIM", hint: "Add the cut that most improves how well the bins predict the class" }],
         default: "mdlp",
         visibleWhen: { field: "method", in: ["supervised"] },
+      },
+      ties: {
+        type: "select",
+        label: "Equal values",
+        enum: ["together", "split"],
+        options: [{ value: "together", label: "Keep together", hint: "The same value always lands in the same bin, so the bins can be uneven (the default)" }, { value: "split", label: "Split across bins", hint: "Rows are dealt out by their place in the order so every bin holds the same number, even if equal values end up in different bins" }],
+        default: "together",
+        visibleWhen: { field: "method", in: ["equidepth"] },
+        advanced: true,
       },
       maxBins: { type: "number", label: "Most bins for a column", minimum: 2, maximum: 100, default: 10, visibleWhen: { field: "method", in: ["supervised"] } },
       columns: { type: "multiselect", label: "Columns to bin", description: "Numbers written as text (\"1,200\") are binned too. With none picked, every number column is.", default: [], columnRole: "input", acceptedColumnTypes: ["float64", "int64", "string"] },
@@ -226,7 +251,10 @@ const bin: Transform<Params, State> = {
   transform(df: DataFrame, params: Params, state: State): TransformResult {
     const asLabel = state.returnType === "label";
     const customLabels = !!params.labels?.length && params.labels.length === state.binCount;
-    const binOne = (name: string, cell: unknown): string | number | null => {
+    const splitTies = params.method === "equidepth" && params.ties === "split";
+    const dealt = new Map<string, (number | null)[]>();
+    if (splitTies) for (const col of df.columns) if (state.edges[col.name]) dealt.set(col.name, equalCountRankBins(col.values.map((v) => toPlainNumber(v)), state.binCount));
+    const binOne = (name: string, cell: unknown, row: number): string | number | null => {
       const v = toPlainNumber(cell);
       if (v === null) return null;
       const sizing = state.sized[name];
@@ -236,7 +264,7 @@ const bin: Transform<Params, State> = {
         return binLabelFor(v, sizing.size, sizing.start, style);
       }
       const edges = state.edges[name];
-      const idx = binarySearchBin(edges, v);
+      const idx = dealt.get(name)?.[row] ?? binarySearchBin(edges, v);
       if (!asLabel) return idx;
       if (customLabels || state.labelStyle === "numbered") return state.labels[idx] ?? `bin_${idx}`;
       const real = state.realEdges[name];
@@ -248,7 +276,7 @@ const bin: Transform<Params, State> = {
     const created: { name: string; type: typeof outType; values: (string | number | null)[] }[] = [];
     const columns = df.columns.map(col => {
       if (!names.has(col.name)) return col;
-      const values = col.values.map(v => binOne(col.name, v));
+      const values = col.values.map((v, row) => binOne(col.name, v, row));
       if (state.outputMode === "new") {
         created.push({ name: binnedName(col.name), type: outType, values });
         return col;

@@ -26,6 +26,7 @@ interface Params {
   columns?: string[];
   labels?: string[];
   returnType?: "integer" | "label";
+  ties?: "together" | "split";
   labelStyle?: "numbered" | BinLabelStyle;
   outputMode?: "replace" | "new";
 }
@@ -80,6 +81,8 @@ export async function foldBin(step: PipelineStep, fromSql: string, engine: Engin
   const labelStyle = params.labelStyle ?? "numbered";
   const outputMode = params.outputMode ?? "replace";
   if (method === "size" ? !(Number(params.binSize) > 0) : !(Number(params.bins) >= 2)) return null;
+  // Splitting equal values across bins deals the rows out in the order they came, which the database does not promise: the tool does it in memory.
+  if (method === "equidepth" && params.ties === "split") return null;
 
   const described = await engine.query(`DESCRIBE ${fromSql}`);
   const types = new Map<string, string>(described.rows.map((row) => [String(row[0]), String(row[1])]));

@@ -221,6 +221,11 @@ describe("the engine's new functions", () => {
 
   it("does text", () => {
     expect(run('TRIM("  hi ")')).toBe("hi");
+    // the default also makes a run of inner spaces one (Excel); "ends" takes only the ends (SQL, pandas)
+    expect(run('TRIM("  a   b ")')).toBe("a b");
+    expect(run('TRIM("  a   b ", "all")')).toBe("a b");
+    expect(run('TRIM("  a   b ", "ends")')).toBe("a   b");
+    expect(run('TRIM("  a   b ", "bogus")')).toBeNull();
     expect(run('LEFT("PAK-12", 3)')).toBe("PAK");
     expect(run('RIGHT("PAK-12", 2)')).toBe("12");
     expect(run('SUBSTRING("PAK-12", 5, 2)')).toBe("12");

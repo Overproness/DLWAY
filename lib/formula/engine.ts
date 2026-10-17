@@ -768,8 +768,14 @@ const FUNCTIONS: Record<string, (args: unknown[]) => unknown> = {
   LEN: (a) => characters(toText(a[0])).length,
   UPPER: (a) => toText(a[0]).toUpperCase(),
   LOWER: (a) => toText(a[0]).toLowerCase(),
-  // Like Excel's and DAX's TRIM: the spaces at both ends go, and a run of spaces inside becomes one.
-  TRIM: (a) => toText(a[0]).trim().replace(/ {2,}/g, " "),
+  // Like Excel's and DAX's TRIM: the spaces at both ends go, and a run of spaces inside becomes one. TRIM(text, "ends") takes only the ends, as SQL's and pandas' trim do;
+  // TRIM(text, "all") is the default. Any other word gives an empty cell.
+  TRIM: (a) => {
+    const mode = a.length > 1 && a[1] !== null && a[1] !== undefined ? toText(a[1]).trim().toLowerCase() : "all";
+    const trimmed = toText(a[0]).trim();
+    if (mode === "all" || mode === "") return trimmed.replace(/ {2,}/g, " ");
+    return mode === "ends" ? trimmed : null;
+  },
   LEFT: (a) => characters(toText(a[0]))
     .slice(0, Math.max(0, toNumber(a[1]) ?? 0))
     .join(""),

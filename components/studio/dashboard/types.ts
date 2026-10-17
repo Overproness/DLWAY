@@ -471,6 +471,9 @@ export interface FilterCondition {
   topNFirst?: boolean;
   /** top_n: the rows left out of the top N are added up into one more row of this name, so the total is kept ("Others"). */
   topNOther?: string;
+  /** top_n: what happens to rows that tie on the value at the cut-off. "data" (the default) keeps the order of the data, so the first of the tied rows make it; "name" puts tied rows in name order
+   *  first; "all" keeps every row that ties with the last one that fits, so there can be more than N (as DAX's TOPN does). */
+  topNTies?: "data" | "name" | "all";
   /** A context filter: it runs before a Top N that ranks first. */
   context?: boolean;
   /** between and date_range: the lower bound is numValue and the upper this (for a date range, as day numbers). */

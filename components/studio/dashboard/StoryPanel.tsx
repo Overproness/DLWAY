@@ -8,6 +8,7 @@ import { BookOpen, ChevronDown, ChevronUp, Play, Plus, Presentation, Square, X }
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { ToolButton } from "./toolbar/ToolButton";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import type { DashboardBookmark, DashboardStory } from "./types";
 
@@ -133,9 +134,7 @@ export function StoryPanel({ stories, bookmarks, onAdd, onUpdate, onDelete, onUp
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button size="sm" variant="outline" className="gap-1.5 shadow-lg bg-studio-panel">
-          <BookOpen className="h-4 w-4" /> Stories
-        </Button>
+        <ToolButton icon={BookOpen} label="Stories" hint="Tell the dashboard as a sequence of bookmarks with captions" />
       </PopoverTrigger>
       <PopoverContent className="w-80 p-3 space-y-3" align="end">
         <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Stories</div>

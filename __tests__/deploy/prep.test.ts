@@ -194,6 +194,13 @@ describe("a prep program makes the numbers the fitted pipeline makes", () => {
       features: names,
       rows: [{ notes: "Great product, great price!" }, { notes: "slow slow slow delivery" }, { notes: "" }, { notes: "nothing in the vocabulary" }, { notes: null as unknown as Cell }],
     });
+    const scikitForm = { column: "notes", maxFeatures: 8, sublinearTf: true, sublinearForm: "sklearn", minDocFreq: 0, maxDocFreq: 1, outputPrefix: "tf", norm: "l2" };
+    await holds({
+      name: "tf-idf, scikit-learn's 1 + log(tf)",
+      steps: [step("tfidf-vectorize", scikitForm)],
+      features: (await PipelineRunner.fitTransform(pipelineOf([step("tfidf-vectorize", scikitForm)]), train)).df.columns.map((c) => c.name).filter((n) => n.startsWith("tf_")),
+      rows: [{ notes: "great great great price" }, { notes: "slow delivery" }],
+    });
     await holds({
       name: "tf-idf, not scaled, not sublinear",
       steps: [step("tfidf-vectorize", { column: "notes", maxFeatures: 5, sublinearTf: false, minDocFreq: 0, maxDocFreq: 1, outputPrefix: "w", norm: "none" })],

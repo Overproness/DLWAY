@@ -105,3 +105,27 @@ describe("bin on numbers written as text", () => {
     expect(result.df.columns.find((c) => c.name === "v (bins)")!.values).toEqual([0, 2, 1]); // the first bin starts at -10: -7 is in it, 3 is 13 above it, -0.5 is 9.5 above
   });
 });
+
+describe("equal-count bins and equal values", () => {
+  const t = requireTransform("bin");
+  const df = () => dfFromRecords([{ x: 1 }, { x: 1 }, { x: 1 }, { x: 2 }, { x: 2 }, { x: 3 }, { x: null }]);
+  const binsOf = (params: Record<string, unknown>) => {
+    const { result } = t.fitTransform(df(), { columns: ["x"], method: "equidepth", bins: 3, returnType: "integer", ...params });
+    return result.df.columns.find((c) => c.name === "x")!.values;
+  };
+
+  it("keeps equal values in one bin by default, so the bins can be uneven (here one is empty)", () => {
+    expect(binsOf({})).toEqual([0, 0, 0, 2, 2, 2, null]);
+    expect(binsOf({ ties: "together" })).toEqual(binsOf({}));
+  });
+
+  it("splits equal values across bins when asked, so each bin holds the same number", () => {
+    expect(binsOf({ ties: "split" })).toEqual([0, 0, 1, 1, 2, 2, null]);
+  });
+
+  it("gives every bin its share even when all the values are equal", () => {
+    const flat = dfFromRecords([{ x: 5 }, { x: 5 }, { x: 5 }, { x: 5 }]);
+    const { result } = t.fitTransform(flat, { columns: ["x"], method: "equidepth", bins: 2, returnType: "integer", ties: "split" });
+    expect(result.df.columns[0].values).toEqual([0, 0, 1, 1]);
+  });
+});

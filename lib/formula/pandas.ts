@@ -25,7 +25,7 @@ const ARITY: Record<string, [number, number]> = {
   ABS: [1, 1], SIGN: [1, 1], FLOOR: [1, 1], INT: [1, 1], CEIL: [1, 1], SQRT: [1, 1], PI: [0, 0],
   ROUND: [1, 2], ROUNDUP: [1, 2], ROUNDDOWN: [1, 2], TRUNC: [1, 2], MROUND: [2, 2], POWER: [2, 2], MOD: [2, 2], QUOTIENT: [2, 2], ADD: [2, 2], SUBTRACT: [2, 2], MULTIPLY: [2, 2],
   EXP: [1, 1], LN: [1, 1], LOG10: [1, 1], LOG2: [1, 1], LOG: [1, 2], SIN: [1, 1], COS: [1, 1], TAN: [1, 1], DIVIDE: [2, 3], CLAMP: [3, 3], MIN: [1, 99], MAX: [1, 99], BIN: [2, 5],
-  LEN: [1, 1], UPPER: [1, 1], LOWER: [1, 1], TRIM: [1, 1], LEFT: [2, 2], RIGHT: [2, 2], SUBSTRING: [2, 3], REPLACE: [3, 3], CONCAT: [0, 99],
+  LEN: [1, 1], UPPER: [1, 1], LOWER: [1, 1], TRIM: [1, 2], LEFT: [2, 2], RIGHT: [2, 2], SUBSTRING: [2, 3], REPLACE: [3, 3], CONCAT: [0, 99],
   CONTAINS: [2, 2], STARTSWITH: [2, 2], ENDSWITH: [2, 2],
   PROPER: [1, 1], CLEAN: [1, 1], TEXT: [1, 2], VALUE: [1, 1], FIND: [2, 3], SEARCH: [2, 3], TEXTBEFORE: [2, 3], TEXTAFTER: [2, 3], TEXTBETWEEN: [3, 3], SPLIT: [2, 3], TEXTJOIN: [2, 99],
   REPT: [2, 2], PADLEFT: [2, 3], PADRIGHT: [2, 3], EXACT: [2, 2],

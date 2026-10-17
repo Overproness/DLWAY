@@ -3,6 +3,7 @@
 
 import type { ColumnProfile } from "../eda";
 import type { FilterCondition } from "../../ml/preprocessing/types";
+import { stdevOf, type StdevBasis } from "./stdev";
 
 export type ProfileCell = string | number | null;
 
@@ -10,8 +11,14 @@ export const PROFILE_TABLE_COLUMNS = ["column", "kind", "rows", "missing", "miss
 
 const round = (n: number | null | undefined, digits = 4): number | null => (n === null || n === undefined || !Number.isFinite(n) ? null : Math.round(n * 10 ** digits) / 10 ** digits);
 
+export interface ProfileTableOptions {
+  /** Which standard deviation the "std dev" column holds (population unless asked); the heading says when it is the sample one. */
+  stdev?: StdevBasis;
+}
+
 /** One row for each column, in PROFILE_TABLE_COLUMNS order. */
-export function profileAsTable(profiles: readonly ColumnProfile[]): { headers: string[]; rows: ProfileCell[][] } {
+export function profileAsTable(profiles: readonly ColumnProfile[], options: ProfileTableOptions = {}): { headers: string[]; rows: ProfileCell[][] } {
+  const basis = options.stdev ?? "population";
   const rows = profiles.map((p): ProfileCell[] => [
     p.header,
     p.kind,
@@ -23,12 +30,12 @@ export function profileAsTable(profiles: readonly ColumnProfile[]): { headers: s
     round(p.numeric?.max),
     round(p.numeric?.mean),
     round(p.numeric?.median),
-    round(p.numeric?.std),
+    p.numeric ? round(stdevOf(p.numeric, basis)) : null,
     round(p.numeric?.skewness),
     round(p.numeric?.kurtosis),
     p.categorical?.topValues[0] ? `${p.categorical.topValues[0].value} (${p.categorical.topValues[0].count})` : null,
   ]);
-  return { headers: [...PROFILE_TABLE_COLUMNS], rows };
+  return { headers: PROFILE_TABLE_COLUMNS.map((h) => (basis === "sample" && h === "std dev" ? "std dev (sample)" : h)), rows };
 }
 
 const csvCell = (v: ProfileCell): string => {
@@ -37,17 +44,17 @@ const csvCell = (v: ProfileCell): string => {
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
-export function profileToCsv(profiles: readonly ColumnProfile[]): string {
-  const { headers, rows } = profileAsTable(profiles);
+export function profileToCsv(profiles: readonly ColumnProfile[], options: ProfileTableOptions = {}): string {
+  const { headers, rows } = profileAsTable(profiles, options);
   return [headers, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
 }
 
 const esc = (s: unknown): string => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** A page that stands on its own (no scripts, no outside files): the table, a bar for how full each column is, the histogram of each number column. Print it to PDF from any browser. */
-export function profileToHtml(profiles: readonly ColumnProfile[], options: { title?: string; generated?: Date } = {}): string {
+export function profileToHtml(profiles: readonly ColumnProfile[], options: { title?: string; generated?: Date } & ProfileTableOptions = {}): string {
   const title = options.title ?? "Data profile";
-  const { headers, rows } = profileAsTable(profiles);
+  const { headers, rows } = profileAsTable(profiles, options);
   const generated = (options.generated ?? new Date()).toISOString().slice(0, 16).replace("T", " ");
   const bar = (share: number) => `<div class="bar"><span style="width:${Math.round(share * 100)}%"></span></div>`;
   const head = headers.map((h) => `<th>${esc(h)}</th>`).join("") + "<th>filled</th>";

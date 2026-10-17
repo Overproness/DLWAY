@@ -8,6 +8,8 @@ type MismatchStrategy = "fill_null" | "error" | "coerce_type";
 interface Params {
   columnAlignment: ColumnAlignment;
   schemaMismatchStrategy: MismatchStrategy;
+  /** Columns that hold different kinds of value in different tables (numbers in one, words in another). "text" (the default) keeps every value and makes the column text; "stop" blocks the union and says which columns. Whole and decimal numbers together are not a mix. */
+  mixedTypes?: "text" | "stop";
   /** Per secondary-input-index (1-based; input 0 is the primary/left branch) manual column
    *  mapping: source column name -> target output column name, or null to leave it unmapped
    *  (excluded from that input's contribution — any target column it might otherwise have
@@ -36,6 +38,9 @@ function coerceValue(v: CellValue, targetType: ColumnType): CellValue {
   return String(v);
 }
 
+/** Two column types that cannot be told apart in one column without turning it into text (whole and decimal numbers can). */
+const mixes = (a: ColumnType, b: ColumnType): boolean => a !== b && widenType(a, b) === "string";
+
 /** Applies this input's manual column mapping (if any): renames mapped columns, drops columns
  *  explicitly mapped to null. Columns with no entry pass through unchanged (still eligible for
  *  by-name auto-matching against other inputs). */
@@ -56,9 +61,21 @@ function unionCore(inputs: DataFrame[], state: State): TransformResult {
   const diagnostics: string[] = [];
   const frames = inputs.map((frame, i) => applyColumnMapping(frame, state.columnMappings[i]));
   const [primary] = frames;
+  const refuseMix = state.mixedTypes === "stop";
+  const blocked = (conflicts: string[]): TransformResult => ({ df: primary, diagnostics: [`Union blocked, mixed types (${conflicts.join("; ")})`], assertionPassed: false });
 
   if (state.columnAlignment === "by_position") {
     const width = primary.columns.length;
+    if (refuseMix) {
+      const conflicts: string[] = [];
+      for (let fi = 1; fi < frames.length; fi++) {
+        for (let c = 0; c < Math.min(width, frames[fi].columns.length); c++) {
+          const [a, b] = [primary.columns[c], frames[fi].columns[c]];
+          if (mixes(a.type, b.type)) conflicts.push(`column ${c + 1} is ${a.type} in input 0 and ${b.type} in input ${fi}`);
+        }
+      }
+      if (conflicts.length) return blocked(conflicts);
+    }
     const outColumns: Column[] = primary.columns.map((c) => ({ name: c.name, type: c.type, values: [...c.values] }));
     for (let fi = 1; fi < frames.length; fi++) {
       const frame = frames[fi];
@@ -85,17 +102,20 @@ function unionCore(inputs: DataFrame[], state: State): TransformResult {
   const allNames: string[] = [];
   const seen = new Set<string>();
   const typeByName = new Map<string, ColumnType>();
-  for (const frame of frames) {
+  const mixed: string[] = [];
+  frames.forEach((frame, fi) => {
     for (const col of frame.columns) {
       if (!seen.has(col.name)) {
         seen.add(col.name);
         allNames.push(col.name);
         typeByName.set(col.name, col.type);
       } else {
+        if (mixes(typeByName.get(col.name)!, col.type)) mixed.push(`${col.name} is ${typeByName.get(col.name)} before input ${fi} and ${col.type} in it`);
         typeByName.set(col.name, widenType(typeByName.get(col.name)!, col.type));
       }
     }
-  }
+  });
+  if (refuseMix && mixed.length) return blocked(mixed);
 
   if (state.schemaMismatchStrategy === "error") {
     const gaps = frames
@@ -154,6 +174,14 @@ const union: Transform<Params, State> = {
           { value: "coerce_type", label: "Convert to the first table's types" },
         ],
       },
+      mixedTypes: {
+        type: "select", label: "A column that holds numbers in one table and words in another", default: "text",
+        enum: ["text", "stop"],
+        options: [
+          { value: "text", label: "Keep every value and make the column text", hint: "The default" },
+          { value: "stop", label: "Stop and say which columns", hint: "Whole and decimal numbers together are not a mix" },
+        ],
+      },
       // Edited via the bespoke Union node panel's per-input mapping table (a nested record
       // keyed by input index — doesn't map onto any existing generic field type).
       columnMappings: { type: "string", label: "Column mappings (JSON)", default: "{}" },
@@ -184,6 +212,7 @@ const union: Transform<Params, State> = {
     return {
       columnAlignment: params.columnAlignment ?? "by_name",
       schemaMismatchStrategy: params.schemaMismatchStrategy ?? "fill_null",
+      mixedTypes: params.mixedTypes === "stop" ? "stop" : "text",
       columnMappings: unionColumnMappings(params.columnMappings),
       sourceColumnName: params.sourceColumnName ?? "",
       sourceLabels: params.sourceLabels ?? "",

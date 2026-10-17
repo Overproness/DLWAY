@@ -1,6 +1,7 @@
 import { memo } from "react";
 import { Card } from "@/components/ui/card";
 import type { EditorSettings } from "@/components/studio/StudioShell";
+import { StdevBasisToggle } from "@/components/studio/datahub/StdevBasisToggle";
 
 const MODES: { value: EditorSettings["edaMode"]; label: string; desc: string }[] = [
   { value: "off", label: "Off", desc: "Just the raw table, no analysis." },
@@ -44,6 +45,13 @@ export const DataAnalysisCard = memo(function DataAnalysisCard({ settings, onSet
             </div>
           </button>
         ))}
+      </div>
+      <div className="mt-5 border-t border-border pt-4">
+        <StdevBasisToggle />
+        <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
+          Which standard deviation a column&rsquo;s profile shows. Population divides by n (the rows are all the data; the default). Sample divides by n &minus; 1 (the rows stand for something larger), as
+          Excel&rsquo;s STDEV.S and pandas do. It changes only the figure shown and exported; the outlier checks keep using the population figure.
+        </p>
       </div>
     </Card>
   );

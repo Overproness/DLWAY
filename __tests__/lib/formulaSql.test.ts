@@ -28,6 +28,18 @@ const reason = (formula: string, rowOrder: string | null = "_rn") => {
   return result.reason;
 };
 
+describe("TRIM modes", () => {
+  it("translates the default and the ends-only mode, and declines a mode it does not know", () => {
+    const inner = ok("TRIM([name])").sql;
+    const ends = ok('TRIM([name], "ends")').sql;
+    expect(ok('TRIM([name], "all")').sql).toBe(inner);
+    expect(inner).toContain("{2,}");
+    expect(ends).not.toContain("{2,}");
+    expect(reason('TRIM([name], "bogus")')).toMatch(/TRIM mode/);
+    expect(reason("TRIM([name], [city])")).toMatch(/not written in the formula/);
+  });
+});
+
 describe("column types", () => {
   it("reads DuckDB type names", () => {
     expect(columnFromDuckType("INTEGER")).toEqual({ kind: "integer" });

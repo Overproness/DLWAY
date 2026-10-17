@@ -2,7 +2,7 @@
 // Dashboard templates: pick one and a new page is built from it with the fields of the dataset in use.
 import { useState } from "react";
 import { LayoutTemplate } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { ToolButton } from "./toolbar/ToolButton";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DASHBOARD_TEMPLATES } from "./templates";
 
@@ -18,9 +18,7 @@ export function TemplatesPanel({ ready, datasetName, onUse }: TemplatesPanelProp
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button size="sm" variant="outline" className="gap-1.5 shadow-lg bg-studio-panel">
-          <LayoutTemplate className="h-4 w-4" /> Templates
-        </Button>
+        <ToolButton icon={LayoutTemplate} label="Templates" hint="Start a new page from a template" showLabel />
       </PopoverTrigger>
       <PopoverContent className="w-72 space-y-2 p-3" align="end">
         <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Start from a template</div>

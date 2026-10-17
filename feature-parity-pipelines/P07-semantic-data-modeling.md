@@ -67,7 +67,7 @@ Define every measure in a dedicated measure table, with folder, description, for
 | P07.S065 | `[Refunds]` / `[Net Sales]` | `SUM(Returns[refund_amount])` / `[Sales (excl. cancelled)] - [Refunds]` | 2320 / 3795 (GOLD-21) |
 | P07.S066 | `[Orders]` / `[Customers]` / `[AOV]` | `COUNTROWS(Orders)` / `DISTINCTCOUNT(Orders[cust_id])` / `DIVIDE([Sales],[Orders])` | 12 / 7 / 526.25 |
 | P07.S067 | `[Return Rate]` | `DIVIDE(COUNTROWS(Returns), [Orders excl. cancelled])` | 18.18% |
-| P07.S068 | `[% of Grand Total]` | `DIVIDE([Sales], CALCULATE([Sales], ALL(Orders)))` | East = 61.76% |
+| P07.S068 | `[% of Grand Total]` | `DIVIDE([Sales], CALCULATE([Sales], ALL(Customer)))` (the region filter sits on Customer, so `ALL(Orders)` would not lift it) | East = 61.76% |
 | P07.S069 | `[% of Parent]` (hierarchy-aware with ISINSCOPE) | | Laptop Pro 14 in Technology = 4630/4930 = 93.91% |
 | P07.S070 | `[Target]` / `[Attainment]` | from unpivoted targets via region & quarter | East Q1: 3530/3000 = 117.67% (GOLD-06) |
 | P07.S071 | `[Avg Ship Days]` | `AVERAGE(Orders[ship_days])` (blank-aware) | 2.4545 (11 non-null) |
