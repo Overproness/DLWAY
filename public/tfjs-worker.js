@@ -476,7 +476,7 @@ const dlway = {
 
   /** Saves a fully-trained model to <project>/models/<name>.json, and/or hands it back to the main
    *  thread when the run asked for artifacts. No-ops with a warning if neither applies. `meta` may
-   *  carry { featureNames, classNames, inputShape, heads, encoder } for the artifact. */
+   *  carry { featureNames, classNames, inputShape, heads, encoder, tokenizer, prepFlow } for the artifact (prepFlow: the fitted preprocessing the model was trained behind, so that Deployment can ask for the raw values). */
   async saveModel(model, name, modality, meta) {
     if (!modelsDirHandle && !captureModelArtifacts) {
       self.console.warn(`dlway.saveModel("${name}") skipped, no project folder open. Open a folder to persist trained models.`);
@@ -493,6 +493,8 @@ const dlway = {
         heads: extra.heads,
         inputShape: extra.inputShape,
         encoder: extra.encoder,
+        tokenizer: extra.tokenizer,
+        prepFlow: extra.prepFlow,
       });
       if (captureModelArtifacts) {
         self.postMessage({ type: "model-artifact", id: activeRunId, name, artifact });

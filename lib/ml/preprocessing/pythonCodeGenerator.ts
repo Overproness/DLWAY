@@ -309,6 +309,8 @@ def _dh_aggregate(fn, arg=None):
         "harmonic_mean": lambda v: float(len(numbers(v)) / (1 / numbers(v)).sum()) if len(numbers(v)) and (numbers(v) > 0).all() else None,
         "concat": lambda v: separator.join(v.dropna().astype(str)) if v.notna().any() else None,
         "concat_distinct": lambda v: separator.join(dict.fromkeys(v.dropna().astype(str))) if v.notna().any() else None,
+        "list": lambda v: json.dumps([x.item() if hasattr(x, "item") else x for x in v.dropna().tolist()]) if v.notna().any() else None,
+        "list_distinct": lambda v: json.dumps(list(dict.fromkeys(x.item() if hasattr(x, "item") else x for x in v.dropna().tolist()))) if v.notna().any() else None,
     }
     return custom.get(fn, fn)
 

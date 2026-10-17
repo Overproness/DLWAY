@@ -16,9 +16,11 @@ export interface PipelineSettings {
   retryDelaySeconds: number;
   /** What a NEW timed schedule does about a run it missed while the project was closed: run it once, or skip it. */
   catchUp: "once" | "skip";
+  /** How many steps of one run may go at the same time when their branches do not depend on each other (1 is one after another). */
+  parallelSteps: number;
 }
 
-export const DEFAULT_PIPELINE_SETTINGS: PipelineSettings = { runsKeptPerPipeline: 50, cleanUpKeepsRuns: 10, retryAttempts: 3, retryDelaySeconds: 2, catchUp: "once" };
+export const DEFAULT_PIPELINE_SETTINGS: PipelineSettings = { runsKeptPerPipeline: 50, cleanUpKeepsRuns: 10, retryAttempts: 3, retryDelaySeconds: 2, catchUp: "once", parallelSteps: 1 };
 
 /** The range each number may take: [min, max]. */
 export const PIPELINE_SETTING_LIMITS = {
@@ -26,6 +28,7 @@ export const PIPELINE_SETTING_LIMITS = {
   cleanUpKeepsRuns: [1, 100],
   retryAttempts: [1, 5],
   retryDelaySeconds: [1, 60],
+  parallelSteps: [1, 3],
 } as const satisfies Record<string, readonly [number, number]>;
 
 function clampInt(value: unknown, [min, max]: readonly [number, number], fallback: number): number {
@@ -43,6 +46,7 @@ export function normalizePipelineSettings(raw: unknown): PipelineSettings {
     retryAttempts: clampInt(r.retryAttempts, PIPELINE_SETTING_LIMITS.retryAttempts, d.retryAttempts),
     retryDelaySeconds: clampInt(r.retryDelaySeconds, PIPELINE_SETTING_LIMITS.retryDelaySeconds, d.retryDelaySeconds),
     catchUp: r.catchUp === "skip" ? "skip" : "once",
+    parallelSteps: clampInt(r.parallelSteps, PIPELINE_SETTING_LIMITS.parallelSteps, d.parallelSteps),
   };
 }
 

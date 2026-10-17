@@ -1,35 +1,97 @@
 "use client";
 // The classical models of the open project, which Deployment does not list, and why. They are neither hidden nor refused silently: a package runs a TensorFlow.js network
-// or a Hugging Face model in the browser, and a classical model is a different kind of file.
+// or a Hugging Face model in the browser, and a classical model is a different kind of file. What a classical model can leave as is a file other tools read: PMML (KNIME, R, JPMML,
+// SAS, Spark) and ONNX (onnxruntime) for the models that can be written in them, and a PMML or ONNX file made elsewhere can be brought in as a model of the project.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { subscribeProject } from "@/lib/project-store";
-import { classicalDeploymentRefusal, listClassicalModelAssets } from "@/lib/ml/classical/register";
+import { downloadBlob } from "@/lib/download";
+import { classicalDeploymentRefusal, listClassicalModelAssets, loadClassicalModelOfAsset, registerClassicalModel } from "@/lib/ml/classical/register";
+import { fromOnnx, onnxRefusal, toOnnx } from "@/lib/ml/classical/onnx";
+import { fromPmml, pmmlRefusal, toPmml } from "@/lib/ml/classical/pmml";
+
+const safeName = (name: string): string => name.replace(/[^\w.-]+/g, "_").replace(/^_+|_+$/g, "") || "model";
 
 export function ClassicalModelsNote({ projectId }: { projectId: string | null }) {
   const [tick, setTick] = useState(0);
+  const [message, setMessage] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
   useEffect(() => subscribeProject(() => setTick((t) => t + 1)), []);
   const models = useMemo(() => {
     void tick;
     return projectId ? listClassicalModelAssets(projectId) : [];
   }, [projectId, tick]);
-  if (models.length === 0) return null;
+
+  const save = async (assetId: string, name: string, format: "pmml" | "onnx"): Promise<void> => {
+    if (!projectId) return;
+    setMessage(null);
+    const file = await loadClassicalModelOfAsset(projectId, assetId);
+    if (!file) {
+      setMessage(`"${name}" has no stored copy to write. Train it again.`);
+      return;
+    }
+    try {
+      if (format === "pmml") downloadBlob(new Blob([toPmml(file)], { type: "application/xml" }), `${safeName(name)}.pmml`);
+      else downloadBlob(new Blob([toOnnx(file) as BlobPart], { type: "application/octet-stream" }), `${safeName(name)}.onnx`);
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const bringIn = async (file: File): Promise<void> => {
+    if (!projectId) return;
+    setMessage(null);
+    try {
+      const name = file.name.replace(/\.[^.]+$/, "");
+      const model = /\.onnx$/i.test(file.name) ? fromOnnx(new Uint8Array(await file.arrayBuffer()), { name }) : await fromPmml(await file.text(), { name });
+      const registered = await registerClassicalModel(projectId, model, { metadata: { importedFrom: file.name } });
+      setMessage(registered ? `Added "${name}" as a ${model.algorithm.replace(/_/g, " ")} model. It can be explained and scored; its target column is "${model.targetColumn}".` : "The model could not be added to the project.");
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  if (models.length === 0 && !projectId) return null;
   return (
     <div className="rounded-md border border-dashed border-studio-border p-3 text-xs text-muted-foreground" data-testid="classical-models-note">
-      <p className="font-medium text-foreground">
-        {models.length === 1 ? "1 classical model is not listed here" : `${models.length} classical models are not listed here`}
-      </p>
-      <p className="mt-1">{classicalDeploymentRefusal(models.length === 1 ? models[0].name : "A classical model", models.length === 1 ? models[0].metadata?.algorithm : undefined)}</p>
-      {models.length > 1 && (
-        <ul className="mt-1 list-disc pl-4">
-          {models.slice(0, 8).map((m) => (
-            <li key={m.id}>
-              {m.name} · {String(m.metadata?.algorithm ?? "classical").replace(/_/g, " ")}
-            </li>
-          ))}
-          {models.length > 8 && <li>and {models.length - 8} more</li>}
-        </ul>
+      {models.length > 0 && (
+        <>
+          <p className="font-medium text-foreground">{models.length === 1 ? "1 classical model is not listed here" : `${models.length} classical models are not listed here`}</p>
+          <p className="mt-1">{classicalDeploymentRefusal(models.length === 1 ? models[0].name : "A classical model", models.length === 1 ? models[0].metadata?.algorithm : undefined)}</p>
+          <ul className="mt-1 space-y-1">
+            {models.slice(0, 8).map((m) => {
+              const pending = loadedHint(m.metadata?.algorithm);
+              return (
+                <li key={m.id} className="flex flex-wrap items-center gap-2">
+                  <span>
+                    {m.name} · {String(m.metadata?.algorithm ?? "classical").replace(/_/g, " ")}
+                  </span>
+                  <button type="button" className="rounded border px-1.5 py-0.5 hover:bg-muted" onClick={() => void save(m.id, m.name, "pmml")} title={pending.pmml ?? "Save as a PMML file"} disabled={!!pending.pmml}>
+                    PMML
+                  </button>
+                  <button type="button" className="rounded border px-1.5 py-0.5 hover:bg-muted" onClick={() => void save(m.id, m.name, "onnx")} title={pending.onnx ?? "Save as an ONNX file"} disabled={!!pending.onnx}>
+                    ONNX
+                  </button>
+                </li>
+              );
+            })}
+            {models.length > 8 && <li>and {models.length - 8} more</li>}
+          </ul>
+        </>
       )}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <button type="button" className="rounded border px-1.5 py-0.5 hover:bg-muted" onClick={() => input.current?.click()}>
+          Bring in a PMML or ONNX model
+        </button>
+        <input ref={input} type="file" accept=".pmml,.xml,.onnx" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void bringIn(f); }} />
+      </div>
+      {message && <p className="mt-1 text-foreground">{message}</p>}
     </div>
   );
+}
+
+/** Whether a model of this algorithm can be written in each format, from its algorithm alone (the check of the model's columns happens when it is written). */
+function loadedHint(algorithm: unknown): { pmml?: string; onnx?: string } {
+  const probe = { algorithm, task: "classification", encoding: { mode: "numeric", headers: [] }, model: {} } as never;
+  return { pmml: pmmlRefusal(probe) ?? undefined, onnx: onnxRefusal(probe) ?? undefined };
 }

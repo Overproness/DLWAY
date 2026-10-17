@@ -2,6 +2,7 @@
 // against it; the filter context (dax/context.ts) says which rows of which table are visible.
 
 import { parseExpression } from "./dax/parser";
+import { groupAndBinColumns, groupAndBinProblems } from "./groupsAndBins";
 import type { Node } from "./dax/ast";
 import { DaxError, Tbl, norm, type TCol } from "./dax/value";
 import type { Interp } from "./dax/interp";
@@ -195,7 +196,8 @@ export class Model {
     for (const group of def.calculationGroups ?? []) this.addCalculationGroupTable(group.name, group.column ?? group.name, group.items.map((i) => i.name));
     for (const p of def.fieldParameters ?? []) this.addFieldParameterTable(p);
     this.pendingCalcTables = [...(def.calculatedTables ?? [])];
-    this.pendingColumns = [...(def.calculatedColumns ?? [])];
+    this.pendingColumns = [...(def.calculatedColumns ?? []), ...groupAndBinColumns(def)];
+    for (const problem of groupAndBinProblems(def)) this.diagnostics.push({ kind: "column", name: "groups and bins", message: problem });
     this.flushPendingColumns();
   }
 

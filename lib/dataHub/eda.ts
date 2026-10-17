@@ -3,6 +3,7 @@
 // table preview — no re-parsing, no worker round-trip.
 
 import type { DataHubCell } from "./types";
+import { sampleKurtosis, sampleSkewness } from "./profile/shape";
 
 export type ColumnKind = "numeric" | "categorical" | "boolean" | "empty";
 
@@ -12,6 +13,10 @@ export interface NumericSummary {
   mean: number;
   median: number;
   std: number;
+  /** How lopsided the values are (0 is symmetric, positive has a long tail of large values); null for fewer than 3 values or no spread. */
+  skewness?: number | null;
+  /** How heavy the tails are against a normal curve (0 is as heavy; positive is heavier); null for fewer than 4 values or no spread. */
+  kurtosis?: number | null;
   histogram: { bucket: string; count: number }[];
 }
 
@@ -121,6 +126,8 @@ export function profileColumn(
         mean,
         median: quantile(sorted, 0.5),
         std: Math.sqrt(variance),
+        skewness: sampleSkewness(sorted),
+        kurtosis: sampleKurtosis(sorted),
         histogram: buildHistogram(sorted),
       },
     };

@@ -2212,6 +2212,38 @@ export function CodeEditorView({
         }
         return;
       }
+      case "studio:writeDeployment": {
+        // A deployment's files go into the project folder under deploy/<name>/ (lib/deploy/publish/projectFolder.ts), so the person's own source
+        // control and CI pick them up. The folder is replaced as a whole: what it holds is exactly the release written. The weights are binary, which
+        // the text-only applyFileChanges path cannot carry, so the editor, the one owner of the folder handle, writes them itself.
+        const write = detail as { projectId?: string; folder?: string; files?: { path: string; blob: Blob }[]; acknowledge?: (error?: string, wrote?: string) => void } | undefined;
+        const folder = write?.folder?.replace(/[^a-zA-Z0-9._-]/g, "_");
+        if (!write?.acknowledge) return;
+        if (!write.projectId || write.projectId !== getActiveProjectId() || !folder || !write.files) return write.acknowledge("The request was not for the open project.");
+        if (!rootDirHandleRef.current) return write.acknowledge("No project folder is open. Open one in the Explorer to write the files into it.");
+        try {
+          const deployDir = await rootDirHandleRef.current.getDirectoryHandle("deploy", { create: true });
+          try {
+            await deployDir.removeEntry(folder, { recursive: true });
+          } catch {
+            // Nothing there yet.
+          }
+          const target = await deployDir.getDirectoryHandle(folder, { create: true });
+          for (const file of write.files) {
+            const parts = file.path.split("/");
+            if (parts.some((part) => !/^[A-Za-z0-9._-]+$/.test(part) || part === "." || part === "..")) throw new Error(`"${file.path}" is not a path this can write.`);
+            let dir = target;
+            for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part, { create: true });
+            const writable = await (await dir.getFileHandle(parts[parts.length - 1], { create: true })).createWritable();
+            await file.blob.stream().pipeTo(writable);
+          }
+          write.acknowledge(undefined, `deploy/${folder}`);
+        } catch (error) {
+          handleDiskAccessLost(error);
+          write.acknowledge(error instanceof Error ? error.message : "The files could not be written.");
+        }
+        return;
+      }
       case "studio:writeVisualization": {
         // Dashboard visualizations go to .dlway/visualizations/ the same way (lib/dashboard-store.ts).
         const write = detail as { projectId?: string; fileName?: string; content?: string } | undefined;
@@ -2332,6 +2364,7 @@ export function CodeEditorView({
       "studio:requestDiskHandles",
       "studio:writeProjectManifest",
       "studio:writeVisualization",
+      "studio:writeDeployment",
       "studio:writeDataset",
       "studio:deleteDataset",
       "studio:autoSave",

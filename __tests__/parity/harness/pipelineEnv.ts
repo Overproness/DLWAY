@@ -155,5 +155,5 @@ export async function globalmart(env: Env) {
 
 // Steps that read the dataset and clean it, then what a pipeline of the brief puts after them.
 export const sqlStep = (sql: string) => ({ operationId: "data.runSql", config: { projectId: PROJECT, sql, maxRows: 1000, output: { mode: "dedicated" } } });
-export const validateStep = (onViolation: "fail" | "warn", extraConstraints: Constraint[]) => ({ operationId: "data.validateDataset", config: { projectId: PROJECT, useDatasetConstraints: false, requiredColumns: ["order_id"], extraConstraints, onViolation } });
+export const validateStep = (onViolation: "fail" | "warn", extraConstraints: Constraint[], more: Record<string, unknown> = {}) => ({ operationId: "data.validateDataset", config: { projectId: PROJECT, useDatasetConstraints: false, requiredColumns: ["order_id"], extraConstraints, onViolation, ...more } });
 export const SALES_BY_SHIP_MODE = "SELECT ship_mode, ROUND(SUM(qty * unit_price * (1 - discount)), 2) AS sales, COUNT(*) AS lines FROM data GROUP BY ship_mode ORDER BY ship_mode";

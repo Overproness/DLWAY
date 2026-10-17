@@ -7,6 +7,7 @@ import { chiSquareRightTail } from "../../stats/distributions";
 import { isBlank, numbersIn, toNumber } from "../values";
 import { toMs } from "../textDate";
 import * as fin from "./financial";
+import { fitEts, detectSeasonality, type EtsFit } from "../../stats/forecast";
 import { finite, text } from "./shared";
 
 export type ColumnArg = { kind: "column"; name: string; cells: unknown[] } | { kind: "value"; value: unknown };
@@ -119,7 +120,238 @@ const twoColumns = (a: ColumnArg[]): [number[], number[]] | null => (isColumn(a[
 
 const simple = (f: (xs: number[]) => number): ColumnFunction => ({ arity: [1, 1], run: (a) => (numbersOf(a[0]).length === 0 ? null : result(f(numbersOf(a[0])))) });
 
+// ---- exponential smoothing: FORECAST.ETS and its relatives ---------------------------------------------------------------------------------------------------
+const DAY_MS = 86_400_000;
+/** A point on a timeline: a number as it is, a date as its day number. */
+const timeOf = (v: unknown): number | null => {
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  const ms = toMs(v);
+  return ms === null ? null : ms / DAY_MS;
+};
+
+interface EtsInput {
+  /** The values on an even grid, the first at `first`, each `step` after the one before. */
+  y: number[];
+  first: number;
+  step: number;
+  /** A date or number of the timeline as a point on the grid's axis (months are counted as months, not as 28, 30 or 31 days). */
+  at: (v: unknown) => number | null;
+}
+
+/** The month a date is in, counted from year 0: a timeline of the first of each month is a steady step of one. */
+const monthIndex = (v: unknown): number | null => {
+  const ms = toMs(v);
+  if (ms === null) return null;
+  const d = new Date(ms);
+  return d.getUTCFullYear() * 12 + d.getUTCMonth();
+};
+/** True when the timeline is dates that all fall on the same day of the month (or all on the last), at least a month apart: then it is monthly. */
+function isMonthly(cells: unknown[]): boolean {
+  const dates = cells.map((c) => (typeof c === "number" ? null : toMs(c))).filter((m): m is number => m !== null);
+  if (dates.length < 3 || dates.length !== cells.filter((c) => !isBlank(c)).length) return false;
+  const days = new Set(dates.map((m) => new Date(m).getUTCDate()));
+  const lastDay = dates.every((m) => new Date(m + DAY_MS).getUTCDate() === 1);
+  const sorted = [...new Set(dates)].sort((a, b) => a - b);
+  const minGap = Math.min(...sorted.slice(1).map((m, i) => m - sorted[i]));
+  return (days.size === 1 || lastDay) && minGap >= 27 * DAY_MS;
+}
+
+/** The values of a column placed on the timeline: the same time more than once is combined (1 average … 7 sum), the step is the smallest gap, and a time with no value is filled in
+ *  (data completion 1, by a straight line between its neighbours) or set to 0 (completion 0). Null when there are fewer than three points or no timeline. */
+function etsInput(valuesArg: ColumnArg | undefined, timelineArg: ColumnArg | undefined, completion: number, aggregation: number): EtsInput | null {
+  if (!isColumn(valuesArg) || !isColumn(timelineArg)) return null;
+  const n = Math.min(valuesArg.cells.length, timelineArg.cells.length);
+  const at = isMonthly(timelineArg.cells) ? monthIndex : timeOf;
+  const byTime = new Map<number, number[]>();
+  for (let i = 0; i < n; i++) {
+    const t = at(timelineArg.cells[i]);
+    const v = toNumber(valuesArg.cells[i]);
+    if (t === null || v === null) continue;
+    byTime.set(t, [...(byTime.get(t) ?? []), v]);
+  }
+  const times = [...byTime.keys()].sort((a, b) => a - b);
+  if (times.length < 3) return null;
+  const combine = (xs: number[]): number => {
+    switch (aggregation) {
+      case 2:
+      case 3:
+        return xs.length;
+      case 4:
+        return Math.max(...xs);
+      case 5: {
+        const sorted = [...xs].sort((p, q) => p - q);
+        const mid = sorted.length >> 1;
+        return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+      }
+      case 6:
+        return Math.min(...xs);
+      case 7:
+        return xs.reduce((a, b) => a + b, 0);
+      default:
+        return xs.reduce((a, b) => a + b, 0) / xs.length;
+    }
+  };
+  let step = Infinity;
+  for (let i = 1; i < times.length; i++) step = Math.min(step, times[i] - times[i - 1]);
+  if (!(step > 0) || !Number.isFinite(step)) return null;
+  const count = Math.round((times[times.length - 1] - times[0]) / step) + 1;
+  if (count > 100_000) return null;
+  const y: (number | null)[] = new Array(count).fill(null);
+  for (const t of times) y[Math.round((t - times[0]) / step)] = combine(byTime.get(t)!);
+  // fill what is missing
+  for (let i = 0; i < count; i++) {
+    if (y[i] !== null) continue;
+    if (completion === 0) {
+      y[i] = 0;
+      continue;
+    }
+    let lo = i - 1;
+    let hi = i + 1;
+    while (y[lo] === null) lo--;
+    while (y[hi] === null) hi++;
+    y[i] = (y[lo] as number) + (((y[hi] as number) - (y[lo] as number)) * (i - lo)) / (hi - lo);
+  }
+  return { y: y as number[], first: times[0], step, at };
+}
+
+/** The period to fit: 1 asks for it to be found, 0 for no season, a number for that many steps. */
+const etsPeriod = (seasonality: number | null, y: number[]): number => (seasonality === 0 ? 1 : seasonality === null || seasonality === 1 ? detectSeasonality(y) : Math.max(1, Math.floor(seasonality)));
+const etsOf = (input: EtsInput, period: number): EtsFit => fitEts(input.y, { period, trend: "additive", seasonal: period > 1 ? "additive" : "none" });
+
+function etsAt(a: ColumnArg[], valueAt: (fit: EtsFit, steps: number, period: number, confidence: number, input: EtsInput) => number | null, offset = 0): number | null {
+  const input = etsInput(a[1 + offset], a[2 + offset], numberOf(a[5 + offset]) ?? 1, numberOf(a[6 + offset]) ?? 1);
+  const target = input ? input.at(valueOf(a[0])) : null;
+  if (target === null || !input) return null;
+  const period = etsPeriod(numberOf(a[4 + offset]), input.y);
+  const fit = etsOf(input, period);
+  const steps = Math.round((target - (input.first + (input.y.length - 1) * input.step)) / input.step);
+  return valueAt(fit, steps, period, numberOf(a[3 + offset]) ?? 0.95, input);
+}
+
+/** The summary a SUBTOTAL or AGGREGATE function number stands for, over the numbers of a column. 1–11 are Excel's SUBTOTAL list; 12–19 are the ones AGGREGATE adds (which take a second number, k). */
+function summaryByNumber(code: number, xs: number[], cells: unknown[], k: number | null): number | null {
+  const present = cells.filter((c) => !isBlank(c)).length;
+  switch (code) {
+    case 1:
+      return xs.length ? result(s.mean(xs)) : null;
+    case 2:
+      return xs.length;
+    case 3:
+      return present;
+    case 4:
+      return xs.length ? Math.max(...xs) : null;
+    case 5:
+      return xs.length ? Math.min(...xs) : null;
+    case 6:
+      return xs.length ? result(xs.reduce((p, v) => p * v, 1)) : null;
+    case 7:
+      return xs.length > 1 ? result(s.stdev(xs)) : null;
+    case 8:
+      return xs.length ? result(s.stdev(xs, true)) : null;
+    case 9:
+      return xs.length ? result(s.sum(xs)) : 0;
+    case 10:
+      return xs.length > 1 ? result(s.variance(xs)) : null;
+    case 11:
+      return xs.length ? result(s.variance(xs, true)) : null;
+    case 12: {
+      if (xs.length === 0) return null;
+      const sorted = s.sortedCopy(xs);
+      const mid = sorted.length >> 1;
+      return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+    }
+    case 13:
+      return xs.length ? result(s.modeFirst(xs)) : null;
+    case 14:
+      return k === null ? null : result(s.kth(xs, k, true));
+    case 15:
+      return k === null ? null : result(s.kth(xs, k, false));
+    case 16:
+      return k === null ? null : result(s.percentileInc(s.sortedCopy(xs), k));
+    case 17:
+      return k === null ? null : result(s.quartileInc(s.sortedCopy(xs), k));
+    case 18:
+      return k === null ? null : result(s.percentileExc(s.sortedCopy(xs), k));
+    case 19:
+      return k === null ? null : result(s.quartileExc(s.sortedCopy(xs), k));
+    default:
+      return null;
+  }
+}
+
 export const COLUMN_FUNCTIONS: Record<string, ColumnFunction> = {
+  // SUBTOTAL(function number, column): 1–11 average, count, count of filled, maximum, minimum, product, standard deviation (sample, population), sum, variance (sample, population); 101–111 are the
+  // same, which in Excel also leave out hidden rows. A table here has no hidden rows (a filter removes rows), so they give the same.
+  SUBTOTAL: {
+    arity: [2, 2],
+    columnAt: (i) => i === 1,
+    run: (a) => {
+      const code = numberOf(a[0]);
+      if (code === null) return null;
+      const base = code > 100 ? code - 100 : code;
+      return base >= 1 && base <= 11 && isColumn(a[1]) ? summaryByNumber(base, numbersOf(a[1]), a[1].cells, null) : null;
+    },
+  },
+  // AGGREGATE(function number, options, column, [k]): the functions of SUBTOTAL and median, mode, large, small, percentile and quartile (14–19 take k). The options say what to leave out (errors, hidden
+  // rows, nested subtotals); a column here holds no errors or hidden rows, so every option gives the same.
+  AGGREGATE: {
+    arity: [3, 4],
+    columnAt: (i) => i === 2,
+    run: (a) => {
+      const code = numberOf(a[0]);
+      const option = numberOf(a[1]);
+      if (code === null || option === null || option < 0 || option > 7 || !isColumn(a[2])) return null;
+      return summaryByNumber(code, numbersOf(a[2]), a[2].cells, numberOf(a[3]));
+    },
+  },
+  // FORECAST.ETS(target date, values, timeline, [seasonality], [data completion], [aggregation]): the value of an exponential-smoothing model (additive trend and season, as Excel's AAA
+  // version) at a date after the last, or its fitted value at one inside the timeline. The smoothing constants are found by least squares, so digits differ from Excel's in the later places.
+  "FORECAST.ETS": {
+    arity: [3, 6],
+    columnAt: (i) => i === 1 || i === 2,
+    run: (a) => {
+      const input = etsInput(a[1], a[2], numberOf(a[4]) ?? 1, numberOf(a[5]) ?? 1);
+      const target = input ? input.at(valueOf(a[0])) : null;
+      if (target === null || !input) return null;
+      const fit = etsOf(input, etsPeriod(numberOf(a[3]), input.y));
+      const steps = Math.round((target - (input.first + (input.y.length - 1) * input.step)) / input.step);
+      if (steps <= 0) return result(fit.fitted[Math.max(0, input.y.length - 1 + steps)] ?? Number.NaN);
+      return result(fit.forecast(steps)[steps - 1].value);
+    },
+  },
+  // FORECAST.ETS.CONFINT(target date, values, timeline, [confidence level], [seasonality], [data completion], [aggregation]): the half-width of the interval around that forecast.
+  "FORECAST.ETS.CONFINT": {
+    arity: [3, 7],
+    columnAt: (i) => i === 1 || i === 2,
+    run: (a) => etsAt(a, (fit, steps, _p, confidence) => {
+      if (steps <= 0) return null;
+      const point = fit.forecast(steps, confidence)[steps - 1];
+      return result((point.upper - point.lower) / 2);
+    }),
+  },
+  // FORECAST.ETS.SEASONALITY(values, timeline, [data completion], [aggregation]): the length of the season found in the values, in steps of the timeline (1 for none).
+  "FORECAST.ETS.SEASONALITY": {
+    arity: [2, 4],
+    columnAt: (i) => i < 2,
+    run: (a) => {
+      const input = etsInput(a[0], a[1], numberOf(a[2]) ?? 1, numberOf(a[3]) ?? 1);
+      return input ? detectSeasonality(input.y) : null;
+    },
+  },
+  // FORECAST.ETS.STAT(values, timeline, statistic, [seasonality], [data completion], [aggregation]): 1 alpha, 2 beta, 3 gamma, 4 MASE, 5 SMAPE, 6 MAE, 7 RMSE, 8 the step of the timeline.
+  "FORECAST.ETS.STAT": {
+    arity: [3, 6],
+    columnAt: (i) => i < 2,
+    run: (a) => {
+      const kind = numberOf(a[2]);
+      const input = etsInput(a[0], a[1], numberOf(a[4]) ?? 1, numberOf(a[5]) ?? 1);
+      if (!input || kind === null) return null;
+      if (kind === 8) return input.step;
+      const fit = etsOf(input, etsPeriod(numberOf(a[3]), input.y));
+      const table: Record<number, number> = { 1: fit.alpha, 2: fit.beta, 3: fit.gamma, 4: fit.mase, 5: fit.mape, 6: fit.mae, 7: fit.rmse };
+      return kind in table ? result(table[kind]) : null;
+    },
+  },
   SUMPRODUCT: {
     arity: [1, 255],
     run(args) {

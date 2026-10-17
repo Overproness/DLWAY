@@ -151,6 +151,7 @@ export function addStep(
     transformId,
     params,
     enabled: true,
+    changedAt: Date.now(),
     ...(options?.label ? { label: options.label } : {}),
   };
   const steps = [...session.pipeline.steps];
@@ -248,7 +249,7 @@ export function toggleStepEnabled(session: TransformSession, stepId: string): Tr
 export function updateStepParams(session: TransformSession, stepId: string, params: Record<string, unknown>): TransformSession {
   const idx = findIndex(session.pipeline.steps, stepId);
   if (idx < 0) return session;
-  const steps = session.pipeline.steps.map((s) => (s.id === stepId ? { ...s, params: { ...s.params, ...params } } : s));
+  const steps = session.pipeline.steps.map((s) => (s.id === stepId ? { ...s, params: { ...s.params, ...params }, changedAt: Date.now() } : s));
   return withPipeline(session, steps, idx);
 }
 

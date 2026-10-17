@@ -13,7 +13,7 @@ export function splitEntryPath(entryPath: string): SplitPath {
 
 /** Strips a known archive extension (.zip/.gz/.tar) to get a base name usable as a folder. */
 export function archiveBaseName(fileName: string): string {
-  return fileName.replace(/\.(zip|gz|tar)$/i, "") || fileName;
+  return fileName.replace(/\.(zip|gz|tar|7z)$/i, "") || fileName;
 }
 
 /** Joins folder-path segments (any of which may be empty) with "/". */

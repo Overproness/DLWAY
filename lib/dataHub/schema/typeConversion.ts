@@ -60,8 +60,8 @@ function conversionExpr(identSql: string, targetType: CastTargetType): { valueEx
       return { valueExpr: booleanCastSql(identSql), alwaysSucceeds: false };
     case "string":
       return { valueExpr: asText, alwaysSucceeds: true };
-    case "datetime":
-      return null;
+    default:
+      return null; // datetime, and the types written as people write them: converted in JavaScript, not previewed in SQL
   }
 }
 

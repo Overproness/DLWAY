@@ -41,6 +41,8 @@ const classifiers: Case[] = [
   { name: "decision tree on three classes", type: "decision_tree", config: { algorithm: "c45", maxDepth: 5 }, rows: plans, target: "plan", algorithm: "decision_tree_c45" },
   { name: "random forest classifier", type: "random_forest", config: { numTrees: 15, maxDepth: 5 }, rows: churn, target: "Churn", algorithm: "random_forest_classifier" },
   { name: "random forest classifier on three classes", type: "random_forest", config: { numTrees: 15, maxDepth: 5 }, rows: plans, target: "plan", algorithm: "random_forest_classifier" },
+  { name: "gradient boosting, two classes", type: "gradient_boosting", config: { numTrees: 25, maxDepth: 3, learningRate: 0.2 }, rows: churn, target: "Churn", algorithm: "gradient_boosting" },
+  { name: "gradient boosting, three classes (softmax)", type: "gradient_boosting", config: { numTrees: 15, maxDepth: 3, learningRate: 0.3 }, rows: plans, target: "plan", algorithm: "gradient_boosting" },
   { name: "AdaBoost", type: "adaboost", config: { numEstimators: 20 }, rows: churn, target: "Churn", algorithm: "adaboost" },
   { name: "k-nearest neighbours, uniform", type: "knn", config: { k: 5 }, rows: churn, target: "Churn", algorithm: "knn" },
   { name: "k-nearest neighbours, distance weighted, Manhattan", type: "knn", config: { k: 7, metric: "manhattan", weighting: "distance" }, rows: churn, target: "Churn", algorithm: "knn" },
@@ -92,6 +94,7 @@ describe("a saved classical regression gives the rows the numbers its script gav
     { name: "linear regression, closed form", type: "linear_regression", config: {}, rows: prices, target: "price", algorithm: "linear_regression" },
     { name: "linear regression, gradient descent", type: "linear_regression", config: { method: "gradient_descent", learningRate: 0.00001, iterations: 200 }, rows: prices, target: "price", algorithm: "linear_regression" },
     { name: "random forest regressor", type: "random_forest", config: { taskType: "regression", numTrees: 12, maxDepth: 5 }, rows: prices, target: "price", algorithm: "random_forest_regressor" },
+    { name: "gradient boosting regressor", type: "gradient_boosting", config: { taskType: "regression", numTrees: 30, maxDepth: 3, learningRate: 0.2 }, rows: prices, target: "price", algorithm: "gradient_boosting" },
   ];
   for (const c of regressors) {
     it(c.name, () => {

@@ -1,6 +1,7 @@
 // Naming and recording convention for the parity suites. Every test's title starts with the step it exercises, `[P03.S040]`, exactly as the step is numbered in
 // feature-parity-pipelines/P03-*.md, so `scripts/parity-report.mjs` can read a vitest JSON report and fill in the Status column of 91-feature-parity-matrix.md:
 //   - a passing `ok` test is L2 (the tool does it, first-class, and gives the incumbents' result); an `ok(..., { level: "L1" })` test passes through a workaround only;
+//   - `outOfScope` is an `it.skip`: the tool cannot have it by design (a server, accounts, a third party's service); the report counts it apart from `gap`;
 //   - `gap` is an `it.todo`: the step is L0 — the tool has no such feature. It is written down here rather than skipped silently, and replaced by an `ok` when the feature lands.
 // L3 (preview, undo, lineage, parameters, the speed budget) and L4 are properties of the interface and are marked by hand in the matrix.
 import { expect, it } from "vitest";
@@ -24,6 +25,12 @@ export function ok(id: string, title: string, fn: () => void | Promise<void>, op
 /** A step the tool cannot do yet (L0). `reason` says what is missing, in a sentence. */
 export function gap(id: string, title: string, reason: string): void {
   it.todo(`[${id}] ${title} — MISSING: ${reason}`);
+}
+
+/** A step this tool cannot have, by design, not for want of work: it needs a server of the tool's own, accounts and permissions, a third party's service or private file format, or a native device. `reason` says which, in a sentence. It is
+ *  skipped (never counted as passing) and the report lists it apart from the missing features that could still be built. */
+export function outOfScope(id: string, title: string, reason: string): void {
+  it.skip(`[${id}] ${title} — OUT OF SCOPE: ${reason}`);
 }
 
 /** Where a feature lives in the code: files (relative to the repository root) and the words each must hold. */

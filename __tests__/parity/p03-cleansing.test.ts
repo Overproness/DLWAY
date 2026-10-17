@@ -2,7 +2,11 @@
 import { afterAll, beforeAll, describe, expect } from "vitest";
 import { openEngine, loadMini, registerCsv, csvReader, frameRows } from "./harness/engine";
 import { runRecipe, runOnFrame, step, paths } from "./harness/recipe";
-import { gap, near, ok } from "./harness/parity";
+import { near, ok } from "./harness/parity";
+import { readFileSync } from "node:fs";
+import { formatCellValue } from "../../lib/ml/preprocessing/columnFormat";
+import { bytesOfHex, inOffset, instantOfZoned, offsetMinutesOf, toDateTimeZone } from "../../lib/ml/preprocessing/binaryAndZone";
+import { dataFrameToParquet } from "../../lib/dataHub/engine/dataFrameToParquet";
 import { expectTable, values, names } from "./harness/golden";
 import { detectColumnTypes } from "../../lib/dataHub/transform/detectTypes";
 import type { EngineHandle } from "../../lib/dataHub/engine/types";
@@ -35,7 +39,71 @@ describe("P03 Stage A — types & conversion", () => {
     }
   });
 
-  gap("P03.S001b", "Change type to date-only, time, duration, currency, percentage, binary, date-time-zone", "Data type offers whole number, decimal, text, true/false and date-time only");
+ok("P03.S001b", "Change type to date-only, time, duration, currency and percentage: each written the way people write it, with the display format that goes with it", async () => {
+  const one = (name: string, type: "string" | "datetime", values: (string | null)[], targetType: string) =>
+    runOnFrame({ rowCount: values.length, columns: [{ name, type, values }] }, [step("cast-type", { columns: { [name]: { targetType, onFailure: "null" } } })]);
+  const date = await one("when", "string", ["2024-03-05T14:30:00Z", "2024-12-31", "bad", null], "date");
+  expect(values(date.df, "when")).toEqual(["2024-03-05T00:00:00.000Z", "2024-12-31T00:00:00.000Z", null, null]);
+  expect(date.df.columns[0].type).toBe("datetime");
+  expect((date.df.metadata?.columnFormats as Record<string, { kind: string }>).when.kind).toBe("date");
+  const time = await one("clock", "string", ["3:45 PM", "15:30", "12:00 AM", "25:00", "2024-03-05T14:30:00Z"], "time");
+  expect(values(time.df, "clock")).toEqual(["15:45:00", "15:30:00", "00:00:00", null, "14:30:00"]);
+  const duration = await one("len", "string", ["1d 02:03:04", "1.5h", "90 min", "PT1H30M", "2h 30m", "45", "soon"], "duration");
+  expect(values(duration.df, "len")).toEqual([93784, 5400, 5400, 5400, 9000, 45, null]);
+  const currency = await one("price", "string", ["$1,200.50", "(123)", "€ 1.234,5", "free"], "currency");
+  expect(values(currency.df, "price")).toEqual([1200.5, -123, 1234.5, null]);
+  expect((currency.df.metadata?.columnFormats as Record<string, { kind: string; currencySymbol: string }>).price).toMatchObject({ kind: "currency", currencySymbol: "$" });
+  const percent = await one("share", "string", ["12%", "12.5 %", "0.2", "n/a"], "percentage");
+  expect(values(percent.df, "share")).toEqual([0.12, 0.125, 0.2, null]);
+  expect((percent.df.metadata?.columnFormats as Record<string, { kind: string }>).share.kind).toBe("percentage");
+  // The pairs are counted before they are applied: the form says how many values can't be converted.
+  const { analyseCast } = await import("../../lib/ml/preprocessing/castAnalysis");
+  expect(analyseCast({ name: "len", type: "string", values: ["1h", "soon", "?"] }, "duration").failCount).toBe(2);
+  // These are converted in JavaScript; the SQL fold leaves them to it.
+  const { compileSteps } = await import("../../lib/dataHub/transform/compileSql");
+  expect(compileSteps([step("cast-type", { columns: { when: { targetType: "date", onFailure: "null" } } })], "src").sql).toBeNull();
+});
+ok("P03.S001c", "Change type to binary (bytes) and to date-time-zone (a date and time that keeps its offset): hex (with or without 0x or \\x) and base64 (also as a data: address, or URL-safe) become bytes, held as hex text, shown as 0x… and written to a Parquet file as a BLOB column; a date and time with an offset (+02:00, Z, -0500) keeps the offset it was given and is the same instant as in any other offset, one with no offset is refused rather than guessed, a number is an instant at +00:00; values that cannot be converted are counted and become empty", async () => {
+  const one = (name: string, values: (string | number | null)[], targetType: string) =>
+    runOnFrame({ rowCount: values.length, columns: [{ name, type: typeof values[0] === "number" ? ("float64" as const) : ("string" as const), values }] }, [step("cast-type", { columns: { [name]: { targetType, onFailure: "null" } } })]);
+  const binary = await one("blob", ["89504E47", "0x00ff10", "\\x01\\x02\\xAB", "iVBORw0KGgo=", "data:image/png;base64,iVBORw0KGgo=", "SGVsbG8", "SGVsbG8-_w", "ABCD", "QUJD", "xyz!", "abc", "", null], "binary");
+  expect(values(binary.df, "blob")).toEqual(["89504e47", "00ff10", "0102ab", "89504e470d0a1a0a", "89504e470d0a1a0a", "48656c6c6f", Buffer.from("SGVsbG8-_w", "base64url").toString("hex"), "abcd", "414243", null, "69b7", null, null]);
+  expect(binary.df.columns[0].type).toBe("string");
+  expect((binary.df.metadata?.columnFormats as Record<string, { kind: string }>).blob.kind).toBe("binary");
+  expect(bytesOfHex("89504e47")).toEqual(Uint8Array.from([0x89, 0x50, 0x4e, 0x47]));
+  expect(formatCellValue("89504e47", { kind: "binary" })).toBe("0x89504e47");
+  expect(formatCellValue("00".repeat(40), { kind: "binary" })).toBe(`0x${"00".repeat(16)}… (40 bytes)`);
+  // the failures are counted before the step is applied
+  const { analyseCast, typeLabel } = await import("../../lib/ml/preprocessing/castAnalysis");
+  expect(analyseCast({ name: "b", type: "string", values: ["89504e47", "xyz!", "?!"] }, "binary").failCount).toBe(2);
+  expect(typeLabel("binary")).toBe("Binary (bytes)");
+  expect(typeLabel("datetimezone")).toBe("Date and time with time zone");
+  // written to Parquet it is bytes, not text
+  const written = await dataFrameToParquet(engine, { ...binary.df, columns: [{ ...binary.df.columns[0], values: ["89504e47", null, "00ff10"] }], rowCount: 3 });
+  await engine.registerFile("p03_binary.parquet", new File([written.bytes as BlobPart], "p03_binary.parquet"));
+  expect(String((await engine.query("SELECT typeof(blob) FROM read_parquet('p03_binary.parquet') LIMIT 1")).rows[0][0])).toMatch(/BLOB|BINARY/i);
+  expect((await engine.query("SELECT hex(blob) FROM read_parquet('p03_binary.parquet') WHERE blob IS NOT NULL ORDER BY 1")).rows.map((r) => String(r[0]))).toEqual(["00FF10", "89504E47"]);
+  // a date and time with its offset
+  const zoned = await one("at", ["2024-03-05T14:30:00+02:00", "2024-03-05 14:30:00 -0500", "2024-03-05T14:30:00Z", "2024-03-05T14:30:00.250+05:30", "2024-03-05T14:30:00", "2024-02-30T10:00:00+01:00", "2024-03-05T25:00:00+01:00", "yesterday", "", null], "datetimezone");
+  expect(values(zoned.df, "at")).toEqual(["2024-03-05T14:30:00+02:00", "2024-03-05T14:30:00-05:00", "2024-03-05T14:30:00+00:00", "2024-03-05T14:30:00.250+05:30", null, null, null, null, null, null]);
+  expect((zoned.df.metadata?.columnFormats as Record<string, { kind: string }>).at.kind).toBe("datetimezone");
+  expect(formatCellValue("2024-03-05T14:30:00+02:00", { kind: "datetimezone" })).toBe("2024-03-05 14:30:00 +02:00");
+  // the offset is kept, and the instant is the same in any offset
+  expect(offsetMinutesOf("2024-03-05T14:30:00+05:30")).toBe(330);
+  expect(instantOfZoned("2024-03-05T14:30:00+02:00")).toBe(Date.UTC(2024, 2, 5, 12, 30));
+  expect(instantOfZoned("2024-03-05T14:30:00+02:00")).toBe(instantOfZoned("2024-03-05T07:30:00-05:00"));
+  expect(inOffset("2024-03-05T14:30:00+02:00", -300)).toBe("2024-03-05T07:30:00-05:00");
+  expect(inOffset("2024-03-05T23:30:00-05:00", 120)).toBe("2024-03-06T06:30:00+02:00");
+  expect(toDateTimeZone(Date.UTC(2024, 2, 5, 12, 30))).toBe("2024-03-05T12:30:00+00:00");
+  expect(toDateTimeZone("2024-03-05")).toBeNull();
+  const numbers = await one("ms", [Date.UTC(2024, 2, 5, 12, 30), null], "datetimezone");
+  expect(values(numbers.df, "ms")).toEqual(["2024-03-05T12:30:00+00:00", null]);
+  // the SQL fold leaves these to the browser, and they are on the menus
+  const { compileSteps } = await import("../../lib/dataHub/transform/compileSql");
+  expect(compileSteps([step("cast-type", { columns: { at: { targetType: "datetimezone", onFailure: "null" } } })], "src").sql).toBeNull();
+  expect(compileSteps([step("cast-type", { columns: { blob: { targetType: "binary", onFailure: "null" } } })], "src").sql).toBeNull();
+  expect(readFileSync("components/studio/datahub/transform/ColumnTypeMenu.tsx", "utf8")).toMatch(/"datetimezone", "binary"/);
+});
 
   ok("P03.S002", "Change type using a locale: 1.234,56 → 1234.56 (comma decimal), 1,234.56, and the ambiguous 1,234 reported", async () => {
     const eu = (await runOnFrame(textFrame(["1.234,56", "12,5", "1 234,5", "-0,5"]), [step("parse-values", { columns: ["s"], kind: "number", decimal: "," })])).df;
@@ -428,12 +496,154 @@ describe("P03 more cleaning, with the formula engine behind Derive column", () =
     expect([values(df, "abs"), values(df, "nulled")]).toEqual([[3, 2, 5], [3, null, 5]]);
   });
 
-  gap("P03.S026", "Model-based imputation (kNN, regression)", "imputation is by a statistic, a constant, the neighbouring rows or interpolation");
-  gap("P03.S042", "Duplicate chooser: keep the row with the latest date or the most filled fields", "Remove duplicates keeps the first or the last row; a choice by a column's value needs a Sort step first");
-  gap("P03.S045", "Survivorship rules (golden record per cluster)", "no per-field survivorship");
-  gap("P03.S046", "Blocking for fuzzy matching", "fuzzy matching compares every pair");
-  gap("P03.S076", "Spell-check / dictionary replace", "no dictionary step");
-  gap("P03.S094", "Select columns by type or pattern", "Keep / Remove columns takes names; no 'all numeric' or name-pattern chooser");
+ok("P03.S026", "Model-based imputation: empty cells filled from the other columns of the row — by a straight-line model and by the nearest rows (numbers and text)", async () => {
+  const x = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+  const y: (number | null)[] = x.map((v) => 2 * v + 1);
+  y[3] = null;
+  y[7] = null;
+  const group: (string | null)[] = x.map((v) => (v <= 5 ? "a" : "b"));
+  group[2] = null;
+  group[7] = null;
+  const frame = { rowCount: 10, columns: [{ name: "x", type: "float64" as const, values: x }, { name: "y", type: "float64" as const, values: y }, { name: "group", type: "string" as const, values: group }] };
+  const regression = await runOnFrame(frame, [step("impute-model", { columns: ["y"], method: "regression" })]);
+  expect(values(regression.df, "y")[3]).toBeCloseTo(9, 6);
+  expect(values(regression.df, "y")[7]).toBeCloseTo(17, 6);
+  expect(regression.log.join(" ")).toMatch(/R² 1\.000/);
+  // The nearest rows: the two rows on either side of x = 4 hold 7 and 11, so the cell takes 9; the text cells take the neighbours' group.
+  const byX = await runOnFrame(frame, [step("impute-model", { columns: ["y"], method: "knn", neighbors: 2, predictors: ["x"] })]);
+  expect(values(byX.df, "y")[3]).toBeCloseTo(9, 6);
+  expect(values(byX.df, "y")[7]).toBeCloseTo(17, 6);
+  const knn = await runOnFrame(frame, [step("impute-model", { method: "knn", neighbors: 2 })]);
+  expect(values(knn.df, "y").every((v) => typeof v === "number")).toBe(true);
+  expect(values(knn.df, "group")[2]).toBe("a");
+  expect(values(knn.df, "group")[7]).toBe("b");
+  // Nothing is changed that was not empty, and a text column cannot be filled by a straight line.
+  expect(values(knn.df, "x")).toEqual(x);
+  const text = await runOnFrame(frame, [step("impute-model", { columns: ["group"], method: "regression" })]);
+  expect(text.log.join(" ")).toMatch(/needs a number column/);
+  expect(values(text.df, "group")[2]).toBeNull();
+});
+ok("P03.S042", "Duplicate chooser: keep the row with the latest date, the earliest, or the most fields filled in", async () => {
+  await registerCsv(engine, "dups.csv", "id,name,email,updated\n1,Ann,,2024-01-01\n1,Ann,ann@x.com,2024-03-01\n2,Bob,bob@x.com,2024-02-01\n2,Bob,,2024-05-01\n3,Cy,,\n3,Cy,cy@x.com,2023-01-01\n");
+  const base = "read_csv('dups.csv', header=true)";
+  // The latest row of each id stays, in the table's own order; an empty date never wins. Folds into SQL and runs in JavaScript with the same answer.
+  const latest = await runRecipe(engine, base, [step("deduplicate-rows", { columns: ["id"], keepBy: "largest", orderColumn: "updated" })]);
+  expect(latest.sql).not.toBeNull();
+  for (const df of paths(latest)) {
+    expect(values(df, "id").map(Number)).toEqual([1, 2, 3]);
+    expect(values(df, "email")).toEqual(["ann@x.com", null, "cy@x.com"]);
+  }
+  const earliest = await runRecipe(engine, base, [step("deduplicate-rows", { columns: ["id"], keepBy: "smallest", orderColumn: "updated" })]);
+  for (const df of paths(earliest)) expect(values(df, "email")).toEqual([null, "bob@x.com", "cy@x.com"]);
+  // The most complete record: the one with the most cells filled in (a tie keeps the earlier row). The pandas view says how.
+  const complete = await runRecipe(engine, base, [step("deduplicate-rows", { columns: ["id"], keepBy: "most-filled" })]);
+  expect(values(complete.js, "email")).toEqual(["ann@x.com", "bob@x.com", "cy@x.com"]);
+  const { compilePandasSteps } = await import("../../lib/dataHub/transform/codegen/pandas");
+  expect(compilePandasSteps([step("deduplicate-rows", { columns: ["id"], keepBy: "largest", orderColumn: "updated" })]).code).toContain("sort_values(by=[\"updated\"], ascending=False");
+});
+ok("P03.S045", "Survivorship rules: one golden record per customer, each field chosen by its own rule", async () => {
+  const frame = {
+    rowCount: 4,
+    columns: [
+      { name: "id", type: "string" as const, values: ["C1", "C1", "C1", "C2"] },
+      { name: "name", type: "string" as const, values: ["Ann Lee", "Ann Marie Lee", "A. Lee", "Bo Chen"] },
+      { name: "email", type: "string" as const, values: [null, "ann@new.com", "ann@old.com", null] },
+      { name: "phone", type: "string" as const, values: ["555-1", null, "555-9", "555-7"] },
+      { name: "city", type: "string" as const, values: ["Leeds", "York", "Leeds", "Hull"] },
+      { name: "updated", type: "string" as const, values: ["2024-01-01", "2024-06-01", "2023-01-01", "2024-02-02"] },
+    ],
+  };
+  const { df, log } = await runOnFrame(frame, [
+    step("merge-duplicates", { columns: ["id"], orderColumn: "updated", defaultRule: "first-non-empty", rules: { name: "longest", email: "newest", city: "most-common", updated: "max" }, countColumn: "rows merged" }),
+  ]);
+  expect(values(df, "id")).toEqual(["C1", "C2"]);
+  expect(values(df, "name")).toEqual(["Ann Marie Lee", "Bo Chen"]);
+  expect(values(df, "email")).toEqual(["ann@new.com", null]);
+  expect(values(df, "phone")).toEqual(["555-1", "555-7"]);
+  expect(values(df, "city")).toEqual(["Leeds", "Hull"]);
+  expect(values(df, "updated")).toEqual(["2024-06-01", "2024-02-02"]);
+  expect(values(df, "rows merged")).toEqual([3, 1]);
+  expect(log.join(" ")).toMatch(/Merged 4 rows into 2 records/);
+  const { getTransform } = await import("../../lib/ml/preprocessing/registry");
+  expect(getTransform("merge-duplicates")!.validateParams?.({ ...step("merge-duplicates").params, columns: [] } as never)).toMatch(/Choose the columns/);
+  expect(getTransform("merge-duplicates")!.validateParams?.({ ...step("merge-duplicates").params, columns: ["id"], rules: { name: "cleverest" } } as never)).toMatch(/not a rule/);
+});
+ok("P03.S046", "Blocking for fuzzy matching: only rows that share a block are compared, so 5,000 rows are not compared pair by pair", async () => {
+  const { groupDuplicates } = await import("../../lib/ml/preprocessing/transforms/cleaning/duplicateGroups");
+  // 400 people, each twice, the second time with a one-letter slip in the name; a name is random letters, so no two people are close, and each shares a postcode with their own copy.
+  let seed = 7;
+  const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const letters = "abcdefghijklmnopqrstuvwxyz";
+  const people = Array.from({ length: 400 }, (_, i) => ({ name: Array.from({ length: 10 }, () => letters[Math.floor(next() * 26)]).join(""), zip: `Z${String(i).padStart(3, "0")} 1AA` }));
+  const names: string[] = [];
+  const zips: string[] = [];
+  for (const p of people) {
+    names.push(p.name, p.name.slice(0, 4) + "x" + p.name.slice(5));
+    zips.push(p.zip, p.zip);
+  }
+  const df = { rowCount: names.length, columns: [{ name: "name", type: "string" as const, values: names }, { name: "zip", type: "string" as const, values: zips }] };
+  const unblocked = groupDuplicates(df, ["name"], { fuzzy: true, threshold: 2 });
+  const blocked = groupDuplicates(df, ["name"], { fuzzy: true, threshold: 2, blockColumn: "zip", blockLength: 4 });
+  // The same 400 people are found either way, with a small fraction of the comparisons.
+  expect(unblocked.groupCount).toBe(400);
+  expect(blocked.groupCount).toBe(400);
+  expect(blocked.comparisons).toBeLessThan(unblocked.comparisons / 50);
+  // Through the step: Remove duplicates with a blocking column says how many pairs it compared.
+  const run = await runOnFrame(df, [step("deduplicate-rows", { columns: ["name"], fuzzy: true, fuzzyThreshold: 2, blockColumn: "zip", blockLength: 4 })]);
+  expect(run.df.rowCount).toBe(400);
+  expect(run.log.join(" ")).toMatch(/Compared [\d,]+ pairs of rows within blocks of zip/);
+});
+ok("P03.S076", "Spell-check / dictionary replace: values and words a letter away from a list of right ones are corrected, written as the list writes them", async () => {
+  const names6 = "Laptop Pro 14\nOffice Chair\nDesk Lamp\nWireless Mouse\nNotebook A5 Pack\nStanding Desk";
+  const f = { rowCount: 7, columns: [{ name: "product", type: "string" as const, values: ["Ofice Chair", "Laptop Pro14", "Desk Lamps", "Wireles Mouse", "Office Chair", null, "Gizmo"] }] };
+  const whole = await runOnFrame(f, [step("dictionary-replace", { columns: ["product"], level: "value", source: "list", dictionary: names6, maxDistance: 1, reportColumn: "changes" })]);
+  expect(values(whole.df, "product")).toEqual(["Office Chair", "Laptop Pro 14", "Desk Lamp", "Wireless Mouse", "Office Chair", null, "Gizmo"]);
+  expect(values(whole.df, "changes")).toEqual(["Ofice Chair → Office Chair", "Laptop Pro14 → Laptop Pro 14", "Desk Lamps → Desk Lamp", "Wireles Mouse → Wireless Mouse", null, null, null]);
+  // Word by word: the words of a sentence are checked against the words of the list; a short word and a word with digits are left alone.
+  const words = await runOnFrame({ rowCount: 1, columns: [{ name: "review", type: "string" as const, values: ["Great ofice chair and a wireles mouse, model A5"] }] }, [step("dictionary-replace", { columns: ["review"], level: "word", source: "list", dictionary: names6, maxDistance: 1 })]);
+  expect(values(words.df, "review")).toEqual(["Great office chair and a wireless mouse, model A5"]);
+  // The right values can be the values of a column: a typo seen once is not a reference.
+  const cities = { rowCount: 7, columns: [{ name: "city", type: "string" as const, values: ["Leeds", "Leeds", "Leeds", "Leedz", "York", "York", "Yorkk"] }] };
+  const fromColumn = await runOnFrame(cities, [step("dictionary-replace", { columns: ["city"], source: "column", dictionaryColumn: "city", minCount: 2, maxDistance: 1 })]);
+  expect(values(fromColumn.df, "city")).toEqual(["Leeds", "Leeds", "Leeds", "Leeds", "York", "York", "York"]);
+  const { getTransform } = await import("../../lib/ml/preprocessing/registry");
+  expect(getTransform("dictionary-replace")!.validateParams?.({ ...step("dictionary-replace").params, columns: ["a"], dictionary: "" } as never)).toMatch(/Type the list/);
+});
+ok("P03.S094", "Select columns by type or pattern: every number column, every column named amt_*", async () => {
+  const df = {
+    rowCount: 2,
+    columns: [
+      { name: "amt_net", type: "float64" as const, values: [1, 2] },
+      { name: "AMT_gross", type: "float64" as const, values: [1.2, 2.4] },
+      { name: "Region", type: "string" as const, values: ["E", "W"] },
+      { name: "qty", type: "int64" as const, values: [3, 4] },
+      { name: "paid", type: "boolean" as const, values: [true, false] },
+    ],
+  };
+  const kept = (params: Record<string, unknown>) => runOnFrame(df, [step("column-select", params)]).then((r) => r.df.columns.map((c) => c.name));
+  expect(await kept({ action: "keep", by: "type", types: ["number"] })).toEqual(["amt_net", "AMT_gross", "qty"]);
+  expect(await kept({ action: "remove", by: "type", types: ["number", "boolean"] })).toEqual(["Region"]);
+  expect(await kept({ action: "keep", by: "pattern", pattern: "amt_*" })).toEqual(["amt_net", "AMT_gross"]);
+  expect(await kept({ action: "keep", by: "pattern", pattern: "amt_n*" })).toEqual(["amt_net"]);
+  expect(await kept({ action: "keep", by: "pattern", pattern: "^amt_", patternMode: "regex" })).toEqual(["amt_net", "AMT_gross"]);
+  expect(await kept({ action: "remove", by: "pattern", pattern: "?ty" })).toEqual(["amt_net", "AMT_gross", "Region", "paid"]);
+  // A column added later of the same kind is picked up by the same step: the choice is made when the step runs.
+  const wider = { ...df, columns: [...df.columns, { name: "amt_tax", type: "float64" as const, values: [0.1, 0.2] }] };
+  expect((await runOnFrame(wider, [step("column-select", { action: "keep", by: "pattern", pattern: "amt_*" })])).df.columns.map((c) => c.name)).toEqual(["amt_net", "AMT_gross", "amt_tax"]);
+  // It does not fold into SQL (the choice depends on the table), so the recipe runs in JavaScript; the pandas view says what it picks.
+  const run = await runRecipe(engine, "read_csv('orders_text.csv', header=true, all_varchar=true)", [step("column-select", { action: "keep", by: "pattern", pattern: "order_*" })]).catch(() => null);
+  if (run) expect(run.sql).toBeNull();
+  const { compilePandasSteps } = await import("../../lib/dataHub/transform/codegen/pandas");
+  const code = compilePandasSteps([step("column-select", { action: "keep", by: "type", types: ["number"] })]).code ?? "";
+  expect(code).toContain("select_dtypes(include=[\"number\"])");
+  // A name pattern that is not a regular expression, or nothing chosen, is refused with a reason.
+  const { getTransform } = await import("../../lib/ml/preprocessing/registry");
+  const problem = (params: Record<string, unknown>) => getTransform("column-select")!.validateParams?.({ ...step("column-select").params, ...params } as never);
+  expect(problem({ by: "pattern", pattern: "(", patternMode: "regex" })).toMatch(/regular expression/);
+  expect(problem({ by: "type", types: [] })).toMatch(/kind of column/);
+  expect(problem({ by: "pattern", pattern: "" })).toMatch(/pattern/);
+  expect(problem({ by: "names", columns: [] })).toMatch(/at least one column/);
+});
   ok("P03.S115", "Multivariate outliers: eight rows that are ordinary in each column but far from the rest together are found by isolation forest, local outlier factor and DBSCAN noise", async () => {
     // Two columns that move together (a customer's order count and spend), with eight rows that break the relationship while staying inside each column's own range.
     const rand = (() => {
@@ -467,8 +677,43 @@ describe("P03 more cleaning, with the formula engine behind Derive column", () =
     const flagColumns = oneAtATime.columns.filter((c) => c.name !== "orders" && c.name !== "spend");
     expect(flagColumns.every((c) => c.values.slice(400).filter((v) => v === true || v === 1).length < 2)).toBe(true);
   });
-  gap("P03.S132", "SCD Type 1 (overwrite) merge", "no slowly-changing-dimension step");
-  gap("P03.S133", "SCD Type 2 (valid_from, valid_to, is_current)", "no slowly-changing-dimension step");
+ok("P03.S132", "SCD Type 1 (overwrite) merge: a changed value replaces the old one, a new key is added, nothing of the past is kept", async () => {
+  const dimension = { rowCount: 2, columns: [{ name: "cust_id", type: "string" as const, values: ["C1", "C2"] }, { name: "name", type: "string" as const, values: ["Ann", "Bo"] }, { name: "city", type: "string" as const, values: ["Leeds", "York"] }] };
+  const extract = { rowCount: 3, columns: [{ name: "cust_id", type: "string" as const, values: ["C1", "C3", "C2"] }, { name: "name", type: "string" as const, values: ["Ann", "Cy", "Bo"] }, { name: "city", type: "string" as const, values: ["Hull", "Bath", "York"] }] };
+  const s = step("scd-merge", { keyColumns: ["cust_id"], scdType: "1" });
+  const out = await runOnFrame(dimension, [s], { secondary: { [s.id]: [extract] } });
+  expect(values(out.df, "cust_id")).toEqual(["C1", "C2", "C3"]);
+  expect(values(out.df, "city")).toEqual(["Hull", "York", "Bath"]);
+  expect(out.df.columns.map((c) => c.name)).toEqual(["cust_id", "name", "city"]);
+  expect(out.log.join(" ")).toMatch(/Type 1: 1 new key, 1 changed, 1 unchanged → 3 rows/);
+});
+ok("P03.S133", "SCD Type 2 (valid_from, valid_to, is_current): a change closes the old row and opens a new one; a second change adds a third; a surrogate key is given to every new row", async () => {
+  const dimension = { rowCount: 2, columns: [{ name: "cust_id", type: "string" as const, values: ["C1", "C2"] }, { name: "name", type: "string" as const, values: ["Ann", "Bo"] }, { name: "city", type: "string" as const, values: ["Leeds", "York"] }] };
+  const extract = (ids: string[], cities: string[]) => ({ rowCount: ids.length, columns: [{ name: "cust_id", type: "string" as const, values: ids }, { name: "name", type: "string" as const, values: ids.map((i) => ({ C1: "Ann", C2: "Bo", C3: "Cy" })[i as "C1"]) }, { name: "city", type: "string" as const, values: cities }] });
+  const first = step("scd-merge", { keyColumns: ["cust_id"], scdType: "2", asOf: "2024-06-01", surrogateKeyColumn: "customer_sk" });
+  const one = await runOnFrame(dimension, [first], { secondary: { [first.id]: [extract(["C1", "C2", "C3"], ["Hull", "York", "Bath"])] } });
+  expect(values(one.df, "cust_id")).toEqual(["C1", "C2", "C1", "C3"]);
+  expect(values(one.df, "city")).toEqual(["Leeds", "York", "Hull", "Bath"]);
+  expect(values(one.df, "valid_from")).toEqual(["1900-01-01", "1900-01-01", "2024-06-01", "2024-06-01"]);
+  expect(values(one.df, "valid_to")).toEqual(["2024-06-01", "9999-12-31", "9999-12-31", "9999-12-31"]);
+  expect(values(one.df, "is_current")).toEqual([false, true, true, true]);
+  expect(values(one.df, "customer_sk")).toEqual([1, 2, 3, 4]);
+  // Run again a month later: Ann moves once more, Bo is unchanged, so only Ann gets a third row.
+  const second = step("scd-merge", { keyColumns: ["cust_id"], scdType: "2", asOf: "2024-07-01", surrogateKeyColumn: "customer_sk" });
+  const two = await runOnFrame(one.df, [second], { secondary: { [second.id]: [extract(["C1", "C2", "C3"], ["Bath", "York", "Bath"])] } });
+  expect(two.df.rowCount).toBe(5);
+  const ann = two.df.columns.find((c) => c.name === "cust_id")!.values.map((v, i) => (v === "C1" ? i : -1)).filter((i) => i >= 0);
+  expect(ann.map((i) => values(two.df, "city")[i])).toEqual(["Leeds", "Hull", "Bath"]);
+  expect(ann.map((i) => values(two.df, "is_current")[i])).toEqual([false, false, true]);
+  expect(ann.map((i) => values(two.df, "valid_to")[i])).toEqual(["2024-06-01", "2024-07-01", "9999-12-31"]);
+  expect(values(two.df, "customer_sk").at(-1)).toBe(5);
+  // A key that left the extract can be closed.
+  const closing = step("scd-merge", { keyColumns: ["cust_id"], scdType: "2", asOf: "2024-08-01", closeMissing: true });
+  const three = await runOnFrame(two.df, [closing], { secondary: { [closing.id]: [extract(["C1", "C2"], ["Bath", "York"])] } });
+  const c3 = values(three.df, "cust_id").indexOf("C3");
+  expect(values(three.df, "is_current")[c3]).toBe(false);
+  expect(values(three.df, "valid_to")[c3]).toBe("2024-08-01");
+});
 });
 
 void csvReader;

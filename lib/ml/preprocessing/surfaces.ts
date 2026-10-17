@@ -101,6 +101,8 @@ export const DATA_HUB_TRANSFORMS: readonly DataHubSurfaceEntry[] = [
   { transformId: "linear-solver", group: "reduce", label: "Solver", order: 20 },
   { transformId: "generate-sequence", group: "row", label: "Generate sequence", order: 9 },
   { transformId: "expand-rows", group: "row", label: "Expand rows", order: 10 },
+  { transformId: "generate-random-data", group: "row", label: "Random data", order: 16 },
+  { transformId: "create-table", group: "row", label: "Blank table", order: 17 },
 
   // the tables a data model is built from
   { transformId: "generate-date-table", group: "row", label: "Date table", order: 11 },
@@ -110,6 +112,10 @@ export const DATA_HUB_TRANSFORMS: readonly DataHubSurfaceEntry[] = [
   { transformId: "lorenz-curve", group: "reduce", label: "Lorenz and Gini", order: 21 },
   { transformId: "kaplan-meier", group: "reduce", label: "Survival curve", order: 22 },
   { transformId: "sessionize", group: "column", label: "Sessionize", order: 22 },
+  { transformId: "event-windows", group: "reduce", label: "Time windows", order: 36 },
+  { transformId: "apply-per-group", group: "reduce", label: "Steps per group", order: 37 },
+  { transformId: "blend-data", group: "combine", label: "Blend", order: 12 },
+  { transformId: "use-recipe", group: "row", label: "Run a recipe", order: 18 },
 
   // numbers and dates written in another convention
   { transformId: "parse-values", group: "column", label: "Parse numbers and dates", order: 23 },
@@ -147,6 +153,46 @@ export const DATA_HUB_TRANSFORMS: readonly DataHubSurfaceEntry[] = [
   { transformId: "topic-model", group: "column", label: "Topic model", order: 37 },
   { transformId: "text-similarity", group: "column", label: "Text similarity", order: 38 },
   { transformId: "extract-keywords", group: "column", label: "Extract keywords", order: 39 },
+
+  // one record from many rows
+  { transformId: "merge-duplicates", group: "row", label: "Merge duplicates", order: 12 },
+
+  // a table kept up to date, and rows matched without a key
+  { transformId: "scd-merge", group: "combine", label: "Update a dimension", order: 9 },
+  { transformId: "record-linkage", group: "combine", label: "Link records", order: 10 },
+
+  // several formulas in one step
+  { transformId: "derive-columns", group: "column", label: "Custom columns", order: 40 },
+
+  // cleaning against a list, filling from the other columns, and writing rows as JSON or XML
+  { transformId: "dictionary-replace", group: "reduce", label: "Spell-check", order: 30 },
+  { transformId: "impute-model", group: "reduce", label: "Fill from other columns", order: 31 },
+  { transformId: "build-structured", group: "column", label: "Build JSON / XML", order: 41 },
+
+  // comparing tables, sampling rows and remembering where a row came from
+  { transformId: "compare-tables", group: "combine", label: "Compare tables", order: 11 },
+  { transformId: "sample-rows", group: "row", label: "Sample rows", order: 13 },
+  { transformId: "add-row-origin", group: "row", label: "Row source", order: 14 },
+
+  // Distribution fitting
+  { transformId: "fit-distribution", group: "reduce", label: "Fit distribution", order: 32 },
+
+  // Projection
+  { transformId: "project-rows", group: "reduce", label: "Project rows", order: 33 },
+
+  // Rule induction
+  { transformId: "learn-rules", group: "reduce", label: "Learn rules", order: 34 },
+
+  // Geocode from a table
+  { transformId: "geocode-places", group: "combine", label: "Geocode places", order: 12 },
+
+  // Tagging text
+  { transformId: "tag-text", group: "reduce", label: "Tag text", order: 35 },
+
+  // a column filled with a series, a filter written as a table of criteria, and tables added up into one
+  { transformId: "fill-series", group: "column", label: "Fill series", order: 42 },
+  { transformId: "advanced-filter", group: "row", label: "Advanced filter", order: 15 },
+  { transformId: "consolidate", group: "combine", label: "Consolidate tables", order: 13 },
 ];
 
 export const DATA_HUB_TRANSFORM_IDS: ReadonlySet<string> = new Set(

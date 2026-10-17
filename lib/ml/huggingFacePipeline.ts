@@ -51,23 +51,6 @@ export const HF_TASK_OPTIONS: {
   { value: "audio-classification", label: "Audio Classification", modality: { input: "audio", output: "classification" } },
 ];
 
-/**
- * Tasks the Deployment screen cannot run yet, and why. Each needs more than the one input the screen's form
- * takes, or answers with something the screen cannot show or check. Fine-Tune and Pipelines read the same
- * task list and are not held back by this: it is about what Deployment can serve today.
- */
-const DEPLOY_BLOCKED_TASKS: Record<string, string> = {
-  "zero-shot-classification": "it needs the candidate labels as a second input",
-  "zero-shot-image-classification": "it needs the candidate labels as a second input",
-  "question-answering": "it needs a question and a passage as two inputs",
-  "object-detection": "it answers with boxes, which this screen can't draw or check yet",
-};
-
-/** Why Deployment can't serve this task yet, or null when it can. */
-export function deployBlocker(task: string): string | null {
-  return DEPLOY_BLOCKED_TASKS[task] ?? null;
-}
-
 export function inferModalityFromTask(
   task: string,
 ): { input: ModalityInput; output: ModalityOutput } {

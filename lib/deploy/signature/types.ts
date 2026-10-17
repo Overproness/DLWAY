@@ -6,6 +6,7 @@
 // Plain data with no TF.js and no React: the runtime that ships in a bundle reads the same shape from `dlway.json`.
 
 import type { ModelEncoderRef } from "@/lib/ml/modelArtifact";
+import type { PrepProgram } from "../runtime/program";
 
 export type FieldType = "number" | "integer" | "category" | "boolean" | "text" | "date";
 
@@ -28,10 +29,25 @@ export interface SignatureField {
   required: boolean;
 }
 
+/**
+ * How a text is turned into the whole numbers a text model reads. `hashing-v1` is DLWAY's own (words of letters and digits, hashed); the other three are the schemes of
+ * PrepFlow's Text Tokenization step: `whitespace` (words split at spaces, numbered by a fitted vocabulary, 0 for a word it lacks), `wordpiece-hashing` and `character`.
+ */
+export interface TextTokenizer {
+  scheme: string;
+  vocabSize: number;
+  /** The fitted vocabulary of the `whitespace` scheme: word → number. */
+  vocab?: Record<string, number>;
+}
+
 export type SignatureInput =
-  | { kind: "tabular"; fields: SignatureField[] }
-  | { kind: "image"; height: number; width: number; channels: 1 | 3 | 4; fit: "stretch" | "cover" | "contain"; scale: "0..1" | "-1..1" }
-  | { kind: "text"; maxLength: number; tokenizer: { scheme: string; vocabSize: number } }
+  /**
+   * A row of values. Without `prep`, the fields are the numbers the model reads, in its order. With it, they are the columns of the raw table, as the person had
+   * them (a category is a category, a date is a date), and the program turns what is entered into the numbers the model reads, as the fitted preprocessing did.
+   */
+  | { kind: "tabular"; fields: SignatureField[]; prep?: PrepProgram }
+  | { kind: "image"; height: number; width: number; channels: 1 | 3 | 4; fit: "stretch" | "cover" | "contain"; scale: "0..1" | "-1..1"; /** How the model takes the pixels: height, width, channels (every model made here), or channels first (many ONNX files made elsewhere). */ layout?: "hwc" | "chw" }
+  | { kind: "text"; maxLength: number; tokenizer: TextTokenizer }
   | { kind: "audio"; sampleRate: number; seconds: number }
   /** A head on a pretrained encoder: the encoder runs first, and the head reads the vector it makes of a text or a picture. */
   | { kind: "encoded"; source: "text" | "image"; encoder: ModelEncoderRef }
@@ -43,7 +59,8 @@ export type SignatureOutput =
   | { kind: "classes"; name: string; labels: string[]; form: "softmax" | "sigmoid" | "logits"; topK: number }
   /** One sigmoid unit: the probability of the second label. */
   | { kind: "binary"; name: string; labels: [string, string]; threshold: number }
-  | { kind: "number"; name: string; unit?: string; decimals: number }
+  /** A number. `inverse` turns what the model answers back into the units of the data it was trained on, when the target was scaled: value × mul + add. */
+  | { kind: "number"; name: string; unit?: string; decimals: number; inverse?: { mul: number; add: number } }
   | { kind: "image" | "text" | "tensor"; name: string };
 
 export interface ModelSignature {
@@ -67,10 +84,16 @@ export interface Finding {
 
 /** What a person changes about a derived signature. Kept on the deployment, and offered back to the model's asset. */
 export interface SignatureCorrections {
+  /** What a visitor to a table model enters, when the preprocessing travels with it: the values as they are in the person's data ("raw", the default when it can), or the numbers the model reads ("features"). */
+  inputs?: "raw" | "features";
   /** The input and output kinds, when the model's own guess is wrong. */
   modality?: { input?: "image" | "text" | "tabular" | "audio"; output?: "classification" | "regression" | "text" | "image" };
   /** Class names, for a model that recorded none (or the wrong ones). */
   classNames?: string[];
+  /** For a model made elsewhere that gives one score per class: whether the scores are already probabilities, or raw scores (logits) to be made into them. A file does not say. */
+  scores?: "probabilities" | "raw";
+  /** How a picture model's pixel values are scaled: 0 to 1 (the default), or -1 to 1 (Teachable Machine, many MobileNet-based models). A model that was brought in says nothing of it. */
+  scale?: "0..1" | "-1..1";
   /** Per-field edits, by column name. */
   fields?: Record<string, Partial<Pick<SignatureField, "label" | "help" | "unit" | "type" | "options" | "min" | "max" | "default" | "required">>>;
 }

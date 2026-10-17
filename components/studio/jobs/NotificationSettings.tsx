@@ -8,6 +8,7 @@ import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { useNotificationPrefs } from "@/lib/jobs/notifyPrefs";
 import { desktopNotificationsSupported, sendWebhook, validateWebhookUrl, type WebhookResult } from "@/lib/jobs/notify";
+import { WEBHOOK_FORMATS, webhookBody, type WebhookFormat } from "@/lib/jobs/webhookFormat";
 
 type Permission = NotificationPermission | "unsupported";
 
@@ -59,11 +60,18 @@ export function NotificationSettings({ idPrefix = "notify", compact = false }: {
     setTestState("sending");
     const now = Date.now();
     setTestState(
-      await sendWebhook(url.trim(), {
-        source: "dlway",
-        event: "job.done",
-        job: { id: "test", kind: "import", title: "Test alert from DLWAY", state: "done", startedAt: new Date(now - 12_000).toISOString(), finishedAt: new Date(now).toISOString(), durationMs: 12_000 },
-      }),
+      await sendWebhook(
+        url.trim(),
+        webhookBody(
+          { title: "Test alert from DLWAY", text: "If you can read this, the webhook works.", problem: false, facts: [["Source", "DLWAY"], ["Took", "12 s"]] },
+          {
+            source: "dlway",
+            event: "job.done",
+            job: { id: "test", kind: "import", title: "Test alert from DLWAY", state: "done", startedAt: new Date(now - 12_000).toISOString(), finishedAt: new Date(now).toISOString(), durationMs: 12_000 },
+          },
+          prefs.webhook.format,
+        ),
+      ),
     );
   };
 
@@ -137,6 +145,21 @@ export function NotificationSettings({ idPrefix = "notify", compact = false }: {
               className={cn("w-full rounded-md border bg-background px-2.5 py-1.5 font-mono text-xs outline-none focus:border-primary/60", urlError ? "border-red-500/60" : "border-border")}
             />
             {urlError && <span className="text-[11px] text-red-500">{urlError}</span>}
+            <label className="flex items-center gap-2 text-xs text-muted-foreground">
+              Message format
+              <select
+                aria-label="Webhook message format"
+                value={prefs.webhook.format ?? "generic"}
+                onChange={(e) => void update({ webhook: { format: e.target.value as WebhookFormat } })}
+                className="rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground outline-none focus:border-primary/60"
+              >
+                {WEBHOOK_FORMATS.map((f) => (
+                  <option key={f.value} value={f.value}>
+                    {f.label}
+                  </option>
+                ))}
+              </select>
+            </label>
             <div className="flex items-center gap-3">
               <button
                 type="button"

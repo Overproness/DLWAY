@@ -48,12 +48,16 @@ export interface GridSortKey {
   desc: boolean;
 }
 
-export type GridPredicateOp = "eq" | "neq" | "contains" | "gt" | "gte" | "lt" | "lte" | "isNull" | "notNull";
+export type GridPredicateOp = "eq" | "neq" | "contains" | "gt" | "gte" | "lt" | "lte" | "isNull" | "notNull" | "in";
 
 export interface GridPredicate {
   column: string;
   op: GridPredicateOp;
   value?: CellValue;
+  /** For "in": the values that keep a row (compared as text, so 5 and "5" are the same). */
+  values?: CellValue[];
+  /** For "in": empty cells are kept too. */
+  includeBlank?: boolean;
 }
 
 /**

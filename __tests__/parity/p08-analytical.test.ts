@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect } from "vitest";
 import { openEngine, loadMini } from "./harness/engine";
 import { enrichedOrders, type Enriched } from "./harness/enriched";
 import { runOnFrame, step } from "./harness/recipe";
-import { gap, near, ok } from "./harness/parity";
+import { near, ok } from "./harness/parity";
 import { expectTable, table, values, sorted, tidy } from "./harness/golden";
 import type { EngineHandle } from "../../lib/dataHub/engine/types";
 import type { DataFrame } from "../../lib/ml/preprocessing/types";

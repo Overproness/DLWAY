@@ -41,6 +41,7 @@ export function buildBarCode(data: ChartDataRow[], cfg: BarChartConfig): string 
     yAxisMax: cfg.yAxisMax,
     displayUnit: cfg.displayUnit,
     numberFormat: cfg.numberFormat,
+    axisLabelMode: cfg.axisLabelMode,
   });
 
   return `

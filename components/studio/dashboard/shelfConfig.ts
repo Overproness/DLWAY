@@ -25,7 +25,10 @@ export interface ShelfSlot {
 // Point/bubble-mark chart types — the only ones with a genuine Size
 // encoding (see chartGenerators/scatter and packed-bubble); also drives
 // Dashboard.tsx's level-of-detail row grouping for these two.
-export const SIZE_CHART_TYPES = new Set(["scatter", "scatter-plot", "packed-bubble", "azure-maps"]);
+/** The widget types that are objects on the page rather than charts of fields. */
+export const OBJECT_WIDGET_TYPES = new Set(["container", "textbox", "image", "shape", "webpage", "spacer", "download", "navigator", "qa", "writeback", "scorecard"]);
+
+export const SIZE_CHART_TYPES = new Set(["scatter", "scatter-plot", "packed-bubble", "azure-maps", "scatter-matrix", "parallel-coordinates", "contour", "surface", "density-map", "flow-map", "layered-map"]);
 
 // True Rows x Columns cross-tab visuals — reuse the `columns` shelf for the
 // row-grouping dimension and the `color` shelf (already a "pivot a second
@@ -45,7 +48,16 @@ const XY_SCATTER_TYPES = new Set(["scatter", "scatter-plot"]);
 // Single dimension -> slices/segments, single measure -> value. No color/
 // size/shape/detail encoding is read by these generators (see chartGenerators
 // data-contract survey), so those wells are omitted rather than shown dead.
-const CATEGORY_VALUE_TYPES = new Set(["donut", "funnel", "treemap", "waterfall", "ribbon", "decomposition-tree", "smart-narrative", "word-cloud", "choropleth"]);
+const CATEGORY_VALUE_TYPES = new Set(["donut", "funnel", "treemap", "waterfall", "ribbon", "decomposition-tree", "smart-narrative", "word-cloud", "choropleth", "calendar-heatmap", "shape-map"]);
+
+// Charts of an edge list: Source on Columns, Target pivoted from Color, Weight as the measure.
+const EDGE_LIST_TYPES = new Set(["network-diagram", "sankey", "chord"]);
+// Many measures at once, one mark per row: a field for every measure, and a Color or Detail field to tell the rows apart.
+const MULTI_MEASURE_ROW_TYPES = new Set(["scatter-matrix", "parallel-coordinates"]);
+// X and Y measures with an optional height: the surface is the density of points unless a measure is given for Size.
+const GRID_SURFACE_TYPES = new Set(["contour", "surface"]);
+// Maps of coordinates: points, routes, the density of points.
+const MAP_POINT_TYPES = new Set(["density-map", "flow-map", "layered-map"]);
 
 // No dimension at all — a single aggregate value (+ optional 2nd measure as
 // a comparison target), summed across every row regardless of any grouping.
@@ -66,6 +78,8 @@ const CHART_LABELS: Record<string, { dimension: string; measure: string; measure
   "smart-narrative": { dimension: "Category", measure: "Value" },
   "word-cloud": { dimension: "Word", measure: "Size" },
   choropleth: { dimension: "Region", measure: "Value", measureHint: "Region name must match the basemap (e.g. country or US state name)" },
+  "calendar-heatmap": { dimension: "Date", measure: "Value", measureHint: "Dates such as 2024-03-05; every day of the year is drawn" },
+  "shape-map": { dimension: "Region", measure: "Value", measureHint: "The region name must match a name in the polygons you load (Marks panel, Map)" },
 };
 
 // How many explicit measures each cartesian-family generator reads
@@ -81,6 +95,16 @@ const MULTI_MEASURE_HINTS: Record<string, string> = {
   line: "Up to 4 measures = separate line series",
   "dual-line": "1st = left axis, 2nd = right axis",
   combo: "1st = bars, 2nd = line overlay",
+  radar: "Each measure is one shape; each Columns value is a spoke",
+  lollipop: "Up to 4 measures = separate stems per category",
+  dumbbell: "1st = one end, 2nd = the other end",
+  slope: "2 or more measures = the points in time to join",
+  bump: "Several measures, or one measure with a Color field = the series ranked in each period",
+  butterfly: "1st = left side, 2nd = right side",
+  candlestick: "Open, High, Low, Close in that order (or High, Low, Close)",
+  ohlc: "Open, High, Low, Close in that order (or High, Low, Close)",
+  marimekko: "Segments of each column: several measures, or one measure with a Color field",
+  sunburst: "Outer group on Columns, inner level on Color, one measure",
 };
 
 export function getShelfSlots(chartType: string | undefined): ShelfSlot[] {
@@ -99,17 +123,46 @@ export function getShelfSlots(chartType: string | undefined): ShelfSlot[] {
   if (chartType === "button") {
     return [];
   }
+  // Objects on the page (a container, a text box, an image …) are not drawn from fields.
+  if (OBJECT_WIDGET_TYPES.has(chartType)) return [];
 
   // Edge list (Source -> Target, weighted) — reuses the exact same generic "single measure +
   // Color-dimension pivot" aggregation every other chart gets from Dashboard.tsx when a
   // dimension is dropped on Color (see the long comment there), just relabeled: Source is the
   // row-grouping dimension, Target is the Color-pivot dimension, and each pivoted cell becomes
   // one edge's weight. No new aggregation path needed.
-  if (chartType === "network-diagram") {
+  if (EDGE_LIST_TYPES.has(chartType)) {
     return [
-      { role: "columns", label: "Source", acceptType: "dimension", hint: "Edge source node" },
-      { role: "color", label: "Target", acceptType: "dimension", hint: "Edge target node" },
-      { role: "rows", label: "Weight", acceptType: "measure", hint: "Edge weight / thickness" },
+      { role: "columns", label: "Source", acceptType: "dimension", hint: chartType === "network-diagram" ? "Edge source node" : "Where the flow starts" },
+      { role: "color", label: "Target", acceptType: "dimension", hint: chartType === "network-diagram" ? "Edge target node" : "Where the flow ends; a Target that is also a Source continues the flow" },
+      { role: "rows", label: "Weight", acceptType: "measure", hint: chartType === "network-diagram" ? "Edge weight / thickness" : "How much flows" },
+    ];
+  }
+
+  if (MULTI_MEASURE_ROW_TYPES.has(chartType)) {
+    return [
+      { role: "rows", label: "Measures", acceptType: "measure", hint: "2 to 8 measures, one axis (or one panel) each" },
+      { role: "color", label: "Color", acceptType: "dimension", hint: "Colors the rows by group" },
+      { role: "detail", label: "Detail", acceptType: "dimension", hint: "One mark per value of this field (default: every row)" },
+    ];
+  }
+
+  // Points and routes: the coordinates are measures (one row, one point or route), a Weight says how much each counts, Color and Detail tell them apart.
+  if (MAP_POINT_TYPES.has(chartType)) {
+    const flows = chartType === "flow-map";
+    return [
+      { role: "rows", label: flows ? "Origin / destination" : "Longitude, latitude", acceptType: "measure", hint: flows ? "In order: origin longitude, origin latitude, destination longitude, destination latitude" : "In order: longitude, latitude (add the destination longitude and latitude for flows)" },
+      { role: "size", label: "Weight", acceptType: "measure", hint: "How much each row counts: the width of a flow, the size of a symbol, the weight of a point in the density" },
+      { role: "color", label: "Color", acceptType: "dimension", hint: "Colors the symbols and flows by group" },
+      { role: "detail", label: "Detail", acceptType: "dimension", hint: "One mark per value of this field (default: every row), and its name" },
+    ];
+  }
+
+  if (GRID_SURFACE_TYPES.has(chartType)) {
+    return [
+      { role: "rows", label: "X", acceptType: "measure", hint: "Horizontal axis measure" },
+      { role: "columns", label: "Y", acceptType: "measure", hint: "Vertical axis measure" },
+      { role: "size", label: "Height", acceptType: "measure", hint: "Optional: the value the surface follows; without it the height is how crowded the points are" },
     ];
   }
 

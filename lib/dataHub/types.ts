@@ -67,6 +67,7 @@ export interface LoadedFile {
     | "netcdf"
     | "stata"
     | "sas"
+    | "spss"
     | "mat"
     | "orc"
     | "npy"

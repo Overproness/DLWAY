@@ -10,6 +10,7 @@
 //   - a test that ran and passed counts as "executed". Its title says "[L1 workaround]" when the feature is only reached by a workaround; otherwise it is parity (L2).
 //   - a test titled "[audited]" only checks that the code is there (files and words in them). It never counts as run: the step is marked with †.
 //   - a todo test ("— MISSING: …") is a feature the tool does not have. A step with only those is L0; a step with a run test and a missing part is marked with *.
+//   - a skipped test ("— OUT OF SCOPE: …") is a feature the tool cannot have by design (a server, accounts, a third party's service). A step with only those is ⊘; it is not counted as missing work, and a step with a run test and an out-of-scope part is marked with *.
 //   - any failing test marks the step ✗, whatever else it has.
 //   L3 (parity plus convenience) and L4 (better) are properties of the interface and are marked by hand, never by this script.
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
@@ -39,7 +40,7 @@ for (const file of report.testResults) {
     const m = /^\[([A-Z]\d{2}[^\]]*)\]/.exec(t.title) ?? /^\[(P\d{2}\.[^\]]+)\]/.exec(t.title);
     if (!m) continue;
     const id = m[1];
-    const kind = t.status === "todo" || t.title.includes(" — MISSING:") ? "gap" : /\[audited(, L1)?\]\s*$/.test(t.title) ? "audited" : "ok";
+    const kind = t.title.includes(" — OUT OF SCOPE:") ? "out" : t.status === "todo" || t.title.includes(" — MISSING:") ? "gap" : /\[audited(, L1)?\]\s*$/.test(t.title) ? "audited" : "ok";
     tests.push({ id, kind, level1: /\[(L1 workaround|audited, L1)\]/.test(t.title), status: t.status, title: t.title, file: file.name.split("/").pop() });
   }
 }
@@ -73,7 +74,8 @@ function judge(list) {
   const run = list.filter((t) => t.kind === "ok" && t.status === "passed");
   const audits = list.filter((t) => t.kind === "audited" && t.status === "passed");
   const gaps = list.filter((t) => t.kind === "gap");
-  const skippedOk = list.filter((t) => t.kind !== "gap" && t.status !== "passed");
+  const outs = list.filter((t) => t.kind === "out");
+  const skippedOk = list.filter((t) => t.kind !== "gap" && t.kind !== "out" && t.status !== "passed");
   if (skippedOk.length && !run.length && !audits.length) return { status: "☐", failed: [] };
   let level;
   let dagger = false;
@@ -82,9 +84,10 @@ function judge(list) {
     level = audits.some((t) => !t.level1) ? "L2" : "L1";
     dagger = true;
   } else if (gaps.length) level = "L0";
+  else if (outs.length) return { status: "⊘", failed: [] };
   else return { status: "☐", failed: [] };
   // an exact-id test that ran beats an audit of the same step: the step is run
-  const partial = level !== "L0" && gaps.length > 0;
+  const partial = level !== "L0" && gaps.length + outs.length > 0;
   return { status: `${level}${dagger ? "†" : ""}${partial ? "*" : ""}`, failed: [] };
 }
 
@@ -95,10 +98,12 @@ const matrixText = readFileSync(matrixPath, "utf8");
 const eol = matrixText.includes("\r\n") ? "\r\n" : "\n";
 const lines = matrixText.split(/\r?\n/);
 const rows = [];
-const LEGEND = "**Status written by `scripts/parity-report.mjs`:** `L2` run and passing · `L1` reached by a workaround · `L0` missing · `†` only the code was checked, nothing was run · `*` part of the step is missing · `✗` a test of the step fails · `☐` no test. L3 and L4 are marked by hand.";
-let legendDone = lines.some((l) => l.startsWith("**Status written by"));
+const LEGEND = "**Status written by `scripts/parity-report.mjs`:** `L2` run and passing · `L1` reached by a workaround · `L0` missing · `⊘` out of scope by design · `†` only the code was checked, nothing was run · `*` part of the step is missing · `✗` a test of the step fails · `☐` no test. L3 and L4 are marked by hand.";
+let legendDone = false;
 const out = lines.map((line) => {
-  if (!legendDone && line.startsWith("**Status** legend")) {
+  // the legend line is written afresh each time, so it always names every status the script can write
+  if (line.startsWith("**Status written by")) return LEGEND;
+  if (!legendDone && line.startsWith("**Status** legend") && !lines.some((l) => l.startsWith("**Status written by"))) {
     legendDone = true;
     return `${line}\n\n${LEGEND}`;
   }
@@ -132,31 +137,32 @@ if (!dry) writeFileSync(matrixPath, out.join(eol));
 // ── the summary ───────────────────────────────────────────────────────────────────────────────────────────────────────
 const count = (pred) => rows.filter(pred).length;
 const pipelines = [...new Set(rows.map((r) => r.step.slice(0, 3)))].sort();
-const table = ["| Pipeline | Steps | L2 | L2* | L1 | L1* | † (code only) | L0 | no test | ✗ |", "|---|---|---|---|---|---|---|---|---|---|"];
+const table = ["| Pipeline | Steps | L2 | L2* | L1 | L1* | † (code only) | L0 | ⊘ out of scope | no test | ✗ |", "|---|---|---|---|---|---|---|---|---|---|---|"];
 for (const p of pipelines) {
   const mine = rows.filter((r) => r.step.startsWith(p));
   const c = (pred) => mine.filter(pred).length;
-  table.push(`| ${p} | ${mine.length} | ${c((r) => r.status === "L2")} | ${c((r) => r.status === "L2*")} | ${c((r) => r.status === "L1")} | ${c((r) => r.status === "L1*")} | ${c((r) => r.status.includes("†"))} | ${c((r) => r.status === "L0")} | ${c((r) => r.status === "☐")} | ${c((r) => r.status === "✗")} |`);
+  table.push(`| ${p} | ${mine.length} | ${c((r) => r.status === "L2")} | ${c((r) => r.status === "L2*")} | ${c((r) => r.status === "L1")} | ${c((r) => r.status === "L1*")} | ${c((r) => r.status.includes("†"))} | ${c((r) => r.status === "L0")} | ${c((r) => r.status === "⊘")} | ${c((r) => r.status === "☐")} | ${c((r) => r.status === "✗")} |`);
 }
-table.push(`| **All** | ${rows.length} | ${count((r) => r.status === "L2")} | ${count((r) => r.status === "L2*")} | ${count((r) => r.status === "L1")} | ${count((r) => r.status === "L1*")} | ${count((r) => r.status.includes("†"))} | ${count((r) => r.status === "L0")} | ${count((r) => r.status === "☐")} | ${count((r) => r.status === "✗")} |`);
+table.push(`| **All** | ${rows.length} | ${count((r) => r.status === "L2")} | ${count((r) => r.status === "L2*")} | ${count((r) => r.status === "L1")} | ${count((r) => r.status === "L1*")} | ${count((r) => r.status.includes("†"))} | ${count((r) => r.status === "L0")} | ${count((r) => r.status === "⊘")} | ${count((r) => r.status === "☐")} | ${count((r) => r.status === "✗")} |`);
 
 const totals = {
   run: tests.filter((t) => t.kind === "ok" && t.status === "passed").length,
   audited: tests.filter((t) => t.kind === "audited" && t.status === "passed").length,
   gaps: tests.filter((t) => t.kind === "gap").length,
+  out: tests.filter((t) => t.kind === "out").length,
   failed: tests.filter((t) => t.status === "failed").length,
 };
-const scoreTable = ["| Incumbent | Features of its in the matrix | Run, complete (L2) | Run, with a part missing (L2*) | Workaround (L1, L1*) | Code checked only (†) | Missing (L0) |", "|---|---|---|---|---|---|---|"];
+const scoreTable = ["| Incumbent | Features of its in the matrix | Run, complete (L2) | Run, with a part missing (L2*) | Workaround (L1, L1*) | Code checked only (†) | Missing (L0) | Out of scope (⊘) |", "|---|---|---|---|---|---|---|---|"];
 for (const [name, key] of incumbents) {
   const mine = rows.filter((r) => r.present[key]);
   const c = (pred) => mine.filter(pred).length;
-  scoreTable.push(`| ${name} | ${mine.length} | ${c((r) => r.status === "L2")} (${((100 * c((r) => r.status === "L2")) / mine.length).toFixed(1)}%) | ${c((r) => r.status === "L2*")} | ${c((r) => /^L1\*?$/.test(r.status))} | ${c((r) => r.status.includes("†"))} | ${c((r) => r.status === "L0")} |`);
+  scoreTable.push(`| ${name} | ${mine.length} | ${c((r) => r.status === "L2")} (${((100 * c((r) => r.status === "L2")) / mine.length).toFixed(1)}%) | ${c((r) => r.status === "L2*")} | ${c((r) => /^L1\*?$/.test(r.status))} | ${c((r) => r.status.includes("†"))} | ${c((r) => r.status === "L0")} | ${c((r) => r.status === "⊘")} |`);
 }
-const extras = [...extra].map(([key, list]) => `| ${key} | ${list.filter((t) => t.kind === "ok" && t.status === "passed").length} | ${list.filter((t) => t.kind === "audited" && t.status === "passed").length} | ${list.filter((t) => t.kind === "gap").length} | ${list.filter((t) => t.status === "failed").length} |`);
+const extras = [...extra].map(([key, list]) => `| ${key} | ${list.filter((t) => t.kind === "ok" && t.status === "passed").length} | ${list.filter((t) => t.kind === "audited" && t.status === "passed").length} | ${list.filter((t) => t.kind === "gap").length} | ${list.filter((t) => t.kind === "out").length} | ${list.filter((t) => t.status === "failed").length} |`);
 const failing = tests.filter((t) => t.status === "failed");
 
 const summary = [
-  `Tests in the parity suites: **${totals.run} run and passing**, **${totals.audited} code-presence checks passing** (not run), **${totals.gaps} missing features written down**, **${totals.failed} failing**${suiteFailures.length ? `, ${suiteFailures.length} file(s) that did not load` : ""}.`,
+  `Tests in the parity suites: **${totals.run} run and passing**, **${totals.audited} code-presence checks passing** (not run), **${totals.gaps} missing features written down**, **${totals.out} out of scope by design** (skipped), **${totals.failed} failing**${suiteFailures.length ? `, ${suiteFailures.length} file(s) that did not load` : ""}.`,
   "",
   "### The matrix, by pipeline",
   ...table,
@@ -165,8 +171,8 @@ const summary = [
   ...scoreTable,
   "",
   "### Checks outside the matrix's steps (the brief's dashboards, Full defects D01–D30, scale and master-DAG nodes)",
-  "| Group | Run, passing | Code checked | Missing | Failing |",
-  "|---|---|---|---|---|",
+  "| Group | Run, passing | Code checked | Missing | Out of scope | Failing |",
+  "|---|---|---|---|---|---|",
   ...extras,
   ...(failing.length ? ["", "### Failing", ...failing.map((t) => `- ${t.title} (${t.file})`)] : []),
   ...(suiteFailures.length ? ["", "### Files that did not load", ...suiteFailures.map((f) => `- ${f.file}: ${f.message}`)] : []),

@@ -1,11 +1,15 @@
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { X, Zap } from "lucide-react";
+import { Layers, X, Zap } from "lucide-react";
 import type { ColumnFormatSpec } from "@/lib/ml/preprocessing/columnFormat";
 import type { AggFn, DashboardParameter, Field, ShelfRole } from "./types";
 import { ValueFormatEditor } from "./ValueFormatEditor";
 import { AGG_LABELS, aggName, aggOptionsFor, defaultAggFor, ROWS_FIELD_ID } from "./aggFns";
+import { FieldGroupingEditor } from "./FieldGroupingEditor";
+import { describeGrouping, isGrouped } from "./fieldGrouping";
+import type { FieldGrouping } from "./types";
+import type { CalculatedItem } from "./calculatedItems";
 
 /** Small lightning-bolt affordance that lets a field pill bind to a list-kind parameter,
  *  so its underlying column can be swapped at view time (Tableau's "use as parameter"). */
@@ -81,16 +85,86 @@ interface ShelfProps {
   onChangeAgg?: (fieldId: string, agg: AggFn) => void;
   /** Sets how a value field's numbers are written; undefined puts the chart's automatic format back. */
   onChangeFormat?: (fieldId: string, format: ColumnFormatSpec | undefined) => void;
+  /** Groups a dimension's values (dates by a part, numbers into bins, items by hand); undefined puts the field's own values back. */
+  onChangeGrouping?: (fieldId: string, grouping: FieldGrouping | undefined) => void;
+  /** Sets a dimension's calculated items (more members worked out from the others); undefined takes them away. */
+  onChangeItems?: (fieldId: string, items: CalculatedItem[] | undefined) => void;
+  /** Some of the values a field holds, for the items of a group to be picked from. */
+  valuesOf?: (fieldId: string) => (string | number)[];
   acceptType?: "dimension" | "measure" | "any";
   /** List-kind parameters available for binding — omit/empty to hide the bind affordance entirely. */
   parameters?: DashboardParameter[];
   onChangeParam?: (fieldId: string, paramId: string | undefined) => void;
+  /** A calculation typed on the shelf ("[Sales] * 2"): gives a sentence when it cannot be used, null when it was put on the shelf. */
+  onAddCalculation?: (expression: string) => string | null;
 }
 
 function dragFieldOut(e: React.DragEvent, field: Field, shelfRole: ShelfRole) {
   e.dataTransfer.setData("application/json", JSON.stringify(field));
   e.dataTransfer.setData(ORIGIN_SHELF_MIME, shelfRole);
   e.dataTransfer.effectAllowed = "move";
+}
+
+/** A dimension on a shelf: its name, a way to bind it to a parameter, and (when the shelf offers it) a menu to group its values. */
+function DimensionBadge({
+  field,
+  shelfRole,
+  onRemove,
+  parameters,
+  onChangeParam,
+  onChangeGrouping,
+  onChangeItems,
+  valuesOf,
+}: {
+  field: Field;
+  shelfRole: ShelfRole;
+  onRemove: (id: string) => void;
+  parameters?: DashboardParameter[];
+  onChangeParam?: (fieldId: string, paramId: string | undefined) => void;
+  onChangeGrouping?: (id: string, grouping: FieldGrouping | undefined) => void;
+  onChangeItems?: (id: string, items: CalculatedItem[] | undefined) => void;
+  valuesOf?: (fieldId: string) => (string | number)[];
+}) {
+  const [open, setOpen] = useState(false);
+  const grouped = isGrouped(field.grouping) || (field.calculatedItems?.length ?? 0) > 0;
+  const name = parameters?.find((p) => p.id === field.paramId)?.name ?? field.name;
+  const badge = (
+    <Badge
+      variant="outline"
+      draggable
+      onDragStart={(e) => dragFieldOut(e, field, shelfRole)}
+      className="text-[10px] h-5 gap-1 cursor-grab active:cursor-grabbing bg-accent/10 border-accent/30 text-accent max-w-[10rem]"
+      onClick={() => onChangeGrouping && !field.paramId && setOpen(true)}
+    >
+      <span className="truncate min-w-0" title={grouped ? `${name}, grouped ${describeGrouping(field.grouping)}` : name}>
+        {name}
+      </span>
+      {grouped && <Layers aria-label="Grouped" className="h-2.5 w-2.5 shrink-0" />}
+      {parameters && onChangeParam && <ParamBindButton field={field} parameters={parameters} onChangeParam={onChangeParam} />}
+      <X
+        className="h-2.5 w-2.5 cursor-pointer hover:text-destructive transition-colors"
+        onClick={(e) => {
+          e.stopPropagation();
+          onRemove(field.id);
+        }}
+      />
+    </Badge>
+  );
+  if (!onChangeGrouping || field.paramId) return badge;
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>{badge}</PopoverTrigger>
+      <PopoverContent className="w-72 p-2" align="start">
+        <FieldGroupingEditor
+          value={field.grouping}
+          values={valuesOf?.(field.id) ?? []}
+          onChange={(next) => onChangeGrouping(field.id, next)}
+          items={field.calculatedItems}
+          onChangeItems={onChangeItems ? (next) => onChangeItems(field.id, next) : undefined}
+        />
+      </PopoverContent>
+    </Popover>
+  );
 }
 
 function AggBadge({
@@ -184,11 +258,18 @@ export function Shelf({
   onRemove,
   onChangeAgg,
   onChangeFormat,
+  onChangeGrouping,
+  onChangeItems,
+  valuesOf,
   acceptType = "any",
   parameters,
   onChangeParam,
+  onAddCalculation,
 }: ShelfProps) {
   const [dragOver, setDragOver] = useState(false);
+  const [typing, setTyping] = useState(false);
+  const [text, setText] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
 
   return (
     <div
@@ -232,27 +313,60 @@ export function Shelf({
               onChangeParam={onChangeParam}
             />
           ) : (
-            <Badge
+            <DimensionBadge
               key={f.id}
-              variant="outline"
-              draggable
-              onDragStart={(e) => dragFieldOut(e, f, shelfRole)}
-              className="text-[10px] h-5 gap-1 cursor-grab active:cursor-grabbing bg-accent/10 border-accent/30 text-accent max-w-[10rem]"
-            >
-              <span className="truncate min-w-0" title={parameters?.find((p) => p.id === f.paramId)?.name ?? f.name}>
-                {parameters?.find((p) => p.id === f.paramId)?.name ?? f.name}
-              </span>
-              {parameters && onChangeParam && (
-                <ParamBindButton field={f} parameters={parameters} onChangeParam={onChangeParam} />
-              )}
-              <X
-                className="h-2.5 w-2.5 cursor-pointer hover:text-destructive transition-colors"
-                onClick={() => onRemove(f.id)}
-              />
-            </Badge>
+              field={f}
+              shelfRole={shelfRole}
+              onRemove={onRemove}
+              parameters={parameters}
+              onChangeParam={onChangeParam}
+              onChangeGrouping={shelfRole === "columns" || shelfRole === "color" ? onChangeGrouping : undefined}
+              onChangeItems={shelfRole === "columns" || shelfRole === "color" ? onChangeItems : undefined}
+              valuesOf={valuesOf}
+            />
           ),
         )}
-        {fields.length === 0 && (
+        {onAddCalculation &&
+          (typing ? (
+            <span className="flex items-center gap-1">
+              <input
+                autoFocus
+                aria-label={`Calculation for ${label}`}
+                value={text}
+                placeholder="[Sales] * 2"
+                spellCheck={false}
+                className="h-5 w-44 rounded border border-border bg-background px-1.5 font-mono text-[10px] outline-none focus:border-primary/60"
+                onChange={(e) => {
+                  setText(e.target.value);
+                  setProblem(null);
+                }}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === "Escape") {
+                    setTyping(false);
+                    setText("");
+                    setProblem(null);
+                  } else if (e.key === "Enter") {
+                    e.preventDefault();
+                    const error = onAddCalculation(text);
+                    if (error) setProblem(error);
+                    else {
+                      setTyping(false);
+                      setText("");
+                      setProblem(null);
+                    }
+                  }
+                }}
+                onBlur={() => !text && setTyping(false)}
+              />
+              {problem && <span className="text-[10px] text-destructive">{problem}</span>}
+            </span>
+          ) : (
+            <button type="button" title="Type a calculation" aria-label={`Type a calculation on ${label}`} onClick={() => setTyping(true)} className="rounded px-1 font-mono text-[10px] text-muted-foreground/60 hover:bg-muted/50 hover:text-foreground">
+              ƒx
+            </button>
+          ))}
+        {fields.length === 0 && !typing && (
           <span className="text-[10px] text-muted-foreground/40 italic">
             {acceptType === "any" ? "Drop fields here" : acceptType === "measure" ? "Drop a measure here, or any field to count" : `Drop ${acceptType}s here`}
           </span>

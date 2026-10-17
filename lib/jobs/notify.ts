@@ -6,6 +6,7 @@
 
 import { useJobStore } from "./jobStore";
 import { useNotificationPrefs, type NotificationPrefs } from "./notifyPrefs";
+import { webhookBody, type WebhookMessage } from "./webhookFormat";
 import type { Job, JobKind } from "./types";
 
 type FinishedJob = Job & { state: "done" | "failed" };
@@ -181,7 +182,9 @@ export function startJobNotifier(): () => void {
         }
       }
       if (shouldNotify(job, prefs, "webhook", { hidden })) {
-        void sendWebhook(prefs.webhook.url.trim(), webhookPayload(job)).then((result) => {
+        const content = notificationContent(job);
+        const message: WebhookMessage = { title: content.title, text: content.body, problem: job.state === "failed", facts: [["Job", job.title], ["Result", job.state], ["Took", durationLabel(job.updatedAt - job.createdAt)]] };
+        void sendWebhook(prefs.webhook.url.trim(), webhookBody(message, webhookPayload(job), prefs.webhook.format)).then((result) => {
           const message =
             result.status === "delivered"
               ? "Webhook delivered."

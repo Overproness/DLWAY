@@ -182,6 +182,8 @@ export const EXTRA: { formula: string; tolerance?: number }[] = [
   { formula: "LEFT([t], [i])" }, { formula: "RIGHT([t], [n])" }, { formula: "SUBSTRING([t], [i], [i])" }, { formula: "LEFT([t], 2.7)" }, { formula: "RIGHT([t], 0.5)" }, { formula: "SUBSTRING([u], 1.5, 2.5)" },
   { formula: "MODE([i])" }, { formula: "PRODUCT([b])" }, { formula: 'COUNTIF([t] == "Yes")' }, { formula: "SUMIF([n], [i] > 1)", tolerance: 1e-9 }, { formula: "COUNTIF([n] > AVG([n]))" }, { formula: "DIVIDE([n], [i], [t])" },
   { formula: 'IFS([n] > 100, "huge", [n] > 1, "big", TRUE, "small")' }, { formula: 'SWITCH([t], "Yes", 1, "no", 0, -1)' }, { formula: "XOR([t], [u], [b])" }, { formula: "COALESCE([t], [u], [n])" },
+  // a result built on the result before it (PREVIOUS_VALUE): a running total, a decay, a text that grows
+  { formula: "PREVIOUS_VALUE(0) + [i]" }, { formula: "ROUND(PREVIOUS_VALUE(100) * 0.9 + [i], 6)", tolerance: 1e-9 }, { formula: 'IF([i] > 1, PREVIOUS_VALUE(0) + 1, PREVIOUS_VALUE(0))' },
   // CALCULATE with a condition that itself summarises (SQL leaves it to the engine; a window cannot sit inside another's filter)
   { formula: "CALCULATE(SUM([i]), [n] > AVG([n]))" }, { formula: "CALCULATE(SUM([i]), [b], [t] == \"Yes\", ALL())" },
 ];

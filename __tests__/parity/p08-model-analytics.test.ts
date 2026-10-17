@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, describe, expect } from "vitest";
 import { openEngine, loadMini } from "./harness/engine";
 import { miniModel } from "./harness/model";
-import { gap, near, ok, MONEY, RATIO } from "./harness/parity";
+import { near, ok, MONEY, RATIO } from "./harness/parity";
 import { SemanticModel } from "../../lib/model/semantic";
 import { parseDate } from "../../lib/model/dax/dates";
 import { generateDateTable } from "../../lib/model/dateTable";

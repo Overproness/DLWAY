@@ -63,7 +63,7 @@ export const CAPABILITY_MATRIX: CapabilityRow[] = [
   {
     name: "arbitraryFileWatching",
     label: "Arbitrary local file watching",
-    webStudioSession: { supported: false, description: "No general reliable watcher in the initial Web module." },
+    webStudioSession: { supported: false, description: "No general watcher for files anywhere on the computer. A folder inside the connected project folder can be watched: the \"new file\" schedule looks every half minute while the project is open." },
     futureDesktopRunner: { description: "Native watcher with debounce and file-stability checks." },
   },
   {

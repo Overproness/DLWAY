@@ -28,6 +28,7 @@ import {
 } from "@/components/studio/datahub/database/connectionForm";
 import { resolveImportMode, type DatabaseImportMode } from "@/lib/database/snapshotMode";
 import { readDatabaseSnapshot } from "@/lib/database/readSnapshot";
+import { rowsToCsv } from "@/lib/database/rowsToCsv";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { databaseTableKey, importedDatabaseTables } from "@/lib/dataHub/model/importedDatabaseTables";
 import { engineResultToDataFrame, loadDatasetSource } from "@/lib/dataHub/transform/loadDatasetSource";
@@ -139,6 +140,9 @@ import {
   Network,
 } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { rememberConnectionPrivacy } from "@/lib/governance/connectionPrivacy";
+import type { SqlRequestBody, SqlResponse } from "@/components/studio/datahub/database/SqlPanel";
+import { PRIVACY_INFO, type PrivacyLevel } from "@/lib/governance/privacy";
 
 function parseJSONTable(text: string): {
   headers: string[];
@@ -427,6 +431,7 @@ export const DataHubView = memo(function DataHubView({
         schema: databaseForm.schema || undefined,
         username: databaseForm.username || undefined,
         ssl: databaseForm.ssl,
+        privacy: databaseForm.privacy,
         connectionString: databaseForm.connectionString || undefined,
         account: databaseForm.account || undefined,
         warehouse: databaseForm.warehouse || undefined,
@@ -761,6 +766,24 @@ export const DataHubView = memo(function DataHubView({
     },
     [databaseApi, toast],
   );
+  // ─── Privacy level of a connection (where its data may go) ───
+  useEffect(() => rememberConnectionPrivacy(databaseConnections), [databaseConnections]);
+  const saveConnectionPrivacy = useCallback(
+    async (connectionId: string, privacy: PrivacyLevel) => {
+      const data = await databaseApi<{ connection: DatabaseConnectionPublic }>(`/api/studio/database/connections/${connectionId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ config: { privacy } }),
+      });
+      setDatabaseConnections((prev) => prev.map((c) => (c.id === connectionId ? { ...data.connection, schemaCache: c.schemaCache ?? data.connection.schemaCache } : c)));
+      toast({ title: "Privacy level updated", description: `${PRIVACY_INFO[privacy].label}: ${PRIVACY_INFO[privacy].description}` });
+    },
+    [databaseApi, toast],
+  );
+  // ─── Native SQL on a connection ───
+  const runNativeSql = useCallback(
+    (connectionId: string, body: SqlRequestBody) => databaseApi<SqlResponse>(`/api/studio/database/connections/${connectionId}/query`, { method: "POST", body: JSON.stringify(body) }),
+    [databaseApi],
+  );
   const loadConnectionWrites = useCallback(
     async (connectionId: string): Promise<WriteLogRow[]> => {
       const data = await databaseApi<{ writes: WriteLogRow[] }>(`/api/studio/database/connections/${connectionId}/writes`);
@@ -858,6 +881,7 @@ export const DataHubView = memo(function DataHubView({
             "netcdf",
             "stata",
             "sas",
+            "spss",
             "mat",
             "orc",
             "npy",
@@ -1586,6 +1610,21 @@ export const DataHubView = memo(function DataHubView({
     [],
   );
 
+  const saveQueryAsDataset = useCallback(
+    async (_connectionId: string, name: string, headers: string[], rows: (string | number)[][]): Promise<string | null> => {
+      const csv = rowsToCsv(headers, rows);
+      const base = name.replace(/\.csv$/i, "").replace(/[\\/:*?"<>|]+/g, "_") || "query result";
+      const result = await addFile(new File([csv], `${base}.csv`, { type: "text/csv" }));
+      if (!result.id) {
+        toast({ title: "Could not keep the rows", description: "The import failed. The Jobs screen has the details." });
+        return null;
+      }
+      toast({ title: "Dataset created", description: `${rows.length.toLocaleString()} rows from the query.` });
+      return result.id;
+    },
+    [addFile, toast],
+  );
+
   // AddDataWizard's own addFile prop is deliberately narrower (file, folder?, parseOverrides?) —
   // it never needs archiveDepth (a recursive-extraction-only concept) or signal (the wizard has
   // no cancel affordance of its own yet) — this just re-orders onto the real function's own
@@ -1742,7 +1781,7 @@ export const DataHubView = memo(function DataHubView({
       const isJson = formatId === "json";
       const isTxt = formatId === "txt";
       const isArchive =
-        formatId === "zip" || formatId === "gzip" || formatId === "tar";
+        formatId === "zip" || formatId === "gzip" || formatId === "tar" || formatId === "sevenzip";
       const isBinaryTabular =
         formatId === "xlsx" ||
         formatId === "parquet" ||
@@ -1752,6 +1791,7 @@ export const DataHubView = memo(function DataHubView({
         formatId === "pdf" ||
         formatId === "docx" ||
         formatId === "hdf5" ||
+        formatId === "spss" ||
         formatId === "netcdf" ||
         formatId === "npy" ||
         formatId === "npz" ||
@@ -3034,6 +3074,9 @@ export const DataHubView = memo(function DataHubView({
         onTest={testDatabaseConnection}
         onDelete={(connectionId) => void deleteConnection(connectionId)}
         onSaveWritePolicy={saveWritePolicy}
+        onSaveConnectionPrivacy={saveConnectionPrivacy}
+        onRunSql={runNativeSql}
+        onSaveQueryAsDataset={saveQueryAsDataset}
         onLoadWrites={loadConnectionWrites}
         onSelectConnection={(connection) => {
           setSelectedConnectionId(connection.id);

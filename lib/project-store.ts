@@ -93,7 +93,11 @@ export type ProjectAssetType =
   // What drives a model's predictions: SHAP values or permutation importance for a model on a set of rows — see lib/ml/explain/.
   | "explanation"
   // A search over a model's settings: the ranges, the method, and every trial with its score — see lib/ml/tune/.
-  | "tuningStudy";
+  | "tuningStudy"
+  // The comments and notes people left on cells, visuals and pages, with who is mentioned — see lib/collab/comments.ts.
+  | "commentThreads"
+  // The people who may certify content, and the other settings of a project's governance — see lib/governance/assets.ts.
+  | "projectGovernance";
 
 export type ProjectAssetModule =
   | "explorer"

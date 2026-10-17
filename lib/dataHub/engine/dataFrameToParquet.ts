@@ -36,7 +36,9 @@ function csvCell(value: unknown, type: ColumnType): string {
   if (typeof value === "number") {
     // NaN and the infinities have no spelling every reader agrees on: they are "no value".
     if (!Number.isFinite(value)) return "";
-    text = String(value);
+    // A date-time is held as milliseconds; the engine reads it back as the date it is, not as a number it cannot cast.
+    const day = type === "datetime" ? new Date(value) : null;
+    text = day && !Number.isNaN(day.getTime()) ? day.toISOString().replace("T", " ").replace("Z", "") : String(value);
   } else if (typeof value === "boolean") {
     text = value ? "true" : "false";
   } else {
@@ -84,10 +86,13 @@ export async function dataFrameToParquet(engine: EngineHandle, df: DataFrame): P
   await engine.registerFile(source, new File([csv], source, { type: "text/csv" }));
   try {
     const names = df.columns.map((_, i) => quoteLiteral(`c${i}`)).join(", ");
+    const formats = (df.metadata?.columnFormats ?? {}) as Record<string, { kind?: string }>;
     const select = df.columns
       .map((c, i) => {
         const cast = storageType(c.type, c.values);
         const ident = quoteIdent(`c${i}`);
+        // bytes are held as hex text and written as bytes (a BLOB column); text that is not hex becomes empty
+        if (formats[c.name]?.kind === "binary") return `CASE WHEN regexp_matches(${ident}, '^([0-9a-fA-F]{2})+$') THEN unhex(${ident}) ELSE NULL END AS ${quoteIdent(outputNames[i])}`;
         return `${cast ? `TRY_CAST(${ident} AS ${cast})` : ident} AS ${quoteIdent(outputNames[i])}`;
       })
       .join(", ");

@@ -3,12 +3,12 @@ import { Plus, X } from "lucide-react";
 import { Button } from "../../../ui/button";
 import { Input } from "../../../ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../../ui/select";
-import { useSchemaColumnNames } from "./useSchemaColumns";
+import { useSchemaColumnNames, useSchemaRightColumnNames } from "./useSchemaColumns";
 import type { Aggregation, AggregationFunction } from "../../../../lib/ml/preprocessing/types";
 
 const FUNCTIONS: AggregationFunction[] = [
   "sum", "avg", "min", "max", "count", "count_all", "count_null", "count_distinct", "median", "mode", "std_dev", "std_dev_pop", "var", "var_pop", "product", "range", "percentile",
-  "skewness", "kurtosis", "geo_mean", "harmonic_mean", "first", "last", "concat", "concat_distinct",
+  "skewness", "kurtosis", "geo_mean", "harmonic_mean", "first", "last", "concat", "concat_distinct", "list", "list_distinct",
 ];
 
 /** What each calculation is called for the person, not the id the step stores. */
@@ -38,6 +38,8 @@ const FUNCTION_LABELS: Record<AggregationFunction, string> = {
   last: "Last",
   concat: "Join the values",
   concat_distinct: "Join the different values",
+  list: "Collect the values into a list",
+  list_distinct: "Collect the different values into a list",
 };
 
 /** The calculations that take one more setting, and what it asks for. */
@@ -50,13 +52,17 @@ const EXTRA_SETTING: Partial<Record<AggregationFunction, { placeholder: string; 
 interface AggregationsFieldProps {
   value: Aggregation[];
   onChange: (value: Aggregation[]) => void;
+  /** Take the columns from the second table of a step that reads two. */
+  source?: "right";
 }
 
 /** The name a calculation gets unless the person types another: "Sum of TotalCharges". */
 export const autoOutputName = (fn: AggregationFunction, column: string): string => (column ? `${FUNCTION_LABELS[fn]} of ${column}` : "");
 
-export function AggregationsField({ value, onChange }: AggregationsFieldProps) {
-  const columns = useSchemaColumnNames();
+export function AggregationsField({ value, onChange, source }: AggregationsFieldProps) {
+  const own = useSchemaColumnNames();
+  const second = useSchemaRightColumnNames();
+  const columns = source === "right" ? second : own;
   const aggregations = value ?? [];
 
   const update = (index: number, patch: Partial<Aggregation>) => {

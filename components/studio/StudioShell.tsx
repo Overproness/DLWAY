@@ -42,6 +42,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CommandPalette } from "@/components/studio/editor/CommandPalette";
 import { ProjectLockOverlay } from "@/components/studio/ProjectLockOverlay";
 import { useAccountStore } from "@/lib/account-store";
+import { setFormulaUser } from "@/lib/formula/library/misc";
 import { storeBlob } from "@/lib/dataHub/storage";
 import { warmEngineInBackground } from "@/lib/dataHub/engine";
 import { legacyDataRegistryFromProject } from "@/lib/dataHub/model/legacyDataRegistry";
@@ -53,7 +54,9 @@ import { useJobLeaveGuard } from "@/components/studio/useJobLeaveGuard";
 const RunGuardDialog = dynamic(() => import("@/components/studio/pipelines/RunGuardDialog").then((m) => m.RunGuardDialog), { ssr: false });
 // Asks before a pipeline writes to a database (what it will do, and — by the connection's write mode — a click, the table's name, or the dry run's rows).
 const WriteApprovalDialog = dynamic(() => import("@/components/studio/pipelines/WriteApprovalDialog").then((m) => m.WriteApprovalDialog), { ssr: false });
+const PublishSignInDialog = dynamic(() => import("@/components/studio/pipelines/PublishSignInDialog").then((m) => m.PublishSignInDialog), { ssr: false });
 import { RemoteComputeButton } from "@/components/studio/runtime/RemoteComputeButton";
+import { NotificationCenter } from "@/components/studio/governance/NotificationCenter";
 import { registerGcJobHandler } from "@/lib/jobs/handlers/gc";
 import { registerProfileJobHandler } from "@/lib/jobs/handlers/profile";
 import { registerBundleExportJobHandler } from "@/lib/jobs/handlers/bundleExport";
@@ -63,7 +66,7 @@ import { registerLiveJobHandlers } from "@/lib/jobs/liveWork";
 import { startScheduler } from "@/lib/jobs/runner";
 import { registerJobHandler } from "@/lib/jobs/runner";
 import { OPEN_JOBS_EVENT, startJobNotifier } from "@/lib/jobs/notify";
-import { OPEN_VIEW_EVENT, type OpenViewRequest } from "@/lib/studioNavigation";
+import { OPEN_VIEW_EVENT, requestOpenView, type OpenViewRequest } from "@/lib/studioNavigation";
 import { REQUEST_RUNNER_EVENT } from "@/lib/studio/runConsole";
 import { OPEN_APPEARANCE_EVENT, type AppearanceTab } from "@/lib/studio/explorerAppearance";
 import { feedbackModuleForView } from "@/lib/feedback";
@@ -964,6 +967,10 @@ export function Studio() {
   // Profile-driven header avatar
   const user = useAccountStore((s) => s.user);
   const profile = useAccountStore((s) => s.profile);
+  // The formulas USERNAME() and FULLNAME() answer with whoever is signed in.
+  useEffect(() => {
+    setFormulaUser(user ? { name: user.email ?? user.name ?? "", fullName: user.name ?? user.email ?? "" } : null);
+  }, [user]);
 
   const initials = mounted
     ? (user?.name || "User")
@@ -1054,6 +1061,20 @@ export function Studio() {
           break;
         case "nav.deploy":
           setActiveView("deploy");
+          break;
+        case "deploy.import":
+        case "deploy.targets":
+        case "deploy.checks":
+        case "deploy.publish":
+          // The Deployment view reads the request when it is mounted, or from the event when it already is.
+          setActiveView("deploy");
+          requestOpenView({ view: "deploy", tab: actionId.slice("deploy.".length) });
+          break;
+        case "deploy.open":
+          if (typeof payload === "string") {
+            setActiveView("deploy");
+            requestOpenView({ view: "deploy", target: { deploymentId: payload } });
+          }
           break;
         case "settings.open":
           setActiveView("settings", settingsSectionRef.current ? undefined : { section: "editor" });
@@ -1342,6 +1363,7 @@ export function Studio() {
               </TooltipContent>
             </Tooltip>
           )}
+          <NotificationCenter />
           <RemoteComputeButton />
           <Button
             variant="ghost"
@@ -1571,6 +1593,7 @@ export function Studio() {
           {activeProjectId && <JobToasts projectId={activeProjectId} />}
           <RunGuardDialog />
           <WriteApprovalDialog />
+          <PublishSignInDialog />
         </div>
       </div>
     </div>

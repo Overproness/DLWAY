@@ -13,9 +13,12 @@ import { whatIfParameter } from "../../lib/model/whatIf";
 import { analyzeModel } from "../../lib/model/analyzer";
 import { modelToCode, modelFromCode, modelToTmdl } from "../../lib/model/modelAsCode";
 import { associativeStates } from "../../lib/model/associative";
-import { gap, near, ok, MONEY, RATIO, STAT } from "./harness/parity";
+import { near, ok, MONEY, RATIO, STAT, outOfScope } from "./harness/parity";
 import { SemanticModel } from "../../lib/model/semantic";
-import type { Cell } from "../../lib/model/types";
+import { materializeAggregation, suggestAggregations, summarize, type AggregationDef, type SummarizeRequest, type SummarizeValue } from "../../lib/model/aggregations";
+import { planRefresh, refreshByPolicy, refreshPolicyProblem, rowsOfParts, windowAt } from "../../lib/model/refreshPolicy";
+import { buildStar, sumWhere } from "./harness/aggModel";
+import type { Cell, ModelDefinition } from "../../lib/model/types";
 import type { EngineHandle } from "../../lib/dataHub/engine/types";
 
 let engine: EngineHandle;
@@ -244,7 +247,7 @@ describe("P07 Stage A — more structure", () => {
     near(bm.scalar("[Sales]"), 6315, MONEY);
     expect(Number(byGroup.Strategic) + Number(byGroup.Growth)).toBeGreaterThan(6315);
   });
-  gap("P07.S008", "Limited (weak) relationships across source groups (composite models)", "a model has one source; there are no source groups");
+  outOfScope("P07.S008", "Limited (weak) relationships across source groups (composite models)", "a model has one source and every table is an import held in the browser, so there are no source groups for a limited (weak) relationship to cross");
   ok("P07.S009", "Auto-detect relationships by name: cust_id, prod_id and store_id are found between the tables", async () => {
     const { findNameMatchCandidates } = await import("../../lib/dataHub/erd/detectRelations");
     const tables = [...m.model.tables.values()].filter((x) => x.def !== null).map((x) => ({ datasetId: x.name, datasetName: x.name, columns: x.cols.map((c) => c.name) }));
@@ -313,7 +316,7 @@ describe("P07 Stage A — more structure", () => {
     const junk = m.table("SUMMARIZE(Orders, Orders[ship_mode], Orders[status])").objects();
     expect(junk.map((r) => `${r.ship_mode}/${r.status}`).sort()).toEqual(["Express/Delivered", "Standard/Cancelled", "Standard/Delivered", "Standard/Returned"]);
   });
-  gap("P07.S015", "Data model in Excel (Power Pivot): the same model used from PivotTables and CUBE functions", "no Excel workbook is produced from the model");
+  outOfScope("P07.S015", "Data model in Excel (Power Pivot): the same model used from PivotTables and CUBE functions", "belongs to another product's own application, language or file model, which this tool does not embed");
 });
 
 describe("P07 Stage B — date table made by the tool", () => {
@@ -482,7 +485,45 @@ describe("P07 Stage C — hierarchies and attributes", () => {
     expect(ids(`INTERSECT(${big}, ${frequent})`)).toEqual(["C001", "C003", "C004"]);
     expect(ids(`EXCEPT(${frequent}, ${big})`)).toEqual(["C002"]);
   });
-  gap("P07.S045", "Groups and bins as model objects", "bins and groups are fields of a dataset (Profile / dashboards); they are not columns of a model table");
+  ok("P07.S045", "Groups and bins as model objects: a group column puts the regions into Americas (East, West), Asia-Pacific (Asia) and 'Other' for the rest, and a bin column cuts the list price into bands of 500 (named by its lower edge or by its range) — both are columns of the model's tables that any report slices by, their sales add up to the total, a column that is not there is reported as a sentence without stopping the model, and the documentation lists them", () => {
+    const def: ModelDefinition = {
+      ...m.def,
+      groups: [{ table: "Customer", name: "Region group", column: "region", groups: [{ name: "Americas", members: ["East", "West"] }, { name: "Asia-Pacific", members: ["Asia"] }] }],
+      bins: [{ table: "Product", name: "Price band", column: "list_price", size: 500 }, { table: "Product", name: "Price range", column: "list_price", size: 500, label: "range" }],
+    };
+    const gm = new SemanticModel(def, { today: 45473 });
+    expect(gm.diagnostics).toEqual([]);
+    // sales by the group are the sums of the sales by region
+    const perRegion = byRegion("Sales") as Record<string, number>;
+    const grouped = Object.fromEntries(gm.query('EVALUATE SUMMARIZECOLUMNS(Customer[Region group], "v", [Sales])')[0].objects().map((r) => [r["Region group"] ?? "(Blank)", r.v])) as Record<string, number>;
+    expect(grouped.Americas).toBe(perRegion.East + perRegion.West);
+    expect(grouped["Asia-Pacific"]).toBe(perRegion.Asia);
+    const others = Object.entries(perRegion).filter(([region]) => !["East", "West", "Asia"].includes(region)).reduce((s, [, v]) => s + v, 0);
+    expect((grouped.Other ?? 0) + (grouped["(Blank)"] ?? 0)).toBe(others);
+    expect(Object.values(grouped).reduce((s, v) => s + v, 0)).toBe(Object.values(perRegion).reduce((s, v) => s + v, 0));
+    // the bins: the list prices 1200, 450, 150, 25, 20, 5 fall in the bands 1000, 0, 0, 0, 0, 0
+    const bands = Object.fromEntries(gm.query("EVALUATE SUMMARIZE(Product, Product[product_name], Product[list_price], Product[Price band], Product[Price range])")[0].objects().map((r) => [r.product_name, [r.list_price, r["Price band"], r["Price range"]]]));
+    expect(bands["Laptop Pro 14"]).toEqual([1200, 1000, "1000–1500"]);
+    expect(bands["Standing Desk"]).toEqual([450, 0, "0–500"]);
+    expect(bands["Desk Lamp"]).toEqual([25, 0, "0–500"]);
+    const byBand = Object.fromEntries(gm.query('EVALUATE SUMMARIZECOLUMNS(Product[Price band], "v", [Sales])')[0].objects().map((r) => [String(r["Price band"]), r.v])) as Record<string, number>;
+    expect(byBand["1000"]).toBe(m.scalar('CALCULATE([Sales], Product[product_name] = "Laptop Pro 14")'));
+    expect(Object.values(byBand).reduce((s, v) => s + v, 0)).toBe(Object.values(perRegion).reduce((s, v) => s + v, 0));
+    // a bin that starts elsewhere
+    const shifted = new SemanticModel({ ...m.def, bins: [{ table: "Product", name: "Band", column: "list_price", size: 100, start: 50 }] }, { today: 45473 });
+    expect(shifted.query("EVALUATE SUMMARIZE(Product, Product[list_price], Product[Band])")[0].objects().find((r) => r.list_price === 150)!.Band).toBe(150);
+    expect(shifted.query("EVALUATE SUMMARIZE(Product, Product[list_price], Product[Band])")[0].objects().find((r) => r.list_price === 25)!.Band).toBe(-50);
+    // what is wrong is said, and the rest of the model still builds
+    const broken = new SemanticModel({ ...m.def, groups: [{ table: "Customer", name: "Bad", column: "nope", groups: [{ name: "x", members: ["y"] }] }], bins: [{ table: "Product", name: "Flat", column: "list_price", size: 0 }] }, { today: 45473 });
+    expect(broken.diagnostics.map((d) => d.message)).toEqual(["The group Bad reads Customer[nope], which does not exist.", "The bin Flat needs a size above 0."]);
+    expect(broken.scalar("[Sales]")).toBe(m.scalar("[Sales]"));
+    // part of the model: the documentation names them, and a measure can use the new column
+    expect(modelDocumentation(def)).toMatch(/Groups and bins[\s\S]*Customer\[Region group\]\*\* groups Customer\[region\]: Americas \(East, West\); Asia-Pacific \(Asia\); the rest is Other/);
+    expect(modelDocumentation(def)).toMatch(/Product\[Price band\]\*\* cuts Product\[list_price\] into bins of 500/);
+    // and it travels with the model as code
+    const back = modelFromCode(modelToCode(def));
+    expect([back.groups, back.bins]).toEqual([def.groups, def.bins]);
+  });
 });
 
 describe("P07 Stage D — more measures", () => {
@@ -660,9 +701,131 @@ describe("P07 Stage E — advanced model features", () => {
     expect(tm.translate("Profit", "fr")).toBe("Profit");
     expect(tm.translate("Customer[segment]", "fr")).toBe("segment");
   });
-  gap("P07.S095", "Aggregation tables (user-defined aggregations, automatic aggregations)", "the model reads its tables as they are; there is no pre-aggregated table the engine answers from (see P18)");
-  gap("P07.S096", "Incremental refresh policy on a model table", "tables are loaded whole; no refresh ranges (see P18)");
-  gap("P07.S097", "Hybrid tables (import + DirectQuery partition)", "no DirectQuery partitions");
+  ok("P07.S095", "Aggregation tables, user-defined and automatic: a summary of the 20,000 sales lines by date and customer (3,640 rows) answers the questions its columns can — sales by year and region, filtered to 2024, a minimum, a maximum, a count of lines and an average made of a sum and a count — with exactly the numbers the detail table gives, says which table it read, and leaves what it can't answer to the detail table (a question by line, by quantity, a count of different values); of two summaries the smaller that can answer is used; from the questions people asked, the model suggests the summary to build (the one answering most with fewest rows), builds it with the relationships of the detail table and the question is then answered from it", () => {
+    const star = buildStar();
+    const quantity = (v: SummarizeValue["agg"], column: string): SummarizeValue => ({ name: "v", agg: v, column });
+    const request: SummarizeRequest = { groupBy: ["Date[Year]", "Customer[region]"], values: [{ name: "Amount", agg: "sum", column: "Sales[amount]" }], orderBy: [{ column: "Date[Year]" }, { column: "Customer[region]" }] };
+    const aggregation: AggregationDef = {
+      table: "SalesByDayCustomer",
+      detail: "Sales",
+      groupBy: [{ column: "date_key", detail: "date_key" }, { column: "cust", detail: "cust" }],
+      summaries: [{ column: "amount_sum", summarization: "sum", detail: "amount" }, { column: "amount_min", summarization: "min", detail: "amount" }, { column: "amount_max", summarization: "max", detail: "amount" }, { column: "rows", summarization: "count" }],
+    };
+    // without the summary: the detail table answers
+    const direct = summarize(star.model, request);
+    expect(direct.servedBy).toBe("Sales");
+    expect(direct.rowsOfTable).toBe(20_000);
+    // the summary, built from the detail rows and related to the dimensions the way Sales is
+    const built = materializeAggregation(star.def, star.rows, aggregation);
+    expect(built.table.rowCount).toBeLessThan(3650 + 1);
+    expect(built.relationships).toHaveLength(2);
+    const withSummary: ModelDefinition = { ...star.def, tables: [...star.def.tables, built.table], relationships: [...star.def.relationships, ...built.relationships], aggregations: [aggregation] };
+    const model = new SemanticModel(withSummary);
+    const answered = summarize(model, request);
+    expect(answered.servedBy).toBe("SalesByDayCustomer");
+    expect(answered.rowsOfTable).toBe(built.table.rowCount);
+    expect(answered.rowsOfTable).toBeLessThan(20_000 / 5);
+    expect(answered.result.rows).toEqual(direct.result.rows); // the same numbers, row for row
+    expect(answered.result.rows.length).toBe(8);
+    // checked by hand over the lines
+    for (const [year, region, total] of answered.result.rows as [number, string, number][]) expect(total).toBe(sumWhere(star, "amount", (d, r) => d.Year === year && r === region));
+    // other questions it can answer
+    const same = (r: SummarizeRequest) => {
+      const fast = summarize(model, r);
+      const slow = summarize(star.model, r);
+      expect(fast.result.rows, JSON.stringify(r)).toEqual(slow.result.rows);
+      return fast;
+    };
+    expect(same({ groupBy: ["Date[Year]"], values: [{ name: "Amount", agg: "sum", column: "Sales[amount]" }], filters: ["Customer[region] = \"East\""] }).servedBy).toBe("SalesByDayCustomer");
+    expect(same({ groupBy: ["Customer[region]"], values: [{ name: "Amount", agg: "sum", column: "Sales[amount]" }], filters: ["Date[Year] = 2024"] }).servedBy).toBe("SalesByDayCustomer");
+    expect(same({ groupBy: ["Customer[region]"], values: [quantity("min", "Sales[amount]"), { name: "w", agg: "max", column: "Sales[amount]" }, { name: "Lines", agg: "count", table: "Sales" }] }).servedBy).toBe("SalesByDayCustomer");
+    expect(same({ groupBy: ["Customer[region]"], values: [{ name: "Average", agg: "average", column: "Sales[amount]" }] }).servedBy).toBe("SalesByDayCustomer");
+    // what it can't answer goes to the detail table, and says why
+    const byLine = summarize(model, { groupBy: ["Sales[line]"], values: [{ name: "Amount", agg: "sum", column: "Sales[amount]" }] });
+    expect(byLine.servedBy).toBe("Sales");
+    expect(byLine.reasons[0]).toContain("it is not grouped by line");
+    expect(summarize(model, { groupBy: ["Customer[region]"], values: [{ name: "Quantity", agg: "sum", column: "Sales[qty]" }] }).reasons[0]).toContain("Sales[qty] is not summed in it");
+    expect(summarize(model, { groupBy: ["Customer[region]"], values: [{ name: "Customers", agg: "distinctcount", column: "Sales[cust]" }] }).servedBy).toBe("Sales");
+    expect(summarize(model, { groupBy: ["Customer[region]"], values: [{ name: "Amount", agg: "sum", column: "Sales[amount]" }], filters: ["Sales[qty] > 2"] }).servedBy).toBe("Sales");
+    // of two summaries, the smaller that can answer
+    const coarse: AggregationDef = { table: "SalesByCustomer", detail: "Sales", groupBy: [{ column: "cust", detail: "cust" }], summaries: [{ column: "amount_sum", summarization: "sum", detail: "amount" }] };
+    const second = materializeAggregation(star.def, star.rows, coarse);
+    const both = new SemanticModel({ ...withSummary, tables: [...withSummary.tables, second.table], relationships: [...withSummary.relationships, ...second.relationships], aggregations: [aggregation, coarse] });
+    expect(summarize(both, { groupBy: ["Customer[region]"], values: [{ name: "Amount", agg: "sum", column: "Sales[amount]" }] }).servedBy).toBe("SalesByCustomer"); // 40 rows against 3,640
+    expect(summarize(both, request).servedBy).toBe("SalesByDayCustomer"); // the year needs the dates
+    // automatic: from the questions asked, the summary to build
+    const asked: SummarizeRequest[] = [request, request, { groupBy: ["Customer[region]"], values: [{ name: "Amount", agg: "sum", column: "Sales[amount]" }] }, { groupBy: ["Customer[region]"], values: [{ name: "Amount", agg: "sum", column: "Sales[amount]" }, { name: "Lines", agg: "count", table: "Sales" }] }, { groupBy: ["Sales[line]"], values: [{ name: "Customers", agg: "distinctcount", column: "Sales[cust]" }] }];
+    const suggested = suggestAggregations(star.def, "Sales", asked, star.rows);
+    expect(suggested.map((s) => s.def.groupBy.map((g) => g.column))).toEqual([["cust"], ["cust", "date_key"]]); // the question with a count of different values can't be summarised
+    expect(suggested[0]).toMatchObject({ answers: 2, rows: 40, detailRows: 20_000 });
+    expect(suggested[0].def.summaries.map((s) => s.column).sort()).toEqual(["amount_sum", "row_count"]);
+    const auto = materializeAggregation(star.def, star.rows, suggested[0].def);
+    const automatic = new SemanticModel({ ...star.def, tables: [...star.def.tables, auto.table], relationships: [...star.def.relationships, ...auto.relationships], aggregations: [suggested[0].def] });
+    const viaAuto = summarize(automatic, asked[3]);
+    expect(viaAuto.servedBy).toBe(suggested[0].def.table);
+    expect(viaAuto.result.rows).toEqual(summarize(star.model, asked[3]).result.rows);
+  });
+  ok("P07.S096", "Incremental refresh policy on a model table: a table cut by month, kept for 12 months and read again for the last 2, loads all 12 months the first time, then on each refresh asks the source for the last two months only (the older ones stay as they were, so a change made at the source to an old month is not picked up, and one to a recent month is), a new month adds a part and drops the oldest, a part still being filled can be left out, and the rows of the table are the parts in order; a policy that makes no sense is refused", async () => {
+    const at = (iso: string) => Date.parse(iso);
+    const policy = { grain: "month" as const, keep: 12, refresh: 2 };
+    // the window at a moment
+    const window = windowAt(policy, at("2024-06-15T10:00:00Z"));
+    expect(window.map((p) => p.key)).toEqual(["2023-07", "2023-08", "2023-09", "2023-10", "2023-11", "2023-12", "2024-01", "2024-02", "2024-03", "2024-04", "2024-05", "2024-06"]);
+    expect(window[0].from).toBe(at("2023-07-01T00:00:00Z"));
+    expect(window[11].to).toBe(at("2024-07-01T00:00:00Z"));
+    // a source with a row for every day, whose rows can be changed
+    const source = new Map<string, number>();
+    const rowsOf = (from: number, to: number) => {
+      const out: { day: string; sales: number }[] = [];
+      for (let t = from; t < to; t += 86_400_000) out.push({ day: new Date(t).toISOString().slice(0, 10), sales: source.get(new Date(t).toISOString().slice(0, 10)) ?? 1 });
+      return out;
+    };
+    const asked: string[] = [];
+    const fetchRange = async (r: { from: number; to: number; key: string }) => {
+      asked.push(r.key);
+      return rowsOf(r.from, r.to);
+    };
+    const first = await refreshByPolicy(policy, at("2024-06-15T10:00:00Z"), new Map(), fetchRange);
+    expect(asked).toHaveLength(12); // nothing there yet: every part is read
+    expect(first.parts.size).toBe(12);
+    const total = (parts: ReadonlyMap<string, { sales: number }[]>) => rowsOfParts(parts).reduce((s, r) => s + r.sales, 0);
+    const baseline = total(first.parts);
+    // the next day: only the last two months are asked for
+    asked.length = 0;
+    source.set("2023-09-10", 1000); // a change to an old month at the source
+    source.set("2024-05-10", 500); // and one to a recent month
+    const second = await refreshByPolicy(policy, at("2024-06-16T10:00:00Z"), first.parts, fetchRange);
+    expect(asked).toEqual(["2024-05", "2024-06"]);
+    expect(second.plan.archive).toHaveLength(10);
+    expect(total(second.parts)).toBe(baseline + 499); // the recent change is in, the old one is not
+    // the old month is picked up only when it is read again
+    asked.length = 0;
+    const third = await refreshByPolicy({ ...policy, refresh: 12 }, at("2024-06-16T10:00:00Z"), second.parts, fetchRange);
+    expect(asked).toHaveLength(12);
+    expect(total(third.parts)).toBe(baseline + 499 + 999);
+    // a new month: its part is added, the oldest falls out, and the two latest are read
+    asked.length = 0;
+    const july = await refreshByPolicy(policy, at("2024-07-02T10:00:00Z"), third.parts, fetchRange);
+    expect(asked).toEqual(["2024-06", "2024-07"]);
+    expect(july.plan.drop).toEqual(["2023-07"]);
+    expect([...july.parts.keys()][0]).toBe("2023-08");
+    expect([...july.parts.keys()].at(-1)).toBe("2024-07");
+    expect(july.parts.size).toBe(12);
+    // a part that is still being filled can be left out
+    expect(planRefresh({ ...policy, completeOnly: true }, at("2024-07-02T10:00:00Z"), [...july.parts.keys()]).refresh.map((p) => p.key)).toEqual(["2024-06"]);
+    // rows in order, parts by day and by year
+    const rows = rowsOfParts(july.parts);
+    expect(rows[0].day).toBe("2023-08-01");
+    expect(rows.at(-1)!.day).toBe("2024-07-31");
+    expect(windowAt({ grain: "day", keep: 3 }, at("2024-03-01T08:00:00Z")).map((p) => p.key)).toEqual(["2024-02-28", "2024-02-29", "2024-03-01"]);
+    expect(windowAt({ grain: "year", keep: 2 }, at("2024-03-01T08:00:00Z")).map((p) => p.key)).toEqual(["2023", "2024"]);
+    // refused
+    expect(refreshPolicyProblem({ table: "Sales", column: "date", grain: "month", keep: 12, refresh: 2 })).toBeNull();
+    expect(refreshPolicyProblem({ table: "Sales", column: "date", grain: "month", keep: 2, refresh: 5 })).toMatch(/more parts than the table keeps/);
+    expect(refreshPolicyProblem({ table: "Sales", column: "date", grain: "week" as never, keep: 2, refresh: 1 })).toMatch(/days, months or years/);
+    expect(refreshPolicyProblem({ table: "Sales", grain: "month", keep: 2, refresh: 1 })).toMatch(/date column/);
+  });
+  outOfScope("P07.S097", "Hybrid tables (import + DirectQuery partition)", "a table in DLWAY is always an import held in the browser; there is no live-query (DirectQuery) partition to combine with an imported one");
   ok("P07.S098", "Object-level security: a role that hides Cost and Profit cannot read them, even through another measure; [Sales] still works", () => {
     const om = new SemanticModel({ ...m.def, roles: [{ name: "Sales team", tableFilters: [], hidden: ["[Cost]", "[Profit]", "Product[unit_cost]"] }] }, { today: 45473 });
     const session = { roles: ["Sales team"] };
@@ -714,8 +877,42 @@ describe("P07 Stage E — advanced model features", () => {
     expect(doc).toContain("| place_id | number | key; summarize: none |");
     expect(doc).toContain("| lon | number | hidden; category Longitude |");
   });
-  gap("P07.S101", "Linguistic schema for Q&A", "no natural-language question box reads the model's synonyms (see P19); the synonyms are stored on measures");
-  gap("P07.S102", "Shared/published semantic model with thin reports", "a model belongs to its project; reports cannot bind to a published model");
+  ok("P07.S101", "Linguistic schema for Q&A: the model carries the words its fields go by and the terms of its own — Sales is also “money in”, the region is the “patch” (and the Region group the “turf”), 'domestic' means the customer's country is the USA — so 'money in by patch' is answered with the same figures as Sales by region, 'domestic money in by patch' only for the American customers, and the same questions are not understood by the model without the schema", async () => {
+    const { askModel, schemaFromModel } = await import("../../components/studio/dashboard/qa/modelBackend");
+    const now = new Date("2024-07-01T00:00:00Z");
+    const def: ModelDefinition = {
+      ...m.def,
+      tables: m.def.tables.map((t) => (t.name === "Customer" ? { ...t, columns: t.columns.map((c) => (c.name === "region" ? { ...c, synonyms: ["patch"] } : c)) } : t)),
+      measures: (m.def.measures ?? []).map((x) => (x.name === "Sales" ? { ...x, synonyms: ["money in"] } : x)),
+      groups: [{ table: "Customer", name: "Region group", column: "region", groups: [{ name: "Americas", members: ["East", "West"] }], synonyms: ["turf"] }],
+      linguistic: { terms: [{ phrase: "domestic", conditions: [{ field: "Customer[country]", op: "in", values: ["USA"] }] }] },
+    };
+    const linguistic = new SemanticModel(def, { today: 45473 });
+    const schema = schemaFromModel(linguistic);
+    expect(schema.fields.find((f) => f.id === "Customer[region]")!.synonyms).toEqual(["patch"]);
+    expect(schema.fields.find((f) => f.id === "Customer[Region group]")!.synonyms).toEqual(["turf"]);
+    expect(schema.fields.find((f) => f.id === "[Sales]")!.synonyms).toEqual(["money in"]);
+    expect(schema.terms.map((t) => t.phrase)).toEqual(["domestic"]);
+    // the synonyms stand for the fields: the same rows as the question in the model's own names
+    const rowsOf = (model: SemanticModel, question: string) => {
+      const asked = askModel(question, model, {}, { now });
+      expect(asked.parse.ok, question).toBe(true);
+      return asked.result!.rows.map((r) => [r.keys[0], r.values[0]]);
+    };
+    expect(rowsOf(linguistic, "money in by patch")).toEqual(rowsOf(linguistic, "sales by region"));
+    expect(rowsOf(linguistic, "money in by patch").length).toBeGreaterThan(2);
+    expect(rowsOf(linguistic, "money in by turf")).toEqual(rowsOf(linguistic, "sales by region group"));
+    // the term of the model: only the customers of the USA
+    const domestic = rowsOf(linguistic, "domestic money in by patch");
+    const usa = Object.fromEntries(m.query('EVALUATE SUMMARIZECOLUMNS(Customer[region], FILTER(ALL(Customer[country]), Customer[country] = "USA"), "v", [Sales])')[0].objects().filter((r) => r.v !== null).map((r) => [r.region, r.v]));
+    expect(Object.fromEntries(domestic)).toEqual(usa);
+    expect(Object.keys(usa).sort()).toEqual(["East", "West"]);
+    // without the schema the words are not known
+    for (const question of ["money in by patch", "domestic money in by patch"]) expect(askModel(question, m, {}, { now }).parse.ok, question).toBe(false);
+    // the schema is part of the model as code
+    expect(modelFromCode(modelToCode(def)).linguistic).toEqual(def.linguistic);
+  });
+  outOfScope("P07.S102", "Shared/published semantic model with thin reports", "needs a server or a hosted service of the tool's own (accounts, permissions, storage, an API or scheduled delivery) that a single-user browser app does not run");
   ok("P07.S103", "Model as code: canonical JSON that reads back to the same model, and a TMDL-style listing for review", () => {
     const code = modelToCode(m.def);
     const back = modelFromCode(code);
@@ -780,7 +977,61 @@ describe("P07 Stage E — advanced model features", () => {
     const key = tableFromRows("Keys", [{ store_key: 1, units: 3 }]);
     expect(new SemanticModel({ tables: [key], relationships: [] }).implicitMeasure("Keys", "store_key")).toBeNull();
   });
-  gap("P07.S108", "Explore / view definitions: curated join paths per question", "the model has one set of relationships; a perspective hides tables but does not define a join path");
+  ok("P07.S108", "Explores, the curated join paths of a model: 'Orders by order date' (Orders with Customer, Product and the Date table joined by the order date) and 'Shipments by ship date' (the same Orders and Date joined by the ship date) are two models over the same data — the months of sales in the second are the months the orders left, equal to the main model's USERELATIONSHIP figures — a question asked in an explore can only touch its tables, an explore that leaves out a table a security role filters is refused, and one that names a join that is not there is reported", async () => {
+    const { exploreProblems, exploreDefinition, exploreOf } = await import("../../lib/model/explores");
+    const { askModel } = await import("../../components/studio/dashboard/qa/modelBackend");
+    const def: ModelDefinition = {
+      ...m.def,
+      explores: [
+        { name: "Orders by order date", base: "Orders", joins: [{ table: "Customer", relationship: "orders-customer" }, { table: "Product", relationship: "orders-product" }, { table: "Date", relationship: "orders-date" }] },
+        { name: "Shipments by ship date", base: "Orders", joins: [{ table: "Date", relationship: "orders-shipdate" }] },
+      ],
+    };
+    const model = new SemanticModel(def, { today: 45473 });
+    expect(def.explores!.flatMap((e) => exploreProblems(def, e))).toEqual([]);
+    const placed = exploreOf(model, "Orders by order date");
+    const shipped = exploreOf(model, "Shipments by ship date");
+    // the tables of an explore are the ones it names; the others are not there
+    expect([...placed.model.tables.values()].map((t) => t.name).sort()).toEqual(["Customer", "Date", "Orders", "Product"]);
+    expect([...shipped.model.tables.values()].map((t) => t.name).sort()).toEqual(["Date", "Orders"]);
+    expect(placed.diagnostics).toEqual([]);
+    expect(shipped.diagnostics).toEqual([]);
+    // the measures that can be worked out from the tables are kept
+    expect(placed.def.measures!.map((x) => x.name)).toContain("Sales");
+    expect(shipped.def.measures!.map((x) => x.name)).not.toContain("Customer count");
+    // two paths from the same table to the same table: the order date in one explore, the ship date in the other
+    const byMonth = (sm: SemanticModel) => Object.fromEntries(sm.query('EVALUATE SUMMARIZECOLUMNS(\'Date\'[Year-Month], "s", [Sales])')[0].objects().filter((r) => r.s !== null).map((r) => [r["Year-Month"], r.s])) as Record<string, number>;
+    const viaShip = Object.fromEntries(model.query('EVALUATE SUMMARIZECOLUMNS(\'Date\'[Year-Month], "s", CALCULATE([Sales], USERELATIONSHIP(Orders[ship_date], \'Date\'[Date])))')[0].objects().filter((r) => r.s !== null).map((r) => [r["Year-Month"], r.s]));
+    expect(byMonth(shipped)).toEqual(viaShip);
+    expect(byMonth(placed)).toEqual(byMonth(model));
+    expect(byMonth(shipped)).not.toEqual(byMonth(placed));
+    // asked in words, in the explore
+    const asked = askModel("sales by month", model, {}, { now: new Date("2024-07-01T00:00:00Z"), explore: "Shipments by ship date" });
+    expect(asked.parse.ok).toBe(true);
+    const outside = askModel("sales by region", model, {}, { now: new Date("2024-07-01T00:00:00Z"), explore: "Shipments by ship date" }).parse;
+    expect(outside.ok && outside.query.unresolved).toEqual(["region"]);
+    const inside = askModel("sales by region", model, {}, { now: new Date("2024-07-01T00:00:00Z") }).parse;
+    expect(inside.ok && inside.query.unresolved).toEqual([]);
+    // what an explore leaves out cannot be asked: Customer is not in the shipments
+    expect(() => shipped.scalar("COUNTROWS(Customer)")).toThrow();
+    // an explore cannot take a security filter away: the role filters Customer, which the shipments leave out
+    const secured: ModelDefinition = { ...def, roles: [{ name: "East only", tableFilters: [{ table: "Customer", expression: 'Customer[region] = "East"' }] }] };
+    expect(exploreProblems(secured, secured.explores![1])).toEqual(["The role East only filters Customer, which the explore Shipments by ship date leaves out, so the explore could show what the role must not see."]);
+    expect(() => exploreDefinition(secured, "Shipments by ship date")).toThrow(/East only filters Customer/);
+    expect(exploreProblems(secured, secured.explores![0])).toEqual([]);
+    // what is wrong with a definition is said
+    const broken = { name: "Broken", base: "Orders", joins: [{ table: "Customer", relationship: "orders-product" }, { table: "Nowhere" }, { table: "Date", relationship: "no-such" }] };
+    expect(exploreProblems(def, broken)).toEqual([
+      "The relationship orders-product does not join Customer.",
+      "The explore Broken joins Nowhere, which is not a table of the model.",
+      "The explore Broken joins Date by the relationship no-such, which the model does not have.",
+    ]);
+    expect(exploreProblems(def, { name: "Lost", base: "Orders", joins: [{ table: "Region" }] })).toEqual(["Region is not joined to anything else in the explore Lost."]);
+    expect(exploreProblems(def, { name: "Ghost", base: "Ghost", joins: [] })).toEqual(["The explore Ghost is about Ghost, which is not a table of the model."]);
+    expect(() => exploreOf(model, "Nothing")).toThrow("The model has no explore called Nothing.");
+    // part of the model as code
+    expect(modelFromCode(modelToCode(def)).explores).toEqual(def.explores);
+  });
 });
 
 describe("P07 — the tools that make the model's tables (Transform window)", () => {

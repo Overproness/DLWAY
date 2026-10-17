@@ -124,6 +124,7 @@ const CODES: Record<string, string> = {
   decision_tree: "DT",
   random_forest: "RF",
   adaboost: "ADA",
+  gradient_boosting: "GB",
   knn: "KNN",
   kmeans: "KM",
   naive_bayes: "NB",

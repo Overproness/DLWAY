@@ -18,6 +18,7 @@ export const CLASSICAL_ALGORITHM_TYPES = new Set([
   "decision_tree",
   "random_forest",
   "adaboost",
+  "gradient_boosting",
   "knn",
   "kmeans",
   "naive_bayes",
@@ -1533,12 +1534,15 @@ function buildRandomForestCode(node: BuilderNodeData, dataset: DatasetLike): str
   lines.push(
     "const oobEligible = oobPredictions.map((v, i) => ({ v, i })).filter(({ v }) => (TASK_TYPE === \"regression\" ? v.count > 0 : Object.keys(v).length > 0));",
   );
+  lines.push("// The out-of-bag score, kept in the model: every training row scored by only the trees whose bootstrap sample did not include it.");
+  lines.push("let oobReport = null;");
   lines.push("if (oobEligible.length > 0) {");
   lines.push("  if (TASK_TYPE === \"regression\") {");
   lines.push("    const oobTrue = oobEligible.map(({ i }) => y_train[i]);");
   lines.push("    const oobPred = oobEligible.map(({ v }) => v.sum / v.count);");
   lines.push("    const oobMetrics = regressionMetrics(oobTrue, oobPred);");
   lines.push('    console.log(`OOB R²: ${oobMetrics.r2.toFixed(4)}  RMSE: ${oobMetrics.rmse.toFixed(4)}  (from ${oobEligible.length} out-of-bag rows)`);');
+  lines.push("    oobReport = { metric: 'r2', r2: oobMetrics.r2, rmse: oobMetrics.rmse, mae: oobMetrics.mae, rows: oobEligible.length, trainRows: X_train.length };");
   lines.push("  } else {");
   lines.push("    let correct = 0;");
   lines.push("    for (const { v, i } of oobEligible) {");
@@ -1547,6 +1551,7 @@ function buildRandomForestCode(node: BuilderNodeData, dataset: DatasetLike): str
   lines.push("      if (bestClass === y_train[i]) correct++;");
   lines.push("    }");
   lines.push('    console.log(`OOB Accuracy: ${((correct / oobEligible.length) * 100).toFixed(2)}%  (from ${oobEligible.length} out-of-bag rows)`);');
+  lines.push("    oobReport = { metric: 'accuracy', accuracy: correct / oobEligible.length, errorRate: 1 - correct / oobEligible.length, rows: oobEligible.length, trainRows: X_train.length };");
   lines.push("  }");
   lines.push("} else {");
   lines.push('  console.log("Not enough trees/rows to estimate OOB error.");');
@@ -1577,7 +1582,7 @@ function buildRandomForestCode(node: BuilderNodeData, dataset: DatasetLike): str
     lines.push("dlway.reportMetrics({");
     lines.push('  kind: "regression",');
     lines.push('  algorithm: "random_forest_regressor",');
-    lines.push("  model: { encoding: { mode: 'mixed', headers: featureHeaders, isNumeric: featureIsNumeric }, forest },");
+    lines.push("  model: { encoding: { mode: 'mixed', headers: featureHeaders, isNumeric: featureIsNumeric }, forest, oob: oobReport },");
     lines.push("  numTrees: NUM_TREES,");
     lines.push("  featureHeaders,");
     lines.push("  featureImportance: featureHeaders.map((h, j) => ({ feature: h, importance: (importance[j] || 0) / importanceTotal })),");
@@ -1602,7 +1607,7 @@ function buildRandomForestCode(node: BuilderNodeData, dataset: DatasetLike): str
     lines.push("dlway.reportMetrics({");
     lines.push('  kind: "classification",');
     lines.push('  algorithm: "random_forest_classifier",');
-    lines.push("  model: { encoding: { mode: 'mixed', headers: featureHeaders, isNumeric: featureIsNumeric }, classes, forest },");
+    lines.push("  model: { encoding: { mode: 'mixed', headers: featureHeaders, isNumeric: featureIsNumeric }, classes, forest, oob: oobReport },");
     lines.push("    testPredictions: y_pred,");
     lines.push("  numTrees: NUM_TREES,");
     lines.push("  featureHeaders,");
@@ -2371,6 +2376,8 @@ export function generateClassicalCode(
         return buildRandomForestCode(node, effectiveDataset);
       case "adaboost":
         return buildAdaBoostCode(node, effectiveDataset);
+      case "gradient_boosting":
+        return buildGradientBoostingCode(node, effectiveDataset);
       case "knn":
         return buildKNNCode(node, effectiveDataset);
       case "kmeans":
@@ -2393,4 +2400,295 @@ export function generateClassicalCode(
   const report = "dlway.reportMetrics({ seed: __SEED, partitions: typeof trainIdx === 'undefined' ? undefined : { train: trainIdx, val: valIdx, test: testIdx }, targetColumn: typeof targetHeader === 'undefined' ? undefined : targetHeader,";
   const seeded = code.split("dlway.reportMetrics({").join(report);
   return multiTargetWarning + seededRandomSnippet(seed) + seeded;
+}
+
+// Gradient boosting building blocks: regression trees grown on the gradient of a loss, each fitted to what the trees so far get wrong. The split search is histogram-based (a feature's values
+// are cut into at most GB_BINS bins once, then each node only adds up gradients per bin), so a node costs one pass over its rows rather than a sort. Trees are the same node shape as the forest's
+// (numeric le/gt and one child per category), and a missing value goes to the larger child, as in scoring.
+const GRADIENT_BOOSTING_HELPERS = `
+// ── Gradient boosting building blocks (histogram regression trees, Newton leaf values) ──
+const GB_BINS = 64;
+function gbBinFeatures(rows, featureIsNumeric) {
+  const nFeatures = featureIsNumeric.length;
+  const binned = [], edges = [], categories = [];
+  for (let j = 0; j < nFeatures; j++) {
+    const column = new Int16Array(rows.length);
+    if (featureIsNumeric[j]) {
+      const present = [];
+      for (let i = 0; i < rows.length; i++) if (rows[i][j] !== null) present.push(rows[i][j]);
+      present.sort((a, b) => a - b);
+      const cuts = [];
+      if (present.length > 0) {
+        const distinct = [present[0]];
+        for (let i = 1; i < present.length; i++) if (present[i] !== distinct[distinct.length - 1]) distinct.push(present[i]);
+        if (distinct.length <= GB_BINS) distinct.slice(0, -1).forEach((v) => cuts.push(v));
+        else for (let b = 1; b < GB_BINS; b++) {
+          const v = present[Math.min(present.length - 1, Math.floor((b * present.length) / GB_BINS))];
+          if (cuts.length === 0 || v > cuts[cuts.length - 1]) cuts.push(v);
+        }
+      }
+      for (let i = 0; i < rows.length; i++) {
+        const v = rows[i][j];
+        if (v === null) { column[i] = -1; continue; }
+        let lo = 0, hi = cuts.length;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (v <= cuts[mid]) hi = mid; else lo = mid + 1; }
+        column[i] = lo;
+      }
+      edges.push(cuts); categories.push(null);
+    } else {
+      const names = [], at = new Map();
+      for (let i = 0; i < rows.length; i++) {
+        const v = rows[i][j];
+        if (v === null) { column[i] = -1; continue; }
+        if (!at.has(v)) { at.set(v, names.length); names.push(v); }
+        column[i] = at.get(v);
+      }
+      edges.push(null); categories.push(names);
+    }
+    binned.push(column);
+  }
+  return { binned, edges, categories };
+}
+function gbGrowTree(binning, grad, hess, indices, opts) {
+  const { binned, edges, categories } = binning;
+  const nFeatures = binned.length;
+  const leaf = (idx, G, H) => ({ leaf: true, prediction: -G / (H + opts.l2), value: -G / (H + opts.l2), samples: idx.length });
+  function grow(idx, depth) {
+    let G = 0, H = 0;
+    for (let t = 0; t < idx.length; t++) { G += grad[idx[t]]; H += hess[idx[t]]; }
+    if (depth >= opts.maxDepth || idx.length < 2 * opts.minLeaf) return leaf(idx, G, H);
+    let best = null;
+    for (let j = 0; j < nFeatures; j++) {
+      const bins = edges[j] ? edges[j].length + 1 : categories[j].length;
+      if (bins < 2) continue;
+      const gs = new Float64Array(bins), hs = new Float64Array(bins), cs = new Int32Array(bins);
+      let gm = 0, hm = 0, cm = 0;
+      const col = binned[j];
+      for (let t = 0; t < idx.length; t++) {
+        const i = idx[t], b = col[i];
+        if (b < 0) { gm += grad[i]; hm += hess[i]; cm++; } else { gs[b] += grad[i]; hs[b] += hess[i]; cs[b]++; }
+      }
+      const Gn = G - gm, Hn = H - hm, Cn = idx.length - cm;
+      if (Cn < 2 * opts.minLeaf) continue;
+      const parent = (Gn * Gn) / (Hn + opts.l2);
+      if (edges[j]) {
+        let gl = 0, hl = 0, cl = 0;
+        for (let b = 0; b < bins - 1; b++) {
+          gl += gs[b]; hl += hs[b]; cl += cs[b];
+          if (cs[b] === 0 || cl < opts.minLeaf || Cn - cl < opts.minLeaf) continue;
+          const gain = (gl * gl) / (hl + opts.l2) + ((Gn - gl) * (Gn - gl)) / (Hn - hl + opts.l2) - parent;
+          if (gain > opts.minGain && (!best || gain > best.gain)) best = { gain, j, type: "numeric", threshold: edges[j][b] };
+        }
+      } else {
+        let total = 0, used = 0;
+        for (let b = 0; b < bins; b++) if (cs[b] >= opts.minLeaf) { total += (gs[b] * gs[b]) / (hs[b] + opts.l2); used++; }
+        if (used < 2) continue;
+        const gain = total - parent - opts.minGain * (used - 1);
+        if (gain > opts.minGain && (!best || gain > best.gain)) best = { gain, j, type: "categorical" };
+      }
+    }
+    if (!best) return leaf(idx, G, H);
+    const col = binned[best.j];
+    const node = { leaf: false, type: best.type, featureIdx: best.j, gain: best.gain, samples: idx.length, value: -G / (H + opts.l2), children: {} };
+    if (best.type === "numeric") {
+      const cut = edges[best.j].indexOf(best.threshold);
+      const le = [], gt = [], missing = [];
+      for (let t = 0; t < idx.length; t++) { const b = col[idx[t]]; if (b < 0) missing.push(idx[t]); else if (b <= cut) le.push(idx[t]); else gt.push(idx[t]); }
+      // A missing value follows the larger side (the first in a tie), as the scorer does.
+      (le.length >= gt.length ? le : gt).push(...missing);
+      node.threshold = best.threshold;
+      node.children = { le: grow(le, depth + 1), gt: grow(gt, depth + 1) };
+    } else {
+      const groups = new Map(), missing = [];
+      for (let t = 0; t < idx.length; t++) {
+        const b = col[idx[t]];
+        if (b < 0) { missing.push(idx[t]); continue; }
+        if (!groups.has(b)) groups.set(b, []);
+        groups.get(b).push(idx[t]);
+      }
+      // A category with too few rows has no child of its own: it, and anything unseen, goes where a missing value goes (the largest child).
+      const kept = [...groups].filter(([, g]) => g.length >= opts.minLeaf);
+      const small = [...groups].filter(([, g]) => g.length < opts.minLeaf).flatMap(([, g]) => g);
+      let largest = kept[0];
+      for (const k of kept) if (k[1].length > largest[1].length) largest = k;
+      largest[1].push(...missing, ...small);
+      for (const [b, g] of kept) node.children[categories[best.j][b]] = grow(g, depth + 1);
+    }
+    return node;
+  }
+  return grow(indices, 0);
+}
+function gbLargestChild(children) {
+  let best = null, bestSize = -1;
+  for (const c of Object.values(children)) if (c.samples > bestSize) { bestSize = c.samples; best = c; }
+  return best;
+}
+function gbLeafValue(node, row) {
+  let at = node;
+  while (!at.leaf) {
+    const v = row[at.featureIdx];
+    if (v === null || v === undefined) at = gbLargestChild(at.children);
+    else if (at.type === "numeric") at = v <= at.threshold ? at.children.le : at.children.gt;
+    else at = at.children[v] || gbLargestChild(at.children);
+  }
+  return at.value;
+}
+function gbImportance(node, importance) {
+  if (node.leaf) return;
+  importance[node.featureIdx] = (importance[node.featureIdx] || 0) + node.gain;
+  Object.values(node.children).forEach((c) => gbImportance(c, importance));
+}
+function gbSigmoid(z) { return 1 / (1 + Math.exp(-z)); }
+function gbSoftmax(scores) {
+  const m = Math.max(...scores);
+  const e = scores.map((s) => Math.exp(s - m));
+  const t = e.reduce((a, b) => a + b, 0);
+  return e.map((v) => v / t);
+}
+`.trim();
+
+function buildGradientBoostingCode(node: BuilderNodeData, dataset: DatasetLike): string {
+  const taskType = node.config.taskType === "regression" ? "regression" : "classification";
+  const numTrees = Math.max(1, Math.floor(Number(node.config.numTrees) || 100));
+  const learningRate = Number(node.config.learningRate) > 0 ? Number(node.config.learningRate) : 0.1;
+  const maxDepth = Math.max(1, Math.floor(Number(node.config.maxDepth) || 3));
+  const minLeaf = Math.max(1, Math.floor(Number(node.config.minSamplesLeaf) || 5));
+  const l2 = Number(node.config.l2) >= 0 && node.config.l2 !== "" && node.config.l2 !== undefined ? Number(node.config.l2) : 1;
+  const subsample = Number(node.config.subsample) > 0 && Number(node.config.subsample) <= 1 ? Number(node.config.subsample) : 1;
+  const earlyStopping = Math.max(0, Math.floor(Number(node.config.earlyStopping) || 0));
+
+  const lines: string[] = [];
+  lines.push("// ─── Gradient boosting (from scratch) ────────────────────────────────────────");
+  lines.push("// Auto-generated by Model Builder. Edit the graph in Model Builder to regenerate.");
+  lines.push(`// Dataset: ${dataset.name}`);
+  lines.push(`// Task: ${taskType}, regression trees added one at a time, each fitted to the gradient of the ${taskType === "regression" ? "squared error" : "log loss (softmax for more than two classes)"}`);
+  lines.push("");
+  lines.push(...mixedFeaturePrelude(dataset, taskType === "regression"));
+  if (taskType === "classification") {
+    lines.push("const classes = Array.from(new Set(y_train));");
+    lines.push('console.log(`Classes: ${classes.join(", ")}`);');
+    lines.push('if (classes.length < 2) { console.error("Gradient boosting needs a target with at least 2 distinct values in the training split."); }');
+    lines.push("");
+  }
+  lines.push(GRADIENT_BOOSTING_HELPERS);
+  lines.push("");
+  lines.push(taskType === "regression" ? METRICS_HELPERS : MULTICLASS_METRICS_HELPERS);
+  lines.push("");
+  lines.push(`const TASK_TYPE = ${JSON.stringify(taskType)};`);
+  lines.push(`const NUM_TREES = ${numTrees};`);
+  lines.push(`const LEARNING_RATE = ${learningRate};`);
+  lines.push(`const SUBSAMPLE = ${subsample};`);
+  lines.push(`const EARLY_STOPPING = ${earlyStopping}; // stop after this many rounds without a better validation loss (0: train all the trees)`);
+  lines.push(`const TREE_OPTS = { maxDepth: ${maxDepth}, minLeaf: ${minLeaf}, l2: ${l2}, minGain: 1e-9 };`);
+  lines.push("const K = TASK_TYPE === \"regression\" || classes.length === 2 ? 1 : classes.length;");
+  lines.push("const LOSS = TASK_TYPE === \"regression\" ? \"squared\" : K === 1 ? \"logistic\" : \"softmax\";");
+  lines.push("");
+  lines.push("// The target as numbers: the value itself, 1 for the second class of two, or one column of 0/1 per class.");
+  lines.push("const asTargets = (labels) => TASK_TYPE === \"regression\" ? labels.map((v) => [v]) : K === 1 ? labels.map((v) => [v === classes[1] ? 1 : 0]) : labels.map((v) => classes.map((c) => (v === c ? 1 : 0)));");
+  lines.push("const T_train = asTargets(y_train);");
+  lines.push("const n = X_train.length;");
+  lines.push("");
+  lines.push("// Where the model starts: the mean, or the log-odds of the class shares.");
+  lines.push("const initial = [];");
+  lines.push("if (LOSS === \"squared\") initial.push(T_train.reduce((s, t) => s + t[0], 0) / n);");
+  lines.push("else if (LOSS === \"logistic\") { const p = Math.min(1 - 1e-6, Math.max(1e-6, T_train.reduce((s, t) => s + t[0], 0) / n)); initial.push(Math.log(p / (1 - p))); }");
+  lines.push("else { const shares = classes.map((_, k) => Math.max(1e-6, T_train.reduce((s, t) => s + t[k], 0) / n)); const logs = shares.map(Math.log); const centre = logs.reduce((a, b) => a + b, 0) / K; logs.forEach((l) => initial.push(l - centre)); }");
+  lines.push("");
+  lines.push("const binning = gbBinFeatures(X_train, featureIsNumeric);");
+  lines.push("const margin = (rows, trees, upTo) => rows.map((row) => { const f = initial.slice(); for (let t = 0; t < upTo; t++) for (let k = 0; k < K; k++) f[k] += LEARNING_RATE * gbLeafValue(trees[t][k], row); return f; });");
+  lines.push("const loss = (F, T) => { let s = 0; for (let i = 0; i < F.length; i++) { if (LOSS === \"squared\") s += (F[i][0] - T[i][0]) ** 2; else if (LOSS === \"logistic\") { const p = Math.min(1 - 1e-12, Math.max(1e-12, gbSigmoid(F[i][0]))); s -= T[i][0] * Math.log(p) + (1 - T[i][0]) * Math.log(1 - p); } else { const p = gbSoftmax(F[i]); const at = T[i].indexOf(1); s -= Math.log(at < 0 ? 1e-12 : Math.max(1e-12, p[at])); } } return s / F.length; };");
+  lines.push("");
+  lines.push("// Early stopping looks at validation rows: the table's own, or a tenth of the training rows set aside.");
+  lines.push("let fitIdx = X_train.map((_, i) => i), stopRows = X_val, stopTarget = asTargets(y_val);");
+  lines.push("if (EARLY_STOPPING > 0 && stopRows.length === 0) {");
+  lines.push("  const order = fitIdx.slice();");
+  lines.push("  for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(__rand() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }");
+  lines.push("  const held = order.slice(0, Math.max(1, Math.floor(n / 10)));");
+  lines.push("  const heldSet = new Set(held);");
+  lines.push("  stopRows = held.map((i) => X_train[i]); stopTarget = held.map((i) => T_train[i]); fitIdx = fitIdx.filter((i) => !heldSet.has(i));");
+  lines.push("}");
+  lines.push("");
+  lines.push("const F = X_train.map(() => initial.slice());");
+  lines.push("const grad = new Float64Array(n), hess = new Float64Array(n);");
+  lines.push("const trees = [], history = [];");
+  lines.push("let bestRound = 0, bestLoss = Infinity;");
+  lines.push("const stopF = stopRows.map(() => initial.slice());");
+  lines.push("console.log(`Boosting ${NUM_TREES} rounds, learning rate ${LEARNING_RATE}, depth ${TREE_OPTS.maxDepth}, ${LOSS} loss${K > 1 ? ' (' + K + ' trees a round)' : ''}`);");
+  lines.push("for (let round = 0; round < NUM_TREES; round++) {");
+  lines.push("  const roundTrees = [];");
+  lines.push("  let rows = fitIdx;");
+  lines.push("  if (SUBSAMPLE < 1) rows = fitIdx.filter(() => __rand() < SUBSAMPLE);");
+  lines.push("  if (rows.length < 2 * TREE_OPTS.minLeaf) rows = fitIdx;");
+  lines.push("  for (let k = 0; k < K; k++) {");
+  lines.push("    for (const i of fitIdx) {");
+  lines.push("      if (LOSS === \"squared\") { grad[i] = F[i][0] - T_train[i][0]; hess[i] = 1; }");
+  lines.push("      else if (LOSS === \"logistic\") { const p = gbSigmoid(F[i][0]); grad[i] = p - T_train[i][0]; hess[i] = Math.max(p * (1 - p), 1e-6); }");
+  lines.push("      else { const p = gbSoftmax(F[i])[k]; grad[i] = p - T_train[i][k]; hess[i] = Math.max((K / (K - 1)) * p * (1 - p), 1e-6); }");
+  lines.push("    }");
+  lines.push("    roundTrees.push(gbGrowTree(binning, grad, hess, rows, TREE_OPTS));");
+  lines.push("  }");
+  lines.push("  trees.push(roundTrees);");
+  lines.push("  for (const i of fitIdx) for (let k = 0; k < K; k++) F[i][k] += LEARNING_RATE * gbLeafValue(roundTrees[k], X_train[i]);");
+  lines.push("  if (EARLY_STOPPING > 0 && stopRows.length > 0) {");
+  lines.push("    stopRows.forEach((row, i) => { for (let k = 0; k < K; k++) stopF[i][k] += LEARNING_RATE * gbLeafValue(roundTrees[k], row); });");
+  lines.push("    const current = loss(stopF, stopTarget);");
+  lines.push("    history.push(current);");
+  lines.push("    if (current < bestLoss - 1e-12) { bestLoss = current; bestRound = round + 1; }");
+  lines.push("    else if (round + 1 - bestRound >= EARLY_STOPPING) { console.log(`Stopped after round ${round + 1}: the validation loss has not improved for ${EARLY_STOPPING} rounds (best was round ${bestRound}, ${bestLoss.toFixed(4)})`); break; }");
+  lines.push("  }");
+  lines.push("  if ((round + 1) % Math.max(1, Math.floor(NUM_TREES / 5)) === 0 || round === NUM_TREES - 1) console.log(`Round ${round + 1}/${NUM_TREES}, training loss ${loss(fitIdx.map((i) => F[i]), fitIdx.map((i) => T_train[i])).toFixed(4)}`);");
+  lines.push("}");
+  lines.push("// With early stopping the trees after the best round are dropped.");
+  lines.push("if (EARLY_STOPPING > 0 && bestRound > 0 && bestRound < trees.length) trees.length = bestRound;");
+  lines.push("");
+  lines.push("const importance = {};");
+  lines.push("trees.forEach((round) => round.forEach((tree) => gbImportance(tree, importance)));");
+  lines.push("const importanceTotal = Object.values(importance).reduce((s, v) => s + v, 0) || 1;");
+  lines.push('console.log(""); console.log("── Feature Importance (total gain) ──");');
+  lines.push("featureHeaders.forEach((h, j) => { console.log(`${h}: ${(((importance[j] || 0) / importanceTotal) * 100).toFixed(2)}%`); });");
+  lines.push("");
+  lines.push("const testMargins = margin(X_test, trees, trees.length);");
+  lines.push("const modelFields = { encoding: { mode: 'mixed', headers: featureHeaders, isNumeric: featureIsNumeric }, loss: LOSS, initial, learningRate: LEARNING_RATE, trees, rounds: trees.length, earlyStopping: EARLY_STOPPING > 0 ? { patience: EARLY_STOPPING, bestRound, validationLoss: bestLoss, history } : null };");
+  if (taskType === "regression") {
+    lines.push("const y_pred = testMargins.map((f) => f[0]);");
+    lines.push("const metrics = regressionMetrics(y_test, y_pred);");
+    lines.push('console.log(""); console.log("── Test-set Metrics ──");');
+    lines.push('console.log(`MAE:  ${metrics.mae.toFixed(4)}`);');
+    lines.push('console.log(`RMSE: ${metrics.rmse.toFixed(4)}`);');
+    lines.push('console.log(`R²:   ${metrics.r2.toFixed(4)}`);');
+    lines.push("");
+    lines.push("dlway.reportMetrics({");
+    lines.push('  kind: "regression",');
+    lines.push('  algorithm: "gradient_boosting",');
+    lines.push("  model: modelFields,");
+    lines.push("  numTrees: trees.length,");
+    lines.push("  featureHeaders,");
+    lines.push("  featureImportance: featureHeaders.map((h, j) => ({ feature: h, importance: (importance[j] || 0) / importanceTotal })),");
+    lines.push("  metrics,");
+    lines.push("  actual: y_test,");
+    lines.push("  predicted: y_pred,");
+    lines.push("});");
+  } else {
+    lines.push("const y_pred = testMargins.map((f) => { if (K === 1) return gbSigmoid(f[0]) >= 0.5 ? classes[1] : classes[0]; let b = 0; f.forEach((v, k) => { if (v > f[b]) b = k; }); return classes[b]; });");
+    lines.push("const result = multiclassMetrics(y_test, y_pred, classes);");
+    lines.push('console.log(""); console.log("── Confusion Matrix (test set) ──");');
+    lines.push("printConfusionMatrix(result);");
+    lines.push('console.log(""); console.log("── Test-set Metrics ──");');
+    lines.push('console.log(`Accuracy:        ${(result.accuracy * 100).toFixed(2)}%`);');
+    lines.push('console.log(`Macro F1:        ${(result.macroF1 * 100).toFixed(2)}%`);');
+    lines.push("");
+    lines.push("dlway.reportMetrics({");
+    lines.push('  kind: "classification",');
+    lines.push('  algorithm: "gradient_boosting",');
+    lines.push("  model: { ...modelFields, classes },");
+    lines.push("  testPredictions: y_pred,");
+    lines.push("  numTrees: trees.length,");
+    lines.push("  featureHeaders,");
+    lines.push("  classes,");
+    lines.push("  featureImportance: featureHeaders.map((h, j) => ({ feature: h, importance: (importance[j] || 0) / importanceTotal })),");
+    lines.push("  confusionMatrix: result.matrix,");
+    lines.push("  metrics: { accuracy: result.accuracy, macroPrecision: result.macroPrecision, macroRecall: result.macroRecall, macroF1: result.macroF1, perClass: result.perClass },");
+    lines.push("});");
+  }
+  return lines.join("\n");
 }

@@ -8,8 +8,11 @@
 // A failure alerts however short it was. A run someone cancelled does not alert: they were there.
 
 import { requestOpenView } from "@/lib/studioNavigation";
+import { notify } from "@/lib/governance/notifications";
+import { recordActivity } from "@/lib/governance/activity";
 import { desktopNotificationsSupported, sendWebhook } from "@/lib/jobs/notify";
 import { useNotificationPrefs, type NotificationPrefs } from "@/lib/jobs/notifyPrefs";
+import { webhookBody, type WebhookMessage } from "@/lib/jobs/webhookFormat";
 import { subscribePipelineEvents } from "../events";
 import { getDefinition } from "../definitions/revisionStore";
 import { getRun } from "../runs/store";
@@ -121,10 +124,17 @@ export function startRunNotifier(): () => void {
       const definition = await getDefinition(run.definitionId).catch(() => undefined);
       const alert = runAlertFor(run, definition?.name ?? "A pipeline");
       if (!alert) return;
+      // in the notifications centre and the activity log, whatever the alert preferences say about the desktop and the webhook
+      void notify(run.projectId, [{ kind: "run", title: alert.title, body: alert.body, attention: alert.needsAttention, key: `run:${run.id}:${run.status}`, link: { view: "pipelines", target: { definitionId: run.definitionId, runId: run.id } } }]);
+      void recordActivity(run.projectId, { kind: "refresh", action: `${definition?.name ?? "A pipeline"} ${run.status.replace(/_/g, " ")}`, target: run.definitionId, ...(run.failureSummary ? { detail: run.failureSummary } : {}) });
       const prefs = useNotificationPrefs.getState().prefs;
       const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
       if (shouldNotifyRun(run, alert, prefs, "desktop", { hidden }) && desktopNotificationsSupported() && Notification.permission === "granted") showDesktopAlert(run, alert);
-      if (shouldNotifyRun(run, alert, prefs, "webhook", { hidden })) void sendWebhook(prefs.webhook.url.trim(), runWebhookPayload(run, definition?.name ?? "A pipeline", alert));
+      if (shouldNotifyRun(run, alert, prefs, "webhook", { hidden })) {
+        const name = definition?.name ?? "A pipeline";
+        const message: WebhookMessage = { title: alert.title, text: alert.body, problem: alert.needsAttention, facts: [["Pipeline", name], ["Status", run.status.replace(/_/g, " ")], ["Took", durationLabel(run.updatedAt - run.createdAt)]] };
+        void sendWebhook(prefs.webhook.url.trim(), webhookBody(message, runWebhookPayload(run, name, alert), prefs.webhook.format));
+      }
     })().catch(() => {});
   });
   stopNotifier = () => {

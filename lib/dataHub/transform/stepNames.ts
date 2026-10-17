@@ -61,6 +61,10 @@ export function describeStep(step: Pick<PipelineStep, "transformId" | "params">)
       return specs.length === 1 ? `Changed type: ${specs[0][0]} → ${typeLabel(specs[0][1].targetType)}` : `Changed the type of ${count(specs.length, "column")}`;
     }
     case "column-select": {
+      if (p.by === "type" || p.by === "pattern") {
+        const what = p.by === "type" ? strings(p.types).join(", ") + " columns" : `columns matching ${String(p.pattern ?? "")}`;
+        return p.action === "keep" ? `Kept ${what}` : `Removed ${what}`;
+      }
       const columns = strings(p.columns);
       if (columns.length === 0) return null;
       return p.action === "keep" ? `Kept ${count(columns.length, "column")}: ${list(columns)}` : `Removed ${columns.length === 1 ? `column ${columns[0]}` : count(columns.length, "column")}`;
@@ -182,6 +186,10 @@ export function describeStep(step: Pick<PipelineStep, "transformId" | "params">)
     case "edit-cells": {
       const edits = Array.isArray(p.edits) ? p.edits.length : 0;
       return edits === 0 ? null : edits === 1 ? "Edited 1 cell" : `Edited ${edits} cells`;
+    }
+    case "add-rows": {
+      const rows = Array.isArray(p.rows) ? p.rows.length : 0;
+      return rows === 0 ? null : rows === 1 ? "Added 1 row" : `Added ${rows} rows`;
     }
     case "join":
       return "Joined with another table";

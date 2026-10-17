@@ -74,6 +74,7 @@ describe("pipeline templates", () => {
       "retrain-evaluate",
       "batch-score",
       "train-gate-package",
+      "train-gate-publish",
       "source-refresh-upsert",
       "incremental-database",
       "quality-gate",
@@ -164,6 +165,32 @@ describe("pipeline templates", () => {
     // every step is placed, left to right in the order a person reads them
     expect(Object.keys(built.layout).sort()).toEqual([...built.nodes.map((n) => n.id)].sort());
     expect(built.layout.read.x).toBeLessThan(built.layout.package.x);
+  });
+
+  it("retrain-and-publish: the gate sits between evaluation and the publish step, which names the deployment it keeps up to date", async () => {
+    const env = await freshEnv();
+    seed(env);
+    env.put("deployment-1", "deploymentConfig", "Iris page", { source: "deploy", modelAssetId: "model-1", releases: [] });
+    const built = await env.templates.buildTemplate("proj-1", "train-gate-publish", { data: "ds-a", graph: "graph-nn", deployment: "deployment-1" }, { graph: "Iris net" });
+    if (!built.ok) throw new Error(built.message);
+    expect(built.name).toBe("Publish Iris net");
+    expect(built.nodes.map((n) => n.id)).toEqual(["read", "split", "train", "evaluate", "gate", "publish"]);
+    const publish = built.nodes.find((n) => n.id === "publish")!;
+    expect(publish.operationId).toBe("deploy.publish");
+    expect(publish.config).toMatchObject({ deploymentId: "deployment-1", destination: "huggingface-space" });
+    expect(wiresOf(built)).toEqual(expect.arrayContaining(["evaluate.metrics→gate.metrics", "train.model→publish.model", "gate.decision→publish.decision"]));
+    expect(graphErrors(env, built)).toEqual([]);
+    // Only a deployment of a model that was trained here is offered, and only one is accepted: not a package a pipeline built, not a Hugging Face model's.
+    const slot = env.templates.PIPELINE_TEMPLATES.find((t) => t.id === "train-gate-publish")!.slots.find((s) => s.id === "deployment")!;
+    expect(slot.accepts?.(env.projectStore.getAsset("deployment-1", "proj-1")!)).toBe(true);
+    env.put("package-1", "deploymentConfig", "A package", { source: "pipeline" });
+    env.put("hub-1", "deploymentConfig", "A hub page", { source: "deploy", hub: { source: {} }, releases: [] });
+    expect(slot.accepts?.(env.projectStore.getAsset("package-1", "proj-1")!)).toBe(false);
+    expect(slot.accepts?.(env.projectStore.getAsset("hub-1", "proj-1")!)).toBe(false);
+    for (const deployment of ["package-1", "hub-1", "nothing"]) {
+      const refused = await env.templates.buildTemplate("proj-1", "train-gate-publish", { data: "ds-a", graph: "graph-nn", deployment });
+      expect(refused).toMatchObject({ ok: false, message: expect.stringMatching(/deployment can't be used/) });
+    }
   });
 
   const wiresOf = (built: { edges: PipelineRevision["edges"] }) => built.edges.map((e) => `${e.sourceNodeId}.${e.sourcePort}→${e.targetNodeId}.${e.targetPort}`);

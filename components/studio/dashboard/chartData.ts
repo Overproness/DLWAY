@@ -5,11 +5,18 @@
 import type { DataSource, SharedDataset } from "@/lib/dataHub/types";
 import type { AggregateResult } from "./aggregateCursor";
 import type { AggFn, CalculatedField, DashboardPage, DashboardParameter, DashboardWidget, Field, FilterCondition, ShelfRole } from "./types";
-import { augmentRecordsWithCalculatedFields, compileMeasures, evaluateMeasure } from "./calculatedFields";
+import { augmentRecordsWithCalculatedFields, compileMeasures, evaluateMeasure, parseExpression } from "./calculatedFields";
 import { correlationMatrix, usableFields } from "@/lib/formula/correlation";
 import { aggregateCells, cellOf, ROWS_FIELD_ID } from "./aggFns";
 import { SIZE_CHART_TYPES } from "./shelfConfig";
+import { crossFilterEffect, crossFilterValues } from "./interactions";
+import { dayNumber } from "./chartGenerators/shared/dates";
+import { parameterConstant } from "./parameters";
+import { fillMeasureTokens, measureTokens } from "./titleText";
+import { isRowOpen, rowKey } from "./matrixRows";
 import { applyRowFilters, applyTopNFilters, conditionsForWidget, resolveTopNParameters } from "./filterEngine";
+import { groupedWidget, orderGrouped, parseGroupedFieldId, withGroupedColumns } from "./fieldGrouping";
+import { withCalculatedItems } from "./calculatedItems";
 
 // Chart types whose natural unit is a raw row (a point, a value, a distribution)
 // rather than a value summed per dimension member. These can render with just
@@ -23,6 +30,13 @@ const ROW_LEVEL_CHART_TYPES = new Set([
   "histogram",
   "packed-bubble",
   "azure-maps",
+  "scatter-matrix",
+  "parallel-coordinates",
+  "contour",
+  "surface",
+  "density-map",
+  "flow-map",
+  "layered-map",
 ]);
 // card/kpi/gauge have no Columns well at all (shelfConfig.ts) — a single
 // aggregate value/target, summed (or averaged/etc. per measure) across every
@@ -31,6 +45,16 @@ const ROW_LEVEL_CHART_TYPES = new Set([
 // would silently truncate a KPI/gauge total on a dataset bigger than the cap.
 const NO_DIMENSION_CHART_TYPES = new Set(["card", "kpi", "gauge"]);
 export const ROW_LEVEL_SAMPLE_SIZE = 5000;
+
+/** How many values of the Color field become series when it is pivoted; ten unless the chart is made to show more (a flow diagram has many targets). */
+export const COLOR_PIVOT_LIMITS: Record<string, number> = { sankey: 40, chord: 40, sunburst: 20, marimekko: 10, bump: 12 };
+
+/** The parameters as values a formula can name: a number parameter is its number, a list parameter its text. */
+export function parameterConstants(parameters: readonly DashboardParameter[]): Record<string, number | string> {
+  const out: Record<string, number | string> = {};
+  for (const p of parameters) if (p.name.trim()) out[p.name] = parameterConstant(p);
+  return out;
+}
 
 /** The one value a count plot draws: how many rows each category has. */
 export const COUNT_PLOT_MEASURE = "Count";
@@ -110,7 +134,7 @@ export function resolveWidgetShelvesForParams(widget: DashboardWidget, parameter
 
 /** What the page being drawn contributes to a widget's conditions. */
 export interface ConditionsContext {
-  page: Pick<DashboardPage, "filterConditions" | "crossFilter">;
+  page: Pick<DashboardPage, "filterConditions" | "crossFilter"> & Partial<Pick<DashboardPage, "interactionMode">>;
   globalFilters: FilterCondition[];
   /** The widgets of the page: any slicer among them filters the others. */
   widgets: DashboardWidget[];
@@ -127,19 +151,45 @@ export interface ConditionsContext {
 // column it doesn't have) instead of simply being unaffected.
 export function effectiveConditionsFor(widget: DashboardWidget, ctx: ConditionsContext): FilterCondition[] {
   const { page: activePage, globalFilters, widgets, datasetCache } = ctx;
-  const base = conditionsForWidget(widget.id, activePage.filterConditions, globalFilters);
+  // a field grouped in a visual (a year, a group made by hand) is picked as the field itself with its grouping, so every visual narrows to the rows of the group
+  const ungroup = (c: FilterCondition): FilterCondition => {
+    const grouped = parseGroupedFieldId(c.field);
+    return grouped ? { ...c, field: grouped.field, grouping: grouped.grouping } : c;
+  };
+  // a tile pinned from another page is drawn as that page draws it: nothing of this page's filters, slicers or picked marks reaches it
+  if (widget.pinnedFrom) {
+    const headers = widget.datasetId ? datasetCache[widget.datasetId]?.headers : undefined;
+    // what the source's slicers and picked marks put on it applies only if this table has the field, as on the source
+    const own = (widget.pinnedConditions ?? []).filter((c) => !c.id.startsWith("__") || !headers || headers.includes(c.field));
+    return [...conditionsForWidget(widget.id, [], globalFilters, widget.datasetId).map(ungroup), ...own];
+  }
+  const base = conditionsForWidget(widget.id, activePage.filterConditions, globalFilters, widget.datasetId).map(ungroup);
   const widgetHeaders = widget.datasetId ? datasetCache[widget.datasetId]?.headers : undefined;
   const hasField = (field: string) => !widgetHeaders || widgetHeaders.includes(field);
 
   const extra: FilterCondition[] = [];
+  // what the picked marks do to this visual: filter it (every mark picked with Ctrl too), only highlight in it, or nothing — the visual's own setting for that source, else the page's
   const cf = activePage.crossFilter;
-  if (cf && cf.sourceWidgetId !== widget.id && hasField(cf.field)) {
-    extra.push({ id: "__cross_filter__", field: cf.field, fieldType: "dimension", op: "in", values: [cf.value], scope: "page" });
+  const picked = cf ? parseGroupedFieldId(cf.field) : null;
+  if (cf && crossFilterEffect(widget, cf, activePage.interactionMode) === "filter" && hasField(picked?.field ?? cf.field)) {
+    extra.push({ id: "__cross_filter__", field: picked?.field ?? cf.field, fieldType: "dimension", op: "in", values: cf.empty ? [] : crossFilterValues(cf), scope: "page", ...(picked ? { grouping: picked.grouping } : {}) });
   }
   for (const w of widgets) {
     if (w.chartType !== "slicer" || w.id === widget.id || widget.slicerExclusions?.includes(w.id)) continue;
-    const boundField = w.shelves.columns[0];
+    // a hierarchy slicer is bound to the innermost of its fields: its picks are the values of that one
+    const boundField = w.marks.slicerStyle === "hierarchy" ? w.shelves.columns[w.shelves.columns.length - 1] : w.shelves.columns[0];
     const field = boundField?.id;
+    if (field && hasField(field)) {
+      // a timeline slicer keeps a range of days, a relative-date slicer a window counted from today
+      if (w.marks.slicerStyle === "timeline" && w.sliceRange) {
+        extra.push({ id: `__slicer_${w.id}_dates__`, field, fieldType: "dimension", op: "date_range", numValue: w.sliceRange[0], numValue2: w.sliceRange[1], scope: "page" });
+        continue;
+      }
+      if (w.marks.slicerStyle === "relative" && w.sliceRelative) {
+        extra.push({ id: `__slicer_${w.id}_relative__`, field, fieldType: "dimension", op: "relative_date", relative: w.sliceRelative, scope: "page" });
+        continue;
+      }
+    }
     if (!field || !w.sliceSelection || w.sliceSelection.length === 0 || !hasField(field)) continue;
     if (boundField.type === "measure" && w.sliceSelection.length === 2) {
       const [lo, hi] = w.sliceSelection as number[];
@@ -162,6 +212,8 @@ export interface WidgetChartContext {
   aggregateCache: Record<string, AggregateResult>;
   calculatedFields: CalculatedField[];
   conditionsFor: (widget: DashboardWidget) => FilterCondition[];
+  /** The moment a relative date (the last 3 months, year to date) is counted from; now when not given. */
+  now?: Date;
 }
 
 export interface WidgetChartResult {
@@ -172,6 +224,10 @@ export interface WidgetChartResult {
   notice?: string;
   /** The data is a matrix of how strongly the fields move together, not a value per category; `note` says what was left out. */
   matrix?: { kind: "correlation"; note?: string };
+  /** Calculated items of a field that could not be worked out, with why (components/studio/dashboard/calculatedItems.ts). */
+  itemProblems?: string[];
+  /** The titles of the visual with the numbers they quote ({=SUM([sales])}) filled in. */
+  quotedText?: { title?: string; xAxisTitle?: string; yAxisTitle?: string };
 }
 
 const AGGREGATE_FILTER_OPS = new Set<FilterCondition["op"]>(["gt", "gte", "lt", "lte"]);
@@ -182,6 +238,133 @@ const AGGREGATE_FILTER_OPS = new Set<FilterCondition["op"]>(["gt", "gte", "lt", 
  * a row filter.)
  */
 export function computeWidgetChartData(rawWidget: DashboardWidget, context: WidgetChartContext): WidgetChartResult {
+  const grouped = groupedWidget(rawWidget);
+  if (grouped.derived.length === 0) return withCalculatedItems(computeUngrouped(rawWidget, context), rawWidget);
+  // A grouped field is read under its grouped name: the rows are given that column before anything is counted. A table too large to hold here has no rows to group.
+  const source = context.sources.find((s) => s.id === rawWidget.datasetId);
+  const table = rawWidget.datasetId ? context.datasetCache[rawWidget.datasetId] : undefined;
+  if (!table || source?.access === "cursor" || (source?.access === "inline" && source.queryBacked)) {
+    return { chartData: [], measureKeys: [], hasConfig: false, notice: "Grouping a field needs every row in the browser. This dataset is too large to hold here, so its fields cannot be grouped yet." };
+  }
+  const withColumns = { ...table, headers: [...table.headers, ...grouped.derived.map((d) => d.id)], records: withGroupedColumns(table.records, grouped.derived) } as SharedDataset;
+  const result = computeUngrouped(grouped.widget, { ...context, datasetCache: { ...context.datasetCache, [rawWidget.datasetId!]: withColumns } });
+  // the first field of the Columns well decides the order of the categories; a hierarchy keeps the order its levels came in
+  const first = grouped.widget.shelves.columns.find((f) => f.type === "dimension");
+  const grouping = first ? grouped.derived.find((d) => d.id === first.id)?.grouping : undefined;
+  if (!grouping || result.chartData.some((r) => "__depth" in r)) return withCalculatedItems(result, grouped.widget);
+  return withCalculatedItems({ ...result, chartData: orderGrouped(result.chartData, grouping) }, grouped.widget);
+}
+
+function computeUngrouped(rawWidget: DashboardWidget, context: WidgetChartContext): WidgetChartResult {
+  const result = computeWithTopNFirst(rawWidget, context);
+  const filled = rawWidget.marks.showEmptyCategories ? withEmptyCategories(result, rawWidget, context) : result;
+  const shown = rawWidget.chartType === "matrix" ? withExpandedRows(filled, rawWidget, context) : filled;
+  return withQuotedTitles(shown, rawWidget, context);
+}
+
+/** A visual drawn in the small window of another visual\x27s tooltip: its own rows, narrowed to the mark pointed at (the mark\x27s value of the field the other visual groups by). */
+export function tooltipChartData(target: DashboardWidget, mark: { field: string; value: string | number }, ctx: WidgetChartContext): WidgetChartResult {
+  const narrow: FilterCondition = { id: "__tooltip__", field: mark.field, fieldType: "dimension", op: "in", values: [String(mark.value)], scope: "visual", widgetId: target.id };
+  return computeWidgetChartData(target, { ...ctx, conditionsFor: (w) => [...ctx.conditionsFor(w), narrow] });
+}
+
+/**
+ * A matrix with 2+ dimensions on Columns: the rows of the level it shows, each marked with where it sits, and under every row that is open the rows of the level below it (filtered to that row, so the
+ * numbers are the row's own). A row is opened one by one (an asymmetric drill-down: only Furniture opened) or all at once ("all" opens every row down to the last level).
+ */
+export function withExpandedRows(result: WidgetChartResult, widget: DashboardWidget, ctx: WidgetChartContext): WidgetChartResult {
+  const dims = widget.shelves.columns.filter((f) => f.type === "dimension").length;
+  const start = widget.drillPath ?? [];
+  if (dims < 2 || !result.hasConfig || start.length >= dims - 1) return result;
+  const level = (ancestors: string[], rows: WidgetChartResult["chartData"], depth: number): WidgetChartResult["chartData"] => {
+    const out: WidgetChartResult["chartData"] = [];
+    const hasBelow = start.length + ancestors.length + 1 < dims;
+    for (const row of rows) {
+      const key = rowKey(ancestors, String(row.name));
+      const open = hasBelow && isRowOpen(widget.expandedRows, key);
+      out.push({ ...row, __depth: depth, __key: key, ...(hasBelow ? { __expandable: 1, __open: open ? 1 : 0 } : {}) });
+      if (open) {
+        const below = computeWithTopNFirst({ ...widget, drillPath: [...start, ...ancestors, String(row.name)], expandedRows: undefined }, ctx);
+        out.push(...level([...ancestors, String(row.name)], below.chartData, depth + 1));
+      }
+    }
+    return out;
+  };
+  return { ...result, chartData: level([], result.chartData, 0) };
+}
+
+/** The titles of a visual that quote a number from its data ({=SUM([sales])}), worked out over the rows the visual shows. Only for rows held in the browser. */
+export function withQuotedTitles(result: WidgetChartResult, widget: DashboardWidget, ctx: WidgetChartContext): WidgetChartResult {
+  const { title, xAxisTitle, yAxisTitle } = widget.marks;
+  if (![title, xAxisTitle, yAxisTitle].some((t) => measureTokens(t).length > 0)) return result;
+  const table = widget.datasetId ? ctx.datasetCache[widget.datasetId] : undefined;
+  if (!table) return result;
+  const constants = parameterConstants(ctx.parameters);
+  const calcs = ctx.calculatedFields.filter((cf) => cf.datasetId === widget.datasetId);
+  const all = augmentRecordsWithCalculatedFields(table.records, calcs, constants);
+  const rows = applyRowFilters(all, ctx.conditionsFor(widget), ctx.now);
+  const named = compileMeasures(calcs, constants).byName;
+  const evaluate = (formula: string): number | string | null => {
+    try {
+      return evaluateMeasure(parseExpression(formula), rows, named, () => all);
+    } catch {
+      return null;
+    }
+  };
+  return { ...result, quotedText: { title: fillMeasureTokens(title, evaluate), xAxisTitle: fillMeasureTokens(xAxisTitle, evaluate), yAxisTitle: fillMeasureTokens(yAxisTitle, evaluate) } };
+}
+
+/** The categories of the field on Columns that the whole table has but the filtered rows do not, added as rows of zeros and put in the order the table keeps (by date when they are dates). */
+export function withEmptyCategories(result: WidgetChartResult, widget: DashboardWidget, ctx: WidgetChartContext): WidgetChartResult {
+  const field = widget.shelves.columns.filter((f) => f.type === "dimension")[Math.min((widget.drillPath ?? []).length, Math.max(widget.shelves.columns.filter((f) => f.type === "dimension").length - 1, 0))];
+  const table = widget.datasetId ? ctx.datasetCache[widget.datasetId] : undefined;
+  if (!field || !table || result.chartData.length === 0 || widget.shelves.color.length > 0) return result;
+  const constants = parameterConstants(ctx.parameters);
+  const records = augmentRecordsWithCalculatedFields(table.records, ctx.calculatedFields.filter((cf) => cf.datasetId === widget.datasetId), constants);
+  const names: string[] = [];
+  const seen = new Set<string>();
+  for (const row of records) {
+    const name = String(row[field.id] ?? "");
+    if (!seen.has(name)) { seen.add(name); names.push(name); }
+  }
+  const have = new Set(result.chartData.map((r) => String(r.name)));
+  const missing = names.filter((n) => !have.has(n));
+  if (missing.length === 0) return result;
+  const days = names.map((n) => dayNumber(n));
+  const byDate = days.every((d) => d !== null);
+  const rank = new Map(names.map((n, i) => [n, byDate ? (days[i] as number) : i]));
+  const zero = Object.fromEntries(result.measureKeys.map((k) => [k, 0]));
+  const rows = [...result.chartData, ...missing.map((name) => ({ name, ...zero }))];
+  // the rows keep the order they had; only a table of dates is put in date order, so a sort the person chose is not undone
+  const ordered = byDate ? rows.sort((a, b) => (rank.get(String(a.name)) ?? 0) - (rank.get(String(b.name)) ?? 0)) : rows;
+  return { ...result, chartData: ordered };
+}
+
+function computeWithTopNFirst(rawWidget: DashboardWidget, context: WidgetChartContext): WidgetChartResult {
+  const all = resolveTopNParameters(context.conditionsFor(rawWidget), context.parameters);
+  const ranksFirst = all.filter((c) => c.op === "top_n" && c.topNFirst && !!c.topN);
+  if (ranksFirst.length === 0) return computeWithMeasureFilters(rawWidget, context);
+  // A Top N that ranks first (Tableau's order of operations: context filters, then Top N, then the other filters): the ranking is made over the rows only the context
+  // filters narrow, and the view then keeps those categories among the rows every filter leaves. A category the ranking kept that the filters then empty is simply gone.
+  const contextOnly = all.filter((c) => c.op !== "top_n" && c.context);
+  const ranked = computeWithMeasureFilters(rawWidget, { ...context, conditionsFor: () => [...contextOnly, ...ranksFirst] });
+  const keep = new Set(ranked.chartData.map((r) => String(r.name)));
+  const others = ranksFirst.find((c) => c.topNOther)?.topNOther;
+  if (others) keep.delete(others);
+  const result = computeWithMeasureFilters(rawWidget, { ...context, conditionsFor: () => all.filter((c) => !ranksFirst.includes(c)) });
+  const kept = result.chartData.filter((r) => keep.has(String(r.name)));
+  if (others) {
+    const rest = result.chartData.filter((r) => !keep.has(String(r.name)));
+    if (rest.length > 0) {
+      const row: WidgetChartResult["chartData"][number] = { name: others };
+      for (const key of result.measureKeys) row[key] = rest.reduce((sum, r) => sum + (Number(r[key]) || 0), 0);
+      kept.push(row);
+    }
+  }
+  return { ...result, chartData: kept };
+}
+
+function computeWithMeasureFilters(rawWidget: DashboardWidget, context: WidgetChartContext): WidgetChartResult {
   const ctx: WidgetChartContext = { ...context, conditionsFor: (w) => resolveTopNParameters(context.conditionsFor(w), context.parameters) };
   const widget = resolveWidgetShelvesForParams(rawWidget, ctx.parameters);
   const shown = new Set([...widget.shelves.rows, ...widget.shelves.columns].filter((f) => f.type === "measure").map((f) => f.id));
@@ -199,6 +382,7 @@ export function computeWidgetChartData(rawWidget: DashboardWidget, context: Widg
 function computeChartRows(rawWidget: DashboardWidget, ctx: WidgetChartContext): WidgetChartResult {
   const { parameters, sources, datasetCache, aggregateCache, calculatedFields } = ctx;
   const effectiveConditionsFor = ctx.conditionsFor;
+  const filterRows = (records: Record<string, unknown>[], conditions: FilterCondition[]) => applyRowFilters(records, conditions, ctx.now);
   const widget = resolveWidgetShelvesForParams(rawWidget, parameters);
   const source = sources.find(
     (s) => s.id === widget.datasetId,
@@ -220,17 +404,23 @@ function computeChartRows(rawWidget: DashboardWidget, ctx: WidgetChartContext): 
   // A measure (a formula over whole columns, like a churn rate) is worked out on the rows of each bar, slice or card, never once for the
   // whole table and then summed. So for a measure each group keeps its ROWS, and valueOf runs the formula on them; for a plain column it
   // keeps the cells and aggregates them with the field's Sum / Average / Count.
-  const measures = compileMeasures(calculatedFields.filter((cf) => cf.datasetId === widget.datasetId));
+  // a parameter is a value a formula can name: SUM([sales]) * (1 - [Discount rate])
+  const constants = parameterConstants(parameters);
+  const compileWith = (fields: CalculatedField[]) => compileMeasures(fields, constants);
+  const augmentWith = (records: Record<string, unknown>[], fields: CalculatedField[]) => augmentRecordsWithCalculatedFields(records, fields, constants);
+  const measures = compileWith(calculatedFields.filter((cf) => cf.datasetId === widget.datasetId));
   // Every row of the table before any filter, worked out only if a measure asks for it (ALL() inside CALCULATE).
   let everyRow: Record<string, unknown>[] | null = null;
   const allRows = (): Record<string, unknown>[] => {
     const table = widget.datasetId ? datasetCache[widget.datasetId] : null;
-    return (everyRow ??= table ? augmentRecordsWithCalculatedFields(table.records, calculatedFields.filter((cf) => cf.datasetId === widget.datasetId)) : []);
+    return (everyRow ??= table ? augmentWith(table.records, calculatedFields.filter((cf) => cf.datasetId === widget.datasetId)) : []);
   };
   const cellFor = (row: Record<string, unknown>, id: string): unknown => (measures.byId.has(id) ? row : cellOf(row, id));
+  // The chart the bars belong to, for { EXCLUDE … } and { INCLUDE … } in a measure to take their level of detail from: the columns it is split by, and every row it draws.
+  let chartView: { dims: string[]; rows: () => Record<string, unknown>[] } | undefined;
   const valueOf = (cells: readonly unknown[], id: string, agg: AggFn): number => {
     const measure = measures.byId.get(id);
-    if (measure) return evaluateMeasure(measure.ast, cells as Record<string, unknown>[], measures.byName, allRows) ?? 0;
+    if (measure) return evaluateMeasure(measure.ast, cells as Record<string, unknown>[], measures.byName, allRows, chartView) ?? 0;
     return aggregateCells(cells, agg);
   };
 
@@ -238,8 +428,8 @@ function computeChartRows(rawWidget: DashboardWidget, ctx: WidgetChartContext): 
   if (widget.chartType === "count-plot") {
     const dataset = widget.datasetId ? datasetCache[widget.datasetId] : null;
     if (!groupByField || !dataset) return { chartData: [], measureKeys: [], hasConfig: false };
-    const rows = applyRowFilters(
-      augmentRecordsWithCalculatedFields(dataset.records, calculatedFields.filter((cf) => cf.datasetId === widget.datasetId)),
+    const rows = filterRows(
+      augmentWith(dataset.records, calculatedFields.filter((cf) => cf.datasetId === widget.datasetId)),
       [
         ...effectiveConditionsFor(widget),
         ...drillPath.slice(0, activeLevel).map((value, i): FilterCondition => ({ id: `__drilldown_${i}__`, field: hierarchyDims[i].id, fieldType: "dimension", op: "in", values: [value], scope: "visual" })),
@@ -272,7 +462,7 @@ function computeChartRows(rawWidget: DashboardWidget, ctx: WidgetChartContext): 
       return { chartData: [], measureKeys: measureFields, hasConfig: false, notice: "A correlation matrix needs every row in the browser. This dataset is too large to hold here, so it is not available on it yet." };
     }
     if (!dataset) return { chartData: [], measureKeys: measureFields, hasConfig: false };
-    const records = applyRowFilters(augmentRecordsWithCalculatedFields(dataset.records, calculatedFields.filter((cf) => cf.datasetId === widget.datasetId)), conditions);
+    const records = filterRows(augmentWith(dataset.records, calculatedFields.filter((cf) => cf.datasetId === widget.datasetId)), conditions);
     const nameOf = (id: string) => measureFieldObjs.find((f) => f.id === id)?.name ?? id;
     const candidates = measureFields.filter((id) => id !== ROWS_FIELD_ID && !measures.byId.has(id));
     const { usable, skipped } = usableFields(records, candidates);
@@ -297,8 +487,8 @@ function computeChartRows(rawWidget: DashboardWidget, ctx: WidgetChartContext): 
   if (widget.marks.scientific) {
     const dataset = widget.datasetId ? datasetCache[widget.datasetId] : null;
     if (!dataset) return { chartData: [], measureKeys: measureFields, hasConfig: false };
-    const records = augmentRecordsWithCalculatedFields(dataset.records, calculatedFields.filter(cf => cf.datasetId === widget.datasetId));
-    const rows = applyRowFilters(records, conditions).map((row, index) => ({ name: String(row[groupByField ?? 'name'] ?? index), ...Object.fromEntries(measureFields.filter(key => row[key] !== null && row[key] !== undefined && row[key] !== '').map(key => [key, typeof row[key] === 'number' ? row[key] : String(row[key])])) }));
+    const records = augmentWith(dataset.records, calculatedFields.filter(cf => cf.datasetId === widget.datasetId));
+    const rows = filterRows(records, conditions).map((row, index) => ({ name: String(row[groupByField ?? 'name'] ?? index), ...Object.fromEntries(measureFields.filter(key => row[key] !== null && row[key] !== undefined && row[key] !== '').map(key => [key, typeof row[key] === 'number' ? row[key] : String(row[key])])) }));
     // Missing measures remain absent so D3 breaks the curve; scientific observations
     // are neither grouped nor sampled by the ordinary BI aggregation path.
     return { chartData: applyTopNFilters(rows, conditions), measureKeys: measureFields, hasConfig: true };
@@ -314,11 +504,12 @@ function computeChartRows(rawWidget: DashboardWidget, ctx: WidgetChartContext): 
       if (!ds) {
         return { chartData: [], measureKeys: measureFields, hasConfig: false };
       }
-      const dsRecords = augmentRecordsWithCalculatedFields(
+      const dsRecords = augmentWith(
         ds.records,
         calculatedFields.filter((cf) => cf.datasetId === widget.datasetId),
       );
-      const filteredRecords = applyRowFilters(dsRecords, conditions);
+      const filteredRecords = filterRows(dsRecords, conditions);
+      chartView = { dims: [], rows: () => filteredRecords };
       const vals: Record<string, number> = {};
       measureFields.forEach((m) => {
         vals[m] = valueOf(
@@ -336,11 +527,11 @@ function computeChartRows(rawWidget: DashboardWidget, ctx: WidgetChartContext): 
     if (!ds) {
       return { chartData: [], measureKeys: measureFields, hasConfig: false };
     }
-    const dsRecords = augmentRecordsWithCalculatedFields(
+    const dsRecords = augmentWith(
       ds.records,
       calculatedFields.filter((cf) => cf.datasetId === widget.datasetId),
     );
-    const filteredRecords = applyRowFilters(dsRecords, conditions);
+    const filteredRecords = filterRows(dsRecords, conditions);
     const sizeField = widget.shelves.size[0];
     const colorField = widget.shelves.color[0];
     const shapeField = widget.shelves.shape[0];
@@ -481,11 +672,16 @@ function computeChartRows(rawWidget: DashboardWidget, ctx: WidgetChartContext): 
   // Inline source (non‑query) — use pre-loaded datasetCache
   const dsRaw = widget.datasetId ? datasetCache[widget.datasetId] : null;
   if (!dsRaw) return { chartData: [], measureKeys: [], hasConfig: false };
-  const dsRawRecords = augmentRecordsWithCalculatedFields(
+  const dsRawRecords = augmentWith(
     dsRaw.records,
     calculatedFields.filter((cf) => cf.datasetId === widget.datasetId),
   );
-  const ds = { ...dsRaw, records: applyRowFilters(dsRawRecords, conditions) };
+  const ds = { ...dsRaw, records: filterRows(dsRawRecords, conditions) };
+  chartView = { dims: [groupByField, ...(widget.shelves.color[0]?.type === "dimension" ? [widget.shelves.color[0].id] : [])], rows: () => ds.records };
+
+  // A line told to show or skip gaps keeps a category with nothing to add up as missing (null) instead of as zero.
+  const keepEmptyCells = widget.chartType === "line" && !!widget.marks.missingValues && widget.marks.missingValues !== "zero";
+  const isEmptyCell = (c: unknown): boolean => c === null || c === undefined || c === "" || (typeof c === "number" && Number.isNaN(c));
 
   // Legend/Color shelf — pivot a second dimension into series, à la Tableau's
   // Color shelf. Only the first measure is used (matching how Tableau's own
@@ -516,12 +712,13 @@ function computeChartRows(rawWidget: DashboardWidget, ctx: WidgetChartContext): 
     const topColorKeys = Array.from(colorTotalValues.entries())
       .map(([k, vals]) => [k, valueOf(vals, measureField, agg)] as const)
       .sort((a, b) => b[1] - a[1])
-      .slice(0, 10)
+      .slice(0, COLOR_PIVOT_LIMITS[widget.chartType] ?? 10)
       .map(([k]) => k);
     const chartData = Array.from(pivoted.entries()).map(([name, vals]) => {
       const row: Record<string, number> = {};
       topColorKeys.forEach((k) => {
-        row[k] = valueOf(vals.get(k) ?? [], measureField, agg);
+        // a series with no rows at all for this category is missing (null), not zero, when the line is told to show or skip gaps
+        row[k] = !vals.get(k) && keepEmptyCells ? (null as unknown as number) : valueOf(vals.get(k) ?? [], measureField, agg);
       });
       return { name, ...row };
     });
@@ -547,7 +744,8 @@ function computeChartRows(rawWidget: DashboardWidget, ctx: WidgetChartContext): 
   const chartData = Array.from(grouped.entries()).map(([name, valsByMeasure]) => {
     const row: Record<string, number> = {};
     measureFields.forEach((m) => {
-      row[m] = valueOf(valsByMeasure[m], m, aggFor(m));
+      const cells = valsByMeasure[m];
+      row[m] = keepEmptyCells && !measures.byId.has(m) && cells.length > 0 && cells.every(isEmptyCell) ? (null as unknown as number) : valueOf(cells, m, aggFor(m));
     });
     return { name, ...row };
   });

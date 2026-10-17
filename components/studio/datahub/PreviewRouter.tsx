@@ -52,6 +52,7 @@ const TABLE_PREVIEW_TYPES: LoadedFile["type"][] = [
   "netcdf",
   "stata",
   "sas",
+  "spss",
   "mat",
   "orc",
   "npy",

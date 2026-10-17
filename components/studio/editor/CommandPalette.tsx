@@ -10,6 +10,8 @@ import {
   Sun, Monitor, Hash, Type, Code, FilePlus, FolderPlus, FolderKanban, Palette, Shapes
 } from "lucide-react";
 import { getWorkspace, subscribeWorkspace } from "@/lib/workspace-store";
+import { getActiveProjectId } from "@/lib/project-store";
+import { listDeployments } from "@/lib/deploy/records";
 
 interface CommandAction {
   id: string;
@@ -47,6 +49,18 @@ export function CommandPalette({ open, onOpenChange, editorRef, onAction }: Comm
         .filter(f => f.toLowerCase().includes(value.trim().toLowerCase()))
         .slice(0, 8)
     : workspaceFiles.slice(0, 5);
+
+  // Deployments of the open project whose name matches what is typed, to open one by name.
+  const deploymentMatches = (() => {
+    const wanted = value.trim().toLowerCase();
+    if (!open || !wanted) return [];
+    try {
+      const projectId = getActiveProjectId();
+      return (projectId ? listDeployments(projectId) : []).filter((d) => d.name.toLowerCase().includes(wanted)).slice(0, 5);
+    } catch {
+      return [];
+    }
+  })();
 
   // An editor action waiting for the palette to finish closing. Run any sooner, one that opens its
   // own input (Go to Line, Go to Symbol) is dismissed the moment this dialog hands focus back, which
@@ -110,6 +124,11 @@ export function CommandPalette({ open, onOpenChange, editorRef, onAction }: Comm
     { id: "nav.dataHub", label: "Go to Data Hub", icon: <Database className="h-4 w-4" />, group: "Navigate", action: () => trigger("nav.dataHub") },
     { id: "nav.dashboard", label: "Go to Dashboard", icon: <BarChart3 className="h-4 w-4" />, group: "Navigate", action: () => trigger("nav.dashboard") },
     { id: "nav.deploy", label: "Go to Deployment", icon: <Rocket className="h-4 w-4" />, group: "Navigate", action: () => trigger("nav.deploy") },
+    // Deployment
+    { id: "deploy.import", label: "Deployment: bring in a model file", description: "An ONNX file, a TensorFlow.js model or a Teachable Machine download", icon: <Rocket className="h-4 w-4" />, group: "Deployment", action: () => trigger("deploy.import") },
+    { id: "deploy.targets", label: "Deployment: how the model runs and what to build", description: "TensorFlow.js or ONNX Runtime, the weights' precision, the targets", icon: <Rocket className="h-4 w-4" />, group: "Deployment", action: () => trigger("deploy.targets") },
+    { id: "deploy.checks", label: "Deployment: the checks of the open deployment", icon: <Rocket className="h-4 w-4" />, group: "Deployment", action: () => trigger("deploy.checks") },
+    { id: "deploy.publish", label: "Deployment: publish the open deployment", description: "Hugging Face, GitHub or the project folder", icon: <Rocket className="h-4 w-4" />, group: "Deployment", action: () => trigger("deploy.publish") },
     // Theme
     { id: "theme.dark", label: "Color Theme: Dark", icon: <Moon className="h-4 w-4" />, group: "Theme", action: () => trigger("theme.dark") },
     { id: "theme.light", label: "Color Theme: Light", icon: <Sun className="h-4 w-4" />, group: "Theme", action: () => trigger("theme.light") },
@@ -164,6 +183,20 @@ export function CommandPalette({ open, onOpenChange, editorRef, onAction }: Comm
           </CommandGroup>
         )}
         {fileMatches.length > 0 && <CommandSeparator />}
+        {deploymentMatches.length > 0 && (
+          <>
+            <CommandGroup heading="Open Deployment">
+              {deploymentMatches.map((d) => (
+                <CommandItem key={`deployment:${d.asset.id}`} value={`deployment ${d.name} ${d.asset.id}`} onSelect={() => trigger("deploy.open", d.asset.id)} className="flex items-center gap-2 cursor-pointer">
+                  <Rocket className="h-4 w-4 text-muted-foreground shrink-0" />
+                  <span className="flex-1 truncate">{d.name}</span>
+                  <span className="text-[10px] text-muted-foreground">open</span>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+            <CommandSeparator />
+          </>
+        )}
         {Object.entries(groupedFiltered).map(([group, items], idx) => (
           <div key={group}>
             {idx > 0 && <CommandSeparator />}

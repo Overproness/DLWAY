@@ -14,6 +14,7 @@ import type {
   DecisionTreeModel,
   EncodedCell,
   ForestModel,
+  GradientBoostingModel,
   KnnModel,
   LinearRegressionModel,
   LogisticBinaryModel,
@@ -133,6 +134,37 @@ function scoreForest(model: ForestModel, rows: readonly (readonly EncodedCell[])
     probabilities.push(shares.map((s) => s / model.forest.length));
   }
   return { task: "classification", classes, predicted, probabilities, probabilityKind: "probability" };
+}
+
+// ---- gradient boosting ---------------------------------------------------------------------------------------------------------------------------
+
+/** The margin of each row: the starting value plus the learning rate times the leaf values of all the trees (the first `rounds` of them). */
+export function boostingMargins(model: GradientBoostingModel, rows: readonly (readonly EncodedCell[])[], rounds = model.trees.length): number[][] {
+  return rows.map((row) => {
+    const f = [...model.initial];
+    for (let t = 0; t < Math.min(rounds, model.trees.length); t++) {
+      for (let k = 0; k < f.length; k++) {
+        const leaf = leafOf(model.trees[t][k], row);
+        f[k] += model.learningRate * (leaf.value ?? (leaf.prediction as number));
+      }
+    }
+    return f;
+  });
+}
+
+function scoreBoosting(model: GradientBoostingModel, rows: readonly (readonly EncodedCell[])[], rounds?: number): ClassicalScores {
+  const margins = boostingMargins(model, rows, rounds);
+  if (model.loss === "squared") return { task: "regression", values: margins.map((f) => f[0]) };
+  const classes = model.classes as string[];
+  if (model.loss === "logistic") {
+    const probabilities = margins.map((f) => {
+      const p = sigmoid(f[0]);
+      return [1 - p, p];
+    });
+    return { task: "classification", classes, predicted: probabilities.map((p) => (p[1] >= 0.5 ? 1 : 0)), probabilities, probabilityKind: "probability" };
+  }
+  const probabilities = margins.map((f) => softmax(f));
+  return { task: "classification", classes, predicted: margins.map(argmaxFirst), probabilities, probabilityKind: "probability" };
 }
 
 // ---- linear and logistic -------------------------------------------------------------------------------------------------------------------
@@ -335,6 +367,7 @@ export const SCORABLE_ALGORITHMS: ReadonlySet<ClassicalAlgorithm> = new Set<Clas
   "random_forest_classifier",
   "random_forest_regressor",
   "adaboost",
+  "gradient_boosting",
   "knn",
   "naive_bayes_gaussian",
   "naive_bayes_bernoulli",
@@ -366,6 +399,8 @@ export function scoreEncodedRows(file: ClassicalModelFile, rows: readonly (reado
       return scoreForest(model as unknown as ForestModel, rows, true);
     case "adaboost":
       return scoreAdaBoost(model as unknown as AdaBoostModel, rows);
+    case "gradient_boosting":
+      return scoreBoosting(model as unknown as GradientBoostingModel, rows);
     case "knn":
       return scoreKnn(model as unknown as KnnModel, rows, file.encoding);
     case "naive_bayes_gaussian":

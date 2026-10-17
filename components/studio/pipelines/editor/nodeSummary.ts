@@ -22,6 +22,8 @@ interface SummarizableConfig {
   primary?: DatasetVersionPolicy;
   sources?: Record<string, { datasetId: string; policy: DatasetVersionPolicy }>;
   output?: DatasetOutputPolicy;
+  // data.callApi
+  connector?: { name?: string };
   // data.refreshKaggle
   dataset?: string;
   // data.replacePartitions
@@ -64,6 +66,11 @@ interface SummarizableConfig {
   onBadRows?: string;
   // ml.qualityGate
   conditions?: GateCondition[];
+  // ml.promoteModel
+  slot?: string;
+  // ml.scoreEndpoint
+  format?: string;
+  outputColumn?: string;
   // ml.fineTuneModel
   epochs?: number;
   learningRate?: number;
@@ -100,14 +107,37 @@ interface SummarizableConfig {
   parameterValues?: Record<string, unknown>;
   resultStepId?: string;
   resultPort?: string;
+  // pipeline.setVariables, pipeline.variablesToTable
+  fromRow?: { rowNumber?: number; columns?: { column: string; variable: string }[] };
+  assignments?: { name: string; expression: string }[];
+  names?: string[];
+  // control.wait, files.readFromFolder
+  until?: string;
+  seconds?: number;
+  time?: string;
+  path?: string;
+  // control.loop
+  mode?: string;
+  count?: number;
+  values?: string[];
+  chunkRows?: number;
+  groupColumn?: string;
+  collect?: string;
+  parallel?: number;
   // files.saveToFolder
   folder?: string;
   onExisting?: string;
   dataFormat?: string;
+  partitionBy?: string[];
+  fileNameFrom?: string;
   // deploy.buildPackage
   targets?: string[];
   packageName?: string;
   smokeCheck?: boolean;
+  // deploy.publish
+  deploymentId?: string;
+  destination?: string;
+  app?: string;
 }
 
 /** One to three short lines: what the node targets, which dataset version it reads, where it writes. */
@@ -164,8 +194,8 @@ export function summarizeNode(data: OperationNodeData, connectedPorts: string[] 
     case "ml.trainClassical":
       return [nameOf(config.modelGraphAssetId) || "unknown model graph", `fits on train rows, scored on ${config.evaluateOn === "val" ? "validation" : "test"} rows`, "metrics only, no model kept"];
     case "ml.tuneClassical": {
-      const how = config.method === "tpe" ? "Bayesian" : config.method === "grid" ? "grid" : "random";
-      const validation = config.validation === "validation" ? "validation rows" : `${config.validation}-fold`;
+      const how = config.method === "tpe" ? "Bayesian" : config.method === "grid" ? "grid" : config.method === "hill-climb" ? "hill-climbing" : config.method === "annealing" ? "annealing" : config.method === "genetic" ? "genetic" : "random";
+      const validation = config.validation === "validation" ? "validation rows" : config.validation === "loo" ? "leave-one-out" : `${config.validation}-fold`;
       return [nameOf(config.modelGraphAssetId) || "unknown model graph", `${how} search, ${config.trials ?? "?"} trials, scored on ${validation}`, "test rows never used"];
     }
     case "ml.tuneNeural": {
@@ -207,6 +237,10 @@ export function summarizeNode(data: OperationNodeData, connectedPorts: string[] 
         // an address that isn't valid yet is shown as typed
       }
       return [host, config.whenUnchanged === "pass" ? "hands on the last copy when unchanged" : "skips what follows when unchanged", outputLine()];
+    }
+    case "data.callApi": {
+      const name = String(config.connector?.name ?? "").trim();
+      return [name ? `${name} · ${config.table || "no table yet"}` : "no connector yet", config.whenUnchanged === "pass" ? "hands on the last copy when unchanged" : "skips what follows when unchanged", outputLine()];
     }
     case "data.refreshKaggle": {
       const typed = String(config.dataset ?? "").trim();
@@ -262,7 +296,31 @@ export function summarizeNode(data: OperationNodeData, connectedPorts: string[] 
       return [config.pipelineId ? (name ? `Runs "${name}"` : "Runs another pipeline") : "pick a pipeline to run", values > 0 ? `${values} parameter value${values === 1 ? "" : "s"} set` : "its published version, default parameters", config.resultStepId ? `hands on ${config.resultStepId.slice(-6)} → ${config.resultPort}` : "result not used"];
     }
     case "files.saveToFolder":
-      return [`into ${config.folder || "?"}/`, config.onExisting === "replace" ? "replaces files of the same name" : "keeps files already there", "in the project folder on disk"];
+      return [`into ${config.folder || "?"}/`, config.dataFormat && config.dataFormat !== "original" ? `datasets as ${String(config.dataFormat).toUpperCase()}${config.partitionBy?.length ? `, in folders by ${config.partitionBy.join(", ")}` : config.fileNameFrom ? `, a file for each ${config.fileNameFrom}` : ""}` : "datasets as they are stored", config.onExisting === "replace" ? "replaces files of the same name" : config.onExisting === "fail" ? "stops if a file is there" : config.onExisting === "append" ? "adds to files already there" : "keeps files already there"];
+    case "pipeline.setVariables": {
+      const names = [...(config.fromRow?.columns ?? []).map((c) => c.variable), ...(config.assignments ?? []).map((a) => a.name)].filter(Boolean);
+      return [names.length > 0 ? `Sets ${names.slice(0, 4).join(", ")}${names.length > 4 ? `, +${names.length - 4}` : ""}` : "no variables yet", config.fromRow?.columns?.length ? `from row ${config.fromRow.rowNumber ?? 1} of the table` : "from formulas", "the table goes on unchanged"];
+    }
+    case "pipeline.variablesToTable":
+      return [config.names?.length ? `Puts ${config.names.slice(0, 3).join(", ")}${config.names.length > 3 ? ", …" : ""} in a table` : "Puts every parameter and variable in a table", "one row", outputLine()];
+    case "files.readFromFolder":
+      return [config.path ? `Reads ${config.path}` : "no file yet", `${String(config.format ?? "auto") === "auto" ? "kind from its name" : String(config.format).toUpperCase()}`, outputLine()];
+    case "control.wait": {
+      const what: Record<string, string> = { seconds: `Waits ${config.seconds ?? 0} s`, time: `Waits until ${config.time || "?"}`, file: `Waits for ${config.path || "a file"}`, datasetVersion: "Waits for a new dataset version" };
+      return [what[config.until ?? ""] ?? "Waits", config.until === "file" || config.until === "datasetVersion" ? "gives up after a while" : "then goes on"];
+    }
+    case "control.loop": {
+      const name = pipelineNameOf(config.pipelineId);
+      const how: Record<string, string> = {
+        count: `${config.count ?? "?"} times`,
+        values: `${config.values?.length ?? 0} values`,
+        columns: "each column",
+        groups: `each group of ${config.groupColumn || "?"}`,
+        chunks: `chunks of ${(config.chunkRows ?? 0).toLocaleString()} rows`,
+        repeat: "repeat until a condition",
+      };
+      return [config.pipelineId ? `Runs "${name ?? "a pipeline"}"` : "pick a pipeline to run", how[config.mode ?? ""] ?? "", config.collect === "last" ? "keeps the last pass" : "joins the passes"];
+    }
     case "control.merge":
       return ["Continues with whichever path ran"];
     case "control.stop":
@@ -277,10 +335,25 @@ export function summarizeNode(data: OperationNodeData, connectedPorts: string[] 
     }
     case "ml.exportFineTuneScript":
       return [config.hfModelId || "pick a model", `${config.task ?? "?"} · text in ${config.textColumn || "?"}`, "export, not run by DLWAY"];
+    case "deploy.publish": {
+      const where: Record<string, string> = { "huggingface-space": "Hugging Face Space", "huggingface-model": "Hugging Face model", "huggingface-app": "Hugging Face Python Space", "github-pages": "GitHub Pages", "github-repo": "GitHub repository", "project-folder": "project folder" };
+      return [config.deploymentId ? "Publish a deployment" : "Choose a deployment", `to the ${where[config.destination ?? ""] ?? "chosen place"}${config.app ? ` (${config.app})` : ""}`, "never retried by itself"];
+    }
     case "deploy.buildPackage": {
       const names: Record<string, string> = { browserDemo: "browser demo", modelFile: "model file" };
       return [config.packageName || "Package the model", (config.targets ?? []).map((t) => names[t] ?? t).join(" + ") || "nothing selected", config.smokeCheck === false ? "no smoke check" : "smoke-checked first"];
     }
+    case "ml.scoreEndpoint": {
+      let host = "";
+      try {
+        host = config.url ? new URL(config.url).host : "";
+      } catch {
+        host = config.url ?? "";
+      }
+      return [host || "No address yet", `adds ${config.outputColumn || "prediction"}`, `${config.batchSize ?? 100} rows per request`];
+    }
+    case "ml.promoteModel":
+      return [config.slot ? `Champion of ${config.slot}` : "Name the slot", "when the gate approves", "else the champion stays"];
     case "ml.qualityGate": {
       const conditions = config.conditions ?? [];
       const describe = (c: GateCondition) => {

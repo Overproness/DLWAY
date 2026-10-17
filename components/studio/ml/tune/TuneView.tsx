@@ -29,11 +29,15 @@ import type { ValidationPlan } from "@/lib/ml/tune/data";
 import { HubButton, ProgressBar, Segmented } from "../../datahub/ui/hub";
 import { ImpactBars } from "../explain/plots";
 import { ParallelPlot, ProgressPlot } from "./plots";
+import { AutoMlPanel } from "./AutoMlPanel";
 
 const METHODS: { value: TuneMethod; label: string; title: string }[] = [
   { value: "tpe", label: "Bayesian", title: "Learns from earlier trials where good settings lie (TPE, the method Optuna uses by default). Best when each trial is slow." },
   { value: "random", label: "Random", title: "Draws settings at random over the ranges. A strong baseline." },
   { value: "grid", label: "Grid", title: "Tries every combination of a few values per setting, in a shuffled order." },
+  { value: "hill-climb", label: "Hill climbing", title: "Keeps the best settings so far and tries a small change to one setting at a time; starts again somewhere else when it stops improving." },
+  { value: "annealing", label: "Annealing", title: "Simulated annealing: takes small steps, sometimes accepting a worse result early on so it does not get stuck, and settles as it cools." },
+  { value: "genetic", label: "Genetic", title: "Breeds new settings from two good earlier ones (taking each setting from one parent or the other), with an occasional mutation." },
   { value: "optuna", label: "Optuna", title: "The Optuna library (its TPE sampler), run in Python in your browser, or in a connected Jupyter kernel. In the browser the first use downloads Python and Optuna (tens of megabytes)." },
 ];
 
@@ -41,6 +45,8 @@ const VALIDATIONS: { value: string; label: string; plan: ValidationPlan }[] = [
   { value: "validation", label: "Validation rows", plan: { kind: "validation" } },
   { value: "3", label: "3-fold", plan: { kind: "folds", folds: 3 } },
   { value: "5", label: "5-fold", plan: { kind: "folds", folds: 5 } },
+  { value: "10", label: "10-fold", plan: { kind: "folds", folds: 10 } },
+  { value: "loo", label: "Leave one out", plan: { kind: "leave-one-out" } },
 ];
 
 const selectClass = "h-7 w-full min-w-0 rounded-md border border-input bg-background px-2 text-xs";
@@ -67,7 +73,7 @@ export interface TuneViewProps {
   onApplyTraining?: (patch: Partial<TrainingSettings>) => void;
 }
 
-const CLASSICAL_NODE = /^(linear_regression|logistic_regression|decision_tree|random_forest|adaboost|knn|naive_bayes|svm|kmeans|density_estimation)$/;
+const CLASSICAL_NODE = /^(linear_regression|logistic_regression|decision_tree|random_forest|adaboost|gradient_boosting|knn|naive_bayes|svm|kmeans|density_estimation)$/;
 
 export function TuneView({ projectId, nodes, dataset, active = true, onApply, onTrain, canEdit = true, connections = [], training, onApplyTraining }: TuneViewProps) {
   const engine: "classical" | "neural" = nodes.some((n) => CLASSICAL_NODE.test(n.type)) ? "classical" : "neural";
@@ -403,6 +409,37 @@ export function TuneView({ projectId, nodes, dataset, active = true, onApply, on
             </p>
           )}
           {!shown.testScore && shown.testNote && !running && <p className="text-[11px] text-muted-foreground">{shown.testNote}</p>}
+          {shown.crossValidation && (
+            <div aria-label="Score in each fold" className="space-y-1">
+              <p className="text-[11px] text-muted-foreground">
+                {shown.crossValidation.leaveOneOut
+                  ? `The best settings with each of ${shown.crossValidation.folds.length.toLocaleString()} rows left out in turn: scored over all their predictions together, ${fmtScore(shown.crossValidation.pooled ?? Number.NaN)}.`
+                  : `The best settings in each fold: mean ${fmtScore(shown.crossValidation.mean ?? Number.NaN)}${shown.crossValidation.sd !== null ? `, standard deviation ${fmtScore(shown.crossValidation.sd)}` : ""}; over all the folds' predictions together ${fmtScore(shown.crossValidation.pooled ?? Number.NaN)}.`}
+              </p>
+              {!shown.crossValidation.leaveOneOut && (
+                <table className="text-[11px] tabular-nums">
+                  <thead>
+                    <tr className="text-left text-muted-foreground">
+                      <th className="pr-4 font-normal">Fold</th>
+                      <th className="pr-4 font-normal">Train rows</th>
+                      <th className="pr-4 font-normal">Validation rows</th>
+                      <th className="font-normal">{metricInfo(shown.metric as TuneMetric).label}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shown.crossValidation.folds.map((f) => (
+                      <tr key={f.fold}>
+                        <td className="pr-4">{f.fold}</td>
+                        <td className="pr-4">{f.trainRows.toLocaleString()}</td>
+                        <td className="pr-4">{f.validationRows.toLocaleString()}</td>
+                        <td>{f.score === null ? "–" : fmtScore(f.score)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
           {shown.warning && (
             <p role="note" className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
               {shown.warning}
@@ -499,6 +536,9 @@ export function TuneView({ projectId, nodes, dataset, active = true, onApply, on
             </div>
           </div>
         </section>
+      )}
+      {engine === "classical" && dataset && target && (
+        <AutoMlPanel projectId={projectId} target={target} dataset={dataset} metric={metric} plan={plan} method={method} trialsPerAlgorithm={Math.min(maxTrials, 12)} seed={Math.floor(num(seedText) ?? 1)} disabled={!!blocked || running} />
       )}
     </div>
   );

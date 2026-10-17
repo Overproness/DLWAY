@@ -94,6 +94,8 @@ const TYPE_LABELS: Record<ProjectAssetType, string> = {
   validationReport: "Validation report",
   explanation: "Explanation",
   tuningStudy: "Tuning study",
+  commentThreads: "Comments",
+  projectGovernance: "Governance settings",
 };
 
 export function labelForAssetType(type: ProjectAssetType): string {

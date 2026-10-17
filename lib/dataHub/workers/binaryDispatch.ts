@@ -12,7 +12,14 @@ export async function dispatchBinaryParse(
 ): Promise<ParsedTableResult> {
   if (formatId === "xlsx") {
     const { parseXlsx } = await import("../parse/xlsx");
-    const result = parseXlsx(buffer, options?.sheetName);
+    let book = buffer;
+    // A workbook locked with a password: opened with the one given, or the person is told it is needed (or wrong).
+    const { isEncryptedOfficeFile, decryptOfficeFile } = await import("../parse/officeCrypto");
+    if (isEncryptedOfficeFile(new Uint8Array(buffer))) {
+      const opened = await decryptOfficeFile(new Uint8Array(buffer), options?.password);
+      book = opened.buffer.slice(opened.byteOffset, opened.byteOffset + opened.byteLength) as ArrayBuffer;
+    }
+    const result = parseXlsx(book, options?.sheetName);
     return {
       kind: "tabular",
       headers: result.headers,
@@ -47,6 +54,15 @@ export async function dispatchBinaryParse(
       headers: result.headers,
       rows: result.rows,
       tableNames: result.tableNames,
+    };
+  }
+  if (formatId === "spss") {
+    const { readSpss } = await import("../parse/spss");
+    const result = readSpss(buffer, { rowLimit: options?.rowLimit });
+    return {
+      kind: "tabular",
+      headers: result.df.columns.map((c) => c.name),
+      rows: Array.from({ length: result.df.rowCount }, (_, r) => result.df.columns.map((c) => c.values[r] ?? "")),
     };
   }
   if (formatId === "pdf") {

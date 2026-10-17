@@ -13,9 +13,12 @@ import { operationLabel } from "@/lib/pipelines/operations/operationInfo";
 import { humanizeNodeIds, nodeDisplayNames, summarizeNode } from "./nodeSummary";
 import { nestedTriggerOf } from "@/lib/pipelines/adapters/runPipelineAdapter";
 import { requestOpenView } from "@/lib/studioNavigation";
+import { openDeploymentWith } from "@/lib/ml/modelSaving";
+import { browserModelPath } from "@/lib/ml/browserModels";
 import { buildBundleZip, describeBundle, readBundleFile, type ExportBundleFile } from "@/lib/ml/exportBundles";
 import { getAsset } from "@/lib/project-store";
 import { downloadBlob } from "@/lib/download";
+import { cancelRun, resumeRun } from "@/lib/pipelines/runtime/coordinator";
 import { RunTimeline } from "./RunTimeline";
 import { StoredChartResults } from "@/components/studio/dashboard/StoredChartResults";
 import { describeOutput, formatDuration, formatNumber, formatPercent, type OutputView } from "./runOutputs";
@@ -25,6 +28,8 @@ const NODE_TONE: Record<NodeRunStatus, "accent" | "neutral" | "success" | "warn"
   ready: "neutral",
   running: "accent",
   retry_wait: "warn",
+  paused: "warn",
+  recovered: "warn",
   succeeded: "success",
   cached: "success",
   skipped: "neutral",
@@ -183,6 +188,17 @@ function NodeRow({ index, projectId, node, nodeRun, names }: { index: number; pr
       </div>
       {duration && <p className="ml-3.5 text-[10px] text-muted-foreground">{duration}</p>}
 
+      {nodeRun.status === "paused" && (
+        <div className="ml-3.5 mt-1 flex items-center gap-2">
+          <button type="button" className="rounded border border-border px-2 py-0.5 text-[10px] font-medium hover:bg-foreground/5" onClick={() => resumeRun(nodeRun.runId, nodeRun.nodeId)}>
+            Resume
+          </button>
+          <button type="button" className="rounded border border-border px-2 py-0.5 text-[10px] hover:bg-foreground/5" onClick={() => cancelRun(nodeRun.runId)}>
+            Cancel the run
+          </button>
+        </div>
+      )}
+
       {running && job && (
         <div className="ml-3.5 mt-1 space-y-1">
           {job.progress.stage && <p className="text-[10px] text-muted-foreground">{job.progress.stage}</p>}
@@ -195,7 +211,7 @@ function NodeRow({ index, projectId, node, nodeRun, names }: { index: number; pr
       )}
 
       {nodeRun.errorMessage && nodeRun.status !== "succeeded" && (
-        <p className={`ml-3.5 mt-1 text-[11px] leading-snug ${nodeRun.status === "skipped" ? "text-hub-warn" : nodeRun.status === "cached" ? "text-muted-foreground" : "text-hub-danger"}`}>{humanizeNodeIds(nodeRun.errorMessage, names)}</p>
+        <p className={`ml-3.5 mt-1 text-[11px] leading-snug ${nodeRun.status === "skipped" || nodeRun.status === "recovered" || nodeRun.status === "paused" ? "text-hub-warn" : nodeRun.status === "cached" ? "text-muted-foreground" : "text-hub-danger"}`}>{humanizeNodeIds(nodeRun.errorMessage, names)}</p>
       )}
 
       {nodeRun.note && <p className="ml-3.5 mt-1 text-[10px] leading-snug text-muted-foreground">{humanizeNodeIds(nodeRun.note, names)}</p>}
@@ -332,8 +348,8 @@ function OutputBlock({ view, projectId, assetId }: { view: OutputView; projectId
     return (
       <p className="ml-3.5 mt-1 text-[10px] text-muted-foreground">
         <span className="text-foreground/90">{view.title}</span> · {view.detail} ·{" "}
-        <button type="button" className="text-primary underline-offset-2 hover:underline" onClick={() => requestOpenView({ view: "deploy", tab: "trained" })}>
-          Open in Deployment
+        <button type="button" className="text-primary underline-offset-2 hover:underline" title="Deploy this model: Deployment opens with a page already built" onClick={() => (view.assetId ? openDeploymentWith(browserModelPath(view.assetId)) : requestOpenView({ view: "deploy", tab: "trained" }))}>
+          Deploy
         </button>
       </p>
     );

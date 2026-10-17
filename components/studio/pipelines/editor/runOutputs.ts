@@ -12,7 +12,7 @@ import type { ArtifactReference } from "@/lib/pipelines/types";
 
 export type OutputView =
   | { type: "dataset"; title: string; detail: string; datasetId?: string }
-  | { type: "model"; title: string; detail: string }
+  | { type: "model"; title: string; detail: string; assetId?: string }
   | { type: "decision"; title: string; approved: boolean; summary: string; results: ConditionResult[] }
   | { type: "package"; title: string; detail: string }
   | { type: "files"; title: string; detail: string; note?: string; files: ExportBundleFile[] }
@@ -44,7 +44,7 @@ export function describeOutput(projectId: string, ref: ArtifactReference): Outpu
     if (typeof final?.loss === "number") parts.push(`loss ${final.loss.toFixed(4)}`);
     if (typeof final?.accuracy === "number") parts.push(`acc ${(final.accuracy * 100).toFixed(1)}%`);
     if (typeof metadata.targetColumn === "string") parts.push(`predicts ${metadata.targetColumn}`);
-    return { type: "model", title, detail: parts.join(" · ") || "stored in this browser" };
+    return { type: "model", title, detail: parts.join(" · ") || "stored in this browser", assetId: ref.assetId };
   }
 
   if (ref.kind === "ValidationReport" && asset) {

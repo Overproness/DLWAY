@@ -3,9 +3,11 @@
 // without a screen. The grid adds its own Copy items above these.
 
 import type { GridMenuItem, GridMenuTarget } from "@/components/studio/grid/types";
+import type { GridRange } from "@/components/studio/grid/selection";
+import { SPECIAL_KINDS, type PasteSpecialOptions, type SpecialKind } from "@/components/studio/grid/special";
 import type { CellValue, DataFrame, PipelineStep } from "@/lib/ml/preprocessing/types";
 import type { CastTargetType } from "@/lib/ml/preprocessing/transforms/structural/castType";
-import { changeTypeEdit, filterConditionEdit, filterValuesEdit, keepColumnsEdit, moveColumnEdit, removeColumnsEdit, rowsByPositionEdit, sortEdit, type StepEdit } from "@/lib/dataHub/transform/columnActions";
+import { columnsByRow, reorderColumnsEdit, changeTypeEdit, filterConditionEdit, filterValuesEdit, keepColumnsEdit, moveColumnEdit, removeColumnsEdit, rowsByPositionEdit, sortEdit, type StepEdit } from "@/lib/dataHub/transform/columnActions";
 
 export interface GridMenuContext {
   steps: readonly PipelineStep[];
@@ -21,9 +23,50 @@ export interface GridMenuContext {
   frozen?: number;
   setFrozen?(count: number): void;
   columnOrder?: readonly string[];
+  /** Paste Special at the cell the menu was opened on: reads the clipboard and puts it in as the options say. */
+  pasteSpecial?(at: { row: number; columnKey: string }, options: PasteSpecialOptions): void;
+  /** Go To Special: move to the next cell of a kind (blanks, errors…), from the one selected. */
+  goToSpecial?(kind: SpecialKind): void;
+  /** Quick Analysis of the cells selected. */
+  quickAnalysis?(range: GridRange): void;
+  /** Opens the comments and notes on a cell. */
+  comments?(at: { row: number; columnKey: string }): void;
+  /** Shows where a column is used: the visuals, measures and owners. */
+  usage?(columnKey: string): void;
 }
 
 const blank = (v: CellValue | undefined): boolean => v === null || v === undefined || v === "";
+
+/** Paste Special, Go To Special and Quick Analysis for a cell or a block, when the surface can do them. */
+function specialItems(target: Extract<GridMenuTarget, { kind: "cell" }>, ctx: GridMenuContext): GridMenuItem[] {
+  const items: GridMenuItem[] = [];
+  const at = { row: target.range.r0, columnKey: target.columns[0]?.key ?? target.column.key };
+  if (ctx.pasteSpecial) {
+    const paste = ctx.pasteSpecial;
+    const choices: { id: string; label: string; options: PasteSpecialOptions }[] = [
+      { id: "paste-transposed", label: "Values, turned (rows to columns)", options: { transpose: true } },
+      { id: "paste-skip-blanks", label: "Values, skipping blanks", options: { skipBlanks: true } },
+      { id: "paste-add", label: "Add to the cells", options: { operation: "add" } },
+      { id: "paste-subtract", label: "Subtract from the cells", options: { operation: "subtract" } },
+      { id: "paste-multiply", label: "Multiply the cells", options: { operation: "multiply" } },
+      { id: "paste-divide", label: "Divide the cells", options: { operation: "divide" } },
+    ];
+    choices.forEach((c, i) => items.push({ id: c.id, label: c.label, run: () => paste(at, c.options), submenu: "Paste special", separatorBefore: i === 0 }));
+  }
+  if (ctx.goToSpecial) {
+    const go = ctx.goToSpecial;
+    SPECIAL_KINDS.forEach((k, i) => items.push({ id: `go-${k.id}`, label: k.label, run: () => go(k.id), submenu: "Go to special", separatorBefore: i === 0 && !ctx.pasteSpecial }));
+  }
+  if (ctx.comments) {
+    const open = ctx.comments;
+    items.push({ id: "comments", label: "Comments and notes…", run: () => open(at), separatorBefore: true });
+  }
+  if (ctx.quickAnalysis && (target.range.r0 !== target.range.r1 || target.range.c0 !== target.range.c1)) {
+    const quick = ctx.quickAnalysis;
+    items.push({ id: "quick-analysis", label: "Quick analysis…", run: () => quick(target.range) });
+  }
+  return items;
+}
 
 /** A value as it reads in a menu label: quoted, and cut short. */
 function shown(v: CellValue): string {
@@ -103,6 +146,7 @@ function columnItems(columns: readonly { key: string; type?: string }[], ctx: Gr
             ...(others.length > 0 ? [{ id: "unpivot-others", label: "Every other column", run: () => tool("melt", { idColumns: [key], valueColumns: others }, false), submenu: "Unpivot" }] : []),
           ]
         : []),
+      ...(ctx.usage ? [{ id: "column-usage", label: "Where this column is used…", run: () => ctx.usage!(key), separatorBefore: true }] : []),
       ...moveItems(key, ctx),
       ...freezeItems(key, ctx),
       ...(others.length > 0 ? [{ id: "remove-other-columns", label: "Remove other columns", run: () => ctx.applyEdit(keepColumnsEdit([key])), separatorBefore: true }] : []),
@@ -195,5 +239,16 @@ export function transformGridMenu(target: GridMenuTarget, ctx: GridMenuContext):
       }
     }
   }
-  return [...items, ...columnItems(columns, ctx)];
+  // Sort the columns left to right by this row (Excel's Sort options ▸ Sort left to right)
+  if (range.r0 === range.r1 && ctx.atEnd) {
+    const row = range.r0;
+    const names = ctx.df.columns.map((c) => c.name);
+    if (names.length > 1) {
+      items.push(
+        { id: "sort-columns-asc", label: `Sort the columns by row ${row + 1}, lowest first`, run: () => ctx.applyEdit(reorderColumnsEdit(ctx.steps, columnsByRow(ctx.df, row, "asc"))), submenu: "Sort left to right" },
+        { id: "sort-columns-desc", label: `Sort the columns by row ${row + 1}, highest first`, run: () => ctx.applyEdit(reorderColumnsEdit(ctx.steps, columnsByRow(ctx.df, row, "desc"))), submenu: "Sort left to right" },
+      );
+    }
+  }
+  return [...items, ...specialItems(target, ctx), ...columnItems(columns, ctx)];
 }

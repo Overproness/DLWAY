@@ -257,7 +257,7 @@ async function onlyAscii(engine: EngineHandle, fromSql: string, columns: readonl
 const foldFindReplace: Folder = async (step, fromSql, engine) => {
   const p = step.params as Params;
   const find = text(p.find);
-  if (find === "") return null;
+  if (find === "" || p.wildcards || p.everyColumn) return null; // wildcards and searching every column run in the app, not in the SQL
   const replacement = text(p.replaceWith);
   const matchCase = !!p.matchCase;
   const whole = !!p.wholeCell;

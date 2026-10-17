@@ -50,7 +50,7 @@ export interface SearchSpace {
 
 export type Direction = "maximize" | "minimize";
 /** "optuna" runs the real Optuna library in Python (its TPE sampler); the others are built in. */
-export type TuneMethod = "grid" | "random" | "tpe" | "optuna";
+export type TuneMethod = "grid" | "random" | "tpe" | "optuna" | "hill-climb" | "annealing" | "genetic";
 
 export type TrialState = "complete" | "pruned" | "failed";
 

@@ -15,8 +15,12 @@ import type { DataHubCell } from "../types";
 import type { EngineHandle } from "../engine/types";
 import type { ProfileSource } from "../profile";
 
+/** What a broken rule means: an error stops the run, a warning lets it finish with a note, info only raises a flag. An unset severity is an error. */
+export type Severity = "error" | "warn" | "info";
+
 export interface RangeConstraint {
   id: string;
+  severity?: Severity;
   kind: "range";
   column: string;
   min?: number;
@@ -24,15 +28,36 @@ export interface RangeConstraint {
 }
 export interface UniqueConstraint {
   id: string;
+  severity?: Severity;
   kind: "unique";
   column: string;
 }
 export interface NotNullConstraint {
   id: string;
+  severity?: Severity;
   kind: "not-null";
   column: string;
 }
-export type Constraint = RangeConstraint | UniqueConstraint | NotNullConstraint;
+/** Every value is one of a list (a dropdown's choices). A value that is not in it breaks the rule; an empty cell does not. */
+export interface ListConstraint {
+  id: string;
+  severity?: Severity;
+  kind: "in-list";
+  column: string;
+  values: string[];
+  /** Compare without regard to capitals. */
+  ignoreCase?: boolean;
+}
+/** The text has between min and max characters (Excel's text length validation). */
+export interface LengthConstraint {
+  id: string;
+  severity?: Severity;
+  kind: "length";
+  column: string;
+  min?: number;
+  max?: number;
+}
+export type Constraint = RangeConstraint | UniqueConstraint | NotNullConstraint | ListConstraint | LengthConstraint;
 
 export function newConstraintId(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return `cons-${crypto.randomUUID()}`;
@@ -62,8 +87,15 @@ export function describeConstraint(c: Constraint): string {
       return `unique(${c.column})`;
     case "not-null":
       return `not null(${c.column})`;
+    case "in-list":
+      return `${c.column} in (${c.values.slice(0, 4).join(", ")}${c.values.length > 4 ? ", …" : ""})`;
+    case "length":
+      if (c.min != null && c.max != null) return `length(${c.column}) in ${c.min}-${c.max}`;
+      return c.min != null ? `length(${c.column}) ≥ ${c.min}` : c.max != null ? `length(${c.column}) ≤ ${c.max}` : `length(${c.column}) (add a min or max)`;
   }
 }
+
+const sqlText = (s: string): string => `'${s.replace(/'/g, "''")}'`;
 
 function toNumberOrZero(value: unknown): number {
   if (value === null || value === undefined) return 0;
@@ -75,6 +107,24 @@ export async function checkConstraintsSql(engine: EngineHandle, tableSql: string
   const rangeAndNotNull = constraints.filter((c): c is RangeConstraint | NotNullConstraint => c.kind === "range" || c.kind === "not-null");
   const uniques = constraints.filter((c): c is UniqueConstraint => c.kind === "unique");
   const violations: ConstraintViolation[] = [];
+
+  const valueRules = constraints.filter((c): c is ListConstraint | LengthConstraint => c.kind === "in-list" || c.kind === "length");
+  if (valueRules.length > 0) {
+    const exprs = valueRules.map((c, i) => {
+      const text = `CAST(${quoteIdent(c.column)} AS VARCHAR)`;
+      if (c.kind === "in-list") {
+        const list = c.values.length ? c.values.map((v) => sqlText(c.ignoreCase ? v.toLowerCase() : v)).join(", ") : "NULL";
+        return `SUM(CASE WHEN ${quoteIdent(c.column)} IS NOT NULL AND ${c.ignoreCase ? `lower(${text})` : text} NOT IN (${list}) THEN 1 ELSE 0 END) AS "v${i}"`;
+      }
+      const bounds: string[] = [];
+      if (c.min != null) bounds.push(`length(${text}) < ${c.min}`);
+      if (c.max != null) bounds.push(`length(${text}) > ${c.max}`);
+      return `SUM(CASE WHEN ${quoteIdent(c.column)} IS NOT NULL AND (${bounds.length ? bounds.join(" OR ") : "FALSE"}) THEN 1 ELSE 0 END) AS "v${i}"`;
+    });
+    const result = await engine.query(`SELECT ${exprs.join(", ")} FROM ${tableSql}`);
+    const row = result.rows[0] ?? [];
+    valueRules.forEach((c, i) => violations.push({ constraint: c, count: toNumberOrZero(row[i]) }));
+  }
 
   if (rangeAndNotNull.length > 0) {
     const exprs = rangeAndNotNull.map((c, i) => {
@@ -110,6 +160,27 @@ export function checkConstraintsJs(headers: string[], rows: DataHubCell[][], con
     if (c.kind === "not-null") {
       let count = 0;
       for (const row of rows) if (row[colIdx] === null || row[colIdx] === undefined) count++;
+      return { constraint: c, count };
+    }
+    if (c.kind === "in-list") {
+      const allowed = new Set(c.values.map((v) => (c.ignoreCase ? v.toLowerCase() : v)));
+      let count = 0;
+      for (const row of rows) {
+        const v = row[colIdx];
+        if (v === null || v === undefined) continue;
+        const text = String(v);
+        if (!allowed.has(c.ignoreCase ? text.toLowerCase() : text)) count++;
+      }
+      return { constraint: c, count };
+    }
+    if (c.kind === "length") {
+      let count = 0;
+      for (const row of rows) {
+        const v = row[colIdx];
+        if (v === null || v === undefined) continue;
+        const length = String(v).length;
+        if ((c.min != null && length < c.min) || (c.max != null && length > c.max)) count++;
+      }
       return { constraint: c, count };
     }
     if (c.kind === "range") {

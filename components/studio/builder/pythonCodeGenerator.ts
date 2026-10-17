@@ -263,7 +263,7 @@ function classicalCode(nodes: BuilderNodeData[], dataset: SharedDataset | null |
   let estimator = "LinearRegression()";
   let estimatorImport = "from sklearn.linear_model import LinearRegression";
   let unsupervised = false;
-  const regression = node?.type === "linear_regression" || (node?.type === "random_forest" && c.taskType === "regression");
+  const regression = node?.type === "linear_regression" || ((node?.type === "random_forest" || node?.type === "gradient_boosting") && c.taskType === "regression");
   switch (node?.type) {
     case "logistic_regression":
       estimatorImport = "from sklearn.linear_model import LogisticRegression";
@@ -276,6 +276,10 @@ function classicalCode(nodes: BuilderNodeData[], dataset: SharedDataset | null |
     case "random_forest":
       estimatorImport = regression ? "from sklearn.ensemble import RandomForestRegressor" : "from sklearn.ensemble import RandomForestClassifier";
       estimator = `${regression ? "RandomForestRegressor" : "RandomForestClassifier"}(n_estimators=${number(c.numTrees, 50)}, max_depth=${number(c.maxDepth, 8)}, min_samples_split=${number(c.minSamplesSplit, 2)}, max_features=${c.maxFeatures === "all" ? "None" : pyString(c.maxFeatures ?? "sqrt")}, random_state=42, n_jobs=-1)`;
+      break;
+    case "gradient_boosting":
+      estimatorImport = regression ? "from sklearn.ensemble import GradientBoostingRegressor" : "from sklearn.ensemble import GradientBoostingClassifier";
+      estimator = `${regression ? "GradientBoostingRegressor" : "GradientBoostingClassifier"}(n_estimators=${number(c.numTrees, 100)}, learning_rate=${number(c.learningRate, 0.1)}, max_depth=${number(c.maxDepth, 3)}, min_samples_leaf=${number(c.minSamplesLeaf, 5)}, subsample=${number(c.subsample, 1)}, random_state=42)`;
       break;
     case "adaboost":
       estimatorImport = "from sklearn.ensemble import AdaBoostClassifier";

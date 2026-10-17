@@ -21,6 +21,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { getActiveProject } from "@/lib/project-store";
+import { classifyColumns, DEFAULT_PII_POLICY } from "@/lib/governance/classify";
+import type { CellValue, ColumnType } from "@/lib/ml/preprocessing/types";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { createEngine } from "@/lib/dataHub/engine";
 import type { LoadedDatasetSource } from "@/lib/dataHub/transform/loadDatasetSource";
@@ -137,6 +139,7 @@ export function SchemaEditor({
   const [newConstraintKind, setNewConstraintKind] = useState<Constraint["kind"]>("range");
   const [newConstraintMin, setNewConstraintMin] = useState("");
   const [newConstraintMax, setNewConstraintMax] = useState("");
+  const [newConstraintValues, setNewConstraintValues] = useState("");
 
   const [typeChangeColumn, setTypeChangeColumn] = useState<string | null>(null);
   const [typeChangeTarget, setTypeChangeTarget] = useState<CastTargetType>("float64");
@@ -188,12 +191,19 @@ export function SchemaEditor({
         }
         if (cancelled) return;
         const missingByName = new Map((profs ?? []).map((p) => [p.header, p.count > 0 ? p.missing / p.count : 0]));
+        // personal data the project's policy keeps out of model features: names, birth dates, addresses, ids and the like are found by their name and their values
+        const personal = new Set(
+          classifyColumns({ rowCount: raw.length, columns: schema.columns.map((meta, ci) => ({ name: meta.name, type: meta.type as ColumnType, values: raw.map((r) => (r[ci] ?? null) as CellValue) })) })
+            .filter((f) => DEFAULT_PII_POLICY[f.class]?.excludeFromModels)
+            .map((f) => f.column),
+        );
         const nextHints: ColumnRoleHint[] = schema.columns.map((meta, ci) => ({
           name: meta.name,
           type: meta.type,
           uniqueRatio: uniqueRatioOf(raw.map((r) => r[ci])),
           semanticType: meta.semanticType,
           missingRatio: missingByName.get(meta.name) ?? 0,
+          ...(personal.has(meta.name) ? { personal: true } : {}),
         }));
 
         setRows(schema.columns.map((meta) => ({ meta, missingPct: (missingByName.get(meta.name) ?? 0) * 100 })));
@@ -298,6 +308,15 @@ export function SchemaEditor({
       const max = newConstraintMax.trim() === "" ? undefined : Number(newConstraintMax);
       if (min === undefined && max === undefined) return;
       next = { ...base, kind: "range", min, max };
+    } else if (newConstraintKind === "in-list") {
+      const values = newConstraintValues.split(",").map((v) => v.trim()).filter(Boolean);
+      if (values.length === 0) return;
+      next = { ...base, kind: "in-list", values };
+    } else if (newConstraintKind === "length") {
+      const min = newConstraintMin.trim() === "" ? undefined : Number(newConstraintMin);
+      const max = newConstraintMax.trim() === "" ? undefined : Number(newConstraintMax);
+      if (min === undefined && max === undefined) return;
+      next = { ...base, kind: "length", min, max };
     } else if (newConstraintKind === "unique") {
       next = { ...base, kind: "unique" };
     } else {
@@ -306,9 +325,10 @@ export function SchemaEditor({
     setConstraints((prev) => [...prev, next]);
     setNewConstraintMin("");
     setNewConstraintMax("");
+    setNewConstraintValues("");
     setConstraintFormOpen(false);
     setSaved(false);
-  }, [effectiveConstraintColumn, newConstraintKind, newConstraintMin, newConstraintMax]);
+  }, [effectiveConstraintColumn, newConstraintKind, newConstraintMin, newConstraintMax, newConstraintValues]);
 
   const save = useCallback(async () => {
     setSaving(true);
@@ -574,8 +594,13 @@ export function SchemaEditor({
                   <option value="range">in range</option>
                   <option value="unique">unique</option>
                   <option value="not-null">not null</option>
+                  <option value="in-list">one of a list</option>
+                  <option value="length">text length</option>
                 </select>
-                {newConstraintKind === "range" && (
+                {newConstraintKind === "in-list" && (
+                  <input value={newConstraintValues} onChange={(e) => setNewConstraintValues(e.target.value)} placeholder="East, West, North" className={cn(hubSelectClass, "w-48")} />
+                )}
+                {(newConstraintKind === "range" || newConstraintKind === "length") && (
                   <>
                     <input type="number" value={newConstraintMin} onChange={(e) => setNewConstraintMin(e.target.value)} placeholder="min" className={cn(hubSelectClass, "w-20")} />
                     <span className="text-muted-foreground">-</span>

@@ -21,6 +21,7 @@ import { rankFeatures } from "@/lib/ml/explain/plotData";
 import { HubButton, ProgressBar, Segmented } from "../../datahub/ui/hub";
 import { Beeswarm, DependencePlot, PermutationBars, SummaryBars, Waterfall } from "./plots";
 import { KernelShapPanel } from "./KernelShapPanel";
+import { LocalPanel } from "./LocalPanel";
 
 type View = "summary" | "beeswarm" | "dependence" | "row";
 
@@ -415,6 +416,9 @@ export function ExplainView({ projectId, dataset, active = true }: { projectId: 
             {view === "dependence" && <DependencePlot explanation={shap} featureIndex={Math.min(featureIndex, shap.features.length - 1)} />}
             {view === "row" && !rowsKnown && <Waterfall explanation={shap} rowIndex={rowIndex} />}
             {view === "row" && rowsKnown && chosenInSample && <Waterfall explanation={combined!} rowIndex={chosenAt} />}
+            {view === "row" && rowsKnown && model?.kind === "classical" && dataset && !blocked && (
+              <LocalPanel key={`${modelId}-${chosenRow}`} projectId={projectId} modelAssetId={modelId} data={dataset} part={part || undefined} positiveClass={(shap.target.positiveClass ?? positive) || undefined} rowAt={chosenRow} regression={!!setup?.regression} />
+            )}
             {view === "row" && rowsKnown && !chosenInSample && (
               <div className="flex flex-wrap items-center gap-3 rounded-md border border-dashed p-3 text-xs text-muted-foreground" data-testid="row-not-explained">
                 <span>

@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { usePythonRuntime } from "@/hooks/use-python-runtime";
 import { getWorkspace, openWorkspaceFile } from "@/lib/workspace-store";
 import { getAISettings } from "@/lib/account-store";
+import { getActiveProjectId } from "@/lib/project-store";
 import { runAgentTurn, DEFAULT_MAX_ITERATIONS, type AgentLoopCallbacks } from "@/lib/copilot/agent-loop";
 import { createPermissionEngine } from "@/lib/copilot/permissions";
 import { createCheckpoint, withCheckpointTracking, computeRevert, type TurnCheckpoint } from "@/lib/copilot/checkpoints";
@@ -470,6 +471,7 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
         const mcpToolSummaries = mcpRegistry?.getToolDefinitions().map((t) => `${t.name}: ${t.description}`);
 
         const result = await runAgentTurn({
+          projectId: getActiveProjectId(),
           userInput: sendText,
           userContentBlocks,
           priorApiMessages: apiMessagesRef.current,

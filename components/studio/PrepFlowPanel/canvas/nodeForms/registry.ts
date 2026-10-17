@@ -4,6 +4,7 @@ import { UnionNodeForm } from "./UnionNodeForm";
 import { StandardizeNodeForm } from "./StandardizeNodeForm";
 import { TypeCastNodeForm } from "./TypeCastNodeForm";
 import { EditCellsForm } from "./EditCellsForm";
+import { AddRowsForm } from "./AddRowsForm";
 import type { NodeFormProps } from "./types";
 
 /** Hand-built forms for the tools whose settings no generic field can express. PrepFlow's node panel uses all of them; every other transform
@@ -24,4 +25,5 @@ export const TRANSFORM_WINDOW_FORMS: Record<string, ComponentType<NodeFormProps>
   "standardize-values": StandardizeNodeForm,
   "cast-type": TypeCastNodeForm,
   "edit-cells": EditCellsForm,
+  "add-rows": AddRowsForm,
 };

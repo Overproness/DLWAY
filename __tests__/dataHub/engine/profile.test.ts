@@ -34,7 +34,7 @@ describe("profileTableSql", () => {
   it("profiles a numeric column with summaries in the aggregate scan and a histogram query", async () => {
     const columns: EngineColumn[] = [{ name: "amount", type: "Float64" }];
     const engine = makeEngine([
-      { match: "SELECT count(*) AS \"total\"", result: { columns: [], rowCount: 1, rows: [[3, 3, 3, 9.99, 29.99, 19.99, 8.16, 19.99]] } },
+      { match: "SELECT count(*) AS \"total\"", result: { columns: [], rowCount: 1, rows: [[3, 3, 3, 9.99, 29.99, 19.99, 8.16, 19.99, 0.12, null]] } },
       {
         match: /FLOOR/,
         result: { columns: [], rowCount: 3, rows: [[0, 1], [3, 1], [7, 1]] },
@@ -51,6 +51,9 @@ describe("profileTableSql", () => {
     expect(profile.numeric!.min).toBe(9.99);
     expect(profile.numeric!.max).toBe(29.99);
     expect(profile.numeric!.mean).toBe(19.99);
+    // Skewness and kurtosis follow the median in the aggregate row; one the engine cannot work out (too few values) is empty, not 0.
+    expect(profile.numeric!.skewness).toBe(0.12);
+    expect(profile.numeric!.kurtosis).toBeNull();
     expect(profile.numeric!.histogram.reduce((sum, b) => sum + b.count, 0)).toBe(3);
     expect(engine.query).toHaveBeenCalledTimes(2);
   });
@@ -120,8 +123,8 @@ describe("profileTableSql", () => {
     const engine = makeEngine([
       {
         match: "SELECT count(*) AS \"total\"",
-        // total, id count/distinct/summaries, label count/distinct
-        result: { columns: [], rowCount: 1, rows: [[2, 2, 2, 1, 2, 1.5, 0.5, 1.5, 2, 2]] },
+        // total, id count/distinct/summaries (min, max, mean, std, median, skewness, kurtosis), label count/distinct
+        result: { columns: [], rowCount: 1, rows: [[2, 2, 2, 1, 2, 1.5, 0.5, 1.5, null, null, 2, 2]] },
       },
       { match: /FLOOR/, result: { columns: [], rowCount: 2, rows: [[0, 1], [7, 1]] } },
       { match: "GROUP BY v", result: { columns: [], rowCount: 2, rows: [["a", 1], ["b", 1]] } },

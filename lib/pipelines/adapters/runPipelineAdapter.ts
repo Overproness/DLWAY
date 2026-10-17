@@ -18,6 +18,8 @@ export interface RunPipelineAdapterConfig {
   /** Which of its steps' outputs this step hands on, if any. */
   resultStepId?: string;
   resultPort?: string;
+  /** The version to run. Left out, the newest published; set, that one, until the step is updated (lib/pipelines/components.ts). */
+  linkedRevisionId?: string;
 }
 
 export const MAX_NESTING_DEPTH = 3;
@@ -65,8 +67,8 @@ export const runPipelineAdapter: OperationAdapter<RunPipelineAdapterConfig> = {
     const child = await getDefinition(config.pipelineId);
     if (!child || child.projectId !== config.projectId) return { ok: false, issues: [{ severity: "error", message: `The pipeline "${config.pipelineId}" isn't in this project, pick another in the step's settings.` }] };
     if (!child.publishedRevisionId) return { ok: false, issues: [{ severity: "error", message: `"${child.name}" has no published version. Publish it first; a nested pipeline always runs a published version.` }] };
-    const revision = await getRevision(child.publishedRevisionId);
-    if (!revision) return { ok: false, issues: [{ severity: "error", message: `"${child.name}"'s published version is missing.` }] };
+    const revision = await getRevision(config.linkedRevisionId ?? child.publishedRevisionId);
+    if (!revision || revision.definitionId !== child.id) return { ok: false, issues: [{ severity: "error", message: config.linkedRevisionId ? `The version of "${child.name}" this step is linked to is missing, update the step to the newest version.` : `"${child.name}"'s published version is missing.` }] };
 
     // The values must fit the nested pipeline's parameters, and the result must be something it produces.
     const { resolveRunParameters } = await import("../parameters");
@@ -98,7 +100,7 @@ export const runPipelineAdapter: OperationAdapter<RunPipelineAdapterConfig> = {
 
     const started = await coordinator.startRun({
       projectId: config.projectId,
-      revisionId: child.publishedRevisionId,
+      revisionId: config.linkedRevisionId ?? child.publishedRevisionId,
       parameterValues: config.parameterValues,
       triggerContext: { kind: "nested", parentRunId: ctx.runId, parentNodeId: ctx.nodeId, parentName: parent?.name, ancestors } satisfies NestedTrigger,
     });

@@ -3,7 +3,7 @@
 // and where to put them. It never invents an asset, never embeds a credential, and never runs or saves anything — the result is a draft
 // the person opens, adjusts and runs.
 
-import { getAsset } from "@/lib/project-store";
+import { getAsset, type ProjectAsset } from "@/lib/project-store";
 import { getOperationAdapter } from "../adapters/registry";
 import { nodeFromAsset } from "../operations/nodeFromAsset";
 import { STEP_PALETTE } from "../operations/stepPalette";
@@ -17,6 +17,8 @@ export interface TemplateSlot {
   /** The kinds of project asset that can go here. */
   types: string[];
   optional?: boolean;
+  /** Narrows what is offered among those kinds (a deployment of a model that was trained here, not a package a pipeline built). */
+  accepts?: (asset: ProjectAsset) => boolean;
 }
 
 export interface PipelineTemplate {
@@ -78,6 +80,19 @@ export const PIPELINE_TEMPLATES: PipelineTemplate[] = [
       { id: "graph", label: "Model graph", help: "A saved Model Builder graph (a neural network).", types: ["modelGraph"] },
     ],
     suggestedName: (n) => `Package ${n.graph ?? "model"}`,
+  },
+  {
+    id: "train-gate-publish",
+    name: "Retrain a model and keep a live page up to date",
+    description:
+      "Trains a model, evaluates it, approves it only if it meets a threshold you can change, and then builds a deployment you already made with it and sends it to where it is live (a Space, a repository, GitHub Pages or the project folder). Nothing is sent if the checks fail or the gate says no, and what is live stays as it was. Schedule it to keep the page fresh: a pasted Hugging Face token lets a scheduled run publish with no one there.",
+    outline: ["Read the dataset", "Split it", "Train the model graph", "Evaluate on the test rows", "Quality gate", "Publish the deployment"],
+    slots: [
+      { id: "data", label: "Training data", help: "The dataset to learn from.", types: DATASET },
+      { id: "graph", label: "Model graph", help: "A saved Model Builder graph (a neural network).", types: ["modelGraph"] },
+      { id: "deployment", label: "Deployment", help: "A deployment of a model you trained, made in the Deployment section. It keeps the page, the settings and where it is live.", types: ["deploymentConfig"], accepts: (asset) => asset.metadata?.source === "deploy" && !asset.metadata?.hub && !asset.metadata?.onnx },
+    ],
+    suggestedName: (n) => `Publish ${n.graph ?? "model"}`,
   },
   {
     id: "source-refresh-upsert",
@@ -248,7 +263,11 @@ export async function buildTemplate(projectId: string, templateId: string, picks
       return { ok: true, name, nodes, edges, layout: placed(spots) };
     }
 
-    if (templateId === "retrain-evaluate" || templateId === "train-gate-package") {
+    if (templateId === "retrain-evaluate" || templateId === "train-gate-package" || templateId === "train-gate-publish") {
+      const deployment = templateId === "train-gate-publish" ? getAsset(picks.deployment, projectId) : null;
+      if (templateId === "train-gate-publish" && (!deployment || deployment.metadata?.source !== "deploy" || deployment.metadata?.hub || deployment.metadata?.onnx)) {
+        return { ok: false, message: "That deployment can't be used. It was removed, or it is not a deployment of a model you trained." };
+      }
       const read = await nodeFromAsset(projectId, "dataSource", picks.data);
       if (!read) return { ok: false, message: "That dataset can't be used. It may have been removed." };
       const train = await trainStep(projectId, picks.graph);
@@ -271,6 +290,12 @@ export async function buildTemplate(projectId: string, templateId: string, picks
         edges.push(wire("evaluate", "metrics", "gate", "metrics"), wire("train", "model", "package", "model"), wire("gate", "decision", "package", "decision"));
         spots.gate = [4, 1];
         spots.package = [5, 0];
+      }
+      if (templateId === "train-gate-publish") {
+        nodes.push(node("gate", "ml.qualityGate", paletteConfig(projectId, "ml.qualityGate")), node("publish", "deploy.publish", { ...(paletteConfig(projectId, "deploy.publish") as object), deploymentId: picks.deployment }));
+        edges.push(wire("evaluate", "metrics", "gate", "metrics"), wire("train", "model", "publish", "model"), wire("gate", "decision", "publish", "decision"));
+        spots.gate = [4, 1];
+        spots.publish = [5, 0];
       }
       return { ok: true, name, nodes, edges, layout: placed(spots) };
     }

@@ -55,7 +55,10 @@ export function RunSqlForm({ config, upstreamDatasetId, update }: { config: RunS
           className="h-8 text-xs"
         />
         <p className="text-[10px] text-muted-foreground">
-          A result with more rows fails the step instead of publishing part of it, and so does one with no rows. The rows stay inside the engine and are saved as a Parquet file, so a result can be far larger than a table the other steps hold in memory, up to {MAX_SQL_ROWS.toLocaleString()}, but very large
+          <label className="mb-1 flex items-center gap-1.5">
+            <input type="checkbox" checked={!!config.allowEmpty} onChange={(e) => update({ ...config, allowEmpty: e.target.checked || undefined })} /> Keep a result with no rows
+          </label>
+          A result with more rows fails the step instead of publishing part of it, and so does one with no rows (unless kept). The rows stay inside the engine and are saved as a Parquet file, so a result can be far larger than a table the other steps hold in memory, up to {MAX_SQL_ROWS.toLocaleString()}, but very large
           ones depend on how much memory the browser gives the page.
         </p>
       </div>

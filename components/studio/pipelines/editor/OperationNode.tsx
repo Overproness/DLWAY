@@ -1,7 +1,7 @@
 "use client";
 import { memo } from "react";
 import { Handle, Position, useNodeConnections, useNodeId, type NodeProps } from "@xyflow/react";
-import { Settings2, SlidersHorizontal, Timer } from "lucide-react";
+import { ListOrdered, OctagonPause, Settings2, ShieldCheck, SlidersHorizontal, StickyNote, Timer } from "lucide-react";
 import { getOperationAdapter, portsOf } from "@/lib/pipelines/adapters/registry";
 import type { OperationNodeData } from "./graphMapping";
 import { operationLabel, PORT_LABELS } from "@/lib/pipelines/operations/operationInfo";
@@ -90,6 +90,26 @@ export const OperationNode = memo(function OperationNode({ data, selected }: Ope
         {data.timeoutMs !== undefined && (
           <span className="flex items-center gap-0.5 text-[9px] text-muted-foreground" title="The step is stopped, and the run fails, if it runs longer than this">
             <Timer className="h-2.5 w-2.5" /> limit {formatLimit(data.timeoutMs)}
+          </span>
+        )}
+        {data.comment && (
+          <p className="flex items-start gap-0.5 text-[9px] leading-snug text-amber-700 dark:text-amber-400" title={data.comment} data-step-note>
+            <StickyNote className="mt-px h-2.5 w-2.5 shrink-0" /> <span className="line-clamp-2">{data.comment}</span>
+          </p>
+        )}
+        {(data.runAfter?.length ?? 0) > 0 && (
+          <span className="flex items-center gap-0.5 text-[9px] text-muted-foreground" title="This step waits for these steps to finish first">
+            <ListOrdered className="h-2.5 w-2.5" /> runs after {data.runAfter!.length} step{data.runAfter!.length === 1 ? "" : "s"}
+          </span>
+        )}
+        {data.onFailure && (
+          <span className="flex items-center gap-0.5 text-[9px] text-muted-foreground" title="If this step fails, the run carries on without it">
+            <ShieldCheck className="h-2.5 w-2.5" /> carries on if it fails
+          </span>
+        )}
+        {data.breakpoint && (
+          <span className="flex items-center gap-0.5 text-[9px] text-destructive" title="The run stops before this step">
+            <OctagonPause className="h-2.5 w-2.5" /> breakpoint
           </span>
         )}
         {boundCount > 0 && (

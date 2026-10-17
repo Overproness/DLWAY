@@ -1,6 +1,7 @@
 "use client";
 import { Plus, X, ArrowUp, ArrowDown } from "lucide-react";
 import { Button } from "../../../ui/button";
+import { Input } from "../../../ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../../ui/select";
 import { useSchemaColumnNames } from "./useSchemaColumns";
 import type { SortKey } from "../../../../lib/ml/preprocessing/types";
@@ -21,7 +22,8 @@ export function SortKeysField({ value, onChange }: SortKeysFieldProps) {
   return (
     <div className="space-y-2">
       {keys.map((k, i) => (
-        <div key={i} className="flex items-center gap-1.5">
+        <div key={i} className="space-y-1">
+        <div className="flex items-center gap-1.5">
           <Select value={k.column} onValueChange={(v) => update(i, { column: v })}>
             <SelectTrigger className="h-8 text-xs flex-1"><SelectValue placeholder="Column…" /></SelectTrigger>
             <SelectContent>
@@ -47,6 +49,14 @@ export function SortKeysField({ value, onChange }: SortKeysFieldProps) {
           >
             <X className="h-3.5 w-3.5" />
           </Button>
+        </div>
+        <Input
+          className="h-7 text-xs"
+          value={(k.order ?? []).join(", ")}
+          placeholder="Custom order, e.g. Jan, Feb, Mar (empty = the usual order)"
+          aria-label="Custom order of values"
+          onChange={(e) => update(i, { order: e.target.value === "" ? undefined : e.target.value.split(",").map((v) => v.trim()) })}
+        />
         </div>
       ))}
       <Button

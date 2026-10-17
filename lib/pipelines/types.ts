@@ -96,6 +96,8 @@ export interface ExecuteContext<TConfig = unknown> {
   config: TConfig;
   inputs: Record<string, ArtifactReference>;
   parameters?: Record<string, unknown>;
+  /** The run's variables so far: what the steps before this one set (a "Set variables" step), on top of the parameter values. */
+  variables?: Record<string, ParameterValue>;
   /** Adapter-specific runtime dependencies (e.g. an EngineHandle for a Data Hub adapter). Typed
    *  loosely here on purpose — P1's coordinator is what will standardize this per adapter kind. */
   runtimeServices?: Record<string, unknown>;
@@ -123,6 +125,8 @@ export interface ExecuteResult {
   gate?: { approved: boolean; message: string };
   /** Findings that don't stop the step: it succeeded, and the run ends "succeeded with warnings". */
   warnings?: string[];
+  /** Set by a "Set variables" step: the variables it set. Later steps read them (see runtime/variables.ts). */
+  variables?: Record<string, ParameterValue>;
   /** What the step decided, in words, shown in run details ("Took the else path — 42 rows is not ≥ 100"). */
   note?: string;
   /** Set only by a stop step: the run ends here. Steps that have not started are skipped. */
@@ -179,6 +183,9 @@ export interface OperationAdapter<TConfig = unknown> {
    *  runtime/resultCache.ts). Only for deterministic steps that write from connected inputs — never code, training or
    *  anything that reaches outside the project. */
   cacheResult?: boolean;
+  /** For a step that opted in to `cacheResult` and whose result depends on more than its settings and connected inputs (the version a "latest" setting points at now, the datasets a join reads): what its result depends on, which
+   *  becomes part of the key — or null when this step, as it is set up, would not give the same result again (a query that reads the clock), so it always runs. */
+  cacheIdentity?(ctx: { projectId: string; config: TConfig; inputs: Record<string, ArtifactReference> }): Promise<unknown | null>;
   /** Marks a control-flow step. A branch hands its input down ONE of its outputs (the others are "not taken" and what
    *  depends on them is skipped); a merge runs when at least one of its inputs arrived; a stop ends the run; a subrun runs
    *  another pipeline (it executes inside the coordinator, not as a job, so it never holds a job slot while it waits).
@@ -216,6 +223,12 @@ export interface PipelineParameter {
   min?: number;
   max?: number;
   integer?: boolean;
+  /** Where the field comes in the dialog that asks for the parameters; without one, by name (lib/pipelines/parameterDialog.ts). */
+  order?: number;
+  /** The heading the field sits under when the parameters are asked for. */
+  group?: string;
+  /** The field is shown only while another parameter (one above it) has this value. */
+  showWhen?: { parameter: string; equals: ParameterValue };
 }
 
 export interface PipelineDraft {
@@ -223,6 +236,8 @@ export interface PipelineDraft {
   edges: PipelineEdge[];
   parameters?: PipelineParameter[];
   layout: Record<string, { x: number; y: number }>;
+  /** Annotations and groups of steps on the canvas; the picture only, not part of what the pipeline does. */
+  canvas?: import("./canvasObjects").CanvasObjects;
   contentHash: string;
   savedAt: number;
 }
@@ -242,13 +257,22 @@ interface TimedTrigger extends TriggerCommon {
   nextDueAt?: number;
   /** "once" (the default): a missed time runs once when the project is open again. "skip": it doesn't run. */
   catchUp?: "once" | "skip";
+  /** The time zone the times are read in (an IANA name); without one, the clock of the computer the project is open on. */
+  timeZone?: string;
+  /** Days the schedule does not run on (weekends, holidays), and what a run due on one does. */
+  calendar?: import("./schedule").BusinessCalendar;
 }
 
 export type PipelineTriggerConfig =
   | (TimedTrigger & { kind: "daily"; /** Minutes after local midnight, 0–1439. */ atMinutes: number })
   | (TimedTrigger & { kind: "interval"; everyMinutes: number })
   | (TimedTrigger & { kind: "cron"; /** Five fields, in local time (lib/pipelines/cron.ts). */ expression: string })
-  | (TriggerCommon & { kind: "datasetVersion"; datasetId: string; lastVersionId?: string });
+  | (TriggerCommon & { kind: "datasetVersion"; datasetId: string; lastVersionId?: string })
+  /** A file turns up in a folder of the project folder: a run starts for it, and the file's name goes to a parameter. */
+  | (TriggerCommon & { kind: "fileArrival"; folder: string; /** Only names that match, such as *.csv. */ pattern?: string; /** The text parameter that receives the new file's path. */ fileParameter?: string; /** The files that were there when it last looked. */ seen?: string[] });
+
+/** The triggers that come due at times. */
+export type TimedTriggerConfig = Extract<PipelineTriggerConfig, { kind: "daily" | "interval" | "cron" }>;
 
 export interface PipelineDefinition {
   id: string;
@@ -310,6 +334,30 @@ export interface PipelineNode {
   /** How long the step may run before it is stopped and fails (plan §9.5). Only for steps that can be interrupted. */
   timeoutMs?: number;
   cachePolicy?: unknown;
+  /** Steps that must have finished (and succeeded) before this one starts, though no data passes between them. */
+  runAfter?: string[];
+  /** What happens when the step fails: nothing (the run fails, the default), or the run carries on with a fallback table in its place and the message in a variable. */
+  onFailure?: StepFailureHandling;
+  /** Stops the run before this step so it can be looked at; the person resumes it or cancels. */
+  breakpoint?: StepBreakpoint;
+  /** A note on the step, shown on the canvas. Not part of what the pipeline does. */
+  comment?: string;
+}
+
+/** The run carries on when the step fails. `fallback` is a table handed on in place of the step's output; without one, what depends on the step is skipped. */
+export interface StepFailureHandling {
+  action: "continue";
+  fallback?: { datasetId: string; /** The output of the step it stands in for (its first table output when not given). */ port?: string };
+  /** A variable that takes the message of the failure, for a later step to use. */
+  messageVariable?: string;
+}
+
+/** When to stop before a step: always, when the table coming in has fewer or more rows than a number, or when an expression over the run's variables and parameters is true. */
+export interface StepBreakpoint {
+  when: "always" | "rowsBelow" | "rowsAbove" | "expression";
+  port?: string;
+  rows?: number;
+  expression?: string;
 }
 
 export interface PipelineEdge {
@@ -375,6 +423,8 @@ export interface NodeRun {
   note?: string;
   /** Where an incremental step got to. Honoured only when its run succeeded (see runs/watermark.ts). */
   watermark?: Watermark;
+  /** The run variables the step set. */
+  variables?: Record<string, ParameterValue>;
 }
 
 export interface NodeAttempt {
@@ -444,6 +494,8 @@ export type NodeRunStatus =
   | "ready"
   | "running"
   | "retry_wait"
+  | "paused"
+  | "recovered"
   | "succeeded"
   | "cached"
   | "skipped"

@@ -4,13 +4,14 @@ import { Card } from "@/components/ui/card";
 import { DEFAULT_PIPELINE_SETTINGS, PIPELINE_SETTING_LIMITS, savePipelineSettings, type PipelineSettings } from "@/lib/pipelines/settings";
 import { usePipelineSettings } from "@/lib/pipelines/useSettings";
 
-type NumberKey = "runsKeptPerPipeline" | "cleanUpKeepsRuns" | "retryAttempts" | "retryDelaySeconds";
+type NumberKey = "runsKeptPerPipeline" | "cleanUpKeepsRuns" | "retryAttempts" | "retryDelaySeconds" | "parallelSteps";
 
 const FIELDS: { key: NumberKey; label: string; hint: string; unit?: string }[] = [
   { key: "runsKeptPerPipeline", label: "Runs kept per pipeline", hint: "When a run starts, a pipeline's oldest finished runs beyond this many are removed. Runs in progress and the run an incremental step needs are always kept." },
   { key: "cleanUpKeepsRuns", label: "“Clean up history” keeps", hint: "How many of each pipeline's newest runs the Clean up history button leaves; it shows what it would remove before you confirm.", unit: "runs" },
   { key: "retryAttempts", label: "Tries for a step that couldn't start", hint: "For steps that retry (training, evaluation…), unless the step's own settings say otherwise. Only failures that can pass by themselves are retried.", unit: "tries" },
   { key: "retryDelaySeconds", label: "First wait before a retry", hint: "Each further wait is twice as long, up to half a minute.", unit: "seconds" },
+  { key: "parallelSteps", label: "Steps at the same time", hint: "When the branches of a pipeline do not depend on each other, this many of its steps run together (1 runs them one after another). Two branches that write to the same table should be ordered with “Run after”.", unit: "steps" },
 ];
 
 /** A number field that is written when you finish (leave it, or press Enter), not on every key: typing "100" must not be cut to the minimum at "1". */

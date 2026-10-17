@@ -1,11 +1,17 @@
 // dashboard/CanvasWidget.tsx
 import { memo, useMemo } from "react";
 import { Rnd } from "react-rnd";
-import { X, GripVertical, Pencil, Bookmark as BookmarkIcon } from "lucide-react";
+import { X, GripVertical, Pencil, Bookmark as BookmarkIcon, BarChart3, Link2Off, Pin, PinOff, CornerUpLeft } from "lucide-react";
 import { ChartArea } from "./ChartArea";
+import { drillsOnClick } from "./matrixRows";
 import { SlicerWidget } from "./SlicerWidget";
+import { ObjectWidget, isObjectType } from "./ObjectWidgets";
+import { QaBox, type QaHost } from "./qa/QaBox";
+import { WritebackTable, type WritebackHost } from "./WritebackTable";
+import { ScorecardTable, type ScorecardHost } from "./ScorecardTable";
+import { WorkflowButton, type WorkflowStatus } from "./WorkflowButton";
 import { Button } from "@/components/ui/button";
-import type { DashboardBookmark, DashboardParameter, DashboardWidget } from "./types";
+import { applyParameterTemplate, type DashboardBookmark, type DashboardParameter, type DashboardWidget } from "./types";
 import type { ColumnFormatSpec } from "@/lib/ml/preprocessing/columnFormat";
 import { CHART_REGISTRY } from "@/components/studio/chart-registry";
 import { emptyStateHint } from "./shelfConfig";
@@ -13,8 +19,28 @@ import { emptyStateHint } from "./shelfConfig";
 interface CanvasWidgetProps {
   widget: DashboardWidget;
   selected: boolean;
-  onSelect: (id: string) => void;
+  onSelect: (id: string, additive?: boolean) => void;
+  /** A button set to flip a true/false parameter. */
+  onToggleParameter?: (parameterId: string) => void;
+  /** A button set to run a workflow was pressed, with the files the viewer picked; and how its last run went. */
+  onRunWorkflow?: (widget: DashboardWidget, files: Record<string, File | undefined>) => void;
+  workflowStatus?: WorkflowStatus;
+  /** The text of a text box with the parameters and numbers it quotes filled in. */
+  objectText?: string;
+  /** A download button was pressed. */
+  onDownload?: (widget: DashboardWidget) => void;
+  /** Reading view: a visual that lets the viewer switch its chart type offers the choice. */
+  readingView?: boolean;
+  onPersonalize?: (widgetId: string, chartType: string) => void;
   onRemove: (id: string) => void;
+  /** On a pivot table (matrix): make a chart of its fields beside it. */
+  onChartFromPivot?: (id: string) => void;
+  /** On a chart made from a pivot: stop following the pivot's fields. */
+  onUnlinkPivot?: (id: string) => void;
+  /** Pin this visual to the shared dashboard; on a pinned tile, cut it loose or go to its source page. */
+  onPinTile?: (id: string) => void;
+  onUnpinTile?: (id: string) => void;
+  onOpenSource?: (pageId: string) => void;
   onResizeStop: (id: string, size: { width: number; height: number }) => void;
   onDragStop: (id: string, pos: { x: number; y: number }) => void;
   chartData: Record<string, unknown>[];
@@ -28,6 +54,10 @@ interface CanvasWidgetProps {
   isAggregating?: boolean;   // new prop
   groupByField?: string | null;
   onSlicerSelectionChange?: (id: string, values: (string | number)[]) => void;
+  /** A slicer's changes other than its picked values: a date range, a relative window. */
+  onSlicerPatch?: (id: string, patch: Partial<DashboardWidget>) => void;
+  /** A slicer showing the states of its values: the rows the other filters leave. */
+  slicerAvailable?: Record<string, unknown>[];
   colorField?: string | null;
   sizeField?: string | null;
   shapeField?: string | null;
@@ -47,6 +77,19 @@ interface CanvasWidgetProps {
   defaultValueFormat?: ColumnFormatSpec | null;
   /** The order the dataset keeps for the values of the category field (Low, Medium, High), used when the chart sets no sort of its own. */
   valueOrder?: string[];
+  /** What triggers a pick on this page, and the marks of another visual this one only highlights. */
+  actionTrigger?: "click" | "hover" | "menu";
+  /** Each frame reports when its chart is drawn (a performance recording is on). */
+  reportRender?: boolean;
+  highlight?: { field: string; values: (string | number)[] };
+  /** What a question box on the page asks the data with. */
+  qaHost?: (datasetId: string | null) => QaHost;
+  /** What a write-back table shows and how it saves. */
+  writebackHost?: (widget: DashboardWidget) => WritebackHost | null;
+  /** The goals a scorecard lists. */
+  scorecardHost?: (widget: DashboardWidget) => ScorecardHost | null;
+  /** The titles with the numbers they quote filled in. */
+  quotedText?: { title?: string; xAxisTitle?: string; yAxisTitle?: string };
 }
 
 // Memoized: the canvas can hold many widgets, and editing/dragging/resizing
@@ -57,7 +100,19 @@ export const CanvasWidget = memo(function CanvasWidget({
   widget,
   selected,
   onSelect,
+  onToggleParameter,
+  onRunWorkflow,
+  workflowStatus,
+  objectText,
+  onDownload,
+  readingView,
+  onPersonalize,
   onRemove,
+  onChartFromPivot,
+  onUnlinkPivot,
+  onPinTile,
+  onUnpinTile,
+  onOpenSource,
   onResizeStop,
   onDragStop,
   chartData,
@@ -69,6 +124,8 @@ export const CanvasWidget = memo(function CanvasWidget({
   isAggregating = false,    // default false
   groupByField,
   onSlicerSelectionChange,
+  onSlicerPatch,
+  slicerAvailable,
   colorField,
   sizeField,
   shapeField,
@@ -84,6 +141,13 @@ export const CanvasWidget = memo(function CanvasWidget({
   zoom = 1,
   defaultValueFormat,
   valueOrder,
+  actionTrigger,
+  reportRender,
+  highlight,
+  qaHost,
+  writebackHost,
+  scorecardHost,
+  quotedText,
 }: CanvasWidgetProps) {
   const handleClass = "widget-drag-handle";
   // What this chart type still needs, for the empty chart.
@@ -152,6 +216,69 @@ export const CanvasWidget = memo(function CanvasWidget({
           <Pencil className="h-3 w-3" />
         </button>
 
+        {widget.chartType === "matrix" && onChartFromPivot && (
+          <button
+            aria-label="Chart this pivot table"
+            title="Make a chart of this pivot's fields"
+            className="flex items-center justify-center w-5 h-5 rounded-full
+               bg-studio-panel border border-studio-border shadow-lg
+               text-muted-foreground hover:text-primary
+               hover:bg-primary/10 transition-colors"
+            onClick={(e) => {
+              e.stopPropagation();
+              onChartFromPivot(widget.id);
+            }}
+          >
+            <BarChart3 className="h-3 w-3" />
+          </button>
+        )}
+        {onPinTile && !widget.pinnedFrom && !["container", "textbox", "image", "shape", "webpage", "spacer", "button", "navigator", "qa", "writeback", "download"].includes(widget.chartType) && (
+          <button
+            aria-label="Pin to the shared dashboard"
+            title="Pin this visual to the shared dashboard"
+            className="flex items-center justify-center w-5 h-5 rounded-full bg-studio-panel border border-studio-border shadow-lg text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
+            onClick={(e) => { e.stopPropagation(); onPinTile(widget.id); }}
+          >
+            <Pin className="h-3 w-3" />
+          </button>
+        )}
+        {widget.pinnedFrom && onOpenSource && (
+          <button
+            aria-label="Go to the source page"
+            title="Open the page this tile comes from"
+            className="flex items-center justify-center w-5 h-5 rounded-full bg-studio-panel border border-studio-border shadow-lg text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
+            onClick={(e) => { e.stopPropagation(); onOpenSource(widget.pinnedFrom!.pageId); }}
+          >
+            <CornerUpLeft className="h-3 w-3" />
+          </button>
+        )}
+        {widget.pinnedFrom && onUnpinTile && (
+          <button
+            aria-label="Stop following the source"
+            title="Keep this tile as it is now and stop following its source"
+            className="flex items-center justify-center w-5 h-5 rounded-full bg-studio-panel border border-studio-border shadow-lg text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
+            onClick={(e) => { e.stopPropagation(); onUnpinTile(widget.id); }}
+          >
+            <PinOff className="h-3 w-3" />
+          </button>
+        )}
+        {widget.pivotSource && onUnlinkPivot && (
+          <button
+            aria-label="Stop following the pivot table"
+            title="This chart follows its pivot table's fields; click to keep the fields it has now"
+            className="flex items-center justify-center w-5 h-5 rounded-full
+               bg-studio-panel border border-studio-border shadow-lg
+               text-muted-foreground hover:text-primary
+               hover:bg-primary/10 transition-colors"
+            onClick={(e) => {
+              e.stopPropagation();
+              onUnlinkPivot(widget.id);
+            }}
+          >
+            <Link2Off className="h-3 w-3" />
+          </button>
+        )}
+
         {/* Delete button */}
         <button
           aria-label="Delete chart"
@@ -170,9 +297,12 @@ export const CanvasWidget = memo(function CanvasWidget({
       {/* Chart — title bar (only when set) + chart area */}
       <div
         className="relative w-full h-full bg-studio-panel rounded-lg border border-studio-border overflow-hidden flex flex-col"
+        role={widget.altText ? "group" : undefined}
+        aria-label={widget.altText || undefined}
+        data-reading-order={widget.readingOrder}
         onClick={(e) => {
           e.stopPropagation();
-          onSelect(widget.id);
+          onSelect(widget.id, e.shiftKey);
         }}
       >
         {widget.customBackground?.url && (
@@ -184,9 +314,22 @@ export const CanvasWidget = memo(function CanvasWidget({
             }}
           />
         )}
+        {readingView && (widget.personalizeTypes?.length ?? 0) > 0 && (
+          <select
+            aria-label="Chart type"
+            className="absolute right-1 top-1 z-10 h-6 rounded border border-studio-border bg-studio-bg px-1 text-[10px]"
+            value={widget.chartType}
+            onClick={(e) => e.stopPropagation()}
+            onChange={(e) => onPersonalize?.(widget.id, e.target.value)}
+          >
+            {[widget.personalizedFrom ?? widget.chartType, ...(widget.personalizeTypes ?? [])].filter((t, i, all) => all.indexOf(t) === i).map((t) => (
+              <option key={t} value={t}>{t}</option>
+            ))}
+          </select>
+        )}
         {widget.marks.title && (
           <div className="shrink-0 px-2.5 py-1 text-[11px] font-semibold text-foreground/90 border-b border-studio-border truncate">
-            {widget.marks.title}
+            {applyParameterTemplate(quotedText?.title ?? widget.marks.title, parameters ?? [])}
           </div>
         )}
         {drillPath.length > 0 && (
@@ -217,28 +360,59 @@ export const CanvasWidget = memo(function CanvasWidget({
           </div>
         )}
         <div className="flex-1 min-h-0">
-          {widget.chartType === "slicer" ? (
+          {widget.chartType === "qa" ? (
+            qaHost ? <QaBox host={qaHost(widget.datasetId ?? null)} /> : <div className="p-2 text-[11px] text-muted-foreground/60">Ask the data a question in words.</div>
+          ) : widget.chartType === "writeback" ? (
+            (() => {
+              const host = writebackHost?.(widget);
+              return host ? <WritebackTable host={host} keyColumns={widget.marks.writebackKeys ?? []} /> : <div className="p-2 text-[11px] text-muted-foreground/60">Load a dataset and choose its key and editable columns in the Marks panel.</div>;
+            })()
+          ) : widget.chartType === "scorecard" ? (
+            (() => {
+              const host = scorecardHost?.(widget);
+              return host ? <ScorecardTable host={host} /> : <div className="p-2 text-[11px] text-muted-foreground/60">Open a project to keep goals.</div>;
+            })()
+          ) : widget.chartType === "navigator" ? (
+            <div className="flex h-full flex-wrap content-center items-center gap-1.5 overflow-auto p-2" data-object="navigator">
+              {(bookmarks ?? []).filter((b) => !widget.marks.navigatorGroup || b.group === widget.marks.navigatorGroup).map((b) => (
+                <Button key={b.id} size="sm" variant="outline" className="gap-1" onClick={(e) => { e.stopPropagation(); onApplyBookmark?.(b); }}>
+                  <BookmarkIcon className="h-3 w-3" /> {b.name}
+                </Button>
+              ))}
+              {(bookmarks ?? []).length === 0 && <span className="text-[11px] text-muted-foreground/60">Capture bookmarks to list them here.</span>}
+            </div>
+          ) : isObjectType(widget.chartType) ? (
+            <ObjectWidget widget={widget} text={objectText} onDownload={onDownload} />
+          ) : widget.chartType === "slicer" ? (
             <SlicerWidget
               widget={widget}
               records={rawRecords}
+              availableRecords={slicerAvailable}
               onSelectionChange={(values) => onSlicerSelectionChange?.(widget.id, values)}
+              onPatch={(patch) => onSlicerPatch?.(widget.id, patch)}
             />
+          ) : widget.chartType === "button" && widget.marks.buttonAction === "workflow" ? (
+            <WorkflowButton widget={widget} status={workflowStatus} onRun={onRunWorkflow} />
           ) : widget.chartType === "button" ? (
             <div className="h-full flex items-center justify-center p-2">
               {(() => {
                 const bookmark = bookmarks?.find((b) => b.id === widget.marks.buttonBookmarkId);
+                const toggle = widget.marks.buttonAction === "toggle";
+                const flips = widget.marks.buttonToggleParameterId;
                 return (
                   <Button
                     size="sm"
                     className="gap-1.5"
-                    disabled={!bookmark}
+                    disabled={toggle ? !flips : !bookmark}
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (bookmark) onApplyBookmark?.(bookmark);
+                      if (toggle) {
+                        if (flips) onToggleParameter?.(flips);
+                      } else if (bookmark) onApplyBookmark?.(bookmark);
                     }}
                   >
                     <BookmarkIcon className="h-3.5 w-3.5" />
-                    {widget.marks.title || bookmark?.name || "Pick a bookmark →"}
+                    {widget.marks.title || (toggle ? "Show / hide" : bookmark?.name) || "Pick a bookmark →"}
                   </Button>
                 );
               })()}
@@ -267,10 +441,16 @@ export const CanvasWidget = memo(function CanvasWidget({
               detailField={detailField}
               tooltipFields={tooltipFields}
               parameters={parameters}
-              drillDownEnabled={hasDeeperLevel}
+              drillDownEnabled={drillsOnClick(widget)}
+              levelFields={widget.shelves.columns.filter((f) => f.type === "dimension").slice(Math.min(drillPath.length, Math.max(hierarchyDimCount - 1, 0))).map((f) => f.id)}
               playAxisField={playAxisField}
               defaultValueFormat={defaultValueFormat}
               valueOrder={valueOrder}
+              actionTrigger={actionTrigger}
+              tooltipWidgetId={widget.tooltipWidgetId}
+              reportRender={reportRender}
+              highlight={highlight}
+              quotedText={quotedText}
             />
           )}
         </div>

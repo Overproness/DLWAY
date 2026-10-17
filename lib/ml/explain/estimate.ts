@@ -54,6 +54,7 @@ export function methodOfClassical(file: ClassicalModelFile): ExplainMethod {
     case "decision_tree_c45":
     case "random_forest_classifier":
     case "random_forest_regressor":
+    case "gradient_boosting":
       return "tree-shap";
     case "adaboost":
       return "adaboost";

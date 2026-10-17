@@ -10,6 +10,7 @@
 import type { PipelineDefinition, PipelineEdge, PipelineNode, PipelineParameter } from "../types";
 import { buildPipelineExport, serializePipelineExport } from "./exportDefinition";
 import { nodesFromFile, readPipelineFile } from "./importDefinition";
+import { normalizeCanvas, type CanvasObjects } from "../canvasObjects";
 
 export interface WorkingCopy {
   name: string;
@@ -17,6 +18,7 @@ export interface WorkingCopy {
   edges: PipelineEdge[];
   parameters: PipelineParameter[];
   layout: Record<string, { x: number; y: number }>;
+  canvas?: CanvasObjects;
 }
 
 /** What Export would write for the canvas as it is, as text. */
@@ -26,7 +28,7 @@ export async function workingCopyText(projectId: string, working: WorkingCopy): 
     projectId,
     name: working.name,
     schemaVersion: 1,
-    draft: { nodes: working.nodes, edges: working.edges, parameters: working.parameters, layout: working.layout, contentHash: "", savedAt: 0 },
+    draft: { nodes: working.nodes, edges: working.edges, parameters: working.parameters, layout: working.layout, ...(working.canvas ? { canvas: working.canvas } : {}), contentHash: "", savedAt: 0 },
     createdAt: 0,
     updatedAt: 0,
     archived: false,
@@ -37,7 +39,7 @@ export async function workingCopyText(projectId: string, working: WorkingCopy): 
 }
 
 export type AppliedText =
-  | { ok: true; name: string; nodes: PipelineNode[]; edges: PipelineEdge[]; parameters: PipelineParameter[]; layout: Record<string, { x: number; y: number }>; notes: string[] }
+  | { ok: true; name: string; nodes: PipelineNode[]; edges: PipelineEdge[]; parameters: PipelineParameter[]; layout: Record<string, { x: number; y: number }>; canvas: CanvasObjects; notes: string[] }
   | { ok: false; message: string };
 
 /** Reads text written by `workingCopyText` (or an Export file) as a replacement working copy. Nothing is saved; `current` is only for keeping trust. */
@@ -67,5 +69,5 @@ export async function applyDefinitionText(projectId: string, text: string, curre
   notes.push(...found.slice(0, 20));
   if (found.length > 20) notes.push(`…and ${found.length - 20} more.`);
 
-  return { ok: true, name: read.file.pipeline.name, nodes, edges, parameters, layout, notes };
+  return { ok: true, name: read.file.pipeline.name, nodes, edges, parameters, layout, canvas: normalizeCanvas(read.file.canvas as Partial<CanvasObjects> | undefined, ids), notes };
 }

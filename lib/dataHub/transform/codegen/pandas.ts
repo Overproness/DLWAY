@@ -19,6 +19,9 @@
 import type { Aggregation, FilterCondition, PipelineStep, SortKey, ValueMapping } from "../../../ml/preprocessing/types";
 import { FALSE_WORDS, TRUE_WORDS } from "../../../ml/preprocessing/booleanWords";
 import { castSpecsOf } from "../../../ml/preprocessing/castSpecs";
+import { wildcardToRegExp } from "../../../ml/preprocessing/columnChoice";
+import { castRulesOf } from "../../../ml/preprocessing/castRules";
+import { parseFormulaLines } from "../../../ml/preprocessing/transforms/derive/deriveColumns";
 import { deriveColumnLines, formulaToPandas } from "../../../formula/pandas";
 import { FORMULA_PYTHON_RUNTIME } from "../../../formula/pythonRuntime";
 import { FORMULA_PYTHON_DATES } from "../../../formula/pythonDates";
@@ -156,7 +159,19 @@ def _dh_cast_str(v):
 // --- column ---------------------------------------------------------------
 
 function emitColumnSelect(step: PipelineStep): PandasStepResult | null {
-  const params = step.params as { action?: "keep" | "remove"; columns?: string[] };
+  const params = step.params as { action?: "keep" | "remove"; columns?: string[]; by?: string; types?: string[]; pattern?: string; patternMode?: string };
+  if (params.by === "type") {
+    const dtypes: Record<string, string[]> = { number: ["number"], text: ["object", "string"], date: ["datetime", "datetimetz"], boolean: ["bool", "boolean"] };
+    const chosen = [...new Set((params.types ?? []).flatMap((kind) => dtypes[kind] ?? []))];
+    if (chosen.length === 0 || (params.action !== "keep" && params.action !== "remove")) return null;
+    return { lines: [`df = df.select_dtypes(${params.action === "keep" ? "include" : "exclude"}=${pyList(chosen)})`] };
+  }
+  if (params.by === "pattern") {
+    if (!(params.pattern ?? "").trim() || (params.action !== "keep" && params.action !== "remove")) return null;
+    const regex = params.patternMode === "regex" ? params.pattern! : wildcardToRegExp(params.pattern!).source;
+    const test = params.patternMode === "regex" ? "re.search" : "re.fullmatch";
+    return { lines: [`_pick = [c for c in df.columns if ${test}(${pyStr(regex)}, str(c), re.IGNORECASE)]`, params.action === "keep" ? "df = df[_pick]" : "df = df.drop(columns=_pick)"], needs: { re: true } };
+  }
   const columns = params.columns ?? [];
   if (columns.length === 0) return null;
   if (params.action === "keep") return { lines: [`df = df[${pyList(columns)}]`] };
@@ -217,6 +232,7 @@ function emitCastType(step: PipelineStep): PandasStepResult | null {
   const specs = Object.entries(castSpecsOf((step.params as { columns?: unknown }).columns));
   if (specs.length === 0) return null;
   if (specs.some(([, spec]) => spec.onFailure !== "null")) return null;
+  if (castRulesOf((step.params as { rules?: unknown }).rules).length > 0) return null;
 
   const lines: string[] = [];
   for (const [colName, spec] of specs) {
@@ -329,9 +345,10 @@ function emitConditionalColumn(step: PipelineStep): PandasStepResult | null {
 }
 
 function emitFilterRows(step: PipelineStep): PandasStepResult | null {
-  const params = step.params as { conditions?: FilterCondition[]; logic?: "AND" | "OR"; action?: "keep" | "remove" };
+  const params = step.params as { conditions?: FilterCondition[]; logic?: "AND" | "OR"; action?: "keep" | "remove"; logicExpression?: string };
   const conditions = params.conditions ?? [];
   if (conditions.length === 0) return null;
+  if ((params.logicExpression ?? "").trim() !== "") return null; // nested groups have no pandas view yet
   const removing = params.action === "remove";
   // A condition that compares a cell with its whole column (top 10, above average) or reads dates is a boolean Series over the table, not a test on one row: a step with
   // one of them combines a Series for each condition. Other steps keep the single per-row test.
@@ -372,6 +389,7 @@ function emitSortRows(step: PipelineStep): PandasStepResult | null {
   const params = step.params as { columns?: SortKey[] };
   const keys = params.columns ?? [];
   if (keys.length === 0) return null;
+  if (keys.some((k) => (k.order ?? []).length > 0)) return null; // a custom order of values has no pandas view yet
   // pandas' na_position is one setting for the whole sort_values call, not per key — but
   // sortRows.ts (see compileSql.ts's own foldSortRows comment) needs a null to sort first for an
   // asc key and last for a desc key, which can differ per key in a multi-key sort. Reproduced with
@@ -399,9 +417,19 @@ function emitDropMissingRows(step: PipelineStep): PandasStepResult | null {
 }
 
 function emitDeduplicateRows(step: PipelineStep): PandasStepResult | null {
-  const params = step.params as { columns?: string[]; keepFirst?: boolean; fuzzy?: boolean };
+  const params = step.params as { columns?: string[]; keepFirst?: boolean; fuzzy?: boolean; keepBy?: string; orderColumn?: string | string[] };
   if (params.fuzzy) return null; // no pandas equivalent generated — same disclosed cut as SQL
   const columns = params.columns ?? [];
+  const by = params.keepBy ?? "position";
+  if (by === "largest" || by === "smallest") {
+    const decider = Array.isArray(params.orderColumn) ? params.orderColumn[0] : params.orderColumn;
+    if (!decider) return null;
+    // Sort so the wanted row of each group comes first (an empty value last, a tie in table order), keep the first, then put the rows back in table order.
+    return { lines: [`df = df.sort_values(by=[${pyStr(decider)}], ascending=${by === "smallest" ? "True" : "False"}, kind="stable", na_position="last").drop_duplicates(subset=${columns.length > 0 ? pyList(columns) : "None"}, keep="first").sort_index()`] };
+  }
+  if (by === "most-filled") {
+    return { lines: [`df = df.assign(_filled=df.notna().sum(axis=1)).sort_values(by=["_filled"], ascending=False, kind="stable").drop_duplicates(subset=${columns.length > 0 ? pyList(columns.map((c) => c)) : "[c for c in df.columns if c != '_filled']"}, keep="first").sort_index().drop(columns=["_filled"])`] };
+  }
   const keep = params.keepFirst === false ? "last" : "first";
   // Unlike the SQL folder, pandas needs no live-schema knowledge for "all columns" — subset=None
   // is drop_duplicates' own native "every column" behaviour, so the empty-columns case is folded
@@ -431,7 +459,8 @@ const AGG_FUNCTIONS: Record<string, string | null> = {
 };
 
 function emitAggregateGroupBy(step: PipelineStep): PandasStepResult | null {
-  const params = step.params as { groupByColumns?: string[]; aggregations?: Aggregation[]; keepAllRows?: boolean };
+  const params = step.params as { groupByColumns?: string[]; aggregations?: Aggregation[]; keepAllRows?: boolean; everyColumn?: string; totals?: string };
+  if ((params.everyColumn ?? "").trim() !== "" || (params.totals && params.totals !== "none")) return null;
   const groupBy = params.groupByColumns ?? [];
   const aggregations = params.aggregations ?? [];
   if (aggregations.length === 0) return null;
@@ -501,8 +530,23 @@ function emitDeriveColumn(step: PipelineStep): PandasStepResult | null {
   return { lines: deriveColumnLines(params.outputName, translated.expression), needs: { formula: true, dates: translated.dates, text: translated.text, rows: translated.rows } };
 }
 
+/** Several formulas in one step: each line is what a Custom column of its own would write, in order, so a line can use the column above it. */
+function emitDeriveColumns(step: PipelineStep): PandasStepResult | null {
+  const lines = parseFormulaLines((step.params as { formulas?: unknown }).formulas);
+  if (lines.length === 0 || lines.some((l) => l.name === "")) return null;
+  const result: PandasStepResult = { lines: [], needs: { formula: true } };
+  for (const line of lines) {
+    const translated = formulaToPandas(line.expression);
+    if (!translated.ok) return null;
+    result.lines.push(...deriveColumnLines(line.name, translated.expression));
+    result.needs = { formula: true, dates: result.needs?.dates || translated.dates, text: result.needs?.text || translated.text, rows: result.needs?.rows || translated.rows };
+  }
+  return result;
+}
+
 const EMITTERS: Record<string, StepEmitter> = {
   "derive-column": emitDeriveColumn,
+  "derive-columns": emitDeriveColumns,
   "conditional-column": emitConditionalColumn,
   "column-select": emitColumnSelect,
   "rename-column": emitRenameColumn,

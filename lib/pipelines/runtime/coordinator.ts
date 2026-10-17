@@ -6,7 +6,7 @@
 
 import { awaitJob, cancelJobById } from "@/lib/jobs/enqueueAndAwait";
 import { useJobStore } from "@/lib/jobs/jobStore";
-import type { PipelineStepJobInput } from "@/lib/jobs/handlers/pipelineStep";
+import { openStepEngine as openEngine, type PipelineStepJobInput } from "@/lib/jobs/handlers/pipelineStep";
 import { getActiveProjectId } from "@/lib/project-store";
 import { emitPipelineEvent } from "../events";
 import { getOperationAdapter, portsOf } from "../adapters/registry";
@@ -18,6 +18,9 @@ import { portKindsCompatible } from "../graph/portKinds";
 import { validatePipelineGraph } from "../graph/validate";
 import { validateNodeConfigs } from "../graph/validateNodes";
 import { resolveRunParameters } from "../parameters";
+import { applyVariableBindings, declaredVariables } from "../variables";
+import { breakpointReason } from "./breakpoints";
+import { resolveDatasetVersion } from "../assets/resolveDatasetVersion";
 import { planPartialRun, planReplay, type PartialPlan } from "./partialRun";
 import { createRunEventLog, type RunEventLog, type RunEventType } from "../runs/events";
 import { appendNodeAttempt, commitNodeResult, commitRunResult, createRun, getRun, pruneRunHistory } from "../runs/store";
@@ -32,6 +35,7 @@ import type {
   PipelineNode,
   PipelineRevision,
   PipelineRun,
+  ParameterValue,
   PipelineRunStatus,
   ValidateIssue,
 } from "../types";
@@ -63,11 +67,12 @@ interface RunHandle {
   definitionId: string;
   cancelled: boolean;
   reuseResults: boolean;
-  /** The job of the step currently executing, and whether its adapter can be interrupted. A step
+  /** The jobs of the steps executing now (several when the pipeline's branches run at the same time), and whether each adapter can be interrupted. A step
    *  that can't be interrupted always runs to completion; cancel then takes effect before the next
    *  step, so an output that was written is never reported as cancelled. */
-  activeJobId: string | null;
-  activeJobCancellable: boolean;
+  activeJobs: Map<string, boolean>;
+  /** Steps stopped at a breakpoint, by step id: each waits for `true` (resume) or `false` (cancel). */
+  pauses: Map<string, (resume: boolean) => void>;
   /** Aborted by a cancel, so a step running inside the coordinator (a nested pipeline) can stop what it started. */
   abort: AbortController;
   /** The run's timeline (see runs/events.ts). */
@@ -172,6 +177,13 @@ export async function startRun(input: StartRunInput): Promise<StartRunResult> {
     return { ok: false, issues: validation.issues };
   }
 
+  // The privacy firewall: data does not go to a place with a lower privacy level than its own.
+  {
+    const { pipelinePrivacyIssues, projectPrivacyLookup } = await import("../privacyFirewall");
+    const privacy = pipelinePrivacyIssues(revision.nodes, revision.edges, await projectPrivacyLookup(input.projectId));
+    if (privacy.some((i) => i.severity === "error")) return { ok: false, issues: privacy };
+  }
+
   // Each adapter's own validation (§9.1 step 3): config shape and whatever it can check without
   // executing anything. Data-dependent checks (columns, row counts) stay in execute().
   const adapterIssues = await validateNodeConfigs(revision.nodes, revision.edges);
@@ -259,7 +271,7 @@ export async function startRun(input: StartRunInput): Promise<StartRunResult> {
   const log = createRunEventLog(runId);
   const trigger = run.triggerContext as { kind?: unknown } | null;
   log.add("run.admitted", { trigger: typeof trigger?.kind === "string" ? trigger.kind : "manual", steps: revision.nodes.length, revisionId: revision.id, ...(input.fromNodeId ? { fromNodeId: input.fromNodeId } : {}), ...(replayOf ? { replayOfRunId: replayOf.id } : {}) });
-  const handle: RunHandle = { projectId: input.projectId, definitionId: revision.definitionId, cancelled: false, reuseResults: input.reuseResults !== false, activeJobId: null, activeJobCancellable: false, abort: new AbortController(), log, terminalPromise: Promise.resolve(run) };
+  const handle: RunHandle = { projectId: input.projectId, definitionId: revision.definitionId, cancelled: false, reuseResults: input.reuseResults !== false, activeJobs: new Map(), pauses: new Map(), abort: new AbortController(), log, terminalPromise: Promise.resolve(run) };
   handle.terminalPromise = driveRun(revision, run, validation.topoOrder, handle, plan);
   activeRuns.set(runId, handle);
 
@@ -274,7 +286,22 @@ export function cancelRun(runId: string): void {
   handle.cancelled = true;
   handle.log.add("run.cancel_requested");
   handle.abort.abort();
-  if (handle.activeJobId && handle.activeJobCancellable) cancelJobById(handle.activeJobId);
+  for (const [jobId, cancellable] of handle.activeJobs) if (cancellable) cancelJobById(jobId);
+  for (const wake of [...handle.pauses.values()]) wake(false);
+}
+
+/** Lets a run that stopped at a breakpoint go on. With a step id, only that one; otherwise every step that is stopped. Returns how many it let go. */
+export function resumeRun(runId: string, nodeId?: string): number {
+  const handle = activeRuns.get(runId);
+  if (!handle) return 0;
+  const waiting = [...handle.pauses].filter(([id]) => !nodeId || id === nodeId);
+  for (const [, wake] of waiting) wake(true);
+  return waiting.length;
+}
+
+/** The steps of a run that are stopped at a breakpoint right now. */
+export function pausedSteps(runId: string): string[] {
+  return [...(activeRuns.get(runId)?.pauses.keys() ?? [])];
 }
 
 export async function awaitRunTerminal(runId: string): Promise<PipelineRun> {
@@ -299,8 +326,13 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
   const outputRefsByNode = new Map<string, Record<string, ArtifactReference>>();
   const fencingToken = run.fencingToken!;
   const pinned = pinnedContentMap(revision.dependencySnapshots);
+  // Run variables: what the steps that set them have set so far. A setting bound to one takes its value when its step starts.
+  const declaredVars = declaredVariables(revision.nodes);
+  const runVariables: Record<string, ParameterValue> = {};
 
   let anyRuntimeFailure = false;
+  // The scheduler stops handing out steps (a step could not even be marked as running).
+  let stopScheduling = false;
   let lostOwnership = false;
   let interruptedByProjectSwitch = false;
   let failureSummary: string | undefined;
@@ -328,10 +360,10 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
     // What the step registered becomes a result only once its own outcome is durably recorded, and is taken back when it failed.
     if (commit.ok) {
       if (status === "succeeded") confirmStepAssets(run.projectId, run.id, nodeId);
-      else if (status === "failed" || status === "cancelled") rollBackStepAssets(run.projectId, run.id, nodeId);
+      else if (status === "failed" || status === "cancelled" || status === "recovered") rollBackStepAssets(run.projectId, run.id, nodeId);
     }
     if (commit.ok) {
-      const type = ({ succeeded: "node.succeeded", cached: "node.cached", skipped: "node.skipped", blocked: "node.blocked", failed: "node.failed", cancelled: "node.cancelled", interrupted: "node.interrupted" } as Partial<Record<NodeRun["status"], RunEventType>>)[status];
+      const type = ({ succeeded: "node.succeeded", recovered: "node.recovered", cached: "node.cached", skipped: "node.skipped", blocked: "node.blocked", failed: "node.failed", cancelled: "node.cancelled", interrupted: "node.interrupted" } as Partial<Record<NodeRun["status"], RunEventType>>)[status];
       const started = startedAtByNode.get(nodeId);
       if (type) {
         log.add(
@@ -339,7 +371,7 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
           {
             ...(errorMessage ? { reason: errorMessage } : {}),
             ...(status === "succeeded" && started ? { durationMs: Date.now() - started, committed: true } : {}),
-            ...(status === "failed" || status === "cancelled" ? { rolledBack: true } : {}),
+            ...(status === "failed" || status === "cancelled" || status === "recovered" ? { rolledBack: true } : {}),
           },
           { nodeId },
         );
@@ -350,13 +382,47 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
   const runningCommit = await commitRunResult(run.id, fencingToken, { status: "running" });
   if (!runningCommit.ok && runningCommit.reason === "stale-fencing-token") lostOwnership = true;
 
-  nodes: for (const nodeId of topoOrder) {
-    if (lostOwnership) break;
-    const node = nodeById.get(nodeId)!;
+  /** A step failed. With a handler on the step, the run carries on (with its fallback table in the step's place, if it has one); without, the run fails. */
+  const failStep = async (nodeId: string, node: PipelineNode, message: string): Promise<void> => {
+    const handling = node.onFailure;
+    if (!handling || handle.cancelled) {
+      noteFailure(nodeId, message);
+      await settleNode(nodeId, "failed", message);
+      return;
+    }
+    const outputs: Record<string, ArtifactReference> = {};
+    let fallbackNote = "";
+    if (handling.fallback) {
+      const port = handling.fallback.port ?? portsOf(node.operationId, node.config)?.outputs.find((p) => p.kind === "Dataset")?.name;
+      const found = port ? await resolveDatasetVersion(run.projectId, handling.fallback.datasetId, { policy: "latestReady" }) : null;
+      if (port && found?.ok) {
+        outputs[port] = { kind: "Dataset", projectId: run.projectId, assetId: handling.fallback.datasetId, versionId: found.version.id, completeness: "full", label: "the fallback table" };
+        fallbackNote = ` Its fallback table stands in for "${port}".`;
+      } else {
+        fallbackNote = ` The fallback table could not be used (${found && !found.ok ? found.message : "the step has no table output"}), so what depends on the step is skipped.`;
+      }
+    }
+    const kept = message.slice(0, 500);
+    if (handling.messageVariable) runVariables[handling.messageVariable] = kept;
+    outputRefsByNode.set(nodeId, outputs);
+    firstWarning ??= `Step "${nodeId}" failed and the run carried on: ${message}`;
+    await settleNode(nodeId, "recovered", message, {
+      outputCommitRefs: Object.values(outputs),
+      outputsByPort: outputs,
+      note: `Failed, and the run carried on.${fallbackNote}`,
+      warnings: [`Failed and the run carried on: ${message}`],
+      ...(handling.messageVariable ? { variables: { [handling.messageVariable]: kept } } : {}),
+    });
+  };
+
+  const processNode = async (nodeId: string): Promise<void> => {
+    if (lostOwnership || stopScheduling) return;
+    const rawNode = nodeById.get(nodeId)!;
+    let node = rawNode;
 
     if (handle.cancelled) {
       await settleNode(nodeId, "cancelled", "Cancelled before it started.");
-      continue;
+      return;
     }
 
     // Anything in the pipeline that touches datasets or the dataset store is bound to the active
@@ -366,13 +432,13 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
     if (interruptedByProjectSwitch || (activeProjectId !== null && activeProjectId !== run.projectId)) {
       interruptedByProjectSwitch = true;
       await settleNode(nodeId, "interrupted", "Stopped because the active project changed.");
-      continue;
+      return;
     }
 
     // A stop step ended the run: whatever has not started is not run.
     if (stopRequest) {
       await settleNode(nodeId, "skipped", `Not run: "${stopRequest.nodeId}" stopped the run.`);
-      continue;
+      return;
     }
 
     // A partial run: a step feeding the re-run part hands over what it produced last time, and a step
@@ -387,11 +453,11 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
           outputCommitRefs: Object.values(reusedResult.outputs),
           outputsByPort: reusedResult.outputs,
         });
-        continue;
+        return;
       }
       if (!plan.inScope.has(nodeId)) {
         await settleNode(nodeId, "skipped", "Not needed for this run, which started from a later step.");
-        continue;
+        return;
       }
     }
 
@@ -407,6 +473,7 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
       }
       const sourceStatus = nodeStatusById.get(edge.sourceNodeId);
       if (sourceStatus === "skipped") return "Skipped because a step it depends on was withheld.";
+      if (sourceStatus === "recovered" && !outputRefsByNode.get(edge.sourceNodeId)?.[edge.sourcePort]) return `Skipped because "${edge.sourceNodeId}" failed and has no fallback for its "${edge.sourcePort}" output.`;
       const sourceRole = getOperationAdapter(nodeById.get(edge.sourceNodeId)?.operationId ?? "")?.control?.role;
       if ((sourceRole === "branch" || sourceRole === "optional") && (sourceStatus === "succeeded" || sourceStatus === "cached") && !outputRefsByNode.get(edge.sourceNodeId)?.[edge.sourcePort]) {
         return sourceRole === "branch" ? `Skipped: "${edge.sourceNodeId}" did not take its "${edge.sourcePort}" path.` : `Skipped: "${edge.sourceNodeId}" had nothing new to pass on.`;
@@ -419,16 +486,29 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
     const liveEdges = isMerge ? incomingEdges.filter((edge) => !withheld.some((w) => w.edge === edge)) : incomingEdges;
     if (withheld.length > 0 && (!isMerge || liveEdges.length === 0)) {
       await settleNode(nodeId, "skipped", isMerge ? "Skipped because none of the paths it merges were taken." : withheld[0].reason);
-      continue;
+      return;
     }
     const blockedBy = liveEdges.find((edge) => {
       const status = nodeStatusById.get(edge.sourceNodeId);
-      return status !== "succeeded" && status !== "cached";
+      return status !== "succeeded" && status !== "cached" && status !== "recovered";
     });
     if (blockedBy) {
       noteFailure(nodeId, `blocked because "${blockedBy.sourceNodeId}" did not succeed.`);
       await settleNode(nodeId, "blocked", `Blocked because "${blockedBy.sourceNodeId}" did not succeed.`);
-      continue;
+      return;
+    }
+
+    // "Run after": steps that had to finish first though nothing passes between them
+    for (const afterId of node.runAfter ?? []) {
+      const afterStatus = nodeStatusById.get(afterId);
+      if (afterStatus === "succeeded" || afterStatus === "cached" || afterStatus === "recovered") continue;
+      if (afterStatus === "skipped") {
+        await settleNode(nodeId, "skipped", `Skipped because "${afterId}", which it runs after, was withheld.`);
+        return;
+      }
+      noteFailure(nodeId, `blocked because "${afterId}", which it runs after, did not succeed.`);
+      await settleNode(nodeId, "blocked", `Blocked because "${afterId}", which it runs after, did not succeed.`);
+      return;
     }
 
     const inputs: Record<string, ArtifactReference> = {};
@@ -452,19 +532,51 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
     if (missingInput) {
       noteFailure(nodeId, missingInput);
       await settleNode(nodeId, "failed", missingInput);
-      continue;
+      return;
+    }
+
+    // Settings bound to a variable take its value now.
+    {
+      const bound = applyVariableBindings(rawNode, declaredVars, runVariables);
+      if (!bound.ok) {
+        noteFailure(nodeId, bound.message);
+        await settleNode(nodeId, "failed", bound.message);
+        return;
+      }
+      node = bound.node;
+    }
+
+    // A breakpoint stops the run before this step, so it can be looked at; the person lets it go on or cancels.
+    if (node.breakpoint) {
+      const reason = await breakpointReason(node.breakpoint, { projectId: run.projectId, inputs, parameters: run.parameterValues, variables: runVariables });
+      if (reason) {
+        const waiting = new Promise<boolean>((resolve) => handle.pauses.set(nodeId, resolve));
+        await commitNodeResult(run.id, nodeId, fencingToken, { status: "paused", errorMessage: reason });
+        nodeStatusById.set(nodeId, "paused");
+        log.add("node.paused", { reason }, { nodeId });
+        const resumed = await waiting;
+        handle.pauses.delete(nodeId);
+        if (!resumed || handle.cancelled) {
+          await settleNode(nodeId, "cancelled", "Cancelled while stopped at a breakpoint.");
+          return;
+        }
+        log.add("node.resumed", {}, { nodeId });
+      }
     }
 
     // A step that opted in and whose inputs and settings match its last result is not run again.
     let cacheKey: string | null = null;
     if (adapter?.cacheResult && (portsOf(node.operationId, node.config)?.inputs ?? adapter.inputPorts).filter((p) => p.required).every((p) => inputs[p.name])) {
       try {
-        cacheKey = await computeCacheKey({ definitionId: run.definitionId, node, inputs, pinned, pinnedIds: pinnedAssetIds(node) });
+        // a step that depends on more than its settings and inputs says what (a version, the datasets it joins), or that this time it can't be reused
+        const identity = adapter.cacheIdentity ? await adapter.cacheIdentity({ projectId: run.projectId, config: node.config, inputs }) : undefined;
+        if (identity === null) throw new Error("not reusable");
+        cacheKey = await computeCacheKey({ definitionId: run.definitionId, node, inputs, pinned, pinnedIds: pinnedAssetIds(node), identity });
         const hit = handle.reuseResults ? await lookupCachedResult(run.projectId, run.definitionId, nodeId, cacheKey) : null;
         if (hit) {
           outputRefsByNode.set(nodeId, hit.outputs);
           await settleNode(nodeId, "cached", "Reused the result of an earlier run. Its inputs and settings haven't changed.", { startedAt: Date.now(), outputCommitRefs: Object.values(hit.outputs), outputsByPort: hit.outputs });
-          continue;
+          return;
         }
       } catch {
         cacheKey = null; // a broken cache never stops a step from running
@@ -482,7 +594,7 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
       const runningNodeCommit = await commitNodeResult(run.id, nodeId, fencingToken, { status: "running", attempt: attemptNumber, startedAt: attemptNumber === 1 ? startedAt : undefined, errorMessage: undefined });
       if (!runningNodeCommit.ok) {
         if (runningNodeCommit.reason === "stale-fencing-token") lostOwnership = true;
-        break nodes;
+        { stopScheduling = true; return; }
       }
       await appendNodeAttempt({ attemptId, runId: run.id, nodeId, attemptNumber, runtimeJobId: attemptId, startedAt, logRefs: [], idempotencyKey: attemptId });
       if (attemptNumber === 1) startedAtByNode.set(nodeId, startedAt);
@@ -490,7 +602,7 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
 
       if (handle.cancelled) {
         await settleNode(nodeId, "cancelled", "Cancelled before it started.");
-        continue nodes;
+        return;
       }
 
       try {
@@ -506,14 +618,15 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
             config: node.config,
             inputs,
             parameters: run.parameterValues,
+            variables: { ...runVariables },
             pinnedAssets: pinned,
-            runtimeServices: {},
+            runtimeServices: { openEngine },
             cancellationSignal: handle.abort.signal,
           });
           if (handle.cancelled) {
             // Cancelling this run cancelled the nested one, which is what came back — not a failure of the step.
             await settleNode(nodeId, "cancelled", "Cancelled.");
-            continue nodes;
+            return;
           }
           if (!result.ok) throw new Error(result.reason ?? "The nested pipeline did not finish.");
           executeResult = result;
@@ -529,12 +642,13 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
             config: node.config,
             inputs,
             parameters: run.parameterValues,
+            variables: { ...runVariables },
             pinned,
           };
           // The job id is the attempt id, so the UI can find this step's live progress from the node's
           // attempt alone.
-          handle.activeJobId = attemptId;
-          handle.activeJobCancellable = getOperationAdapter(node.operationId)?.capabilities.cancellation === true;
+          const cancellable = getOperationAdapter(node.operationId)?.capabilities.cancellation === true;
+          handle.activeJobs.set(attemptId, cancellable);
           useJobStore.getState().enqueue({
             id: attemptId,
             projectId: run.projectId,
@@ -542,26 +656,24 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
             title: `Pipeline step: ${node.operationId}`,
             input: jobInput,
           });
-          if (handle.cancelled && handle.activeJobCancellable) cancelJobById(attemptId);
+          if (handle.cancelled && cancellable) cancelJobById(attemptId);
           // A step's time limit (only steps that can be interrupted have one; admission refuses the rest).
           let timedOut = false;
-          const stopLimitClock = node.timeoutMs && handle.activeJobCancellable ? startLimitClock(attemptId, node.timeoutMs, () => { timedOut = true; cancelJobById(attemptId); }) : null;
+          const stopLimitClock = node.timeoutMs && cancellable ? startLimitClock(attemptId, node.timeoutMs, () => { timedOut = true; cancelJobById(attemptId); }) : null;
           const job = await awaitJob(attemptId);
           stopLimitClock?.();
-          handle.activeJobId = null;
-          handle.activeJobCancellable = false;
+          handle.activeJobs.delete(attemptId);
 
           if (job.state === "cancelled" && timedOut && !handle.cancelled) {
             // Stopped by its own limit, not by a person: the step failed.
             const message = `Stopped after its time limit (${describeLimit(node.timeoutMs!)}).`;
-            noteFailure(nodeId, message);
-            await settleNode(nodeId, "failed", message);
-            continue nodes;
+            await failStep(nodeId, node, message);
+            return;
           }
           if (job.state === "cancelled") {
             handle.cancelled = true;
             await settleNode(nodeId, "cancelled", "Cancelled.");
-            continue nodes;
+            return;
           }
           if (job.state !== "done") {
             const reason = job.error?.message ?? `Pipeline step job for node "${nodeId}" ended in state "${job.state}".`;
@@ -574,7 +686,7 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
               log.add("node.retry_wait", { attempt: attemptNumber, waitMs, error: reason }, { nodeId, attemptId });
               if (await sleepUnlessCancelled(waitMs, handle)) continue attempts;
               await settleNode(nodeId, "cancelled", "Cancelled while waiting to try again.");
-              continue nodes;
+              return;
             }
             throw new Error(attemptNumber > 1 ? `${reason} (attempt ${attemptNumber} of ${retry.maxAttempts})` : reason);
           }
@@ -583,6 +695,9 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
         }
         const outputs = executeResult?.outputs ?? {};
         outputRefsByNode.set(nodeId, outputs);
+        if (executeResult?.variables) Object.assign(runVariables, executeResult.variables);
+        // a step with a failure handler leaves its message variable empty when it did not fail
+        if (node.onFailure?.messageVariable) runVariables[node.onFailure.messageVariable] = "";
         if (executeResult?.gate && !executeResult.gate.approved) {
           rejectedGates.set(nodeId, executeResult.gate.message);
           failureSummary ??= `Quality gate rejected: ${executeResult.gate.message}`;
@@ -591,19 +706,39 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
         if (warnings?.length) firstWarning ??= warnings[0];
         if (executeResult?.stopRun) stopRequest ??= { nodeId, ...executeResult.stopRun };
         if (executeResult?.watermark) watermarkedNodes.add(nodeId);
-        await settleNode(nodeId, "succeeded", undefined, { outputCommitRefs: Object.values(outputs), outputsByPort: outputs, ...(warnings?.length ? { warnings } : {}), ...(executeResult?.note ? { note: executeResult.note } : {}), ...(executeResult?.watermark ? { watermark: executeResult.watermark } : {}) });
+        await settleNode(nodeId, "succeeded", undefined, { outputCommitRefs: Object.values(outputs), outputsByPort: outputs, ...(warnings?.length ? { warnings } : {}), ...(executeResult?.note ? { note: executeResult.note } : {}), ...(executeResult?.watermark ? { watermark: executeResult.watermark } : {}), ...(executeResult?.variables ? { variables: executeResult.variables } : {}) });
         if (cacheKey && executeResult?.ok && Object.keys(outputs).length > 0) void storeCachedResult(run.projectId, run.definitionId, nodeId, cacheKey, outputs, run.id).catch(() => {});
-        if (lostOwnership) break nodes;
+        if (lostOwnership) { stopScheduling = true; return; }
       } catch (err) {
-        handle.activeJobId = null;
-        handle.activeJobCancellable = false;
+        handle.activeJobs.delete(attemptId);
         const message = err instanceof Error ? err.message : String(err);
-        noteFailure(nodeId, message);
         if (adapter?.control?.role === "stop") stopRequest ??= { nodeId, outcome: "failed", message };
-        await settleNode(nodeId, "failed", message);
+        await failStep(nodeId, node, message);
       }
       break attempts;
     }
+  };
+
+  // The steps go in order; independent branches go at the same time when the settings allow it (at most the job runner's three).
+  const parallel = Math.max(1, Math.min(3, pipelineSettings().parallelSteps));
+  const waitsFor = new Map<string, string[]>();
+  for (const n of revision.nodes) waitsFor.set(n.id, [...new Set([...(incomingDataEdgesByNode.get(n.id) ?? []).map((e) => e.sourceNodeId), ...(n.runAfter ?? [])])]);
+  const started = new Set<string>();
+  const settledIds = new Set<string>();
+  const running = new Map<string, Promise<void>>();
+  try {
+    while (settledIds.size < topoOrder.length && !lostOwnership && !stopScheduling) {
+      for (const id of topoOrder) {
+        if (running.size >= parallel) break;
+        if (started.has(id) || !(waitsFor.get(id) ?? []).every((dependency) => settledIds.has(dependency))) continue;
+        started.add(id);
+        running.set(id, processNode(id).finally(() => { running.delete(id); settledIds.add(id); }));
+      }
+      if (running.size === 0) break;
+      await Promise.race(running.values());
+    }
+  } finally {
+    await Promise.allSettled(running.values());
   }
 
   activeRuns.delete(run.id);

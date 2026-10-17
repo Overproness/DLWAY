@@ -5,6 +5,9 @@ import { CenterMessage, Dot, HubButton, LoadingMessage, Pill } from "@/component
 import { formatRelativeTime } from "@/components/studio/datahub/ui/format";
 import { definitionStatus, hasPinnedDrift, listDefinitionsByProject, type PipelineDefinitionStatus } from "@/lib/pipelines/definitions/revisionStore";
 import { assetNamesForDefinition, matchesPipelineSearch, tagsInUse } from "@/lib/pipelines/definitions/search";
+import { onShelf, type ShelfFilter } from "@/lib/library/shelf";
+import { useShelf } from "@/components/studio/library/useShelf";
+import { ShelfButtons } from "@/components/studio/library/ShelfButtons";
 import { queryRunsByProject } from "@/lib/pipelines/runs/store";
 import { describeTrigger } from "@/lib/pipelines/triggers";
 import type { PipelineDefinition, PipelineRun, PipelineRunStatus } from "@/lib/pipelines/types";
@@ -55,6 +58,8 @@ export function PipelinesLibrary({ projectId, onOpen }: PipelinesLibraryProps) {
   // comparing what's loaded against what's currently asked for.
   const [loadedForProjectId, setLoadedForProjectId] = useState<string | null>(null);
   const loading = loadedForProjectId !== projectId;
+  const library = useShelf(projectId);
+  const [shelfFilter, setShelfFilter] = useState<ShelfFilter>({ by: "all" });
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<StatusFilter>("all");
   const [layout, setLayout] = useState<"grid" | "list">("grid");
@@ -89,7 +94,7 @@ export function PipelinesLibrary({ projectId, onOpen }: PipelinesLibraryProps) {
   const tags = useMemo(() => tagsInUse(definitions).slice(0, 10), [definitions]);
 
   const rows = useMemo(() => {
-    return definitions.filter((d) => {
+    return onShelf(library.shelf, "pipeline", definitions, (d) => d.id, shelfFilter).filter((d) => {
       if (!matchesPipelineSearch(search, d, usedAssets[d.id] ?? [])) return false;
       const run = latestRun[d.id];
       if (status === "running") return run?.status === "running" || run?.status === "queued" || run?.status === "validating" || run?.status === "cancelling";
@@ -97,7 +102,7 @@ export function PipelinesLibrary({ projectId, onOpen }: PipelinesLibraryProps) {
       if (status === "succeeded") return run?.status === "succeeded" || run?.status === "succeeded_with_warnings";
       return true;
     });
-  }, [definitions, latestRun, search, status, usedAssets]);
+  }, [definitions, latestRun, search, status, usedAssets, library.shelf, shelfFilter]);
 
   if (loading) {
     return (
@@ -149,6 +154,21 @@ export function PipelinesLibrary({ projectId, onOpen }: PipelinesLibraryProps) {
         <Pill active={status === "failed"} onClick={() => setStatus("failed")}>
           Failed
         </Pill>
+        <span className="mx-1 h-4 w-px bg-border" aria-hidden />
+        <Pill active={shelfFilter.by === "favourites"} onClick={() => setShelfFilter((f) => (f.by === "favourites" ? { by: "all" } : { by: "favourites" }))} title="The pipelines you starred">
+          ★ Favourites
+        </Pill>
+        <Pill active={shelfFilter.by === "recent"} onClick={() => setShelfFilter((f) => (f.by === "recent" ? { by: "all" } : { by: "recent" }))} title="The pipelines you opened last, the latest first">
+          Recent
+        </Pill>
+        {library.shelf.collections.map((c) => (
+          <Pill key={c.id} active={shelfFilter.by === "collection" && shelfFilter.id === c.id} onClick={() => setShelfFilter((f) => (f.by === "collection" && f.id === c.id ? { by: "all" } : { by: "collection", id: c.id }))} title={`${c.items.length} item${c.items.length === 1 ? "" : "s"} in this collection`}>
+            {c.name}
+          </Pill>
+        ))}
+        <button type="button" className="rounded-full border border-dashed border-border px-2 py-0.5 text-[11px] text-muted-foreground hover:text-foreground" aria-label="New collection" onClick={() => { const name = window.prompt("Name of the collection"); if (name) try { library.createCollection(name); } catch (e) { window.alert(e instanceof Error ? e.message : String(e)); } }}>
+          ＋ Collection
+        </button>
         {(archivedCount > 0 || showArchived) && (
           <Pill active={showArchived} onClick={() => setShowArchived((v) => !v)} title="Pipelines you put away: they don't run on a schedule, and nothing is deleted">
             Archived ({archivedCount})
@@ -185,13 +205,19 @@ export function PipelinesLibrary({ projectId, onOpen }: PipelinesLibraryProps) {
         ) : layout === "grid" ? (
           <div className="grid auto-rows-min grid-cols-[repeat(auto-fill,minmax(236px,1fr))] gap-3">
             {rows.map((d) => (
-              <PipelineCard key={d.id} definition={d} run={latestRun[d.id]} drifted={drifted.has(d.id)} onOpen={() => onOpen(d.id)} onChanged={() => setReloadKey((k) => k + 1)} />
+              <div key={d.id} className="relative">
+                <PipelineCard definition={d} run={latestRun[d.id]} drifted={drifted.has(d.id)} onOpen={() => { library.touch("pipeline", d.id); onOpen(d.id); }} onChanged={() => setReloadKey((k) => k + 1)} />
+                <ShelfButtons library={library} kind="pipeline" id={d.id} name={d.name} />
+              </div>
             ))}
           </div>
         ) : (
           <div className="overflow-hidden rounded-[11px] border border-border bg-card/55">
             {rows.map((d) => (
-              <PipelineRow key={d.id} definition={d} run={latestRun[d.id]} drifted={drifted.has(d.id)} onOpen={() => onOpen(d.id)} onChanged={() => setReloadKey((k) => k + 1)} />
+              <div key={d.id} className="relative">
+                <PipelineRow definition={d} run={latestRun[d.id]} drifted={drifted.has(d.id)} onOpen={() => { library.touch("pipeline", d.id); onOpen(d.id); }} onChanged={() => setReloadKey((k) => k + 1)} />
+                <ShelfButtons library={library} kind="pipeline" id={d.id} name={d.name} />
+              </div>
             ))}
           </div>
         )}

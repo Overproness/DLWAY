@@ -4,6 +4,7 @@
 
 import { getAsset, getAssetsByType, upsertAsset, type ProjectAsset } from "@/lib/project-store";
 import type { StopReason } from "./study";
+import type { CrossValidation } from "./classicalTrial";
 import type { Direction, Params, SearchSpace, Trial, TuneMethod } from "./types";
 
 export interface StudyRecord {
@@ -32,6 +33,8 @@ export interface StudyRecord {
   testScore?: { value: number; rows: number; params: Params };
   /** In words, why no test score was made (no test rows, or the script could not run). */
   testNote?: string;
+  /** With k-fold or leave-one-out validation: the best settings' score in every fold, and over all the folds' predictions together. */
+  crossValidation?: CrossValidation;
   /** Said when the search had far more trials than validation rows of its rarest class: the best score may be the luckiest one. */
   warning?: string;
   best: { number: number; value: number; params: Params } | null;

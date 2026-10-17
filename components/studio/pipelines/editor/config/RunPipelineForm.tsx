@@ -8,6 +8,8 @@ import { portsOf } from "@/lib/pipelines/adapters/registry";
 import { getRevision, listDefinitionsByProject } from "@/lib/pipelines/definitions/revisionStore";
 import { operationLabel } from "@/lib/pipelines/operations/operationInfo";
 import { rememberPipelineNames } from "@/lib/pipelines/operations/pipelineNames";
+import { LinkVersion } from "./LinkVersion";
+import { parameterDialog } from "@/lib/pipelines/parameterDialog";
 import type { ParameterValue, PipelineDefinition, PipelineParameter, PipelineRevision } from "@/lib/pipelines/types";
 
 const FieldLabel = ({ children, htmlFor }: { children: string; htmlFor?: string }) => (
@@ -136,11 +138,18 @@ export function RunPipelineForm({ config, definitionId, update }: { config: RunP
         {chosen && !chosen.publishedRevisionId && <p className="text-[11px] text-destructive">&ldquo;{chosen.name}&rdquo; has no published version, publish it first.</p>}
       </div>
 
+      <LinkVersion pipeline={chosen} linkedRevisionId={config.linkedRevisionId} onChange={(linkedRevisionId) => update({ ...config, linkedRevisionId })} />
+
       {revision && (revision.parameterSchema ?? []).length > 0 && (
         <div className="space-y-2 border-t border-border pt-3">
           <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Its parameters</h4>
-          {(revision.parameterSchema ?? []).map((p) => (
-            <ParameterField key={p.name} parameter={p} value={config.parameterValues?.[p.name]} onChange={(value) => setParameter(p.name, value)} />
+          {parameterDialog(revision.parameterSchema ?? [], config.parameterValues ?? {}).sections.map((section) => (
+            <fieldset key={section.title ?? "__top"} className="space-y-2" data-parameter-group={section.title ?? ""}>
+              {section.title && <legend className="mb-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{section.title}</legend>}
+              {section.parameters.map((p) => (
+                <ParameterField key={p.name} parameter={p} value={config.parameterValues?.[p.name]} onChange={(value) => setParameter(p.name, value)} />
+              ))}
+            </fieldset>
           ))}
         </div>
       )}

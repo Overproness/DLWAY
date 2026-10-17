@@ -9,8 +9,7 @@ import { generateTFJSCode } from "../../components/studio/builder/tfCodeGenerato
 import type { BuilderNodeData, Connection, ModelGraph, SharedDataset } from "../../components/studio/builder/types";
 import { validateGraph } from "../../components/studio/builder/validation";
 import { embedGraphRows, GRAPH_MAX_ROWS } from "../../lib/fineTune/head/graphData";
-import { clearEncoderCaches, setEncoderRuntimeFactory, type EncoderRuntime, type EncoderSpec, type RuntimeFactory } from "../../lib/ml/encoders";
-import { runInference } from "../../lib/ml/inferencePipeline";
+import { clearEncoderCaches, loadEncoder, setEncoderRuntimeFactory, type EncoderRuntime, type EncoderSpec, type RuntimeFactory } from "../../lib/ml/encoders";
 import { isValidModelArtifactFile, serializeModelArtifact, deserializeModelArtifact, type ModelArtifactFile } from "../../lib/ml/modelArtifact";
 
 const node = (id: string, type: string, config: BuilderNodeData["config"] = {}, y = 0): BuilderNodeData => ({ id, type, x: 0, y, config: { ...getDefaultConfig(type), ...config } });
@@ -258,14 +257,23 @@ describe("a head graph, run for real", () => {
     expect(final.artifact).toMatchObject({ modelName: "graph-head", modality: { input: "text", output: "classification" }, classNames: ["negative", "positive"], encoder: embedded.encoder, inputShape: [4] });
     expect(final.artifact.featureNames).toBeUndefined();
 
-    // Used in Deployment: the encoder reads the sentence, the head the kept model answers.
+    // Used: the encoder reads the sentence, and the head the kept model answers (what Deployment does for a model like it: see
+    // __tests__/deploy/encoded.test.ts for that path through the runtime).
     setEncoderRuntimeFactory(fakeEncoder());
     const model = await deserializeModelArtifact(final.artifact);
-    const answer = async (text: string) => ((await runInference({ kind: "dlway-tfjs", artifact: final.artifact, model }, { type: "text", text })).display as { classification: { label: string }[] }).classification[0].label;
+    const encoder = await loadEncoder(final.artifact.encoder!);
+    const classNames = final.artifact.classNames!;
+    const answer = async (text: string) => {
+      const vector = await encoder.embed([text]);
+      const out = tf.tidy(() => model.predict(tf.tensor2d(vector, [1, final.artifact.encoder!.dimension]))) as ReturnType<typeof tf.tensor>;
+      const row = Array.from(await out.data());
+      out.dispose();
+      return row.length === 1 ? classNames[row[0] >= 0.5 ? 1 : 0] : classNames[row.indexOf(Math.max(...row))];
+    };
     return { code, positive: await answer("I love this so much"), negative: await answer("I hate this so much") };
   }
 
-  it("trains the layers on the vectors, keeps a model that names its encoder, and Deployment reads text through it", async () => {
+  it("trains the layers on the vectors, keeps a model that names its encoder, and the kept model reads text through it", async () => {
     const { code, positive, negative } = await trainAndAsk(headGraph());
     expect(code).toContain("tf.train.adam(0.02,"); // a head starts at its own rate, not Adam's 0.001
     expect(positive).toBe("positive");

@@ -10,13 +10,14 @@
 import { classificationMetrics, regressionMetrics } from "../metrics";
 import { scoreSummary } from "../scoreMetrics";
 import { encodeRecord, scoreEncodedRows } from "../classical/score";
-import type { ClassicalModelFile, DecisionTreeModel, EncodedCell, ForestModel } from "../classical/types";
+import type { ClassicalModelFile, DecisionTreeModel, EncodedCell, ForestModel, GradientBoostingModel } from "../classical/types";
 import { chooseBackground, CLUSTER_SAMPLE } from "./background";
 import { explainExact, hasExactMethod } from "./exact";
 import { kernelShap, type KernelShapOptions } from "./kernelShap";
 import { permutationImportance } from "./permutation";
 import { makeRandom, sampleIndices } from "./random";
 import { classShare, forestShap, leafNumber } from "./treeShap";
+import { counterfactuals, lime, summarize, type Counterfactual, type CounterfactualOptions, type LimeOptions, type LimeResult } from "./lime";
 import { SHAP_PRESETS, type ExplainTarget, type ExplainedRow, type PermutationResult, type ShapExplanation, type ShapPreset } from "./types";
 
 type Row = Record<string, unknown>;
@@ -107,6 +108,22 @@ export async function explainClassical(file: ClassicalModelFile, options: Classi
     return finish("tree-shap", true, { label: `the predicted ${file.targetColumn}`, scale: "value" }, base, values, predictions);
   }
 
+  // Gradient boosting: the margin is the starting value plus the learning rate times the sum of the trees, so its Tree SHAP is the sum of each tree's, on the margin (log-odds for a classifier).
+  if (file.algorithm === "gradient_boosting") {
+    const model = file.model as unknown as GradientBoostingModel;
+    const output = model.loss === "softmax" ? positiveIndex : 0;
+    const sign = model.loss === "logistic" && positiveIndex === 0 ? -1 : 1;
+    const trees = model.trees.map((round) => round[output]);
+    const averaged = forestShap(trees, rows, features.length, leafNumber);
+    const weight = model.learningRate * trees.length;
+    const base = sign * (model.initial[output] + weight * averaged.base);
+    const values = averaged.values.map((row) => row.map((v) => sign * weight * v));
+    const predictions = averaged.predictions.map((p) => sign * (model.initial[output] + weight * p));
+    const target: ExplainTarget =
+      model.loss === "squared" ? { label: `the predicted ${file.targetColumn}`, scale: "value" } : model.loss === "logistic" ? { label: `the log-odds of ${positive}`, scale: "log-odds", positiveClass: positive } : { label: `the score for ${positive}`, scale: "score", positiveClass: positive };
+    return finish("tree-shap", true, target, base, values, predictions);
+  }
+
   // Models that add up one term per feature: exact.
   if (hasExactMethod(file)) {
     const exact = explainExact(file, rows, background, positiveIndex);
@@ -181,4 +198,64 @@ export async function permutationForClassical(file: ClassicalModelFile, options:
     signal: options.signal,
     onProgress: options.onProgress,
   });
+}
+
+export interface ClassicalLocalOptions {
+  /** The row to explain. */
+  record: Row;
+  /** The rows standing for the data (train rows). */
+  background: readonly Row[];
+  /** The class asked about (a classifier); the rarer class of the background by default. */
+  positiveClass?: string;
+}
+
+function localSetup(file: ClassicalModelFile, options: ClassicalLocalOptions): { row: EncodedCell[]; summaries: ReturnType<typeof summarize>; predict: (rows: EncodedCell[][]) => number[]; positive: string | undefined } {
+  if (options.background.length === 0) throw new Error("There are no background rows (train rows) to compare against.");
+  const background = (options.background.length > 2000 ? pick(options.background, 2000, 7) : options.background).map((r) => encodeRecord(file.encoding, r));
+  const numeric = file.encoding.mode === "numeric" ? file.encoding.headers.map(() => true) : (file.encoding.isNumeric ?? file.encoding.headers.map(() => false));
+  const classes = file.classes ?? [];
+  const positive = file.task === "classification" ? (options.positiveClass ?? defaultPositive(file, options.background)) : undefined;
+  const positiveIndex = Math.max(0, classes.indexOf(positive ?? ""));
+  const predict = (rows: EncodedCell[][]): number[] => {
+    const scores = scoreEncodedRows(file, rows);
+    return scores.task === "classification" ? scores.probabilities.map((p) => p[positiveIndex]) : scores.values;
+  };
+  return { row: encodeRecord(file.encoding, options.record), summaries: summarize(background, numeric), predict, positive };
+}
+
+export interface ClassicalLimeExplanation {
+  features: string[];
+  positiveClass?: string;
+  result: LimeResult;
+  /** The row's own values, as the model read them. */
+  values: (number | string | null)[];
+}
+
+/** A local linear surrogate (LIME) of the model around one row: which features moved its answer near this row. */
+export function limeForClassical(file: ClassicalModelFile, options: ClassicalLocalOptions & LimeOptions): ClassicalLimeExplanation {
+  const { row, summaries, predict, positive } = localSetup(file, options);
+  return { features: file.encoding.headers, positiveClass: positive, result: lime(predict, row, summaries, options), values: display(row) };
+}
+
+export interface ClassicalCounterfactuals {
+  features: string[];
+  positiveClass: string;
+  /** The chance of the wanted class now. */
+  original: number;
+  found: (Counterfactual & { changeText: string[] })[];
+}
+
+/** What would change the model's answer for one row: the smallest changes that take the chance of the wanted class to a level (0.5 by default). */
+export function counterfactualsForClassical(file: ClassicalModelFile, options: ClassicalLocalOptions & Omit<CounterfactualOptions, "mutable"> & { mutable?: readonly string[] }): ClassicalCounterfactuals {
+  if (file.task !== "classification") throw new Error("Counterfactuals say what would change a class; this model predicts a number.");
+  const { row, summaries, predict, positive } = localSetup(file, options);
+  const mutable = options.mutable?.map((name) => file.encoding.headers.indexOf(name)).filter((i) => i >= 0);
+  const out = counterfactuals(predict, row, summaries, { ...options, mutable });
+  const show = (v: unknown): string => (typeof v === "number" ? String(Number(v.toPrecision(4))) : v === null || v === undefined ? "missing" : String(v));
+  return {
+    features: file.encoding.headers,
+    positiveClass: positive as string,
+    original: out.original,
+    found: out.found.map((c) => ({ ...c, changeText: c.changes.map((x) => `${file.encoding.headers[x.feature]}: ${show(x.from)} → ${show(x.to)}`) })),
+  };
 }

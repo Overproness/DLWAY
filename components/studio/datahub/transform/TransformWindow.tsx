@@ -38,6 +38,7 @@ import { applyRecipe } from "@/lib/dataHub/transform/apply";
 import { withColumnFormats } from "@/lib/dataHub/transform/columnFormats";
 import { loadDatasetSource } from "@/lib/dataHub/transform/loadDatasetSource";
 import { listRecipesForProject, saveTransformRecipe, type TransformRecipeRecord } from "@/lib/dataHub/transform/recipeStore";
+import { refreshUsedRecipes } from "@/lib/dataHub/transform/usedRecipes";
 import { extractReferences } from "@/lib/dataHub/transform/parameters";
 import { profileDataset } from "@/lib/dataHub/profile";
 import { detectQualityIssues, type QualityIssue } from "@/lib/dataHub/profile/qualityIssues";
@@ -49,14 +50,39 @@ import { DataGrid } from "@/components/studio/grid/DataGrid";
 import { transformGridMenu } from "./gridMenu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
+import { parseClipboardText } from "@/components/studio/grid/selection";
+import { planPaste, SPECIAL_KINDS, findSpecialCells, nextSpecialCell, pasteSpecialBlock, quickAnalysis, type GridShortcut, type PasteSpecialOptions, type QuickAnalysis, type SpecialKind } from "@/components/studio/grid/special";
+import { quickChartWidget, withQuickChart } from "@/components/studio/grid/quickChart";
+import { loadDashboardDocument, saveDashboardDocument } from "@/lib/dashboard-store";
+import { QuickAnalysisDialog } from "./QuickAnalysisDialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { CommentThreadsView } from "../../collab/CommentThreadsView";
+import { PrintDialog } from "../../grid/PrintDialog";
+import { ColumnUsageDialog } from "./ColumnUsageDialog";
+import { recordActivity } from "@/lib/governance/activity";
+import { GovernancePopover } from "../../governance/GovernancePopover";
+import { ViewAsSelect } from "../../governance/ViewAsSelect";
+import { useViewAs } from "../../governance/useViewAs";
+import { applyMasks } from "@/lib/governance/masking";
+import type { ColumnFormatSpec } from "@/lib/ml/preprocessing/columnFormat";
+import { useComments } from "../../collab/useComments";
+import { ChangesDialog } from "./ChangesDialog";
+import { EntryRulesDialog } from "./EntryRulesDialog";
+import { decideEntry, entryChoices, entryRulesFromConstraints, inputMessageFor, type EntryRule } from "@/lib/dataHub/schema/entryRules";
+import { GridViewPanel } from "./GridViewPanel";
+import { withNewRow } from "@/components/studio/grid/growSource";
+import { applyGridView, loadViews, saveViews, slicerPredicates, withSavedView, type GridSlicer, type GridView } from "@/components/studio/grid/views";
+import type { GridPredicate, GridSortKey } from "@/components/studio/grid/types";
+import { changeLog } from "@/lib/dataHub/transform/changeLog";
 import { Callout, FieldLabel, HubButton, HubScreen, HubTopBar, Panel, SectionLabel, Segmented, Spacer } from "../ui/hub";
+import { repointRecipe, suggestedMapping, type SourceMismatch } from "@/lib/dataHub/transform/replaceSource";
 import { formatCompact } from "../ui/format";
 import { ADD_TRANSFORM_STEP_EVENT } from "../DataHubCommandPalette";
 import { TransformRibbon } from "./TransformRibbon";
 import { ColumnFromExamples, EXAMPLE_ROWS } from "./ColumnFromExamples";
 import { ColumnMenu } from "./ColumnMenu";
 import { ColumnTypeMenu } from "./ColumnTypeMenu";
-import { changeTypeEdit, editCellEdit, editCellsEdit, moveColumnEdit, pendingCellEdits, filterConditionEdit, filterValuesEdit, removeColumnEdit, renameColumnEdit, replaceValuesEdit, sortEdit, clearColumnFilterEdits, filteredColumns, type StepEdit, type StepRemoval } from "@/lib/dataHub/transform/columnActions";
+import { addRowsEdit, autoSumEdit, repeatLastStepEdit, changeTypeEdit, editCellEdit, editCellsEdit, moveColumnEdit, pendingCellEdits, filterConditionEdit, filterValuesEdit, removeColumnEdit, renameColumnEdit, replaceValuesEdit, sortEdit, clearColumnFilterEdits, filteredColumns, type StepEdit, type StepRemoval } from "@/lib/dataHub/transform/columnActions";
 import { loadDistinctValues } from "@/lib/dataHub/transform/distinctValues";
 import { loadDayCounts } from "@/lib/dataHub/transform/dateTree";
 import { castSpecsFor, detectColumnTypes } from "@/lib/dataHub/transform/detectTypes";
@@ -204,6 +230,8 @@ export function TransformWindow({
   const [templateState, setTemplateState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [templateName, setTemplateName] = useState("");
   const [templates, setTemplates] = useState<TransformRecipeRecord[] | null>(null);
+  // A template made on another table: its steps read columns this table may not have, so the person says which column is meant before the steps are loaded.
+  const [pendingTemplate, setPendingTemplate] = useState<{ record: TransformRecipeRecord; report: SourceMismatch; mapping: Record<string, string> } | null>(null);
   const [copied, setCopied] = useState<"py" | "sql" | null>(null);
   const [suggestions, setSuggestions] = useState<Suggestion[] | null>(null);
   const [suggesting, setSuggesting] = useState(false);
@@ -358,10 +386,12 @@ export function TransformWindow({
           return source.loadFull();
         };
       }
+      // A step that follows the newest saved copy of its recipe runs that copy.
+      const followed = await refreshUsedRecipes(session.pipeline.steps, projectId).catch(() => session.pipeline.steps);
       const result = await applyRecipe({
         projectId,
         datasetId,
-        pipeline: session.pipeline,
+        pipeline: followed === session.pipeline.steps ? session.pipeline : { ...session.pipeline, steps: followed },
         parameterValues: session.parameterValues,
         engine,
         baseTableSql,
@@ -480,7 +510,7 @@ export function TransformWindow({
       setCommandNote({ tone: "warn", text: "No text column here holds only numbers, dates or yes/no words, so there is nothing to change." });
       return;
     }
-    const words = { int64: "whole number", float64: "number", boolean: "yes/no", datetime: "date", string: "text" } as const;
+    const words: Record<string, string> = { int64: "whole number", float64: "number", boolean: "yes/no", datetime: "date", string: "text", date: "date", time: "time", duration: "duration", currency: "currency", percentage: "percentage" };
     applyEdit({ kind: "add", transformId: "cast-type", params: { columns: castSpecsFor(found) } });
     setCommandNote({ tone: "success", text: `Added a Data type step: ${found.map((d) => `${d.column} → ${words[d.to]}`).join(", ")}.` });
   }, [activeDf, applyEdit]);
@@ -490,7 +520,10 @@ export function TransformWindow({
     gridId = gridTracked.id + 1;
     setGridTracked({ id: gridId, df: activeDf });
   }
-  const baseGridSource = useMemo(() => dataFrameSource(`transform-preview-${gridId}`, activeDf), [gridId, activeDf]);
+  // looking as a role: the columns a masking rule hides from it are masked in what the grid shows (the table itself is not touched)
+  const { role: viewAsRole, rules: maskRules } = useViewAs([datasetId]);
+  const shownDf = useMemo(() => (maskRules[datasetId] ? applyMasks(activeDf, maskRules[datasetId], viewAsRole).df : activeDf), [activeDf, maskRules, datasetId, viewAsRole]);
+  const baseGridSource = useMemo(() => dataFrameSource(`transform-preview-${gridId}${shownDf === activeDf ? "" : `-as-${viewAsRole}`}`, shownDf), [gridId, shownDf, activeDf, viewAsRole]);
   // How the grid is drawn (the View tab): the first columns held in place, and a bar of how full each column is. The data and its pages are the same.
   const [view, setView] = useState<ViewOptions>(DEFAULT_VIEW);
   const qualities = useMemo(() => (view.quality ? columnQualities(activeDf) : null), [view.quality, activeDf]);
@@ -501,6 +534,24 @@ export function TransformWindow({
     () => (frozen === 0 && !qualities && !distributions ? baseGridSource : { ...baseGridSource, columns: withView(baseGridSource.columns, frozen, qualities, distributions) }),
     [baseGridSource, frozen, qualities, distributions],
   );
+
+  // ── My view: slicers, a filter and a sort laid over the grid without touching the recipe, and views kept in this browser (components/studio/grid/views.ts)
+  const [slicers, setSlicers] = useState<GridSlicer[]>([]);
+  const [viewFilters, setViewFilters] = useState<GridPredicate[]>([]);
+  const [viewSort, setViewSort] = useState<GridSortKey[]>([]);
+  const [savedViews, setSavedViews] = useState<GridView[]>([]);
+  const [changesOpen, setChangesOpen] = useState(false);
+  const [printOpen, setPrintOpen] = useState(false);
+  const [usageColumn, setUsageColumn] = useState<string | null>(null);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the views of a table are read from this browser when the table opens
+    setSavedViews(loadViews(datasetId, typeof localStorage === "undefined" ? null : localStorage));
+  }, [datasetId]);
+  const viewed = useMemo(() => applyGridView(gridSource, { filters: [...viewFilters, ...slicerPredicates(slicers)], sort: viewSort }), [gridSource, viewFilters, slicers, viewSort]);
+  // a table grows as rows are typed below it, unless a view changes which row is which
+  const canGrow = atEnd && !viewed.active;
+  const shownSource = useMemo(() => (canGrow ? withNewRow(viewed.source) : viewed.source), [canGrow, viewed.source]);
+  const changeEntries = useMemo(() => (changesOpen ? changeLog(session.pipeline.steps) : []), [changesOpen, session.pipeline.steps]);
 
   // ── Editing cells. An edit changes only that cell (Excel's way); changing every matching value is offered afterwards, never done on its own.
   const [cellHint, setCellHint] = useState<{ column: string; from: CellValue; to: CellValue; others: number; canChangeAll: boolean } | null>(null);
@@ -521,10 +572,64 @@ export function TransformWindow({
     return marked;
   }, [atEnd, session.pipeline.steps, activeDf]);
 
-  const commitCellEdit = (row: number, columnName: string, text: string): string | null => {
+  // Notes and comments on cells (lib/collab/comments.ts): a cell is named by the value of the table's id column when it has one, so a comment stays with its row when the rows are sorted.
+  const { store: commentStore } = useComments();
+  const [commentCell, setCommentCell] = useState<{ row: number; columnKey: string } | null>(null);
+  const rowNameOf = useCallback((row: number): string => {
+    const keyed = rowKeyColumn ? activeDf.columns.find((c) => c.name === rowKeyColumn) : undefined;
+    return keyed ? String(keyed.values[row] ?? row) : String(row);
+  }, [rowKeyColumn, activeDf]);
+  const cellNotes = useMemo(() => {
+    const threads = commentStore.threads.filter((t) => t.target.kind === "cell" && t.target.dataset === datasetId);
+    if (threads.length === 0) return undefined;
+    const keyed = rowKeyColumn ? activeDf.columns.find((c) => c.name === rowKeyColumn) : undefined;
+    const marked = new Map<string, string>();
+    for (const t of threads) {
+      const cell = t.target;
+      if (cell.kind !== "cell") continue;
+      const row = keyed ? keyed.values.findIndex((v) => String(v) === cell.row) : Number(cell.row);
+      if (!(row >= 0)) continue;
+      const first = t.messages[0];
+      marked.set(`${row}:${cell.column}`, `${first.author}: ${first.text}${t.messages.length > 1 ? ` (+${t.messages.length - 1} more)` : ""}`);
+    }
+    return marked;
+  }, [commentStore, datasetId, rowKeyColumn, activeDf]);
+
+  // Rules for what may be typed in a cell (lib/dataHub/schema/entryRules.ts): the dataset's own constraints, and the rules kept in this browser.
+  const [localRules, setLocalRules] = useState<EntryRule[]>([]);
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const [pendingEntry, setPendingEntry] = useState<{ row: number; columnName: string; text: string; message: string; title?: string } | null>(null);
+  useEffect(() => {
+    try {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- the entry rules of a table are read from this browser when the table opens
+      setLocalRules(JSON.parse(localStorage.getItem(`dlway:entry-rules:${datasetId}`) ?? "[]") as EntryRule[]);
+    } catch {
+      setLocalRules([]);
+    }
+  }, [datasetId]);
+  const fixedRules = useMemo(() => entryRulesFromConstraints(dataset?.constraints?.list ?? []), [dataset?.constraints]);
+  const entryRules = useMemo(() => [...fixedRules, ...localRules], [fixedRules, localRules]);
+  const rowRecord = (row: number): Record<string, CellValue> => Object.fromEntries(activeDf.columns.map((c) => [c.name, (c.values[row] ?? null) as CellValue]));
+  const commitCellEdit = (row: number, columnName: string, text: string, confirmed = false): string | null => {
     const column = activeDf.columns.find((c) => c.name === columnName);
     if (!column) return "That column isn't in the data any more.";
     if (!atEnd) return "Edit cells at the last step. The step you are looking at is not the table the edit would be applied to.";
+    // the rules for this column decide first: stop refuses, a warning asks, information takes the value and says so
+    const outcome = confirmed ? ({ action: "accept", message: null } as const) : decideEntry(entryRules, columnName, text, row < activeDf.rowCount ? rowRecord(row) : {}, activeDf);
+    if (outcome.action === "refuse") return outcome.message;
+    if (outcome.action === "confirm") {
+      setPendingEntry({ row, columnName, text, message: outcome.message, title: outcome.title });
+      return null;
+    }
+    if (outcome.action === "inform") setGridNotice(outcome.message);
+    // typed in the empty row below the table: a new row
+    if (row >= activeDf.rowCount) {
+      if (text.trim() === "") return null;
+      const added = parseCellText(text, column.type, columnName);
+      if (!added.ok) return added.message;
+      applyEdit(addRowsEdit(session.pipeline.steps, [{ values: { [columnName]: added.value } }]));
+      return null;
+    }
     const parsed = parseCellText(text, column.type, columnName);
     if (!parsed.ok) return parsed.message;
     const from = (column.values[row] ?? null) as CellValue;
@@ -573,6 +678,61 @@ export function TransformWindow({
   const secondaryDatasetIds = [...new Set(session.pipeline.steps.map((s) => getSecondaryDatasetId(s)).filter((id): id is string => !!id))];
   const selectedStep = session.pipeline.steps.find((s) => s.id === selectedStepId) ?? null;
   const nextVersionNumber = (dataset?.versionCount ?? baseVersion?.versionNumber ?? 0) + 1;
+  // ── Paste Special, Go To Special, Quick Analysis and the shortcuts a spreadsheet user reaches for (components/studio/grid/special.ts)
+  const [goTo, setGoTo] = useState<{ row: number; columnKey: string; token: number } | null>(null);
+  const [gridNotice, setGridNotice] = useState<string | null>(null);
+  const [quick, setQuick] = useState<QuickAnalysis | null>(null);
+  const pasteSpecialAt = async (at: { row: number; columnKey: string }, options: PasteSpecialOptions) => {
+    let text = "";
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      setGridNotice("The clipboard could not be read. Allow this page to read it, or paste with Ctrl+V.");
+      return;
+    }
+    const clip = parseClipboardText(text);
+    if (clip.length === 0) return setGridNotice("The clipboard is empty.");
+    const names = activeDf.columns.map((c) => c.name);
+    const first = names.indexOf(at.columnKey);
+    if (first < 0) return setGridNotice("That column isn't in the data any more.");
+    const result = pasteSpecialBlock(clip, (r, c) => activeDf.columns[first + c]?.values[at.row + r], options);
+    const changes: { row: number; columnName: string; text: string }[] = [];
+    result.cells.forEach((cells, r) => cells.forEach((value, c) => {
+      const columnName = names[first + c];
+      if (value !== null && columnName !== undefined && at.row + r < activeDf.rowCount) changes.push({ row: at.row + r, columnName, text: value });
+    }));
+    setGridNotice(commitCells(changes) ?? `Pasted ${changes.length.toLocaleString()} cell${changes.length === 1 ? "" : "s"}${result.unchanged > 0 ? `; ${result.unchanged.toLocaleString()} left as they were` : ""}.`);
+  };
+  const goToSpecialKind = (kind: SpecialKind) => {
+    const calculated = new Set<string>();
+    for (const s of session.pipeline.steps) {
+      if (!s.enabled) continue;
+      if (s.transformId === "derive-column" && typeof s.params.outputName === "string") calculated.add(s.params.outputName);
+      if (s.transformId === "conditional-column" && typeof s.params.outputName === "string") calculated.add(s.params.outputName);
+    }
+    const cells = findSpecialCells(activeDf, kind, { calculatedColumns: calculated });
+    const from = goTo ? { row: goTo.row, col: activeDf.columns.findIndex((c) => c.name === goTo.columnKey) } : null;
+    const next = nextSpecialCell(cells, from);
+    const label = SPECIAL_KINDS.find((k) => k.id === kind)?.label ?? kind;
+    if (!next) return setGridNotice(`No cells of this kind: ${label.toLowerCase()}.`);
+    setGoTo({ row: next.row, columnKey: activeDf.columns[next.col].name, token: Date.now() });
+    setGridNotice(`${cells.length.toLocaleString()} cell${cells.length === 1 ? "" : "s"} of this kind (${label.toLowerCase()}). Press the menu item again for the next one.`);
+  };
+  const onGridShortcut = (shortcut: GridShortcut, columnKey: string | null) => {
+    if (shortcut === "filter") return addDraftStep("filter-rows", { ...defaultParams("filter-rows") });
+    if (shortcut === "autosum") {
+      const column = activeDf.columns.find((c) => c.name === columnKey);
+      return column && (column.type === "int64" || column.type === "float64") ? applyEdit(autoSumEdit(column.name)) : setGridNotice("Select a cell in a column of numbers to total it.");
+    }
+    const edit = repeatLastStepEdit(session.pipeline.steps);
+    return edit ? applyEdit(edit) : setGridNotice("There is no step to repeat.");
+  };
+  const addQuickChart = (chart: QuickAnalysis["charts"][number]) => {
+    const widget = quickChartWidget(chart, datasetId, { x: 20, y: 20 }, () => crypto.randomUUID());
+    saveDashboardDocument(withQuickChart(loadDashboardDocument(), widget));
+    setGridNotice(`Added “${chart.label}” to the dashboard.`);
+  };
+
   const datasetName = dataset?.name ?? datasetId;
   const rowsShown = activeDf.rowCount;
   const parameterUsage = useMemo(() => {
@@ -608,6 +768,8 @@ export function TransformWindow({
         closeTitle="Close without applying"
       >
         <Spacer />
+        <ViewAsSelect assetIds={[datasetId]} />
+        <GovernancePopover assetId={datasetId} name={datasetName} columns={activeDf.columns.map((c) => c.name)} frame={activeDf} onErase={(step, summary) => { applyEdit({ kind: "add", transformId: step.transformId, params: { ...defaultParams(step.transformId), ...step.params } }); void recordActivity(projectId, { kind: "erase", action: summary, target: datasetName }); }} />
         <span className="text-[11.5px] text-muted-foreground">{isPreviewLoading ? "previewing…" : "preview:"}</span>
         <Segmented
           size="sm"
@@ -691,11 +853,11 @@ export function TransformWindow({
           ...presetGroups.map((group) => ({
             tabId: group.tabId,
             caption: group.caption,
-            commands: group.presets.map((preset) => ({ id: preset.id, label: preset.label, hint: preset.hint, icon: preset.icon, onRun: () => addToolStep(preset.transformId, { ...defaultParams(preset.transformId), ...preset.params }) })),
+            commands: group.presets.map((preset) => ({ id: preset.id, label: preset.label, hint: preset.hint, icon: preset.icon, small: true, onRun: () => addToolStep(preset.transformId, { ...defaultParams(preset.transformId), ...preset.params }) })),
           })),
-          { tabId: "add-column", caption: "From examples", commands: [{ id: "column-from-examples", label: "Column from examples", hint: "Type the result you want for a few rows and the tool works out the rule, as a formula", icon: "examples", onRun: () => setExamplesOpen(true) }] },
+          { tabId: "add-column", caption: "From scratch", commands: [{ id: "column-from-examples", label: "Column from examples", hint: "Type the result you want for a few rows and the tool works out the rule, as a formula", icon: "examples", onRun: () => setExamplesOpen(true) }] },
           { tabId: "home", caption: "Query", commands: [{ id: "refresh-preview", label: "Refresh preview", hint: "Run the preview again from the source: the table you started from, and the second table of a join or append, are read again", icon: "refresh", onRun: refreshPreview }] },
-          { tabId: "transform", caption: "Data type", commands: [{ id: "detect-types", label: "Detect data types", hint: "Look at the text columns and turn the ones that hold only numbers, dates or yes/no words into those, in one Data type step", icon: "detect", onRun: detectDataTypes }] },
+          { tabId: "transform", caption: "Any column", commands: [{ id: "detect-types", label: "Detect data types", hint: "Look at the text columns and turn the ones that hold only numbers, dates or yes/no words into those, in one Data type step", icon: "detect", onRun: detectDataTypes }] },
         ]}
         view={{ options: view, columnCount: activeDf.columns.length, onChange: (patch) => setView((current) => ({ ...current, ...patch })) }}
         right={
@@ -815,12 +977,63 @@ export function TransformWindow({
                 {templates && templates.length > 0 && session.pipeline.steps.length > 0 && (
                   <span className="px-1.5 pb-1 text-[11px] text-hub-warn">Picking one replaces the {session.pipeline.steps.length} current step{session.pipeline.steps.length === 1 ? "" : "s"}.</span>
                 )}
-                {templates?.map((t) => (
+                {pendingTemplate && (
+                  <div className="flex flex-col gap-1.5 rounded-md border border-hub-warn/50 p-2" data-testid="match-columns">
+                    <span className="text-xs font-semibold">Match the columns of “{pendingTemplate.record.pipeline.name}”</span>
+                    <span className="text-[11px] text-muted-foreground">{datasetName} lacks some columns the steps read. Say which column of {datasetName} each one is.</span>
+                    {pendingTemplate.report.missing.map((m) => (
+                      <label key={m.column} className="flex items-center gap-1.5 text-[11px]">
+                        <span className="w-24 truncate font-mono" title={m.column}>
+                          {m.column}
+                        </span>
+                        →
+                        <select
+                          aria-label={`Column for ${m.column}`}
+                          value={pendingTemplate.mapping[m.column] ?? ""}
+                          onChange={(e) => setPendingTemplate((p) => (p ? { ...p, mapping: { ...p.mapping, [m.column]: e.target.value } } : p))}
+                          className="min-w-0 flex-1 rounded border border-border bg-background px-1 py-0.5"
+                        >
+                          <option value="">(keep “{m.column}”)</option>
+                          {previewBaseDf.columns.map((c) => (
+                            <option key={c.name} value={c.name}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ))}
+                    <div className="flex gap-1.5">
+                      <HubButton
+                        size="sm"
+                        variant="gradient"
+                        onClick={() => {
+                          const moved = repointRecipe(pendingTemplate.record.pipeline, previewBaseDf, pendingTemplate.mapping);
+                          void refreshUsedRecipes(moved.pipeline.steps, projectId).catch(() => moved.pipeline.steps).then((steps) => loadTemplate({ ...moved.pipeline, steps }));
+                          setSelectedStepId(null);
+                          setTemplateName(pendingTemplate.record.pipeline.name);
+                          setPendingTemplate(null);
+                        }}
+                      >
+                        Load with these
+                      </HubButton>
+                      <HubButton size="sm" variant="ghost" onClick={() => setPendingTemplate(null)}>
+                        Cancel
+                      </HubButton>
+                    </div>
+                  </div>
+                )}
+                {!pendingTemplate && templates?.map((t) => (
                   <button
                     key={t.id}
                     type="button"
                     onClick={() => {
-                      loadTemplate(t.pipeline);
+                      // a template made on this table fits it; one from another table is checked against this one first
+                      const report = t.datasetId === datasetId ? null : repointRecipe(t.pipeline, previewBaseDf).report;
+                      if (report && report.missing.length > 0) {
+                        setPendingTemplate({ record: t, report, mapping: suggestedMapping(report) });
+                        return;
+                      }
+                      void refreshUsedRecipes(t.pipeline.steps, projectId).catch(() => t.pipeline.steps).then((steps) => loadTemplate({ ...t.pipeline, steps }));
                       setSelectedStepId(null);
                       setTemplateName(t.pipeline.name);
                     }}
@@ -857,7 +1070,7 @@ export function TransformWindow({
           )}
           <div className="min-h-0 flex-1">
             <DataGrid
-              source={gridSource}
+              source={shownSource}
               renamingKey={renamingKey}
               onRenameStart={setRenamingKey}
               onRenameEnd={(key, next) => {
@@ -865,7 +1078,7 @@ export function TransformWindow({
                 setRenamingKey(null);
                 if (next !== null && next.trim() !== "" && next.trim() !== key) applyEdit(renameColumnEdit(session.pipeline.steps, key, next.trim()));
               }}
-              onCellEdit={commitCellEdit}
+              onCellEdit={viewed.active ? undefined : commitCellEdit}
               showWhitespace={view.whitespace}
               showQuality={view.quality}
               showDistribution={view.distribution}
@@ -874,22 +1087,39 @@ export function TransformWindow({
                 if (!atEnd) return;
                 applyEdit(moveColumnEdit(session.pipeline.steps, activeDf.columns.map((c) => c.name), key, toIndex));
               }}
-              onClearCells={(cells) => commitCells(cells.map((c) => ({ row: c.row, columnName: c.columnKey, text: "" })))}
-              onPasteBlock={(at, block) => {
-                const names = activeDf.columns.map((c) => c.name);
-                const first = names.indexOf(at.columnKey);
-                if (first < 0) return "That column isn't in the data any more.";
-                const changes: { row: number; columnName: string; text: string }[] = [];
-                block.forEach((cells, r) => cells.forEach((text, c) => {
-                  const columnName = names[first + c];
-                  if (columnName !== undefined && at.row + r < activeDf.rowCount) changes.push({ row: at.row + r, columnName, text });
-                }));
-                const outside = block.reduce((n, cells, r) => n + cells.filter((_, c) => first + c >= names.length || at.row + r >= activeDf.rowCount).length, 0);
+              cellChoices={(row, key) => {
+                const rule = entryRules.find((r) => r.column === key && r.kind === "list");
+                return rule ? entryChoices(rule, row < activeDf.rowCount ? rowRecord(row) : {}, activeDf) : null;
+              }}
+              cellMessage={(_row, key) => inputMessageFor(entryRules, key)}
+              onShortcut={onGridShortcut}
+              goTo={goTo}
+              onClearCells={viewed.active ? undefined : (cells) => commitCells(cells.map((c) => ({ row: c.row, columnName: c.columnKey, text: "" })))}
+              onPasteBlock={viewed.active ? undefined : (at, block) => {
+                const plan = planPaste(block, at, activeDf.columns.map((c) => c.name), activeDf.rowCount);
+                if (!plan) return "That column isn't in the data any more.";
+                const { changes, outside } = plan;
+                // below the last row, the pasted rows are new rows of the table
+                const grown: { values: Record<string, CellValue> }[] = [];
+                for (const row of plan.grown) {
+                  const values: Record<string, CellValue> = {};
+                  for (const [name, text] of Object.entries(row)) {
+                    const parsed = parseCellText(text, activeDf.columns.find((c) => c.name === name)?.type ?? "string", name);
+                    if (parsed.ok && !(parsed.value === null || parsed.value === "")) values[name] = parsed.value;
+                  }
+                  if (Object.keys(values).length > 0) grown.push({ values });
+                }
                 const message = commitCells(changes);
-                return message ?? (outside > 0 ? `${outside.toLocaleString()} cell${outside === 1 ? "" : "s"} fell outside the table and were left out.` : null);
+                if (message && changes.length > 0) return message;
+                if (grown.length > 0) {
+                  if (!atEnd) return "Add rows at the last step.";
+                  applyEdit(addRowsEdit(session.pipeline.steps, grown));
+                }
+                return message ?? (outside > 0 ? `${outside.toLocaleString()} cell${outside === 1 ? "" : "s"} fell to the right of the table and were left out.` : grown.length > 0 ? `Added ${grown.length.toLocaleString()} row${grown.length === 1 ? "" : "s"} below the table.` : null);
               }}
               editedCells={editedCells}
-              contextMenu={(target) => transformGridMenu(target, { steps: session.pipeline.steps, df: activeDf, atEnd, applyEdit, startRename: setRenamingKey, addTool: (transformId, params, instant) => (instant ? applyEdit({ kind: "add", transformId, params: { ...defaultParams(transformId), ...params } }) : addDraftStep(transformId, { ...defaultParams(transformId), ...params })), frozen, setFrozen: (count) => setView((current) => ({ ...current, frozen: count })), columnOrder: activeDf.columns.map((c) => c.name) })}
+              cellNotes={cellNotes}
+              contextMenu={(target) => transformGridMenu(target, { comments: setCommentCell, usage: setUsageColumn, steps: session.pipeline.steps, df: activeDf, atEnd, applyEdit, startRename: setRenamingKey, addTool: (transformId, params, instant) => (instant ? applyEdit({ kind: "add", transformId, params: { ...defaultParams(transformId), ...params } }) : addDraftStep(transformId, { ...defaultParams(transformId), ...params })), frozen, setFrozen: (count) => setView((current) => ({ ...current, frozen: count })), columnOrder: activeDf.columns.map((c) => c.name), pasteSpecial: (at, options) => void pasteSpecialAt(at, options), goToSpecial: goToSpecialKind, quickAnalysis: (range) => setQuick(quickAnalysis(activeDf, range)) })}
               columnLead={(col) => <ColumnTypeMenu columnName={col.key} type={col.type} onPick={(target) => applyEdit(changeTypeEdit(session.pipeline.steps, col.key, target))} />}
               columnMenu={(col) => (
                 <ColumnMenu
@@ -917,8 +1147,84 @@ export function TransformWindow({
             <span className="text-muted-foreground/70">
               {previewMode === "full" ? "· all rows of the table" : `· preview of the first ${formatCompact(baseSampleDf.rowCount)} rows`}
             </span>
+            <GridViewPanel
+              columns={activeDf.columns.map((c) => ({ name: c.name, type: c.type, values: c.values }))}
+              slicers={slicers}
+              onSlicers={setSlicers}
+              filters={viewFilters}
+              onFilters={setViewFilters}
+              sort={viewSort}
+              onSort={setViewSort}
+              views={savedViews}
+              active={viewed.active}
+              onSaveView={(name) => {
+                const next = withSavedView(savedViews, { id: crypto.randomUUID(), name, sort: viewSort, filters: [...viewFilters, ...slicerPredicates(slicers)] });
+                setSavedViews(next);
+                saveViews(datasetId, next, typeof localStorage === "undefined" ? null : localStorage);
+              }}
+              onApplyView={(v) => { setSlicers([]); setViewFilters(v.filters); setViewSort(v.sort); }}
+              onDeleteView={(id) => {
+                const next = savedViews.filter((v) => v.id !== id);
+                setSavedViews(next);
+                saveViews(datasetId, next, typeof localStorage === "undefined" ? null : localStorage);
+              }}
+            />
+            <button type="button" className="rounded border border-border px-1.5 py-0.5 text-[10.5px] text-muted-foreground hover:text-foreground" onClick={() => setChangesOpen(true)} aria-label="Show changes">Changes</button>
+            <button type="button" className="rounded border border-border px-1.5 py-0.5 text-[10.5px] text-muted-foreground hover:text-foreground" onClick={() => setPrintOpen(true)} aria-label="Print setup">Print</button>
+            <button type="button" className="rounded border border-border px-1.5 py-0.5 text-[10.5px] text-muted-foreground hover:text-foreground" onClick={() => setRulesOpen(true)} aria-label="Entry rules">Entry rules{entryRules.length > 0 ? ` (${entryRules.length})` : ""}</button>
             {selectedColumns.length > 0 && <span className="ml-auto truncate text-muted-foreground/80" title={selectedColumns.join(", ")}>{selectedColumns.length === 1 ? `${selectedColumns[0]} selected: pick a tool and it uses this column` : `${selectedColumns.length} columns selected`}</span>}
           </div>
+          {pendingEntry && (
+            <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border/70 bg-amber-500/10 px-3.5 py-1.5 text-xs" role="alertdialog" aria-label={pendingEntry.title ?? "Check this value"} data-testid="entry-confirm">
+              {pendingEntry.title && <b>{pendingEntry.title}</b>}
+              <span>{pendingEntry.message}</span>
+              <HubButton variant="outline" size="xs" onClick={() => { const p = pendingEntry; setPendingEntry(null); setGridNotice(commitCellEdit(p.row, p.columnName, p.text, true)); }}>Keep it</HubButton>
+              <HubButton variant="ghost" size="xs" onClick={() => setPendingEntry(null)}>Do not change the cell</HubButton>
+            </div>
+          )}
+          {rulesOpen && (
+            <EntryRulesDialog
+              df={activeDf}
+              rules={localRules}
+              fixed={fixedRules}
+              onChange={(next) => {
+                setLocalRules(next);
+                try { localStorage.setItem(`dlway:entry-rules:${datasetId}`, JSON.stringify(next)); } catch { /* storage that cannot be written is the same as none */ }
+              }}
+              onClose={() => setRulesOpen(false)}
+              defaultColumn={selectedColumns[0]}
+            />
+          )}
+          {gridNotice && (
+            <div className="flex shrink-0 items-center gap-2 border-t border-border/70 bg-primary/[0.06] px-3.5 py-1.5 text-xs" role="status" data-testid="grid-notice">
+              <span>{gridNotice}</span>
+              <HubButton variant="ghost" size="xs" onClick={() => setGridNotice(null)}>Dismiss</HubButton>
+            </div>
+          )}
+          {changesOpen && <ChangesDialog entries={changeEntries} onClose={() => setChangesOpen(false)} />}
+          {usageColumn && projectId && <ColumnUsageDialog projectId={projectId} datasetId={datasetId} datasetName={datasetName} headers={activeDf.columns.map((c) => c.name)} measures={dataset?.measures} column={usageColumn} onClose={() => setUsageColumn(null)} />}
+          {printOpen && (
+            <PrintDialog
+              title={dataset?.name ?? "table"}
+              columns={activeDf.columns.map((c) => ({ name: c.name, type: c.type, format: (activeDf.metadata?.columnFormats as Record<string, ColumnFormatSpec> | undefined)?.[c.name] }))}
+              rows={Array.from({ length: activeDf.rowCount }, (_, r) => activeDf.columns.map((c) => c.values[r] ?? null))}
+              selectedColumns={selectedColumns}
+              onClose={() => setPrintOpen(false)}
+            />
+          )}
+          {commentCell && (
+            <Dialog open onOpenChange={(open) => !open && setCommentCell(null)}>
+              <DialogContent className="sm:max-w-md">
+                <DialogHeader>
+                  <DialogTitle>
+                    Comments on {commentCell.columnKey}, row {rowNameOf(commentCell.row)}
+                  </DialogTitle>
+                </DialogHeader>
+                <CommentThreadsView target={{ kind: "cell", dataset: datasetId, column: commentCell.columnKey, row: rowNameOf(commentCell.row) }} allowNote />
+              </DialogContent>
+            </Dialog>
+          )}
+          {quick && <QuickAnalysisDialog analysis={quick} onClose={() => setQuick(null)} onAddTotal={(column) => { applyEdit(autoSumEdit(column)); setQuick(null); }} onAddChart={(chart) => { addQuickChart(chart); setQuick(null); }} />}
           {cellHint && (
             <div className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-border/70 bg-primary/[0.06] px-3.5 py-1.5 text-xs">
               <span>

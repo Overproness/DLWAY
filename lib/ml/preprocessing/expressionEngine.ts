@@ -5,7 +5,7 @@
 // library (see lib/formula/catalog.ts) and whole-column aggregates (SUM/AVG/COUNT/...) — reused as-is.
 // Only a `col("name")` call-syntax variant is intentionally NOT added (bracket/bare-identifier
 // syntax already covers the same need).
-import { parseExpression, evalNode, aggregateContextFor } from "@/lib/formula/engine";
+import { parseExpression, evalNode, aggregateContextFor, readsOwnResult, rememberResult } from "@/lib/formula/engine";
 import { msToText } from "@/lib/formula/textDate";
 import type { CellValue, DataFrame } from "./types";
 
@@ -39,6 +39,8 @@ export function evaluateFormulaColumn(df: DataFrame, expression: string): Formul
     rows.push(row);
   }
   const aggregates = aggregateContextFor(rows);
+  // a formula that reads its own result for the row before (PREVIOUS_VALUE) is worked out down the rows in order
+  if (readsOwnResult(ast)) aggregates.recurrence = new Map();
 
   const values: CellValue[] = [];
   let firstError: string | null = null;
@@ -47,6 +49,7 @@ export function evaluateFormulaColumn(df: DataFrame, expression: string): Formul
   for (const row of rows) {
     try {
       const v = evalNode(ast, row, aggregates);
+      rememberResult(ast, v, aggregates);
       // A number that is not one (Infinity from a product that overflowed) is an empty cell, as it is when the database works the formula out.
       if (v == null || (typeof v === "number" && !Number.isFinite(v))) {
         values.push(null);

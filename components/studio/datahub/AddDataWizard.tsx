@@ -29,7 +29,8 @@ import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { hashBlob } from "@/lib/dataHub/storage/hash";
 import { findDatasetsByContentHash, type DuplicateDatasetMatch } from "@/lib/dataHub/store/findDuplicateDatasets";
 import { linkExistingBlobAsDataset } from "@/lib/dataHub/linkExistingContent";
-import { previewDelimitedFromFile, type DelimitedPreviewResult } from "@/lib/dataHub/parse/previewDelimited";
+import { previewDelimited, previewDelimitedFromFile, type DelimitedPreviewResult } from "@/lib/dataHub/parse/previewDelimited";
+import { patternSplitFile, patternSplitToCsv } from "@/lib/dataHub/import/patternSplit";
 import { detectTemplates, type TemplateDetectionResult } from "@/lib/dataHub/structure/detectTemplate";
 import type { DroppedFile } from "@/lib/dataHub/dropEntries";
 import { linkDatasetSource } from "@/lib/dataHub/sourceLinks";
@@ -39,13 +40,20 @@ import { cn } from "@/lib/utils";
 import { DropZone } from "./DropZone";
 import { KaggleSource, type KaggleAttachResult } from "./wizard/KaggleSource";
 import { HuggingFaceSource } from "./wizard/HuggingFaceSource";
+import { GenerateTable } from "./wizard/GenerateTable";
+import { WebByExample } from "./wizard/WebByExample";
+import { CustomConnector } from "./wizard/CustomConnector";
+import { WorkbookPasswordRow } from "./wizard/WorkbookPasswordRow";
+import { createEngine } from "@/lib/dataHub/engine";
+import { detectLakeTables, folderFromFiles, lakeTableToParquet, readLakeTable, readParquetObjects, type LakeTableRef } from "@/lib/dataHub/lake";
+import { decryptOfficeFile, isEncryptedOfficeFile, OfficePasswordError } from "@/lib/dataHub/parse/officeCrypto";
 import type { HfImportJobInput } from "@/lib/huggingface/importJob";
 import { Callout, FieldLabel, HubButton, HubScreen, HubTopBar, Panel, Pill, SectionLabel, Spacer, Toggle, TypeBadge, hubInputClass, hubSelectClass } from "./ui/hub";
 import { formatBytes } from "./ui/format";
 
-export type AddDataSource = "computer" | "url" | "kaggle" | "huggingface" | "paste";
+export type AddDataSource = "computer" | "url" | "kaggle" | "huggingface" | "paste" | "generate" | "web" | "connector";
 type WizardStep = 1 | 2 | 3 | 4;
-type UploadRowStatus = "checking" | "duplicate" | "pending-options" | "uploading" | "done" | "linked" | "error";
+type UploadRowStatus = "checking" | "duplicate" | "needs-password" | "pending-options" | "uploading" | "done" | "linked" | "error";
 
 interface ParseOverrides {
   delimiter: string;
@@ -118,9 +126,12 @@ const SOURCES: { id: AddDataSource | "database" | "huggingface" | "cloud"; label
   { id: "cloud", label: "S3 / GCS / Azure", glyph: "☁", description: "object storage buckets", disabled: "Cloud bucket import isn't available yet" },
   { id: "database", label: "Database", glyph: "⛁", description: "Postgres, Snowflake, BigQuery… tables become datasets" },
   { id: "paste", label: "Paste table", glyph: "⎘", description: "CSV or TSV text copied from anywhere" },
+  { id: "generate", label: "Make a table", glyph: "✦", description: "a blank table with chosen columns, or random data with a seed" },
+  { id: "web", label: "Web page by example", glyph: "⌘", description: "type a couple of rows as a page shows them and read the rest" },
+  { id: "connector", label: "Custom connector", glyph: "⌬", description: "a source described in a small JSON file, for an API DLWAY does not ship with" },
 ];
 
-const SOURCE_LABEL: Record<AddDataSource, string> = { computer: "My computer", url: "From URL", kaggle: "Kaggle", huggingface: "Hugging Face", paste: "Paste table" };
+const SOURCE_LABEL: Record<AddDataSource, string> = { computer: "My computer", url: "From URL", kaggle: "Kaggle", huggingface: "Hugging Face", paste: "Paste table", generate: "Make a table", web: "Web page by example", connector: "Custom connector" };
 
 function isDelimitedExt(name: string): boolean {
   const ext = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
@@ -220,6 +231,9 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
   });
   const [parseEncoding, setParseEncoding] = useState(() => loadParsePrefs()?.encoding ?? "utf-8");
   const [customDelimiterOpen, setCustomDelimiterOpen] = useState(false);
+  // A regular expression the lines are cut at, instead of a one-character delimiter (runs of spaces, " - "). The file is read as text, cut, and imported as comma-separated.
+  const [parsePattern, setParsePattern] = useState("");
+  const [patternError, setPatternError] = useState<string | null>(null);
   const [detected, setDetected] = useState<{ forKey: string; delimiter: string } | null>(null);
   const [parsePreview, setParsePreview] = useState<(DelimitedPreviewResult & { forKey: string }) | null>(null);
   const [showOnlyErrors, setShowOnlyErrors] = useState(false);
@@ -249,6 +263,21 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
   });
 
   const updateRow = (key: string, patch: Partial<UploadRow>) => setUploadRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+
+  /** Imports a file with the parse options on screen; with a split pattern, the file is first cut at the pattern and handed on as comma-separated text. */
+  const importWithOptions = async (row: { key: string; file?: File; folderPath?: string; kaggleRef?: KaggleRef; sourceHandle?: FileSystemFileHandle }, overrides: ParseOverrides | undefined) => {
+    if (!row.file) return;
+    if (overrides && parsePattern.trim() !== "") {
+      try {
+        const converted = await patternSplitFile(row.file, { pattern: parsePattern, hasHeaderRow: overrides.hasHeaderRow, encoding: overrides.encoding });
+        await uploadFresh(row.key, converted, row.folderPath, { ...overrides, delimiter: ",", hasHeaderRow: true, quoteChar: '"', encoding: "utf-8" }, row.kaggleRef, row.sourceHandle);
+      } catch (err) {
+        updateRow(row.key, { status: "error", errorMessage: err instanceof Error ? err.message : String(err) });
+      }
+      return;
+    }
+    await uploadFresh(row.key, row.file, row.folderPath, overrides, row.kaggleRef, row.sourceHandle);
+  };
 
   const uploadFresh = useCallback(
     async (key: string, file: File, folderPath?: string, parseOverrides?: ParseOverrides, kaggleRef?: KaggleRef, sourceHandle?: FileSystemFileHandle) => {
@@ -306,6 +335,18 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
       } catch {
         // The dedup check is a convenience — never block a real import on it.
       }
+      // A workbook locked with a password waits for the password; it is opened in the browser and imported as an ordinary workbook.
+      if (/\.(xlsx|xlsm|xlsb)$/i.test(file.name) && file.size < 200 * 1024 * 1024) {
+        try {
+          const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+          if (head[0] === 0xd0 && head[1] === 0xcf && isEncryptedOfficeFile(new Uint8Array(await file.arrayBuffer()))) {
+            updateRow(key, { status: "needs-password" });
+            return;
+          }
+        } catch {
+          // an unreadable file is reported by the import itself
+        }
+      }
       if (awaitOptions && isDelimitedExt(file.name)) {
         updateRow(key, { status: "pending-options" });
         return;
@@ -315,9 +356,40 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
     [uploadFresh, importBundleFile],
   );
 
+  /** A dropped folder that is a Delta Lake or Iceberg table: the files the log or metadata says are live are read in place and kept as one Parquet dataset (the newest version). */
+  const importLakeTables = useCallback(
+    async (files: FolderIngestFile[], tables: LakeTableRef[]) => {
+      const folder = folderFromFiles(files.map((f) => ({ relativePath: f.relativePath, file: f.file })));
+      const engine = await createEngine();
+      try {
+        for (const ref of tables) {
+          const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+          const label = `${ref.name} (${ref.format === "delta" ? "Delta Lake" : "Iceberg"})`;
+          setUploadRows((prev) => [...prev, { key, name: label, size: 0, kind: "folder", status: "uploading" }]);
+          try {
+            const table = await readLakeTable(folder, ref, { parquetRows: readParquetObjects });
+            const out = await lakeTableToParquet(engine, folder, table);
+            setUploadRows((prev) => prev.filter((r) => r.key !== key));
+            await handleAddSingleFile(new File([out.bytes as BlobPart], `${ref.name}.parquet`, { type: "application/vnd.apache.parquet" }), undefined, false);
+          } catch (err) {
+            updateRow(key, { status: "error", errorMessage: err instanceof Error ? err.message : String(err) });
+          }
+        }
+      } finally {
+        await engine.close().catch(() => {});
+      }
+    },
+    [handleAddSingleFile],
+  );
+
   const handleFolderDrop = useCallback(
     async (dropped: DroppedFile[]) => {
       const files: FolderIngestFile[] = dropped.map((d) => ({ file: d.file, relativePath: d.folderPath ? `${d.folderPath}/${d.file.name}` : d.file.name }));
+      const lakeTables = detectLakeTables(files.map((f) => f.relativePath));
+      if (lakeTables.length > 0) {
+        await importLakeTables(files, lakeTables);
+        return;
+      }
       const root = commonRootName(files.map((f) => f.relativePath));
       const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       setFolderIngestPaths(files.map((f) => f.relativePath));
@@ -331,7 +403,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
         updateRow(key, { status: "error", errorMessage: "Adding the folder failed. The Jobs screen has the details." });
       }
     },
-    [addFolderDataset],
+    [addFolderDataset, importLakeTables],
   );
 
   const handleFilesDropped = useCallback(
@@ -446,13 +518,33 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
   useEffect(() => {
     if (!soleDelimitedKey || !soleFileRow?.file) return;
     let cancelled = false;
+    if (parsePattern.trim() !== "") {
+      void soleFileRow.file
+        .slice(0, 256 * 1024)
+        .arrayBuffer()
+        .then((buffer) => {
+          if (cancelled) return;
+          try {
+            const { csv } = patternSplitToCsv(new TextDecoder(currentParseOverrides.encoding || "utf-8").decode(buffer), { pattern: parsePattern, hasHeaderRow: currentParseOverrides.hasHeaderRow });
+            setPatternError(null);
+            setParsePreview({ ...previewDelimited(csv, { delimiter: ",", hasHeaderRow: true, inferTypes: currentParseOverrides.inferTypes }), forKey: soleDelimitedKey });
+          } catch (err) {
+            setPatternError(err instanceof Error ? err.message : String(err));
+          }
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- no pattern in use: any earlier complaint about it goes
+    setPatternError(null);
     void previewDelimitedFromFile(soleFileRow.file, currentParseOverrides).then((result) => {
       if (!cancelled) setParsePreview({ ...result, forKey: soleDelimitedKey });
     });
     return () => {
       cancelled = true;
     };
-  }, [soleDelimitedKey, soleFileRow, currentParseOverrides]);
+  }, [soleDelimitedKey, soleFileRow, currentParseOverrides, parsePattern]);
 
   const showParsePanel = !!soleDelimitedKey;
   const preview = showParsePanel && parsePreview?.forKey === soleDelimitedKey ? parsePreview : null;
@@ -462,7 +554,21 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
   const topDetection = detections[0] ?? null;
 
   const pendingRow = uploadRows.find((r) => r.status === "pending-options") ?? null;
-  const blocked = uploadRows.some((r) => r.status === "checking" || r.status === "duplicate");
+  const blocked = uploadRows.some((r) => r.status === "checking" || r.status === "duplicate" || r.status === "needs-password");
+
+  /** Opens a locked workbook with the password and imports what is inside; gives back a sentence when it could not be opened. */
+  const unlockWorkbook = async (row: UploadRow, password: string): Promise<string | null> => {
+    if (!row.file) return "The file is no longer available.";
+    try {
+      const opened = await decryptOfficeFile(new Uint8Array(await row.file.arrayBuffer()), password);
+      const plain = new File([opened as BlobPart], row.file.name, { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+      updateRow(row.key, { file: plain, size: plain.size });
+      await uploadFresh(row.key, plain, row.folderPath, undefined, row.kaggleRef, row.sourceHandle);
+      return null;
+    } catch (err) {
+      return err instanceof OfficePasswordError ? err.message : `The workbook could not be opened: ${err instanceof Error ? err.message : String(err)}`;
+    }
+  };
   const totalBytes = uploadRows.reduce((sum, r) => sum + r.size, 0);
   const readyCount = uploadRows.filter((r) => r.status === "done" || r.status === "linked").length;
   const uploadingCount = uploadRows.filter((r) => r.status === "uploading").length;
@@ -523,7 +629,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
 
   const primaryAction = (() => {
     if (step === 2) {
-      if (pendingRow) return { label: "Import with these settings →", disabled: false, run: () => pendingRow.file && void uploadFresh(pendingRow.key, pendingRow.file, pendingRow.folderPath, currentParseOverrides, pendingRow.kaggleRef, pendingRow.sourceHandle) };
+      if (pendingRow) return { label: "Import with these settings →", disabled: false, run: () => void importWithOptions(pendingRow, currentParseOverrides) };
       return {
         label: folderIngestPaths ? "Continue to structure →" : "Continue to confirm →",
         disabled: uploadRows.length === 0 || blocked,
@@ -583,7 +689,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
         {source === "huggingface" && hfUser ? (
           <span className="flex items-center gap-[7px] rounded-full border border-border px-3 py-1 text-[11.5px] text-muted-foreground">
             <span className="h-1.5 w-1.5 rounded-full bg-hub-success" />
-            Hugging Face · token for <span className="font-semibold text-foreground/90">@{hfUser}</span>
+            Hugging Face · connected as <span className="font-semibold text-foreground/90">@{hfUser}</span>
           </span>
         ) : source === "kaggle" && kaggleUser ? (
           <span className="flex items-center gap-[7px] rounded-full border border-border px-3 py-1 text-[11.5px] text-muted-foreground">
@@ -740,6 +846,12 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
                     </div>
                     {urlError ? <Callout tone="danger">{urlError}</Callout> : <span className="text-[11.5px] text-muted-foreground">The browser downloads the file directly, so the host must allow cross-origin requests.</span>}
                   </Panel>
+                ) : source === "connector" ? (
+                  <CustomConnector onCreate={(file) => void handleAddSingleFile(file, undefined, false)} />
+                ) : source === "web" ? (
+                  <WebByExample onCreate={(file) => void handleAddSingleFile(file, undefined, false)} />
+                ) : source === "generate" ? (
+                  <GenerateTable onCreate={(file) => void handleAddSingleFile(file, undefined, false)} />
                 ) : source === "paste" ? (
                   <Panel className="flex flex-col gap-2.5 p-4">
                     <div className="flex items-center gap-2">
@@ -801,7 +913,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
                             "shrink-0 font-mono text-[11.5px]",
                             (row.status === "done" || row.status === "linked") && "text-hub-success",
                             row.status === "error" && "text-hub-danger",
-                            row.status === "duplicate" && "text-hub-warn",
+                            (row.status === "duplicate" || row.status === "needs-password") && "text-hub-warn",
                             row.status === "pending-options" && "text-primary",
                             (row.status === "checking" || row.status === "uploading") && "text-foreground/85",
                           )}
@@ -812,6 +924,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
                           {row.status === "linked" && "linked ✓"}
                           {row.status === "error" && "failed"}
                           {row.status === "duplicate" && "duplicate"}
+                          {row.status === "needs-password" && "password needed ↓"}
                           {row.status === "pending-options" && "review options ↓"}
                         </span>
                         {(row.status === "error" || row.status === "duplicate") && (
@@ -829,6 +942,11 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
                         </span>
                       </div>
                     )}
+                    {uploadRows
+                      .filter((r) => r.status === "needs-password")
+                      .map((row) => (
+                        <WorkbookPasswordRow key={`pw-${row.key}`} name={row.name} onUnlock={(password) => unlockWorkbook(row, password)} onDismiss={() => setUploadRows((prev) => prev.filter((r) => r.key !== row.key))} />
+                      ))}
                     {uploadRows
                       .filter((r) => r.status === "duplicate" && r.duplicateOf)
                       .map((row) => (
@@ -849,7 +967,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
                             variant="text"
                             size="sm"
                             className="text-muted-foreground"
-                            onClick={() => row.file && void uploadFresh(row.key, row.file, row.folderPath, isDelimitedExt(row.name) ? currentParseOverrides : undefined, row.kaggleRef, row.sourceHandle)}
+                            onClick={() => void importWithOptions(row, isDelimitedExt(row.name) ? currentParseOverrides : undefined)}
                           >
                             Keep copy
                           </HubButton>
@@ -869,6 +987,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
                         Reset to detected
                       </HubButton>
                     </div>
+                    {patternError && <Callout tone="danger">{patternError}</Callout>}
                     {streamingDelimited && <Callout tone="neutral">Files over 2 MB use streaming: UTF-8, the first row as headers, double quotes and inferred types. You can change the delimiter.</Callout>}
                     <fieldset disabled={soleFileRow.status !== "pending-options"} className="flex flex-wrap items-end gap-[22px] rounded-xl border border-border bg-card/55 px-4 py-3.5 disabled:opacity-70">
                       <div className="flex flex-col gap-1.5">
@@ -897,6 +1016,18 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
                           )}
                         </div>
                       </div>
+                      <label className="flex flex-col gap-1.5">
+                        <FieldLabel>or split on a pattern</FieldLabel>
+                        <input
+                          disabled={streamingDelimited}
+                          value={parsePattern}
+                          onChange={(e) => setParsePattern(e.target.value)}
+                          placeholder={"\\s{2,}  or  \\s+-\\s+"}
+                          title="A regular expression: every line is cut wherever it matches, in place of the delimiter"
+                          spellCheck={false}
+                          className={cn(hubSelectClass, "w-40 px-3 py-[5px] font-mono text-[11.5px]")}
+                        />
+                      </label>
                       <label className="flex flex-col gap-1.5">
                         <FieldLabel>quote</FieldLabel>
                         <select disabled={streamingDelimited} value={currentParseOverrides.quoteChar ?? ""} onChange={(e) => setParseQuoteChar(e.target.value === "" ? null : e.target.value)} className={cn(hubSelectClass, "px-3 py-[5px] text-[11.5px]")}>

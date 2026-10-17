@@ -20,13 +20,21 @@ interface Params {
   timeFormat: string;
   trueLabel?: string;
   falseLabel?: string;
+  /** Text and true/false columns: show the cell as a link, a picture or a check box instead of its text. */
+  displayAs?: "text" | "link" | "image" | "checkbox";
+  linkLabel?: string;
+  imageHeight?: number;
 }
 type State = object;
 
 /** The format a Format step describes, before any data-dependent choice ("auto" percentage) is made. "Plain" is no format at all. */
 export function formatSpecFromParams(params: Partial<Params>): ColumnFormatSpec | null {
   const kind = params.formatKind ?? "number";
-  if (kind === "text") return null;
+  if (kind === "text") {
+    // Plain text is no format at all, unless the cell is to be shown as a link or a picture
+    if (params.displayAs !== "link" && params.displayAs !== "image") return null;
+    return { kind: "text", display: params.displayAs, ...(params.displayAs === "link" && params.linkLabel ? { linkLabel: params.linkLabel } : {}), ...(params.displayAs === "image" && params.imageHeight ? { imageHeight: params.imageHeight } : {}) };
+  }
   // A recipe saved before "stored as" existed: an explicit "already ×100" is kept, anything else is now decided from the data, which
   // is never worse than the old fixed "fraction" (a column of 26.5 showed as 2650%).
   const percentageStored: PercentageStored = params.percentageStored ?? (params.percentageAlreadyScaled ? "percent" : "auto");
@@ -53,7 +61,10 @@ export function formatSpecFromParams(params: Partial<Params>): ColumnFormatSpec 
   }
   if (kind === "date" || kind === "datetime") spec.dateFormat = params.dateFormat ?? "MM/DD/YYYY";
   if (kind === "time" || kind === "datetime") spec.timeFormat = params.timeFormat ?? "HH:mm";
-  if (kind === "boolean") spec.booleanLabels = [params.trueLabel || "Yes", params.falseLabel || "No"];
+  if (kind === "boolean") {
+    spec.booleanLabels = [params.trueLabel || "Yes", params.falseLabel || "No"];
+    if (params.displayAs === "checkbox") spec.display = "checkbox";
+  }
   return spec;
 }
 
@@ -212,6 +223,22 @@ const formatColumn: Transform<Params, State> = {
       },
       trueLabel: { type: "string", label: "Show true as", default: "Yes", visibleWhen: { field: "formatKind", in: ["boolean"] } },
       falseLabel: { type: "string", label: "Show false as", default: "No", visibleWhen: { field: "formatKind", in: ["boolean"] } },
+      displayAs: {
+        type: "select",
+        label: "Show the cell as",
+        default: "text",
+        enum: ["text", "link", "image", "checkbox"],
+        options: [
+          { value: "text", label: "Its text", hint: "the value as it is" },
+          { value: "link", label: "A link", hint: "the value is a web address; click to open it" },
+          { value: "image", label: "A picture", hint: "the value is the address of an image" },
+          { value: "checkbox", label: "A check box", hint: "for true / false values" },
+        ],
+        description: "Links open in a new tab; only web, mail and phone addresses are links.",
+        visibleWhen: { field: "formatKind", in: ["text", "boolean"] },
+      },
+      linkLabel: { type: "string", label: "Words shown for the link", default: "", description: "Leave empty to show the address.", advanced: true, visibleWhen: { field: "displayAs", in: ["link"] } },
+      imageHeight: { type: "number", label: "Picture height (px)", minimum: 16, maximum: 200, default: 24, advanced: true, visibleWhen: { field: "displayAs", in: ["image"] } },
     },
     required: ["column", "formatKind"],
   },

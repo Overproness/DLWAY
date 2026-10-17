@@ -7,6 +7,9 @@
 // recorded"), and carries what to do about it.
 
 import type { ColumnProfile } from "@/lib/dataHub/eda";
+import type { ColumnType } from "@/lib/ml/preprocessing/types";
+import type { PrepInput, Lowered } from "../prep/lower";
+import type { PrepTokenizer } from "../prep/tokenizer";
 import type { ModelArtifactFile, ModelHeadInfo } from "@/lib/ml/modelArtifact";
 import { outputForms, type OutputForm } from "./topology";
 import type {
@@ -26,6 +29,14 @@ export interface ResolveInput {
   /** What the dataset the run trained on says about each of its columns. */
   profile?: ColumnProfile[];
   corrections?: SignatureCorrections;
+  /** The model's preprocessing, written as a program: with it, a table model is asked for the raw columns, and a scaled target is given back in its own units. */
+  prep?: {
+    lowered?: Extract<Lowered, { ok: true }>;
+    /** The profile of the raw table, for the ranges the fields start from. */
+    rawProfile?: ColumnProfile[];
+    /** How the text a text model reads was tokenised in the preparation, with the vocabulary it fitted. */
+    tokenizer?: PrepTokenizer;
+  };
 }
 
 /** How many classes a classification output lists by default. */
@@ -46,7 +57,7 @@ const isWhole = (n: number) => Number.isInteger(n);
 
 // ── Input ────────────────────────────────────────────────────────────────────
 
-function fieldsFor(names: string[], profile: ColumnProfile[] | undefined, corrections: SignatureCorrections | undefined): SignatureField[] {
+export function fieldsFor(names: string[], profile: ColumnProfile[] | undefined, corrections: SignatureCorrections | undefined): SignatureField[] {
   return names.map((name) => {
     const column = profile?.find((c) => c.header === name);
     const field: SignatureField = { name, label: labelOf(name), type: "number", required: true };
@@ -65,7 +76,34 @@ function fieldsFor(names: string[], profile: ColumnProfile[] | undefined, correc
   });
 }
 
-function imageInput(shape: number[], findings: Finding[]): SignatureInput {
+/** One raw column as a field: what it holds, the categories it takes where the preprocessing knows them, and the range it was seen in. */
+function rawField(input: PrepInput, profile: ColumnProfile[] | undefined, corrections: SignatureCorrections | undefined): SignatureField {
+  const column = profile?.find((c) => c.header === input.name);
+  const field: SignatureField = { name: input.name, label: labelOf(input.name), type: "text", required: !input.optional };
+  const kind: ColumnType = input.type;
+  if (kind === "float64" || kind === "int64") {
+    const stats = column?.kind === "numeric" ? column.numeric : undefined;
+    field.type = kind === "int64" || (stats && [stats.min, stats.max, stats.median].every(isWhole)) ? "integer" : "number";
+    if (stats) {
+      field.min = stats.min;
+      field.max = stats.max;
+      // Where the preprocessing fills a blank, a blank is left to it: that is what the model was trained with.
+      if (!input.optional) field.default = stats.median;
+    }
+  } else if (kind === "boolean") {
+    field.type = "boolean";
+    field.default = false;
+  } else if (kind === "datetime") {
+    field.type = "date";
+  } else if (input.options && input.options.length > 0) {
+    field.type = "category";
+    field.options = input.options;
+  }
+  const edit = corrections?.fields?.[input.name];
+  return edit ? { ...field, ...edit } : field;
+}
+
+function imageInput(shape: number[], findings: Finding[], scale: "0..1" | "-1..1" = "0..1"): SignatureInput {
   // Height and width are the first two dimensions larger than 1, as Deployment's image preprocessing reads them.
   const sized = shape.filter((d) => d > 1);
   const [height, width] = sized.length >= 2 ? [sized[0], sized[1]] : [224, 224];
@@ -79,7 +117,7 @@ function imageInput(shape: number[], findings: Finding[]): SignatureInput {
       fix: "Check the size against the model's Input layer.",
     });
   }
-  return { kind: "image", height, width, channels, fit: "stretch", scale: "0..1" };
+  return { kind: "image", height, width, channels, fit: "stretch", scale };
 }
 
 function resolveInput(input: ResolveInput, findings: Finding[]): SignatureInput {
@@ -110,6 +148,22 @@ function resolveInput(input: ResolveInput, findings: Finding[]): SignatureInput 
           fix: "Train it again so the columns and the model agree.",
         });
       }
+      const prep = input.prep?.lowered && corrections?.inputs !== "features" ? { lowered: input.prep.lowered, rawProfile: input.prep.rawProfile } : undefined;
+      if (prep) {
+        findings.push({
+          id: "raw-inputs",
+          severity: "info",
+          message: `Visitors enter the values as they are in your data (${prep.lowered.inputs.map((i) => i.name).join(", ")}). The preparation the model was trained with, ${prep.lowered.program.steps.length} step${prep.lowered.program.steps.length === 1 ? "" : "s"}, travels with it.`,
+        });
+        if (!prep.rawProfile) {
+          findings.push({
+            id: "field-ranges-unknown",
+            severity: "info",
+            message: "No profile of the raw table was found, so the fields are plain values with no range.",
+          });
+        }
+        return { kind: "tabular", fields: prep.lowered.inputs.map((i) => rawField(i, prep.rawProfile, corrections)), prep: prep.lowered.program };
+      }
       if (!profile) {
         findings.push({
           id: "field-ranges-unknown",
@@ -120,8 +174,14 @@ function resolveInput(input: ResolveInput, findings: Finding[]): SignatureInput 
       return { kind: "tabular", fields: fieldsFor(names, profile, corrections) };
     }
     case "image":
-      return imageInput(shape, findings);
+      return imageInput(shape, findings, corrections?.scale);
     case "text": {
+      // The scheme the preparation tokenised the text with, with the vocabulary it fitted, is what the model was trained on; a model that only recorded the scheme's name has not recorded the vocabulary.
+      const fitted = input.prep?.tokenizer && (!artifact.tokenizer || artifact.tokenizer.scheme === input.prep.tokenizer.scheme) ? input.prep.tokenizer : undefined;
+      if (fitted) {
+        findings.push({ id: "tokenizer-from-preparation", severity: "info", message: `Typed text is turned into numbers the way the preparation did it: the "${fitted.scheme}" scheme${fitted.vocab ? `, with its vocabulary of ${Object.keys(fitted.vocab).length} words` : ""}.` });
+        return { kind: "text", maxLength: shape[0] || fitted.sequenceLength || 128, tokenizer: { scheme: fitted.scheme, vocabSize: fitted.vocabSize, ...(fitted.vocab ? { vocab: fitted.vocab } : {}) } };
+      }
       if (!artifact.tokenizer) {
         findings.push({
           id: "tokenizer-not-recorded",
@@ -154,7 +214,7 @@ function resolveInput(input: ResolveInput, findings: Finding[]): SignatureInput 
 // ── Output ───────────────────────────────────────────────────────────────────
 
 /** Labels for a classification output, or class_0, class_1… with a warning when there are none that fit. */
-function labelsFor(recorded: string[] | undefined, units: number | null, id: string, what: string, findings: Finding[]): string[] {
+export function labelsFor(recorded: string[] | undefined, units: number | null, id: string, what: string, findings: Finding[]): string[] {
   const expected = units === null ? recorded?.length ?? 0 : units === 1 ? 2 : units;
   if (recorded && (units === null || recorded.length === expected)) return recorded;
   const count = Math.max(expected, 2);
@@ -169,9 +229,15 @@ function labelsFor(recorded: string[] | undefined, units: number | null, id: str
   return Array.from({ length: count }, (_, i) => `class_${i}`);
 }
 
-function headOutput(head: ModelHeadInfo, form: OutputForm | undefined, findings: Finding[]): SignatureOutput {
+/** How a target that was scaled for training is given back in its own units, when the preprocessing is known and the scaling can be undone. */
+function inverseFor(target: string | undefined, prep: ResolveInput["prep"]): { inverse?: { mul: number; add: number } } {
+  const inverse = target ? prep?.lowered?.inverse[target] : undefined;
+  return inverse ? { inverse } : {};
+}
+
+function headOutput(head: ModelHeadInfo, form: OutputForm | undefined, findings: Finding[], prep: ResolveInput["prep"]): SignatureOutput {
   const name = head.name;
-  if (head.taskType === "regression") return { kind: "number", name, decimals: 4 };
+  if (head.taskType === "regression") return { kind: "number", name, decimals: 4, ...inverseFor(head.targetColumn, prep) };
   const labels = labelsFor(head.classNames, head.taskType === "binary" ? 1 : (form?.units ?? null), `labels-${name}`, `The "${name}" output`, findings);
   if (head.taskType === "binary" || form?.units === 1) return { kind: "binary", name, labels: [labels[0], labels[1]], threshold: DEFAULT_BINARY_THRESHOLD };
   return { kind: "classes", name, labels, form: formOf(form), topK: DEFAULT_TOP_K };
@@ -196,12 +262,14 @@ function resolveOutputs(input: ResolveInput, findings: Finding[]): SignatureOutp
         fix: "Train it again so the record and the model agree.",
       });
     }
-    return heads.map((head, i) => headOutput(head, forms[i], findings));
+    return heads.map((head, i) => headOutput(head, forms[i], findings, input.prep));
   }
 
   const form = forms[0];
   const kind = corrections?.modality?.output ?? artifact.modality.output;
-  const targetColumn = typeof metadata?.targetColumn === "string" && metadata.targetColumn.trim() ? metadata.targetColumn.trim() : undefined;
+  // The column the model predicts: what it recorded, or, when it recorded none and the preprocessing it was trained behind has exactly one target, that one.
+  const targets = input.prep?.lowered?.targets ?? [];
+  const targetColumn = typeof metadata?.targetColumn === "string" && metadata.targetColumn.trim() ? metadata.targetColumn.trim() : targets.length === 1 ? targets[0] : undefined;
   const name = targetColumn ?? "prediction";
   const recorded = corrections?.classNames ?? artifact.classNames ?? stringList(metadata?.classNames);
 
@@ -214,7 +282,7 @@ function resolveOutputs(input: ResolveInput, findings: Finding[]): SignatureOutp
         : [{ kind: "classes", name, labels, form: formOf(form), topK: DEFAULT_TOP_K }];
     }
     case "regression":
-      return [{ kind: "number", name, decimals: 4 }];
+      return [{ kind: "number", name, decimals: 4, ...inverseFor(targetColumn, input.prep) }];
     case "text":
       findings.push({
         id: "text-output-ids",

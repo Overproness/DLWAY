@@ -6,10 +6,11 @@ import { generateClassicalCode } from "@/components/studio/builder/classicalCode
 import type { BuilderNodeData } from "@/components/studio/builder/types";
 import type { DatasetMLSchema } from "@/lib/dataHub/schema/mlSchema";
 import { buildClassicalModelFile } from "../classical/file";
+import type { ClassicalModelFile } from "../classical/types";
 import { ClassicalPool } from "./classicalWorker";
 import { thinFit, type Fit } from "./data";
 import type { TrialContext, TrialOutcome } from "./study";
-import { scoreModelOn, type TuneMetric } from "./metrics";
+import { poolPredictions, predictionsOf, scoreModelOn, scorePredictions, type Predictions, type TuneMetric } from "./metrics";
 import { applyToConfig } from "./spaces";
 import type { TrialData } from "./data";
 import type { Params } from "./types";
@@ -36,7 +37,9 @@ export interface ClassicalTrialSetup {
 export const FIDELITY_SHARES = [1 / 9, 1 / 3];
 export const MIN_ROWS_AT_FIRST_RUNG = 20;
 
-export function fidelityRungs(data: { fits: readonly Pick<Fit, "trainRows">[] }): number[] {
+export function fidelityRungs(data: { fits: readonly Pick<Fit, "trainRows">[]; plan?: { kind: string } }): number[] {
+  // A leave-one-out fit is scored on one row (or one group), so a score on a thinned fit says nothing a pooled one would not.
+  if (data.plan?.kind === "leave-one-out") return [];
   const smallest = Math.min(...data.fits.map((f) => f.trainRows));
   return FIDELITY_SHARES.filter((share) => smallest * share >= MIN_ROWS_AT_FIRST_RUNG);
 }
@@ -46,8 +49,10 @@ export function nodesWithParams(nodes: readonly BuilderNodeData[], nodeId: strin
   return nodes.map((n) => (n.id === nodeId ? { ...n, config: applyToConfig(n.config, params) } : n));
 }
 
-/** The score of one fit: train on its train rows with the settings, score on its validation rows. */
-export async function scoreFit(setup: ClassicalTrialSetup, fitIndex: number, params: Params, signal?: AbortSignal, share = 1): Promise<number> {
+type Row = Record<string, unknown>;
+
+/** One fit: train on its train rows with the settings; the model, and the validation rows the script held apart (which the model has never seen). */
+async function trainFit(setup: ClassicalTrialSetup, fitIndex: number, params: Params, signal?: AbortSignal, share = 1): Promise<{ file: ClassicalModelFile; valRows: Row[] }> {
   const fit = thinFit(setup.data.fits[fitIndex], share, setup.target, setup.seed, !!setup.regression);
   const code = generateClassicalCode(nodesWithParams(setup.nodes, setup.nodeId, params), { name: setup.name ?? "search", headers: fit.headers, rows: [], records: fit.records as Record<string, string | number>[], mlSchema: setup.mlSchema, targetColumn: setup.target }, { seed: setup.seed });
   // When it cannot make a script the generator returns a one-line comment saying why.
@@ -59,9 +64,79 @@ export async function scoreFit(setup: ClassicalTrialSetup, fitIndex: number, par
   const valIndices = payload?.partitions?.val ?? [];
   const valRows = valIndices.map((i) => fit.records[i]).filter(Boolean);
   if (valRows.length === 0) throw new Error("The script held no rows apart to score on.");
-  const score = scoreModelOn(built.file, valRows, setup.metric);
+  return { file: built.file, valRows };
+}
+
+/** The score of one fit: train on its train rows with the settings, score on its validation rows. */
+export async function scoreFit(setup: ClassicalTrialSetup, fitIndex: number, params: Params, signal?: AbortSignal, share = 1): Promise<number> {
+  const { file, valRows } = await trainFit(setup, fitIndex, params, signal, share);
+  const score = scoreModelOn(file, valRows, setup.metric);
   if (score === null || !Number.isFinite(score)) throw new Error("The model could not be scored on the validation rows.");
   return score;
+}
+
+export interface FoldScore {
+  fold: number;
+  trainRows: number;
+  validationRows: number;
+  /** The metric on this fold's validation rows; for leave-one-out, the share right (a class) or the absolute error (a number) on the one row or group left out. */
+  score: number | null;
+}
+
+export interface CrossValidation {
+  /** One entry per fold; for leave-one-out, one per row or group. */
+  folds: FoldScore[];
+  leaveOneOut: boolean;
+  /** The mean and standard deviation of the fold scores (for k-fold). */
+  mean: number | null;
+  sd: number | null;
+  /** The metric over the predictions of every fold taken together: how a model of this kind does on rows it has not seen. For leave-one-out this is the score of the search. */
+  pooled: number | null;
+}
+
+/** What each unit left out scored: the share of its rows right, or its mean absolute error. */
+function perUnit(p: Predictions): number {
+  if (p.task === "classification") return p.predicted.filter((v, i) => v === p.actual[i]).length / p.predicted.length;
+  return p.values.reduce((s, v, i) => s + Math.abs(v - p.actual[i]), 0) / p.values.length;
+}
+
+/** Train on every fold and say how each did: a table of the score in each fold, and the score of all their predictions together. */
+export async function crossValidate(setup: ClassicalTrialSetup, params: Params, signal?: AbortSignal): Promise<CrossValidation> {
+  const leaveOneOut = setup.data.plan.kind === "leave-one-out";
+  const parts: Predictions[] = [];
+  const folds: FoldScore[] = [];
+  for (let f = 0; f < setup.data.fits.length; f++) {
+    const { file, valRows } = await trainFit(setup, f, params, signal);
+    const p = predictionsOf(file, valRows);
+    if (p) parts.push(p);
+    const score = !p ? null : leaveOneOut ? perUnit(p) : scorePredictions(p, setup.metric);
+    folds.push({ fold: f + 1, trainRows: setup.data.fits[f].trainRows, validationRows: setup.data.fits[f].valRows, score: score !== null && Number.isFinite(score) ? score : null });
+  }
+  const pooledPredictions = poolPredictions(parts);
+  const pooled = pooledPredictions ? scorePredictions(pooledPredictions, setup.metric) : null;
+  const scores = leaveOneOut ? [] : folds.map((f) => f.score).filter((v): v is number => v !== null);
+  const mean = scores.length > 0 ? scores.reduce((a, b) => a + b, 0) / scores.length : null;
+  const sd = scores.length > 1 && mean !== null ? Math.sqrt(scores.reduce((s, v) => s + (v - mean) ** 2, 0) / (scores.length - 1)) : null;
+  return { folds, leaveOneOut, mean, sd, pooled: pooled !== null && Number.isFinite(pooled) ? pooled : null };
+}
+
+/** The score of a trial over all its fits: the mean of the fits, or, for leave-one-out, the metric over every left-out row's prediction. */
+async function scoreAllFits(setup: ClassicalTrialSetup, params: Params, signal?: AbortSignal, share = 1): Promise<number> {
+  if (setup.data.plan.kind === "leave-one-out") {
+    const parts: Predictions[] = [];
+    for (let f = 0; f < setup.data.fits.length; f++) {
+      const { file, valRows } = await trainFit(setup, f, params, signal, share);
+      const p = predictionsOf(file, valRows);
+      if (p) parts.push(p);
+    }
+    const pooled = poolPredictions(parts);
+    const score = pooled ? scorePredictions(pooled, setup.metric) : null;
+    if (score === null || !Number.isFinite(score)) throw new Error("The left-out rows could not be scored.");
+    return score;
+  }
+  let total = 0;
+  for (let f = 0; f < setup.data.fits.length; f++) total += await scoreFit(setup, f, params, signal, share);
+  return total / setup.data.fits.length;
 }
 
 /** The best settings scored ONCE on the test rows, which no trial was scored on: train on the train rows with these settings, score on the test rows. Throws a message when it cannot. */
@@ -89,16 +164,12 @@ export async function evaluateClassicalTrialWithStops(setup: ClassicalTrialSetup
     const score = total / fits;
     if (context.report(step++, score)) return { value: score, pruned: true };
   }
-  let total = 0;
-  for (let f = 0; f < fits; f++) total += await scoreFit(setup, f, params, context.signal);
-  const value = total / fits;
+  const value = await scoreAllFits(setup, params, context.signal);
   context.report(step, value);
   return value;
 }
 
 /** The score of a trial: the mean over its fits, run one after another. */
 export async function evaluateClassicalTrial(setup: ClassicalTrialSetup, params: Params, signal?: AbortSignal): Promise<number> {
-  let total = 0;
-  for (let f = 0; f < setup.data.fits.length; f++) total += await scoreFit(setup, f, params, signal);
-  return total / setup.data.fits.length;
+  return scoreAllFits(setup, params, signal);
 }

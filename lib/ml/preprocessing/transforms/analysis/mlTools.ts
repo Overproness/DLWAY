@@ -16,8 +16,13 @@ import {
   nearestCentroid,
   silhouette,
   type Linkage,
+  type Merge,
   type Point,
 } from "../../../clustering";
+import { bestMatchingUnit, trainSom, uMatrix } from "../../../som";
+import { dendrogramLayout } from "../../../dendrogram";
+import { fitAutoencoder, fitOneClassSvm, oneClassScores, reconstructionErrors, type Autoencoder, type OneClassSvm } from "../../../oneClass";
+import { prefixSpan } from "../../../sequencePatterns";
 import { fitIsolationForest, fitMahalanobis, isolationScores, localOutlierFactor, mahalanobisDistances, type IsolationForest, type MahalanobisModel } from "../../../anomaly";
 import { associationRules } from "../../../associationRules";
 
@@ -99,7 +104,7 @@ function qualityNote(points: readonly Point[], labels: readonly number[]): strin
 
 // ---- Cluster rows -----------------------------------------------------------------------------------------------------------------------
 
-type Algorithm = "kmeans" | "hierarchical" | "dbscan" | "gmm";
+type Algorithm = "kmeans" | "hierarchical" | "dbscan" | "gmm" | "som";
 
 interface ClusterState {
   algorithm: Algorithm;
@@ -110,6 +115,10 @@ interface ClusterState {
   /** DBSCAN: the core points with their cluster, and eps. */
   core?: { points: number[][]; labels: number[]; eps: number };
   mixture?: { weights: number[]; means: number[][]; variances: number[][] };
+  /** Hierarchical: how the rows were joined (the merge table of the rows fitted). */
+  merges?: Merge[];
+  /** Self-organizing map: the grid of nodes (the weights are the centroids). */
+  grid?: { width: number; height: number; quantizationError: number; topographicError: number };
 }
 
 interface ClusterFit {
@@ -143,6 +152,7 @@ function fitClusters(df: DataFrame, params: Params): ClusterFit {
     distances = scaledPoints.map((p, i) => Math.sqrt(p.reduce((s, v, j) => s + (v - r.centroids[labels[i]][j]) ** 2, 0)));
   } else if (algorithm === "hierarchical") {
     const merges = hierarchical(scaledPoints, text(params.linkage, "ward") as Linkage);
+    state.merges = merges;
     labels = cutTree(merges, scaledPoints.length, k);
     const ids = [...new Set(labels)].sort((a, b) => a - b);
     state.centroids = ids.map((id) => {
@@ -160,6 +170,16 @@ function fitClusters(df: DataFrame, params: Params): ClusterFit {
     const r = gaussianMixture(scaledPoints, k, { seed });
     labels = r.labels;
     state.mixture = { weights: r.weights, means: r.means, variances: r.variances };
+  } else if (algorithm === "som") {
+    const width = Math.max(1, Math.trunc(numberOr(params.mapWidth, 4)));
+    const height = Math.max(1, Math.trunc(numberOr(params.mapHeight, 4)));
+    // A large table trains the map on a sample of its rows; every row is then placed on the map.
+    const training = scaledPoints.length > 5000 ? sampleOf(scaledPoints.length, 5000).map((i) => scaledPoints[i]) : scaledPoints;
+    const r = trainSom(training, { width, height, epochs: Math.trunc(numberOr(params.epochs, 40)), learningRate: numberOr(params.learningRate, 0.5), seed });
+    state.centroids = r.weights;
+    state.grid = { width, height, quantizationError: r.quantizationError, topographicError: r.topographicError };
+    labels = scaledPoints.map((p) => bestMatchingUnit(r, p));
+    distances = scaledPoints.map((p, i) => Math.sqrt(p.reduce((s, v, j) => s + (v - r.weights[labels[i]][j]) ** 2, 0)));
   } else throw new Error(`Unknown method "${algorithm}".`);
   return { state, labels, rows, scaledPoints, distances, inertia };
 }
@@ -182,12 +202,19 @@ function predictClusters(state: ClusterState, point: number[]): number {
   return -1;
 }
 
-function withClusterColumns(df: DataFrame, params: Params, rows: number[], labels: number[], distances: number[] | undefined): DataFrame {
+function withClusterColumns(df: DataFrame, params: Params, rows: number[], labels: number[], distances: number[] | undefined, grid?: ClusterState["grid"]): DataFrame {
   const labelName = text(params.labelColumn, "cluster") || "cluster";
   const out: (number | null)[] = new Array(df.rowCount).fill(null);
   rows.forEach((r, i) => (out[r] = labels[i]));
-  const columns: Column[] = df.columns.filter((c) => c.name !== labelName);
+  let columns: Column[] = df.columns.filter((c) => c.name !== labelName);
   columns.push({ name: labelName, type: "int64" as ColumnType, values: out });
+  if (grid) {
+    // Where on the map each row sits.
+    const gx = `${labelName}_x`;
+    const gy = `${labelName}_y`;
+    columns = columns.filter((c) => c.name !== gx && c.name !== gy);
+    columns.push({ name: gx, type: "int64" as ColumnType, values: out.map((l) => (l === null ? null : l % grid.width)) }, { name: gy, type: "int64" as ColumnType, values: out.map((l) => (l === null ? null : Math.floor(l / grid.width))) });
+  }
   if (distances && params.addDistance !== false) {
     const d: (number | null)[] = new Array(df.rowCount).fill(null);
     rows.forEach((r, i) => (d[r] = distances[i]));
@@ -195,6 +222,55 @@ function withClusterColumns(df: DataFrame, params: Params, rows: number[], label
     return { ...df, columns: [...columns.filter((c) => c.name !== dName), { name: dName, type: "float64" as ColumnType, values: d }] };
   }
   return { ...df, columns };
+}
+
+const tableOf = (cols: { name: string; type: ColumnType; values: CellValue[] }[]): DataFrame => ({ rowCount: cols[0]?.values.length ?? 0, columns: cols });
+
+/** What a clustering says about itself, as a table: the merges of a hierarchical one, the strokes of its dendrogram, the leaf order, or the nodes of a map. */
+function clusterReport(state: ClusterState, output: string, rows: number[], labels: number[]): DataFrame {
+  if (output === "nodes") {
+    if (!state.grid) throw new Error("Only a self-organizing map has nodes.");
+    const { width, height } = state.grid;
+    const weights = state.centroids as number[][];
+    const counts = new Array<number>(weights.length).fill(0);
+    labels.forEach((l) => (counts[l] = (counts[l] ?? 0) + 1));
+    const u = uMatrix({ width, height, weights });
+    const own = state.columns.map((name, j) => ({ name, type: "float64" as ColumnType, values: weights.map((w) => w[j] * state.scaling.stds[j] + state.scaling.means[j]) }));
+    return tableOf([
+      { name: "node", type: "int64", values: weights.map((_, i) => i) },
+      { name: "x", type: "int64", values: weights.map((_, i) => i % width) },
+      { name: "y", type: "int64", values: weights.map((_, i) => Math.floor(i / width)) },
+      { name: "rows", type: "int64", values: counts },
+      { name: "u_matrix", type: "float64", values: u },
+      ...own,
+    ]);
+  }
+  if (!state.merges) throw new Error("Only a hierarchical clustering has merges: pick Hierarchical as the method.");
+  const n = labels.length;
+  if (output === "merges") {
+    return tableOf([
+      { name: "step", type: "int64", values: state.merges.map((_, i) => i + 1) },
+      { name: "cluster_a", type: "int64", values: state.merges.map((m) => m.a) },
+      { name: "cluster_b", type: "int64", values: state.merges.map((m) => m.b) },
+      { name: "distance", type: "float64", values: state.merges.map((m) => m.distance) },
+      { name: "size", type: "int64", values: state.merges.map((m) => m.size) },
+    ]);
+  }
+  const layout = dendrogramLayout(state.merges, n);
+  if (output === "leaf-order") {
+    return tableOf([
+      { name: "row", type: "int64", values: layout.order.map((leaf) => rows[leaf] + 1) },
+      { name: "position", type: "int64", values: layout.order.map((_, i) => i) },
+      { name: "cluster", type: "int64", values: layout.order.map((leaf) => labels[leaf]) },
+    ]);
+  }
+  return tableOf([
+    { name: "merge", type: "int64", values: layout.segments.map((s) => s.merge + 1) },
+    { name: "x1", type: "float64", values: layout.segments.map((s) => s.x1) },
+    { name: "y1", type: "float64", values: layout.segments.map((s) => s.y1) },
+    { name: "x2", type: "float64", values: layout.segments.map((s) => s.x2) },
+    { name: "y2", type: "float64", values: layout.segments.map((s) => s.y2) },
+  ]);
 }
 
 const clusterRows: Transform<Params, ClusterState> = {
@@ -211,10 +287,11 @@ const clusterRows: Transform<Params, ClusterState> = {
       algorithm: {
         type: "select",
         label: "Method",
-        enum: ["kmeans", "hierarchical", "dbscan", "gmm"],
+        enum: ["kmeans", "hierarchical", "dbscan", "gmm", "som"],
         default: "kmeans",
         options: [
           { value: "kmeans", label: "k-means", hint: "A fixed number of round groups around centres" },
+          { value: "som", label: "Self-organizing map", hint: "A grid of nodes laid over the data; rows that are alike land on nodes that are close on the grid" },
           { value: "hierarchical", label: "Hierarchical", hint: "Joins the closest rows step by step; cut at a number of clusters" },
           { value: "dbscan", label: "DBSCAN", hint: "Groups of dense rows; rows in no dense group are noise (−1)" },
           { value: "gmm", label: "Gaussian mixture", hint: "Overlapping groups, each a bell shape" },
@@ -225,8 +302,20 @@ const clusterRows: Transform<Params, ClusterState> = {
       linkage: { type: "select", label: "Join by", enum: ["ward", "average", "complete", "single"], default: "ward", options: [{ value: "ward", label: "Ward (smallest increase in spread)" }, { value: "average", label: "Average distance" }, { value: "complete", label: "Largest distance" }, { value: "single", label: "Smallest distance" }], visibleWhen: { field: "algorithm", in: ["hierarchical"] } },
       eps: { type: "number", label: "Neighbourhood radius (in standard deviations when the columns are standardized)", minimum: 0, default: 0.5, visibleWhen: { field: "algorithm", in: ["dbscan"] } },
       minPoints: { type: "number", label: "Rows a dense group needs near a row", minimum: 1, default: 5, visibleWhen: { field: "algorithm", in: ["dbscan"] } },
+      mapWidth: { type: "number", label: "Map width (nodes)", minimum: 1, maximum: 30, default: 4, visibleWhen: { field: "algorithm", in: ["som"] } },
+      mapHeight: { type: "number", label: "Map height (nodes)", minimum: 1, maximum: 30, default: 4, visibleWhen: { field: "algorithm", in: ["som"] } },
+      epochs: { type: "number", label: "Passes over the rows", minimum: 1, maximum: 500, default: 40, visibleWhen: { field: "algorithm", in: ["som"] }, advanced: true },
+      learningRate: { type: "number", label: "Starting learning rate", minimum: 0.01, maximum: 1, default: 0.5, visibleWhen: { field: "algorithm", in: ["som"] }, advanced: true },
       standardize: { type: "boolean", label: "Standardize the columns first (so a large column does not decide everything)", default: true },
-      seed: { type: "number", label: "Seed", default: 42, visibleWhen: { field: "algorithm", in: ["kmeans", "gmm"] } },
+      seed: { type: "number", label: "Seed", default: 42, visibleWhen: { field: "algorithm", in: ["kmeans", "gmm", "som"] } },
+      output: {
+        type: "select",
+        label: "Result",
+        enum: ["rows", "merges", "dendrogram", "leaf-order", "nodes"],
+        default: "rows",
+        options: [{ value: "rows", label: "The table with each row's cluster" }, { value: "merges", label: "The merge table (hierarchical)", hint: "Which two clusters joined at each step, at what distance (SciPy's linkage matrix)" }, { value: "dendrogram", label: "The dendrogram's strokes (hierarchical)", hint: "Line segments to draw the tree: chart x1, y1 to x2, y2" }, { value: "leaf-order", label: "The leaf order (hierarchical)", hint: "The rows from left to right along the bottom of the dendrogram" }, { value: "nodes", label: "The nodes of the map (self-organizing map)", hint: "Each node's place, rows and u-matrix distance" }],
+        advanced: true,
+      },
       labelColumn: { type: "string", label: "Name of the cluster column", default: "cluster", allowNewColumn: true },
       addDistance: { type: "boolean", label: "Add the distance from the cluster centre (k-means)", default: true, visibleWhen: { field: "algorithm", in: ["kmeans"] } },
     },
@@ -238,8 +327,9 @@ const clusterRows: Transform<Params, ClusterState> = {
     if (columns.some((c) => !c)) throw new Error(`There is no column "${state.columns[columns.findIndex((c) => !c)]}".`);
     const { rows, points } = matrixOf(df, columns as Column[]);
     const labels = points.map((p) => predictClusters(state, scaled(p, state.scaling)));
-    const distances = state.centroids && state.algorithm === "kmeans" ? points.map((p, i) => Math.sqrt(scaled(p, state.scaling).reduce((s, v, j) => s + (v - (state.centroids as number[][])[labels[i]][j]) ** 2, 0))) : undefined;
-    return { df: withClusterColumns(df, params, rows, labels, distances), diagnostics: [`${state.algorithm}: ${new Set(labels.filter((l) => l >= 0)).size} clusters${labels.includes(-1) ? `, ${labels.filter((l) => l < 0).length} noise rows` : ""}`] };
+    const distances = state.centroids && (state.algorithm === "kmeans" || state.algorithm === "som") ? points.map((p, i) => Math.sqrt(scaled(p, state.scaling).reduce((s, v, j) => s + (v - (state.centroids as number[][])[labels[i]][j]) ** 2, 0))) : undefined;
+    if (text(params.output, "rows") !== "rows") return { df: clusterReport(state, text(params.output), rows, labels), diagnostics: [`${state.algorithm}: ${text(params.output)}`] };
+    return { df: withClusterColumns(df, params, rows, labels, distances, state.grid), diagnostics: [`${state.algorithm}: ${new Set(labels.filter((l) => l >= 0)).size} clusters${labels.includes(-1) ? `, ${labels.filter((l) => l < 0).length} noise rows` : ""}`] };
   },
   fitTransform(df, params) {
     const fit = fitClusters(df, params);
@@ -253,7 +343,9 @@ const clusterRows: Transform<Params, ClusterState> = {
     const note = qualityNote(fit.scaledPoints, fit.labels);
     if (note) diagnostics.push(note);
     if (fit.inertia !== undefined) diagnostics.push(`within-cluster sum of squares ${fit.inertia.toFixed(3)}`);
-    return { result: { df: withClusterColumns(df, params, fit.rows, fit.labels, fit.distances), diagnostics }, state: fit.state };
+    if (fit.state.grid) diagnostics.push(`quantization error ${fit.state.grid.quantizationError.toFixed(3)}, topographic error ${(fit.state.grid.topographicError * 100).toFixed(1)}%`);
+    if (text(params.output, "rows") !== "rows") return { result: { df: clusterReport(fit.state, text(params.output), fit.rows, fit.labels), diagnostics }, state: fit.state };
+    return { result: { df: withClusterColumns(df, params, fit.rows, fit.labels, fit.distances, fit.state.grid), diagnostics }, state: fit.state };
   },
   describeFit: (state) => `${state.algorithm} on ${state.columns.join(", ")}`,
 };
@@ -349,6 +441,8 @@ interface AnomalyState {
   cut: number;
   forest?: IsolationForest;
   mahalanobis?: MahalanobisModel;
+  svm?: OneClassSvm;
+  autoencoder?: Autoencoder;
   /** LOF: the training rows and what is worked out from them, to score rows that were not in the fit. */
   lof?: { points: number[][]; k: number; kDistance: number[]; lrd: number[] };
 }
@@ -404,9 +498,19 @@ function fitAnomalies(df: DataFrame, params: Params): { state: AnomalyState; row
   } else if (method === "mahalanobis") {
     state.mahalanobis = fitMahalanobis(x);
     scores = mahalanobisDistances(state.mahalanobis, x);
+  } else if (method === "one-class-svm") {
+    // The share to flag is ν, the most rows the boundary may leave outside; a large table fits a sample (the kernel matrix is rows × rows).
+    const capped = x.length > 1500 ? sampleOf(x.length, 1500).map((i) => x[i]) : x;
+    state.svm = fitOneClassSvm(capped, { nu: Math.max(0.01, contamination), gamma: params.gamma === undefined || params.gamma === "" ? undefined : numberOr(params.gamma, 0) });
+    scores = oneClassScores(state.svm, x);
+  } else if (method === "autoencoder") {
+    const capped = x.length > 5000 ? sampleOf(x.length, 5000).map((i) => x[i]) : x;
+    state.autoencoder = fitAutoencoder(capped, { hidden: params.hidden === undefined || params.hidden === "" ? undefined : Math.trunc(numberOr(params.hidden, 2)), epochs: Math.trunc(numberOr(params.epochs, 300)), seed: numberOr(params.seed, 42) });
+    scores = reconstructionErrors(state.autoencoder, x);
   } else throw new Error(`Unknown method "${method}".`);
   scores = scores!;
-  state.cut = params.threshold !== undefined && params.threshold !== null && params.threshold !== "" ? numberOr(params.threshold, Infinity) : quantile(scores, 1 - contamination);
+  // A one-class SVM has its own boundary (a score above 0 is outside it); the others flag the most unusual share.
+  state.cut = params.threshold !== undefined && params.threshold !== null && params.threshold !== "" ? numberOr(params.threshold, Infinity) : state.svm ? 0 : quantile(scores, 1 - contamination);
   return { state, rows, scores };
 }
 
@@ -428,7 +532,7 @@ const detectAnomalies: Transform<Params, AnomalyState> = {
   name: "Detect Anomalies",
   category: "featureEngineering",
   priority: 8,
-  description: "Find rows that are unusual across several columns at once: isolation forest, local outlier factor or Mahalanobis distance. Adds a score (higher = more unusual) and a flag for the most unusual share of rows.",
+  description: "Find rows that are unusual across several columns at once: isolation forest, local outlier factor, Mahalanobis distance, a one-class SVM or an autoencoder. Adds a score (higher = more unusual) and a flag for the most unusual share of rows.",
   workerRequired: false,
   trainingOnly: false,
   fitsOnTrainRows: true,
@@ -437,12 +541,14 @@ const detectAnomalies: Transform<Params, AnomalyState> = {
       method: {
         type: "select",
         label: "Method",
-        enum: ["isolation-forest", "lof", "mahalanobis"],
+        enum: ["isolation-forest", "lof", "mahalanobis", "one-class-svm", "autoencoder"],
         default: "isolation-forest",
         options: [
           { value: "isolation-forest", label: "Isolation forest", hint: "How quickly random cuts set a row apart (0 to 1, near 1 is odd)" },
           { value: "lof", label: "Local outlier factor", hint: "How much less dense a row's surroundings are than its neighbours' (about 1 is normal)" },
           { value: "mahalanobis", label: "Mahalanobis distance", hint: "Distance from the centre, allowing for how the columns move together" },
+          { value: "one-class-svm", label: "One-class SVM", hint: "Learns a boundary around normal rows (RBF kernel); how far outside it a row is is its score" },
+          { value: "autoencoder", label: "Autoencoder", hint: "A small network taught to rebuild rows through a narrow middle; the rows it rebuilds worst are the odd ones" },
         ],
       },
       columns: { type: "multiselect", label: "Columns (empty = all number columns)", default: [], columnRole: "input", acceptedColumnTypes: ["float64", "int64"] },
@@ -451,7 +557,10 @@ const detectAnomalies: Transform<Params, AnomalyState> = {
       neighbours: { type: "number", label: "Neighbours", minimum: 1, default: 20, visibleWhen: { field: "method", in: ["lof"] } },
       trees: { type: "number", label: "Trees", minimum: 10, default: 100, visibleWhen: { field: "method", in: ["isolation-forest"] } },
       standardize: { type: "boolean", label: "Standardize the columns first", default: true },
-      seed: { type: "number", label: "Seed", default: 42, visibleWhen: { field: "method", in: ["isolation-forest"] } },
+      seed: { type: "number", label: "Seed", default: 42, visibleWhen: { field: "method", in: ["isolation-forest", "autoencoder"] } },
+      gamma: { type: "number", label: "Kernel width γ (empty: 1 / (columns × variance))", minimum: 0, visibleWhen: { field: "method", in: ["one-class-svm"] }, advanced: true },
+      hidden: { type: "number", label: "Nodes in the middle layer (empty: half the columns)", minimum: 1, visibleWhen: { field: "method", in: ["autoencoder"] }, advanced: true },
+      epochs: { type: "number", label: "Training passes", minimum: 10, maximum: 5000, default: 300, visibleWhen: { field: "method", in: ["autoencoder"] }, advanced: true },
       scoreColumn: { type: "string", label: "Name of the score column", default: "anomaly_score", allowNewColumn: true },
     },
   },
@@ -461,7 +570,7 @@ const detectAnomalies: Transform<Params, AnomalyState> = {
     if (columns.some((c) => !c)) throw new Error(`There is no column "${state.columns[columns.findIndex((c) => !c)]}".`);
     const { rows, points } = matrixOf(df, columns as Column[]);
     const x = points.map((p) => scaled(p, state.scaling));
-    const scores = state.forest ? isolationScores(state.forest, x) : state.mahalanobis ? mahalanobisDistances(state.mahalanobis, x) : state.lof ? lofNovelty(state.lof, x) : [];
+    const scores = state.forest ? isolationScores(state.forest, x) : state.mahalanobis ? mahalanobisDistances(state.mahalanobis, x) : state.lof ? lofNovelty(state.lof, x) : state.svm ? oneClassScores(state.svm, x) : state.autoencoder ? reconstructionErrors(state.autoencoder, x) : [];
     const flagged = scores.filter((s) => s > state.cut).length;
     return { df: anomalyColumns(df, params, rows, scores, state.cut), diagnostics: [`${state.method}: ${flagged} of ${scores.length} rows above ${state.cut.toFixed(3)}`] };
   },
@@ -478,11 +587,19 @@ const detectAnomalies: Transform<Params, AnomalyState> = {
 stateless({
   id: "association-rules",
   name: "Association Rules (Market Basket)",
-  description: "Which items are bought together: rules like \"A and B → C\" with support, confidence, lift, leverage and conviction, the highest lift first. Replaces the table with the rules (or the frequent item sets).",
+  description: "Which items are bought together: rules like \"A and B → C\" with support, confidence, lift, leverage and conviction, the highest lift first. Or, for event logs, which sequences of events many cases share (\"home → search → cart\"). Replaces the table with the rules, the frequent item sets or the patterns.",
   paramsSchema: {
     properties: {
-      transactionColumn: { type: "columns", label: "Basket (e.g. order id)", columnRole: "input", minColumns: 1, maxColumns: 1 },
-      itemColumn: { type: "columns", label: "Item (one row per item in a basket)", columnRole: "input", minColumns: 1, maxColumns: 1 },
+      mode: {
+        type: "select",
+        label: "Look for",
+        enum: ["baskets", "sequences"],
+        default: "baskets",
+        options: [{ value: "baskets", label: "Items bought together", hint: "Baskets are unordered sets; rules with lift" }, { value: "sequences", label: "Sequences of events", hint: "Events in order within a case, with gaps allowed (PrefixSpan)" }],
+      },
+      transactionColumn: { type: "columns", label: "Basket (e.g. order id) or case", columnRole: "input", minColumns: 1, maxColumns: 1 },
+      itemColumn: { type: "columns", label: "Item (one row per item in a basket) or event", columnRole: "input", minColumns: 1, maxColumns: 1 },
+      orderColumn: { type: "columns", label: "Order of the events within a case (empty: the row order)", columnRole: "input", minColumns: 0, maxColumns: 1, visibleWhen: { field: "mode", in: ["sequences"] } },
       minSupport: { type: "number", label: "Smallest support (share of baskets)", minimum: 0, maximum: 1, default: 0.01 },
       minConfidence: { type: "number", label: "Smallest confidence", minimum: 0, maximum: 1, default: 0 },
       minLift: { type: "number", label: "Smallest lift", minimum: 0, default: 0 },
@@ -496,6 +613,35 @@ stateless({
     const basket = df.columns.find((c) => c.name === names(p.transactionColumn)[0]);
     const item = df.columns.find((c) => c.name === names(p.itemColumn)[0]);
     if (!basket || !item) throw new Error("There is no such column.");
+    if (text(p.mode, "baskets") === "sequences") {
+      const orderName = names(p.orderColumn)[0];
+      const order = orderName ? df.columns.find((c) => c.name === orderName) : undefined;
+      if (orderName && !order) throw new Error(`There is no column "${orderName}".`);
+      const cases = new Map<string, { at: number; key: number | string; event: string }[]>();
+      for (let i = 0; i < df.rowCount; i++) {
+        const c = basket.values[i];
+        const e = item.values[i];
+        if (c === null || c === undefined || e === null || e === undefined || e === "") continue;
+        const o = order ? order.values[i] : i;
+        const list = cases.get(String(c)) ?? [];
+        list.push({ at: i, key: o === null || o === undefined ? Number.POSITIVE_INFINITY : (o as number | string), event: String(e) });
+        cases.set(String(c), list);
+      }
+      const sequences = [...cases.values()].map((events) => events.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : a.at - b.at)).map((e) => e.event));
+      const patterns = prefixSpan(sequences, { minSupport: numberOr(p.minSupport, 0.01), maxLength: Math.trunc(numberOr(p.maxLength, 4)), limit: 1000 });
+      return {
+        df: {
+          rowCount: patterns.length,
+          columns: [
+            { name: "pattern", type: "string" as ColumnType, values: patterns.map((q) => q.pattern.join(" → ")) },
+            { name: "length", type: "int64" as ColumnType, values: patterns.map((q) => q.pattern.length) },
+            { name: "cases", type: "int64" as ColumnType, values: patterns.map((q) => q.count) },
+            { name: "support", type: "float64" as ColumnType, values: patterns.map((q) => q.support) },
+          ],
+        },
+        diagnostics: [`${sequences.length.toLocaleString()} cases, ${patterns.length.toLocaleString()} sequential patterns`],
+      };
+    }
     const baskets = new Map<string, string[]>();
     for (let i = 0; i < df.rowCount; i++) {
       const b = basket.values[i];

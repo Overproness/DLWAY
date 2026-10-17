@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { canonicalFunctionName, engineFunctionNames, parseExpression, type ExprNode } from "../../lib/formula/engine";
+import { ENGINE_ONLY_ACROSS, canonicalFunctionName, engineFunctionNames, parseExpression, type ExprNode } from "../../lib/formula/engine";
 import { formulaToSql, type SqlColumn } from "../../lib/formula/sql";
 import { formulaToPandas } from "../../lib/formula/pandas";
 import { evaluateFormulaColumn } from "../../lib/ml/preprocessing/expressionEngine";
@@ -9,6 +9,10 @@ import { COLUMN_FUNCTIONS } from "../../lib/formula/library/columns";
 import { DISTRIBUTION_FUNCTIONS } from "../../lib/formula/library/distributions";
 import { FINANCIAL_FUNCTIONS } from "../../lib/formula/library/financial";
 import { MATH_FUNCTIONS } from "../../lib/formula/library/math";
+import { ENGINEERING_FUNCTIONS } from "../../lib/formula/library/engineering";
+import { BOND_FUNCTIONS } from "../../lib/formula/library/bonds";
+import { SPATIAL_FUNCTIONS } from "../../lib/formula/library/spatial";
+import { MISC_FUNCTIONS } from "../../lib/formula/library/misc";
 import { TEXT_EXTRA_FUNCTIONS } from "../../lib/formula/library/text";
 import { EXTRA_DATE_FUNCTIONS } from "../../lib/formula/textDate";
 
@@ -35,6 +39,7 @@ const DATE_FUNCTIONS = ["TODAY", "NOW", "DATE", "DATEVALUE", "YEAR", "QUARTER", 
 const NO_SQL_TWIN: Record<string, { why: string; says: RegExp }> = {
   ...Object.fromEntries(DATE_FUNCTIONS.map((name) => [name, { why: DATES, says: new RegExp(`function ${name}`) }])),
   MODE: { why: "the smaller value wins a tie, and no database function breaks a tie that way", says: /MODE/ },
+  PREVIOUS_VALUE: { why: "a result that builds on the result before it is a recurrence, which a database works out with a recursive query rather than a function of a column", says: /PREVIOUS_VALUE/ },
   TEXT: { why: "JavaScript rounds an exact tie of a number format up and the database to even; dates in it are read by the engine's own rules", says: /TEXT/ },
   BIN: { why: "its labels are written with JavaScript's number formatting (the Bin tool in Transform has its own SQL)", says: /BIN/ },
   REGEXMATCH: { why: "the database reads a regular expression with RE2, JavaScript with its own rules (lookahead, backreferences, what . and \\s match)", says: /regular expression/ },
@@ -46,6 +51,11 @@ const NO_SQL_TWIN: Record<string, { why: string; says: RegExp }> = {
  *  and the translations decline them with a reason instead of guessing. Each can come off this list as a twin is written; a function of it that already has one is fine. */
 const LIBRARY = new Set<string>([
   ...Object.keys(MATH_FUNCTIONS),
+  ...Object.keys(ENGINEERING_FUNCTIONS),
+  ...Object.keys(BOND_FUNCTIONS),
+  ...Object.keys(SPATIAL_FUNCTIONS),
+  ...ENGINE_ONLY_ACROSS,
+  ...Object.keys(MISC_FUNCTIONS),
   ...Object.keys(TEXT_EXTRA_FUNCTIONS),
   ...Object.keys(EXTRA_DATE_FUNCTIONS),
   ...Object.keys(FINANCIAL_FUNCTIONS),

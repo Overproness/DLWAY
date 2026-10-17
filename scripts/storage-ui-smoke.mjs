@@ -142,9 +142,10 @@ await smoke.run(async () => {
   await page.getByRole('button', { name: 'Deployment', exact: true }).waitFor({ timeout: 60000 });
   await smoke.settle(900, 600);
   await page.getByRole('button', { name: 'Deployment', exact: true }).click();
-  await page.getByRole('tab', { name: /Pipeline packages/ }).click();
-  await page.getByText('weekly, package', { exact: true }).first().waitFor({ timeout: 30000 });
-  await page.getByRole('button', { name: 'manage storage', exact: true }).click();
+  await smoke.settle(900, 600); // the sidebar widens over the screen's own list while the pointer is on it
+  await page.getByRole('button', { name: /^weekly, package\b/ }).click();
+  await page.getByRole('heading', { name: 'weekly, package' }).waitFor({ timeout: 30000 });
+  await page.getByRole('button', { name: /Manage storage/ }).click();
   await page.getByRole('tab', { name: 'Storage', exact: true }).waitFor({ timeout: 30000 });
   await page.getByText(/^Show \d+ small items? under/).click(); // this one has no files stored, so it is under 1 KB, which the list folds away
   const packageRow = itemRow('weekly, package');

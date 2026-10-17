@@ -47,6 +47,8 @@ import { smartNarrative } from "./smart-narrative";
 import { wordCloud } from "./word-cloud";
 import { networkDiagram } from "./network-diagram";
 import { choropleth } from "./choropleth";
+import { extraGenerators } from "./extra";
+import { withOverlays } from "./overlays";
 
 // ── charts with no feasible client-side implementation yet ───────────────────
 // (true geographic renders need bundled boundary/topology data; see _stubs.ts)
@@ -111,8 +113,16 @@ const generatorMap: Record<string, ChartGenerator> = {
   "smart-narrative": smartNarrative,
   "word-cloud": wordCloud,
   "network-diagram": networkDiagram,
+
+  ...extraGenerators,
 };
 
+const wrapped = new Map<string, ChartGenerator>();
+
 export function getGenerator(key: string): ChartGenerator | undefined {
-  return generatorMap[key];
+  const base = generatorMap[key];
+  if (!base) return undefined;
+  let generator = wrapped.get(key);
+  if (!generator) wrapped.set(key, (generator = withOverlays(key, base)));
+  return generator;
 }

@@ -242,6 +242,9 @@ export function TuneClassicalForm({ config, update }: { config: TuneClassicalAda
           <option value="tpe">Bayesian (learns where good settings lie)</option>
           <option value="random">Random</option>
           <option value="grid">Grid (every combination of a few values)</option>
+          <option value="hill-climb">Hill climbing (small changes to the best so far)</option>
+          <option value="annealing">Simulated annealing</option>
+          <option value="genetic">Genetic (breeds good settings)</option>
         </select>
       </div>
       <div className="grid grid-cols-2 gap-2">
@@ -260,6 +263,7 @@ export function TuneClassicalForm({ config, update }: { config: TuneClassicalAda
           <option value="validation">The validation rows</option>
           <option value="3">3-fold cross-validation</option>
           <option value="5">5-fold cross-validation</option>
+          <option value="loo">Leave-one-out cross-validation (up to 300 rows)</option>
         </select>
       </div>
       <div className="space-y-1">

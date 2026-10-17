@@ -37,7 +37,10 @@ export function buildValueFormatSnippet(spec: ColumnFormatSpec): string {
   function group(int) { var out = ""; for (var i = 0; i < int.length; i++) { if (i > 0 && (int.length - i) % 3 === 0) out += ","; out += int.charAt(i); } return out; }
   function digits(n, d, thousands) {
     var fixed = Math.abs(n).toFixed(d), parts = fixed.split(".");
-    return { neg: n < 0 && /[1-9]/.test(fixed), text: (thousands ? group(parts[0]) : parts[0]) + (parts[1] ? "." + parts[1] : "") };
+    var text = (thousands ? group(parts[0]) : parts[0]) + (parts[1] ? "." + parts[1] : "");
+    // a locale writes the separators the way the viewer's own browser does
+    if (S.locale) { try { text = new Intl.NumberFormat(S.locale === "auto" ? undefined : S.locale, { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: thousands }).format(Math.abs(n)); } catch (e) { /* keep the plain form */ } }
+    return { neg: n < 0 && /[1-9]/.test(fixed), text: text };
   }
   function scale(n, u) {
     var pick = u === "auto" ? (Math.abs(n) >= 1e9 ? "B" : Math.abs(n) >= 1e6 ? "M" : Math.abs(n) >= 1e3 ? "K" : "none") : (u || "none");

@@ -22,7 +22,7 @@
 
 import { quoteIdent, quoteLiteral } from "../dataHub/engine/sql";
 import { FALSE_WORDS, TRUE_WORDS, parseBooleanLike } from "../ml/preprocessing/booleanWords";
-import { ACROSS_ARITY, canBeOver, canonicalFunctionName, parseExpression, type ExprNode } from "./engine";
+import { ACROSS_ARITY, ENGINE_ONLY_ACROSS, canBeOver, canonicalFunctionName, parseExpression, type ExprNode } from "./engine";
 import { isBlank, toBoolean, toNumber } from "./values";
 
 /** What a column holds, as far as a formula cares. `integer` is a column of whole numbers small enough that writing one as text is the same in SQL and in JavaScript. */
@@ -256,6 +256,25 @@ function joined(a: T, b: T): Str {
 
 type Compare = "=" | "<" | "<=" | ">" | ">=";
 
+/** Numbers that differ only in the last bits of a double are equal (see numbersEqual in engine.ts): eight units of the last place, relative to the larger. */
+const NEAR_SQL = "1.7763568394002505e-15";
+const nearSql = (x: string, y: string): string => `COALESCE(ABS((${x}) - (${y})) <= ${NEAR_SQL} * GREATEST(ABS(${x}), ABS(${y})), false)`;
+/** x op y for two numbers, with the tolerance: equal when near, and an ordering is false for two numbers that are near. */
+function numCompare(x: string, op: Compare, y: string): string {
+  switch (op) {
+    case "=":
+      return `((${x}) = (${y}) OR ${nearSql(x, y)})`;
+    case "<":
+      return `((${x}) < (${y}) AND NOT ${nearSql(x, y)})`;
+    case ">":
+      return `((${x}) > (${y}) AND NOT ${nearSql(x, y)})`;
+    case "<=":
+      return `((${x}) <= (${y}) OR ${nearSql(x, y)})`;
+    default:
+      return `((${x}) >= (${y}) OR ${nearSql(x, y)})`;
+  }
+}
+
 /** The text of a value as String() writes it, or null when SQL could not write the same text. */
 function compareText(t: T): string | null {
   if (t.k === "str") return t.lit !== undefined ? quoteLiteral(t.lit) : t.sql;
@@ -280,7 +299,7 @@ function dynamicCompare(a: T, b: T, op: Compare): string {
   }
   const [ba, bb] = [blank(a), blank(b)];
   const [na, nb] = [plain(a), plain(b)];
-  return `(CASE WHEN ${ba} OR ${bb} THEN ${op === "=" ? `(${ba} AND ${bb})` : "false"} WHEN ${na} IS NOT NULL AND ${nb} IS NOT NULL THEN ${na} ${op} ${nb} ELSE ${textBranch} END)`;
+  return `(CASE WHEN ${ba} OR ${bb} THEN ${op === "=" ? `(${ba} AND ${bb})` : "false"} WHEN ${na} IS NOT NULL AND ${nb} IS NOT NULL THEN ${numCompare(na, op, nb)} ELSE ${textBranch} END)`;
 }
 
 const isBoolish = (t: T): boolean => t.k === "bool" || t.k === "bcell";
@@ -309,12 +328,12 @@ function equalsSql(a: T, b: T): string {
   }
 
   // Both are numbers or text. The common shapes get short SQL; everything else uses the full rule.
-  if (a.k === "num" && b.k === "num") return `(${a.sql} IS NOT DISTINCT FROM ${b.sql})`;
+  if (a.k === "num" && b.k === "num") return `(${a.sql} IS NOT DISTINCT FROM ${b.sql} OR ${nearSql(a.sql, b.sql)})`;
   const [left, right] = a.k === "str" && a.lit !== undefined ? [b, a] : [a, b];
   if (right.k === "str" && right.lit !== undefined) {
     if (isBlank(right.lit)) return blank(left);
     const n = toNumber(right.lit);
-    if (n !== null) return `COALESCE(${plain(left)} = ${dbl(n)}, false)`;
+    if (n !== null) return `COALESCE(${numCompare(plain(left), "=", dbl(n))}, false)`;
     if (left.k === "str") return `COALESCE(${left.sql} = ${quoteLiteral(right.lit)}, false)`;
     if (left.k === "num" && left.lit === undefined) return "false";
   }
@@ -325,7 +344,7 @@ function equalsSql(a: T, b: T): string {
 function orderSql(a: T, b: T, op: Exclude<Compare, "=">): string {
   if (isBoolish(a) || isBoolish(b)) refuse("an ordering comparison of a true/false value");
   if (a.k === "nil" || b.k === "nil") return "false";
-  if (a.k === "num" && b.k === "num") return `COALESCE(${a.sql} ${op} ${b.sql}, false)`;
+  if (a.k === "num" && b.k === "num") return `COALESCE(${numCompare(a.sql, op, b.sql)}, false)`;
   return dynamicCompare(a, b, op);
 }
 
@@ -467,6 +486,8 @@ class Translator {
         );
       case "call":
         return this.call(node);
+      case "lod":
+        return refuse("a level of detail ({FIXED …}, {INCLUDE …}, {EXCLUDE …}), which depends on the chart it is drawn in");
       case "over": {
         if (this.partition !== null) return refuse("OVER inside OVER");
         if (!canBeOver(node.call.name)) return refuse(`OVER after ${node.call.name}`);
@@ -936,6 +957,7 @@ class Translator {
     if (this.insideAggregate) return refuse("a row function inside a summary's condition");
     if (this.inCalculate) return refuse("a row function inside CALCULATE");
     const [min, max] = ACROSS_ARITY[name];
+    if (ENGINE_ONLY_ACROSS.has(name)) return refuse(`the function ${name}`);
     if (node.args.length < min || node.args.length > max) return refuse(`${name} with ${node.args.length} values`);
     const order = this.order();
     if (name === "ROWNUMBER") return { k: "num", sql: this.partition && this.partition.length > 0 ? `CAST(row_number() ${this.win(order)} AS DOUBLE)` : `CAST(${order} AS DOUBLE)` };

@@ -20,6 +20,7 @@ import { getAsset } from "@/lib/project-store";
 import { stableStringify } from "@/lib/stableStringify";
 import { getDefinition, listDefinitionsByProject, listRevisionsByDefinition } from "../definitions/revisionStore";
 import { subscribePipelineEvents, type PipelineEvent } from "../events";
+import { extrasOf } from "../nodeExtras";
 import { getNodeRuns, getRun, queryRunsByProject } from "../runs/store";
 import type { ArtifactReference, NodeRun, PipelineRevision, PipelineRun } from "../types";
 import { buildPipelineExport, scrubConfig, serializePipelineExport } from "./exportDefinition";
@@ -54,6 +55,7 @@ export function revisionFileText(revision: PipelineRevision): string {
         ...(n.parameterBindings && Object.keys(n.parameterBindings).length > 0 ? { parameterBindings: n.parameterBindings } : {}),
         ...(n.timeoutMs !== undefined ? { timeoutMs: n.timeoutMs } : {}),
         ...(n.retryPolicy !== undefined ? { retryPolicy: n.retryPolicy } : {}),
+        ...extrasOf(n),
       })),
       edges: revision.edges,
       // What the revision pinned when it was published — named, not copied: the graphs stay in the project.

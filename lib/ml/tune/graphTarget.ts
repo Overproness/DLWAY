@@ -27,6 +27,6 @@ export function tuneTarget(nodes: readonly BuilderNodeData[], dataset: DatasetLi
 /** Whether an algorithm node predicts a number or a class. */
 export function taskOfNode(node: Pick<BuilderNodeData, "type" | "config">): "classification" | "regression" {
   if (node.type === "linear_regression") return "regression";
-  if (node.type === "random_forest" && String(node.config.taskType ?? "classification") === "regression") return "regression";
+  if ((node.type === "random_forest" || node.type === "gradient_boosting") && String(node.config.taskType ?? "classification") === "regression") return "regression";
   return "classification";
 }

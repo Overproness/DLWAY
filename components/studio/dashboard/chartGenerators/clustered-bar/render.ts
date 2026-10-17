@@ -43,6 +43,7 @@ export function buildClusteredBarCode(data: ChartDataRow[], cfg: ClusteredBarCha
     yAxisMax: cfg.yAxisMax,
     displayUnit: cfg.displayUnit,
     numberFormat: cfg.numberFormat,
+    axisLabelMode: cfg.axisLabelMode,
   });
 
   return `

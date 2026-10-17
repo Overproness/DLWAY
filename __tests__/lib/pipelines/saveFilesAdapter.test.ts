@@ -264,7 +264,7 @@ describe("files.saveToFolder", () => {
     expect((await env.saveFilesAdapter.validate(config(), { connectedInputPorts: [] })).issues[0].message).toContain("Connect something to save");
     expect((await env.saveFilesAdapter.validate(config(), { connectedInputPorts: ["metrics"] })).ok).toBe(true);
     expect((await env.saveFilesAdapter.validate({ ...config(), onExisting: "delete" as never })).ok).toBe(false);
-    expect((await env.saveFilesAdapter.validate({ ...config(), dataFormat: "xlsx" as never })).ok).toBe(false);
+    expect((await env.saveFilesAdapter.validate({ ...config(), dataFormat: "orc" as never })).ok).toBe(false); // ORC is not written
   });
 
   it("needs a query engine only to convert a dataset to CSV", async () => {

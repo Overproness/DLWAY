@@ -19,6 +19,7 @@ import {
   pipelinesSaveDraftTool,
   pipelinesRunTool,
 } from "./pipelines";
+import { deploymentsListTool, deploymentsGetTool, deploymentsCreateTool, deploymentsCheckTool, deploymentsPublishTool } from "./deployments";
 import type { ToolModule } from "./tool-module";
 
 export const TOOL_CLASSIFICATION: Record<string, ToolClass> = {
@@ -40,6 +41,10 @@ export const TOOL_CLASSIFICATION: Record<string, ToolClass> = {
   pipelines_run_summary: "read_only",
   pipelines_operations: "read_only",
   pipelines_assets: "read_only",
+  deployments_list: "read_only",
+  deployments_get: "read_only",
+  // Builds and checks in memory: it sends nothing anywhere and keeps nothing.
+  deployments_check: "read_only",
   todo_write: "state_mutating",
   write_file: "file_mutating",
   edit_file: "file_mutating",
@@ -47,8 +52,12 @@ export const TOOL_CLASSIFICATION: Record<string, ToolClass> = {
   notebook_edit: "file_mutating",
   // Saves a draft in the project (never publishes or runs), so it asks like any other edit.
   pipelines_save_draft: "file_mutating",
+  // Makes a record in the project (no build, nothing sent), so it asks like any other edit.
+  deployments_create: "file_mutating",
   // Starts real work that writes outputs, so it asks like code execution does.
   pipelines_run: "execution",
+  // Sends a build to another service (Hugging Face, GitHub, a folder): it asks like code execution does.
+  deployments_publish: "execution",
   run_python: "execution",
   task: "spawning",
 };
@@ -81,6 +90,11 @@ const ALL_TOOLS: Record<string, ToolModule> = {
   pipelines_assets: pipelinesAssetsTool,
   pipelines_save_draft: pipelinesSaveDraftTool,
   pipelines_run: pipelinesRunTool,
+  deployments_list: deploymentsListTool,
+  deployments_get: deploymentsGetTool,
+  deployments_create: deploymentsCreateTool,
+  deployments_check: deploymentsCheckTool,
+  deployments_publish: deploymentsPublishTool,
 };
 
 export interface ToolAvailability {

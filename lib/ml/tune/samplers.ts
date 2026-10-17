@@ -259,5 +259,193 @@ export function tpeSampler(space: SearchSpace, seed: number, options: TpeOptions
 
 export function makeSampler(method: TuneMethod, space: SearchSpace, seed: number, direction: Direction): Sampler {
   if (method === "optuna") throw new Error("The Optuna sampler runs in Python and has to be supplied by the caller.");
+  if (method === "hill-climb") return hillClimbSampler(space, seed, { direction });
+  if (method === "annealing") return annealingSampler(space, seed, { direction });
+  if (method === "genetic") return geneticSampler(space, seed, { direction });
   return method === "grid" ? gridSampler(space, seed) : method === "tpe" ? tpeSampler(space, seed, { direction }) : randomSampler(space, seed);
+}
+
+// ---- local and population searches -----------------------------------------------------------------------------------------------------
+
+/** A setting moved a little: a number by a normal step of `scale` of its range (in the units it is searched in), a category to another one. */
+function move(spec: ParamSpec, value: ParamValue | undefined, random: Random, scale: number): ParamValue {
+  if (spec.kind === "categorical") {
+    const others = spec.choices.filter((c) => c !== value);
+    return others.length > 0 ? others[Math.min(others.length - 1, Math.floor(random() * others.length))] : (value as ParamValue);
+  }
+  if (typeof value !== "number") return drawUniform(spec, random);
+  const { lo, hi, toModel, fromModel } = modelRange(spec);
+  const moved = Math.min(hi, Math.max(lo, toModel(value) + gaussian(random) * scale * (hi - lo)));
+  const next = fit(spec, fromModel(moved));
+  // A whole number that rounds back to where it was takes one step instead.
+  if (spec.kind === "int" && next === value) return fit(spec, value + (random() < 0.5 ? -1 : 1) * (spec.step ?? 1));
+  return next;
+}
+
+/** `base` with one of its active settings moved. */
+function neighbour(space: SearchSpace, base: Params, random: Random, scale: number): Params {
+  const active = space.params.filter((s) => isActive(s, base));
+  const target = active.length > 0 ? active[Math.min(active.length - 1, Math.floor(random() * active.length))].name : "";
+  const chosen: Params = {};
+  for (const spec of space.params) {
+    if (!isActive(spec, chosen)) continue;
+    const had = base[spec.name];
+    chosen[spec.name] = spec.name === target || had === undefined ? move(spec, had, random, scale) : had;
+  }
+  return chosen;
+}
+
+const better = (direction: Direction, a: number, b: number): boolean => (direction === "maximize" ? a > b : a < b);
+
+/** Best trial of those given (the earliest wins a tie). */
+function bestOf(trials: readonly Trial[], direction: Direction): Trial | null {
+  let best: Trial | null = null;
+  for (const t of trials) if (!best || better(direction, t.value as number, best.value as number)) best = t;
+  return best;
+}
+
+export interface HillClimbOptions {
+  direction: Direction;
+  /** Trials in a row that may fail to beat the best before the search starts again from a random point (default 8). */
+  patience?: number;
+  /** The size of a step, as a share of a setting's range (default 0.2). */
+  scale?: number;
+}
+
+/** Hill climbing with random restarts: start at a random point, keep trying a neighbour of the best settings so far, and after `patience` trials with no gain start again elsewhere. */
+export function hillClimbSampler(space: SearchSpace, seed: number, options: HillClimbOptions): SyncSampler {
+  const patience = options.patience ?? 8;
+  const scale = options.scale ?? 0.2;
+  const start = randomSampler(space, seed);
+  return {
+    name: "hill-climb",
+    suggest(number, history) {
+      const finished = history.filter((t) => isFinished(t) && t.number < number).sort((a, b) => a.number - b.number);
+      if (finished.length === 0) return start.suggest(number, history);
+      // The current climb began at the last restart; a restart is a random point after a spell with no new best.
+      let climbStart = 0;
+      let best = Number.NaN;
+      let sinceGain = 0;
+      finished.forEach((t, i) => {
+        const v = t.value as number;
+        if (i === climbStart || better(options.direction, v, best)) {
+          best = v;
+          sinceGain = 0;
+        } else {
+          sinceGain++;
+          if (sinceGain >= patience && i < finished.length - 1) {
+            climbStart = i + 1;
+            sinceGain = 0;
+          }
+        }
+      });
+      if (sinceGain >= patience) return start.suggest(number, history);
+      const climb = finished.slice(climbStart);
+      const current = bestOf(climb, options.direction) as Trial;
+      return neighbour(space, current.params, randomFor(seed, number, 3), scale);
+    },
+  };
+}
+
+export interface AnnealingOptions {
+  direction: Direction;
+  /** The chance, at the start, of accepting a move that is as much worse as the spread of scores so far is e^(−1/this) (default 0.3). */
+  startTemperature?: number;
+  /** Each trial multiplies the temperature by this (default 0.88). */
+  cooling?: number;
+}
+
+/** Simulated annealing: a chain that always accepts a better neighbour and accepts a worse one with a chance that shrinks as the search cools. The chain is replayed from the trials, so the same seed and history give the same next settings. */
+export function annealingSampler(space: SearchSpace, seed: number, options: AnnealingOptions): SyncSampler {
+  const t0 = options.startTemperature ?? 0.3;
+  const cooling = options.cooling ?? 0.88;
+  const start = randomSampler(space, seed);
+  return {
+    name: "annealing",
+    suggest(number, history) {
+      const finished = history.filter((t) => isFinished(t) && t.number < number).sort((a, b) => a.number - b.number);
+      if (finished.length === 0) return start.suggest(number, history);
+      let current = finished[0];
+      let lo = current.value as number;
+      let hi = lo;
+      for (const trial of finished.slice(1)) {
+        const v = trial.value as number;
+        lo = Math.min(lo, v);
+        hi = Math.max(hi, v);
+        const spread = Math.max(hi - lo, 1e-12);
+        const gain = options.direction === "maximize" ? v - (current.value as number) : (current.value as number) - v;
+        const temperature = t0 * cooling ** trial.number;
+        if (gain >= 0 || randomFor(seed, trial.number, 7)() < Math.exp(gain / spread / Math.max(temperature, 1e-9))) current = trial;
+      }
+      // Big steps while it is hot, small ones as it cools.
+      const scale = Math.max(0.04, 0.3 * 0.95 ** number);
+      return neighbour(space, current.params, randomFor(seed, number, 5), scale);
+    },
+  };
+}
+
+export interface GeneticOptions {
+  direction: Direction;
+  /** Random settings tried first, the first generation (default 8). */
+  population?: number;
+  /** The chance that each setting of a child is moved (default 0.2). */
+  mutation?: number;
+}
+
+/** A genetic search: after a first generation of random settings, each trial is the child of two good earlier ones (chosen by tournament): every setting from one parent or the other, and now and then a mutated one. */
+export function geneticSampler(space: SearchSpace, seed: number, options: GeneticOptions): SyncSampler {
+  const size = options.population ?? 8;
+  const mutation = options.mutation ?? 0.2;
+  const start = randomSampler(space, seed);
+  return {
+    name: "genetic",
+    suggest(number, history) {
+      const finished = history.filter((t) => isFinished(t) && t.number < number);
+      if (finished.length < Math.min(size, number) || finished.length < 2) return start.suggest(number, history);
+      const random = randomFor(seed, number, 11);
+      // Parents come from the better half of what has been tried (at least the first generation's size).
+      const ranked = [...finished].sort((x, y) => (options.direction === "maximize" ? (y.value as number) - (x.value as number) : (x.value as number) - (y.value as number)) || x.number - y.number);
+      const pool = ranked.slice(0, Math.max(Math.min(size, ranked.length), Math.ceil(ranked.length / 2)));
+      const tournament = (): Trial => {
+        let pick: Trial | null = null;
+        for (let i = 0; i < 2; i++) {
+          const t = pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))];
+          if (!pick || better(options.direction, t.value as number, pick.value as number)) pick = t;
+        }
+        return pick as Trial;
+      };
+      const a = tournament();
+      let b = tournament();
+      for (let tries = 0; b === a && tries < 4; tries++) b = tournament();
+      const chosen: Params = {};
+      let mutated = false;
+      const mutate = (spec: ParamSpec, value: ParamValue): ParamValue => {
+        mutated = true;
+        return move(spec, value, random, 0.15);
+      };
+      for (const spec of space.params) {
+        if (!isActive(spec, chosen)) continue;
+        const parent = random() < 0.5 ? a : b;
+        const other = parent === a ? b : a;
+        const inherited = parent.params[spec.name] ?? other.params[spec.name];
+        let value: ParamValue;
+        if (inherited === undefined) value = drawUniform(spec, random);
+        else if (spec.kind !== "categorical" && typeof inherited === "number" && typeof other.params[spec.name] === "number" && random() < 0.5) {
+          // A number between (and a little beyond) the two parents', in the units it is searched in.
+          const { lo, hi, toModel, fromModel } = modelRange(spec);
+          const u = random() * 1.5 - 0.25;
+          const blended = toModel(inherited) + u * (toModel(other.params[spec.name] as number) - toModel(inherited));
+          value = fit(spec, fromModel(Math.min(hi, Math.max(lo, blended))));
+        } else value = inherited;
+        chosen[spec.name] = random() < mutation ? mutate(spec, value) : value;
+      }
+      // A child that is a copy of a parent teaches nothing: move one setting.
+      if (!mutated) {
+        const specs = space.params.filter((s) => isActive(s, chosen));
+        const spec = specs[Math.min(specs.length - 1, Math.floor(random() * specs.length))];
+        if (spec) chosen[spec.name] = mutate(spec, chosen[spec.name]);
+      }
+      return chosen;
+    },
+  };
 }

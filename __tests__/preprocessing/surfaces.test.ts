@@ -8,6 +8,14 @@ import {
   getDataHubRibbon,
 } from "../../lib/ml/preprocessing/surfaces";
 
+// How many tools the Transform window offers. Bump it when a tool is added on purpose, so a tool never joins the allowlist by accident.
+const EXPECTED_TOOLS = 115;
+
+/** The tools a group listed first, in order; tools added later come after them, so adding one does not rewrite this list. */
+function expectStartsWith(actual: string[], expected: string[]) {
+  expect(actual.slice(0, expected.length)).toEqual(expected);
+}
+
 describe("transform surface split", () => {
   it("every allowlisted id resolves in the registry (catches renames)", () => {
     for (const entry of DATA_HUB_TRANSFORMS) {
@@ -20,9 +28,9 @@ describe("transform surface split", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it("is exactly 91 transforms: the 30 first tools, the 18 wrangling tools added after them, Remove errors and Replace errors, and the 13 statistics, what-if, solver and row-making tools, the date table and hierarchy tools of a data model, the Lorenz, survival and session tools, Parse Values, Parse JSON / XML, Select Features, Cluster Rows, Detect Anomalies, Cluster Quality, Market Basket Rules, Geo Calculate, Graph Analysis, Shortest Paths the seven time-series tools and six text-mining tools", () => {
-    expect(DATA_HUB_TRANSFORMS).toHaveLength(91);
-    expect(DATA_HUB_TRANSFORM_IDS.size).toBe(91);
+  it("is exactly the tools the Transform window offers: the first 30, the wrangling tools added after them, the statistics, what-if, solver, row-making, data-model, survival, session, parsing, machine-learning, geo, network, time-series and text-mining tools, the tools that make test data, tables and time windows, those that run a saved recipe, and the tools for cleaning duplicates", () => {
+    expect(DATA_HUB_TRANSFORMS).toHaveLength(EXPECTED_TOOLS);
+    expect(DATA_HUB_TRANSFORM_IDS.size).toBe(EXPECTED_TOOLS);
   });
 
   it("getTransformsForSurface('dataHub') returns exactly the allowlist", () => {
@@ -64,19 +72,19 @@ describe("transform surface split", () => {
     expect(Object.keys(ribbon).sort()).toEqual(["column", "combine", "quality", "reduce", "row"].sort());
 
     const total = Object.values(ribbon).reduce((n, list) => n + list.length, 0);
-    expect(total).toBe(91);
+    expect(total).toBe(EXPECTED_TOOLS);
 
-    expect(ribbon.column.map((t) => t.id)).toEqual([
+    expectStartsWith(ribbon.column.map((t) => t.id), [
       "rename-column", "cast-type", "column-select", "reorder-columns", "split-column",
       "merge-columns", "format-column", "trim-whitespace", "normalize-case",
       "sanitize-column-names", "derive-column", "hash-column", "bin",
       "conditional-column", "index-column", "duplicate-column", "extract-date-parts", "date-difference", "rank-column", "running-total", "percent-of-total", "sessionize", "parse-values", "parse-structured", "select-features", "cluster-rows", "detect-anomalies", "geo-calculate", "rolling-window", "difference-series", "decompose-series", "detect-changepoints", "text-tokens", "detect-language", "score-sentiment", "topic-model", "text-similarity", "extract-keywords",
     ]);
-    expect(ribbon.row.map((t) => t.id)).toEqual([
+    expectStartsWith(ribbon.row.map((t) => t.id), [
       "filter-rows", "sort-rows", "deduplicate-rows", "drop-missing-rows", "drop-empty-records", "keep-rows", "keep-duplicates", "reverse-rows", "remove-errors", "generate-sequence", "expand-rows", "generate-date-table",
     ]);
-    expect(ribbon.combine.map((t) => t.id)).toEqual(["join", "union", "promote-header", "melt", "pivot", "transpose", "demote-header", "flatten-hierarchy"]);
-    expect(ribbon.quality.map((t) => t.id)).toEqual(["assert-not-null", "assert-range", "assert-unique"]);
+    expectStartsWith(ribbon.combine.map((t) => t.id), ["join", "union", "promote-header", "melt", "pivot", "transpose", "demote-header", "flatten-hierarchy"]);
+    expectStartsWith(ribbon.quality.map((t) => t.id), ["assert-not-null", "assert-range", "assert-unique"]);
   });
 
   it("ribbon entries carry the transform's real name unless a label override is set", () => {
@@ -91,7 +99,7 @@ describe("transform ribbon layout", () => {
     const { resolveRibbon, RIBBON_LAYOUT } = await import("../../lib/dataHub/transform/ribbonLayout");
     const available = Object.values(getDataHubRibbon()).flat();
     const tabs = resolveRibbon(available);
-    const shown = new Set(tabs.flatMap((tab) => tab.groups.flatMap((group) => group.items.map((t) => t.id))));
+    const shown = new Set(tabs.flatMap((tab) => tab.groups.flatMap((group) => [...group.items, ...group.compactItems].map((t) => t.id))));
     expect([...shown].sort()).toEqual(available.map((t) => t.id).sort());
     // Everything is placed by the layout itself, not rescued by the "More" fallback.
     expect(tabs.flatMap((tab) => tab.groups).some((group) => group.caption === "More")).toBe(false);
@@ -102,7 +110,7 @@ describe("transform ribbon layout", () => {
     const { resolveRibbon } = await import("../../lib/dataHub/transform/ribbonLayout");
     const tabs = resolveRibbon([{ id: "filter-rows" }, { id: "brand-new-transform" }]);
     const last = tabs[tabs.length - 1];
-    expect(last.groups[last.groups.length - 1]).toEqual({ caption: "More", items: [{ id: "brand-new-transform" }] });
+    expect(last.groups[last.groups.length - 1]).toEqual({ caption: "More", items: [{ id: "brand-new-transform" }], compactItems: [] });
   });
 
   it("drops ids that aren't available, and groups left empty", async () => {

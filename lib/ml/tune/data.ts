@@ -12,7 +12,10 @@ import { makeRandom, shuffleInPlace } from "../explain/random";
 
 type Row = Record<string, unknown>;
 
-export type ValidationPlan = { kind: "validation" } | { kind: "folds"; folds: number };
+export type ValidationPlan = { kind: "validation" } | { kind: "folds"; folds: number } | { kind: "leave-one-out" };
+
+/** Leave-one-out trains one model per row (or per group), so it is only offered where that many fits are affordable. */
+export const LEAVE_ONE_OUT_MAX = 300;
 
 export interface Fit {
   records: Row[];
@@ -55,6 +58,7 @@ const isMissing = (v: unknown): boolean => v === null || v === undefined || (typ
 
 export function describePlan(plan: ValidationPlan, grouped?: string): string {
   if (plan.kind === "validation") return "train rows, scored on validation rows";
+  if (plan.kind === "leave-one-out") return `leave-one-out cross-validation on the train and validation rows: one model for every ${grouped ? `${grouped}` : "row"}, scored on the one it left out`;
   return `${plan.folds}-fold cross-validation on the train and validation rows${grouped ? `, the rows of one ${grouped} kept together` : ""}`;
 }
 
@@ -93,11 +97,27 @@ export function prepareTrialData(input: {
   }
 
   const pool = [...train, ...val];
-  const k = Math.max(2, Math.floor(plan.folds));
-  if (pool.length < k * 2) throw new Error(`There are only ${pool.length} rows to search on, too few for ${k} folds.`);
+  const unitOf = (i: number): string => {
+    if (!groupColumn) return String(i);
+    const value = records[i][groupColumn];
+    return isMissing(value) ? `\u0000row:${i}` : String(value);
+  };
+  const k = plan.kind === "leave-one-out" ? new Set(pool.map(unitOf)).size : Math.max(2, Math.floor(plan.folds));
+  if (plan.kind === "leave-one-out") {
+    if (k < 3) throw new Error(`There are only ${k} ${groupColumn ? `different values of ${groupColumn}` : "rows"} to leave out one at a time.`);
+    if (k > LEAVE_ONE_OUT_MAX) throw new Error(`Leave-one-out trains one model for each of the ${k.toLocaleString()} ${groupColumn ? `values of ${groupColumn}` : "rows"}, which is too many to search with (the limit is ${LEAVE_ONE_OUT_MAX}). Use k-fold cross-validation.`);
+  } else if (pool.length < k * 2) throw new Error(`There are only ${pool.length} rows to search on, too few for ${k} folds.`);
   const random = makeRandom(input.seed ^ 0x2545f491);
   const foldOf = new Map<number, number>();
-  if (groupColumn) {
+  if (plan.kind === "leave-one-out") {
+    // Every row (or, with a group column, every group) is a fold of its own.
+    const folds = new Map<string, number>();
+    for (const i of pool) {
+      const unit = unitOf(i);
+      if (!folds.has(unit)) folds.set(unit, folds.size);
+      foldOf.set(i, folds.get(unit) as number);
+    }
+  } else if (groupColumn) {
     // Whole groups are dealt, never rows: the groups, in a seeded order, each go to the fold that has the fewest rows so far, so the folds come out close in size.
     const byGroup = new Map<string, number[]>();
     for (const i of pool) {

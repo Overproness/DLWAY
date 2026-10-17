@@ -7,6 +7,7 @@
 import { create } from "zustand";
 import { get as idbGet, put as idbPut } from "@/lib/idb/db";
 import { openStudioDb } from "@/lib/idb/schema";
+import type { WebhookFormat } from "./webhookFormat";
 
 export interface NotificationPrefs {
   /** Desktop (OS) alerts through the browser Notifications API. */
@@ -22,6 +23,8 @@ export interface NotificationPrefs {
     url: string;
     onDone: boolean;
     onFailed: boolean;
+    /** How the message is laid out: a plain JSON summary, a Slack message or a Microsoft Teams card. */
+    format?: WebhookFormat;
   };
 }
 
@@ -31,7 +34,7 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   onDone: true,
   onFailed: true,
   minDurationSec: 10,
-  webhook: { enabled: false, url: "", onDone: true, onFailed: true },
+  webhook: { enabled: false, url: "", onDone: true, onFailed: true, format: "generic" },
 };
 
 const KV_KEY = "notifications.prefs";

@@ -51,6 +51,15 @@ export function classicalSpace(type: string, config: Config = {}): SearchSpace {
     case "adaboost":
       params.push({ kind: "int", name: "numEstimators", label: "Number of stumps", min: 10, max: 200 });
       break;
+    case "gradient_boosting":
+      params.push(
+        { kind: "int", name: "numTrees", label: "Rounds", min: 20, max: 300 },
+        { kind: "float", name: "learningRate", label: "Learning rate", min: 0.01, max: 0.5, log: true },
+        { kind: "int", name: "maxDepth", label: "Depth of each tree", min: 2, max: 8 },
+        { kind: "int", name: "minSamplesLeaf", label: "Min samples in a leaf", min: 1, max: 50, log: true },
+        { kind: "float", name: "subsample", label: "Share of rows per round", min: 0.5, max: 1 },
+      );
+      break;
     case "knn":
       params.push(
         { kind: "int", name: "k", label: "Neighbours (k)", min: 1, max: 50 },

@@ -101,7 +101,7 @@ export function diffValues(before: unknown, after: unknown, path = ""): SettingC
 const wireKey = (e: PipelineEdge) => [e.sourceNodeId, e.sourcePort, e.targetNodeId, e.targetPort, e.kind].join("\u0000");
 
 function stepSettings(node: PipelineNode) {
-  return { config: node.config, binding: node.binding, parameterBindings: node.parameterBindings, timeoutMs: node.timeoutMs, retryPolicy: node.retryPolicy, operationVersion: node.operationVersion };
+  return { config: node.config, binding: node.binding, parameterBindings: node.parameterBindings, timeoutMs: node.timeoutMs, retryPolicy: node.retryPolicy, operationVersion: node.operationVersion, runAfter: node.runAfter, onFailure: node.onFailure, breakpoint: node.breakpoint, comment: node.comment };
 }
 
 function describeParameter(p: PipelineParameter): string {

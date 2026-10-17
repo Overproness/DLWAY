@@ -98,6 +98,29 @@ export class FakeDirectory {
     file.bytes = new TextEncoder().encode(text);
   }
 
+  /** Puts a binary file at a "/"-separated path, creating the folders. */
+  async putBytes(path: string, bytes: Uint8Array): Promise<void> {
+    const parts = path.split("/");
+    // eslint-disable-next-line @typescript-eslint/no-this-alias -- walks down from this folder
+    let dir: FakeDirectory = this;
+    for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part, { create: true });
+    const file = await dir.getFileHandle(parts[parts.length - 1], { create: true });
+    file.bytes = new Uint8Array(bytes);
+  }
+
+  /** The bytes at a path, or null when there is no such file. */
+  async readBytes(path: string): Promise<Uint8Array | null> {
+    const parts = path.split("/");
+    // eslint-disable-next-line @typescript-eslint/no-this-alias -- walks down from this folder
+    let dir: FakeDirectory = this;
+    try {
+      for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part);
+      return (await dir.getFileHandle(parts[parts.length - 1])).bytes;
+    } catch {
+      return null;
+    }
+  }
+
   /** The text at a path, or null when there is no such file. */
   async read(path: string): Promise<string | null> {
     const parts = path.split("/");

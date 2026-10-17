@@ -37,6 +37,8 @@ export interface CartesianFrameOptions {
   /** Overrides the default K/M/B compact formatter. */
   displayUnit?: DisplayUnit;
   numberFormat?: NumberFormatKind;
+  /** "grouped": a category name made of levels ("East › Technology") is drawn with its last level under the mark and the outer ones once under each run. */
+  axisLabelMode?: "flat" | "grouped";
   /** Constant/average/min/max reference lines + shaded bands. */
   referenceMarks?: ReferenceLineSpec[];
   /** Point annotations (marker + callout label pinned to one category's value). */
@@ -45,6 +47,9 @@ export interface CartesianFrameOptions {
    *  when the chart is actually wider than its container (many categories). */
   zoomEnabled?: boolean;
 }
+
+/** What separates the levels of a category name drawn as a grouped axis. */
+export const AXIS_LEVEL_SEPARATOR = " › ";
 
 export interface CartesianFrame {
   code: string;
@@ -77,7 +82,10 @@ export function cartesianFrameSnippet(
   const titleHeight = title ? 22 : 0;
   const extraTopMargin = (opts.extraTopMargin ?? 0) + titleHeight;
 
-  const maxLabelLen = Math.max(...data.map((d) => String(d.name ?? "").length), 4);
+  // A grouped axis shows each name's last level under its mark and the levels above it once under the run of marks that share them.
+  const grouped = opts.axisLabelMode === "grouped" && data.length > 0 && data.every((d) => String(d.name ?? "").indexOf(AXIS_LEVEL_SEPARATOR) > 0);
+  const levelCount = grouped ? Math.max(...data.map((d) => String(d.name).split(AXIS_LEVEL_SEPARATOR).length)) : 1;
+  const maxLabelLen = Math.max(...data.map((d) => String(grouped ? String(d.name).split(AXIS_LEVEL_SEPARATOR).pop() : d.name ?? "").length), 4);
 
   // Vertical: category labels sit under the x-axis, may rotate when tight.
   const willRotate = orientation === "vertical" && data.length > 8;
@@ -90,8 +98,9 @@ export function cartesianFrameSnippet(
 
   const marginTop = 20 + extraTopMargin;
   const marginRight = orientation === "vertical" ? (keys.length > 1 ? 24 : 16) : 28;
-  const marginBottom = (orientation === "vertical" ? categoryMargin : 40) + (xAxisTitle ? 16 : 0);
-  const marginLeft = (orientation === "vertical" ? 58 : categoryMargin) + (yAxisTitle ? 14 : 0);
+  const groupedExtra = grouped ? (levelCount - 1) * 18 : 0;
+  const marginBottom = (orientation === "vertical" ? categoryMargin + groupedExtra : 40) + (xAxisTitle ? 16 : 0);
+  const marginLeft = (orientation === "vertical" ? 58 : categoryMargin + groupedExtra * 2) + (yAxisTitle ? 14 : 0);
 
   const useCustomFmt = !isDefaultFormat(opts.displayUnit, opts.numberFormat);
   const resolvedRefMarks = resolveReferenceMarks(data, opts.referenceMarks, keys[0] ?? "");
@@ -164,7 +173,37 @@ catAxisG.select(".domain").remove();
 catAxisG.selectAll("text").style("font-size", fontSize + "px").style("fill", "${axisLabelColor}")
   .attr("dy", horizontal ? "0.32em" : "1.2em");
 
-if (!horizontal) {
+const grouped = ${grouped};
+if (grouped) {
+  // inner label under the mark; every level above it once under its run of marks, with a rule over the run
+  const sep = ${JSON.stringify(AXIS_LEVEL_SEPARATOR)};
+  catAxisG.selectAll("text").text(n => String(n).split(sep).pop());
+  const levels = Math.max(...data.map(d => String(d.name).split(sep).length)) - 1;
+  for (let lv = 0; lv < levels; lv++) {
+    const runs = [];
+    data.forEach(d => {
+      const parts = String(d.name).split(sep);
+      const key = parts.slice(0, lv + 1).join(sep), text = parts[lv];
+      const last = runs[runs.length - 1];
+      if (last && last.key === key) last.names.push(d.name); else runs.push({ key, text, names: [d.name] });
+    });
+    runs.forEach(r => {
+      const a = catScale(r.names[0]), b = catScale(r.names[r.names.length - 1]) + (catScale.bandwidth ? catScale.bandwidth() : 0);
+      const offset = (levels - lv) * 18;
+      if (horizontal) {
+        g.append("line").attr("class", "axis-group-rule").attr("x1", -marginLeft + 4 + (lv * 0)).attr("x2", -marginLeft + 4).attr("y1", a).attr("y2", b).style("stroke", "${GRID_DASH}");
+        g.append("text").attr("class", "axis-group-label").attr("transform", "translate(" + (-marginLeft + 14) + "," + ((a + b) / 2) + ") rotate(-90)").attr("text-anchor", "middle")
+          .style("font-size", fontSize + "px").style("font-weight", "600").style("fill", "${axisLabelColor}").text(r.text);
+      } else {
+        g.append("line").attr("class", "axis-group-rule").attr("x1", a).attr("x2", b).attr("y1", h + 26 + offset - 14).attr("y2", h + 26 + offset - 14).style("stroke", "${GRID_DASH}");
+        g.append("text").attr("class", "axis-group-label").attr("x", (a + b) / 2).attr("y", h + 26 + offset).attr("text-anchor", "middle")
+          .style("font-size", fontSize + "px").style("font-weight", "600").style("fill", "${axisLabelColor}").text(r.text);
+      }
+    });
+  }
+}
+
+if (!horizontal && !grouped) {
   const slotPx = w / data.length;
   const longestLabel = d3.max(data, d => String(d.name).length) ?? 0;
   const approxLabelPx = longestLabel * 6.5;

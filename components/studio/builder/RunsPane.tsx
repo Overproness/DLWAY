@@ -82,7 +82,7 @@ function RunDetail({ run, projectId, canEdit, height }: { run: RunSummary; proje
         {modelStillThere && run.modelPath && (
           <>
             <HubButton size="xs" variant="outline" onClick={() => openFineTuneWith(run.modelPath!)} title="Open Fine-Tune with this model chosen">Fine-tune</HubButton>
-            <HubButton size="xs" variant="outline" onClick={() => openDeploymentWith(run.modelPath!)} title="Open Deployment with this model chosen">Deploy</HubButton>
+            <HubButton size="xs" variant="outline" onClick={() => openDeploymentWith(run.modelPath!)} title="Deploy this model: Deployment opens with a page already built">Deploy</HubButton>
           </>
         )}
         {run.modelGraphId && run.designName && (

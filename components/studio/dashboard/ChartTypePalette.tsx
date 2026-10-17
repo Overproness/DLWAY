@@ -338,6 +338,195 @@ function ChartIcon({ iconName, disabled }: { iconName: string; disabled?: boolea
         )))}
       </svg>
     ),
+    "radar": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <polygon points="14,2 24,9 20,19 8,19 4,9" stroke={color} strokeWidth="1" fill="none"/>
+        <polygon points="14,6 20,10 18,16 10,16 8,10" fill={accent} fillOpacity="0.45" stroke={accent} strokeWidth="1.2"/>
+        <line x1="14" y1="11" x2="14" y2="2" stroke={color} strokeWidth="0.6"/><line x1="14" y1="11" x2="24" y2="9" stroke={color} strokeWidth="0.6"/><line x1="14" y1="11" x2="20" y2="19" stroke={color} strokeWidth="0.6"/><line x1="14" y1="11" x2="8" y2="19" stroke={color} strokeWidth="0.6"/><line x1="14" y1="11" x2="4" y2="9" stroke={color} strokeWidth="0.6"/>
+      </svg>
+    ),
+    "lollipop": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <line x1="6" y1="19" x2="6" y2="9" stroke={accent} strokeWidth="1.5"/><circle cx="6" cy="8" r="2.5" fill={accent}/>
+        <line x1="14" y1="19" x2="14" y2="4" stroke={accent} strokeWidth="1.5"/><circle cx="14" cy="4" r="2.5" fill={accent}/>
+        <line x1="22" y1="19" x2="22" y2="12" stroke={accent} strokeWidth="1.5"/><circle cx="22" cy="11" r="2.5" fill={accent}/>
+        <line x1="2" y1="19.5" x2="26" y2="19.5" stroke={color} strokeWidth="1"/>
+      </svg>
+    ),
+    "dumbbell": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <line x1="6" y1="5" x2="18" y2="5" stroke={color} strokeWidth="2"/><circle cx="6" cy="5" r="2.5" fill={accent}/><circle cx="18" cy="5" r="2.5" fill={accent} fillOpacity="0.55"/>
+        <line x1="10" y1="11" x2="24" y2="11" stroke={color} strokeWidth="2"/><circle cx="10" cy="11" r="2.5" fill={accent}/><circle cx="24" cy="11" r="2.5" fill={accent} fillOpacity="0.55"/>
+        <line x1="4" y1="17" x2="14" y2="17" stroke={color} strokeWidth="2"/><circle cx="4" cy="17" r="2.5" fill={accent}/><circle cx="14" cy="17" r="2.5" fill={accent} fillOpacity="0.55"/>
+      </svg>
+    ),
+    "slope": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <line x1="6" y1="2" x2="6" y2="20" stroke={color} strokeWidth="0.8"/><line x1="22" y1="2" x2="22" y2="20" stroke={color} strokeWidth="0.8"/>
+        <line x1="6" y1="16" x2="22" y2="5" stroke={accent} strokeWidth="1.6"/><line x1="6" y1="6" x2="22" y2="14" stroke={accent} strokeWidth="1.6" strokeOpacity="0.55"/><line x1="6" y1="11" x2="22" y2="11" stroke={color} strokeWidth="1.2"/>
+        <circle cx="6" cy="16" r="1.8" fill={accent}/><circle cx="22" cy="5" r="1.8" fill={accent}/><circle cx="6" cy="6" r="1.8" fill={accent}/><circle cx="22" cy="14" r="1.8" fill={accent}/>
+      </svg>
+    ),
+    "bump": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <path d="M3,5 C9,5 9,16 14,16 S20,5 25,5" stroke={accent} strokeWidth="2" fill="none"/><path d="M3,16 C9,16 9,5 14,5 S20,16 25,16" stroke={accent} strokeWidth="2" strokeOpacity="0.5" fill="none"/>
+        <circle cx="3" cy="5" r="2" fill={accent}/><circle cx="25" cy="5" r="2" fill={accent}/><circle cx="3" cy="16" r="2" fill={accent} fillOpacity="0.5"/><circle cx="25" cy="16" r="2" fill={accent} fillOpacity="0.5"/>
+      </svg>
+    ),
+    "butterfly": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <line x1="14" y1="2" x2="14" y2="20" stroke={color} strokeWidth="0.8"/>
+        <rect x="6" y="3" width="8" height="4" fill={accent}/><rect x="14" y="3" width="6" height="4" fill={accent} fillOpacity="0.5"/>
+        <rect x="3" y="9" width="11" height="4" fill={accent}/><rect x="14" y="9" width="9" height="4" fill={accent} fillOpacity="0.5"/>
+        <rect x="8" y="15" width="6" height="4" fill={accent}/><rect x="14" y="15" width="4" height="4" fill={accent} fillOpacity="0.5"/>
+      </svg>
+    ),
+    "candlestick": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <line x1="6" y1="3" x2="6" y2="19" stroke="hsl(var(--success))" strokeWidth="1.2"/><rect x="3.5" y="7" width="5" height="8" fill="hsl(var(--success))" fillOpacity="0.5" stroke="hsl(var(--success))"/>
+        <line x1="14" y1="2" x2="14" y2="17" stroke="hsl(var(--destructive))" strokeWidth="1.2"/><rect x="11.5" y="5" width="5" height="9" fill="hsl(var(--destructive))"/>
+        <line x1="22" y1="5" x2="22" y2="20" stroke="hsl(var(--success))" strokeWidth="1.2"/><rect x="19.5" y="9" width="5" height="7" fill="hsl(var(--success))" fillOpacity="0.5" stroke="hsl(var(--success))"/>
+      </svg>
+    ),
+    "ohlc": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <line x1="6" y1="3" x2="6" y2="19" stroke={accent} strokeWidth="1.4"/><line x1="3" y1="14" x2="6" y2="14" stroke={accent} strokeWidth="1.4"/><line x1="6" y1="7" x2="9" y2="7" stroke={accent} strokeWidth="1.4"/>
+        <line x1="14" y1="2" x2="14" y2="16" stroke={accent} strokeWidth="1.4"/><line x1="11" y1="5" x2="14" y2="5" stroke={accent} strokeWidth="1.4"/><line x1="14" y1="12" x2="17" y2="12" stroke={accent} strokeWidth="1.4"/>
+        <line x1="22" y1="5" x2="22" y2="20" stroke={accent} strokeWidth="1.4"/><line x1="19" y1="17" x2="22" y2="17" stroke={accent} strokeWidth="1.4"/><line x1="22" y1="9" x2="25" y2="9" stroke={accent} strokeWidth="1.4"/>
+      </svg>
+    ),
+    "marimekko": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="2" y="2" width="12" height="9" fill={accent}/><rect x="2" y="11" width="12" height="9" fill={accent} fillOpacity="0.5"/>
+        <rect x="15" y="2" width="6" height="14" fill={accent} fillOpacity="0.75"/><rect x="15" y="16" width="6" height="4" fill={accent} fillOpacity="0.4"/>
+        <rect x="22" y="2" width="4" height="5" fill={accent} fillOpacity="0.6"/><rect x="22" y="7" width="4" height="13" fill={accent} fillOpacity="0.3"/>
+      </svg>
+    ),
+    "sunburst": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <circle cx="14" cy="11" r="3" fill={accent}/>
+        <path d="M14,6 A5,5 0 0 1 19,11 L16.5,11 A2.5,2.5 0 0 0 14,8.5 Z" fill={accent} fillOpacity="0.75"/>
+        <circle cx="14" cy="11" r="6.5" stroke={accent} strokeWidth="3" strokeOpacity="0.55" strokeDasharray="12 6 8 4" fill="none"/>
+        <circle cx="14" cy="11" r="9.5" stroke={accent} strokeWidth="2.5" strokeOpacity="0.3" strokeDasharray="16 8 10 6" fill="none"/>
+      </svg>
+    ),
+    "calendar-heatmap": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="3" y="3" width="4" height="4" rx="0.8" fill={accent} fillOpacity="0.9"/><rect x="8" y="3" width="4" height="4" rx="0.8" fill={accent} fillOpacity="0.3"/><rect x="13" y="3" width="4" height="4" rx="0.8" fill={accent} fillOpacity="0.6"/><rect x="18" y="3" width="4" height="4" rx="0.8" fill={accent} fillOpacity="0.2"/>
+        <rect x="3" y="8.5" width="4" height="4" rx="0.8" fill={accent} fillOpacity="0.4"/><rect x="8" y="8.5" width="4" height="4" rx="0.8" fill={accent} fillOpacity="0.8"/><rect x="13" y="8.5" width="4" height="4" rx="0.8" fill={accent} fillOpacity="0.2"/><rect x="18" y="8.5" width="4" height="4" rx="0.8" fill={accent} fillOpacity="0.7"/>
+        <rect x="3" y="14" width="4" height="4" rx="0.8" fill={accent} fillOpacity="0.25"/><rect x="8" y="14" width="4" height="4" rx="0.8" fill={accent} fillOpacity="0.55"/><rect x="13" y="14" width="4" height="4" rx="0.8" fill={accent} fillOpacity="0.95"/><rect x="18" y="14" width="4" height="4" rx="0.8" fill={accent} fillOpacity="0.35"/>
+      </svg>
+    ),
+    "sankey": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="2" y="3" width="3" height="16" fill={accent}/><rect x="23" y="3" width="3" height="7" fill={accent} fillOpacity="0.6"/><rect x="23" y="13" width="3" height="6" fill={accent} fillOpacity="0.6"/>
+        <path d="M5,6 C14,6 14,6 23,6" stroke={accent} strokeOpacity="0.4" strokeWidth="5" fill="none"/><path d="M5,15 C14,15 14,16 23,16" stroke={accent} strokeOpacity="0.4" strokeWidth="4" fill="none"/>
+      </svg>
+    ),
+    "chord": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <circle cx="14" cy="11" r="8.5" stroke={color} strokeWidth="1" fill="none"/>
+        <path d="M14,2.5 A8.5,8.5 0 0 1 21.4,6.8" stroke={accent} strokeWidth="3" fill="none"/><path d="M21,15.5 A8.5,8.5 0 0 1 14,19.5" stroke={accent} strokeOpacity="0.6" strokeWidth="3" fill="none"/>
+        <path d="M17,3.5 Q14,11 20,15.5" stroke={accent} strokeWidth="1.5" fill="none"/><path d="M9,4.5 Q14,11 14,19" stroke={accent} strokeOpacity="0.5" strokeWidth="1.5" fill="none"/>
+      </svg>
+    ),
+    "scatter-matrix": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="2" y="2" width="24" height="18" rx="1" stroke={color} strokeWidth="0.8" fill="none"/><line x1="10" y1="2" x2="10" y2="20" stroke={color} strokeWidth="0.6"/><line x1="18" y1="2" x2="18" y2="20" stroke={color} strokeWidth="0.6"/><line x1="2" y1="8" x2="26" y2="8" stroke={color} strokeWidth="0.6"/><line x1="2" y1="14" x2="26" y2="14" stroke={color} strokeWidth="0.6"/>
+        <circle cx="5" cy="17" r="0.9" fill={accent}/><circle cx="7" cy="16" r="0.9" fill={accent}/><circle cx="8" cy="18" r="0.9" fill={accent}/><circle cx="5" cy="11" r="0.9" fill={accent}/><circle cx="8" cy="10" r="0.9" fill={accent}/><circle cx="13" cy="17" r="0.9" fill={accent}/><circle cx="15" cy="16" r="0.9" fill={accent}/><circle cx="16" cy="18" r="0.9" fill={accent}/>
+      </svg>
+    ),
+    "parallel-coordinates": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <line x1="5" y1="2" x2="5" y2="20" stroke={color} strokeWidth="1"/><line x1="12" y1="2" x2="12" y2="20" stroke={color} strokeWidth="1"/><line x1="19" y1="2" x2="19" y2="20" stroke={color} strokeWidth="1"/><line x1="25" y1="2" x2="25" y2="20" stroke={color} strokeWidth="1"/>
+        <polyline points="5,15 12,6 19,12 25,4" stroke={accent} strokeWidth="1.4" fill="none"/><polyline points="5,8 12,14 19,5 25,16" stroke={accent} strokeOpacity="0.55" strokeWidth="1.4" fill="none"/>
+      </svg>
+    ),
+    "contour": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <ellipse cx="14" cy="11" rx="11" ry="8" stroke={accent} strokeOpacity="0.35" strokeWidth="1.2" fill="none"/><ellipse cx="14" cy="11" rx="7.5" ry="5.2" stroke={accent} strokeOpacity="0.6" strokeWidth="1.2" fill="none"/><ellipse cx="14" cy="11" rx="4" ry="2.6" stroke={accent} strokeWidth="1.4" fill={accent} fillOpacity="0.3"/>
+      </svg>
+    ),
+    "surface": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <path d="M2,15 L9,19 L26,13 L19,9 Z" stroke={color} strokeWidth="0.8" fill={accent} fillOpacity="0.15"/><path d="M2,15 Q8,4 14,12 T26,13" stroke={accent} strokeWidth="1.4" fill="none"/><path d="M9,19 Q14,6 19,14 T19,9" stroke={accent} strokeOpacity="0.5" strokeWidth="1.2" fill="none"/><path d="M6,17 Q12,5 17,11" stroke={accent} strokeOpacity="0.4" strokeWidth="1" fill="none"/>
+      </svg>
+    ),
+    "flow-map": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <path d="M4,16 Q10,2 24,6" stroke={accent} strokeWidth="2" fill="none"/><path d="M5,18 Q14,12 22,17" stroke={accent} strokeOpacity="0.55" strokeWidth="1.4" fill="none"/>
+        <circle cx="4" cy="16" r="2.4" fill={accent}/><circle cx="24" cy="6" r="2.8" fill={accent}/><circle cx="22" cy="17" r="1.8" fill={accent} fillOpacity="0.6"/>
+      </svg>
+    ),
+    "layered-map": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="2" y="3" width="24" height="16" rx="1.5" stroke={color} strokeWidth="0.8" fill="none"/>
+        <circle cx="10" cy="11" r="6" fill={accent} fillOpacity="0.18"/><circle cx="10" cy="11" r="3" fill={accent} fillOpacity="0.25"/>
+        <path d="M10,11 Q16,4 22,8" stroke={accent} strokeWidth="1.4" fill="none"/><circle cx="10" cy="11" r="1.6" fill={accent}/><circle cx="22" cy="8" r="2" fill={accent}/>
+      </svg>
+    ),
+    "shape-map": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <path d="M3,6 L11,3 L14,9 L8,14 L3,12 Z" fill={accent} fillOpacity="0.7" stroke={color} strokeWidth="0.8"/><path d="M14,9 L11,3 L20,4 L24,10 L18,13 Z" fill={accent} fillOpacity="0.4" stroke={color} strokeWidth="0.8"/><path d="M8,14 L14,9 L18,13 L16,19 L9,19 Z" fill={accent} fillOpacity="0.25" stroke={color} strokeWidth="0.8"/>
+      </svg>
+    ),
+    "container": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="2" y="3" width="24" height="16" rx="2" stroke={color} strokeWidth="1" strokeDasharray="3 2" fill="none"/><rect x="5" y="6" width="5" height="10" rx="1" fill={accent} fillOpacity="0.6"/><rect x="11.5" y="6" width="5" height="10" rx="1" fill={accent} fillOpacity="0.45"/><rect x="18" y="6" width="5" height="10" rx="1" fill={accent} fillOpacity="0.3"/>
+      </svg>
+    ),
+    "textbox": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="2" y="3" width="24" height="16" rx="1.5" stroke={color} strokeWidth="1" fill="none"/><line x1="6" y1="8" x2="22" y2="8" stroke={accent} strokeWidth="1.6"/><line x1="6" y1="12" x2="22" y2="12" stroke={color} strokeWidth="1.2"/><line x1="6" y1="15.5" x2="16" y2="15.5" stroke={color} strokeWidth="1.2"/>
+      </svg>
+    ),
+    "image": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="3" y="3" width="22" height="16" rx="1.5" stroke={color} strokeWidth="1" fill="none"/><circle cx="9" cy="9" r="2" fill={accent}/><path d="M4,18 L11,11 L16,15 L20,11 L24,16" stroke={accent} strokeWidth="1.4" fill="none"/>
+      </svg>
+    ),
+    "shape": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="3" y="4" width="11" height="9" rx="1" stroke={accent} strokeWidth="1.4" fill={accent} fillOpacity="0.25"/><circle cx="19" cy="14" r="5" stroke={color} strokeWidth="1.4" fill="none"/>
+      </svg>
+    ),
+    "webpage": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="2" y="3" width="24" height="16" rx="1.5" stroke={color} strokeWidth="1" fill="none"/><line x1="2" y1="7.5" x2="26" y2="7.5" stroke={color} strokeWidth="1"/><circle cx="5" cy="5.3" r="0.8" fill={accent}/><circle cx="8" cy="5.3" r="0.8" fill={accent}/><path d="M9,14 C12,10 16,10 19,14" stroke={accent} strokeWidth="1.3" fill="none"/>
+      </svg>
+    ),
+    "spacer": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="3" y="8" width="22" height="6" rx="1" stroke={color} strokeWidth="1" strokeDasharray="2 2" fill="none"/><path d="M8,11 H20 M8,11 L10,9 M8,11 L10,13 M20,11 L18,9 M20,11 L18,13" stroke={accent} strokeWidth="1" fill="none"/>
+      </svg>
+    ),
+    "download": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <path d="M14,3 V13" stroke={accent} strokeWidth="2"/><path d="M9.5,9 L14,13.5 L18.5,9" stroke={accent} strokeWidth="2" fill="none"/><path d="M5,16 H23" stroke={color} strokeWidth="1.6"/>
+      </svg>
+    ),
+    "qa": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="2" y="3" width="24" height="7" rx="3.5" stroke={color} strokeWidth="1"/><path d="M6,6.5 H16" stroke={accent} strokeWidth="1.4" strokeLinecap="round"/><circle cx="22" cy="6.5" r="1.4" fill={accent}/>
+        <path d="M4,14 H20 M4,17.5 H14" stroke={color} strokeWidth="1.2" strokeLinecap="round"/><path d="M22,13 v3 M22,18 v0.5" stroke={accent} strokeWidth="1.6" strokeLinecap="round"/>
+      </svg>
+    ),
+    "scorecard": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="2" y="3" width="24" height="16" rx="1.5" stroke={color} strokeWidth="1"/><path d="M5,7.5 H12 M5,11.5 H12 M5,15.5 H12" stroke={color} strokeWidth="1" strokeLinecap="round"/><circle cx="17" cy="7.5" r="1.4" fill={accent}/><circle cx="17" cy="11.5" r="1.4" fill={color}/><circle cx="17" cy="15.5" r="1.4" stroke={accent} strokeWidth="1"/><path d="M20,7.5 H23 M20,11.5 H23 M20,15.5 H23" stroke={color} strokeWidth="1" strokeLinecap="round"/>
+      </svg>
+    ),
+    "writeback": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="2" y="3" width="24" height="16" rx="1.5" stroke={color} strokeWidth="1"/><path d="M2,8 H26 M2,13 H26 M11,3 V19" stroke={color} strokeWidth="0.8"/><rect x="13" y="9.2" width="11" height="3" rx="0.8" fill={accent}/><path d="M5,5.5 H8 M5,10.5 H8 M5,15.5 H8" stroke={color} strokeWidth="1" strokeLinecap="round"/>
+      </svg>
+    ),
+    "navigator": (
+      <svg viewBox="0 0 28 22" fill="none">
+        <rect x="2" y="5" width="7" height="5" rx="1.5" fill={accent}/><rect x="10.5" y="5" width="7" height="5" rx="1.5" stroke={accent} strokeWidth="1"/><rect x="19" y="5" width="7" height="5" rx="1.5" stroke={accent} strokeWidth="1"/>
+        <path d="M5,15 L14,15 M10,13 L14,15 L10,17" stroke={color} strokeWidth="1.2" fill="none"/>
+      </svg>
+    ),
     "slicer": (
       <svg viewBox="0 0 28 22" fill="none">
         <rect x="2" y="2" width="24" height="18" rx="1.5" stroke={color} strokeWidth="1" fill="none"/>

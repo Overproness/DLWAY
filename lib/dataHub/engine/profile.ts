@@ -41,7 +41,11 @@ async function profileNumericColumn(
   stats: unknown[],
 ): Promise<ColumnProfile> {
   const ident = quoteIdent(column.name);
-  const [lo, hi, mean, std, median] = stats.map(toNumberOrZero);
+  const [lo, hi, mean, std, median] = stats.slice(0, 5).map(toNumberOrZero);
+  // Skewness and kurtosis are empty (not 0) when there are too few values or no spread.
+  const shape = (v: unknown): number | null => (v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Number(v));
+  const skewness = shape(stats[5]);
+  const kurtosis = shape(stats[6]);
 
   // Bucketing formula is deliberately identical to eda.ts's buildHistogram (not DuckDB's
   // width_bucket, whose boundary-inclusion semantics differ) so JS and SQL profiles of the same
@@ -73,7 +77,7 @@ async function profileNumericColumn(
     count: total,
     missing: total - nonNull,
     distinct,
-    numeric: { min: lo, max: hi, mean, median, std, histogram },
+    numeric: { min: lo, max: hi, mean, median, std, skewness, kurtosis, histogram },
   };
 }
 
@@ -131,8 +135,8 @@ export async function profileTableSql(
     const ident = quoteIdent(c.name);
     offsets.push(nextOffset);
     const numeric = isNumericType(c.type);
-    nextOffset += numeric ? 7 : 2;
-    const stats = numeric ? `, min(${ident}) AS "lo${i}", max(${ident}) AS "hi${i}", avg(${ident}) AS "mean${i}", stddev_pop(${ident}) AS "std${i}", quantile_cont(${ident}, 0.5) AS "median${i}"` : "";
+    nextOffset += numeric ? 9 : 2;
+    const stats = numeric ? `, min(${ident}) AS "lo${i}", max(${ident}) AS "hi${i}", avg(${ident}) AS "mean${i}", stddev_pop(${ident}) AS "std${i}", quantile_cont(${ident}, 0.5) AS "median${i}", skewness(${ident}) AS "skew${i}", kurtosis(${ident}) AS "kurt${i}"` : "";
     // The UI presents this as an exact count. HyperLogLog can overestimate even a
     // 150-row Iris ID column (156), hiding uniqueness and inventing extra values.
     return `count(${ident}) AS "n${i}", count(DISTINCT ${ident}) AS "d${i}"${stats}`;
@@ -151,7 +155,7 @@ export async function profileTableSql(
     if (nonNull === 0) {
       profiles.push({ header: column.name, kind: "empty", count: total, missing: total, distinct: 0 });
     } else if (isNumericType(column.type)) {
-      profiles.push(await profileNumericColumn(engine, tableSql, column, total, nonNull, distinct, row.slice(offset + 2, offset + 7)));
+      profiles.push(await profileNumericColumn(engine, tableSql, column, total, nonNull, distinct, row.slice(offset + 2, offset + 9)));
     } else {
       profiles.push(await profileCategoricalColumn(engine, tableSql, column, total, nonNull, distinct));
     }

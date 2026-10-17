@@ -8,7 +8,7 @@ import { createEngine } from "@/lib/dataHub/engine";
 import { getOperationAdapter } from "@/lib/pipelines/adapters/registry";
 import { explainFailureReason, explainStepError } from "@/lib/pipelines/runtime/stepErrors";
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
-import type { ArtifactReference, ExecuteContext, ExecuteResult } from "@/lib/pipelines/types";
+import type { ArtifactReference, ExecuteContext, ExecuteResult, ParameterValue } from "@/lib/pipelines/types";
 import type { JobContext, JobProgress } from "../types";
 
 /** Job.input shape for kind "pipelineStep" — matches every other job kind's convention (see
@@ -25,6 +25,8 @@ export interface PipelineStepJobInput {
   config: unknown;
   inputs: Record<string, ArtifactReference>;
   parameters?: Record<string, unknown>;
+  /** The run's variables so far (see lib/pipelines/variables.ts). */
+  variables?: Record<string, ParameterValue>;
   /** The revision's pinned graphs, by asset id (see lib/pipelines/assets/pinnedContent.ts). */
   pinned?: Record<string, unknown>;
 }
@@ -36,6 +38,11 @@ let engineFactoryOverride: (() => Promise<EngineHandle>) | null = null;
  *  coordinator's own fixture-DAG tests can run at all. */
 export function setPipelineStepEngineFactoryForTests(factory: (() => Promise<EngineHandle>) | null): void {
   engineFactoryOverride = factory;
+}
+
+/** A connection to the engine for a step that runs in the coordinator and needs one only now and then (a loop listing columns or cutting a table into chunks). The caller closes it. */
+export async function openStepEngine(): Promise<EngineHandle> {
+  return engineFactoryOverride ? engineFactoryOverride() : createEngine();
 }
 
 let extraRuntimeServices: Record<string, unknown> | null = null;
@@ -102,6 +109,7 @@ export function registerPipelineStepJobHandler(): void {
         config: input.config,
         inputs: input.inputs,
         parameters: input.parameters,
+        variables: input.variables,
         pinnedAssets: input.pinned,
         runtimeServices: {
           ...extraRuntimeServices,

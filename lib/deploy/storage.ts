@@ -16,12 +16,15 @@ import type { StorageProvider } from "@/lib/storage/providers";
 import { scanProjectStorage } from "@/lib/storage/scan";
 import type { ProvidedItem } from "@/lib/storage/types";
 import { jsonBytes } from "@/lib/storage/usage";
-import { dropRelease, listDeployments, type Deployment, type ReleaseDestination, type ReleaseRecord } from "./records";
+import { dropRelease, listDeployments, orderOf, type Deployment, type ReleaseDestination, type ReleaseRecord } from "./records";
 
 const DESTINATION_LABEL: Record<ReleaseDestination, string> = {
   build: "built, not sent anywhere",
   download: "downloaded",
   "huggingface-space": "Hugging Face Space",
+  "huggingface-model": "Hugging Face model repository",
+  "huggingface-app": "Hugging Face Space running Python",
+  "github-repo": "GitHub repository",
   "github-pages": "GitHub Pages",
   "project-folder": "project folder",
 };
@@ -29,7 +32,7 @@ const DESTINATION_LABEL: Record<ReleaseDestination, string> = {
 /** What a release is for a person: the newest in each destination is current, the next is the one to roll back to. */
 export function roleOf(releases: ReleaseRecord[], release: ReleaseRecord): string {
   if (release.destination === "build") return "Unpublished build";
-  const newestFirst = releases.filter((r) => r.destination === release.destination).sort((a, b) => b.builtAt - a.builtAt);
+  const newestFirst = releases.filter((r) => r.destination === release.destination).sort((a, b) => orderOf(b) - orderOf(a));
   const place = newestFirst.findIndex((r) => r.id === release.id);
   return place === 0 ? "Current release" : place === 1 ? "Previous release" : "Older release";
 }
@@ -129,4 +132,13 @@ export async function roomForBuild(projectId: string, needed: number): Promise<R
     .sort((a, b) => rank(a.subtitle) - rank(b.subtitle) || b.frees - a.frees)
     .map((item) => ({ id: item.id, title: item.title, subtitle: item.subtitle, frees: item.frees }));
   return { ok: false, needed, free, usagePercent, couldFree };
+}
+
+/** Bytes a set of deployments hold in the project, counting a file that several releases share once: what deleting all of them would free. */
+export function deploymentBytes(deployments: Deployment[]): number {
+  const sizes = new Map<string, number>();
+  for (const deployment of deployments) for (const release of deployment.releases) for (const file of release.files) sizes.set(file.hash, file.size);
+  let total = 0;
+  for (const size of sizes.values()) total += size;
+  return total;
 }

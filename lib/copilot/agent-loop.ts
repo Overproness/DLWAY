@@ -6,6 +6,7 @@ import { parseSSEStream } from "./sse";
 import { buildSystemPrompt, type SystemPromptParams } from "./system-prompt";
 import { getToolDefinitions, executeTool, TOOL_CLASSIFICATION, type ToolAvailability } from "./tools";
 import { resolveExitPlan } from "./tools/plan";
+import { aiOffReason } from "@/lib/ai/switches";
 
 export const DEFAULT_MAX_ITERATIONS = 25;
 
@@ -264,6 +265,8 @@ export interface RunAgentTurnParams {
   /** Phase 14 (optional): route to an OpenAI-compatible backend instead of Anthropic. */
   provider?: CopilotProvider;
   baseUrl?: string;
+  /** The project that is open, for the switch that turns the model off for one project (Settings). */
+  projectId?: string | null;
 }
 
 export interface RunAgentTurnResult {
@@ -307,6 +310,21 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<RunAgent
     callbacks,
     signal,
   } = params;
+
+  // AI turned off for the workspace or the project (Settings): the model is not asked
+  const off = aiOffReason("model", params.projectId);
+  if (off) {
+    callbacks.onError(off);
+    return {
+      apiMessages: priorApiMessages,
+      status: "error",
+      usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      cost: { inputCost: 0, outputCost: 0, cacheReadCost: 0, totalCost: 0, modelId: model },
+      iterations: 0,
+      finalInteractionMode: params.planMode ? "plan" : "normal",
+      lastInputTokens: 0,
+    };
+  }
 
   const promptHook = await ctx.hooks.runUserPromptSubmit(userInput);
   if (promptHook.blocked) {

@@ -21,7 +21,7 @@ import { publishDataFrameAsVersion } from "../assets/publishDataFrameAsVersion";
 import { publishQueryAsVersion } from "../assets/publishQueryAsVersion";
 import { registerDatasetVersionTable } from "../assets/registerDatasetVersionTable";
 import { resolveDatasetVersion } from "../assets/resolveDatasetVersion";
-import { upsertRows } from "../data/upsertRows";
+import { mergeWithHistory, upsertRows } from "../data/upsertRows";
 import { upsertInEngine } from "../data/upsertSql";
 import type { DatasetVersion } from "@/lib/dataHub/model/types";
 import { upsertRowsAdapterConfigSchema } from "../schemas";
@@ -33,6 +33,8 @@ export interface UpsertRowsAdapterConfig {
   keyColumns: string[];
   /** Pass deletions on: rows marked as deleted in a column, or rows missing from a full copy. Omitted: rows are never removed. */
   deletes?: { mode: "flag"; column: string; value: string } | { mode: "missing" };
+  /** Keep the history of a row that changes (a slowly changing dimension, type 2): the current row is closed on the day of the change and a new one starts, so the table holds every value a row had and when. */
+  history?: { trackColumns?: string[]; validFromColumn?: string; validToColumn?: string; currentColumn?: string; asOf?: string; closeMissing?: boolean };
   /** The table being kept up to date; defaults to a dedicated dataset for this step. */
   output?: DatasetOutputPolicy;
 }
@@ -161,6 +163,7 @@ export const upsertRowsAdapter: OperationAdapter<UpsertRowsAdapterConfig> = {
     const inputVersion = input?.assetId && input.versionId ? await resolveDatasetVersion(config.projectId, input.assetId, { policy: "pinned", versionId: input.versionId }) : null;
     const incomingRowsKnown = inputVersion?.ok ? inputVersion.version.stats.rowCount : null;
     let inEngine = incomingRowsKnown !== null && incomingRowsKnown > ML_MAX_ROWS;
+    if (config.history && inEngine) return fail("Keeping history is done on the rows in the browser, and the rows coming in are too many for that. Merge them without history, or in pieces.");
     let incoming: Awaited<ReturnType<typeof loadVersionFrame>> | null = null;
     if (inEngine) {
       if (!inputVersion?.ok) return fail(inputVersion?.message ?? 'The "data" input isn\'t connected to a step that produced a dataset.');
@@ -203,6 +206,7 @@ export const upsertRowsAdapter: OperationAdapter<UpsertRowsAdapterConfig> = {
     // A table of more than a million rows is merged in the engine too, whatever the size of what comes in.
     if (!inEngine && current.ok && hasData && (current.version.stats.rowCount ?? 0) > MAX_TABLE_ROWS && inputVersion?.ok) inEngine = true;
     if (inEngine && inputVersion?.ok) {
+      if (config.history) return fail("Keeping history is done on the rows in the browser, and this table is too big for that.");
       return mergeInEngine(ctx, engine, { destinationId, incomingVersion: inputVersion.version, existingVersion: current.ok && hasData ? current.version : null });
     }
     if (!incoming?.ok) return fail('The "data" input isn\'t connected to a step that produced a dataset.');
@@ -220,7 +224,10 @@ export const upsertRowsAdapter: OperationAdapter<UpsertRowsAdapterConfig> = {
       existing = loaded.df;
     }
 
-    const merged = upsertRows(existing, incoming.df, config.keyColumns, { flag: config.deletes?.mode === "flag" ? { column: config.deletes.column, value: config.deletes.value } : undefined, missing: config.deletes?.mode === "missing" });
+    // History: the change closes the row that was current and starts a new one (the slowly changing dimension of type 2), instead of overwriting it
+    const historyMerged = config.history ? mergeWithHistory(existing, incoming.df, config) : null;
+    if (historyMerged && !historyMerged.ok) return fail(historyMerged.message);
+    const merged = historyMerged ?? upsertRows(existing, incoming.df, config.keyColumns, { flag: config.deletes?.mode === "flag" ? { column: config.deletes.column, value: config.deletes.value } : undefined, missing: config.deletes?.mode === "missing" });
     if (!merged.ok) return fail(merged.message);
     // A "missing" merge that empties a table that had rows is a mistake (an empty read, a wrong table), not a deletion anyone meant.
     if (config.deletes?.mode === "missing" && existing && existing.rowCount > 0 && merged.df.rowCount === 0) {

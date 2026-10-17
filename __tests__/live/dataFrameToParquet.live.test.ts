@@ -79,6 +79,11 @@ describe.skipIf(!DUCKDB_ENABLED)("dataFrameToParquet on a real DuckDB", { timeou
     expect(d.rows[0][0]).toBe("TIMESTAMP");
     expect(String(d.rows[0][1])).toContain("2024-01-05");
     expect(String(d.rows[1][1])).toContain("13:45:10");
+    // a date held as milliseconds is written as the date it is, not lost
+    const millis = await dataFrameToParquet(engine, { rowCount: 2, columns: [{ name: "d", type: "datetime", values: [Date.UTC(2024, 0, 5), Date.UTC(2024, 2, 9, 13, 45, 10)] }] });
+    const m = await readBack(engine, millis.bytes, (t) => `SELECT CAST(d AS VARCHAR) FROM ${t} ORDER BY d`);
+    expect(String(m.rows[0][0])).toContain("2024-01-05");
+    expect(String(m.rows[1][0])).toContain("2024-03-09 13:45:10");
 
     const rows = churnRows();
     const out = await dataFrameToParquet(engine, churnDataFrame(rows));

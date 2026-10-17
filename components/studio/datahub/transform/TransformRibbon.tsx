@@ -1,106 +1,23 @@
 "use client";
 
 import { useMemo, useState, type ReactNode } from "react";
-import {
-  ArrowLeftRight,
-  BarChart3,
-  Eye,
-  Minus,
-  Percent,
-  Pin,
-  Plus,
-  Rows3,
-  TrendingDown,
-  TrendingUp,
-  X,
-  ArrowUpDown,
-  ArrowUpToLine,
-  CaseSensitive,
-  ChevronDown,
-  ChevronUp,
-  Columns3,
-  Combine,
-  CopyMinus,
-  ArrowDownFromLine,
-  ArrowDownToLine,
-  ArrowUpFromLine,
-  Ban,
-  Divide,
-  Eraser,
-  Filter,
-  FunctionSquare,
-  Fingerprint,
-  Hash,
-  Merge,
-  Paintbrush,
-  PencilLine,
-  Layers,
-  Regex,
-  RefreshCw,
-  Replace,
-  Ruler,
-  ScanSearch,
-  WandSparkles,
-  Scissors,
-  ShieldCheck,
-  Sigma,
-  Space,
-  SpellCheck,
-  Table2,
-  TableProperties,
-  Trash2,
-  Type,
-  Wrench,
-  type LucideIcon,
-} from "lucide-react";
+import { BarChart3, ChevronDown, ChevronUp, Eye, Minus, Pin, Plus, RefreshCw, ScanSearch, WandSparkles, Wrench, type LucideIcon } from "lucide-react";
 import { dataHubLabel, getDataHubRibbon } from "@/lib/ml/preprocessing/surfaces";
 import { defaultParams } from "@/lib/ml/preprocessing/registry";
 import type { Transform } from "@/lib/ml/preprocessing/types";
-import { resolveRibbon } from "@/lib/dataHub/transform/ribbonLayout";
+import { mergeRibbonCommands, resolveRibbon } from "@/lib/dataHub/transform/ribbonLayout";
 import type { PresetIcon } from "@/lib/dataHub/transform/ribbonPresets";
+import { PRESET_ICONS, TRANSFORM_ICONS } from "./ribbonIcons";
 import { clampFrozen, type ViewOptions } from "@/lib/dataHub/transform/viewOptions";
 import { cn } from "@/lib/utils";
 
 // Artboard 11a's ribbon, laid out the way Power Query's editor is: tabs along the top, and under the
-// open tab its commands as large icon buttons in captioned groups. The right-hand slot (the window
+// open tab its commands in captioned groups: large icon buttons for the tools used most, and small
+// icon-and-name buttons (three to a column, as Word draws its font controls) for the ones used less. The right-hand slot (the window
 // puts "✨ Suggest cleanup" there) sits on the tab row. Which command lives on which tab is
 // lib/dataHub/transform/ribbonLayout.ts. Only the wrangling transforms getDataHubRibbon() allows on
 // this surface appear — the design's "ml" group (impute/encode/scale with fit-on-train) belongs to
 // PrepFlow, not DataHub.
-
-const ICONS: Record<string, LucideIcon> = {
-  "column-select": Columns3,
-  "reorder-columns": ArrowLeftRight,
-  "rename-column": PencilLine,
-  "cast-type": Type,
-  "filter-rows": Filter,
-  "sort-rows": ArrowUpDown,
-  "deduplicate-rows": CopyMinus,
-  "drop-missing-rows": Eraser,
-  "remove-errors": Ban,
-  "replace-errors": Replace,
-  "drop-empty-records": Trash2,
-  "aggregate-group-by": Sigma,
-  join: Merge,
-  union: Layers,
-  "split-column": Scissors,
-  "merge-columns": Combine,
-  "format-column": Paintbrush,
-  "trim-whitespace": Space,
-  "normalize-case": CaseSensitive,
-  "sanitize-column-names": SpellCheck,
-  "derive-column": FunctionSquare,
-  "hash-column": Hash,
-  "standardize-values": Replace,
-  "regex-extract": Regex,
-  "drop-constant-columns": Columns3,
-  "promote-header": ArrowUpToLine,
-  melt: TableProperties,
-  pivot: Table2,
-  "assert-not-null": ShieldCheck,
-  "assert-range": Ruler,
-  "assert-unique": Fingerprint,
-};
 
 /** A command on the ribbon that is not a tool: it does something to the window, such as running the preview again. */
 export interface RibbonCommand {
@@ -108,33 +25,22 @@ export interface RibbonCommand {
   label: string;
   hint: string;
   icon: "refresh" | "detect" | "examples" | PresetIcon;
+  /** Drawn as a small button, for what is used now and then. */
+  small?: boolean;
   disabled?: boolean;
   onRun: () => void;
 }
 export interface RibbonCommandGroup {
-  /** The tab it goes on (home, transform, add-column, quality). */
+  /** The tab it goes on (home, transform, add-column, analyze, time-series, text-and-map, quality). */
   tabId: string;
   caption: string;
   commands: RibbonCommand[];
 }
 const COMMAND_ICONS: Record<RibbonCommand["icon"], LucideIcon> = {
+  ...PRESET_ICONS,
   refresh: RefreshCw,
   detect: ScanSearch,
   examples: WandSparkles,
-  "keep-top": ArrowUpToLine,
-  "keep-bottom": ArrowDownToLine,
-  range: Rows3,
-  "remove-top": ArrowUpFromLine,
-  "remove-bottom": ArrowDownFromLine,
-  alternate: Rows3,
-  round: Hash,
-  "round-up": TrendingUp,
-  "round-down": TrendingDown,
-  abs: Minus,
-  add: Plus,
-  multiply: X,
-  divide: Divide,
-  percent: Percent,
 };
 
 export interface RibbonView {
@@ -144,6 +50,22 @@ export interface RibbonView {
 }
 
 const VIEW_TAB = "view";
+
+/** A small ribbon button: the icon and the name on one line, for a tool used less often. */
+function SmallButton({ icon: Icon, label, hint, onClick, disabled }: { icon: LucideIcon; label: string; hint: string; onClick: () => void; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      title={hint}
+      className="group flex h-5 items-center gap-1.5 whitespace-nowrap rounded px-1.5 text-left text-[11px] leading-none text-foreground/85 transition-colors hover:bg-primary/10 hover:text-primary disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-foreground/85"
+    >
+      <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-primary" strokeWidth={1.75} />
+      {label}
+    </button>
+  );
+}
 
 /** A button that is on or off, drawn like a command. */
 function ToggleCommand({ label, hint, icon: Icon, on, onToggle }: { label: string; hint: string; icon: LucideIcon; on: boolean; onToggle: () => void }) {
@@ -250,9 +172,24 @@ export function TransformRibbon({ onAddStep, right, view, commands }: { onAddSte
       )}
       {!collapsed && current && current.id !== VIEW_TAB && (
         <div role="tabpanel" className="flex items-stretch gap-0 overflow-x-auto border-t border-border/70 bg-background/40 px-2 py-1.5">
-          {[...current.groups.map((group) => ({ caption: group.caption, items: group.items, commands: [] as RibbonCommand[] })), ...(commands ?? []).filter((c) => c.tabId === current.id).map((c) => ({ caption: c.caption, items: [] as Transform[], commands: c.commands }))].map((group, i) => (
+          {mergeRibbonCommands(current.groups, (commands ?? []).filter((c) => c.tabId === current.id)).map((group, i) => (
             <div key={group.caption} className={cn("flex shrink-0 flex-col items-center px-1.5", i > 0 && "border-l border-border/70")}>
               <div className="flex flex-1 items-start gap-0.5">
+                {group.items.map((t) => {
+                  const Icon = TRANSFORM_ICONS[t.id] ?? Wrench;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => onAddStep(t.id, defaultParams(t.id))}
+                      title={t.description ? `${t.name}: ${t.description}` : t.name}
+                      className="group flex w-[68px] flex-col items-center gap-1 rounded-md px-1 py-1.5 text-foreground/85 transition-colors hover:bg-primary/10 hover:text-primary"
+                    >
+                      <Icon className="h-[18px] w-[18px] text-muted-foreground transition-colors group-hover:text-primary" strokeWidth={1.75} />
+                      <span className="line-clamp-2 min-h-[2.1em] text-center text-[11px] leading-[1.05rem]">{dataHubLabel(t)}</span>
+                    </button>
+                  );
+                })}
                 {group.commands.map((command) => {
                   const CommandIcon = COMMAND_ICONS[command.icon];
                   return (
@@ -269,21 +206,20 @@ export function TransformRibbon({ onAddStep, right, view, commands }: { onAddSte
                     </button>
                   );
                 })}
-                {group.items.map((t) => {
-                  const Icon = ICONS[t.id] ?? Wrench;
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => onAddStep(t.id, defaultParams(t.id))}
-                      title={t.description ? `${t.name}: ${t.description}` : t.name}
-                      className="group flex w-[68px] flex-col items-center gap-1 rounded-md px-1 py-1.5 text-foreground/85 transition-colors hover:bg-primary/10 hover:text-primary"
-                    >
-                      <Icon className="h-[18px] w-[18px] text-muted-foreground transition-colors group-hover:text-primary" strokeWidth={1.75} />
-                      <span className="line-clamp-2 min-h-[2.1em] text-center text-[11px] leading-[1.05rem]">{dataHubLabel(t)}</span>
-                    </button>
-                  );
-                })}
+                {group.compactItems.length + group.compactCommands.length > 0 && (
+                  // The tools used now and then: an icon and a name on one line, three to a column, as Word draws its font controls.
+                  <div className="grid h-[64px] grid-flow-col grid-rows-3 content-start items-center gap-x-1 gap-y-0.5 pl-0.5" data-ribbon-compact>
+                    {group.compactItems.map((t) => {
+                      const Icon = TRANSFORM_ICONS[t.id] ?? Wrench;
+                      return (
+                        <SmallButton key={t.id} icon={Icon} label={dataHubLabel(t)} hint={t.description ? `${t.name}: ${t.description}` : t.name} onClick={() => onAddStep(t.id, defaultParams(t.id))} />
+                      );
+                    })}
+                    {group.compactCommands.map((command) => (
+                      <SmallButton key={command.id} icon={COMMAND_ICONS[command.icon]} label={command.label} hint={command.hint} disabled={command.disabled} onClick={command.onRun} />
+                    ))}
+                  </div>
+                )}
               </div>
               <span className="mt-0.5 whitespace-nowrap font-mono text-[9.5px] uppercase tracking-[0.1em] text-muted-foreground/70">{group.caption}</span>
             </div>

@@ -2,6 +2,7 @@
 import { SlidersHorizontal } from "lucide-react";
 import { Callout, hubInputClass, hubSelectClass, SectionLabel } from "@/components/studio/datahub/ui/hub";
 import type { PipelineParameter } from "@/lib/pipelines/types";
+import { parameterDialog } from "@/lib/pipelines/parameterDialog";
 
 interface ParametersSectionProps {
   parameters: PipelineParameter[];
@@ -34,7 +35,10 @@ export function ParametersSection({ parameters, values, onValuesChange, onEdit, 
         <p className="mt-2 text-xs text-muted-foreground">None. Parameters let a run change a step&rsquo;s settings without editing the pipeline.</p>
       ) : (
         <div className="mt-2 space-y-2">
-          {parameters.map((p) => (
+          {parameterDialog(parameters, values).sections.map((section) => (
+            <fieldset key={section.title ?? "__top"} className="space-y-2" data-parameter-group={section.title ?? ""}>
+              {section.title && <legend className="mb-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{section.title}</legend>}
+          {section.parameters.map((p) => (
             <label key={p.name} className="block">
               <span className="text-[11px] font-medium">{p.label || p.name}</span>
               {p.type === "boolean" || p.type === "enum" ? (
@@ -59,6 +63,8 @@ export function ParametersSection({ parameters, values, onValuesChange, onEdit, 
               )}
               {p.description && <span className="block text-[10px] text-muted-foreground">{p.description}</span>}
             </label>
+          ))}
+            </fieldset>
           ))}
           <p className="text-[10px] text-muted-foreground">Leave a box blank to use its default. The values used are kept with the run.</p>
         </div>

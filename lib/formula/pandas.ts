@@ -7,7 +7,7 @@
 // The helpers come in four parts a script includes as it needs them: the runtime (rules for empty cells, numbers and text, and the everyday functions), the dates
 // (pythonDates.ts), the text functions (pythonText.ts) and the functions of the rows around a row (pythonRows.ts).
 
-import { ACROSS_ARITY, canBeOver, canonicalFunctionName, parseExpression, type ExprNode } from "./engine";
+import { ACROSS_ARITY, ENGINE_ONLY_ACROSS, canBeOver, canonicalFunctionName, parseExpression, type ExprNode } from "./engine";
 import { jsRegexToPython } from "./regexPython";
 
 /** `dates`, `text` and `rows` say which of the optional parts of the Python runtime the expression calls, which a script must then include. */
@@ -51,6 +51,8 @@ class Translator {
   private keep: string | null = null;
   private depth = 0;
   private inOver = false;
+  /** Inside a recurrence: PREVIOUS_VALUE is the variable that holds the result for the row before. */
+  private previous = false;
 
   expr(node: ExprNode): string {
     switch (node.t) {
@@ -72,6 +74,8 @@ class Translator {
         return this.call(node);
       case "over":
         return this.over(node);
+      case "lod":
+        return refuse("a level of detail ({FIXED …}, {INCLUDE …}, {EXCLUDE …}); use a Window or Group step in Python");
     }
   }
 
@@ -154,11 +158,46 @@ class Translator {
     }
   }
 
+  /** A formula that reads its own result for the row before: worked out one row at a time, in order, by _f_recurrence. The formula itself must be about the one row (no summary, no function of the other rows). */
+  recurrence(ast: ExprNode): string {
+    const calls = previousValueCalls(ast);
+    const firsts = new Set(calls.map((c) => JSON.stringify(c.args)));
+    if (calls.some((c) => c.args.length !== 1) || firsts.size > 1) return refuse("PREVIOUS_VALUE with different values for the first row");
+    const unsafe = (n: ExprNode): boolean => {
+      switch (n.t) {
+        case "call": {
+          const name = canonicalFunctionName(n.name);
+          return SUMMARIES.has(name) && (name !== "MIN" && name !== "MAX" ? true : n.args.length === 1 && n.args[0].t === "field") || name === "COUNTROWS" || name in CONDITIONAL || name in ACROSS_ARITY || name === "CALCULATE" || n.args.some(unsafe);
+        }
+        case "unary":
+          return unsafe(n.a);
+        case "bin":
+          return unsafe(n.a) || unsafe(n.b);
+        case "if":
+          return n.branches.some((b) => unsafe(b.cond) || unsafe(b.then)) || (n.else ? unsafe(n.else) : false);
+        case "over":
+        case "lod":
+          return true;
+        default:
+          return false;
+      }
+    };
+    if (unsafe(ast)) return refuse("PREVIOUS_VALUE next to a summary or a function of the other rows");
+    this.usesRows = true;
+    this.previous = true;
+    const first = this.expr(calls[0].args[0]);
+    this.previous = true;
+    const body = this.expr(ast);
+    this.previous = false;
+    return `_f_recurrence(df, lambda df, _prev: ${body}, lambda df: ${first})`;
+  }
+
   /** ROWNUMBER, RANK, RUNNINGTOTAL and the rest of the functions of the rows around a row. */
   private across(name: string, node: Extract<ExprNode, { t: "call" }>): string {
     if (this.keep !== null) return refuse("a row function inside CALCULATE");
     const [min, max] = ACROSS_ARITY[name];
     const n = node.args.length;
+    if (ENGINE_ONLY_ACROSS.has(name)) return refuse(`the function ${name}`);
     if (n < min || n > max) return refuse(`${name} with ${n} values`);
     this.usesRows = true;
     if (name === "ROWNUMBER") return '_f_across("ROWNUMBER", df)';
@@ -183,6 +222,7 @@ class Translator {
       const column = counting ? '""' : this.column(node.args[0], name);
       return `_f_agg(${py(CONDITIONAL[name])}, ${this.rows}, ${column}, None, ${this.within(`_f_truthy(${a(n - 1)})`)})`;
     }
+    if (name === "PREVIOUS_VALUE") return this.previous ? "_prev" : refuse("PREVIOUS_VALUE outside a formula that is worked out row by row");
     if (name in ACROSS_ARITY) return this.across(name, node);
     if (name === "CALCULATE") return this.calculate(node);
 
@@ -253,6 +293,32 @@ class Translator {
 }
 
 /** The pandas expression for a formula, over `df`, or the reason it is not translated. */
+function previousValueCalls(ast: ExprNode): Extract<ExprNode, { t: "call" }>[] {
+  const found: Extract<ExprNode, { t: "call" }>[] = [];
+  const walk = (n: ExprNode): void => {
+    switch (n.t) {
+      case "call":
+        if (canonicalFunctionName(n.name) === "PREVIOUS_VALUE") found.push(n);
+        return n.args.forEach(walk);
+      case "unary":
+        return walk(n.a);
+      case "bin":
+        walk(n.a);
+        return walk(n.b);
+      case "if":
+        for (const b of n.branches) (walk(b.cond), walk(b.then));
+        return n.else ? walk(n.else) : undefined;
+      case "over":
+        return walk(n.call);
+      case "lod":
+        return walk(n.body);
+      default:
+    }
+  };
+  walk(ast);
+  return found;
+}
+
 export function formulaToPandas(expression: string): FormulaPandasOutcome {
   let ast: ExprNode;
   try {
@@ -262,7 +328,7 @@ export function formulaToPandas(expression: string): FormulaPandasOutcome {
   }
   try {
     const translator = new Translator();
-    const expression = translator.expr(ast);
+    const expression = previousValueCalls(ast).length > 0 ? translator.recurrence(ast) : translator.expr(ast);
     return { ok: true, expression, dates: translator.usesDates, text: translator.usesText, rows: translator.usesRows };
   } catch (error) {
     if (error instanceof Refusal) return { ok: false, reason: error.message };

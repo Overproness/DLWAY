@@ -9,6 +9,8 @@
 
 import { quoteIdent, quoteLiteral } from "../engine/sql";
 import { castSpecsOf } from "../../ml/preprocessing/castSpecs";
+import { castRulesOf } from "../../ml/preprocessing/castRules";
+import { parseFilterLogic, renderLogic } from "../../ml/preprocessing/transforms/row/filterLogic";
 import { booleanCastSql } from "./castSql";
 import type { Aggregation, FilterCondition, PipelineStep, SortKey, ValueMapping } from "../../ml/preprocessing/types";
 
@@ -19,7 +21,9 @@ export interface FoldResult {
 type StepFolder = (fromSql: string, step: PipelineStep) => FoldResult | null;
 
 function foldColumnSelect(fromSql: string, step: PipelineStep): FoldResult | null {
-  const params = step.params as { action?: "keep" | "remove"; columns?: string[] };
+  const params = step.params as { action?: "keep" | "remove"; columns?: string[]; by?: string };
+  // Columns chosen by kind or by a name pattern depend on the table in hand, not on a list written down: that runs in JavaScript.
+  if (params.by && params.by !== "names") return null;
   const columns = params.columns ?? [];
   if (columns.length === 0) return null;
   const list = columns.map(quoteIdent).join(", ");
@@ -138,11 +142,18 @@ export function filterWhere(clauses: string[], logic: "AND" | "OR" | undefined, 
 }
 
 function foldFilterRows(fromSql: string, step: PipelineStep): FoldResult | null {
-  const params = step.params as { conditions?: FilterCondition[]; logic?: "AND" | "OR"; action?: "keep" | "remove" };
+  const params = step.params as { conditions?: FilterCondition[]; logic?: "AND" | "OR"; action?: "keep" | "remove"; logicExpression?: string };
   const conditions = params.conditions ?? [];
   if (conditions.length === 0) return null;
   const clauses = conditions.map((c) => translateCondition(c, fromSql));
   if (clauses.some((c) => c === null)) return null;
+  if ((params.logicExpression ?? "").trim() !== "") {
+    const parsed = parseFilterLogic(params.logicExpression!, conditions.length);
+    if (!parsed.ok) return null;
+    // Each condition is a plain true or false (an empty cell does not meet it), so NOT of one keeps the rows the JavaScript twin keeps.
+    const combined = renderLogic(parsed.tree, (clauses as string[]).map((c) => `COALESCE((${c}), FALSE)`));
+    return { sql: `SELECT * FROM (${fromSql}) WHERE ${params.action === "remove" ? `NOT ${combined}` : combined}` };
+  }
   return { sql: `SELECT * FROM (${fromSql}) WHERE ${filterWhere(clauses as string[], params.logic, params.action)}` };
 }
 
@@ -150,6 +161,7 @@ function foldSortRows(fromSql: string, step: PipelineStep): FoldResult | null {
   const params = step.params as { columns?: SortKey[] };
   const keys = params.columns ?? [];
   if (keys.length === 0) return null;
+  if (keys.some((k) => (k.order ?? []).length > 0)) return null; // a custom order of values is worked out in JavaScript
   // Mirrors sortRows.ts's compareValues + its caller: compareValues(null, x) always returns -1,
   // but the caller negates the comparator for "desc" keys — so a null sorts *first* for asc and
   // *last* for desc, not first unconditionally (found live: only a null row's position differed
@@ -219,6 +231,8 @@ function foldCastType(fromSql: string, step: PipelineStep): FoldResult | null {
   const specs = Object.entries(castSpecsOf((step.params as { columns?: unknown }).columns));
   if (specs.length === 0) return null;
   if (specs.some(([, spec]) => spec.onFailure !== "null")) return null;
+  // A rule picks its columns from the table in hand, which this string-only folder does not see.
+  if (castRulesOf((step.params as { rules?: unknown }).rules).length > 0) return null;
 
   const exprs: string[] = [];
   for (const [colName, spec] of specs) {
@@ -252,20 +266,26 @@ function foldCastType(fromSql: string, step: PipelineStep): FoldResult | null {
 // row-ordinal so "keep first" / "keep last" map onto ASC / DESC exactly as deduplicateRows.ts's
 // own `indices` array order (source row order) would.
 function foldDeduplicateRows(fromSql: string, step: PipelineStep): FoldResult | null {
-  const params = step.params as { columns?: string[]; keepFirst?: boolean; fuzzy?: boolean };
+  const params = step.params as { columns?: string[]; keepFirst?: boolean; fuzzy?: boolean; keepBy?: string; orderColumn?: string | string[] };
   if (params.fuzzy) return null;
   const columns = params.columns;
+  const by = params.keepBy ?? "position";
+  if (by === "most-filled") return null; // counts the filled cells of every column: needs the table's columns, which this string-only folder does not have
+  const decider = Array.isArray(params.orderColumn) ? params.orderColumn[0] : params.orderColumn;
+  if ((by === "largest" || by === "smallest") && !decider) return null;
   // Empty columns means "all columns" in deduplicateRows.ts, which needs the live schema this
   // string-only folder doesn't have (PARTITION BY doesn't accept a bare `*`) — refuse rather than
   // guess.
   if (!columns || columns.length === 0) return null;
   const partitionList = columns.map(quoteIdent).join(", ");
   const dir = params.keepFirst === false ? "DESC" : "ASC";
+  // The row with the largest (or smallest) value of a column stays, an empty value never wins, and a tie keeps the earlier row.
+  const order = by === "largest" || by === "smallest" ? `${quoteIdent(decider!)} ${by === "largest" ? "DESC" : "ASC"} NULLS LAST, _rn ASC` : `_rn ${dir}`;
   return {
     sql:
       `WITH _numbered AS (SELECT *, row_number() OVER () AS _rn FROM (${fromSql})) ` +
       `SELECT * EXCLUDE (_rn) FROM _numbered ` +
-      `QUALIFY row_number() OVER (PARTITION BY ${partitionList} ORDER BY _rn ${dir}) = 1`,
+      `QUALIFY row_number() OVER (PARTITION BY ${partitionList} ORDER BY ${order}) = 1 ORDER BY _rn`,
   };
 }
 
@@ -298,7 +318,9 @@ const AGG_FUNCTIONS: Record<string, (colSql: string, arg?: number | string) => s
 };
 
 function foldAggregateGroupBy(fromSql: string, step: PipelineStep): FoldResult | null {
-  const params = step.params as { groupByColumns?: string[]; aggregations?: Aggregation[] };
+  const params = step.params as { groupByColumns?: string[]; aggregations?: Aggregation[]; everyColumn?: string; totals?: string };
+  // Calculations on every column of a kind, and subtotals, depend on the table in hand: they run in JavaScript.
+  if ((params.everyColumn ?? "").trim() !== "" || (params.totals && params.totals !== "none")) return null;
   const groupBy = params.groupByColumns ?? [];
   const aggregations = params.aggregations ?? [];
   if (aggregations.length === 0) return null;

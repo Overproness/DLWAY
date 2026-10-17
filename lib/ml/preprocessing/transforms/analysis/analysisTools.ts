@@ -12,8 +12,12 @@ import * as np from "../../../../stats/nonparametric";
 import { confidenceT, normalCdf, tCdf, tInverse } from "../../../../stats/distributions";
 import { logistic, ols, polynomialDesign, ridge, elasticNet, predictLogistic, predictOls } from "../../../../stats/regression";
 import { backtestHoldout, decompose, detectSeasonality, fitEts, fitTrendline, forecastSheet } from "../../../../stats/forecast";
+import { autoArima, fitArima } from "../../../../stats/arima";
+import { stepwiseSelect, type StepwiseCriterion, type StepwiseDirection } from "../../../../stats/stepwise";
+import { breuschPagan, whiteTest } from "../../../../stats/heteroscedasticity";
+import { GLM_FAMILIES, defaultLink, glm, type GlmFamily, type GlmLink } from "../../../../stats/glm";
 import { solveLinearProgram, type ConstraintSense } from "../../../../stats/optimize";
-import { dataTable, dataTable2, goalSeek } from "../../../../stats/whatif";
+import { dataTable, dataTable2, goalSeek, tornado } from "../../../../stats/whatif";
 import { evaluateFormulaColumn } from "../../expressionEngine";
 
 type Params = Record<string, unknown>;
@@ -558,13 +562,33 @@ stateless({
       model: {
         type: "select",
         label: "Model",
-        enum: ["linear", "polynomial", "ridge", "lasso", "logistic"],
+        enum: ["linear", "polynomial", "ridge", "lasso", "logistic", "glm"],
         default: "linear",
-        options: [{ value: "linear", label: "Linear (least squares)" }, { value: "polynomial", label: "Polynomial (one X)", hint: "A curve: X, X², X³ …" }, { value: "ridge", label: "Ridge", hint: "Least squares with the coefficients pulled toward 0" }, { value: "lasso", label: "Lasso", hint: "Like ridge, and sets useless predictors to exactly 0" }, { value: "logistic", label: "Logistic (a 0/1 outcome)", hint: "The chance of 1, with odds ratios" }],
+        options: [{ value: "linear", label: "Linear (least squares)" }, { value: "polynomial", label: "Polynomial (one X)", hint: "A curve: X, X², X³ …" }, { value: "ridge", label: "Ridge", hint: "Least squares with the coefficients pulled toward 0" }, { value: "lasso", label: "Lasso", hint: "Like ridge, and sets useless predictors to exactly 0" }, { value: "logistic", label: "Logistic (a 0/1 outcome)", hint: "The chance of 1, with odds ratios" }, { value: "glm", label: "Generalized linear model", hint: "Counts (Poisson), shares (binomial), skewed positive numbers (gamma) … with a link to a straight line" }],
       },
       degree: { type: "number", label: "Degree", default: 2, minimum: 2, maximum: 6, visibleWhen: { field: "model", in: ["polynomial"] } },
       penalty: { type: "number", label: "Penalty (lambda)", default: 0.1, minimum: 0, visibleWhen: { field: "model", in: ["ridge", "lasso"] } },
-      output: { type: "select", label: "Result", enum: ["summary", "coefficients", "predictions"], default: "coefficients", options: [{ value: "summary", label: "Summary", hint: "R², standard error, the ANOVA table" }, { value: "coefficients", label: "Coefficients", hint: "Each term with its standard error, t, p and interval" }, { value: "predictions", label: "The table with predictions", hint: "Adds the fitted value and the residual to every row" }] },
+      family: { type: "select", label: "Distribution of the outcome", enum: GLM_FAMILIES.map((f) => f.value), default: "poisson", options: GLM_FAMILIES.map((f) => ({ value: f.value, label: f.label, hint: f.description })), visibleWhen: { field: "model", in: ["glm"] } },
+      link: { type: "select", label: "Link", enum: ["default", "identity", "log", "logit", "inverse", "sqrt", "probit"], default: "default", options: [{ value: "default", label: "The usual one for the distribution" }, { value: "identity", label: "Identity", hint: "The mean is the straight line itself" }, { value: "log", label: "Log", hint: "Effects multiply: rate ratios" }, { value: "logit", label: "Logit", hint: "Odds ratios" }, { value: "inverse", label: "Inverse", hint: "The canonical link of the gamma" }, { value: "sqrt", label: "Square root" }, { value: "probit", label: "Probit" }], visibleWhen: { field: "model", in: ["glm"] } },
+      exposureColumn: { type: "columns", label: "Exposure (counts become rates per unit of it)", description: "The log of this column is added to the line without a coefficient: person-years, days, population.", columnRole: "input", minColumns: 0, maxColumns: 1, acceptedColumnTypes: ["float64", "int64"], visibleWhen: { field: "model", in: ["glm"] } },
+      weightsColumn: { type: "columns", label: "Weight of each row (how many observations it stands for)", columnRole: "input", minColumns: 0, maxColumns: 1, acceptedColumnTypes: ["float64", "int64"], visibleWhen: { field: "model", in: ["glm"] }, advanced: true },
+      selection: {
+        type: "select",
+        label: "Choose the predictors by a search",
+        enum: ["none", "forward", "backward", "both"],
+        default: "none",
+        options: [{ value: "none", label: "No, use every column picked" }, { value: "forward", label: "Forward", hint: "Start with none and add the column that helps most, while one helps" }, { value: "backward", label: "Backward", hint: "Start with all and drop the column that helps least, while one can go" }, { value: "both", label: "Both ways (stepwise)", hint: "Forward, looking back after each step" }],
+        visibleWhen: { field: "model", in: ["linear"] },
+      },
+      selectionCriterion: {
+        type: "select",
+        label: "Judge each step by",
+        enum: ["aic", "bic", "p-value"],
+        default: "aic",
+        options: [{ value: "aic", label: "AIC", hint: "Smaller is better" }, { value: "bic", label: "BIC", hint: "Like AIC, with a stronger penalty for more columns" }, { value: "p-value", label: "p-value", hint: "Enter at 0.05 or below, leave above 0.10" }],
+        visibleWhen: { field: "selection", in: ["forward", "backward", "both"] },
+      },
+      output: { type: "select", label: "Result", enum: ["summary", "coefficients", "predictions", "steps", "diagnostics"], default: "coefficients", options: [{ value: "summary", label: "Summary", hint: "R², standard error, the ANOVA table" }, { value: "coefficients", label: "Coefficients", hint: "Each term with its standard error, t, p and interval" }, { value: "predictions", label: "The table with predictions", hint: "Adds the fitted value and the residual to every row" }, { value: "steps", label: "The steps of the search", hint: "Which column entered or left at each step, and the score" }, { value: "diagnostics", label: "Spread of the residuals", hint: "Breusch–Pagan and White tests of whether the errors change with the columns" }] },
       confidence: { type: "number", label: "Confidence level", default: 0.95, minimum: 0.5, maximum: 0.999, advanced: true },
     },
     required: ["targetColumn", "featureColumns"],
@@ -589,6 +613,39 @@ stateless({
     }
     const output = text(p.output, "coefficients");
     const confidence = num(p.confidence, 0.95);
+    if (model === "glm") {
+      const family = text(p.family, "poisson") as GlmFamily;
+      if (!GLM_FAMILIES.some((g) => g.value === family)) throw new Error(`Unknown distribution "${family}".`);
+      const chosenLink = text(p.link, "default");
+      const link = (chosenLink === "default" || chosenLink === "" ? defaultLink(family) : chosenLink) as GlmLink;
+      const exposure = text(p.exposureColumn) ? numbers(find(df, text(p.exposureColumn))) : null;
+      const weights = text(p.weightsColumn) ? numbers(find(df, text(p.weightsColumn))) : null;
+      const usableG = usable.map((u, i) => u && (!exposure || (exposure[i] !== null && (exposure[i] as number) > 0)) && (!weights || (weights[i] !== null && (weights[i] as number) > 0)));
+      const rows = usableG.flatMap((u, i) => (u ? [i] : []));
+      const fit = glm(rows.map((i) => xAll.map((col) => col[i] as number)), rows.map((i) => yAll[i] as number), {
+        family,
+        link,
+        names: termNames,
+        offset: exposure ? rows.map((i) => Math.log(exposure[i] as number)) : undefined,
+        weights: weights ? rows.map((i) => weights[i] as number) : undefined,
+        confidence: num(p.confidence, 0.95),
+      });
+      const label = GLM_FAMILIES.find((g) => g.value === family)!.label;
+      if (output === "predictions") {
+        return { df: addColumns(df, usableG, [["predicted", fit.fitted], ["linear_predictor", fit.linearPredictor], ["deviance_residual", fit.devianceResiduals], ["pearson_residual", fit.pearsonResiduals]]), diagnostics: [`${label} regression (${link} link), predictions added`] };
+      }
+      if (output === "summary") {
+        const rowsOf: [string, number][] = [["Observations", fit.n], ["Null deviance", fit.nullDeviance], ["Null deviance: degrees of freedom", fit.dfNull], ["Residual deviance", fit.deviance], ["Residual deviance: degrees of freedom", fit.dfResidual], ["Dispersion", fit.dispersion], ["Deviance explained (pseudo R²)", fit.pseudoR2], ["P of the model against the mean alone", fit.modelP], ["Iterations", fit.iterations]];
+        if (fit.aic !== null) rowsOf.push(["AIC", fit.aic]);
+        return { df: summaryTable(rowsOf), diagnostics: [`${label} regression (${link} link): deviance ${fit.deviance.toFixed(3)} on ${fit.dfResidual} degrees of freedom`] };
+      }
+      const pct = `${Math.round(num(p.confidence, 0.95) * 1000) / 10}%`;
+      const ratio = link === "log" || link === "logit";
+      return {
+        df: table([column("term", "string", fit.names), column("coefficient", "float64", fit.coefficients), column("standard_error", "float64", fit.standardErrors), column(fit.statisticKind, "float64", fit.statistics), column("p_value", "float64", fit.pValues), column(`lower_${pct}`, "float64", fit.ciLow), column(`upper_${pct}`, "float64", fit.ciHigh), ...(ratio ? [column(link === "logit" ? "odds_ratio" : "rate_ratio", "float64", fit.coefficients.map((c) => Math.exp(c)))] : [])]),
+        diagnostics: [`${label} regression (${link} link) of ${target} on ${features.join(", ")}: residual deviance ${fit.deviance.toFixed(3)}${fit.aic !== null ? `, AIC ${fit.aic.toFixed(2)}` : ", dispersion " + fit.dispersion.toFixed(3)}`],
+      };
+    }
     if (model === "logistic") {
       if (y.some((v) => v !== 0 && v !== 1)) throw new Error(`Logistic regression needs "${target}" to be 0 or 1.`);
       const fit = logistic(x, y, { names: termNames });
@@ -611,7 +668,30 @@ stateless({
       }
       return { df: table([column("term", "string", ["Intercept", ...termNames]), column("coefficient", "float64", coefficients)]), diagnostics: [`${model} regression coefficients`] };
     }
+    const selection = text(p.selection, "none");
+    const searched = termNames;
+    let selectionSteps: ReturnType<typeof stepwiseSelect>["steps"] = [];
+    if (selection !== "none") {
+      const found = stepwiseSelect(x, y, termNames, { direction: selection as StepwiseDirection, criterion: text(p.selectionCriterion, "aic") as StepwiseCriterion });
+      if (found.predictors.length === 0) throw new Error("The search kept no column: none of them improves on the average alone.");
+      selectionSteps = found.steps;
+      x = x.map((r) => found.predictors.map((j) => r[j]));
+      termNames = found.predictors.map((j) => termNames[j]);
+    }
+    if (output === "steps") {
+      if (selectionSteps.length === 0) throw new Error("Choose a search (forward, backward or both) to get its steps.");
+      const s = selectionSteps;
+      return { df: table([column("step", "int64", s.map((r) => r.step)), column("action", "string", s.map((r) => r.action)), column("column", "string", s.map((r) => r.name || null)), column("p_value", "float64", s.map((r) => r.p)), column("aic", "float64", s.map((r) => r.aic)), column("bic", "float64", s.map((r) => r.bic)), column("adjusted_r2", "float64", s.map((r) => r.adjustedR2)), column("columns_kept", "string", s.map((r) => r.predictors.map((j) => searched[j]).join(", ")))]), diagnostics: [`${s.length - 1} steps; kept ${termNames.join(", ")}`] };
+    }
     const fit = ols(x, y, { names: termNames, confidence });
+    if (output === "diagnostics") {
+      const alpha = 1 - confidence;
+      const bp = breuschPagan(x, y);
+      const wh = whiteTest(x, y);
+      const reading = (p: number): string => (p < alpha ? "The spread of the errors changes with the columns (heteroscedasticity)" : "No sign that the spread of the errors changes");
+      const rows: [string, number, string | null][] = [["Breusch–Pagan LM (n·R²)", bp.statistic, null], ["Breusch–Pagan degrees of freedom", bp.df, null], ["Breusch–Pagan p-value", bp.p, reading(bp.p)], ["White LM (n·R²)", wh.statistic, null], ["White degrees of freedom", wh.df, null], ["White p-value", wh.p, reading(wh.p)], ["Durbin–Watson", fit.durbinWatson, null]];
+      return { df: table([column("measure", "string", rows.map((r) => r[0])), column("value", "float64", rows.map((r) => (Number.isFinite(r[1]) ? r[1] : null))), column("reading", "string", rows.map((r) => r[2]))]), diagnostics: [`Breusch–Pagan p ${bp.p.toPrecision(3)}, White p ${wh.p.toPrecision(3)}`] };
+    }
     if (output === "predictions") {
       return { df: addColumns(df, usable, [["predicted", fit.fitted], ["residual", fit.residuals], ["standardized_residual", fit.standardizedResiduals], ["studentized_residual", fit.studentizedResiduals], ["leverage", fit.leverage], ["cooks_distance", fit.cooksDistance]]), diagnostics: ["Least-squares regression, predictions added"] };
     }
@@ -692,11 +772,15 @@ stateless({
       method: {
         type: "select",
         label: "Method",
-        enum: ["ets", "ets-multiplicative", "linear", "exponential"],
+        enum: ["ets", "ets-multiplicative", "linear", "exponential", "arima", "auto-arima"],
         default: "ets",
-        options: [{ value: "ets", label: "Exponential smoothing, additive season", hint: "Trend and a repeating season (Excel's Forecast Sheet)" }, { value: "ets-multiplicative", label: "Exponential smoothing, multiplicative season", hint: "A season that grows with the level" }, { value: "linear", label: "Straight line", hint: "FORECAST.LINEAR" }, { value: "exponential", label: "Growth curve", hint: "A steady percentage growth" }],
+        options: [{ value: "ets", label: "Exponential smoothing, additive season", hint: "Trend and a repeating season (Excel's Forecast Sheet)" }, { value: "ets-multiplicative", label: "Exponential smoothing, multiplicative season", hint: "A season that grows with the level" }, { value: "linear", label: "Straight line", hint: "FORECAST.LINEAR" }, { value: "exponential", label: "Growth curve", hint: "A steady percentage growth" }, { value: "arima", label: "ARIMA (p, d, q)", hint: "Autoregressive integrated moving average, with the orders you give" }, { value: "auto-arima", label: "Auto-ARIMA", hint: "Tries orders and keeps the one with the smallest AIC" }],
       },
       seasonLength: { type: "number", label: "Length of the season (0: find it)", default: 0, minimum: 0, visibleWhen: { field: "method", in: ["ets", "ets-multiplicative"] } },
+      arimaP: { type: "number", label: "Autoregressive order (p)", default: 1, minimum: 0, maximum: 6, visibleWhen: { field: "method", in: ["arima"] } },
+      arimaD: { type: "number", label: "Times to difference (d)", default: 1, minimum: 0, maximum: 2, visibleWhen: { field: "method", in: ["arima"] } },
+      arimaQ: { type: "number", label: "Moving-average order (q)", default: 1, minimum: 0, maximum: 6, visibleWhen: { field: "method", in: ["arima"] } },
+      arimaSeason: { type: "number", label: "Seasonal difference at a lag of (0: none)", default: 0, minimum: 0, visibleWhen: { field: "method", in: ["arima", "auto-arima"] } },
       confidence: { type: "number", label: "Confidence level of the band", default: 0.95, minimum: 0.5, maximum: 0.999 },
       ignoreLast: { type: "number", label: "Leave out the last periods (an unfinished period)", default: 0, minimum: 0, advanced: true },
       output: {
@@ -735,6 +819,19 @@ stateless({
     const output = text(p.output, "forecast");
     const seasonGiven = Math.trunc(num(p.seasonLength, 0));
     const seasonal = method === "ets-multiplicative" ? ("multiplicative" as const) : ("additive" as const);
+    const isArima = method === "arima" || method === "auto-arima";
+    const arimaFit = (series: readonly number[]): ReturnType<typeof fitArima> => {
+      const season = Math.max(0, Math.trunc(num(p.arimaSeason, 0)));
+      const order = { p: Math.max(0, Math.trunc(num(p.arimaP, 1))), d: Math.max(0, Math.trunc(num(p.arimaD, 1))), q: Math.max(0, Math.trunc(num(p.arimaQ, 1))) };
+      return method === "auto-arima" ? autoArima(series, { seasonalPeriod: season }).best : fitArima(series, order, { seasonalPeriod: season });
+    };
+    if (isArima && output === "accuracy") {
+      const fit = arimaFit(y);
+      const resid = fit.residuals.filter((v): v is number => v !== null);
+      const rmse = Math.sqrt(resid.reduce((s, v) => s + v * v, 0) / resid.length);
+      const mae = resid.reduce((s, v) => s + Math.abs(v), 0) / resid.length;
+      return { df: summaryTable([["Autoregressive order (p)", fit.p], ["Differences (d)", fit.d], ["Moving-average order (q)", fit.q], ...fit.ar.map((c, i): [string, number] => [`AR coefficient φ${i + 1}`, c]), ...fit.ma.map((c, i): [string, number] => [`MA coefficient θ${i + 1}`, c]), ["Mean of the differenced series", fit.mean], ["Variance of the errors", fit.sigma2], ["RMSE", rmse], ["MAE", mae], ["AIC", fit.aic], ["BIC", fit.bic]]), diagnostics: [`ARIMA(${fit.p},${fit.d},${fit.q}), AIC ${fit.aic.toFixed(1)}`] };
+    }
     if (output !== "forecast") {
       const period = seasonGiven > 0 ? seasonGiven : detectSeasonality(y);
       if (output === "decomposition") {
@@ -744,7 +841,7 @@ stateless({
       }
       if (output === "backtest") {
         const hold = Math.max(1, Math.min(Math.trunc(num(p.horizon, 12)), Math.floor(y.length / 2)));
-        const result = backtestHoldout(y, hold, (history, steps) => (method === "linear" ? (() => { const f = fitTrendline(history.map((_, i) => i + 1), history, "linear"); return Array.from({ length: steps }, (_, h) => f.predict(history.length + h + 1)); })() : fitEts(history, { period, seasonal: period > 1 ? seasonal : "none" }).forecast(steps).map((q) => q.value)));
+        const result = backtestHoldout(y, hold, (history, steps) => (isArima ? arimaFit(history).forecast(steps).map((q) => q.value) : method === "linear" ? (() => { const f = fitTrendline(history.map((_, i) => i + 1), history, "linear"); return Array.from({ length: steps }, (_, h) => f.predict(history.length + h + 1)); })() : fitEts(history, { period, seasonal: period > 1 ? seasonal : "none" }).forecast(steps).map((q) => q.value)));
         return { df: table([column("period_held_out", "int64", result.actual.map((_, i) => i + 1)), column("actual", "float64", result.actual), column("predicted", "float64", result.predicted), column("error", "float64", result.actual.map((a, i) => a - result.predicted[i]))]), diagnostics: [`Held out ${hold}: RMSE ${result.rmse.toFixed(3)}, MAPE ${(result.mape * 100).toFixed(2)}%, MASE ${result.mase.toFixed(3)}`] };
       }
       const fit = fitEts(y, { period, seasonal: period > 1 ? seasonal : "none", trend: "additive" });
@@ -752,7 +849,11 @@ stateless({
     }
     let points: { value: number; lower: number; upper: number }[];
     let note: string;
-    if (method === "linear" || method === "exponential") {
+    if (isArima) {
+      const fit = arimaFit(y);
+      points = fit.forecast(horizon, confidence);
+      note = `ARIMA(${fit.p},${fit.d},${fit.q})${fit.seasonalPeriod > 1 ? ` with a seasonal difference at a lag of ${fit.seasonalPeriod}` : ""}, AIC ${fit.aic.toFixed(1)}`;
+    } else if (method === "linear" || method === "exponential") {
       const xs = y.map((_, i) => i + 1);
       const fit = fitTrendline(xs, y, method === "linear" ? "linear" : "exponential");
       const resid = y.map((v, i) => v - fit.predict(xs[i]));
@@ -927,15 +1028,56 @@ stateless({
   paramsSchema: {
     properties: {
       formula: { type: "formula", label: "Formula (uses the inputs by their names)", required: true },
-      variable: { type: "string", label: "First input", default: "x", allowNewColumn: true },
-      values: { type: "numberList", label: "Values of the first input", description: "Write them with commas between: 0, 0.05, 0.1" },
-      second: { type: "string", label: "Second input (empty: a one-input table)", default: "", allowNewColumn: true },
-      secondValues: { type: "numberList", label: "Values of the second input (for a two-input table)", advanced: true },
+      mode: {
+        type: "select",
+        label: "Table of",
+        enum: ["table", "sensitivity"],
+        default: "table",
+        options: [{ value: "table", label: "Values of one or two inputs", hint: "Excel's Data Table" }, { value: "sensitivity", label: "Sensitivity (tornado)", hint: "Move each input up and down by a share, one at a time, and rank them by how far the result swings" }],
+      },
+      variable: { type: "string", label: "First input", default: "x", allowNewColumn: true, visibleWhen: { field: "mode", in: ["table"] } },
+      values: { type: "numberList", label: "Values of the first input", description: "Write them with commas between: 0, 0.05, 0.1", visibleWhen: { field: "mode", in: ["table"] } },
+      second: { type: "string", label: "Second input (empty: a one-input table)", default: "", allowNewColumn: true, visibleWhen: { field: "mode", in: ["table"] } },
+      secondValues: { type: "numberList", label: "Values of the second input (for a two-input table)", advanced: true, visibleWhen: { field: "mode", in: ["table"] } },
+      inputs: { type: "string", label: "Inputs to move (names, with commas between)", default: "", visibleWhen: { field: "mode", in: ["sensitivity"] } },
+      baseValues: { type: "numberList", label: "Where each input stands (in the same order)", description: "Write them with commas between: 10, 250, 0.2", visibleWhen: { field: "mode", in: ["sensitivity"] } },
+      share: { type: "number", label: "Move each input by (0.1 is ±10%)", default: 0.1, minimum: 0.001, maximum: 1, visibleWhen: { field: "mode", in: ["sensitivity"] } },
     },
-    required: ["formula", "variable", "values"],
+    required: ["formula"],
   },
-  validateParams: (p) => (!text(p.formula).trim() ? "Write the formula of the model." : !Array.isArray(p.values) || p.values.length === 0 ? "Write the values to try, with commas between." : null),
+  validateParams: (p) => {
+    if (!text(p.formula).trim()) return "Write the formula of the model.";
+    if (text(p.mode, "table") === "sensitivity") {
+      const inputs = text(p.inputs).split(",").map((s) => s.trim()).filter(Boolean);
+      if (inputs.length === 0) return "Name the inputs to move, with commas between.";
+      if (!Array.isArray(p.baseValues) || p.baseValues.length !== inputs.length) return `Give where each of the ${inputs.length} inputs stands, in the same order, with commas between.`;
+      return null;
+    }
+    return !Array.isArray(p.values) || p.values.length === 0 ? "Write the values to try, with commas between." : null;
+  },
   transform(df, p) {
+    if (text(p.mode, "table") === "sensitivity") {
+      const inputs = text(p.inputs).split(",").map((s) => s.trim()).filter(Boolean);
+      const base = (Array.isArray(p.baseValues) ? p.baseValues : []).map(Number);
+      if (inputs.length === 0 || base.length !== inputs.length || base.some((v) => !Number.isFinite(v))) throw new Error("Give each input to move and where it stands, in the same order, with commas between.");
+      const share = num(p.share, 0.1);
+      const model = whatIfModel(df, text(p.formula), inputs);
+      const bars = tornado((v) => model(inputs.map((name) => v[name])), Object.fromEntries(inputs.map((name, i) => [name, base[i]])), share);
+      const at = (x: number): number | null => (Number.isFinite(x) ? x : null);
+      return {
+        df: table([
+          column("input", "string", bars.map((b) => b.input)),
+          column("base_value", "float64", bars.map((b) => base[inputs.indexOf(b.input)])),
+          column("low_value", "float64", bars.map((b) => base[inputs.indexOf(b.input)] * (1 - share))),
+          column("high_value", "float64", bars.map((b) => base[inputs.indexOf(b.input)] * (1 + share))),
+          column("result_at_low", "float64", bars.map((b) => at(b.low))),
+          column("result_at_high", "float64", bars.map((b) => at(b.high))),
+          column("base_result", "float64", bars.map((b) => at(b.base))),
+          column("swing", "float64", bars.map((b) => at(b.swing))),
+        ]),
+        diagnostics: [bars.length ? `${bars[0].input} moves the result most (swing ${bars[0].swing.toPrecision(4)})` : "No inputs"],
+      };
+    }
     const first = text(p.variable, "x").trim() || "x";
     const second = text(p.second).trim();
     const values = (Array.isArray(p.values) ? p.values : []).map(Number).filter(Number.isFinite);
