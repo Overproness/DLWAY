@@ -1,9 +1,11 @@
   // dashboard/chartGenerators/theme.ts
   // Shared palette, font, and grid helpers injected into D3 chart code.
 
+// Ordered so that neighbours differ as much as they can: a chart of two series (a Yes/No split, an actual against a target) gets the first two colours, and those
+// must not be two blues. Indigo and amber are opposite on the colour wheel; green, red and cyan follow, then the colours closest to the first ones.
 export const DEFAULT_PALETTE = [
-  "#6366f1","#06b6d4","#10b981","#f59e0b",
-  "#ef4444","#8b5cf6","#ec4899","#3b82f6",
+  "#6366f1","#f59e0b","#10b981","#ef4444",
+  "#06b6d4","#ec4899","#8b5cf6","#3b82f6",
 ];
 
 // These resolve to CSS custom properties (defined on the iframe document's
@@ -24,6 +26,13 @@ export const GRID_DASH  = "var(--dlway-chart-grid-dash)";
 export function paletteSnippet(custom?: string[]): string {
   const colors = custom && custom.length > 0 ? custom : DEFAULT_PALETTE;
   return `const COLORS = ${JSON.stringify(colors)};`;
+}
+
+/** The colours a person chose for particular categories (a column chart's bars, a donut's slices), as a lookup by name. `categoryColor(name, fallback)` is the colour
+ *  chosen for that name, or `fallback`, the one the palette would give it. */
+export function categoryColorsSnippet(colors?: Record<string, string>): string {
+  return `const CATEGORY_COLORS = ${JSON.stringify(colors ?? {})};
+const categoryColor = (name, fallback) => Object.prototype.hasOwnProperty.call(CATEGORY_COLORS, name) ? CATEGORY_COLORS[name] : fallback;`;
 }
 
 export const fmtSnippet = `

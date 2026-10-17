@@ -17,6 +17,7 @@ ${paletteSnippet(cfg.palette)}
 ${fmtSnippet}
 const data = ${JSON.stringify(data)};
 const keys = ${JSON.stringify(keys)};
+const labels = ${JSON.stringify(cfg.measureLabels ?? {})};
 ${conditionalFormatSnippet(cfg.conditionalFormat ?? { rule: "gradient" })}
 const colorFor = (k, v, row) => colorForCell(k, v, row) || "transparent";
 const textColorFor = (k, v, row) => {
@@ -40,7 +41,7 @@ const thead = document.createElement("thead");
 const headRow = document.createElement("tr");
 ["", ...keys].forEach((col, i) => {
   const th = document.createElement("th");
-  th.textContent = col;
+  th.textContent = i === 0 ? col : (labels[col] ?? col);
   th.style.position = "sticky";
   th.style.top = "0";
   th.style.background = "${PANEL_BG}";
@@ -84,7 +85,7 @@ data.forEach(d => {
     td.style.textAlign = "right";
     td.style.background = colorFor(k, raw, d);
     td.style.color = textColorFor(k, raw, d);
-    td.title = k + ": " + v;
+    td.title = (labels[k] ?? k) + ": " + v;
     tr.appendChild(td);
   });
   tbody.appendChild(tr);

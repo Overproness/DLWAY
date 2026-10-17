@@ -13,7 +13,8 @@ export function buildMatrixCode(data: ChartDataRow[], cfg: MatrixChartConfig): s
   let keys = cfg.measureKeys.slice(0, 10);
   if (keys.length === 0) return `// Matrix needs at least one measure`;
   const showTotals = cfg.showTotals !== false;
-  const showRowTotal = showTotals && keys.length > 1;
+  // A Total across a row adds the row's values together, which only means something for sums and counts: not for an average next to a count.
+  const showRowTotal = showTotals && keys.length > 1 && cfg.totals?.additive !== false;
   const style = matrixStyleOf(cfg.matrixStyle);
   const layout = cfg.matrixLayout ?? "compact";
   // Excel's tabular form shows each subtotal under the items it adds up; the other forms show it above
@@ -34,6 +35,9 @@ const data = ${JSON.stringify(data)};
 const keys = ${JSON.stringify(keys)};
 const showRowTotal = ${showRowTotal};
 const showTotals = ${showTotals};
+const measureLabels = ${JSON.stringify(cfg.measureLabels ?? {})};
+// The Total row as worked out over every row of each column (an average of a column is not the sum of its rows' averages); null shows nothing.
+const givenTotals = ${JSON.stringify(cfg.totals?.values ?? null)};
 const levelFields = ${JSON.stringify(cfg.levelFields ?? [])};
 const SEP = "\\u001f";
 const sparkKind = ${JSON.stringify(cfg.sparklines ?? "none")};
@@ -89,7 +93,7 @@ const headRow = document.createElement("tr");
 const headers = [...Array.from({ length: levelCount }, (_, i) => (layout === "compact" ? "" : (levelFields[i] || ""))), ...keys, ...(showRowTotal ? ["Total"] : []), ...(sparkKind !== "none" ? ["Trend"] : [])];
 headers.forEach((col, i) => {
   const th = document.createElement("th");
-  th.textContent = col;
+  th.textContent = i >= levelCount && i < levelCount + keys.length ? (measureLabels[col] ?? col) : col;
   th.style.position = "sticky";
   th.style.top = "0";
   th.style.background = ${JSON.stringify(style.headerBg)};
@@ -106,8 +110,8 @@ tableEl.appendChild(thead);
 const tbody = document.createElement("tbody");
 // the totals are over the rows of the level shown: the rows opened under them are parts of those
 const topRows = data.filter(d => !d.__depth);
-const colTotals = keys.map(k => d3.sum(topRows, d => +d[k] || 0));
-const grandTotal = d3.sum(colTotals);
+const colTotals = keys.map(k => givenTotals ? (givenTotals[k] ?? null) : d3.sum(topRows, d => +d[k] || 0));
+const grandTotal = d3.sum(colTotals, t => t || 0);
 const rowBorder = ${JSON.stringify(style.line)};
 const cellBorder = ${JSON.stringify(style.cellLine)};
 
@@ -266,7 +270,7 @@ totalLabelTd.style.color = "${TEXT_BRIGHT}";
 totalRow.appendChild(totalLabelTd);
 colTotals.forEach(t => {
   const td = document.createElement("td");
-  td.textContent = fmt(t);
+  td.textContent = t === null ? "" : fmt(t);
   td.style.padding = "6px 10px";
   td.style.textAlign = "right";
   td.style.fontWeight = "700";

@@ -222,6 +222,28 @@ export function setRefreshCookie(res: NextResponse, token: string): void {
   });
 }
 
+/**
+ * Expire the refresh cookie. Used by logout, and by any route that finds the
+ * cookie it was sent can never be exchanged again (bad signature, expired,
+ * revoked or rotated away, or its user is gone).
+ *
+ * proxy.ts only checks that the cookie *exists* — it can't validate it — and
+ * uses that to bounce /login and /signup to /studio. A dead cookie left in the
+ * browser therefore locks the user out of signing in: every "Sign in" click is
+ * redirected straight back to the studio, where the client (which does
+ * validate) shows them as signed out. The attributes must match
+ * setRefreshCookie's or the browser keeps the original.
+ */
+export function clearRefreshCookie(res: NextResponse): void {
+  res.cookies.set(COOKIE_NAME, "", {
+    httpOnly: true,
+    secure:   process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path:     "/",
+    maxAge:   0,
+  });
+}
+
 // ─── 2FA Challenge token ───────────────────────────────────────────────────────
 
 const TWO_FACTOR_CHALLENGE_TTL = 5 * 60; // 5 minutes

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Pencil } from "lucide-react";
 import type { CompileStepsResult } from "@/lib/dataHub/transform/compileSql";
 import type { CompilePandasResult } from "@/lib/dataHub/transform/codegen/pandas";
@@ -9,6 +9,7 @@ import { explainQuery, planLines } from "@/lib/dataHub/engine/plan";
 import { parseSqlToSteps, type ParsedStepSpec, type JoinDatasetResolver } from "@/lib/dataHub/transform/parseSqlToSteps";
 import { cn } from "@/lib/utils";
 import { Callout, HubButton } from "../ui/hub";
+import { Splitter } from "./Splitter";
 
 // Artboard 11a's code drawer — "two-way: edit code ⇄ steps update". The SQL tab is editable:
 //  - Run executes it against the same DuckDB engine Apply uses (a scratchpad; never changes steps).
@@ -32,7 +33,15 @@ export function CodeDrawer({
   onAddSteps,
   onReplaceSteps,
   resolveDatasetIdByName,
+  bodyHeight,
+  onBodyHeightChange,
+  maxBodyHeight,
 }: {
+  /** The height the person dragged the code to; automatic (as tall as the code, up to a limit) without one. */
+  bodyHeight?: number;
+  onBodyHeightChange?: (height: number | undefined) => void;
+  /** The tallest the code may be dragged to, in pixels. */
+  maxBodyHeight?: () => number;
   folding: CompileStepsResult;
   sql: string | null;
   pandas: CompilePandasResult;
@@ -52,6 +61,8 @@ export function CodeDrawer({
   const [resultSql, setResultSql] = useState<string | null>(null);
   const [convertError, setConvertError] = useState<string | null>(null);
   const [replacePending, setReplacePending] = useState<ParsedStepSpec[] | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const sized = bodyHeight !== undefined;
 
   const active = tab === "sql" ? folding.foldedCount : pandas.foldedCount;
   const blockedAt = tab === "sql" ? folding.blockedAtStepId : pandas.blockedAtStepId;
@@ -115,6 +126,9 @@ export function CodeDrawer({
 
   return (
     <div className="shrink-0 border-t border-border">
+      {open && onBodyHeightChange && (
+        <Splitter orientation="horizontal" label="Resize the code panel" invert getSize={() => bodyRef.current?.offsetHeight ?? 150} onSize={onBodyHeightChange} min={48} max={maxBodyHeight ?? (() => 600)} onReset={() => onBodyHeightChange(undefined)} />
+      )}
       <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 border-b border-border/55 px-3.5 py-1.5">
         <button type="button" onClick={() => setOpen((v) => !v)} className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground/80 hover:text-foreground">
           {open ? "▾" : "▸"} code
@@ -134,9 +148,10 @@ export function CodeDrawer({
         <span className="min-w-0 break-words font-mono text-[10.5px] text-muted-foreground/70">{status}</span>
       </div>
 
-      {open &&
-        (tab === "sql" && editing && sql !== null ? (
-          <div className="flex flex-col gap-2 bg-background px-3.5 py-2.5">
+      {open && (
+        <div ref={bodyRef} style={sized ? { height: bodyHeight } : undefined} className={sized ? "overflow-auto" : undefined}>
+        {tab === "sql" && editing && sql !== null ? (
+          <div className="flex min-h-full flex-col gap-2 bg-background px-3.5 py-2.5">
             <textarea
               value={shownSql}
               onChange={(e) => {
@@ -203,10 +218,12 @@ export function CodeDrawer({
             ) : null}
           </div>
         ) : (
-          <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-all bg-background px-3.5 py-2.5 font-mono text-[11.5px] leading-relaxed text-foreground/85">
+          <pre className={cn("overflow-auto whitespace-pre-wrap break-all bg-background px-3.5 py-2.5 font-mono text-[11.5px] leading-relaxed text-foreground/85", sized ? "min-h-full" : "max-h-36")}>
             {tab === "sql" ? (sql ?? "-- not representable as SQL yet; these steps run in JS") : (pandas.code ?? "# no steps yet, pandas code appears as you add them")}
           </pre>
-        ))}
+        )}
+        </div>
+      )}
     </div>
   );
 }

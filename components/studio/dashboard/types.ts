@@ -33,7 +33,8 @@ export interface FieldGrouping {
   rest?: string;
 }
 
-export type AggFn = "sum" | "avg" | "count" | "distinct" | "min" | "max" | "median" | "product" | "countNumbers" | "stdev" | "stdevp" | "var" | "varp" | "countYes" | "percentYes" | "countNo";
+/** "none" is Power BI's "Don't summarize": the field's own values are drawn, one per row of the data, instead of one number per bar. */
+export type AggFn = "sum" | "avg" | "count" | "distinct" | "min" | "max" | "median" | "product" | "countNumbers" | "stdev" | "stdevp" | "var" | "varp" | "countYes" | "percentYes" | "countNo" | "none";
 
 export interface Field {
   name: string;
@@ -46,6 +47,9 @@ export interface Field {
   formulaMeasure?: boolean;
   /** Aggregation function for measures (default "sum" when unset — preserves prior behavior). */
   agg?: AggFn;
+  /** Set on the second and later copies of a column on one value well (an average and a median of the same field), to tell the copies apart on the
+   *  shelf. The first copy has none and keeps the column's own id. Nothing but the shelf reads it: the data reads `id`. */
+  uid?: string;
   /** Set on a true/false field: the words the data uses for true and false (Yes, No), for "Count of Yes" and the order No, Yes on an axis or legend. */
   booleanWords?: [string, string];
   /** How this field's numbers are written (a percentage, a currency). The first value field of a chart decides the chart's number format, after a format
@@ -211,6 +215,11 @@ export interface MarksConfig {
   bandedColumns?: boolean;
   /** Named palette preset id (see chartGenerators/shared/palettes.ts), or "custom" to use customPalette. */
   paletteId?: string;
+  /** Colours the person chose for particular categories (the bars of a column chart, the slices of a donut) or series (the lines of a line chart), by name: the
+   *  category's value, or the series' key in the chart's data. A name without one takes the palette's colour. */
+  categoryColors?: Record<string, string>;
+  /** Column, bar and funnel: a different palette colour for each bar, instead of one colour for all of them. */
+  varyColors?: boolean;
   titleColor?: string;
   /** Applies to axis tick labels + axis titles. */
   axisLabelColor?: string;

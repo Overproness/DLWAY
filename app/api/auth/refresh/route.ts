@@ -6,6 +6,7 @@ import {
   isRefreshTokenValid,
   findUserById,
   deleteRefreshToken,
+  clearRefreshCookie,
 } from "@/app/api/auth/_lib";
 import { logger } from "@/lib/logger";
 
@@ -15,6 +16,20 @@ const COOKIE = "dlway_refresh";
  * In-memory lock to prevent racing refresh requests
  */
 const refreshLocks = new Map<string, Promise<NextResponse>>();
+
+/**
+ * 401 for a refresh token that can never be exchanged again. The cookie is
+ * expired in the same response: proxy.ts treats the mere presence of the
+ * cookie as "signed in" and bounces /login to /studio, so leaving a dead one
+ * behind traps the user — Sign in just loops back to a signed-out studio until
+ * they clear their site data by hand. Only definitive rejections go through
+ * here; a 500 (DB hiccup) keeps the cookie, since the session may be fine.
+ */
+function rejectDeadToken(error: string): NextResponse {
+  const res = NextResponse.json({ error }, { status: 401 });
+  clearRefreshCookie(res);
+  return res;
+}
 
 export async function POST(req: NextRequest) {
   const token = req.cookies.get(COOKIE)?.value;
@@ -61,10 +76,7 @@ async function handleRefresh(token: string, start: number): Promise<NextResponse
     if (!payload) {
       logger.warn("Invalid or expired refresh token");
 
-      return NextResponse.json(
-        { error: "Invalid or expired refresh token." },
-        { status: 401 }
-      );
+      return rejectDeadToken("Invalid or expired refresh token.");
     }
 
     logger.info({ userId: payload.sub }, "Refresh token verified");
@@ -75,10 +87,7 @@ async function handleRefresh(token: string, start: number): Promise<NextResponse
     if (!valid) {
       logger.warn({ userId: payload.sub }, "Refresh token already used");
 
-      return NextResponse.json(
-        { error: "Refresh token already used." },
-        { status: 401 }
-      );
+      return rejectDeadToken("Refresh token already used.");
     }
 
     // 3. Fetch user
@@ -87,10 +96,7 @@ async function handleRefresh(token: string, start: number): Promise<NextResponse
     if (!user) {
       logger.warn({ userId: payload.sub }, "User not found during refresh");
 
-      return NextResponse.json(
-        { error: "User not found." },
-        { status: 401 }
-      );
+      return rejectDeadToken("User not found.");
     }
 
     // 4. Rotate token
